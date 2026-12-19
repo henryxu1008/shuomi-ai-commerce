@@ -80,14 +80,23 @@ func (s *SharedModelService) ReadModelPurpose(ctx context.Context, org string, o
 	if p == "" {
 		return s.ReadCategory(ctx, org, purposeCategory(op))
 	}
-	return s.readCategory(ctx, org, purposeCategory(op), p, func(ctx context.Context, org string, _ ModelCategory, ref ModelBindingReference) (ModelQualification, error) {
-		return s.qualifyPurpose(ctx, org, p, ref)
-	})
+	return s.readCategory(ctx, org, purposeCategory(op), p)
+}
+
+// A purpose-only publication may be considered only for an explicit choice.
+func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
+	if c, ok := s.Catalog.(interface {
+		QualifyExplicitText(context.Context, string, ModelBindingReference) (ModelQualification, error)
+	}); ok && explicit && category == ModelCategoryText && PlatformConnection(ref.ID) != "" {
+		q, err := c.QualifyExplicitText(ctx, org, ref)
+		return validateModelQualification(org, category, ref, q, err)
+	}
+	return s.qualify(ctx, org, category, ref)
 }
 
 func (s *SharedModelService) qualifyPurpose(ctx context.Context, org, p string, ref ModelBindingReference) (ModelQualification, error) {
 	op := ai.PurposeOperation(p)
-	q, err := s.qualify(ctx, org, purposeCategory(op), ref)
+	q, err := s.purposeBase(ctx, org, purposeCategory(op), ref, true)
 	if err != nil {
 		return q, err
 	}
@@ -172,21 +181,22 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	type cacheKey struct {
 		category ModelCategory
 		ref      ModelBindingReference
+		explicit bool
 	}
 	qualified := make(map[cacheKey]ModelQualification)
 	for _, key := range purposes {
 		cat := purposeCategory(ai.PurposeOperation(key))
 		item, specified := choice.ModelPurposes[key]
 		row := ModelPurposeRow{Purpose: key, Category: cat, Specified: specified}
-		project := func(ref ModelBindingReference, name, model string) (*ModelOption, error) {
+		project := func(ref ModelBindingReference, name, model string, explicit bool) (*ModelOption, error) {
 			if ref.ID == "" {
 				return nil, nil
 			}
-			k := cacheKey{cat, ref}
+			k := cacheKey{cat, ref, explicit}
 			base, ok := qualified[k]
 			if !ok {
 				var err error
-				base, err = s.qualify(ctx, org, cat, ref)
+				base, err = s.purposeBase(ctx, org, cat, ref, explicit)
 				if err != nil {
 					return nil, err
 				}
@@ -201,6 +211,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 				q.Model = model
 			}
 			opt := textOption(q)
+			opt.PlainChatReady = q.Ready && key == string(ai.OperationAIWorkbenchChatPlan) && q.PlainChatReady
 			opt.Quote = ""
 			return &opt, nil
 		}
@@ -209,13 +220,13 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		if cat == ModelCategoryText {
 			name, model = choice.TextChannelName, choice.TextModel
 		}
-		row.Default, err = project(ref, name, model)
+		row.Default, err = project(ref, name, model, false)
 		if err != nil {
 			return result, err
 		}
 		row.Current = row.Default
 		if specified {
-			row.Current, err = project(item.Reference, item.ChannelName, item.Model)
+			row.Current, err = project(item.Reference, item.ChannelName, item.Model, true)
 			if err != nil {
 				return result, err
 			}
@@ -242,6 +253,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			continue
 		}
 		option := textOption(q)
+		option.PlainChatReady = p == string(ai.OperationAIWorkbenchChatPlan) && q.PlainChatReady
 		option.Quote, err = purposeQuote(q, p)
 		if err != nil {
 			return result, err

@@ -6,9 +6,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
 	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
@@ -232,10 +234,116 @@ func writeResearchAnalysisError(c *gin.Context, e error, contextID, key string, 
 	c.JSON(status, out)
 }
 
-func researchPreparationDTO(snapshot agentconfig.Snapshot) (any, error) {
-	cost, e := snapshot.ExecutionModelProfile.MaximumCost()
+func researchPreparationDTO(snapshot agentconfig.Snapshot) (gin.H, error) {
+	profile := snapshot.ExecutionModelProfile
+	out := gin.H{"contextId": snapshot.Request.Binding.ContextID, "requestKey": snapshot.Request.Key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "billingMode": decisionBillingMode(profile)}
+	if snapshot.AgentID == agentconfig.ResearchAgentID {
+		out["input"] = researchFrozenInput(snapshot)
+	}
+	if profile.BillingMode == aicapability.ModelUsageOnly {
+		return out, nil
+	}
+	cost, e := profile.MaximumCost()
 	if e != nil {
 		return nil, e
 	}
-	return gin.H{"contextId": snapshot.Request.Binding.ContextID, "requestKey": snapshot.Request.Key, "configurationSnapshotRef": agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}, "modeSnapshotRef": snapshot.Request.ModeSnapshotRef, "modeRevision": snapshot.ExpectedModeRevision, "maximumTokens": snapshot.Request.Limits.Tokens, "maximumCostMicros": snapshot.Request.Limits.CostMicros, "currency": snapshot.Request.Limits.Currency, "maximumCallCostMicros": cost, "referencePriceVersion": snapshot.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()}, nil
+	out["maximumCostMicros"], out["currency"], out["maximumCallCostMicros"], out["referencePriceVersion"] = snapshot.Request.Limits.CostMicros, snapshot.Request.Limits.Currency, cost, profile.OfficialTariff.ReferencePriceVersion()
+	return out, nil
+}
+
+func decisionBillingMode(p aicapability.ModelProfile) aicapability.ModelBillingMode {
+	if p.BillingMode == "" {
+		return aicapability.ModelPlatformPoints
+	}
+	return p.BillingMode
+}
+
+// A paused analysis is still readable after its frozen limits expire.
+// Check the same record when showing a resume action and before claiming it.
+// The store and runtime remain authoritative for races and the actual quote.
+func canResumeDecision(run agent.Record, frozen agentconfig.Snapshot) bool {
+	s := run.State
+	limits := s.Request.Limits
+	if s.Phase != agent.Interrupted || s.Request.RuntimeVersion == "" || len(run.Checkpoint) == 0 ||
+		!time.Now().Before(s.Deadline) || s.PendingInvocationID != "" ||
+		s.Usage.ModelCalls >= limits.ModelCalls || s.Usage.Steps >= limits.Steps || s.Usage.Tokens >= limits.Tokens {
+		return false
+	}
+	// Valid points profiles quote a positive cost for any nonempty prompt.
+	// Enterprise usage-only calls have no platform cost reservation.
+	if decisionBillingMode(frozen.ExecutionModelProfile) == aicapability.ModelPlatformPoints && s.Usage.CostMicros >= limits.CostMicros {
+		return false
+	}
+	if frozen.ExecutionModelProfile.AdapterPolicyVersion != aicapability.OwnedDecisionPolicy {
+		return true
+	}
+	// Without the original inspection, a fresh tool decision and a proposal
+	// would take two calls. A nonempty history must match the adapter's stage.
+	if len(s.History) == 0 {
+		return limits.ModelCalls-s.Usage.ModelCalls >= 2
+	}
+	in := agent.ModelInput{AgentRunID: s.RunID, History: s.History}
+	switch s.Request.Binding.ContextKind {
+	case agent.SelectionContextKind:
+		return texteino.VerifiedDecisionHistory(in, agentconfig.SelectionInspectToolRef())
+	case agent.ResearchSelectionContextKind:
+		return texteino.VerifiedDecisionHistory(in, agentconfig.ResearchInspectToolRef())
+	}
+	return false
+}
+
+type decisionUsageDTO struct {
+	BillingMode           aicapability.ModelBillingMode `json:"billingMode"`
+	Tokens                *int64                        `json:"tokens,omitempty"`
+	CostMicros            *int64                        `json:"costMicros,omitempty"`
+	Currency              string                        `json:"currency,omitempty"`
+	UsageStatus           string                        `json:"usageStatus"`
+	ReferencePriceVersion string                        `json:"referencePriceVersion,omitempty"`
+}
+
+func decisionUsage(ctx context.Context, parent *productAgentApplication, s agent.State, frozen agentconfig.Snapshot) decisionUsageDTO {
+	out := decisionUsageDTO{BillingMode: decisionBillingMode(frozen.ExecutionModelProfile), UsageStatus: "observed"}
+	pending := s.PendingInvocationID != "" || s.Phase == agent.Running || s.StopReason == agent.StopUsageUnknown || s.StopReason == agent.StopModelUnknown || s.StopReason == agent.StopExecutionOutcomeUnknown
+	if out.BillingMode != aicapability.ModelUsageOnly {
+		out.Tokens, out.CostMicros, out.Currency = &s.Usage.Tokens, &s.Usage.CostMicros, s.Request.Limits.Currency
+		out.ReferencePriceVersion = frozen.ExecutionModelProfile.OfficialTariff.ReferencePriceVersion()
+		if pending {
+			out.UsageStatus = "unknown_reserved"
+		}
+		return out
+	}
+	// Run.Usage includes unsettled technical reservations. Only observations
+	// represent confirmed tokens, including explicitly reported zero.
+	var total int64
+	for _, o := range s.History {
+		if o.InvocationID == "" || o.NotDispatched {
+			continue
+		}
+		u := o.ObservedUsage
+		// An unacknowledged terminal write may already be durable. Only a
+		// matching invocation can supplement an unresolved Run observation.
+		if (u == nil || !u.Known) && parent != nil && parent.config.Ledger != nil && o.InvocationID == s.PendingInvocationID {
+			fact, err := parent.config.Ledger.ReadModelInvocation(ctx, s.Scope.OrganizationID, o.InvocationID)
+			if err == nil && fact.InvocationID == o.InvocationID && fact.AgentRunID == s.RunID &&
+				fact.TenantID == s.Scope.OrganizationID && fact.UserID == s.Scope.ActorID && fact.MemberID == frozen.MemberID &&
+				fact.BillingMode == aicapability.ModelUsageOnly && fact.ModelID == frozen.ExecutionModelProfile.ModelID &&
+				(frozen.AgentID == agentconfig.SelectionAgentID && fact.Operation == aicapability.OperationProductSelectionDecision ||
+					frozen.AgentID == agentconfig.ResearchAgentID && fact.Operation == aicapability.OperationProductResearchDecision) &&
+				fact.UsageKnown && (fact.Outcome == aicapability.InvocationSucceeded || fact.Outcome == aicapability.InvocationUsageObservedFailed) {
+				u = &agent.ObservedUsage{Known: true, UsageOnly: true, Tokens: int64(fact.TotalTokens)}
+			}
+		}
+		if u == nil || !u.Known || !u.UsageOnly || u.Tokens < 0 || u.Tokens > s.Request.Limits.Tokens-total {
+			pending = true
+			continue
+		}
+		total += u.Tokens
+		out.Tokens = &total
+	}
+	if pending {
+		out.UsageStatus = "pending"
+	} else if out.Tokens == nil {
+		out.UsageStatus = "not_sent"
+	}
+	return out
 }

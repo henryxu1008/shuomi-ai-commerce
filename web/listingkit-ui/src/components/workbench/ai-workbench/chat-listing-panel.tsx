@@ -24,7 +24,8 @@ import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {type CollectionItem} from "@/lib/contracts/product-collection";
 import {shopifyChannelPreview,type shopifyChannelResult,type chatListingReference} from "@/lib/contracts/shopify-channel";
 import {transferReceiptSchema,type ShopifySupplyTarget,type SupplyPreparation,type SupplyPublication,type SupplySourceDetail} from "@/lib/contracts/supply-chain";
-import {uploadPlanReceiptSchema} from "@/lib/contracts/upload-plan";
+import {ChatShopifyDraftEdit,editableDraft} from "./chat-shopify-draft-edit";
+import {uploadPlanReceiptSchema,type UploadPlanPreview} from "@/lib/contracts/upload-plan";
 import {listingStageHref} from "@/lib/workbench/listing-navigation";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ProposalSession} from "../task-center/review-session";
@@ -92,6 +93,7 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   const [selected,setSelected] = useState<CollectionItem>();
   const [detail,setDetail] = useState<SupplySourceDetail>();
   const [editing,setEditing] = useState(false);
+  const [revisionPreview,setRevisionPreview]=useState<{key:string;view:UploadPlanPreview}>();
   const [target,setTarget] = useState<ShopifySupplyTarget>();
   const [draft,setDraft] = useState<SupplyPublication>();
   const [review,setReview] = useState<ProductTitleProposal>();
@@ -136,7 +138,7 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   },[referencePath,scope,readAttempt]);
 
   const command = useListingCommand(scope,(result,intent)=>{
-    if (intent.route === "save-target") setEditing(false);
+    if (intent.route === "save-target") {setEditing(false);setRevisionPreview(undefined);}
     if (intent.route === "transfer") {
       const request = intent.command as {itemIds?:string[]};
       const receipt = transferReceiptSchema.safeParse(result);
@@ -236,6 +238,10 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
   const canSubmit = enabled && context.permissions.includes("workbench.listing.submit");
   const blocked = busy || savingReference || reviewLocked || !!command.pending || command.busy || !command.ready || !ready || !canManage;
   const locked = blocked || !!refs.planId || !!refs.release;
+  const draftKey=JSON.stringify([key,authorizationKey,refs.planId,savedTarget?.id,refresh]);
+  const editable=canManage&&canSubmit&&refs.planId&&!refs.release&&!statusDenied&&source&&store&&savedTarget&&!needsTarget&&savedDraft
+    ? {scope,source,target:savedTarget,publication:savedDraft,planId:refs.planId} : undefined;
+  const revising=editable&&revisionPreview?.key===draftKey&&editableDraft(editable,revisionPreview.view)?revisionPreview.view:undefined;
   const originalDraft = savedDraft?.shopify && savedDraft.receiptId && savedDraft.recordId;
   const checkingDraft = !originalDraft && !refs.release && (savedDraft?.shopifyAttemptStatus==="claimed" || savedDraft?.shopifyAttemptStatus==="outcome_unknown");
   const displayTitle = statusDenied ? "" : savedTarget?.shopify.title || source?.product.title || (selected?.id===refs.itemId ? selected?.title : "");
@@ -532,7 +538,17 @@ export function ChatListingPanel({imagesAvailable=false,changedProduct,reveal,ex
         {savedTarget && !editing && !refs.planId ? <Button disabled={blocked || needsTarget}
           onClick={()=>void run(createPlan)}>核对 Shopify 草稿资料</Button> : null}
       </> : null}
-      {refs.planId && !originalDraft && !release && !checkingDraft && !editing ? <UploadPlanPanel chat scope={scope} storePlatform="shopify" storeName={store?.name}
+      {refs.planId && !originalDraft && !release && !checkingDraft && !editing ? revising && editable && store ?
+        <ChatShopifyDraftEdit key={draftKey} {...editable} storeName={store.name} view={revising} blocked={blocked} command={command}
+          onClose={stale=>{
+            setRevisionPreview(undefined);
+            if(stale){
+              setError("无法确认原刊登资料和提交状态，未保存修改。请重新预览并核对。");
+              setRefresh(value=>value+1);
+            }
+          }}/> :
+        <UploadPlanPanel chat scope={scope} storePlatform="shopify" storeName={store?.name}
+        draftEdit={editable?{allowed:view=>editableDraft(editable,view),open:view=>{setError("");setRevisionPreview({key:draftKey,view})}}:undefined}
         planId={refs.planId} reload={refresh} command={command} blocked={blocked} canSubmit={canSubmit}
         onOpen={()=>undefined} onLoaded={()=>undefined}
         onRecheck={onRecheckOpened && source?.adopted && !statusDenied && !savedDraft?.shopifyAttemptId ? plan=>void run(async()=>{

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 
 	"github.com/gin-gonic/gin"
@@ -40,8 +41,10 @@ type savedShot struct {
 	Image    string `json:"image,omitempty"`
 }
 type savedGallery struct {
-	ConversationID string `json:"conversationId"`
-	MessageID      string `json:"messageId"`
+	Assessment     []savedShot                  `json:"assessment,omitempty"`
+	Expansion      *imageagent.GalleryExpansion `json:"expansion,omitempty"`
+	ConversationID string                       `json:"conversationId"`
+	MessageID      string                       `json:"messageId"`
 	homeScene
 	Originals       []string         `json:"originals"`
 	Shots           []savedShot      `json:"shots"`
@@ -50,6 +53,7 @@ type savedGallery struct {
 	RemainingAction string           `json:"remainingAction"`
 }
 type savedScene struct {
+	media         []collection.OwnIntakeImage
 	Gallery       *savedGallery `json:"gallery,omitempty"`
 	Home          homeScene     `json:"home"`
 	Manual        bool          `json:"manual,omitempty"`
@@ -435,7 +439,15 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 		if sceneReference(receipt.Result, image, w.Input.Photos, command.Product.Images) {
 			// All tabs resolve the same immutable save and one plan. IDs are
 			// lookup keys only. Each owner still checks scope and exact input.
-			key := func(action string) string { return ownIntakeSceneKey(card, record.Key, source.PublicationID, action) }
+			// The first and remainder requests share this immutable expansion.
+			var expansionDigest string
+			if e := receipt.Result.Expansion; e != nil {
+				raw, _ := json.Marshal(e)
+				expansionDigest = "/expansion/" + intakeDigest(raw)
+			}
+			key := func(action string) string {
+				return ownIntakeSceneKey(card, record.Key, source.PublicationID, action+expansionDigest)
+			}
 			value := "用已保存的商品主图作参考。"
 			if scene != nil {
 				value = scene.Value
@@ -447,6 +459,9 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 				gallery.ConversationID = card.Conversation
 				gallery.MessageID = card.Message
 				if policy == imageagent.GalleryStoryboardVersion {
+					if gallery.Expansion != nil {
+						return nil
+					}
 					proof, err := a.readOwnIntakeProof(ctx, *record)
 					if err != nil || proof.Item == nil || proof.Item.Source != source {
 						return nil
@@ -468,7 +483,7 @@ func (a *aiWorkbenchApplication) savedSceneAdvice(ctx context.Context, card work
 			if receipt.Result.Gallery != nil && gallery == nil {
 				return nil
 			}
-			return &savedScene{Gallery: gallery, Manual: manual, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: planKey, ConfirmKey: confirmKey, ApprovalKey: key("approve")}
+			return &savedScene{media: images, Gallery: gallery, Manual: manual, Home: homeScene{Key: key(agentconfig.HomeScenePreset), Image: agentconfig.HomeSceneInput().Image}, Value: value, Image: image.URL, PublicationID: source.PublicationID, Version: source.Version, TransferKey: key("transfer"), PlanKey: planKey, ConfirmKey: confirmKey, ApprovalKey: key("approve")}
 		}
 	}
 	return nil
@@ -524,6 +539,36 @@ func savedGalleryPlan(p intake.Proposal, images, inputs []collection.OwnIntakeIm
 		}
 		plan.Shots = append(plan.Shots, shot)
 	}
+	if e := p.Expansion; e != nil {
+		// Only retained common originals count. A changed selection must not
+		// silently substitute another reference, or inflate the requested total.
+		if len(common) != len(urls) || len(common)+len(e.Frames) != e.Total || len(e.Frames) == 0 {
+			return nil
+		}
+		distinct := map[string]bool{}
+		for _, url := range common {
+			if url == "" || distinct[url] {
+				return nil
+			}
+			distinct[url] = true
+		}
+		for _, photo := range p.Photos {
+			if photo.Use == "common" && common[photo.ID] == "" {
+				return nil
+			}
+		}
+		plan.Assessment, plan.Shots = plan.Shots, nil
+		plan.Expansion = &imageagent.GalleryExpansion{Total: e.Total, Style: e.Style}
+		for i, f := range e.Frames {
+			url := common[f.ID]
+			if url == "" {
+				return nil
+			}
+			plan.Shots = append(plan.Shots, savedShot{Purpose: imageagent.GalleryFrameID(i), Decision: "recommend", Value: f.Value, Image: url})
+			plan.Expansion.Frames = append(plan.Expansion.Frames, imageagent.GalleryFrame{Purpose: f.Purpose, Value: f.Value})
+		}
+	}
+
 	return plan
 }
 
@@ -531,7 +576,7 @@ func savedGalleryPlan(p intake.Proposal, images, inputs []collection.OwnIntakeIm
 // Chat allowlist from the original proposal and save, never the browser.
 func (s *savedScene) matchesGallery(organization string, g *imageagent.GalleryStage) bool {
 	if s == nil || s.Gallery == nil || g == nil || s.PlanKey != g.FirstKey || s.ConfirmKey != g.FirstAction ||
-		s.Gallery.ConversationID != g.ConversationID || s.Gallery.MessageID != g.MessageID {
+		s.Gallery.ConversationID != g.ConversationID || s.Gallery.MessageID != g.MessageID || !reflect.DeepEqual(s.Gallery.Expansion, g.Expansion) {
 		return false
 	}
 	if plan := s.Gallery.Storyboard; plan != nil {
@@ -556,44 +601,46 @@ func (s *savedScene) matchesGallery(organization string, g *imageagent.GallerySt
 	return i > 0 && i == len(g.Shots)
 }
 
-func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id imageagent.ExecutionIdentity, g *imageagent.GalleryStage, source imageagent.ImageSourceBinding) bool {
+func (a *aiWorkbenchApplication) verifyChatGallery(ctx context.Context, id imageagent.ExecutionIdentity, g *imageagent.GalleryStage, source imageagent.ImageSourceBinding) *savedScene {
 	if g == nil || g.StoryboardDigest != "" && !a.galleryStoryboardEnabled || !acquisitionHTTPUUID(g.ConversationID) || !acquisitionHTTPUUID(g.MessageID) || source.ContextKind != imageagent.ImageSourceListing ||
 		source.OperationID != id.BusinessTaskID || source.ApplyReceiptID != "" || source.EffectiveVersion != source.OriginalVersion {
-		return false
+		return nil
 	}
 	scope := aiworkbench.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}
 	ctx, err := a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchCollectionRead)
 	if err != nil {
-		return false
+		return nil
 	}
 	conversation, err := a.store.Get(ctx, scope, g.ConversationID)
 	if err != nil || conversation.Archived || !messageListingConversation(conversation) || conversation.BusinessScope.TrialQuoteOnly {
-		return false
+		return nil
 	}
 	if _, ok := a.authorizedConversation(ctx, scope, conversation); !ok {
-		return false
+		return nil
 	}
 	receipt, err := a.store.ReadOwnIntake(ctx, scope, g.ConversationID, g.MessageID, id.MemberID)
 	if err != nil || receipt == nil {
-		return false
+		return nil
 	}
 	view, err := a.projectOwnIntake(ctx, g.MessageID, receipt)
 	if err != nil || view.State != "saved" || view.source.PublicationID != source.OriginalPublicationID ||
 		view.source.ProductKey != source.ProductID || view.source.Version != source.OriginalVersion {
-		return false
+		return nil
 	}
 	card := workstore.OwnDraftCard{Scope: scope, Member: id.MemberID, Conversation: g.ConversationID, Message: g.MessageID}
 	scene := a.savedSceneAdvice(ctx, card, view.source)
 	if !scene.matchesGallery(id.TenantID, g) {
-		return false
+		return nil
 	}
 	if g.StoryboardDigest != "" {
 		current, err := a.readOwnIntakeProof(ctx, *receipt)
 		if err != nil || current.Item == nil || current.Item.Source != view.source {
-			return false
+			return nil
 		}
 		bound, err := boundChatGalleryTransfer(ctx, a.storyboardSupply, scene.TransferKey, *current.Item)
-		return err == nil && bound.ID == source.OperationID
+		if err != nil || bound.ID != source.OperationID {
+			return nil
+		}
 	}
-	return true
+	return scene
 }

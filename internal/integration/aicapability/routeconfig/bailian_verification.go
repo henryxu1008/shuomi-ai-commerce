@@ -57,7 +57,15 @@ func (s *PlatformChannels) CanVerifyBailian() bool {
 }
 
 func (s *PlatformChannels) bailianVerificationMetadata(ctx context.Context, connection string) (credential.Metadata, error) {
-	if !s.CanVerifyBailian() || !credential.IsRegisteredConnection(connection) {
+	if !s.CanVerifyBailian() {
+		return credential.Metadata{}, d.ErrNotFound
+	}
+	return s.bailianPlatformMetadata(ctx, connection)
+}
+
+// The generic account projection does not grant any provider request.
+func (s *PlatformChannels) bailianPlatformMetadata(ctx context.Context, connection string) (credential.Metadata, error) {
+	if s == nil || !s.BailianResponsesRegistration || !credential.IsRegisteredConnection(connection) || s.Catalog == nil || s.Catalog.Managed == nil {
 		return credential.Metadata{}, d.ErrNotFound
 	}
 	managed := s.Catalog.Managed

@@ -151,6 +151,7 @@ type PreparedImageSet struct {
 }
 
 type ConfirmImagePlanInput struct {
+	CheckGallery                             func(context.Context, ExecutionIdentity, *GalleryStage, ImageSourceBinding) bool `json:"-"`
 	RunID, ActionID, PlanDigest, QuoteDigest string
 	ExpectedRevision                         int64
 }
@@ -437,7 +438,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if input.ColorRework != nil {
 		plan, err = rework.build(input, resolved, snapshot, quote, method, textBinding)
 	} else {
-		plan, err = buildImageSetPlan(input, resolved, snapshot, quote, selected, byID, identity.UserID, method, textBinding)
+		plan, err = buildImageSetPlan(input, resolved, snapshot, quote, selected, byID, identity.UserID, method, textBinding, regeneration)
 	}
 	if err != nil {
 		return PreparedImageSet{}, err
@@ -533,10 +534,17 @@ func selectedImageOriginals(input PrepareImageSetInput) []string {
 	return ids
 }
 
-func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation, snapshot agentconfig.ImageConfigurationSnapshot, quote ImageGenerationQuote, sources []string, observations map[string]ImageSourceObservation, actor string, method *ImageMethodBinding, text *ImageTextBinding) (Plan, error) {
+func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation, snapshot agentconfig.ImageConfigurationSnapshot, quote ImageGenerationQuote, sources []string, observations map[string]ImageSourceObservation, actor string, method *ImageMethodBinding, text *ImageTextBinding, regeneration *ImageSetRegeneration) (Plan, error) {
 	template := snapshot.Parameters
 	if input.Gallery != nil && !reflect.DeepEqual(template, *agentconfig.GalleryInput().Image) {
 		return Plan{}, ErrValidation
+	}
+	if g := input.Gallery; g != nil && g.Expansion != nil {
+		var ok bool
+		template.Carousel, template.Detail, ok = g.Expansion.tasks(g.Shots)
+		if !ok || !g.valid(input) {
+			return Plan{}, ErrValidation
+		}
 	}
 	if len(input.SelectedTaskIDs) > 0 {
 		selected := map[string]bool{}
@@ -569,6 +577,9 @@ func buildImageSetPlan(input PrepareImageSetInput, resolved ImageSetPreparation,
 	picks := make(map[imageSetSlotReferenceKey][]string)
 	if input.PerSlot != nil {
 		plan.Set.PerSlotReferences = true
+		if input.Gallery != nil {
+			plan.Set.Regeneration = regeneration
+		}
 		for _, pick := range input.PerSlot.Selections {
 			picks[imageSetSlotReferenceKey{pick.TaskID, pick.Color}] = pick.orderedIDs()
 		}
@@ -703,11 +714,32 @@ func (s *Service) validateImageSetRegeneration(ctx context.Context, identity Exe
 	if err != nil {
 		return nil, err
 	}
-	if _, err = s.identityForRun(identity, parent.Run); err != nil {
+	if identity, err = s.identityForRun(identity, parent.Run); err != nil {
 		return nil, err
 	}
 	if parent.Plan.Set == nil || parent.Plan.Set.ColorImages != nil || parent.PendingCommand != nil || parent.Run.BusinessTaskID != input.ContextID || ValidateImageSetAdmission(parent.Run, parent.Plan) != nil {
 		return nil, ErrCommandBlocked
+	}
+	if (input.Gallery != nil) != (parent.Plan.Set.Gallery != nil) {
+		return nil, ErrCommandBlocked
+	}
+	if g := input.Gallery; g != nil {
+		if !matchesRedoParent(parent, g, identity, resolved.Source, input.Route, false) {
+			return nil, ErrRevisionConflict
+		}
+		if err = s.checkGalleryGroup(ctx, identity, parent); err != nil {
+			return nil, err
+		}
+		snapshot, err := s.imageSets.Configuration.LoadImageConfiguration(ctx, agent.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, parent.Plan.Set.Configuration)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Ref() != parent.Plan.Set.Configuration || snapshot.Template != *input.Template {
+			return nil, ErrRevisionConflict
+		}
+		if err = s.imageSets.Contexts.RevalidateImageSet(ctx, identity, parent); err != nil {
+			return nil, err
+		}
 	}
 	if !ImageSetClosedRunStatus(parent.Run.Status) {
 		return nil, ErrCommandBlocked
@@ -832,6 +864,12 @@ func (s *Service) confirmImagePlan(ctx context.Context, input ConfirmImagePlanIn
 			return RunProjection{}, err
 		}
 		if err = s.checkGalleryPreview(ctx, identity, current.Plan.Set.Gallery, current.Plan.Set.Source, current.Plan.Set.Route); err != nil {
+			return RunProjection{}, err
+		}
+		if gallery := current.Plan.Set.Gallery; gallery != nil && (input.CheckGallery == nil || !input.CheckGallery(ctx, identity, gallery, current.Plan.Set.Source)) {
+			return RunProjection{}, ErrCommandBlocked
+		}
+		if err = s.checkAlternative(ctx, identity, current); err != nil {
 			return RunProjection{}, err
 		}
 		if !s.imageSetStartAllowed(ctx, identity.TenantID, current.Plan.Set.Route, current.Plan.Set.Source.ContextKind, current.Plan.Set.Target.Platform) {

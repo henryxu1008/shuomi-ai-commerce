@@ -50,21 +50,23 @@ type ModuleInspection struct {
 }
 type ReadOnlyModuleOpener func(context.Context, DatabaseConfig) (*gorm.DB, func(), error)
 
+func openReadOnlyInspectionPool(ctx context.Context, c DatabaseConfig) (*gorm.DB, func(), error) {
+	db, err := database.OpenExistingReadOnlyContext(ctx, &database.Config{Host: c.Host, Port: c.Port, User: c.User, Password: c.Password, Database: c.Database, MaxConnections: 1, MaxIdleConnections: 1})
+	if err != nil {
+		return nil, func() {}, err
+	}
+	s, err := db.DB()
+	if err != nil {
+		return nil, func() {}, err
+	}
+	return db, func() { _ = s.Close() }, nil
+}
+
 // InspectModules only opens read-only runtime pools and calls existing verifiers.
 // It deliberately never constructs Run, workers, providers or an installer.
 func InspectModules(ctx context.Context, cfg *Config, open ReadOnlyModuleOpener) []ModuleInspection {
 	if open == nil {
-		open = func(ctx context.Context, c DatabaseConfig) (*gorm.DB, func(), error) {
-			db, err := database.OpenExistingReadOnlyContext(ctx, &database.Config{Host: c.Host, Port: c.Port, User: c.User, Password: c.Password, Database: c.Database, MaxConnections: 1, MaxIdleConnections: 1})
-			if err != nil {
-				return nil, func() {}, err
-			}
-			s, err := db.DB()
-			if err != nil {
-				return nil, func() {}, err
-			}
-			return db, func() { _ = s.Close() }, nil
-		}
+		open = openReadOnlyInspectionPool
 	}
 	raw, _ := json.Marshal(cfg)
 	var fields map[string]json.RawMessage

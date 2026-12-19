@@ -10,6 +10,7 @@ import {useResourcePending} from "../resources/resource-pending";
 import type { ModelOption } from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {ChannelModelQuery} from "./channel-model-query";
+import type {ProviderWorkspaceRoute} from "./provider-workspace-route";
 import {ManagedModelChannels} from "./managed-model-channels";
 import styles from "./model-route-pricing.module.css";
 
@@ -29,6 +30,10 @@ type ChannelSettingsProps = {
  manageChannelsMemberId?:string;
  canManageKeys?:boolean;
  providerWorkspace?:boolean;
+ activeChannelId?:string;
+ providerRoute?:ProviderWorkspaceRoute;
+ directoryOrganization?:string;
+ searchHref?:string;
  onSelectModel?:(channel:ManagedConnection,reference:{id:string;version:string})=>void;
 };
 
@@ -36,7 +41,7 @@ export function ChannelCredentialsManager(props:ChannelSettingsProps){
  return <ChannelCredentialsContent key={JSON.stringify([props.scope,props.testMemberId,props.focusModel?.reference])} {...props}/>;
 }
 
-function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false,unconfirmed=false,onSaved,manageChannelsMemberId,canManageKeys=true,providerWorkspace=false,onSelectModel}:ChannelSettingsProps){
+function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false,unconfirmed=false,onSaved,manageChannelsMemberId,canManageKeys=true,providerWorkspace=false,activeChannelId,providerRoute,directoryOrganization,searchHref,onSelectModel}:ChannelSettingsProps){
  const query=useQuery({queryKey:["model-services",scope,"connections"],queryFn:async({signal})=>{const value=await modelRouteRequest(scope,"/connections",credentialConnections,{signal});if(value.organizationId!==scope.organizationId)throw new ModelRouteError("ORGANIZATION_CONTEXT_CHANGED");return value},enabled:!unconfirmed&&canManageKeys,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["model-route-pricing","credentials","v1"],credentialPending,{storage:"session",maxLength:2048});
  const [dialog,setDialog]=useState<{connection:ManagedConnection;action:"set-key"|"disable"}|null>(null);
@@ -87,15 +92,20 @@ function ChannelCredentialsContent({scope,testMemberId,focusModel,disabled=false
    if(active.current){pending.clear(original);setReceipt(result.receipt);setDialog(null);await (onSaved?onSaved():query.refetch())}
   });
  }
+ // Self-service connections have their own detail page. Keep manually provisioned
+ // credentials accessible without duplicating the account list and its actions.
+ const provisioned=query.data?.connections.filter(item=>!directoryOrganization||!item.registration)??[];
+ const showProvisioned=!directoryOrganization||(!providerRoute||providerRoute.location.step==="list")&&provisioned.length>0;
  return <>
-  {manageChannelsMemberId&&!unconfirmed&&<ManagedModelChannels scope={scope} memberId={manageChannelsMemberId} testMemberId={testMemberId}
-   providerWorkspace={providerWorkspace} focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
+  {manageChannelsMemberId&&!unconfirmed&&<ManagedModelChannels activeChannelId={activeChannelId} canEditKeys={canManageKeys&&query.isSuccess&&query.data.canManage} scope={scope} memberId={manageChannelsMemberId}
+   testMemberId={canManageKeys&&query.isSuccess?testMemberId:undefined}
+   providerWorkspace={providerWorkspace} providerRoute={providerRoute} directoryOrganization={directoryOrganization} searchHref={searchHref} focusModelId={focusModel?.reference.id} blocked={locked||!!dialog} onSelect={onSelectModel} onSaved={()=>onSaved?onSaved():query.refetch()}
    onCredentials={(connection,action)=>{if(canManageKeys&&query.data?.canManage)setDialog({connection,action})}} />}
-  {!unconfirmed&&canManageKeys&&!providerWorkspace&&<Card className={styles.panel}><h2 ref={heading} tabIndex={-1}>服务密钥</h2><p>一份服务密钥 可供下面列出的多个模型共用。保存时不会调用模型或扣点。</p>
+  {!unconfirmed&&canManageKeys&&!providerWorkspace&&(query.isError||showProvisioned)&&<Card data-service-credentials="" className={styles.panel}><h2 ref={heading} tabIndex={-1}>{directoryOrganization?"其他服务密钥":"服务密钥"}</h2><p>一份服务密钥可供多个模型共用。保存时不会调用模型或扣点。</p>
    {query.isPending?<p>正在读取渠道连接…</p>:query.isError?<p role="alert">渠道连接读取失败，暂不可保存。</p>:<>
-    {!query.data.canManage?<p>当前仅可查看连接状态。如需录入或更新 Key，请联系系统维护人员。</p>:null}
+    {!query.data.canManage?<p>当前仅可查看连接状态。如需录入或更新密钥，请联系系统维护人员。</p>:null}
     {focusModel&&query.data.connections.length>0&&!targetId&&<p>暂时无法定位到单个渠道，请从以下连接中核对。</p>}
-    {!query.data.connections.length?<p>{manageChannelsMemberId?"暂无由维护人员登记的渠道。":"当前企业暂无已登记渠道，请联系系统维护人员。"}</p>:query.data.connections.map(connection=>{
+    {!provisioned.length?<p>{manageChannelsMemberId?"暂无由维护人员登记的渠道。":"当前企业暂无已登记渠道，请联系系统维护人员。"}</p>:provisioned.map(connection=>{
      const queryTarget=query.data.modelQueryTargets?.find(t=>t.connectionId===connection.connectionId);
      const canEditConnection=query.data.canManage&&!connection.readOnly;
      const showModelQuery=testMemberId&&connection.provider==="openai"&&connection.channel==="openai-direct"&&connection.models.some(m=>m.category==="text"&&m.model===openAIQueryModel);

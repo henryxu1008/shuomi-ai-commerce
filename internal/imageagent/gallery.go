@@ -12,13 +12,15 @@ import (
 // The entire shot list is fixed before the first generation. The second
 // confirmation additionally covers the exact preview, including its attempt.
 type GalleryStage struct {
+	Expansion        *GalleryExpansion      `json:"expansion,omitempty"`
 	ConversationID   string                 `json:"conversationId"`
 	MessageID        string                 `json:"messageId"`
 	FirstKey         string                 `json:"firstKey"`
 	FirstAction      string                 `json:"firstAction"`
 	Shots            []ImageSetSlotOriginal `json:"shots"`
-	StoryboardDigest string                 `json:"storyboardDigest,omitempty"`
 	Preview          *GalleryPreview        `json:"preview,omitempty"`
+	Redo             *GalleryPreview        `json:"redo,omitempty"`
+	StoryboardDigest string                 `json:"storyboardDigest,omitempty"`
 }
 type GalleryPreview struct {
 	RunID        string `json:"runId"`
@@ -34,6 +36,9 @@ func GalleryNext(key string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("shuomi/gallery/v1/remainder/"+key)).String()
 }
 func (g *GalleryStage) action() string {
+	if g.Redo != nil {
+		return g.Alternative(g.Redo.SlotID).ActionID
+	}
 	if g.Preview != nil {
 		return GalleryNext(g.FirstAction)
 	}
@@ -44,7 +49,16 @@ func (g *GalleryStage) clone() *GalleryStage {
 		return nil
 	}
 	copy := *g
+	if g.Expansion != nil {
+		e := *g.Expansion
+		e.Frames = slices.Clone(e.Frames)
+		copy.Expansion = &e
+	}
 	copy.Shots = slices.Clone(g.Shots)
+	if g.Redo != nil {
+		p := *g.Redo
+		copy.Redo = &p
+	}
 	if g.Preview != nil {
 		p := *g.Preview
 		copy.Preview = &p
@@ -55,7 +69,7 @@ func (g *GalleryStage) clone() *GalleryStage {
 func (g *GalleryStage) valid(input PrepareImageSetInput) bool {
 	if input.ContextKind != ImageSourceListing || input.Target.Platform != "product" ||
 		input.autonomous != nil || input.Method != nil || input.Template == nil || input.Text == nil || input.Text.Mode != "none" || input.Route == nil ||
-		input.RegenerateFromRunID != "" || input.ColorRework != nil || input.ApplyReceiptID != "" || input.ColorImages != nil || input.PerSlot == nil || input.PerSlot.ColorOption != "" {
+		(g.Redo == nil) != (input.RegenerateFromRunID == "") || g.Redo != nil && input.RegenerateFromRunID != g.Redo.RunID || input.ColorRework != nil || input.ApplyReceiptID != "" || input.ColorImages != nil || input.PerSlot == nil || input.PerSlot.ColorOption != "" {
 		return false
 	}
 	selected, key := g.selection()
@@ -66,18 +80,32 @@ func (g *GalleryStage) valid(input PrepareImageSetInput) bool {
 func (g *GalleryStage) selection() ([]ImageSetSlotOriginal, string) {
 	if !agentconfig.UUID(g.ConversationID) || !agentconfig.UUID(g.MessageID) ||
 		!agentconfig.UUID(g.FirstKey) || !agentconfig.UUID(g.FirstAction) || g.FirstKey == g.FirstAction ||
-		g.StoryboardDigest != "" && !agentconfig.ImageDigest(g.StoryboardDigest) ||
+		g.StoryboardDigest != "" && (!agentconfig.ImageDigest(g.StoryboardDigest) || g.Expansion != nil || g.Redo != nil) ||
 		len(g.Shots) == 0 || !(&ImageSetSlotReferences{Selections: g.Shots}).valid() {
 		return nil, ""
 	}
-	gallery := agentconfig.GalleryInput().Image
-	roles := append(gallery.Carousel, gallery.Detail...)
-	for _, shot := range g.Shots {
-		i := slices.IndexFunc(roles, func(task agentconfig.ContentTask) bool { return task.ID == shot.TaskID })
-		if i < 0 || shot.OriginalID == "" || shot.OriginalIDs != nil || shot.Color != "" {
+	if g.Expansion != nil {
+		if _, _, ok := g.Expansion.tasks(g.Shots); !ok {
 			return nil, ""
 		}
-		roles = roles[i+1:]
+	} else {
+		gallery := agentconfig.GalleryInput().Image
+		roles := append(gallery.Carousel, gallery.Detail...)
+		for _, shot := range g.Shots {
+			i := slices.IndexFunc(roles, func(task agentconfig.ContentTask) bool { return task.ID == shot.TaskID })
+			if i < 0 || shot.OriginalID == "" || shot.OriginalIDs != nil || shot.Color != "" {
+				return nil, ""
+			}
+			roles = roles[i+1:]
+		}
+	}
+	if p := g.Redo; p != nil {
+		for i, shot := range g.Shots {
+			if shot.TaskID == p.SlotID && (i == 0) == (g.Preview == nil) && agentconfig.UUID(p.RunID) && p.PlanRevision > 0 && agentconfig.ImageDigest(p.PlanDigest) && agentconfig.ImageDigest(p.ResultDigest) && p.Attempt > 0 && p.AssetID != "" {
+				return g.Shots[i : i+1], g.Alternative(p.SlotID).RequestID
+			}
+		}
+		return nil, ""
 	}
 	if g.Preview != nil {
 		return g.Shots[1:], GalleryNext(g.FirstKey)
@@ -88,14 +116,14 @@ func (g *GalleryStage) selection() ([]ImageSetSlotOriginal, string) {
 // A worker checks its own slot. The complete plan must match the whole stage
 // in order, with one policy throughout. Frozen older recipes stay unchanged.
 func validGalleryMarks(plan Plan, single bool) bool {
-	if !slices.ContainsFunc(plan.Slots, func(slot Slot) bool {
+	if (plan.Set == nil || plan.Set.Gallery == nil || plan.Set.Gallery.Expansion == nil) && !slices.ContainsFunc(plan.Slots, func(slot Slot) bool {
 		return slot.Recipe != nil && slot.Recipe.PromptVersion == galleryMarksPromptV1
 	}) {
 		return true
 	}
 	set := plan.Set
 	if set.Gallery == nil || set.Text.Mode != "none" || set.Method != nil || set.Autonomous != nil ||
-		set.Regeneration != nil || set.ColorImages != nil || !set.PerSlotReferences ||
+		!validGalleryParent(set) || set.ColorImages != nil || !set.PerSlotReferences ||
 		set.Source.ContextKind != ImageSourceListing || set.Source.ApplyReceiptID != "" || set.Target.Platform != "product" {
 		return false
 	}
@@ -115,10 +143,26 @@ func validGalleryMarks(plan Plan, single bool) bool {
 		}
 		shots = shots[i : i+1]
 	}
+	var expanded []agentconfig.ContentTask
+	if e := set.Gallery.Expansion; e != nil {
+		carousel, detail, ok := e.tasks(set.Gallery.Shots)
+		if !ok {
+			return false
+		}
+		expanded = append(carousel, detail...)
+	}
 	return slices.EqualFunc(shots, plan.Slots, func(shot ImageSetSlotOriginal, slot Slot) bool {
 		r := slot.Recipe
+		purpose := slot.ID
+		if expanded != nil {
+			idx := slices.IndexFunc(expanded, func(t agentconfig.ContentTask) bool { return t.ID == slot.ID })
+			if idx < 0 || expanded[idx].Brief != slot.Brief {
+				return false
+			}
+			purpose = expanded[idx].Purpose
+		}
 		return r != nil && r.PromptVersion == galleryMarksPromptV1 && r.Quote.UsesProviderUsage() &&
-			r.Purpose == slot.ID && slot.ID == shot.TaskID && len(slot.SourceAssetIDs) == 1 && slot.SourceAssetIDs[0] == shot.OriginalID
+			r.Purpose == purpose && slot.ID == shot.TaskID && len(slot.SourceAssetIDs) == 1 && slot.SourceAssetIDs[0] == shot.OriginalID
 	})
 }
 
@@ -155,6 +199,7 @@ func matchesPreview(first RunProjection, g *GalleryStage, id ExecutionIdentity, 
 	}
 	original := *g
 	original.Preview = nil
+	original.Redo = nil
 	source.CatalogHash = set.Source.CatalogHash
 	if set.Source != source || !reflect.DeepEqual(set.Gallery, &original) {
 		return false

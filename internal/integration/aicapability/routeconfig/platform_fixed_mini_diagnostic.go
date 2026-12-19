@@ -21,10 +21,10 @@ import (
 const miniPurpose = aicapability.OpenAIFixedMiniDiagnosticPurpose
 const miniModel = aicapability.OpenAIFixedMiniDiagnosticModel
 
-// FixedMiniDiagnostic is the bounded maintenance route, not a text-channel,
-// model qualification or business activation. Normal startup deliberately does
-// not construct it: no live tariff or complete input proof has been reviewed.
+// FixedMiniDiagnostic is a maintenance-only route. The ordinary application
+// can mount only the operator-bound, count-gated Responses path.
 type FixedMiniDiagnostic struct {
+	activation      *FixedMiniActivation
 	Grant           FixedMiniGrant
 	Ledger          openAITextProbeLedger
 	Prices          *d.PlatformPricesService
@@ -213,7 +213,7 @@ func (s *PlatformChannels) miniTarget(ctx context.Context, conn string) (fixedMi
 	} else if e != nil || len(c.TextModels) != 0 {
 		return zero, d.ErrUnavailable
 	}
-	return fixedMiniTarget{openAITextTarget{meta, d.PlatformTextModel{PlatformTextModelInput: d.PlatformTextModelInput{Model: miniModel, PriceID: c.PriceID}, Version: miniDiagnosticRevision(conn, reg.Revision, v)}}, reg}, nil
+	return fixedMiniTarget{openAITextTarget{meta: meta, model: d.PlatformTextModel{PlatformTextModelInput: d.PlatformTextModelInput{Model: miniModel, PriceID: c.PriceID}, Version: miniDiagnosticRevision(conn, reg.Revision, v)}}, reg}, nil
 }
 func sameFixedMini(a, b fixedMiniTarget) bool {
 	return a.meta == b.meta && a.registration == b.registration && a.model.Version == b.model.Version && a.model.PriceID == b.model.PriceID
@@ -240,6 +240,10 @@ func (p *FixedMiniDiagnostic) miniReceipt(ctx context.Context, op PlatformOpenAI
 		offer != "" && ev.OpenAI.Mini.OfferID != offer || ev.Reference != p.reference(t.openAITextTarget) || ev.OpenAI.Mini.RegistrationRevision != t.registration.Revision {
 		return view, true, d.ErrNotFound
 	}
+	if failure := ev.OpenAI.Mini.CountFailure; failure != "" {
+		view.MiniProtocol, view.Reason, view.Status = f.PromptVersion, failure, "failed"
+		return view, true, nil
+	}
 	view.MiniProtocol = f.PromptVersion // Show what was actually tested, regardless of the current selection.
 	if f.Outcome == aicapability.InvocationSucceeded {
 		if head, ok := p.priceHead(ctx, t.openAITextTarget, ev.OpenAI.Price); !ok || head != ev.OpenAI.PriceHead {
@@ -247,7 +251,7 @@ func (p *FixedMiniDiagnostic) miniReceipt(ctx context.Context, op PlatformOpenAI
 			return view, true, nil
 		}
 	}
-	return renderOpenAITextProbeFact(view, f)
+	return renderOpenAITextProbeFact(view, f, nil)
 }
 
 func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, key string, input *FixedMiniInput, authorize func(context.Context) bool) (PlatformOpenAITextProbeView, error) {
@@ -257,6 +261,9 @@ func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op Platf
 	p := s.fixedMiniProbe()
 	if p == nil {
 		return PlatformOpenAITextProbeView{}, d.ErrNotFound
+	}
+	if p.activation != nil && (p.activation.Operator != op || p.activation.ConnectionID != conn) {
+		return PlatformOpenAITextProbeView{}, ErrModelQueryForbidden
 	}
 	if (input != nil || key != "") && !aicapability.ValidOpenAIFixedMiniRequestKey(key) {
 		return PlatformOpenAITextProbeView{}, d.ErrInvalid
@@ -271,7 +278,7 @@ func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op Platf
 			return false
 		}
 		f, e := s.miniTarget(active, conn)
-		return e == nil && sameFixedMini(f, t) && s.fixedMiniProbe() == p
+		return e == nil && sameFixedMini(f, t) && s.fixedMiniProbe() == p && (p.activation == nil || p.activation.Operator == op && p.activation.ConnectionID == conn)
 	}
 	offerID := ""
 	if input != nil {
@@ -296,7 +303,7 @@ func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op Platf
 	}
 	target, allowed := p.target(t.openAITextTarget, time.Now())
 	head, ready := p.priceHead(ctx, t.openAITextTarget, target.Price)
-	if !allowed || !ready || !live(ctx) {
+	if !allowed || !ready || !live(ctx) || (target.BoundsProofVersion == miniReviewVersion) != (p.activation != nil) {
 		if input != nil {
 			return out, d.ErrConflict
 		}
@@ -376,7 +383,12 @@ func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op Platf
 	if !same(sendCtx) {
 		return out, d.ErrConflict
 	}
-	claimed, err := p.Ledger.ClaimOpenAITextProbe(sendCtx, fact, p.Grant.Policy(), same)
+	policy := p.Grant.Policy()
+	if p.activation != nil {
+		policy.FixedMiniPriceFenceV2 = &p.activation.PriceFence
+		fact.PlatformVerification.OpenAI.Mini.PriceFenceVersion = aicapability.OpenAIFixedMiniPriceFenceV2
+	}
+	claimed, err := p.Ledger.ClaimOpenAITextProbe(sendCtx, fact, policy, same)
 	if errors.Is(err, store.ErrOpenAIFixedMiniRequestKey) {
 		return out, d.ErrConflict
 	}
@@ -401,7 +413,9 @@ func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op Platf
 	if same(sendCtx) {
 		secret, e := p.Secrets.Resolve(sendCtx, credential.PlatformOwner, conn, t.meta.Reference)
 		if e == nil && secret.Metadata == t.meta && secret.APIKey != "" {
-			observation = governed.SendApprovedOpenAIMiniDiagnostic(sendCtx, wire, fact.InvocationID, secret.APIKey, deadline, same, p.Transport)
+			if p.activation == nil || p.countForSend(sendCtx, wire, secret.APIKey, fact, policy, same) {
+				observation = governed.SendApprovedOpenAIMiniDiagnostic(sendCtx, wire, fact.InvocationID, secret.APIKey, deadline, same, p.Transport)
+			}
 		}
 	}
 	recordOpenAITextProbeObservation(ctx, p.Ledger, fact, target.PlatformOpenAITextProbeTarget, observation)

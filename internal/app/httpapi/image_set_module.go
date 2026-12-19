@@ -452,6 +452,11 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			evidence = map[string]string{}
 		}
 		response := gin.H{"contextKind": kind, "contextId": contextID, "source": fullImageSource(source.Source), "originals": originals, "evidence": evidence, "manualReplacementAvailable": a.manualAvailable}
+		if kind == imageagent.ImageSourceOwnProduct && source.OwnProduct && !source.HistoricalSource && a.approvals != nil && a.inventories != nil {
+			if gallery := a.selectedProductGallery(ctx, exec, source.Source); len(gallery) > 0 {
+				response["selectedGallery"] = gallery
+			}
+		}
 		if !a.executionDisabled && kind == imageagent.ImageSourceListing && source.OwnProduct {
 			response["perSlotReferencesAvailable"] = true
 		}
@@ -518,12 +523,12 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		releaseCapacity := func() {}
 		if errors.Is(readErr, imageagent.ErrRunNotFound) {
 			if input.Gallery != nil {
-				if action != "prepare" || kind != imageagent.ImageSourceListing || a.verifyChatGallery == nil || input.Target.Platform != "product" {
+				if (action == "regenerate") != (input.Gallery.Redo != nil) || kind != imageagent.ImageSourceListing || a.verifyChatGallery == nil || input.Target.Platform != "product" {
 					writeFullImageError(c, imageagent.ErrCommandBlocked, false)
 					return
 				}
 				src, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: input.Target, EffectiveCatalogVersion: version, DescribeOriginalSource: true})
-				if e != nil || !src.OwnProduct || src.Source.EffectiveVersion != version || !a.verifyChatGallery(ctx, exec, input.Gallery, src.Source) {
+				if e != nil || !src.OwnProduct || src.Source.EffectiveVersion != version || a.verifyChatGallery(ctx, exec, input.Gallery, src.Source) == nil {
 					writeFullImageError(c, imageagent.ErrRevisionConflict, false)
 					return
 				}
@@ -683,7 +688,9 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		}
 		if err = readFullImageJSON(c.Request, &body); err == nil {
 			var verified imageagent.RunProjection
-			verified, err = a.service.ConfirmImagePlan(ctx, imageagent.ConfirmImagePlanInput{RunID: runID, ActionID: body.ActionID, ExpectedRevision: body.PlanRevision, PlanDigest: body.PlanDigest, QuoteDigest: body.QuoteDigest})
+			verified, err = a.service.ConfirmImagePlan(ctx, imageagent.ConfirmImagePlanInput{CheckGallery: func(ctx context.Context, identity imageagent.ExecutionIdentity, g *imageagent.GalleryStage, b imageagent.ImageSourceBinding) bool {
+				return a.verifyChatGallery != nil && a.verifyChatGallery(ctx, identity, g, b) != nil
+			}, RunID: runID, ActionID: body.ActionID, ExpectedRevision: body.PlanRevision, PlanDigest: body.PlanDigest, QuoteDigest: body.QuoteDigest})
 			if errors.Is(err, imageagent.ErrColorImageReworkConfirmed) {
 				result := gin.H{"code": "COLOR_IMAGE_REWORK_CONFIRMED"}
 				if verified.Run.ID != "" && verified.Run.ID != runID {
@@ -707,6 +714,24 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		if e != nil {
 			err = e
 			break
+		}
+		if g := p.Plan.Set.Gallery; g != nil {
+			if a.verifyChatGallery == nil || p.Run.Status != imageagent.RunStatusAwaitingFinalApproval || p.PendingCommand != nil ||
+				!a.verifyChatGallery(ctx, exec, g, source).bindSelection(exec.TenantID, g, &command) {
+				err = imageagent.ErrRevisionConflict
+				break
+			}
+			if !imageagent.CompleteGalleryStage(p) {
+				err = imageagent.ErrRevisionConflict
+				break
+			}
+			if g.Preview != nil {
+				first, e := a.runs().Get(ctx, g.Preview.RunID)
+				if e != nil || !imageagent.CompleteGalleryStage(first) || !imageagent.GalleryFirstMatches(p, first) {
+					err = imageagent.ErrRevisionConflict
+					break
+				}
+			}
 		}
 		preview, e := a.selections.Preview(ctx, command)
 		if e != nil {
@@ -968,6 +993,13 @@ func (a *fullImageApplication) response(ctx context.Context, p imageagent.RunPro
 	response["candidateSelectionAvailable"] = candidateErr == nil
 	if candidateErr == nil {
 		response["resultDigest"] = candidateDigest
+		if g := p.Plan.Set.Gallery; g != nil && g.Redo == nil {
+			keys := map[string]imageagent.GalleryAlternative{}
+			for _, slot := range p.Slots {
+				keys[slot.Slot.ID] = g.Alternative(slot.Slot.ID)
+			}
+			response["galleryAlternatives"] = keys
+		}
 	}
 	response["confirmationActionId"], response["generationAdmitted"] = "", p.Run.ImageAdmission != nil
 	if snapshot.Derived == nil {

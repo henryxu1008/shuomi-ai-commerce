@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChatPhotoHandoffProvider } from "./ai-workbench/chat-photo-handoff";
 import { FulfillmentNavigation } from "./fulfillment/fulfillment-navigation";
-import { Bell, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Bell, ChevronRight, Menu, X, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { OrganizationSwitcher, workbenchErrorMessage } from "@/components/workbench/organization-switcher";
 import organizationSwitcherStyles from "./organization-switcher.module.css";
@@ -16,11 +16,12 @@ import { SupportLauncher } from "@/components/workbench/support-launcher";
 import { WorkbenchThemeControl } from "@/components/workbench/workbench-theme-control";
 import { WorkbenchAccountPopover } from "@/components/workbench/workbench-account-popover";
 import { ConsoleNavigation } from "@/components/workbench/console/console-navigation";
-import { ModelSettingsSidebar } from "@/components/workbench/account/model-settings-sidebar";
 import { parseCaptureEntry } from "@/app/capture/1688/capture-handoff";
 import { NotificationPopover } from "@/components/workbench/notifications/notification-center";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { modelServicesPath, platformModelServicesPath } from "@/lib/contracts/model-services-navigation";
+import {ModelSettingsNavigation,PlatformSettingsBreadcrumb} from "./account/model-settings-navigation";
+import modelsChrome from "./account/model-settings-shell.module.css";
 import { usesAlignedAccountChrome } from "./account/account-page-route";
 import cockpitTheme from "./cockpit/cockpit-theme.module.css";
 import toolbarStyles from "./workbench-toolbar.module.css";
@@ -202,19 +203,21 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
   const isAccountOverview = pathname === "/workbench/account";
   const usesAlignedLayout = isCockpitRoute || usesAlignedAccountChrome(pathname) || pathname === "/workbench/plans";
   const usesIconToolbar = !isBrowserCaptureRoute;
-  const isModelSettings = pathname===modelServicesPath||pathname===platformModelServicesPath;
+  const modelArea=pathname===platformModelServicesPath?"platform":pathname===modelServicesPath?"enterprise":null;
+  const modelAccess=modelArea==="platform"?permissions.includes("listingkit.platform_admin"):modelArea==="enterprise"&&
+    permissions.some(permission=>["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage"].includes(permission));
   function closeNavigation() { setMobileOpen(false); trigger.current?.focus(); }
   function closeOrganizationSwitcher() { setOrganizationSwitcherOpen(false); }
   return <div onKeyDown={(event) => { if (mobileOpen && !organizationSwitcherOpen && event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); closeNavigation(); } }}>
     <a className="sr-only focus:not-sr-only" href="#console-main">跳到页面内容</a>
-    <div className={usesAlignedLayout ? `console-frame ${cockpitTheme.chrome}` : "console-frame"} data-sidebar-collapsed={sidebarCollapsed || undefined}>
+    <div className={["console-frame",usesAlignedLayout&&cockpitTheme.chrome,modelAccess&&modelsChrome.surface].filter(Boolean).join(" ")} data-sidebar-collapsed={sidebarCollapsed || undefined}>
       <aside className="console-sidebar" id="workbench-desktop-navigation">
         <div className="console-sidebar-head"><Link href="/workbench" className="console-brand" aria-label="硕米智能引擎首页" prefetch={false}><Image src="/console/sumi-logo.png" alt="" width={42} height={42} unoptimized /><span className="console-brand-label"><strong>硕米智能引擎</strong><small>SUMI AI ENGINE</small></span></Link><Button className="console-sidebar-toggle" variant="ghost" size="icon" aria-label={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} title={sidebarCollapsed ? "展开侧栏" : "收窄侧栏"} aria-expanded={!sidebarCollapsed} aria-controls="workbench-desktop-navigation" onClick={onToggleSidebar}>{sidebarCollapsed ? <PanelLeftOpen aria-hidden="true" size={20} /> : <PanelLeftClose aria-hidden="true" size={20} />}</Button></div>
         <Suspense fallback={null}>
-          {isModelSettings?<ModelSettingsSidebar platform={pathname===platformModelServicesPath} permissions={permissions} label="模型设置"/>:
-           <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
-            <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="工作台导航" />
-           </FulfillmentNavigation>}
+           {modelAccess?<ModelSettingsNavigation key={navigationKey} platform={modelArea==="platform"} permissions={permissions}/>:
+            <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
+             <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="工作台导航" />
+            </FulfillmentNavigation>}
         </Suspense>
 
       </aside>
@@ -222,7 +225,10 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
         <header className="console-topbar" data-compact={usesIconToolbar || undefined}>
           <Button ref={trigger} className="md:hidden" variant="ghost" size="icon" aria-controls={MOBILE_NAVIGATION_ID} aria-expanded={mobileOpen} aria-label={mobileOpen ? "关闭工作台导航" : "打开工作台导航"} onClick={() => setMobileOpen((value) => !value)}>{mobileOpen ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}</Button>
           <div className="console-top-context">
-            <p className={isAccountOverview ? "console-tagline console-tagline-compact" : "console-tagline"}>打造属于自己的AI电商团队</p>
+            {modelAccess?<nav className={modelsChrome.context} aria-label="当前位置">
+             {modelArea==="platform"?<span>平台设置</span>:<Link href="/workbench/account/organization" prefetch={false}>企业空间</Link>}
+             <ChevronRight size={13} aria-hidden/><strong>{modelArea==="platform"?<Suspense fallback="平台模型与服务"><PlatformSettingsBreadcrumb/></Suspense>:"模型与服务"}</strong>
+            </nav>:<p className={isAccountOverview ? "console-tagline console-tagline-compact" : "console-tagline"}>打造属于自己的AI电商团队</p>}
           </div>
           <div className={usesIconToolbar ? `console-global-actions ${toolbarStyles.actions}` : "console-global-actions"}>
             <SupportLauncher available={supportAvailable && !context.isSwitching} iconOnly={usesIconToolbar} key={`${context.user?.id ?? ""}:${context.effectiveOrganization?.id ?? ""}:${context.isSwitching}`} />
@@ -251,10 +257,11 @@ function WorkbenchFrame({ sidebarCollapsed, onToggleSidebar, children, pathname,
         {contextConfirmed && context.effectiveOrganization && context.effectiveOrganization.id !== context.homeOrganizationId ? <div className="console-delegation"><DelegatedOperationIndicator effectiveOrganization={context.effectiveOrganization} homeOrganizationId={context.homeOrganizationId} organizations={context.organizations} /></div> : null}
         {mobileOpen ? <div className="console-mobile-nav" id={MOBILE_NAVIGATION_ID}>
           <Suspense fallback={null}>
-            {isModelSettings?<ModelSettingsSidebar platform={pathname===platformModelServicesPath} permissions={permissions} label="移动模型设置" onNavigate={closeNavigation}/>:
-             <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
-              <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="移动工作台导航" onNavigate={closeNavigation} />
-             </FulfillmentNavigation>}
+             {modelAccess?<ModelSettingsNavigation key={navigationKey} platform={modelArea==="platform"} permissions={permissions}
+                label={modelArea==="platform"?"移动平台模型配置":"移动企业模型配置"} onNavigate={closeNavigation}/>:
+              <FulfillmentNavigation enabled={fulfillmentReady} scope={fulfillmentScope} permissions={permissions}>
+               <ConsoleNavigation key={navigationKey} {...navigationProps} ariaLabel="移动工作台导航" onNavigate={closeNavigation} />
+              </FulfillmentNavigation>}
           </Suspense>
         </div> : null}
         <main className="console-content" id="console-main" tabIndex={-1}>{children}</main>

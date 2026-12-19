@@ -433,5 +433,5 @@ func (b *checkpointBuffer) Set(ctx context.Context, key string, data []byte) err
 }
 
 func callID(s *flowState) string {
-	return fmt.Sprintf("%s:step:%d", s.State.RunID, s.State.Usage.Steps)
+	return agent.StepCallID(s.State.RunID, s.State.Usage.Steps)
 }

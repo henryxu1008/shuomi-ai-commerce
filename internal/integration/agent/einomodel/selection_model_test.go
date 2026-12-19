@@ -8,8 +8,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"testing"
 	"time"
 )
@@ -59,4 +62,83 @@ func TestSelectionModelUsesExactConsumerAndFreshAllCandidateDispatchGate(t *test
 	executor.response = `{"Kind":"propose","Candidate":{"Changes":[{"Field":"title","Value":"unauthorized"}]}}`
 	_, err = m.Decide(ctx, in)
 	require.ErrorIs(t, err, agent.ErrModelInvalidOutput)
+}
+
+func TestOwnedDecisionHistoryRequiresSettledSameRunInspection(t *testing.T) {
+	for _, tool := range []commercetool.ToolRef{agentconfig.SelectionInspectToolRef(), agentconfig.ResearchInspectToolRef()} {
+		id := agent.StepCallID("run", 1)
+		first := agent.Observation{Step: 1, CallID: id, InvocationID: id, ObservedUsage: &agent.ObservedUsage{Known: true, Tokens: 30}}
+		receipt := agent.Observation{Step: 2, CallID: agent.StepCallID("run", 2), Tool: tool, AuditStatus: commercetool.AuditStatusRecorded}
+		in := agent.ModelInput{AgentRunID: "run", History: []agent.Observation{first, receipt}}
+		require.True(t, VerifiedDecisionHistory(in, tool))
+		for _, change := range []func(*agent.ModelInput){
+			func(x *agent.ModelInput) { x.AgentRunID = "different" },
+			func(x *agent.ModelInput) { x.History[1].CallID = agent.StepCallID("other", 2) },
+			func(x *agent.ModelInput) { x.History[0].ObservedUsage = &agent.ObservedUsage{} },
+			func(x *agent.ModelInput) { x.History[1].Tool = commercetool.ToolRef{} },
+			func(x *agent.ModelInput) { x.History[1].AuditStatus = "" },
+			func(x *agent.ModelInput) { x.History[0].NotDispatched = true },
+			func(x *agent.ModelInput) { x.History[1].InvocationID = "untrusted" },
+			func(x *agent.ModelInput) { x.History = append(x.History, receipt) },
+			func(x *agent.ModelInput) { x.History = x.History[:1] },
+		} {
+			x := in
+			x.History = []agent.Observation{first, receipt}
+			change(&x)
+			require.False(t, VerifiedDecisionHistory(x, tool))
+		}
+	}
+}
+
+func TestOwnedDecisionClosedActionMapping(t *testing.T) {
+	const interrupt = `{"action":{"Kind":"interrupt","Unresolved":[]}}`
+	const selectionDTO = `{"action":{"Kind":"propose","Unresolved":[],"DomainProposal":{"Kind":"product-selection-v1","Payload":{"overview":"Advice","recommendedItemId":null,"assessments":[{"itemId":"item","advice":"Verify","evidenceIds":["fact"]}]}}}}`
+	const researchDTO = `{"action":{"Kind":"propose","Unresolved":[],"DomainProposal":{"Kind":"market-research-selection-v1","Payload":{"overview":"Advice","overviewEvidenceIds":["fact"],"recommendedCandidateId":null,"assessments":[{"candidateId":"sample","recommendation":"RESEARCH_MORE","advice":"Verify","evidenceIds":["fact"]}]}}}}`
+	for _, tc := range []struct {
+		op          aicapability.Operation
+		good, other string
+	}{
+		{aicapability.OperationProductSelectionDecision, selectionDTO, researchDTO},
+		{aicapability.OperationProductResearchDecision, researchDTO, selectionDTO},
+	} {
+		for _, observed := range []bool{false, true} {
+			f, err := governed.OwnedDecisionFormat(tc.op, observed)
+			require.NoError(t, err)
+			inner, err := governed.UnwrapDecision(tc.op, f, interrupt)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"Kind":"interrupt","Unresolved":[]}`, inner)
+			invalid := []string{
+				tc.other,
+				`{"action":{"Kind":"interrupt"}}`,
+				`{"action":{"Kind":"interrupt","Unresolved":null}}`,
+				`{"action":{"Kind":"interrupt","Unresolved":[],"Unresolved":[]}}`,
+				`{"action":{"Kind":"interrupt","Unresolved":[]},"extra":true}`,
+				strings.Replace(tc.good, "null", `""`, 1),
+				strings.Replace(tc.good, `"overview"`, `"overview":"a","overview"`, 1),
+				strings.Replace(researchDTO, "RESEARCH_MORE", "INVALID", 1),
+			}
+			for _, bad := range invalid {
+				_, err = governed.UnwrapDecision(tc.op, f, bad)
+				require.Error(t, err, bad)
+			}
+			inner, err = governed.UnwrapDecision(tc.op, f, tc.good)
+			if !observed {
+				require.Error(t, err)
+				continue
+			}
+			require.NoError(t, err)
+			action, err := decodeModelAction(inner)
+			require.NoError(t, err)
+			require.NotContains(t, inner, "recommended")
+			if tc.op == aicapability.OperationProductSelectionDecision {
+				proposal, err := selection.ParseProposal(action.DomainProposal.Payload)
+				require.NoError(t, err)
+				require.Empty(t, proposal.RecommendedItemID)
+			} else {
+				proposal, err := analysis.ParseProposal(action.DomainProposal.Payload)
+				require.NoError(t, err)
+				require.Empty(t, proposal.RecommendedCandidateID)
+			}
+		}
+	}
 }

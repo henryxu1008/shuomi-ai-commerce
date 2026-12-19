@@ -252,3 +252,31 @@ func TestModelRoutePricingAdmitsBoundChatImagesThroughApplicationConfig(t *testi
 	_, err = cfg.modelRouteDefinitions()
 	require.Error(t, err, "the binding cannot enable a consumer when private storage is absent")
 }
+
+func TestProviderPresetConfigRequiresExplicitCredentialScope(t *testing.T) {
+	const id = "deepseek-official-chat-v1"
+	c := &Config{ModelRoutePricing: &ModelRoutePricingConfig{}}
+	scopes, err := c.providerPresetScopes()
+	require.NoError(t, err)
+	require.Empty(t, scopes)
+	c.ModelRoutePricing.PresetRegistrationScopes = []providerPresetRegistrationScope{{OrganizationID: "org", Template: id}}
+	_, err = c.providerPresetScopes()
+	require.Error(t, err)
+	c.ChannelCredentials = &ChannelCredentialsConfig{ManagementWriter: &DatabaseConfig{}, ProtectionKeyID: "synthetic", ProtectionKey: "fixture"}
+	scopes, err = c.providerPresetScopes()
+	require.NoError(t, err)
+	require.Len(t, scopes, 1)
+	c.ModelRoutePricing.PresetRegistrationScopes = append(c.ModelRoutePricing.PresetRegistrationScopes, c.ModelRoutePricing.PresetRegistrationScopes[0])
+	_, err = c.providerPresetScopes()
+	require.Error(t, err)
+	c.ModelRoutePricing.PresetRegistrationScopes = []providerPresetRegistrationScope{{OrganizationID: "org", Template: "openai-compatible-mini-v1"}}
+	_, err = c.providerPresetScopes()
+	require.Error(t, err)
+	c.ModelRoutePricing.PresetRegistrationScopes = []providerPresetRegistrationScope{{OrganizationID: "platform-model-channel-owner", Template: id}}
+	_, err = c.providerPresetScopes()
+	require.Error(t, err)
+	c.ModelRoutePricing.PlatformMaintainerOrganization = "trusted"
+	scopes, err = c.providerPresetScopes()
+	require.NoError(t, err)
+	require.Len(t, scopes, 1)
+}

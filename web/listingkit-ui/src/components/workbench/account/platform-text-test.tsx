@@ -1,0 +1,161 @@
+"use client";
+
+import {useId,useLayoutEffect,useRef,useState} from "react";
+import {TestTube2} from "lucide-react";
+import {Button} from "@/components/ui/button";
+import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
+import {miniKey} from "@/lib/contracts/platform-fixed-mini";
+import {routeFact} from "@/lib/contracts/model-route-pricing";
+import {textTestReply,type TextTestResult} from "@/lib/contracts/platform-text-test";
+import {miniReasons,useStoredTestKey} from "./platform-fixed-mini-test";
+import css from "./platform-provider-detail.module.css";
+
+const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
+ ...miniReasons,
+ probe_authentication:"服务商未接受密钥，请核对账号。",
+ probe_permission:"密钥无权使用这个型号。",
+ probe_rate_limit:"服务商限制了请求频率，请稍后再试。",
+ probe_quota:"服务商账号可用额度不足。",
+ probe_invalid_request:"服务商不接受测试参数。",
+ probe_provider_error:"服务商暂时无法响应。",
+ probe_usage_unverified:"暂时不能确认用量。",
+ probe_reply_unverified:"没有收到正常的文字回复。",
+ probe_truncated:"回复达到长度限制，未能完整返回。",
+ "unsupported-protocol":"该账号的接口暂不支持文字测试。",
+ "account-changed":"账号或型号已变化，请刷新后再试。",
+ "not-configured":"此账号尚未启用文本测试。",
+ "price-missing":"官方价目表中未找到适用的价格，请核对型号。",
+ "price-unavailable":"暂时无法获取官方价格，请稍后再试。",
+ "price-expired":"测试报价已失效，请重新测试。",
+ "over-limit":"预计费用或用量超过测试上限。",
+ "not-recorded":"暂未查到原请求的记录。",
+};
+const pending="结果待核实，请查看原测试结果，不会重复发送。";
+const changed="账号或型号已变化，未发送。请刷新页面。";
+// A successful association can advance the model revision before the
+// browser gets the receipt. An older slot permits only a GET for its UUID.
+function pendingVersion(identity:string){
+ const prefix=identity.slice(0,-1)+",";
+ for(let i=0;i<localStorage.length;i++){
+  const slot=localStorage.key(i);
+  if(!slot?.startsWith(prefix))continue;
+  const version=JSON.parse(slot).at(-1);
+  if(routeFact.safeParse(version).success&&slot===prefix+JSON.stringify(version)+"]")return version as string;
+ }
+ return null;
+}
+const priceNotice={
+ automatic:"已关联自动参考价。",
+ manual:"已保留手动参考价。",
+ draft:"已保存参考价草稿，暂不用于企业扣点。",
+ pending:"参考价尚未就绪，可手动补充。",
+};
+function describe(result:TextTestResult){
+ const cause=result.reason&&causes[result.reason];
+ if(result.status==="unknown")return (cause??"")+pending;
+ if(result.status==="unavailable")return (cause??"当前测试条件不满足。")+"未发送。";
+ const detail=[result.latencyMs!==undefined?`${result.latencyMs} 毫秒`:"",
+  result.usage?`输入 ${result.usage.input}、输出 ${result.usage.output} token`:"",
+  result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
+ const outcome=result.status==="verified"?(result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
+  "测试失败，"+(cause??"服务商未能完成测试。");
+ return outcome+detail;
+}
+type Props={
+ scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
+ disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
+};
+export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified}:Props){
+ const description=useId(),active=useRef<AbortController|null>(null);
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ const [priceMessage,setPriceMessage]=useState("");
+ const target=["platform-text-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
+ const identity=JSON.stringify(target);
+ const original=useStoredTestKey(identity,pendingVersion);
+ const slot=JSON.stringify([...target,original??modelVersion]);
+ const stored=useStoredTestKey(slot);
+ const path="/platform-channels/"+connectionId+"/text-test";
+ useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,slot]);
+ async function test(){
+  if(active.current||unavailable||disabled||original==="")return;
+  if(!navigator.locks){setMessage("请在支持安全连接的浏览器中使用测试。");return}
+  const controller=new AbortController(),signal=controller.signal,location=window.location.href;
+  active.current=controller;
+  setBusy(true);setMessage("");setPriceMessage("");
+  const headers={"X-Expected-Member-ID":member};
+  const read=(params:{requestKey:string}|{offerKey:string})=>modelRouteRequest(scope,path+"?"+new URLSearchParams({model,...params}),textTestReply,{headers,signal});
+  function validate(reply:Awaited<ReturnType<typeof read>>,key?:string){
+   const r=reply.result;
+   signal.throwIfAborted();
+   if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||
+      reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||
+      r.status!=="unavailable"&&r.modelVersion!==(original??modelVersion)||(key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable"))
+    throw new ModelRouteError("CONFLICT");
+   return r;
+  }
+  let attempted=stored!==null;
+  try{
+   await navigator.locks.request(identity,{ifAvailable:true},async lock=>{
+    if(signal.aborted)return;
+    if(!lock){setMessage("另一页面正在测试，请稍后查看。");return}
+    if(pendingVersion(identity)!==original||localStorage.getItem(slot)!==stored||original!==null&&stored===null){
+     setMessage("另一页面已更新测试，请查看最新结果。");return
+    }
+    const key=stored===null?crypto.randomUUID():miniKey.parse(stored);
+    async function finish(result:TextTestResult){
+     if((result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(slot)===key)
+      localStorage.removeItem(slot);
+     setMessage(describe(result));
+     if(result.status==="verified"){
+      // A receipt GET has no publication outcome. Always read current facts,
+      // keeping a refresh failure out of the POST recovery path.
+      setPriceMessage(automaticPriceOnly&&result.enterprisePrice==="pending"?"自动参考价尚未就绪，请稍后刷新查看。":
+       result.enterprisePrice?priceNotice[result.enterprisePrice]:"");
+      const refreshed=await onVerified().catch(()=>false);
+      if(!refreshed)setPriceMessage("暂时无法确认当前参考价，请刷新页面查看。");
+     }
+    }
+    const recover=async()=>finish(validate(await read({requestKey:key}),key));
+    if(stored!==null)return recover();
+    const quote=validate(await read({offerKey:key}));
+    if(!quote.offer){setMessage(describe(quote));return}
+    const {id:offerId,quoteToken,quoteExpires}=quote.offer;
+    // The service-type tabs hide the text pane without unmounting it.
+    if(location!==window.location.href){setMessage("页面已切换，未发送。");return}
+    if(Date.parse(quoteExpires)<=Date.now()){setMessage("报价已过期，未发送。请重新测试。");return}
+    // Persist only the id before dispatch. A reload, tab switch or lost response can only look up this id.
+    localStorage.setItem(slot,key);
+    if(localStorage.getItem(slot)!==key)throw new DOMException();
+    attempted=true;
+    try{
+     const reply=await modelRouteRequest(scope,path,textTestReply,{method:"POST",signal,
+      headers:{...headers,"Content-Type":"application/json","Idempotency-Key":key},
+      body:JSON.stringify({model,credentialRevision:revision,modelVersion,expectedMemberId:member,offerId,quoteToken})});
+     await finish(validate(reply,key));
+    }catch(error){
+     if(signal.aborted||error instanceof ModelRouteError&&error.status<500)throw error;
+     await recover();
+    }
+   });
+  }catch(error){
+   if(signal.aborted)return;
+   const code=error instanceof ModelRouteError?error.code:"";
+   setMessage(code==="FORBIDDEN"?"当前账号没有测试权限。":code==="AUTHENTICATION_REQUIRED"?"请重新登录。":
+    attempted?pending:code==="CONFLICT"||code==="ORGANIZATION_CONTEXT_CHANGED"||code==="IDENTITY_CONTEXT_CHANGED"?changed:
+    error instanceof DOMException?"无法保存测试编号，未发送。请允许浏览器保存数据。":"无法核对测试条件，未发送。请稍后再试。");
+  }finally{
+   active.current=null;setBusy(false);
+  }
+ }
+ return <>
+  <Button size="sm" variant="outline" type="button" disabled={!!unavailable||disabled||busy||stored===""||original===""}
+   aria-describedby={description} onClick={event=>{if(event.detail<2)void test()}}>
+   <TestTube2 size={15} aria-hidden/>{busy?"处理中…":stored?"查看测试结果":"测试模型"}
+  </Button>
+  <div className={css.modelTestStatus} id={description}>
+   <span>{unavailable||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
+   <span role="status">{message||(busy?"请稍候…":"")}</span>
+   {priceMessage&&<span>{priceMessage}</span>}
+  </div>
+ </>;
+}

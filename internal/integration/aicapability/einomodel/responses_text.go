@@ -53,6 +53,28 @@ func newResponsesTextComponent(cfg ComponentConfig, guard *GuardedClient) *respo
 }
 
 func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+	response, err := c.generateResponse(ctx, messages, options)
+	if err != nil {
+		return nil, err
+	}
+	return c.responseMessage(ctx, response), nil
+}
+
+func (c *responsesTextComponent) generateResponse(ctx context.Context, messages []*schema.Message, options []model.Option) (*responses.Response, error) {
+	if c.config.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy && c.guard.cfg.plainMessages != nil {
+		if len(options) != 0 || !matchPlainMessages(messages, c.guard.cfg.plainMessages) {
+			return nil, ErrInvalid
+		}
+		wire, err := marshalPlainResponsesWire(c.guard.cfg)
+		if err != nil {
+			return nil, err
+		}
+		response, err := c.service.New(ctx, responses.ResponseNewParams{}, option.WithRequestBody("application/json", wire))
+		if err != nil || response == nil {
+			return nil, ErrOutcomeUnknown
+		}
+		return response, nil
+	}
 	if len(options) != 0 || len(messages) != 2 || messages[0] == nil || messages[1] == nil ||
 		messages[0].Role != schema.System || messages[1].Role != schema.User {
 		return nil, ErrInvalid
@@ -64,10 +86,10 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 			return nil, ErrInvalid
 		}
 	}
-	response, err := c.respond(ctx, messages[0].Content, messages[1].Content)
-	if err != nil {
-		return nil, err
-	}
+	return c.respond(ctx, messages[0].Content, messages[1].Content)
+}
+
+func (c *responsesTextComponent) responseMessage(ctx context.Context, response *responses.Response) *schema.Message {
 	usage := c.guard.Usage()
 	finish, content, failure := "invalid", "", ""
 	switch {
@@ -110,7 +132,7 @@ func (c *responsesTextComponent) Generate(ctx context.Context, messages []*schem
 	// existing executor record and settle a completed upstream attempt.
 	return &schema.Message{Role: schema.Assistant, Content: content, ResponseMeta: &schema.ResponseMeta{
 		FinishReason: finish, Usage: &schema.TokenUsage{PromptTokens: usage.PromptTokens,
-			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}, nil
+			CompletionTokens: usage.CompletionTokens, TotalTokens: usage.TotalTokens}}}
 }
 
 // IsBailianPilotPolicy identifies non-thinking business routes that require a trial grant.
@@ -147,6 +169,8 @@ func fixedResponsesTextFormat(policy string) string {
 		return format
 	}
 	switch policy {
+	case aicapability.PlatformOpenAITextPolicy:
+		return platformOpenAIFormat
 	case aicapability.BailianSkillAuthoringJSONPolicy:
 		return aicapability.BailianSkillAuthoringJSONFormat
 	default:
@@ -172,7 +196,7 @@ func OfficialOpenAIResponsesPolicy(policy string) bool {
 }
 
 func responsesReasoningEffort(policy string) shared.ReasoningEffort {
-	if policy == OpenAIRegisteredResponsesPolicy {
+	if policy == OpenAIRegisteredResponsesPolicy || policy == aicapability.PlatformOpenAITextPolicy {
 		return ""
 	}
 
@@ -219,7 +243,12 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 }
 
 func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) ([]byte, error) {
-	if quote.EffectiveBudget.OutputTokens == 0 || input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 ||
+	platformOpenAI := input.Profile.PlatformOpenAIText()
+	if platformOpenAI && input.ChatPlainReply {
+		return marshalPlainResponsesWire(GuardConfig{ModelID: input.Profile.ModelID, plainMessages: input.PlainMessages(),
+			MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens), MaximumRequestBytes: quote.EffectiveBudget.WireBytes})
+	}
+	if quote.EffectiveBudget.OutputTokens == 0 || !platformOpenAI && input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1 ||
 		aicapability.MultiImageAllocation(input.Budget.AllocationVersion) || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 {
 		return nil, nil
 	}
@@ -228,7 +257,7 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 		Adapter: AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
-	}, input.System, input.Prompt)
+	}, wireSystem(input), input.Prompt)
 	wire, err := request.MarshalJSON()
 	if err != nil || int64(len(wire)) > quote.EffectiveBudget.WireBytes {
 		return nil, aicapability.ErrTextInputLimit
@@ -362,19 +391,27 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		Output             []struct {
 			Type string `json:"type"`
 		} `json:"output"`
-		Usage *struct {
-			Input        *int64 `json:"input_tokens"`
-			Output       *int64 `json:"output_tokens"`
-			Total        *int64 `json:"total_tokens"`
-			InputDetails *struct {
-				Cached *int64 `json:"cached_tokens"`
-			} `json:"input_tokens_details"`
-			Details *struct {
-				Reasoning *int64 `json:"reasoning_tokens"`
-			} `json:"output_tokens_details"`
-		} `json:"usage"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	var u *struct {
+		Input        *int64 `json:"input_tokens"`
+		Output       *int64 `json:"output_tokens"`
+		Total        *int64 `json:"total_tokens"`
+		InputDetails *struct {
+			Cached *int64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		Details *struct {
+			Reasoning *int64 `json:"reasoning_tokens"`
+		} `json:"output_tokens_details"`
 	}
 	if !decodeOfficialUsage(raw, &response) || !matchesResponseModel(response.Model, cfg) || response.ID == "" {
+		return ObservedUsage{}, ""
+	}
+	// An additional billing dimension has no price on the platform text
+	// tariff. Preserve the existing observation contract for all other routes.
+	platform := cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
+	if platform && !decodeClosedSingleImageJSON(response.Usage, &u) ||
+		!platform && response.Usage != nil && !decodeOfficialUsage(response.Usage, &u) {
 		return ObservedUsage{}, ""
 	}
 	nativeContent := cfg.nativeBailianContentDigest != nil
@@ -406,7 +443,10 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 			}
 		}
 	}
-	u := response.Usage
+	if platform && (!fixedMiniResponseEnvelope(raw) || u == nil || u.Input == nil || *u.Input <= 0 || u.InputDetails == nil ||
+		!observedCounter(u.InputDetails.Cached, *u.Input) || !cfg.platformProbeMetering && *u.InputDetails.Cached > 0 && !cfg.platformCachedPrice) {
+		return ObservedUsage{}, response.ID
+	}
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
 	if cfg.estimatedSettlement || cfg.platformProbeMetering || nativeContent {
 		// A trusted counter larger than the requested output limit is an
@@ -419,7 +459,11 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		nativeContent && u.InputDetails != nil && u.InputDetails.Cached != nil && !observedCounter(u.InputDetails.Cached, *u.Input) {
 		return ObservedUsage{}, response.ID
 	}
+	billable := &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: *u.Input, OutputText: *u.Output}
+	if platform && !cfg.platformProbeMetering {
+		billable.MappingVersion = "openai-text-v1"
+		billable.CachedInputText = *u.InputDetails.Cached
+	}
 	return ObservedUsage{PromptTokens: int(*u.Input), CompletionTokens: int(*u.Output), TotalTokens: int(*u.Total), Known: true,
-		BillableUsage: &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1,
-			Complete: true, InputText: *u.Input, OutputText: *u.Output}}, response.ID
+		BillableUsage: billable}, response.ID
 }

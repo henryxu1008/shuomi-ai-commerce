@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
 )
@@ -54,12 +55,34 @@ func TestPlainReplyClosedAnswer(t *testing.T) {
 	}
 }
 func TestPlainReplyHTTP(t *testing.T) {
+	exercisePlainReplyHTTP(t, nil)
+}
+func exercisePlainReplyHTTP(t *testing.T, platform *governed.OrganizationRouteResolver) {
+	exercisePlainProvider(t, platform, "")
+}
+func exercisePlainProvider(t *testing.T, platform *governed.OrganizationRouteResolver, paidModel string) {
 	startIsolatedChatPostgres(t)
 	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
 		plainReply: true,
 		transport: func(t *testing.T, calls *atomic.Int32) http.RoundTripper {
 			return acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
 				n := calls.Add(1)
+				if paidModel == "future-openai" {
+					require.Equal(t, "/v1/responses", req.URL.Path)
+					var body struct {
+						Model string
+						Store bool
+						Input json.RawMessage
+					}
+					require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+					require.Equal(t, paidModel, body.Model)
+					require.False(t, body.Store)
+					require.Contains(t, string(body.Input), "hello")
+					res := httptest.NewRecorder()
+					res.Header().Set("Content-Type", "application/json")
+					res.WriteString(`{"id":"resp_fixture","object":"response","model":"future-openai-2026-10-02","status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Hello there!"}]}],"usage":{"input_tokens":20,"input_tokens_details":{"cached_tokens":12},"output_tokens":10,"output_tokens_details":{"reasoning_tokens":4},"total_tokens":30}}`)
+					return res.Result(), nil
+				}
 				var body struct {
 					Messages []struct{ Role, Content string }
 					Format   json.RawMessage `json:"response_format"`
@@ -68,6 +91,18 @@ func TestPlainReplyHTTP(t *testing.T) {
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 				require.Len(t, body.Messages, int(2*n))
 				require.Equal(t, "system", body.Messages[0].Role)
+				if paidModel != "" {
+					require.Equal(t, registeredPlainReplySystem, body.Messages[0].Content)
+					require.Empty(t, body.Format)
+					require.Equal(t, "/compatible-mode/v1/chat/completions", req.URL.Path)
+					require.Equal(t, "hello", body.Messages[1].Content)
+					res := httptest.NewRecorder()
+					res.Header().Set("Content-Type", "application/json")
+					require.NoError(t, json.NewEncoder(res).Encode(map[string]any{"object": "chat.completion", "id": "fixture", "model": paidModel,
+						"choices": []any{map[string]any{"index": 0, "finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": "Hello there!"}}},
+						"usage":   map[string]int{"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}}))
+					return res.Result(), nil
+				}
 				require.Equal(t, plainReplySystem, body.Messages[0].Content)
 				require.Equal(t, "user", body.Messages[1].Role)
 				require.JSONEq(t, aicapability.PlainReplyFormat, string(body.Format))
@@ -104,6 +139,12 @@ func TestPlainReplyHTTP(t *testing.T) {
 			})
 		},
 		exercise: func(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, _ *collection.Service, calls, plans *atomic.Int32) {
+			if platform != nil {
+				app.plan.routes = platform
+				app.plan.text.Resolve = platform.Resolve
+				limits := &app.plan.agent.config.Limits
+				limits.Currency, limits.CostMicros, limits.Tokens = "USD", 61440, 40960
+			}
 			call := func(method, path, key, body string, status int) []byte {
 				code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
 				require.NoError(t, err)
@@ -121,6 +162,16 @@ func TestPlainReplyHTTP(t *testing.T) {
 			key := uuid.NewString()
 			require.JSONEq(t, `{"code":"NOT_FOUND"}`, string(call("GET", path+"/plain-replies/"+key, "", "", 404)))
 			require.Zero(t, calls.Load(), "lookup must not send the missing message")
+			if platform != nil {
+				// The owned-account fixture deliberately has no points. No platform call
+				// may leave the server until both the organization and member can pay.
+				require.Contains(t, string(call("POST", path+"/messages", uuid.NewString(), text, 409)), "POINTS_INSUFFICIENT")
+				require.Zero(t, calls.Load())
+				require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=10000000 WHERE organization_id='B' AND resource_type='ai_point'").Error)
+				require.Contains(t, string(call("POST", path+"/messages", uuid.NewString(), text, 409)), "POINTS_INSUFFICIENT")
+				require.Zero(t, calls.Load())
+				require.NoError(t, f.owner.Exec("UPDATE saas_member_ai_point_months SET consumed=0 WHERE organization_id='B'").Error)
+			}
 			receipt := call("POST", path+"/messages", key, text, 200)
 			require.Contains(t, string(receipt), `"state":"COMPLETE"`)
 			require.JSONEq(t, string(receipt), string(call("GET", path+"/plain-replies/"+key, "", "", 200)))
@@ -143,9 +194,40 @@ func TestPlainReplyHTTP(t *testing.T) {
 			require.Equal(t, cmd.AssistantMessageID, view.Messages[1].ID)
 			usage, err := app.agent.config.Ledger.ReadModelInvocation(ctx, "B", cmd.PlannerInvocationID)
 			require.NoError(t, err)
-			require.Equal(t, aicapability.ModelUsageOnly, usage.BillingMode)
+			if platform != nil {
+				require.Equal(t, aicapability.ModelPlatformPoints, usage.BillingMode)
+				require.Equal(t, "USD", usage.Currency)
+				require.True(t, usage.UsageKnown)
+				require.Positive(t, usage.EstimatedCostMicros)
+				var balance struct{ Reserved, Consumed int64 }
+				require.NoError(t, f.owner.Table("saas_organization_resource_buckets").Where("organization_id='B' AND resource_type='ai_point'").Take(&balance).Error)
+				require.Zero(t, balance.Reserved)
+				require.NotNil(t, usage.BillableUsage)
+				charged, e := usage.OfficialTariff.SettlementMicropoints(*usage.BillableUsage)
+				require.NoError(t, e)
+				require.Positive(t, charged)
+				require.Equal(t, charged, balance.Consumed)
+				profile, err := app.plan.routes.PlainReplyProfile(ctx, plainReplyRoute("B"))
+				require.NoError(t, err)
+				require.Equal(t, aicapability.ModelPlatformPoints, profile.BillingMode)
+				require.False(t, app.plainReplyPreviewRoute("B", profile))
+			} else {
+				require.Equal(t, aicapability.ModelUsageOnly, usage.BillingMode)
+			}
 			require.EqualValues(t, 30, usage.TotalTokens)
 			require.Equal(t, cmd.InputHash, usage.InputHash)
+			if paidModel != "" {
+				require.Equal(t, paidModel, usage.ModelID)
+				if paidModel == "future-openai" {
+					require.Equal(t, "USD", usage.OfficialTariff.Currency)
+					require.EqualValues(t, 12, usage.BillableUsage.CachedInputText)
+				} else {
+					require.Equal(t, "CNY", usage.OfficialTariff.Currency)
+				}
+				require.EqualValues(t, 20, usage.BillableUsage.InputText)
+				require.EqualValues(t, 10, usage.BillableUsage.OutputText)
+				return
+			}
 			snapshot, err := aicapability.DecodeTextProfileSnapshot(cmd.ModelProfile)
 			require.NoError(t, err)
 			window := []aiworkbench.Message{

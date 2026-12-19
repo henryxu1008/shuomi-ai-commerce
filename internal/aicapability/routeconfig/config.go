@@ -56,12 +56,21 @@ func (s Scope) Valid() bool {
 			_, err := hex.DecodeString(digest)
 			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
 		}
+		if connection, ok := strings.CutPrefix(s.Capability, platformModelDraftPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
+		if connection, ok := strings.CutPrefix(s.Capability, platformSettingsPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
+		if connection, ok := strings.CutPrefix(s.Capability, platformBailianChatDraftPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
 		if connection, ok := strings.CutPrefix(s.Capability, platformRegisteredTextPrefix); ok {
 			return credential.IsRegisteredConnection(connection)
 		}
 		return credential.IsRegisteredConnection(strings.TrimPrefix(s.Capability, "ai.models.platform-channel.")) && strings.HasPrefix(s.Capability, "ai.models.platform-channel.")
 	}
-	if IsEnterpriseBailianCatalogDraftScope(s) || s.Capability == RegisteredPlainChatCapability {
+	if s.Capability == RegisteredPlainChatCapability || IsEnterpriseBailianCatalogDraftScope(s) {
 		return true
 	}
 	switch aicapability.Operation(s.Capability) {
@@ -172,7 +181,10 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	PlatformModelSettingsDrafts         *PlatformModelSettingsDrafts         `json:"platformModelSettingsDrafts,omitempty"`
 	RegisteredPlainChat                 *RegisteredPlainChat                 `json:"registeredPlainChat,omitempty"`
+	PlatformModelDraft                  *PlatformModelDraft                  `json:"platformModelDraft,omitempty"`
+	PlatformBailianChatDrafts           *PlatformBailianChatDrafts           `json:"platformBailianChatDrafts,omitempty"`
 	EnterpriseBailianCatalogDrafts      *EnterpriseBailianCatalogDraftRecord `json:"enterpriseBailianCatalogDrafts,omitempty"`
 	PlatformTextSellingPointsGrant      *PlatformTextPurposeGrant            `json:"platformTextSellingPointsGrant,omitempty"`
 	PlatformTextDescriptionGrant        *PlatformTextPurposeGrant            `json:"platformTextDescriptionGrant,omitempty"`

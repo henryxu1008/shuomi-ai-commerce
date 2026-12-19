@@ -3,6 +3,7 @@ package routeconfiguration
 import (
 	"context"
 	"errors"
+	"slices"
 
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -13,9 +14,10 @@ import (
 // text models. They share the credential, authorization and management UI,
 // not the previous publication's identity, price or billing qualification.
 type PlatformRegisteredTextView struct {
-	Revision    string                `json:"revision"`
-	Models      []d.PlatformTextModel `json:"models"`
-	Unavailable bool                  `json:"unavailable,omitempty"`
+	EnterpriseOrganizations *[]string             `json:"enterpriseOrganizations,omitempty"`
+	Revision                string                `json:"revision"`
+	Models                  []d.PlatformTextModel `json:"models"`
+	Unavailable             bool                  `json:"unavailable,omitempty"`
 }
 
 func officialAdditionalTextConnection(row credential.ManagedConnection) bool {
@@ -26,11 +28,30 @@ func officialAdditionalTextConnection(row credential.ManagedConnection) bool {
 		row.BaseURL == credential.OfficialOpenAIBaseURL && row.Region == "global"
 }
 
+func (s *PlatformChannels) hasOpenAIEnterpriseChannel(conn string) bool {
+	target := s.FixedMiniPurposes
+	return s.TextTests != nil && s.TextTests.cfg.OpenAIEnterpriseText && target != nil && target.Valid() && target.ConnectionID == conn
+}
+func (s *PlatformChannels) openAIEnterpriseAccount(conn string, rev int64) bool {
+	return s.hasOpenAIEnterpriseChannel(conn) && s.FixedMiniPurposes.CredentialRevision == rev &&
+		slices.Contains(s.TextTests.cfg.Accounts, TextTestAccount{ConnectionID: conn, Provider: "openai", CredentialRevision: rev})
+}
+
 func (s *PlatformChannels) registeredTextView(ctx context.Context, row credential.ManagedConnection) *PlatformRegisteredTextView {
 	if !officialAdditionalTextConnection(row) {
 		return nil
 	}
 	out := &PlatformRegisteredTextView{Revision: d.NoRevision, Models: []d.PlatformTextModel{}}
+	if s.hasOpenAIEnterpriseChannel(row.ConnectionID) {
+		orgs := []string{}
+		if s.openAIEnterpriseAccount(row.ConnectionID, row.Revision) && row.Enabled && row.KeyPresent {
+			now := s.Catalog.now()
+			if !now.Before(s.TextTests.cfg.From) && now.Before(s.TextTests.cfg.Until) {
+				orgs = append(orgs, s.FixedMiniPurposes.OrganizationID)
+			}
+		}
+		out.EnterpriseOrganizations = &orgs
+	}
 	release, rev, err := readPlatformChannelInScope(ctx, s.Reader, row.ConnectionID, true)
 	if errors.Is(err, d.ErrNotFound) {
 		return out

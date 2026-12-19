@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type {platformChannelList} from "@/lib/contracts/platform-model-channels";
 import type {routeCurrent} from "@/lib/contracts/model-route-pricing";
+import {canonicalSetupBase} from "@/lib/contracts/channel-credentials";
 import {grsaiChinaImageURL} from "@/lib/contracts/managed-model-channels";
 
 type Row=z.infer<typeof platformChannelList>["channels"][number];
@@ -15,9 +16,18 @@ export function platformProviderImageServices(c:Row["connection"]):PlatformImage
  const t=c.registration.template;
  if(t==="openai-mini-v1"&&c.provider==="openai"&&c.channel==="openai-direct"&&c.region==="global"&&c.baseUrl==="https://api.openai.com/v1")return ["planning","openai"];
  if(t==="grsai-responses-v1"&&c.provider==="grsai"&&c.channel==="grsai-responses"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com/v1")return ["planning"];
- if(t==="bailian-responses-v1"&&c.provider==="bailian"&&c.channel==="bailian-responses"&&c.region==="cn-beijing"&&c.baseUrl&&/^https:\/\/[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cn-beijing\.maas\.aliyuncs\.com\/compatible-mode\/v1$/.test(c.baseUrl))return ["planning"];
+ if(t==="bailian-responses-v1"&&c.provider==="bailian"&&c.channel==="bailian-responses"&&c.region==="cn-beijing"&&c.baseUrl&&canonicalSetupBase("platform-bailian-text-setup-v1",c.baseUrl)===c.baseUrl)return ["planning"];
  if(t==="platform-grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-platform-product-image"&&c.region==="cn"&&c.baseUrl===grsaiChinaImageURL)return ["grsai"];
  return [];
+}
+
+// The server can narrow management scope, never extend the client’s protocol checks.
+export function accountImageServices(row:Row):PlatformImageService[]{
+ const capabilities=row.services;
+ const templates=platformProviderImageServices(row.connection);
+ if(!capabilities)return templates;
+ return templates.filter(mode=>mode==="planning"?capabilities.vision==="platform-default":
+   mode==="grsai"?capabilities.images==="platform-option":capabilities.images==="platform-default");
 }
 
 // A shared OpenAI tariff is shared only by eligible OpenAI accounts. The
@@ -42,7 +52,7 @@ function matchesImagePrice(c:Row["connection"],p:Snapshot["prices"][number],mode
 }
 
 export function platformImageSettingsEntries(rows:Row[],prices:Snapshot["prices"],imagePriceTime:number,mode:PlatformImageService){
- const officialChannels=rows.filter(({connection})=>platformProviderImageServices(connection).includes(mode));
+ const officialChannels=rows.filter(row=>accountImageServices(row).includes(mode));
  const imageChannels=officialChannels.map(item=>item.connection).filter(channel=>channel.enabled&&channel.keyPresent);
  const imagePrices=prices.filter(p=>Date.parse(p.effectiveFrom)<=imagePriceTime&&imagePriceTime<Date.parse(p.effectiveUntil)&&
   imageChannels.some(c=>matchesImagePrice(c,p,mode)));

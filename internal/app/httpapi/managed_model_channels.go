@@ -9,12 +9,34 @@ import (
 
 	"github.com/gin-gonic/gin"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 )
+
+// Only the same server-owned eligibility predicate used by create can
+// reveal an addable preset. This contains no key/account/model facts.
+func projectPresetRegistrationTemplates(response gin.H, manager *credential.Management, owner string, canWrite bool) {
+	if !canWrite || manager == nil {
+		return
+	}
+	var templates []gin.H
+	for _, template := range providerpreset.Templates() {
+		if !manager.CanRegisterPreset(owner, template) {
+			continue
+		}
+		p, ok := providerpreset.Lookup(template)
+		if ok {
+			templates = append(templates, gin.H{"template": template, "baseUrl": p.BaseURL()})
+		}
+	}
+	if len(templates) > 0 {
+		response["presetRegistrationTemplates"] = templates
+	}
+}
 
 func (m modelRoutePricingModule) managedChannelRoutes() []httproute.Descriptor {
 	var routes []httproute.Descriptor
@@ -114,8 +136,9 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		response := gin.H{
 			"organizationId": org, "channels": channels, "bindings": bindings, "bindingTemplates": bindingTemplates,
 			"canSave": canSave && manager.CanRegister(), "canRename": manager.CanRegister(), "canAttach": managed != nil, "bindingReadiness": readiness,
-			"providerOperations": m.providerOperations(ctx, id, false), "modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
+			"providerOperations": m.providerOperations(ctx, id, false, channels), "modelQueryTargets": m.modelQueryTargets(ctx, id, channels),
 		}
+		projectPresetRegistrationTemplates(response, manager, org, canSave)
 		catalogWritable := canSave && manager.CanRegisterEnterpriseBailian(org)
 		if catalogWritable {
 			response["bailianAccountAvailable"] = true

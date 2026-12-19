@@ -1,6 +1,6 @@
 "use client";
 
-import {ShotList} from "./chat-gallery";
+import {ExpansionSummary,ShotList} from "./chat-gallery";
 import Image from "next/image";
 import {useMemo,useState} from "react";
 import {Check,Pencil,Sparkles} from "lucide-react";
@@ -24,6 +24,30 @@ type Product=DraftCopy["form"];
 const reviewLabels={covered:"已有场景图",unnecessary:"无需补场景图",unsure:"场景图还需确认",photograph:"建议实拍场景图"};
 const money=(v:string)=>Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:20,useGrouping:false});
 
+// A store choice is context, never a request to read inventory or start a draft.
+// This component lives only for one reviewable, unchanged card.
+function ReviewActions({scope,message,member,path,revision,product,canSubmit,suggestedStoreId,proceed}:{
+ scope:AIScope;message:string;member:string;path:string;revision:number;product:OwnIntakeBody;
+ canSubmit:boolean;suggestedStoreId?:string;proceed:(selection:OwnShopifyPreview|"save")=>void;
+}){
+ const [listing,setListing]=useState(false);
+ const [store,setStore]=useState(suggestedStoreId);
+ const [location,setLocation]=useState<{store:string;hash:string}>();
+ if(!listing||!canSubmit)return <div className="flex flex-wrap items-center gap-2">
+  <Button type="button" onClick={()=>proceed("save")}>确认并保存到我的数据</Button>
+  {canSubmit&&<Button type="button" variant="outline" onClick={()=>setListing(true)}>准备刊登</Button>}
+ </div>;
+ return <>
+  <div className="flex justify-end">
+   <Button type="button" size="sm" variant="ghost" onClick={()=>{
+    setLocation(undefined);setStore(suggestedStoreId);setListing(false);
+   }}>取消刊登预览</Button>
+  </div>
+  <ChatOwnShopifyPreview {...{scope,message,member,path,revision,product,location,setLocation}} storeId={store}
+   choose={id=>{setLocation(undefined);setStore(id)}} disabled={false} confirm={proceed}/>
+ </>;
+}
+
 export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,skipPics,setSkipPics,scope,message,proposal,busy,recoverMedia,staged,mediaKey,save}:Props){
  const [opened]=useState(()=>openProposal(proposal,mediaKey));
  const [form,setForm]=useState(()=>opened?.copy?.form??emptyProduct());
@@ -32,8 +56,6 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
  const [choosing,setChoosing]=useState(false);
  const [answer,setAnswer]=useState("");
  const unsent=!!answer.trim();
- const [location,setLocation]=useState<{store:string;hash:string}>();
- const [chosen,setChosen]=useState<{id:string;suggestion?:string}>();
  const [expanded,setExpanded]=useState(false);
  const [manual,setManual]=useState(false);
  const [edit,setEdit]=useState<Question>();
@@ -88,14 +110,14 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
   !missingFields(generated).length&&!choosing&&!expanded&&!draft.referencesPending;
  const needs=[!product.title.trim()&&"商品名称",(!rows.length||rows.some(r=>!r.price||!r.currency))&&"售价和币种",
   (!rows.length||rows.some(r=>!r.stock))&&"库存（可选）"].filter(Boolean).join("、");
- const autoPreview=!!(ready&&canSubmit&&proposal);
+ const canReview=!!(ready&&proposal&&!locked&&!unsent);
  let productBody:OwnIntakeBody|undefined;
- if(autoPreview&&generated){
+ if(canReview&&generated){
   try{productBody=summarySave({...copy,form:generated})}catch{/* Invalid values remain editable. */}
  }
- async function prepareDraft(selection:OwnShopifyPreview|"manual"){
-  const confirmation=selection==="manual"?undefined:selection;
-  if(confirmation&&(!autoPreview||confirmation.revision!==draft.revision||confirmation.messageId!==message))return;
+ async function confirmProduct(selection:OwnShopifyPreview|"manual"|"save"){
+  const confirmation=typeof selection==="string"?undefined:selection;
+  if(confirmation&&(!canReview||!canSubmit||confirmation.revision!==draft.revision||confirmation.messageId!==message))return;
   if(unsent||locked||!ready||!generated||!preview||!result)return;
   setError("");
   try{
@@ -103,6 +125,7 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
    const checked=await session.adoptAndPrepare(summaryFields(result),preview,generated,body);
    if(!checked)return;
    reply?.close();
+   if(selection==="save"){save(checked);return}
    setSkipPics(true);
    save(checked,{confirmation,images:checked.images.map(image=>image.url),auto:!!confirmation,variants:activeRows(generated).map(r=>({
     sku:r.sku,price:r.price,currency:r.currency,images:r.images
@@ -166,7 +189,7 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
    {!!photos.length&&<div className="flex min-w-0 gap-2 overflow-x-auto">
     {photos.map((url,i)=><figure key={url} className="relative w-16 shrink-0 sm:w-20">
      <Image unoptimized src={"/api/image-proxy?url="+encodeURIComponent(url)} alt={"商品图片 "+(i+1)} width={80} height={80} className="aspect-square rounded-lg border bg-white object-contain"/>
-     {preview&&<span className="absolute left-0 top-0 rounded bg-black/65 px-1 text-xs text-white">原图 {copy.input.photos.findIndex(p=>p.url===url)+1}</span>}
+     {(preview||gallery)&&copy.input.photos.some(p=>p.url===url)&&<span className="absolute left-0 top-0 rounded bg-black/65 px-1 text-xs text-white">原图 {copy.input.photos.findIndex(p=>p.url===url)+1}</span>}
      {photoLabel(url)!=="商品图"&&<figcaption className="absolute inset-x-0 bottom-0 max-h-full overflow-auto rounded-b-lg bg-black/65 py-0.5 text-center text-xs text-white">{photoLabel(url)}</figcaption>}
     </figure>)}
    </div>}
@@ -210,9 +233,12 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
 
   </>}
   {gallery&&<aside className="space-y-1 rounded-xl border bg-muted/30 px-3 py-2">
+   {result?.expansion?<ExpansionSummary plan={result.expansion} sources={result.expansion.frames.map(f=>copy.input.photos.findIndex(p=>p.hash===f.id)+1)}/>:<>
    <p className="font-medium">商品套图 · {gallery.some(s=>s.decision==="recommend")?"建议补 "+gallery.filter(s=>s.decision==="recommend").length+" 张":"无需生成新图"}</p>
    {gallery.some(s=>s.decision==="recommend")&&<p className="text-xs text-muted-foreground">保存后可以先生成一张，确认效果再继续。</p>}
-   <ShotList shots={gallery}/>
+   <p className="text-xs text-muted-foreground">想再加图？告诉我总张数和风格，例如「扩充到 8 张，暖色家居风」。</p>
+   </>}
+   <ShotList shots={gallery} primary={copy.input.photos.findIndex(p=>p.url===product.commonImages[0])+1}/>
   </aside>}
   {assessment&&<p className="text-sm leading-relaxed"><strong className="font-medium">{reviewLabels[assessment.decision]}</strong> · {assessment.value} <span className="text-xs text-muted-foreground">（{evidence({sources:[assessment.id]})}）</span></p>}
   {suggestPictures&&
@@ -256,12 +282,11 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
    {result?.questions?.map((q,i)=><p key={i}>{q.value}</p>)}
    {ready&&<>
     {rows.some(r=>!r.sku)&&<p className="text-xs text-muted-foreground">已为缺少编码的规格预填商品编码。</p>}
-    {autoPreview&&proposal&&(productBody?<ChatOwnShopifyPreview {...{scope,message}} path={proposal.path} member={proposal.member}
-      storeId={chosen?.suggestion===suggestedStoreId&&chosen?chosen.id:suggestedStoreId}
-      choose={id=>{setLocation(undefined);setChosen({id,suggestion:suggestedStoreId})}}
-      {...{location,setLocation}}
-      revision={draft.revision} product={productBody} disabled={locked||unsent} confirm={value=>void prepareDraft(value)}/>:
-      <p role="alert">请先核对商品规格、价格和配图，补充后会自动更新预览。</p>)}
+    {canReview&&proposal&&(productBody?<ReviewActions
+     key={JSON.stringify([scope.organizationId,scope.userId,proposal.member,proposal.path,message,draft.revision,draft.proposal?.digest,suggestedStoreId,!!canSubmit])}
+     {...{scope,message,suggestedStoreId}} member={proposal.member} path={proposal.path} revision={draft.revision}
+     product={productBody} canSubmit={!!canSubmit} proceed={selection=>void confirmProduct(selection)}/>:
+     <p role="alert">请先核对商品规格、价格和配图。</p>)}
    </>}
    {unsent&&<p role="status">还有商品补充未发送，请先发送或清空内容。</p>}
   </>}
@@ -281,7 +306,7 @@ export function ChatProductSummary({reply,canList,canSubmit,suggestedStoreId,ski
     {ready?<details className="w-full text-xs">
      <summary className="w-fit cursor-pointer text-muted-foreground">更多编辑选项</summary>
      <div className="mt-2 flex flex-wrap gap-2">
-      <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal" disabled={locked||unsent} onClick={()=>void prepareDraft("manual")}>保存商品，手动设置 Shopify 售价、配图或首次库存</Button>
+      <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal" disabled={locked||unsent} onClick={()=>void confirmProduct("manual")}>保存商品，手动设置 Shopify 售价、配图或首次库存</Button>
       {editActions}
      </div>
     </details>:editActions}

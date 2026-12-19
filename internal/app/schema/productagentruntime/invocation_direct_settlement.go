@@ -45,7 +45,7 @@ func PrepareInvocationSharedDispatch(ctx context.Context, db *gorm.DB) (Result, 
 		direct := invocationContractWithSettlement(base)
 		if tx.Migrator().HasColumn("ai_invocations", aistore.SharedDispatchAccountColumn) {
 			result.Outcome = "ALREADY_READY"
-			return verifyInvocationPreparation(tx, invocationContractWithSharedDispatch(direct))
+			return verifyInvocationPreparation(tx, existingInvocationContract(tx, base))
 		}
 		if err := verifyInvocationPreparation(tx, direct); err != nil {
 			return err

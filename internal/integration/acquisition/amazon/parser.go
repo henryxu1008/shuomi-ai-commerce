@@ -230,31 +230,10 @@ func ParseProduct(raw, site, asin string, at time.Time) (dataacquisition.Evidenc
 		availability = byID(doc, "availability-feature")
 	}
 	e.Availability = stockState(textOf(availability))
-	var priceText string
-	for _, id := range []string{"corePriceDisplay_desktop_feature_div", "corePrice_feature_div", "apex_desktop", "priceblock_ourprice", "priceblock_dealprice"} {
-		root := byID(doc, id)
-		if root == nil {
-			continue
-		}
-		p := walk(root, func(v *html.Node) bool {
-			return hasClass(v, "a-offscreen") && v.Parent != nil && hasClass(v.Parent, "a-price") && !hasClass(v.Parent, "a-text-price")
-		})
-		if p != nil {
-			priceText = textOf(p)
-		} else if strings.HasPrefix(id, "priceblock_") {
-			priceText = textOf(root)
-		}
-		if priceText != "" {
-			break
-		}
+	e.Price, e.Currency = detailOffer(doc, site, asin)
+	if e.Price > 0 && !uniqueDetailAttributes(raw) {
+		e.Price, e.Currency = 0, ""
 	}
-	if priceText == "" {
-		p := walk(doc, func(v *html.Node) bool {
-			return hasClass(v, "a-offscreen") && v.Parent != nil && hasClass(v.Parent, "a-price") && !hasClass(v.Parent, "a-text-price")
-		})
-		priceText = textOf(p)
-	}
-	e.Price, e.Currency = parsePrice(priceText, site)
 	for _, id := range []string{"feature-bullets", "productDetails_techSpec_section_1", "productDetails_detailBullets_sections1"} {
 		if value := textOf(byID(doc, id)); value != "" && len(value) < 16000 {
 			e.Attributes[id] = value

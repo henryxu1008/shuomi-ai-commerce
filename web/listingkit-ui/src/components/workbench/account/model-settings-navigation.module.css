@@ -1,0 +1,17 @@
+.navigation { display:grid; align-content:start; gap:13px; padding-block:6px 14px; min-width:0; }
+.group { display:grid; gap:3px; min-width:0; }
+.group p { margin:8px 12px 3px; font-size:12px; color:var(--muted-foreground); }
+.navigation :is(a,button) {
+ display:flex; align-items:center; gap:11px; min-height:42px; padding:7px 12px;
+ text-align:start; border-radius:9px; color:var(--foreground); font-size:14px; overflow-wrap:anywhere;
+}
+.navigation :is(a,button) svg { flex:none; }
+.navigation :is(a,button):hover { background:var(--muted); }
+.navigation a[aria-current="page"] { background:var(--accent); color:var(--primary); font-weight:650; }
+.navigation :is(a,button):focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
+.navigation button { cursor:pointer; }
+:global([data-sidebar-collapsed]) :global(.console-sidebar) .navigation :is(a,button) { padding-inline:0;justify-content:center; }
+:global([data-sidebar-collapsed]) :global(.console-sidebar) .navigation :is(span,p) { display:none; }
+.help { display:grid; gap:8px; }
+.help p { color:var(--muted-foreground); }
+.help h3 { font-weight:650; margin-top:8px; }

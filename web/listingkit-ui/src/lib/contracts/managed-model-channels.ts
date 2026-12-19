@@ -1,8 +1,8 @@
 import {providerOperations} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
+import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,legacyChannelTemplate,managedConnection,modelQueryTargets,presetRegistrationTemplates,presetRegistrationIntent,hasPresetCreateIdentity,validPresetCreateRequest,isPlatformTextSetupTemplate} from "./channel-credentials";
 import {beijingWorkspace,enterpriseBailianCatalogTemplate,enterpriseBailianConnection,enterpriseBailianModelID} from "./enterprise-bailian-catalog";
-import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,managedConnection,modelQueryTargets} from "./channel-credentials";
 
 const connectionID=z.string().regex(/^uc-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
 const bindingID=z.string().regex(/^um-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
@@ -16,12 +16,12 @@ const bailianDraftView=z.strictObject({revision:routeFact,models:z.array(bailian
 export const enterpriseBailianDraftInput=z.strictObject({...member,model:enterpriseBailianModelID,expectedRevision:routeFact,expectedCredentialRevision:revision});
 export const enterpriseBailianDraftReceipt=z.strictObject({...receipt,result:bailianDraft.extend({connectionId:enterpriseBailianConnection})});
 export type EnterpriseBailianDraftView=z.infer<typeof bailianDraftView>;
-const binding=z.strictObject({organizationId:routeFact,bindingId:bindingID,connectionId:connectionID,template:channelTemplate,enabled:z.boolean()});
+const binding=z.strictObject({organizationId:routeFact,bindingId:bindingID,connectionId:connectionID,template:legacyChannelTemplate,enabled:z.boolean()});
 const registeredConnection=managedConnection.refine(c=>connectionID.safeParse(c.connectionId).success&&c.baseUrl&&
  c.registration?.connectionId===c.connectionId&&c.registration.organizationId===c.organizationId);
 export const managedChannels=z.strictObject({
  organizationId:routeFact,channels:z.array(registeredConnection).max(128),bindings:z.array(binding).max(128),
- bindingTemplates:z.array(channelTemplate).max(2),canSave:z.boolean(),canRename:z.boolean(),canAttach:z.boolean(),
+ bindingTemplates:z.array(legacyChannelTemplate).max(2),presetRegistrationTemplates,canSave:z.boolean(),canRename:z.boolean(),canAttach:z.boolean(),
  grsaiImageRegistration:z.boolean().optional(),
  toapisImageRegistration:z.boolean().optional(),
  bailianAccountAvailable:z.literal(true).optional(),
@@ -39,7 +39,8 @@ export const managedChannels=z.strictObject({
 export const grsaiChinaImageURL="https://grsai.dakka.com.cn";
 export const createChannel=z.strictObject({...member,input:z.strictObject({
  template:channelTemplate,name:channelName,baseUrl:channelBaseUrl.optional(),workspace:beijingWorkspace.optional(),account:channelName.optional(),apiKey:channelAPIKey,
-}).refine(v=>v.template===enterpriseBailianCatalogTemplate?!!v.workspace&&!v.baseUrl&&!v.account:
+}).refine(validPresetCreateRequest).refine(v=>!isPlatformTextSetupTemplate(v.template)).refine(v=>
+ v.template===enterpriseBailianCatalogTemplate?!!v.workspace&&!v.baseUrl&&!v.account:
  !v.workspace&&(v.template==="openai-compatible-mini-v1"?!!v.baseUrl:!v.baseUrl||v.template==="grsai-product-image-v1"&&v.baseUrl===grsaiChinaImageURL))});
 export const renameChannel=z.strictObject({...member,input:z.strictObject({name:channelName,expectedRevision:revision})});
 export const editBinding=z.strictObject({...member,input:z.discriminatedUnion("action",[
@@ -47,17 +48,17 @@ export const editBinding=z.strictObject({...member,input:z.discriminatedUnion("a
  z.strictObject({action:z.literal("disable"),expectedRevision:revision,bindingId:bindingID}),
 ])});
 export const createChannelReceipt=z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:registeredConnection})})
- .refine(r=>r.result.registration.organizationId===r.organizationId&&r.result.connection.organizationId===r.organizationId&&
+ .refine(r=>hasPresetCreateIdentity(r.result)&&r.result.registration.organizationId===r.organizationId&&r.result.connection.organizationId===r.organizationId&&
   r.result.connection.connectionId===r.result.registration.connectionId&&r.result.connection.revision==="1"&&r.result.registration.revision==="1");
 export const renameChannelReceipt=z.strictObject({...receipt,result:channelRegistration}).refine(r=>r.result.organizationId===r.organizationId);
 export const editBindingReceipt=z.strictObject({...receipt,result:binding}).refine(r=>r.result.organizationId===r.organizationId);
 
 export const managedChannelPending=z.strictObject({
  key:z.uuid(),userId:routeFact,organizationId:routeFact,memberId:routeFact,
- operation:z.enum(["create","name","models","bailian-drafts"]),connectionId:connectionID.optional(),
+ operation:z.enum(["create","name","models","bailian-drafts"]),connectionId:connectionID.optional(),presetRegistration:presetRegistrationIntent.optional(),
  bailianCreate:z.strictObject({name:channelName,workspace:beijingWorkspace}).optional(),
  bailianDraft:enterpriseBailianDraftInput.omit({expectedMemberId:true}).optional(),
-}).refine(v=>(v.operation==="create"?!v.connectionId:!!v.connectionId&&!v.bailianCreate)&&
+}).refine(v=>(v.operation==="create"?!v.connectionId&&!(v.bailianCreate&&v.presetRegistration):!!v.connectionId&&!v.bailianCreate&&!v.presetRegistration)&&
  (v.operation==="bailian-drafts")===!!v.bailianDraft);
 export type ManagedChannelPending=z.infer<typeof managedChannelPending>;
 export type ManagedChannelReceipt=z.infer<typeof createChannelReceipt>|z.infer<typeof renameChannelReceipt>|z.infer<typeof editBindingReceipt>|z.infer<typeof enterpriseBailianDraftReceipt>;

@@ -109,7 +109,7 @@ export function ChatOwnShopifyPreview({scope,product,message,member,path,revisio
        <p className="text-xs text-muted-foreground">可直接回复修改。确认后会保存商品和所选原图，创建草稿并回查{preview.draft.initialInventory?"商品和各规格库存":""}，不会上架。</p>
        <Button className="w-fit max-w-full" disabled={disabled} onClick={()=>confirm(preview)}>确认创建 Shopify 草稿</Button>
       </>}
-    </>:<div role="alert">暂时无法预览。请核对店铺授权、售价币种和规格配图，修改后会自动更新。 {refresh}</div>)}
+    </>:<div role="alert">暂时无法预览。请核对店铺授权、售价币种和规格配图，修改后请重新准备刊登。 {refresh}</div>)}
    </>}
  </section>;
 }

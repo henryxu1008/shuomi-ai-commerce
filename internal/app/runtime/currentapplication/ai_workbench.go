@@ -21,6 +21,7 @@ import (
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
 	RegisteredOfficialResponsesModels []modelconfig.RegisteredOfficialResponsesModel `json:"registeredOfficialResponsesModels,omitempty"`
+	AllowManualChatCompletions        bool                                           `json:"allowManualChatCompletions,omitempty"`
 	RegisteredPlainChatEnabled        bool                                           `json:"registeredPlainChatEnabled,omitempty"`
 	PlainReplyOrganizationID          string                                         `json:"plainReplyOrganizationId,omitempty"`
 	OwnProductAnalysis                *aiworkbench.OwnProductAnalysis                `json:"ownProductAnalysis,omitempty"`
@@ -32,6 +33,7 @@ type AIWorkbenchConfig struct {
 	OwnProductIntakeEnabled           bool                                           `json:"ownProductIntakeEnabled,omitempty"`
 	Enabled                           bool                                           `json:"enabled"`
 	ContentTasks                      bool                                           `json:"contentTasks,omitempty"`
+	ShopTitleReceipts                 bool                                           `json:"shopTitleReceipts,omitempty"`
 	ConversationOnly                  bool                                           `json:"conversationOnly"`
 	AllowedOrganizationIDs            []string                                       `json:"allowedOrganizationIds,omitempty"`
 	Database                          DatabaseConfig                                 `json:"database"`
@@ -50,6 +52,10 @@ type AIWorkbenchConfig struct {
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+	if w.ShopTitleReceipts && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || !cfg.ProductCollections ||
+		cfg.StoreCenter == nil || !cfg.StoreCenter.Enabled || cfg.StoreCenter.Shopify == nil) {
+		return errors.New("Shopify title receipts require enabled content Chat, current Product Collections and the existing Shopify Store owner")
 	}
 	if trial := w.OwnProductAnalysis; trial != nil && (!trial.Valid() || !w.Enabled || !w.OwnProductIntakeEnabled || w.ConversationOnly ||
 		!w.ContentTasks || w.ChatImageStorage == nil || !cfg.StorageCapacity || cfg.SourceMedia == nil ||
@@ -91,6 +97,9 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	}
 	if org := w.PlainReplyOrganizationID; org != "" && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.ModelRoutePricing == nil || !slices.Contains(w.AllowedOrganizationIDs, org) || w.PlanningTextPolicies[org].Profile.PromptVersion == "") {
 		return errors.New("ordinary Chat replies require an admitted organization with current model pricing")
+	}
+	if w.AllowManualChatCompletions && !w.RegisteredPlainChatEnabled {
+		return errors.New("manual Chat Completions requires registered plain chat")
 	}
 	if len(w.RegisteredOfficialResponsesModels) > 0 && (!w.RegisteredPlainChatEnabled || !modelconfig.ValidRegisteredOfficialResponsesModels(w.RegisteredOfficialResponsesModels)) {
 		return errors.New("registered official OpenAI Responses needs an enabled ordinary Chat and unique text-streaming model evidence")

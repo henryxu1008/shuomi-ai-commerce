@@ -66,6 +66,51 @@ it("never claims changed material on a mismatched reply receipt",async()=>{
  await screen.findByText(/还没有确认本次操作的结果/);
  expect(f.api.mock.calls.map(([v])=>v.body?.kind)).toEqual([undefined,"edit"]);
 });
+it("keeps a complete proposal local even with a suggested shop, saves once and does not hand off",async()=>{
+ const onListing=vi.fn(),itemId=crypto.randomUUID();
+ const clean={...copy,input:{...copy.input,notes:notes+"，先不刊登"}};
+ const draft={revision:2,copy:clean,request:crypto.randomUUID(),proposal,available:true};
+ f.api.mockResolvedValueOnce(view(draft))
+  .mockImplementationOnce(async({key,body})=>view({...draft,revision:3,copy:{...clean,form:body.form},adopted:body.select.fields,lastAction:key}))
+  .mockImplementationOnce(async({key,body})=>view({...draft,revision:4,copy:{...clean,form:body.form},lastAction:key}))
+  .mockResolvedValueOnce({state:"saved",messageId:message,itemId,title:"Plush slippers"});
+ render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} suggestedStoreId={shop.id} canSubmit canSave/>);
+ expect(await screen.findByText("Plush slippers")).toBeVisible();
+ expect(f.stores).not.toHaveBeenCalled();
+ expect(screen.queryByRole("region",{name:"Shopify 草稿预览"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"确认并保存到我的数据"}));
+ await screen.findByText(/已保存「Plush slippers」/);
+ expect(f.api.mock.calls.map(([v])=>v.body?.kind??v.route)).toEqual(["own-intake-read","adopt","edit","own-intake-save"]);
+ expect(f.stores).not.toHaveBeenCalled();
+ expect(onListing).not.toHaveBeenCalled();
+ expect(screen.getByRole("button",{name:"继续刊登到 Shopify"})).toBeEnabled();
+});
+it("forgets explicit preview when closed, permission is revoked or the complete card is reopened",async()=>{
+ const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
+ const card=(allow:boolean)=><ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit={allow} canSave/>;
+ let finish!:(v:unknown)=>void;
+ f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(()=>new Promise(res=>{finish=res}))
+ .mockImplementationOnce(async input=>previewWithZero(input)).mockResolvedValueOnce(view(draft));
+ const mount=render(card(true));
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
+ await waitFor(()=>expect(f.api).toHaveBeenCalledTimes(2));
+ fireEvent.click(screen.getByRole("button",{name:"取消刊登预览"}));
+ expect(f.api.mock.calls[1][0].signal.aborted).toBe(true);
+ await act(async()=>finish(previewWithZero(f.api.mock.calls[1][0])));
+ expect(screen.queryByRole("region",{name:"Shopify 草稿预览"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"准备刊登"}));
+ await screen.findByRole("button",{name:"确认创建 Shopify 草稿"});
+ mount.rerender(card(false));
+ expect(screen.queryByRole("button",{name:"准备刊登"})).toBeNull();
+ mount.rerender(card(true));
+ expect(screen.getByRole("button",{name:"准备刊登"})).toBeEnabled();
+ mount.unmount();
+ render(card(true));
+ await screen.findByRole("button",{name:"准备刊登"});
+ expect(f.stores).toHaveBeenCalledTimes(2);
+ expect(f.api.mock.calls.map(([v])=>v.route)).toEqual(["own-intake-read","own-intake-shopify-preview","own-intake-shopify-preview","own-intake-read"]);
+ expect(onListing).not.toHaveBeenCalled();
+});
 it("asks for a shop when more than one is connected and rejects a stale store preview",async()=>{
  const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
  const other={...shop,name:"Shop B",id:crypto.randomUUID()};
@@ -73,6 +118,7 @@ it("asks for a shop when more than one is connected and rejects a stale store pr
   .mockResolvedValueOnce({items:[other],pagination:{total:2,pageSize:1,page:2}});
  f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,storeId:other.id,messageId:message,storeVersion:2});
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
  const select=await screen.findByRole("combobox",{name:"目标店铺"});
  expect(f.api).toHaveBeenCalledTimes(1);
  fireEvent.change(select,{target:{value:other.id}});
@@ -85,6 +131,7 @@ it("does not silently drop inventory when the shop cannot provide locations",asy
  const onListing=vi.fn(),draft={revision:2,copy,request:crypto.randomUUID(),proposal,available:true};
  f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message,inventory:{state:"unavailable"}});
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
  await screen.findByText(/暂时无法读取库存地点/);
  const create=()=>screen.queryByRole("button",{name:"确认创建 Shopify 草稿"});
  expect(create()).toBeNull();
@@ -101,6 +148,7 @@ it("asks for a location inline, keeps zero and re-previews without adopting",asy
  f.api.mockResolvedValueOnce(view(draft)).mockResolvedValueOnce({...confirmation,messageId:message,inventory:{state:"choose",locations:[east,west]}})
   .mockImplementationOnce(async input=>previewWithZero(input));
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
  const select=await screen.findByRole("combobox",{name:"库存地点"});
  expect(screen.queryByRole("button",{name:"确认创建 Shopify 草稿"})).toBeNull();
  fireEvent.change(select,{target:{value:west.hash}});
@@ -115,6 +163,7 @@ it("does not continue from a changed product even when adoption returns its own 
  f.api.mockResolvedValueOnce(view(draft)).mockImplementationOnce(async input=>previewWithZero(input)).mockImplementationOnce(async({key,body})=>
   view({...draft,revision:3,copy:{...copy,form:{...body.form,title:"A different product"}},adopted:body.select.fields,lastAction:key}));
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
  fireEvent.click(await screen.findByRole("button",{name:"确认创建 Shopify 草稿"}));
  await screen.findByText(/还没有确认本次操作的结果/);
  expect(onListing).not.toHaveBeenCalled();
@@ -129,6 +178,7 @@ it("adopts and saves only the reviewed data before continuing on its own saved i
   .mockImplementationOnce(async({key,body})=>view({...draft,revision:4,copy:{...copy,form:body.form},lastAction:key}))
   .mockResolvedValueOnce({state:"saved",messageId:message,itemId,title:"Plush slippers"});
  render(<ChatOwnProductIntake {...{scope,member,conversation,message,onListing}} canSubmit canSave/>);
+ fireEvent.click(await screen.findByRole("button",{name:"准备刊登"}));
  const create=await screen.findByRole("button",{name:"确认创建 Shopify 草稿"});
  expect(f.api.mock.calls.map(([v])=>v.route)).toEqual(["own-intake-read","own-intake-shopify-preview"]);
  expect(f.api.mock.calls[1][0].body).toMatchObject({storeId:shop.id,expected:2});

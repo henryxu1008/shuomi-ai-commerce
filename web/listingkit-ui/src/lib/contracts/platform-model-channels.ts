@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection } from "./channel-credentials";
+import { providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection, presetRegistrationTemplates, platformTextSetupTemplates, isCredentialSetupTemplate, hasPresetCreateIdentity, validPresetCreateRequest } from "./channel-credentials";
+import {enterpriseBailianCatalogTemplate} from "./enterprise-bailian-catalog";
 import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
@@ -11,20 +12,50 @@ const textModelInput = z.strictObject({model: routeFact, priceId, organizations}
 const textModel = textModelInput.extend({version: routeFact, publicationVersion: routeFact});
 const publicationInput = z.strictObject({connectionId: uc, priceId, organizations});
 const publication = publicationInput.extend({textModels: z.array(textModel).max(32).optional()});
-const registeredTextView=z.strictObject({revision:routeFact,models:z.array(textModel).max(32),unavailable:z.literal(true).optional()})
+const registeredTextView=z.strictObject({revision:routeFact,models:z.array(textModel).max(32),unavailable:z.literal(true).optional(),
+ enterpriseOrganizations:organizations.optional()})
  .refine(view=>view.revision==="NONE"?view.models.length===0:!view.unavailable&&view.models.length>0);
-const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
+export const platformTextModelId=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
+export const officialOpenAIModelDraftProfile="official-openai-model-draft-v1";
+const officialOpenAIModelDraftID=z.literal("gpt-6.2-sol");
+const platformModelDraft=z.strictObject({connectionId:uc,model:officialOpenAIModelDraftID,version:routeFact.refine(value=>value!=="NONE")});
+const platformModelDraftView=z.strictObject({
+ revision:routeFact.optional(),availableModel:officialOpenAIModelDraftID.optional(),saved:platformModelDraft.optional(),unavailable:z.literal(true).optional(),
+}).refine(value=>value.unavailable?value.saved===undefined&&value.availableModel===undefined&&value.revision===undefined:
+ value.saved?value.availableModel===undefined&&value.revision===value.saved.version:
+ value.revision==="NONE"&&value.availableModel!==undefined);
 const context = {organizationId: routeFact};
 const receipt = {...context, actorId: routeFact, requestKey: routeFact};
 const registeredChatModel=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/);
 export const registeredChatProfile=z.strictObject({connectionId:uc,model:registeredChatModel,protocol:z.enum(["chat-completions","responses"])});
 const registeredChatOption=registeredChatProfile.extend({ready:z.boolean(),savedLegacyReady:z.literal(true).optional()});
-const registeredChatCredentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
+const credentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const bailianPlainChatDraftProfile="bailian-plain-chat-draft-v1";
+const bailianChatDraft=z.strictObject({model:platformTextModelId,version:routeFact.refine(v=>v!=="NONE"),credentialRevision});
+const bailianChatDraftView=z.strictObject({
+ revision:routeFact,models:z.array(bailianChatDraft).max(32),canRegister:z.boolean(),unavailable:z.literal(true).optional(),
+ directoryAvailable:z.literal(true).optional(),
+}).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.length>0&&!v.unavailable&&v.models.at(-1)?.version===v.revision)&&
+ (!v.canRegister||!v.unavailable&&v.models.length<32)&&(!v.directoryAvailable||v.canRegister)&&
+ new Set(v.models.map(m=>m.model)).size===v.models.length&&new Set(v.models.map(m=>m.version)).size===v.models.length);
+export const platformBailianChatDraftReceipt=z.strictObject({...receipt,revision:routeFact,result:bailianChatDraft.extend({connectionId:uc})})
+ .refine(v=>v.revision===v.result.version);
+export const bailianDirectoryMaxPage=100;
+const bailianDirectoryPage=z.number().int().min(1).max(bailianDirectoryMaxPage);
+export const platformBailianDirectoryInput=z.strictObject({expectedMemberId:routeFact,expectedRevision:credentialRevision,page:bailianDirectoryPage});
+const platformBailianDirectoryResult=z.strictObject({page:bailianDirectoryPage,
+ status:z.enum(["listed","empty","authentication-rejected","permission-denied","unavailable","unconfirmed","timeout","throttled"]),
+ hasMore:z.boolean(),models:z.array(platformTextModelId).max(20),retryAfter:z.iso.datetime({offset:true}).optional(),
+}).refine(v=>new Set(v.models).size===v.models.length&&(v.status==="listed"?v.models.length>0:v.models.length===0)&&
+ (!v.hasMore||v.status==="listed"||v.status==="empty")&&(!v.retryAfter||v.status==="throttled"));
+export const platformBailianDirectoryReply=z.strictObject({...context,actorId:routeFact,memberId:routeFact,connectionId:uc,
+ expectedRevision:credentialRevision,result:platformBailianDirectoryResult});
+export type PlatformBailianDirectoryPage=z.infer<typeof platformBailianDirectoryResult>;
 const registeredChatDefault=z.strictObject({useDefault:z.literal(true)});
 export const registeredChatSelection=z.union([registeredChatProfile,registeredChatDefault]);
 const registeredChatPreconditions={expectedRevision:routeFact,expectedMemberId:routeFact};
 const registeredChatInput=z.union([
- registeredChatProfile.extend({expectedCredentialRevision:registeredChatCredentialRevision,...registeredChatPreconditions}),
+ registeredChatProfile.extend({expectedCredentialRevision:credentialRevision,...registeredChatPreconditions}),
  registeredChatDefault.extend(registeredChatPreconditions),
 ]);
 export const registeredChatReceipt=z.strictObject({...receipt,memberId:routeFact,revision:routeFact,result:registeredChatSelection});
@@ -36,7 +67,9 @@ export function matchesRegisteredChatSelection(expected:unknown,result:z.infer<t
 }
 export const currentRegisteredChat=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,models:z.array(registeredChatOption).max(32),current:registeredChatOption.optional(),
- channels:z.array(z.strictObject({connectionId:uc,label:channelName,protocol:z.literal("chat-completions"),credentialRevision:registeredChatCredentialRevision,officialOpenAI:z.literal(true).optional(),responsesModels:z.array(registeredChatModel).max(32).optional(),chatCompletionsModels:z.array(registeredChatModel).max(32).optional()})).max(128),
+ channels:z.array(z.strictObject({connectionId:uc,label:channelName,protocol:z.literal("chat-completions"),credentialRevision:credentialRevision,
+  officialOpenAI:z.literal(true).optional(),manualLegacyWhenResponsesDisabled:z.literal(true).optional(),responsesModels:z.array(registeredChatModel).max(32).optional(),chatCompletionsModels:z.array(registeredChatModel).max(32).optional(),
+ }).refine(channel=>!channel.manualLegacyWhenResponsesDisabled||(channel.officialOpenAI&&!channel.responsesModels?.length&&!channel.chatCompletionsModels?.length))).max(128),
 }).refine(view=>view.revision==="NONE"?view.current===undefined&&view.models.length===0:
  view.models.length>0&&(!view.current||view.models.some(m=>m.connectionId===view.current!.connectionId&&m.model===view.current!.model&&m.protocol===view.current!.protocol&&m.ready===view.current!.ready&&m.savedLegacyReady===view.current!.savedLegacyReady)))});
 
@@ -47,38 +80,67 @@ export const currentTextChoice = z.strictObject({...context, view: z.strictObjec
 const selectTextChoice = z.strictObject({expectedRevision: routeFact, reference: modelReference, quote: routeFact, expectedMemberId: routeFact});
 const textChoiceReceipt = z.strictObject({...receipt, revision: routeFact, reference: modelReference});
 
-export const platformChannelList = z.strictObject({...context, providerOperations, canWrite: z.boolean(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
+export const platformChannelList = z.strictObject({...context, providerOperations, presetRegistrationTemplates, platformTextSetupTemplates, canWrite: z.boolean(), textTestAvailable:z.literal(true).optional(), platformAccountNameAvailable:z.literal(true).optional(), platformGRSaiImageRegistration:z.boolean().optional(), grsaiResponsesRegistration: z.boolean().optional(), grsaiOrganizations: organizations.optional(),
  openAIResponsesRegistration: z.boolean().optional(), openAIResponsesOrganizations: organizations.optional(),
  bailianResponsesRegistration: z.boolean().optional(), bailianResponsesOrganizations: organizations.optional(), bailianVerificationAvailable:z.boolean().optional(), bailianShortTaskVerificationAvailable:z.boolean().optional(),
- channels: z.array(z.strictObject({connection: platformConnection, publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),registeredText:registeredTextView.optional()})).max(128),
+ bailianEnterpriseOrganizations:organizations.optional(),
+ channels: z.array(z.strictObject({connection: platformConnection, services:z.strictObject({
+  text:z.literal("organizations").optional(), vision:z.literal("platform-default").optional(),
+  images:z.enum(["platform-default","platform-option"]).optional(),
+ }).optional(), publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),
+ verifiedPurposes:z.array(z.strictObject({model:routeFact,purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
+ plainChatVerificationAvailable:z.boolean().optional(),
+ verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),modelDraft:platformModelDraftView.optional(),registeredText:registeredTextView.optional(),
+ bailianChatDrafts:bailianChatDraftView.optional(),bailianEnterpriseText:z.boolean().optional()})).max(128),
  organizations: z.array(routeFact).max(128),
-}).refine(v=>v.channels.every(({connection:c,registeredText})=>!registeredText||
- c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&c.channel==="openai-direct"&&c.region==="global"&&
- c.baseUrl==="https://api.openai.com/v1"&&registeredText.models.every(item=>platformTextModelId.safeParse(item.model).success)));
-const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey});
-const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection})});
+}).refine(v=>v.channels.every(row=>{
+ const {connection:c,modelDraft:entry,registeredText,bailianChatDrafts,bailianEnterpriseText,publication}=row;
+ if(bailianEnterpriseText&&(!bailianChatDrafts||publication&&(publication.connectionId!==c.connectionId||
+  publication.priceId!==""||publication.organizations.length!==0||!publication.textModels?.every(item=>
+   !!item.priceId&&bailianChatDrafts.models.some(d=>d.model===item.model)))))return false;
+ if(bailianChatDrafts&&(c.registration?.template!=="platform-bailian-text-setup-v1"||c.provider!=="bailian"||
+  c.channel!=="platform-bailian-text-setup-v1"||c.region!=="cn-beijing"||!bailianEnterpriseText&&publication||entry||registeredText||
+  row.plainChatVerificationAvailable||bailianChatDrafts.canRegister&&(!v.canWrite||!c.enabled||!c.keyPresent)))return false;
+ const official=c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&c.channel==="openai-direct"&&
+  c.region==="global"&&c.baseUrl==="https://api.openai.com/v1";
+ return (!isCredentialSetupTemplate(c.channel)||!!bailianEnterpriseText||row.publication===undefined&&registeredText===undefined)&&
+  (!registeredText||official&&registeredText.models.every(item=>platformTextModelId.safeParse(item.model).success))&&(!entry||
+  official&&(entry.unavailable|| (entry.saved?entry.saved.connectionId===c.connectionId:v.canWrite&&c.enabled&&c.keyPresent)));
+}));
+const platformCreate = z.strictObject({expectedMemberId: routeFact, name: channelName, template: channelTemplate, baseUrl: channelBaseUrl.optional(), apiKey: channelAPIKey}).refine(value=>value.template!==enterpriseBailianCatalogTemplate).refine(validPresetCreateRequest);
+const platformCreateReceipt = z.strictObject({...receipt,result:z.strictObject({registration:channelRegistration,connection:platformConnection}).refine(hasPresetCreateIdentity)});
 const publishBase=z.strictObject({expectedMemberId:routeFact,expectedRevision:routeFact,channel:publicationInput});
 const providerCommand=publishBase.extend({textModel:textModelInput.extend({priceId:z.literal(""),organizations:z.array(routeFact).max(0)}),expectedConnectionRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
-const credentialRevision=providerCommand.shape.expectedConnectionRevision.refine(v=>BigInt(v)<BigInt(2)**BigInt(63));
 const registeredTextInput=textModelInput.extend({model:platformTextModelId});
 const platformPublish=z.union([publishBase.extend({textModel:textModelInput.optional()}),
+ publishBase.extend({channel:publicationInput.extend({priceId:z.literal(""),organizations:organizations.max(0)}),
+  expectedConnectionRevision:credentialRevision,textModel:registeredTextInput.extend({priceId:routeFact.max(64)})}),
  publishBase.extend({registeredText:z.literal(true),textModel:registeredTextInput,expectedConnectionRevision:credentialRevision}),
  providerCommand.extend({registeredText:z.literal(true),textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),modelAction:z.literal("register"),capabilityProfile:z.literal("openai-responses-v1")}),
  providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.enum(["grsai-responses-v1","openai-responses-v1","bailian-responses-v1"])}),
+ providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.literal(bailianPlainChatDraftProfile),
+  textModel:providerCommand.shape.textModel.extend({model:platformTextModelId}),
+ }),
+ providerCommand.extend({modelAction:z.literal("register"),capabilityProfile:z.literal(officialOpenAIModelDraftProfile),
+  textModel:providerCommand.shape.textModel.extend({model:officialOpenAIModelDraftID}),
+ }),
  providerCommand.extend({modelAction:z.literal("configure"),capabilityProfile:z.enum(["product-planning","project-selling-points"])})]);
 const originalPlatformPublishReceipt = z.strictObject({...receipt,revision:routeFact,result:publication});
 const platformRegisteredTextReceipt=originalPlatformPublishReceipt.extend({registeredText:z.literal(true),credentialRevision});
 export const platformPublishReceipt=z.union([originalPlatformPublishReceipt,platformRegisteredTextReceipt]);
 export const platformRegisteredTextSettingsIntent=z.strictObject({connectionId:uc,
- expectedConnectionRevision:credentialRevision,model:platformTextModelId,priceId,organizations});
+ expectedConnectionRevision:credentialRevision,model:platformTextModelId,priceId,organizations,bailianEnterpriseText:z.literal(true).optional()});
 export function matchesPlatformRegisteredTextSettings(receipt:unknown,wanted:z.infer<typeof platformRegisteredTextSettingsIntent>){
- const result=platformRegisteredTextReceipt.safeParse(receipt);
+ const result=platformPublishReceipt.safeParse(receipt);
  if(!result.success||result.data.result.connectionId!==wanted.connectionId||
-  result.data.credentialRevision!==wanted.expectedConnectionRevision)return false;
+  (wanted.bailianEnterpriseText?"registeredText" in result.data:
+   !("registeredText" in result.data)||result.data.credentialRevision!==wanted.expectedConnectionRevision))return false;
  const row=result.data.result.textModels?.find(m=>m.model===wanted.model);
  return !!row&&row.priceId===wanted.priceId&&
   JSON.stringify([...row.organizations].sort())===JSON.stringify([...wanted.organizations].sort());
 }
+export const platformModelDraftReceipt=z.strictObject({...receipt,revision:routeFact,result:platformModelDraft})
+ .refine(value=>value.revision===value.result.version);
 const platformProductImageDefault = z.discriminatedUnion("enabled",[
  z.strictObject({enabled:z.literal(false)}),
  z.strictObject({enabled:z.literal(true),connectionId:uc,priceId:routeFact,deadlineSeconds:z.number().int().min(1).max(300)}),
@@ -181,6 +243,14 @@ export function matchesAcquisitionTitleApprovalReceipt(
 }
 
 const platformCredential = z.union(credentialInput.options.map(option=>option.extend({expectedMemberId:routeFact})));
+const platformAccountNameRevision=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(value=>BigInt(value)<(BigInt(1)<<BigInt(62)));
+export const platformAccountNameInput=z.strictObject({expectedMemberId:routeFact,
+ input:z.strictObject({name:channelName,expectedRevision:platformAccountNameRevision})});
+export const platformAccountNameReceipt=z.strictObject({...receipt,memberId:routeFact,
+ result:channelRegistration.refine(value=>value.organizationId===platformOwner&&uc.safeParse(value.connectionId).success&&BigInt(value.revision)>BigInt(1))});
+export function matchesPlatformAccountName(input:z.infer<typeof platformAccountNameInput>, value:z.infer<typeof platformAccountNameReceipt>) {
+ return value.memberId===input.expectedMemberId&&value.result.name===input.input.name&&BigInt(value.result.revision)===BigInt(input.input.expectedRevision)+BigInt(1);
+}
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
 const bailianUsage = z.strictObject({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),referenceCostMicros:z.number().int().nonnegative()});
 const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-started","checking","verified","not-verified","unconfirmed"]),
@@ -315,10 +385,17 @@ export function selectionEndpoint(parts: string[], method: string) {
   if (get) return {output:currentBailianSellingPointsVerification,connectionId:first,sellingPointsMode};
   if (post) return {input:sellingPointsVerificationInput,output:bailianSellingPointsVerificationReceipt,connectionId:first,sellingPointsMode};
  }
- if (post && length === 3 && second==="publish") return {input:platformPublish,output:platformPublishReceipt,connectionId:first};
+ if (post && length === 3 && second==="publish") return {input:platformPublish,output:z.union([platformPublishReceipt,platformModelDraftReceipt,platformBailianChatDraftReceipt]),connectionId:first};
  if (get && length === 4 && second==="receipts" && routeFact.safeParse(third).success) return {output:originalPlatformPublishReceipt,receiptKey:third,connectionId:first};
  if (get && length === 4 && second==="registered-text-receipts" && routeFact.safeParse(third).success)
   return {output:platformRegisteredTextReceipt,receiptKey:third,connectionId:first};
+ if (get && length === 4 && second==="model-draft-receipts" && routeFact.safeParse(third).success)
+  return {output:platformModelDraftReceipt,connectionId:first,receiptKey:third};
+ if (get && length === 4 && second==="bailian-chat-draft-receipts" && routeFact.safeParse(third).success)
+  return {output:platformBailianChatDraftReceipt,connectionId:first,receiptKey:third};
+ if (post && length === 3 && second==="name") return {input:platformAccountNameInput,output:platformAccountNameReceipt,connectionId:first};
+ if (get && length === 5 && second==="name" && third==="receipts" && routeFact.safeParse(fourth).success)
+  return {output:platformAccountNameReceipt,receiptKey:fourth,connectionId:first};
  if (post && length === 3 && second==="credentials") return {input:platformCredential,output:platformCredentialReceipt,connectionId:first};
  if (get && length === 5 && second==="credentials" && third==="receipts" && routeFact.safeParse(fourth).success)
   return {output:platformCredentialReceipt,receiptKey:fourth,connectionId:first};

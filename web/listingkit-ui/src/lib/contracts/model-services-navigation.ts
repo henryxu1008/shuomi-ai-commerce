@@ -7,8 +7,8 @@ export const platformModelPricesPath = platformModelServicesPath + "?section=pri
 export const platformProductImagesPath = platformModelServicesPath + "?setup=product-images";
 export const platformMultimodalModelsPath = platformModelServicesPath + "?section=multimodal";
 export const platformSearchServicesPath = platformModelServicesPath + "?section=search";
-
 export const platformBusinessApprovalsHref = platformModelServicesPath + "?section=chat-features";
+export const platformTextPurposesAnchor = "#platform-text-purposes";
 
 const platformServiceTypes = ["text", "vision", "generation", "editing", "search"] as const;
 export type PlatformServiceType = (typeof platformServiceTypes)[number];
@@ -17,21 +17,22 @@ export function readPlatformServiceType(value: unknown) {
   return platformServiceTypes.find(type => type === value);
 }
 
-export function platformServiceTypeFromSearch(params: Pick<URLSearchParams, "getAll"> | null) {
-  const values = params?.getAll("serviceType");
+export function platformServiceTypeFromQuery(query: Pick<URLSearchParams, "getAll"> | null) {
+  const values = query?.getAll("serviceType");
   return values?.length === 1 ? readPlatformServiceType(values[0]) : undefined;
 }
 
-// Presentation context for known platform links only; it never selects a write target.
+// A presentation-only hint across existing platform routes, never a URL supplied by the user.
 export function withPlatformServiceType(href: string, type?: PlatformServiceType) {
   return !type || type === "text" ? href : href + (href.includes("?") ? "&" : "?") + "serviceType=" + type;
 }
 
-export function platformWorkspaceType(section: PlatformModelSection | undefined, type?: PlatformServiceType):PlatformServiceType {
+export function platformWorkspaceType(section: PlatformModelSection | undefined, type?: PlatformServiceType) {
   if (section === "multimodal") return "vision";
   if (section === "images") return type === "editing" ? "editing" : "generation";
-  return section === "search" ? "search" : type ?? "text";
+  return section === "search" ? "search" : type;
 }
+
 export function readPlatformModelSection(query: { section?: unknown; setup?: unknown }) {
   if (query.setup === "product-images") return "images";
   const section = query.section;

@@ -204,6 +204,22 @@ func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asse
 }
 
 func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) ([]asset.ApprovedAsset, error) {
+	images, err := ReadProductImageSelection(ctx, approvals, source, actionID)
+	if err != nil {
+		return nil, err
+	}
+	var generated []asset.ApprovedAsset
+	for _, image := range images {
+		if image.GenerationEvidence != nil {
+			generated = append(generated, image)
+		}
+	}
+	return generated, nil
+}
+
+// ReadProductImageSelection returns the complete ordered product selection.
+// Delivery consumers still see generated assets only.
+func ReadProductImageSelection(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) ([]asset.ApprovedAsset, error) {
 	commit, err := approvals.ReadApprovalCommit(ctx, source.TenantID, actionID)
 	if err != nil {
 		return nil, err
@@ -216,13 +232,7 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 		commit.ImageSet == nil || !matchesApprovedDeliverySource(commit.ImageSet.Source, expected) {
 		return nil, asset.ErrSourceApprovalForbidden
 	}
-	var generated []asset.ApprovedAsset
-	for _, image := range commit.Assets {
-		if image.GenerationEvidence != nil {
-			generated = append(generated, image)
-		}
-	}
-	return generated, nil
+	return commit.Assets, nil
 }
 
 func matchesApprovedDeliverySource(approved, current asset.SourceSelectionRequest) bool {

@@ -62,7 +62,7 @@ func (r *GormInvocationRecorder) SharedPlatformDispatchPrepared(ctx context.Cont
 	return err == nil && allowed
 }
 
-func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time) (bool, error) {
+func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, row invocationRow, dueAt *time.Time, originalPricing string) (bool, error) {
 	platformProbe := row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformVerification
 	if platformProbe && !r.sharedPlatformDispatch {
 		return false, aicapability.ErrSharedPlatformSendStopped
@@ -71,6 +71,10 @@ func (r *GormInvocationRecorder) commitInvocationTerminal(ctx context.Context, r
 		match := tx.Model(&invocationRow{}).Where("invocation_id = ? AND outcome = ?", row.InvocationID, string(aicapability.InvocationDispatched))
 		if platformProbe {
 			match = match.Where("shared_dispatch_account IS NOT NULL AND shared_usage_observed_at IS NULL")
+			if row.PromptVersion == aicapability.TextTestVersion {
+				// An older terminal writer may have read before the count committed.
+				match = match.Where("official_tariff_json = ?", originalPricing)
+			}
 			if row.Outcome == string(aicapability.InvocationDispatched) || row.Outcome == string(aicapability.InvocationFailed) {
 				match = match.Where("official_tariff_json::jsonb #>> '{probe,sent}' = 'false'")
 			} else {

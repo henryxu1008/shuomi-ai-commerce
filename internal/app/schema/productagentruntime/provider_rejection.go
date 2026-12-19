@@ -26,6 +26,8 @@ func PrepareProviderRejectionProof(ctx context.Context, db *gorm.DB) (Result, er
 		}
 		if !tx.Migrator().HasColumn("ai_invocations", "billing_mode") {
 			current = invocationContractBeforeBilling(current)
+		} else {
+			current = existingInvocationContract(tx, current)
 		}
 		// The original ledger is shared with qualified audit readers. Match
 		// PrepareRun's relation and runtime grants without closing other owners' ACL.

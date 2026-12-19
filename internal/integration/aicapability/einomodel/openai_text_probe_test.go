@@ -72,10 +72,10 @@ func TestOpenAITextProbeNoRetryAndSettledEvidence(t *testing.T) {
 				return &http.Response{StatusCode: tc.code, Header: http.Header{"X-Request-Id": {"private-fixture-id"}, "Location": {"https://never-follow.invalid"}},
 					Body: io.NopCloser(strings.NewReader(tc.data))}, nil
 			})
-			obs := SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return false }, transport)
+			obs := SendApprovedOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return false }, transport)
 			require.False(t, obs.Sent)
 			require.Zero(t, calls)
-			obs = SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return true }, transport)
+			obs = SendApprovedOpenAITextProbe(t.Context(), w, id, "synthetic-only", time.Now().Add(time.Hour), func(context.Context) bool { return true }, transport)
 			require.True(t, obs.Sent)
 			require.Equal(t, tc.reason, obs.Status)
 			require.Equal(t, tc.usage, obs.Usage.Known)
@@ -117,7 +117,7 @@ func TestOpenAITextProbeExpiredQuoteIsNotSent(t *testing.T) {
 	require.True(t, ok)
 	id := aicapability.OpenAITextProbeInvocationID("expired-local-test")
 	for _, quoteExpires := range []time.Time{time.Now().Add(-time.Hour), {}} {
-		got := SendOpenAITextProbe(t.Context(), w, id, "synthetic-only", quoteExpires, func(context.Context) bool {
+		got := SendApprovedOpenAITextProbe(t.Context(), w, id, "synthetic-only", quoteExpires, func(context.Context) bool {
 			t.Fatal("expired quote must not enter the send gate")
 			return false
 		}, openAIProbeTransport(func(*http.Request) (*http.Response, error) {
@@ -127,6 +127,49 @@ func TestOpenAITextProbeExpiredQuoteIsNotSent(t *testing.T) {
 		require.False(t, got.Sent)
 		require.Empty(t, got.Status)
 		require.False(t, got.Usage.Known)
+	}
+}
+
+func TestOpenAIPlainChatVerifierUsesExactWireAndDoesNotTrustWrongReply(t *testing.T) {
+	const model = "synthetic-plain-selected"
+	w, ok := NewOpenAIPlainChatVerificationWire(model, 32)
+	require.True(t, ok)
+	other, ok := NewOpenAITextProbeWire(model, 32)
+	require.True(t, ok)
+	require.NotEqual(t, other.Digest(), w.Digest())
+	good := `{"id":"synthetic","object":"chat.completion","model":"synthetic-plain-selected","service_tier":"default","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`
+	for _, tc := range []struct {
+		name, body   string
+		valid, known bool
+	}{
+		{"plain", good, true, true},
+		{"wrong model", strings.Replace(good, model, "synthetic-neighbor", 1), false, false},
+		{"wrong tier", strings.Replace(good, `"default"`, `"priority"`, 1), false, false},
+		{"no usage", strings.Replace(good, `,"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}`, "", 1), false, false},
+		{"fake body with usage", strings.Replace(good, `"chat.completion"`, `"response"`, 1), false, true},
+		{"wrong plain text", strings.Replace(good, `"OK"`, `"refused"`, 1), false, true},
+		{"tool call is not a plain reply", strings.Replace(good, `"content":"OK"`, `"content":"OK","tool_calls":[{}]`, 1), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			trans := openAIProbeTransport(func(r *http.Request) (*http.Response, error) {
+				calls++
+				require.Equal(t, credential.OfficialOpenAIBaseURL+"/chat/completions", r.URL.String())
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				require.JSONEq(t, `{"model":"synthetic-plain-selected","messages":[{"role":"system","content":"Reply with plain text. Do not use tools."},{"role":"user","content":"Reply only with OK."}],"max_completion_tokens":32,"store":false}`, string(body))
+				require.Nil(t, r.GetBody)
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			id := aicapability.OpenAITextProbeInvocationID("synthetic-plain")
+			out := SendOpenAITextProbe(t.Context(), w, id, "fixture-only", func(context.Context) bool { return false }, trans)
+			require.False(t, out.Sent)
+			require.Zero(t, calls)
+			out = SendOpenAITextProbe(t.Context(), w, id, "fixture-only", func(context.Context) bool { return true }, trans)
+			require.Equal(t, tc.valid, out.Passed)
+			require.Equal(t, tc.known, out.Usage.Known)
+			require.Equal(t, 1, calls)
+		})
 	}
 }
 
@@ -147,7 +190,7 @@ func TestFixedMiniResponsesCannotReuseOtherSendersOrReceipts(t *testing.T) {
 		t.Fatal("wrong sender or expired approval")
 		return nil, nil
 	})
-	require.False(t, SendOpenAITextProbe(t.Context(), v2, id, "fake", deadline, gate, never).Sent)
+	require.False(t, SendApprovedOpenAITextProbe(t.Context(), v2, id, "fake", deadline, gate, never).Sent)
 	require.False(t, SendApprovedOpenAIMiniDiagnostic(t.Context(), generic, id, "fake", deadline, gate, never).Sent)
 	require.False(t, SendApprovedOpenAIMiniDiagnostic(t.Context(), v2, id, "fake", time.Now().Add(-time.Second), gate, never).Sent)
 	good := `{"id":"resp_fake","object":"response","model":"gpt-5.4-mini-2026-03-17","service_tier":"default","status":"completed","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"OK"}]}],"usage":{"input_tokens":24,"output_tokens":2,"total_tokens":26}}`

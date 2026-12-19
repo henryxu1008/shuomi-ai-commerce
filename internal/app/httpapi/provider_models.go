@@ -17,8 +17,8 @@ import (
 )
 
 type providerInspector interface {
-	DirectoryAvailable(string) bool
-	InspectProvider(context.Context, string, string, int64, bool, func(context.Context) bool) (qualified.ProviderResult, error)
+	DirectoryTarget(string, string, credential.ManagedConnection) bool
+	InspectProvider(context.Context, string, string, string, int64, bool, func(context.Context) bool) (qualified.ProviderResult, error)
 }
 
 func (m modelRoutePricingModule) providerInspector() (providerInspector, bool) {
@@ -71,25 +71,40 @@ func (m modelRoutePricingModule) liveMember(c *gin.Context, id authidentity.Auth
 	}
 }
 
-func (m modelRoutePricingModule) providerOperations(ctx context.Context, id authidentity.AuthenticatedIdentity, platform bool) gin.H {
+func (m modelRoutePricingModule) providerOperations(ctx context.Context, id authidentity.AuthenticatedIdentity, platform bool, rows []credential.ManagedConnection) gin.H {
 	query, ok := m.providerInspector()
 	if !ok || m.organizationResolver == nil || !m.providerAllowed(ctx, id, platform) {
 		return nil
 	}
-	templates := []string{}
-	for _, template := range []string{credential.OfficialMiniTemplate, credential.OpenAIResponsesTemplate} {
-		if query.DirectoryAvailable(template) {
-			templates = append(templates, template)
+	// Keep the default-off wire shape. A template is not a directory grant.
+	out := gin.H{"directoryTemplates": []string{}}
+	owner := id.EffectiveOrganizationID
+	if platform {
+		owner = credential.PlatformOwner
+	}
+	for _, c := range rows {
+		if query.DirectoryTarget(id.EffectiveOrganizationID, owner, c) {
+			out["directoryTarget"] = gin.H{"connectionId": c.ConnectionID, "revision": strconv.FormatInt(c.Revision, 10)}
+			break
+		}
+		if maintenance, ok := query.(interface {
+			DirectoryNeedsMaintenance(string, string, credential.ManagedConnection) bool
+		}); platform && ok && maintenance.DirectoryNeedsMaintenance(id.EffectiveOrganizationID, owner, c) {
+			out["directoryNeedsMaintenance"] = gin.H{"connectionId": c.ConnectionID, "revision": strconv.FormatInt(c.Revision, 10)}
+			break
 		}
 	}
-	return gin.H{"directoryTemplates": templates}
+	return out
 }
 
 func (m modelRoutePricingModule) serveProviderOperation(c *gin.Context, platform, list bool) {
 	c.Header("Cache-Control", "no-store")
 	ctx := c.Request.Context()
 	id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
-	if !ok || !m.providerAllowed(ctx, id, platform) {
+	allowed := func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
+		return m.providerAllowed(ctx, current, platform) && (!list || platform || authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchChannelsManage))
+	}
+	if !ok || !allowed(ctx, id) {
 		modelRouteFailure(c, errModelRouteForbidden)
 		return
 	}
@@ -117,9 +132,7 @@ func (m modelRoutePricingModule) serveProviderOperation(c *gin.Context, platform
 	if platform {
 		owner = credential.PlatformOwner
 	}
-	result, err := q.InspectProvider(ctx, owner, connection, body.ExpectedRevision, list, m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
-		return m.providerAllowed(ctx, fresh, platform)
-	}))
+	result, err := q.InspectProvider(ctx, id.EffectiveOrganizationID, owner, connection, body.ExpectedRevision, list, m.liveMember(c, id, allowed))
 	if errors.Is(err, qualified.ErrModelQueryForbidden) {
 		modelRouteFailure(c, errModelRouteForbidden)
 		return

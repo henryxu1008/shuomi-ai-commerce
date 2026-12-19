@@ -54,6 +54,47 @@ func TestAIWorkbenchConversationOnlyNeedsNoModel(t *testing.T) {
 	}
 }
 
+func TestShopTitleReceiptsDeclarativeLocalOptIn(t *testing.T) {
+	cfg := contentTasksConfig(t)
+	w := cfg.AIWorkbench
+	if w.ShopTitleReceipts {
+		t.Fatal("old manifest silently enabled a new history read route")
+	}
+	if err := w.validate(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"shopTitleReceipts":true}`), w); err != nil || !w.ShopTitleReceipts {
+		t.Fatalf("explicit ShopTitleReceipts manifest value was not retained: %v", err)
+	}
+	if err := w.validate(cfg); err == nil {
+		t.Fatal("title receipts admitted without an existing Store owner")
+	}
+	// Validate only the Chat feature's composition here, without opening any
+	// DB/store/model or requiring startup preparation for the Store owner.
+	cfg.StoreCenter = &StoreCenterConfig{Enabled: true, Shopify: &ShopifyConfig{}}
+	if err := w.validate(cfg); err != nil {
+		t.Fatalf("read-only receipt opt-in rejected alongside existing Chat dependencies: %v", err)
+	}
+	for name, change := range map[string]func(*Config){
+		"disabled chat":     func(c *Config) { c.AIWorkbench.Enabled = false },
+		"storage only chat": func(c *Config) { c.AIWorkbench.ConversationOnly = true },
+		"no content tasks":  func(c *Config) { c.AIWorkbench.ContentTasks = false },
+		"no collections":    func(c *Config) { c.ProductCollections = false },
+		"disabled store":    func(c *Config) { c.StoreCenter.Enabled = false },
+		"unconfigured shop": func(c *Config) { c.StoreCenter.Shopify = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			copy := *cfg
+			chat, stores := *cfg.AIWorkbench, *cfg.StoreCenter
+			copy.AIWorkbench, copy.StoreCenter = &chat, &stores
+			change(&copy)
+			if err := copy.AIWorkbench.validate(&copy); err == nil {
+				t.Fatal("title receipts admitted without required existing owner")
+			}
+		})
+	}
+}
+
 func TestStoreRoutePolicyNeedsItsOwnExplicitContract(t *testing.T) {
 	cfg := agentRuntimeConfig()
 	policy := cfg.ProductAgent.TextPolicies["org"]

@@ -17,12 +17,12 @@ import (
 )
 
 func main() {
-	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, invocation-direct-settlement, invocation-shared-dispatch, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, platform-bailian-text, enterprise-bailian-catalog-registration, retained-content-workbench, or retained-content-review")
+	target := flag.String("target", "", "fixed target: run, review, project-stops, invocation-provider-rejection, invocation-billing-mode, invocation-direct-settlement, invocation-shared-dispatch, invocation-platform-verification, platform-verification-price-fence, managed-model-channels, owned-grsai-product-image, owned-toapis-product-image, platform-grsai-product-image, platform-grsai-text, platform-openai-text, platform-bailian-text, provider-preset-registration, platform-text-setup-registration, enterprise-bailian-catalog-registration, retained-content-workbench, or retained-content-review")
 	anchorFile := flag.String("retained-anchor", "", "private fixed-target maintenance anchor for retained content only")
 	flag.Parse()
 	retained := *target == productagentruntime.RetainedContentWorkbench || *target == productagentruntime.RetainedContentReview
 	env := "PRODUCT_AGENT_SCHEMA_DSN"
-	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != productagentruntime.InvocationDirectSettlementTarget && *target != productagentruntime.InvocationSharedDispatchTarget && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text" && *target != productagentruntime.EnterpriseBailianCatalogRegistrationTarget && !retained) || retained != (*anchorFile != "") {
+	if flag.NArg() != 0 || (*target != "run" && *target != "review" && *target != "project-stops" && *target != "invocation-provider-rejection" && *target != "invocation-billing-mode" && *target != productagentruntime.InvocationDirectSettlementTarget && *target != productagentruntime.InvocationSharedDispatchTarget && *target != productagentruntime.InvocationPlatformVerificationTarget && *target != productagentruntime.PlatformVerificationPriceFenceTarget && *target != "managed-model-channels" && *target != "owned-grsai-product-image" && *target != "owned-toapis-product-image" && *target != "platform-grsai-product-image" && *target != "platform-grsai-text" && *target != "platform-openai-text" && *target != "platform-bailian-text" && *target != productagentruntime.ProviderPresetRegistrationTarget && *target != productagentruntime.PlatformTextSetupRegistrationTarget && *target != productagentruntime.EnterpriseBailianCatalogRegistrationTarget && !retained) || retained != (*anchorFile != "") {
 		fmt.Fprintln(os.Stderr, "requires a supported --target, see --help")
 		os.Exit(2)
 	}
@@ -84,6 +84,10 @@ func main() {
 		result, err = productagentruntime.PrepareOwnedGRSaiProductImage(ctx, db)
 	} else if *target == "owned-toapis-product-image" {
 		result, err = productagentruntime.PrepareOwnedToAPIsProductImage(ctx, db)
+	} else if *target == productagentruntime.PlatformTextSetupRegistrationTarget {
+		result, err = productagentruntime.PreparePlatformTextSetupRegistration(ctx, db)
+	} else if *target == productagentruntime.ProviderPresetRegistrationTarget {
+		result, err = productagentruntime.PrepareProviderPresetRegistration(ctx, db)
 	} else if *target == productagentruntime.EnterpriseBailianCatalogRegistrationTarget {
 		result, err = productagentruntime.PrepareEnterpriseBailianCatalogRegistration(ctx, db)
 	} else if *target == "platform-bailian-text" {
@@ -102,6 +106,10 @@ func main() {
 		result, err = productagentruntime.PrepareInvocationDirectSettlement(ctx, db)
 	} else if *target == productagentruntime.InvocationSharedDispatchTarget {
 		result, err = productagentruntime.PrepareInvocationSharedDispatch(ctx, db)
+	} else if *target == productagentruntime.InvocationPlatformVerificationTarget {
+		result, err = productagentruntime.PrepareInvocationPlatformVerification(ctx, db)
+	} else if *target == productagentruntime.PlatformVerificationPriceFenceTarget {
+		result, err = productagentruntime.PreparePlatformVerificationPriceFence(ctx, db)
 	} else {
 		result, err = productagentruntime.PrepareReview(ctx, db)
 	}

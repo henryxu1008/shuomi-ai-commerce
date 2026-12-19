@@ -7,6 +7,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {readSupplyPublicationStatus, shopifySupplyRules, supplyInventory, type SupplyScope} from "@/lib/api/supply-chain";
 import {inventorySchema, shopifyTargetInputSchema, type shopifyDraftProductCheck, type shopifyRulesResponseSchema, type ShopifySupplyTarget, type SupplyPublication, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {readSelectedProductGallery} from "@/lib/api/product-image-set";
 import {SupplyAPIError} from "@/lib/api/supply-error";
 import {SHOPIFY_MAX_DRAFT_IMAGES} from "@/lib/contracts/shopify-model";
 import type {z} from "zod";
@@ -37,17 +38,31 @@ function productProblemText(problem: ProductProblem, variantNames: string[]) {
 
 type ApprovedImage = z.infer<typeof inventorySchema>["assets"][number];
 
-// Only an unambiguous shared carousel has one order for the whole product.
-// An explicitly chosen cover takes precedence over its position in the set.
-function approvedCarousel(assets: ApprovedImage[]) {
- if (!assets.length || assets.length > SHOPIFY_MAX_DRAFT_IMAGES ||
-     new Set(assets.map(a => a.id)).size !== assets.length ||
-     new Set(assets.map(a => a.url)).size !== assets.length ||
-     assets.filter(a => a.role === "main").length > 1) return;
- const ordered = [...assets].sort((a,b) => (a.presentation?.order ?? 0) - (b.presentation?.order ?? 0));
- if (!ordered.every(({presentation:p}, i) => p?.group === "carousel" && p.order === i + 1 &&
-     !p.color && !p.variant_id)) return;
- return ordered.sort((a,b) => Number(b.role === "main") - Number(a.role === "main")).map(a => a.id);
+
+function usableImage(image:ApprovedImage){
+ return image.role!=="design" && image.url.startsWith("https://");
+}
+
+// Only the complete public carousel can carry the product's cover and order.
+// Ordinary uploads also have positions, but may have a separately chosen cover.
+async function confirmedCarousel(
+ scope:SupplyScope, itemId:string, original:Pick<SupplySourceDetail["source"]["source"],"productKey"|"publicationId"|"version">,
+ assets:ApprovedImage[], signal:AbortSignal, adopted?:{version:string;applyReceiptId:string},
+){
+ if(!assets.some(a=>a.presentation))return;
+ if(assets.length>SHOPIFY_MAX_DRAFT_IMAGES || new Set(assets.map(a=>a.id)).size!==assets.length ||
+    new Set(assets.map(a=>a.url)).size!==assets.length)return [];
+ const ordered=[...assets].sort((a,b)=>(a.presentation?.order??0)-(b.presentation?.order??0));
+ if(!ordered.every((a,i)=>usableImage(a)&&a.presentation?.group==="carousel"&&a.presentation.order===i+1&&
+    !a.presentation.color&&!a.presentation.variant_id))return [];
+ try{
+  const gallery=await readSelectedProductGallery(scope,itemId,original,signal,adopted);
+  if(!gallery)return;
+  if(gallery.length===ordered.length&&ordered.every((a,i)=>a.url===gallery[i].url))return ordered.map(a=>a.id);
+ }catch{
+  signal.throwIfAborted();
+ }
+ return [];
 }
 
 export function ShopifyDraftEditor({scope, source, storeId, storeName, existing, appliedProposal, command, disabled:blocked, reviewed, takeApproval, onConfirmedTarget, chat=false, onEdit, saved=false, previewOnly = false, imagesAvailable = false, inventoryRevision = 0, rulesRevision = 0, requiredMainImageId, priorTargetRevision}: {
@@ -87,7 +102,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const variantNames = variants.map((variant, index) => variant.sku || (variants.length === 1 ? "商品" : `规格 ${index + 1}`));
  const [shopifyRules, setShopifyRules] = useState<{request: string; value?: RulesView; storeVersion?:number; organization?:string}>();
  const [editedPrices, setPrices] = useState<string[]>();
- const [images, setImages] = useState<ApprovedImage[]>();
+ const [inventory, setInventory] = useState<{key:string;assets:ApprovedImage[];carousel?:string[]}>();
  const [imageRefresh, setImageRefresh] = useState(0);
  const [editedImages, setSelectedImages] = useState<string[]>();
  const [variantImages, setVariantImages] = useState(existing?.input.shopify.variantImageIds ?? variants.map(() => ""));
@@ -97,7 +112,15 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const confirmed=reviewed?.confirmation;
  const reviewedStock=confirmed?.draft.initialInventory;
  const reviewedLocation=confirmed?.inventory?.locations?.find(v=>v.id===reviewedStock?.location.id);
- const [withStock,setWithStock]=useState(!previewOnly && !!(existing?.input.shopify.initialInventory||reviewedStock));
+ const declared=variants.filter(v=>v.own_stock_declared && v.stock!==undefined);
+ const askForStock=chat && original.kind==="own" && !previewOnly && !confirmed && !existing?.input.shopify.initialInventory && declared.length>0;
+ const [stockMode,setStockMode]=useState<boolean|undefined>(askForStock&&!existing?undefined:!previewOnly&&!!(existing?.input.shopify.initialInventory||reviewedStock));
+ const withStock=stockMode===true;
+ function chooseStock(include:boolean){
+  setStockMode(include);
+  setChoice(undefined);
+  setEdited(undefined);
+ }
  const [choice,setChoice]=useState<{request:string; id:string; hash:string}>();
  const [edited,setEdited]=useState<{request:string; values:Record<string,string>}>();
  const [retry,setRetry]=useState(0);
@@ -108,7 +131,15 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const rulesFailed = !!currentRules && !currentRules.value;
  const productCheck = currentRules?.value?.productCheck;
  const variantCountMatches = productCheck?.priceCount === variants.length;
- const prefill = chat && original.kind==="own" && !existing && !previewOnly && !currentRules?.value?.priorRevision;
+ const newChatTarget=chat && original.kind==="own" && !existing && !previewOnly;
+ const prefill=newChatTarget && !currentRules?.value?.priorRevision;
+ const imagePrefill=prefill && !!currentRules?.value && !priorTargetRevision && !requiredMainImageId;
+ const checkCarousel=newChatTarget&&!priorTargetRevision&&!requiredMainImageId&&(!!applied||version===original.version);
+ const itemId=source.source.collectionItemId;
+ const {productKey,publicationId,version:originalVersion}=original;
+ const inventoryKey=JSON.stringify([scope.organizationId,scope.userId,sourceId,itemId,original.productKey,original.publicationId,original.version,version,applied,checkCarousel,imageRefresh,inventoryRevision]);
+ const currentInventory=inventory?.key===inventoryKey?inventory:undefined;
+ const images=currentInventory?.assets;
  const prices = editedPrices ?? existing?.input.shopify.prices ?? variants.map(variant=>{
   const price=variant.price;
   if(!prefill||!currency||price?.currency!==currency||price.amount===undefined)return "";
@@ -143,25 +174,28 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  useEffect(()=>{
   if(previewOnly)return;
   const controller=new AbortController();
-  void loadImages(controller.signal).then(assets=>{
-   if(!controller.signal.aborted){setImages(assets);setImageError(false)}
+  void loadImages(controller.signal).then(async assets=>{
+   const carousel=checkCarousel?await confirmedCarousel(scope,itemId,{productKey,publicationId,version:originalVersion},assets,controller.signal,
+    applied?{version,applyReceiptId:applied}:undefined):undefined;
+   if(!controller.signal.aborted){setInventory({key:inventoryKey,assets,carousel});setImageError(false)}
   }).catch(()=>{
-   if(!controller.signal.aborted){setImages(undefined);setImageError(true)}
+   if(!controller.signal.aborted){setInventory(undefined);setImageError(true)}
   });
   return ()=>controller.abort();
- },[loadImages,imageRefresh,inventoryRevision,previewOnly]);
+ },[loadImages,inventoryKey,previewOnly,checkCarousel,scope,itemId,productKey,publicationId,originalVersion,version,applied]);
  useEffect(()=>()=>{preparing.current?.abort()},[loadImages,storeId,rulesRequest,inventoryRevision]);
- const usableImages = images?.filter(image => image.role !== "design" && image.url.startsWith("https://"));
+ const usableImages = images?.filter(usableImage);
  const uploaded = source.images.filter(image=>image.uploaded);
  const originals = uploaded.flatMap(original=>{
   const matches=usableImages?.filter(asset=>asset.url===original.url);
   return matches?.length===1?[matches[0]]:[];
  });
- const imagePrefill = prefill && !!currentRules?.value && !priorTargetRevision && !requiredMainImageId;
- const hasLayout = imagePrefill && images?.some(image=>image.presentation);
- const carousel = hasLayout && usableImages?.length===images?.length && usableImages ? approvedCarousel(usableImages) : undefined;
- const originalIds = new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id));
- const suggested = hasLayout ? carousel?.every(id=>originalIds.has(id)) ? carousel : [] : [...originalIds];
+ // A missing projection is not proof of ordinary uploads. Chat can reorder originals alone.
+ const explicitCover=images && originals.length===images.length && new Set(originals.map(a=>a.id)).size===images.length &&
+  originals.filter(a=>a.role==="main").length===1;
+ const carousel=currentInventory?.carousel??(checkCarousel&&images?.some(a=>a.presentation)&&!explicitCover?[]:undefined);
+ const chooseCarousel=!!applied && !!carousel?.length;
+ const suggested=chooseCarousel?[]:carousel??Array.from(new Set(originals.sort((a,b)=>Number(b.role==="main")-Number(a.role==="main")).map(asset=>asset.id)));
  const selectedImages = editedImages ?? existing?.input.shopify.imageIds ??
   (requiredMainImageId ? [requiredMainImageId] : imagePrefill && suggested.length<=SHOPIFY_MAX_DRAFT_IMAGES ? suggested : []);
  const imageIds = selectedImages.filter(id => usableImages?.some(image => image.id === id));
@@ -179,7 +213,11 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   const quantity=/^[0-9]{1,10}$/.test(text)&&Number(text)<=2147483647?Number(text):undefined;
   return {...line,text,quantity};
  });
- const stockReady=!!selected&&stockRows.length===variants.length&&stockRows.every(row=>row.quantity!==undefined&&variants.some(v=>v.sku===row.sku));
+ const rowsMatch=stock.length===variants.length && new Set(stock.map(row=>row.sourceId)).size===variants.length &&
+  new Set(stock.map(row=>row.sku)).size===variants.length &&
+  stock.every(row=>variants.some(v=>v.source_id===row.sourceId && v.sku===row.sku)) &&
+  (!savedStock||savedStock.rows.length===stock.length&&stock.every(row=>savedStock.rows.some(saved=>saved.sourceId===row.sourceId)));
+ const stockReady=!!selected&&rowsMatch&&stockRows.every(row=>row.quantity!==undefined);
  const input = shopifyTargetInputSchema.safeParse({
   sourceId, storeId, expectedRevision: existing?.revision ?? priorTargetRevision ?? currentRules?.value?.priorRevision ?? 0, effectiveVersion: version, ...(applied ? {applyReceiptId:applied} : {}), shopify: {currency, prices, imageIds,
    ...(withStock?{initialInventory:{version:1,locationId:selected?.id,locationHash:selected?.hash,rows:stockRows.map(({sourceId,quantity})=>({sourceId,quantity}))}}:{}), ...(variantImageIds.some(Boolean) ? {variantImageIds} : {})},
@@ -187,7 +225,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  const staleSelection = images !== undefined &&
   (imageIds.length !== selectedImages.length || variantImages.some(id => id && !imageIds.includes(id)));
  const canSave = (!requiredMainImageId || imageIds.length===1 && imageIds[0]===requiredMainImageId) &&
-  (!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
+  stockMode!==undefined&&(!withStock||stockReady)&&variantCountMatches && !productCheck?.problem && input.success && !disabled && !staleSelection &&
   (!imageError && images !== undefined || imageError && selectedImages.length === 0);
  // Only the just-reviewed product can take this shortcut. The shop, prices
  // and gallery are still editable before the first target is saved.
@@ -215,7 +253,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    if(signal.aborted||!receipt)return;
    const assets=await loadImages(signal);
    signal.throwIfAborted();
-   setImages(assets);
+   setInventory({key:inventoryKey,assets});
    const ordered=reviewed.images.map((url,i)=>{
     const matches=assets.filter(a=>a.url===url&&a.url.startsWith("https://")&&a.role===(i===0?"main":"gallery"));
     return matches.length===1?matches[0].id:"";
@@ -264,7 +302,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  {imagesAvailable ? <ProductImageSetPanel key={JSON.stringify([sourceId,version,applied])} effectiveVersion={version} applyReceiptId={applied} colorGroupsAvailable kind="supply" contextId={sourceId} ownProduct={source.source.source.kind==="own"}
   translationItemId={source.source.source.kind === "own" ? source.source.collectionItemId : undefined}
   onSaved={() => {
-   setImages(undefined);
+   setInventory(undefined);
    setImageError(false);
    setImageRefresh(value => value + 1);
   }} /> : null}
@@ -284,14 +322,18 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
   {priceFields}
   {original.kind==="own"&&(chat||existing?.input.shopify.initialInventory)&&<fieldset disabled={disabled} className="min-w-0 space-y-2 rounded border p-3 text-sm">
    <legend className="px-1 font-medium">首次库存</legend>
-   <p>需店主授权读取地点和本次新商品的库存。创建草稿和核对库存免服务期。如要发布，请先备好发布授权和有效服务期。</p>
-   <label className="flex items-center gap-2"><input type="checkbox" checked={withStock} disabled={!!existing?.input.shopify.initialInventory} onChange={event=>{setWithStock(event.target.checked);setChoice(undefined);setEdited(undefined);}}/>创建草稿并设置首次库存</label>
-   {!withStock?<p>本次不设置库存。</p>:!currentRules?<p role="status">正在核对店铺币种和库存地点…</p>:!locations.length?<div className="space-y-2">
+   {askForStock?<div className="space-y-2">
+    <p>自有商品已申报 {declared.length} 个规格的库存，共 {declared.reduce((sum,v)=>sum+(v.stock??0),0)} 件。</p>
+    <label className="flex items-center gap-2"><input type="radio" name="inventory" checked={withStock} onChange={()=>chooseStock(true)}/>选择发货地点，带入已申报库存</label>
+    <label className="flex items-center gap-2"><input type="radio" name="inventory" checked={stockMode===false} onChange={()=>chooseStock(false)}/>本次不设置库存</label>
+   </div>:<label className="flex items-center gap-2"><input type="checkbox" checked={withStock} disabled={!!existing?.input.shopify.initialInventory} onChange={event=>chooseStock(event.target.checked)}/>创建草稿并设置首次库存</label>}
+   <p className="text-muted-foreground">设置库存需店主授权读取地点和本次新商品的库存。创建草稿和核对库存免服务期，发布需授权和有效服务期。</p>
+   {!withStock?(askForStock?null:<p>本次不设置库存。</p>):!currentRules?<p role="status">正在核对店铺币种和库存地点…</p>:!locations.length?<div className="space-y-2">
     <p role="alert">{rulesFailed
      ? "暂时无法核对店铺资料。请确认店主已授权读取地点和库存，并检查每个规格的 SKU。"
      : "没有可选的库存地点。请在 Shopify 检查自营地点是否已启用在线订单发货。"}</p>
     <Button type="button" size="sm" variant="outline" onClick={()=>setRetry(n=>n+1)}>重新读取店铺资料</Button>
-   </div>:<>
+   </div>:!rowsMatch?<p role="alert">库存规格与商品不一致，请重新核对商品资料。</p>:<>
     <label className="grid gap-1">库存地点
      <select aria-label="库存地点" className="min-w-0 w-full rounded border bg-background p-2" value={selected?.id??""} onChange={event=>{
       const v=locations.find(l=>l.id===event.target.value);
@@ -314,15 +356,16 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
      }}/>
     </label>)}
     {stockRows.some(row=>row.quantity===undefined)&&<p role="status">请逐行填写 0 至 2147483647 的整数。</p>}
+    {stockReady&&<p className="font-medium">首次库存合计 {stockRows.reduce((sum,v)=>sum+(v.quantity??0),0)} 件</p>}
     <p>确认创建时开启库存追踪。手填和修改只用于本次草稿。</p>
    </>}
   </fieldset>}
   <fieldset className="space-y-2" disabled={disabled}>
    <legend className="font-medium">随商品发送的图片{!reviewed&&"（可选）"}</legend>
-   {imagePrefill && !editedImages && imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>}
-   {hasLayout && !editedImages && !suggested.length && (carousel ?
-    <Button type="button" variant="outline" size="sm" onClick={()=>setSelectedImages(carousel)}>使用已采用套图（{carousel.length} 张）</Button>
-    : <p className="text-sm text-muted-foreground">无法确定整套图片的顺序，请手动选择要发送的图片。</p>)}
+   {imagePrefill && !editedImages && (chooseCarousel
+    ? <Button type="button" variant="outline" size="sm" onClick={()=>setSelectedImages(carousel)}>使用已采用套图（{carousel.length} 张）</Button>
+    : carousel ? <p className="text-sm text-muted-foreground">{carousel.length?`已带入自有商品的 ${carousel.length} 张图片，第一张为主图。`:"未能核对完整套图，未自动选图。请手动选择要发送的图片。"}</p>
+    : imageIds.length>0 && <p className="text-sm text-muted-foreground">已选中 {imageIds.length} 张采用的原图，可取消或调整顺序。</p>)}
    {staleSelection ? <div role="alert" className="flex flex-wrap items-center gap-2">
     <p>部分已选图片或规格配图已失效，请核对后再保存。</p>
     <Button type="button" variant="outline" size="sm" onClick={() => {
@@ -333,7 +376,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
    </div> : null}
    {imageError ? <p>暂时无法读取已批准图片。</p> : !usableImages ? <p role="status">正在读取已批准图片…</p> :
     usableImages.length === 0 ? <p>{prefill&&uploaded.length?"请先确认采用下方原图。直接保存将创建无图刊登资料。":"暂无可上传的已批准图片。"}</p> : <div className="flex flex-wrap gap-3">
-     {usableImages.map((image, index) => <label key={image.id} className="grid items-center justify-items-center gap-2 rounded border p-2">
+     {usableImages.map((image, index) => <label key={image.id+":"+index} className="grid items-center justify-items-center gap-2 rounded border p-2">
       <Image src={image.url} alt="" width={64} height={64} unoptimized className="size-16 rounded object-cover"/>
       <input type="checkbox" aria-label={`选择图片 ${index + 1}`} checked={imageIds.includes(image.id)}
        disabled={selectedImages.length >= SHOPIFY_MAX_DRAFT_IMAGES && !imageIds.includes(image.id)}
@@ -349,7 +392,7 @@ export function ShopifyDraftEditor({scope, source, storeId, storeName, existing,
  {source.images.some(image => image.uploaded) ? <UploadedOriginalsControl key={JSON.stringify([scope.organizationId, scope.userId, sourceId, version, applied])}
   scope={scope} source={source} version={version} applyReceiptId={applied} preselect={prefill} available={images?.length === 0 && !imageError} disabled={disabled || !!command?.busy}
   prepare={exactOriginals&&canSave?adoptAndPreview:undefined} takeApproval={automatic?takeApproval:undefined}
-  onAdopted={() => { setImages(undefined); if(!preparing.current)setImageRefresh(value => value + 1); }} /> : null}
+  onAdopted={() => { setInventory(undefined); if(!preparing.current)setImageRefresh(value => value + 1); }} /> : null}
   {continuing&&<p role="status">正在核对图库、价格和草稿预览…</p>}
   {ambiguous&&<p role="status">一个规格有多张原图，请在采用后为该规格选一张配图。</p>}
   {chat && imageIds.length > 0 && variants.length <= 30 ? <fieldset className="min-w-0 space-y-3" disabled={disabled}>

@@ -119,6 +119,28 @@ func prepareChannelManagement(ctx context.Context, c *Config, reader, writer *go
 		return manager, e
 	}
 	manager = manager.WithRegistrations(metadata, registrations)
+	scopes, err := c.providerPresetScopes()
+	if err != nil {
+		return nil, err
+	}
+	// Separately opt in to each immutable schema group. Without installed
+	// constraints the reader remains compatible but no saves are offered.
+	if len(scopes) > 0 && channelstore.ProviderPresetRegistrationEnabled(ctx, reader) {
+		manager, err = manager.WithPresetRegistrationScopes(true, scopes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	setup, err := c.platformTextSetupScopes()
+	if err != nil {
+		return nil, err
+	}
+	if len(setup) > 0 && channelstore.PlatformTextSetupRegistrationEnabled(ctx, reader) {
+		manager, err = manager.WithPlatformTextSetupScopes(true, setup)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if org := c.enterpriseBailianCatalogOwner(); org != "" && channelstore.EnterpriseBailianCatalogRegistrationEnabled(ctx, reader) {
 		return manager.WithEnterpriseBailianCatalogOwner(true, org)
 	}

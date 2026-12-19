@@ -402,7 +402,7 @@ func (s TextProfileSnapshot) valid() bool {
 			validTextDigest(s.EstimateApproval) && s.EstimatedMicropoints > 0 && s.MaximumMicropoints >= s.EstimatedMicropoints
 	}
 	if s.AllocationVersion == MiniTextAllocationV1 || s.AllocationVersion == RegisteredPlainChatAllocationV1 || MultiImageAllocation(s.AllocationVersion) {
-		eligible := s.Profile.SupportsMiniTextAllocation()
+		eligible := s.Profile.SupportsBoundedTextAllocation()
 		switch s.AllocationVersion {
 		case RegisteredPlainChatAllocationV1:
 			eligible = s.Profile.RegisteredPlainChatProfile() && s.TaskBudget.ModelCalls == 1 && s.Budget.ModelCallsRemaining == 1
@@ -584,7 +584,7 @@ func (b TextBudgetRequest) validFixedAllocation(profile ModelProfile, version st
 func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byte, promptBound int64) (TextQuote, error) {
 	p, budget := input.Profile, input.Budget
 	plain := budget.AllocationVersion == RegisteredPlainChatAllocationV1 && p.RegisteredPlainChatProfile() && input.PlainReplyPurpose()
-	if !plain && !p.SupportsMiniTextAllocation() ||
+	if !plain && !p.SupportsBoundedTextAllocation() ||
 		(input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision &&
 			input.Operation != OperationAIWorkbenchChatIntent && input.Operation != OperationAIWorkbenchSkillAuthoring &&
 			input.Operation != OperationAIWorkbenchStoreRoute) ||
@@ -603,7 +603,13 @@ func quoteMiniText(input TextInputIdentity, profileDigest string, envelope []byt
 		OutputTokens: upper, WireBytes: min(int64(p.MaximumInputBytes), promptBound-128)}
 	var cost int64
 	if p.BillingMode != ModelUsageOnly {
-		output, selectedCost, points, err := fitTextOutput(1, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
+		minimum := int64(1)
+		if p.PlatformBailianText() {
+			minimum += BailianPlainChatVerificationOutputTolerance
+		} else if p.PlatformOpenAIText() {
+			minimum = 16
+		}
+		output, selectedCost, points, err := fitTextOutput(minimum, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
 		if err != nil {
 			return TextQuote{}, err
 		}

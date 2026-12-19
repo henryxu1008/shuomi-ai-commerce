@@ -2,7 +2,7 @@
 import { listingBreadcrumbs } from "@/lib/workbench/console-navigation";
 import {ImageAdvicePanel} from "../acquisition/image-advice-panel";
 import Link from "next/link";
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {useSearchParams} from "next/navigation";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Button} from "@/components/ui/button";
@@ -16,10 +16,11 @@ import {CandidateRulesPanel} from "./candidate-rules-panel";
 import {prepareMaterials,startMaterials,readMaterials,resumeMaterials,adoptMaterials,readMaterialsAdoption} from "@/lib/api/listing-materials";
 import type {MaterialsRun,SupplyTarget} from "@/lib/contracts/supply-chain";
 import {collectionID} from "@/lib/contracts/product-collection";
-import {catalogEntrySchema,materialsTemplatesPageSchema,type AgentTemplate} from "@/lib/contracts/agent-configuration";
+import {materialsTemplatesPageSchema,type AgentTemplate} from "@/lib/contracts/agent-configuration";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {useConfigurationRead,configurationError} from "../agents/agent-configuration-hooks";
+import {listingMaterialsAgentId,useListingMaterialsAccess} from "./listing-materials-access";
 import {readMaterialsIntent,storeMaterialsIntent,readMaterialsMutation,storeMaterialsMutation,type MaterialsIntent,type MaterialsMutation} from "./materials-intent";
 import styles from "../task-center/title-review.module.css";
 
@@ -50,24 +51,27 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const [result,setResult]=useState<MaterialsRun>(),[receipt,setReceipt]=useState<MaterialsRun["adoption"]>(),[error,setError]=useState("");
  const [busy,setBusy]=useState(!!key&&!foreign),[confirm,setConfirm]=useState(false),[template,setTemplate]=useState<AgentTemplate>(),[feedback,setFeedback]=useState(""),[human,setHuman]=useState(false);
  const active=useRef(true),flight=useRef(false),abort=useRef<AbortController|null>(null),unknown=useRef(!!mutation);
- const config=useConfigurationRead(scope,"listing.materials.agent",catalogEntrySchema);
- const templates=useConfigurationRead(scope,"listing.materials.agent/templates?lifecycle=ACTIVE&pageSize=100",materialsTemplatesPageSchema,0,!!config.data?.canUse);
- const mode=useConfigurationRead(scope,"execution-modes/registered_agent/listing.materials.agent",executionModeViewSchema);
- const categories=categoryResult?.base===base?categoryResult?.categories??[]:[];
- const categoryError=categoryResult?.base===base?categoryResult?.error??"":"";
- const categoryLoading=purpose==="category-rules"&&!!base&&!key&&!foreign&&categoryResult?.base!==base;
+ const config=useListingMaterialsAccess(scope);
+ const readyToWrite=useRef(config.ready);
+ useLayoutEffect(()=>{readyToWrite.current=config.ready},[config.ready]);
+ const templates=useConfigurationRead(scope,`${listingMaterialsAgentId}/templates?lifecycle=ACTIVE&pageSize=100`,materialsTemplatesPageSchema,0,!!config.data?.canUse);
+ const mode=useConfigurationRead(scope,`execution-modes/registered_agent/${listingMaterialsAgentId}`,executionModeViewSchema);
+ const mayLoadCategories=purpose==="category-rules"&&config.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation;
+ const categories=mayLoadCategories&&categoryResult?.base===base?categoryResult?.categories??[]:[];
+ const categoryError=mayLoadCategories&&categoryResult?.base===base?categoryResult?.error??"":"";
+ const categoryLoading=mayLoadCategories&&categoryResult?.base!==base;
  const selectedCategory=categories.find(v=>String(v.id)===candidateCategoryId);
  const rulesPurpose=result?result.purpose==="category-rules":!!intent?.prepare.candidateCategoryId||purpose==="category-rules";
- const mayGenerate=!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation&&!!config.data?.canUse&&config.data.agent.activation==="ENABLED"&&config.data.capabilities.filter(c=>c.support==="REQUIRED").every(c=>c.readiness==="AVAILABLE")&&!!mode.data&&(purpose!=="category-rules"||!!selectedCategory);
+ const mayGenerate=!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation&&config.ready&&!!mode.data&&(purpose!=="category-rules"||!!selectedCategory);
  useEffect(()=>{active.current=true;const c=new AbortController();if(!foreign)void readSupplyRecord(scope,recordId,c.signal).then(v=>{if(active.current)setBase(v)}).catch(e=>{if(active.current)setLoadError(e instanceof SupplyAPIError?e.code:"DEPENDENCY_UNAVAILABLE")});return()=>{active.current=false;c.abort();abort.current?.abort()}},[recordId,scope,foreign]);
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current&&!unknown.current&&!mutation),[context,mutation]);
  useEffect(()=>{
-  if(purpose!=="category-rules"||!base||key||foreign)return;
+  if(!mayLoadCategories||!base)return;
   const c=new AbortController();let live=true;
   const input={sourceId:base.input.sourceId,storeId:base.input.storeId,expectedRevision:base.revision,effectiveVersion:base.effectiveVersion,...(base.applyReceiptId?{applyReceiptId:base.applyReceiptId}:{}),draft:{product:{category_id:0,product_type_id:0,source_system:"OpenAPI",suit_flag:"0",is_spu_pic:false,multi_language_name_list:[],product_attribute_list:[],skc_list:[]},images:[]}};
   void supplyRules(scope,input,c.signal).then(v=>{if(live)setCategoryResult({base,categories:categoryLeaves(v.rules.categories),error:""})}).catch(e=>{if(live)setCategoryResult({base,categories:[],error:e instanceof SupplyAPIError?failureText[e.code]??"类目目录当前不可读。":"类目目录当前不可读。"})});
   return()=>{live=false;c.abort()};
- },[purpose,base,key,foreign,scope]);
+ },[mayLoadCategories,base,scope]);
  function retain(next:MaterialsIntent){storeMaterialsIntent(next);setIntent(next);return next}
  function retainMutation(next:MaterialsMutation|null){storeMaterialsMutation(next);setMutation(next);return next}
  function observeRun(next:MaterialsRun){
@@ -76,14 +80,21 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  }
  async function execute(action:"start"|"read"|"resume"|"adopt"|"adoption"){
   if(rulesPurpose&&(action==="adopt"||action==="adoption"))return;
-  if(flight.current||foreign||!active.current||(brokenIntent||brokenMutation)&&action!=="read"&&action!=="adoption")return;
+  const writes=action==="start"||action==="resume"||action==="adopt";
+  if(flight.current||foreign||!active.current||writes&&(brokenIntent||brokenMutation||!readyToWrite.current))return;
   flight.current=true;setBusy(true);setError("");setConfirm(false);
   const c=new AbortController();abort.current=c;
   try{
    if(action==="start"){
     let original=intent;
     if(!original){if(!mayGenerate||!mode.data)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503);const requestKey=crypto.randomUUID();original=retain({recordId,userId,organizationId,key:requestKey,prepare:{requestKey,expectedModeRevision:mode.data.revision,goalSummary:purpose==="category-rules"?"查询并解释用户选择类目的基础规则":"使用当前标准商品与店铺规则完善本地平台资料",...(purpose==="category-rules"?{candidateCategoryId}:{}),...(template?{template:{templateId:template.templateId,revision:template.version}}:{})}})}
-    if(!original.prepared){const prepared=await prepareMaterials(scope,recordId,original.prepare,c.signal);original=retain({...original,prepared})}
+    if(!original.prepared){
+     const prepared=await prepareMaterials(scope,recordId,original.prepare,c.signal);
+     if(!active.current||c.signal.aborted)return;
+     original=retain({...original,prepared});
+    }
+    // Preparation may resolve after the current capability was withdrawn.
+    if(!readyToWrite.current)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503);
     const next=await startMaterials(scope,recordId,original.key,original.prepared!,c.signal);if(active.current){setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved"}
    }else if(action==="read"){
     const next=await readMaterials(scope,recordId,key,c.signal);if(active.current)observeRun(next);
@@ -114,20 +125,21 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  if(brokenIntent&&!key)return <ConsoleState kind="unavailable" title="原确认资料不可读，请保留原编号核对。"/>;
  return <ConsolePage title="平台上架资料" description="使用已保存的标准商品和真实店铺规则完善本地草稿。商品内容由内容智能体负责，平台发布另行授权。" breadcrumbs={[...listingBreadcrumbs,{label:"平台上架资料"}]}>
   <Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本次资料依据</h2>{base?<><p>当前企业 · {organization} · SHEIN 美国站</p><p>店铺 {base.input.storeId} · 本地草稿 v{base.revision} · 标准商品 v{base.effectiveVersion}</p><p className="break-all text-sm text-muted-foreground">记录 {recordId}</p></>:<p role="status">{loadError?failureText[loadError]??"草稿当前不可读。":"正在读取原草稿…"}</p>}
-   {key?<><p className="break-all">本次编号 {key}</p><div className="flex flex-wrap gap-3"><Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>{!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}{intent&&!result&&!brokenIntent&&!brokenMutation&&!mutation&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}</div></>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}<label className="block space-y-2">本次模板<Select disabled={busy} value={template?.templateId??""} onChange={e=>setTemplate(templates.data?.items.find(t=>t.templateId===e.target.value))}><option value="">本次不使用模板</option>{templates.data?.items.map(t=><option key={t.templateId} value={t.templateId}>{t.name} · v{t.version}</option>)}</Select></label><Button disabled={!mayGenerate||busy} onClick={()=>setConfirm(true)}>{purpose==="category-rules"?"查询候选类目规则":"准备平台资料"}</Button></>}
+   {key?<><p className="break-all">本次编号 {key}</p><div className="flex flex-wrap gap-3"><Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>{!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}{config.ready&&intent&&!result&&!brokenIntent&&!brokenMutation&&!mutation&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}</div></>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading||!config.ready} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}<label className="block space-y-2">本次模板<Select disabled={busy} value={template?.templateId??""} onChange={e=>setTemplate(templates.data?.items.find(t=>t.templateId===e.target.value))}><option value="">本次不使用模板</option>{templates.data?.items.map(t=><option key={t.templateId} value={t.templateId}>{t.name} · v{t.version}</option>)}</Select></label><Button disabled={!mayGenerate||busy} onClick={()=>setConfirm(true)}>{purpose==="category-rules"?"查询候选类目规则":"准备平台资料"}</Button></>}
+   {key&&!config.ready&&<p role="status">平台资料智能体当前不可用，只能核对原运行和保存结果。</p>}
    {!!config.error&&<p role="status">{configurationError(config.error)}</p>}{config.data?.capabilities.filter(c=>c.support==="REQUIRED"&&c.readiness!=="AVAILABLE").map(c=><p role="status" key={c.id}>{c.reason}</p>)}
    {brokenMutation&&<p role="alert">原写入请求资料不可读，请先核对原运行或保存结果。</p>}{error&&<p role="alert">{failureText[error]??"操作暂不可用，请用原编号核对。"}</p>}{busy&&<p role="status">正在处理原请求，请保留本次编号…</p>}
   </Card>
   {result&&<Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">{rulesPurpose&&result.phase==="human_review_required"?(!result.stopReason&&result.ruleExplanation?"规则解释已生成，待核对":"规则解释未完成，请核对停止原因"):phaseText[result.phase]}</h2><p>{executionModeLabels[result.executionMode]} · 冻结权限版本 {result.modeRevision} · {result.templateSelection?`模板版本 ${result.templateSelection.revision}`:"未使用模板"}</p>{result.stopReason&&<p>停止原因：{result.stopReason}</p>}
    {rulesPurpose?<CandidateRulesPanel result={result}/>:<>{result.proposal&&result.after&&<MaterialDifferences result={result} saved={!!receipt}/>}<ImageAdvicePanel advice={result.imageAdvice}/></>}
    {!!result.unresolved.length&&<section><h3 className="font-semibold">需要补齐或核对</h3><ul className="list-inside list-disc">{result.unresolved.map((v,i)=><li key={i}>{v}</li>)}</ul></section>}
-   {!rulesPurpose&&!receipt&&result.canRequestAdoption&&<><label className="flex items-start gap-2"><input type="checkbox" checked={human} disabled={busy||!!mutation||brokenIntent||brokenMutation} onChange={e=>setHuman(e.target.checked)}/>我已逐项核对建议与缺项，确认保存为本地草稿。</label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="resume"||!human&&!mutation} onClick={()=>void execute("adopt")}>{mutation?.action==="adopt"?"重试原保存请求":"确认保存本地草稿"}</Button></>}
+   {config.ready&&!rulesPurpose&&!receipt&&result.canRequestAdoption&&<><label className="flex items-start gap-2"><input type="checkbox" checked={human} disabled={busy||!!mutation||brokenIntent||brokenMutation} onChange={e=>setHuman(e.target.checked)}/>我已逐项核对建议与缺项，确认保存为本地草稿。</label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="resume"||!human&&!mutation} onClick={()=>void execute("adopt")}>{mutation?.action==="adopt"?"重试原保存请求":"确认保存本地草稿"}</Button></>}
    {result.executionMode==="read_only"&&<p>本次为只读模式，建议可查看，不能保存到平台草稿。</p>}
-   {result.phase==="interrupted"&&result.canResume===true&&<><label className="block">补充核对意见<Textarea value={mutation?.action==="resume"?mutation.input.feedback:feedback} maxLength={512} onChange={e=>setFeedback(e.target.value)} disabled={busy||!!mutation||brokenMutation}/></label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="adopt"||!mutation&&!feedback.trim()} onClick={()=>void execute("resume")}>{mutation?.action==="resume"?"重试原继续请求":"按原编号继续"}</Button></>}
+   {config.ready&&result.phase==="interrupted"&&result.canResume===true&&<><label className="block">补充核对意见<Textarea value={mutation?.action==="resume"?mutation.input.feedback:feedback} maxLength={512} onChange={e=>setFeedback(e.target.value)} disabled={busy||!!mutation||brokenMutation}/></label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="adopt"||!mutation&&!feedback.trim()} onClick={()=>void execute("resume")}>{mutation?.action==="resume"?"重试原继续请求":"按原编号继续"}</Button></>}
    <p className="text-sm text-muted-foreground">已记录 {result.tokens} tokens · 费用 {result.estimatedCostMicros/1000000} {result.currency} · {result.usageStatus==="unknown_reserved"?"用量待核实，原预留仍保留":"用量已观察"}</p>
   </Card>}
-  {receipt&&<Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本地草稿已保存 · v{receipt.record.revision}</h2><p className="break-all">原 Listing Target 记录 {receipt.record.id}</p><p>{receipt.record.result.ready_for_upload?"当前本地资料校验完整；真实发布仍需另外授权。":"已保存待补全草稿，仍有实际缺项。"}</p><ul className="list-inside list-disc">{receipt.record.result.issues.map((v,i)=><li key={i}>{v.message}</li>)}</ul><Button asChild variant="outline"><Link href={`/workbench/listing/materials/${receipt.record.id}`}>使用已保存版本继续完善</Link></Button></Card>}
-  {confirm&&base&&mode.data&&<MaterialsConfirmation organization={organization} base={base} mode={executionModeLabels[mode.data.mode]} template={template} candidate={purpose==="category-rules"?{id:candidateCategoryId,name:selectedCategory?.name??candidateCategoryId}:undefined} busy={busy} onCancel={()=>setConfirm(false)} onConfirm={()=>void execute("start")}/>}
+  {receipt&&<Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本地草稿已保存 · v{receipt.record.revision}</h2><p className="break-all">原 Listing Target 记录 {receipt.record.id}</p><p>{receipt.record.result.ready_for_upload?"当前本地资料校验完整；真实发布仍需另外授权。":"已保存待补全草稿，仍有实际缺项。"}</p><ul className="list-inside list-disc">{receipt.record.result.issues.map((v,i)=><li key={i}>{v.message}</li>)}</ul>{config.ready&&<Button asChild variant="outline"><Link href={`/workbench/listing/materials/${receipt.record.id}`}>使用已保存版本继续完善</Link></Button>}</Card>}
+  {confirm&&base&&mode.data&&<MaterialsConfirmation organization={organization} base={base} mode={executionModeLabels[mode.data.mode]} template={template} candidate={purpose==="category-rules"?{id:candidateCategoryId,name:selectedCategory?.name??candidateCategoryId}:undefined} busy={busy} canConfirm={mayGenerate} onCancel={()=>setConfirm(false)} onConfirm={()=>void execute("start")}/>}
  </ConsolePage>;
 }
 function MaterialDifferences({result,saved}:{result:MaterialsRun;saved:boolean}){
@@ -148,8 +160,8 @@ function MaterialDifferences({result,saved}:{result:MaterialsRun;saved:boolean})
  }
  return <section className="overflow-x-auto"><h3 className="mb-3 font-semibold">{saved?"已采用的建议差异":"建议差异 · 尚未保存"}</h3><table className="w-full text-left text-sm"><thead><tr><th>资料</th><th>原值</th><th>建议值</th></tr></thead><tbody>{rows.map(([label,old,next])=><tr key={label} className="border-t border-border"><th className="p-3">{label}</th><td className="max-w-md break-all p-3">{typeof old==="string"?old:JSON.stringify(old)}</td><td className="max-w-md break-all p-3">{typeof next==="string"?next:JSON.stringify(next)}</td></tr>)}</tbody></table></section>;
 }
-function MaterialsConfirmation({organization,base,mode,template,candidate,busy,onCancel,onConfirm}:{organization:string;base:SupplyTarget;mode:string;template?:AgentTemplate;candidate?:{id:string;name:string};busy:boolean;onCancel:()=>void;onConfirm:()=>void}){
+function MaterialsConfirmation({organization,base,mode,template,candidate,busy,canConfirm,onCancel,onConfirm}:{organization:string;base:SupplyTarget;mode:string;template?:AgentTemplate;candidate?:{id:string;name:string};busy:boolean;canConfirm:boolean;onCancel:()=>void;onConfirm:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const current=dialog.current,previous=document.activeElement;current?.showModal();return()=>{current?.close();if(previous instanceof HTMLElement&&previous.isConnected)previous.focus()}},[]);
- return <dialog ref={dialog} className={styles.confirmation} aria-labelledby="materials-confirmation-title" onCancel={e=>{e.preventDefault();onCancel()}}><h2 id="materials-confirmation-title">{candidate?"确认查询候选类目规则":"确认准备平台资料"}</h2><p>当前企业 · {organization}</p><section className="mt-4 rounded-lg border border-border bg-secondary p-4"><p>原草稿 v{base.revision} · 标准商品 v{base.effectiveVersion} · SHEIN 美国站</p><p className="break-all">店铺 {base.input.storeId}</p>{candidate&&<p>候选类目 {candidate.name} · {candidate.id}</p>}<p>{template?`${template.name} · v${template.version}`:"本次不使用模板"}</p><p>{mode}</p></section><p className="mt-4">{candidate?"只查询并解释该类目的基础规则，不改变当前资料；具体属性取值的关联条件未评价。任何权限模式下，本次都不保存或发布。":"只生成平台资料建议。合格本地资料可按当前策略采用；有缺项或不确定的资料仍需人工核对。发布、改价和下架另行授权。"}</p><p>开始前会核对企业权限、模型和成员可用点数。</p><div className={styles.actions}><Button variant="outline" disabled={busy} onClick={onCancel}>取消</Button><Button disabled={busy} onClick={onConfirm}>{candidate?"确认查询并解释":"确认生成建议"}</Button></div></dialog>;
+ return <dialog ref={dialog} className={styles.confirmation} aria-labelledby="materials-confirmation-title" onCancel={e=>{e.preventDefault();onCancel()}}><h2 id="materials-confirmation-title">{candidate?"确认查询候选类目规则":"确认准备平台资料"}</h2><p>当前企业 · {organization}</p><section className="mt-4 rounded-lg border border-border bg-secondary p-4"><p>原草稿 v{base.revision} · 标准商品 v{base.effectiveVersion} · SHEIN 美国站</p><p className="break-all">店铺 {base.input.storeId}</p>{candidate&&<p>候选类目 {candidate.name} · {candidate.id}</p>}<p>{template?`${template.name} · v${template.version}`:"本次不使用模板"}</p><p>{mode}</p></section><p className="mt-4">{candidate?"只查询并解释该类目的基础规则，不改变当前资料；具体属性取值的关联条件未评价。任何权限模式下，本次都不保存或发布。":"只生成平台资料建议。合格本地资料可按当前策略采用；有缺项或不确定的资料仍需人工核对。发布、改价和下架另行授权。"}</p><p>开始前会核对企业权限、模型和成员可用点数。</p><div className={styles.actions}><Button variant="outline" disabled={busy} onClick={onCancel}>取消</Button><Button disabled={busy||!canConfirm} onClick={onConfirm}>{candidate?"确认查询并解释":"确认生成建议"}</Button></div></dialog>;
 }

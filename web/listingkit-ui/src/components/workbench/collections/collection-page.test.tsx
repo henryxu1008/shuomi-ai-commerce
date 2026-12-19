@@ -370,3 +370,60 @@ it("aborts an old enterprise read and ignores its late batch data", async () => 
   await act(async () => resolve({ items: [{ id: "550e8400-e29b-41d4-a716-446655440000", name: "旧企业私有批次", kind: "manual", revision: 1, count: 1, supplyTransferSupported:true, createdAt: "2026-10-08T00:00:00Z" }], total: 1 }));
   expect(screen.queryByText("旧企业私有批次")).not.toBeInTheDocument();
 });
+it("opens saved-only detail without rendering remote media or mounting list and action flows",async()=>{
+ const id="550e8400-e29b-41d4-a716-446655440002";
+ const src="https://image.invalid/mock.png";
+ state.readItem.mockResolvedValue({item:{id,batchId:id,source:{kind:"acquisition",productKey:"original:key",version:"7",publicationId:"saved-source"}},product:{title:"隔离样本",description:'<img src="'+src+'">',description_format:"html",sources:[{url:src}],images:[{url:src}],variants:[{sku:"blue",images:[{url:src}]}]}});
+ const {container}=render(<CollectionPage initialItemId={id} initialBatchId={id} savedOnly/>);
+ expect(await screen.findByText("隔离样本")).toBeInTheDocument();
+ expect(screen.getByText(/原始版本 7/)).toBeInTheDocument();
+ expect(screen.getByText("保存记录：saved-source")).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"下载原始资料"})).toBeInTheDocument();
+ expect(container.querySelector('img,picture,iframe,video,a[href^="https:"],a[href*="image-proxy"]')).toBeNull();
+ expect(state.list).not.toHaveBeenCalled();
+ expect(state.items).not.toHaveBeenCalled();
+ expect(state.mutate).not.toHaveBeenCalled();
+ expect(state.supplyWrite).not.toHaveBeenCalled();
+ expect(state.readItem).toHaveBeenCalledWith({userId:"actor-a",organizationId:"org-a"},id,expect.any(AbortSignal));
+});
+it("does not render data when the saved item is denied for the active organization",async()=>{
+ const id="550e8400-e29b-41d4-a716-446655440002";
+ state.readItem.mockRejectedValue(new CollectionAPIError("FORBIDDEN",403));
+ render(<CollectionPage initialItemId={id} savedOnly/>);
+ expect(await screen.findByText("未能读取已保存的资料")).toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"下载原始资料"})).not.toBeInTheDocument();
+ expect(state.list).not.toHaveBeenCalled();
+});
+it("enters the no-media chooser from the ordinary batch index before viewing any product",async()=>{
+ const id="550e8400-e29b-41d4-a716-446655440002";
+ state.list.mockResolvedValue({items:[{id,name:"合成采集批次",kind:"acquisition",count:1,createdAt:"2026-01-01"}]});
+ state.items.mockResolvedValue({items:[{id,batchId:id,title:"已有采集资料",thumbnailUrl:"https://image.invalid/thumb.png",source:{kind:"acquisition"}}]});
+ const {container,rerender}=render(<CollectionPage/>);
+ expect((await screen.findByRole("link",{name:"只看已保存资料"})).getAttribute("href")).toBe("/workbench/data/mine?saved=1");
+ expect(container.querySelector('img,[src*="image-proxy"]')).toBeNull();
+ expect(state.readItem).not.toHaveBeenCalled();
+ rerender(<CollectionPage savedOnly initialBatchId={id}/>);
+ expect(await screen.findByRole("link",{name:"已有采集资料"})).toHaveAttribute("href","/workbench/data/mine?saved=1&batchId="+id+"&item="+id);
+ expect(container.querySelector('img,[src*="image-proxy"]')).toBeNull();
+ expect(state.readItem).not.toHaveBeenCalled();
+});
+it("reaches saved batches and collected items after the first page without mounting any thumbnails",async()=>{
+ const id="550e8400-e29b-41d4-a716-446655440002";
+ const batch={id,name:"第二页批次",kind:"acquisition",count:51,createdAt:"2026-01-01"};
+ const item={id,batchId:id,title:"第 51 条已保存资料",thumbnailUrl:"https://image.invalid/thumb.png",source:{kind:"acquisition"}};
+ state.list.mockImplementation(async (_scope,query)=>query.after==="batch-cursor"
+  ?{items:[batch]}:{items:[{...batch,name:"第一页批次"}],nextCursor:"batch-cursor"});
+ state.items.mockImplementation(async (_scope,_batch,query)=>query.after==="item-cursor"
+  ?{items:[item]}:{items:Array.from({length:50},(_,index)=>({...item,id:String(index),source:{kind:"own"}})),nextCursor:"item-cursor"});
+ const {rerender,container}=render(<CollectionPage savedOnly/>);
+ await screen.findByText("第一页批次");
+ await userEvent.click(screen.getByRole("button",{name:"下一页"}));
+ expect(await screen.findByRole("link",{name:"第二页批次"})).toBeVisible();
+ await userEvent.click(screen.getByRole("button",{name:"上一页"}));
+ expect(await screen.findByRole("link",{name:"第一页批次"})).toBeVisible();
+ rerender(<CollectionPage savedOnly initialBatchId={id}/>);
+ expect(await screen.findByText("本页没有已保存的采集资料。")).toBeVisible();
+ await userEvent.click(screen.getByRole("button",{name:"下一页"}));
+ expect(await screen.findByRole("link",{name:"第 51 条已保存资料"})).toBeVisible();
+ expect(container.querySelector('img,[src*="image-proxy"]')).toBeNull();
+});

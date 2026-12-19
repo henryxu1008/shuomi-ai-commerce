@@ -46,19 +46,8 @@ func TestFixedMiniFormalDiagnostic(t *testing.T) {
 	const model = aicapability.OpenAIFixedMiniDiagnosticModel
 	const synthetic = "fixture-mini-key-not-a-real-secret"
 	f.platform.MaintainerOrganization, f.platform.ProjectID = org, project
-	require.NoError(t, led.AutoMigrateInvocationLedger(f.db))
-	for _, row := range []string{
-		"ALTER TABLE public.ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz",
-		"CREATE INDEX idx_ai_invocations_settlement_due ON public.ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL",
-		"CREATE INDEX idx_ai_invocations_shared_dispatch_account ON public.ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL",
-		"ALTER TABLE public.ai_invocations DROP CONSTRAINT ai_invocations_billing_mode_check, ADD CONSTRAINT ai_invocations_billing_mode_check CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text, 'platform_verification'::text])))",
-	} {
-		require.NoError(t, f.db.Exec(row).Error)
-	}
-	db := f.db
-	ledger, err := led.NewStartupInvocationRecorder(ctx, db)
-	require.NoError(t, err)
-	require.True(t, ledger.SharedPlatformDispatchPrepared(ctx))
+	ledger := fixturePlatformTestLedger(t, &f)
+	var err error
 	now := time.Now().UTC().Truncate(time.Second)
 	wire, ok := governed.NewFixedMiniTextProbeWire(aicapability.OpenAIFixedMiniResponsesVersion)
 	require.True(t, ok)
@@ -263,11 +252,21 @@ func TestFixedMiniFormalDiagnostic(t *testing.T) {
 	restore()
 	var wg sync.WaitGroup
 	commands := cmd(a)
-	for i := 0; i < 6; i++ {
+	var statuses [6]int
+	var causes [6]string
+	require.NotNil(t, a.Offer.QuoteExpires)
+	waveStarted := time.Now()
+	for i := range statuses {
 		wg.Add(1)
-		go func() { defer wg.Done(); hit(ctx, "POST", path(0), keyA, commands) }()
+		go func() {
+			defer wg.Done()
+			code, v := hit(ctx, "POST", path(0), keyA, commands)
+			statuses[i], causes[i] = code, v.Reason
+		}()
 	}
 	wg.Wait()
+	t.Logf("fixed Mini confirm wave: HTTP=%v reasons=%q elapsed=%s quote-remaining=%s secret-reads=%d sends=%d",
+		statuses, causes, time.Since(waveStarted).Round(time.Millisecond), time.Until(*a.Offer.QuoteExpires).Round(time.Millisecond), secretReads.Load(), sends.Load())
 	require.EqualValues(t, 1, sends.Load())
 	code, done := read(0, keyA)
 	require.Equal(t, 200, code)
@@ -390,4 +389,24 @@ func TestFixedMiniFormalDiagnostic(t *testing.T) {
 }
 func newSyntheticMiniBody(model string) io.ReadCloser {
 	return io.NopCloser(strings.NewReader(fmt.Sprintf(`{"id":"fixture","object":"chat.completion","model":%q,"service_tier":"default","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"OK"}}],"usage":{"prompt_tokens":24,"completion_tokens":2,"total_tokens":26}}`, model)))
+}
+
+func fixturePlatformTestLedger(t *testing.T, f *responsesFixture) *led.GormInvocationRecorder {
+	t.Helper()
+	ctx := t.Context()
+	require.NoError(t, led.AutoMigrateInvocationLedger(f.db))
+	for _, row := range []string{
+		"ALTER TABLE public.ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz",
+		"CREATE INDEX idx_ai_invocations_settlement_due ON public.ai_invocations (settlement_due_at, invocation_id) WHERE settlement_due_at IS NOT NULL",
+		"CREATE INDEX idx_ai_invocations_shared_dispatch_account ON public.ai_invocations (shared_dispatch_account, shared_usage_observed_at) WHERE shared_dispatch_account IS NOT NULL",
+		"ALTER TABLE public.ai_invocations DROP CONSTRAINT ai_invocations_billing_mode_check, ADD CONSTRAINT ai_invocations_billing_mode_check CHECK ((billing_mode = ANY (ARRAY['platform_points'::text, 'usage_only'::text, 'platform_verification'::text])))",
+	} {
+		require.NoError(t, f.db.Exec(row).Error)
+	}
+	// Exercise the same owner-verified, read-only price fence used by the local deployment.
+	db := fencePlatformOrdinaryChatFixture(t, f)
+	ledger, err := led.NewStartupInvocationRecorder(ctx, db)
+	require.NoError(t, err)
+	require.True(t, ledger.SharedPlatformDispatchPrepared(ctx))
+	return ledger
 }

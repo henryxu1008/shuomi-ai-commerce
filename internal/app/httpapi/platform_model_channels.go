@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -56,6 +57,9 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"POST", "/enterprise/text-choice/select", "select", false},
 		{"GET", "/enterprise/text-choice/receipts/:key", "receipt", false},
 		{"GET", "/platform-channels", "list", true},
+		{"GET", "/platform-channels/:id/model-settings-draft", "settings-draft-read", true},
+		{"POST", "/platform-channels/:id/model-settings-draft/save", "settings-draft-save", true},
+		{"GET", "/platform-channels/:id/model-settings-draft/receipts/:key", "settings-draft-receipt", true},
 		{"GET", "/platform-acquisition-title", "acquisition-title-approval", true},
 		{"POST", "/platform-acquisition-title/publish", "acquisition-title-approval-publish", true},
 		{"GET", "/platform-acquisition-title/receipts/:key", "acquisition-title-approval-receipt", true},
@@ -66,14 +70,24 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"GET", "/platform-channels/create/receipts/:key", "create-receipt", true},
 		{"POST", "/platform-channels/:id/publish", "publication", true},
 		{"GET", "/platform-channels/:id/receipts/:key", "publication-receipt", true},
+		{"GET", "/platform-channels/:id/model-draft-receipts/:key", "model-draft-receipt", true},
+		{"GET", "/platform-channels/:id/bailian-chat-draft-receipts/:key", "bailian-chat-draft-receipt", true},
+		{"GET", "/platform-channels/:id/registered-text-receipts/:key", "registered-text-receipt", true},
 		{"POST", "/platform-channels/:id/name", "account-name", true},
 		{"GET", "/platform-channels/:id/name/receipts/:key", "account-name-receipt", true},
-		{"GET", "/platform-channels/:id/registered-text-receipts/:key", "registered-text-receipt", true},
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
+		{"GET", "/platform-channels/:id/text-test", "text-test-read", true},
+		{"POST", "/platform-channels/:id/text-test", "text-test-start", true},
 		{"GET", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-read", true},
 		{"POST", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-start", true},
+		{"GET", "/platform-channels/:id/openai-responses-precheck", "openai-responses-precheck", true},
 		{"GET", "/platform-channels/:id/openai-text-probe", "openai-text-probe-read", true},
+		{"GET", "/platform-channels/:id/openai-text-probe/receipts/:key", "openai-responses-original-receipt", true},
+		{"GET", "/platform-channels/:id/openai-plain-chat-verification", "openai-plain-chat-verification-read", true},
+		{"POST", "/platform-channels/:id/openai-plain-chat-verification", "openai-plain-chat-verification-start", true},
+		{"GET", "/platform-channels/:id/bailian-plain-chat-verification", "bailian-plain-chat-verification-read", true},
+		{"POST", "/platform-channels/:id/bailian-plain-chat-verification", "bailian-plain-chat-verification-start", true},
 		{"POST", "/platform-channels/:id/openai-text-probe", "openai-text-probe-start", true},
 		{"GET", "/platform-channels/:id/bailian-verification", "bailian-verification-read", true},
 		{"POST", "/platform-channels/:id/bailian-verification", "bailian-verification-start", true},
@@ -115,14 +129,16 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 }
 
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
-	if action == "openai-fixed-mini-diagnostic-start" {
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
+	if action == "openai-fixed-mini-diagnostic-start" || action == "text-test-start" {
+		// One bounded request includes a 6s input count and an 8s generation,
+		// plus the two local commits. Leave room inside the 25s BFF timeout.
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 		defer cancel()
 		c.Request = c.Request.WithContext(ctx)
 	}
 	ctx := c.Request.Context()
 	c.Header("Cache-Control", "no-store")
-	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "account-name-receipt" || action == "registered-text-receipt")
+	actor, org, err := sharedModelIdentity(ctx, m.authorizer, platform, c.Request.Method == http.MethodPost || action == "publication-receipt" || action == "model-draft-receipt" || action == "bailian-chat-draft-receipt" || action == "registered-text-receipt" || action == "account-name-receipt")
 	id, _ := authidentity.AuthenticatedIdentityFromContext(ctx)
 	if err != nil || org == credential.PlatformOwner || platform && !m.services.PlatformChannels.allows(id) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -130,8 +146,8 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	}
 	sellingPointsRead := c.Request.Method == http.MethodGet &&
 		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
-	probeRead := (action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read") && c.Request.Method == http.MethodGet
-	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead) || len(c.Request.URL.RawQuery) > 512) {
+	probeRead := (action == "text-test-read" || action == "openai-responses-precheck" || action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read" || action == "openai-plain-chat-verification-read" || action == "bailian-plain-chat-verification-read") && c.Request.Method == http.MethodGet
+	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead || action == "settings-draft-read") || len(c.Request.URL.RawQuery) > 512) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
 	}
@@ -139,7 +155,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	if c.Request.Method == http.MethodGet {
 		key = c.Param("key")
 	}
-	isRead := action == "registered-chat-list" || action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
+	isRead := action == "settings-draft-read" || action == "registered-chat-list" || action == "model-purpose-list" || action == "model-purpose-options" || action == "list" || action == "acquisition-title-approval" || action == "store-route-choice-approval" || action == "image-purpose-list" || action == "product-image-default" || action == "product-image-grsai" || action == "product-image-grsai-auto-fill" || action == "product-image-planning-default" ||
 		action == "bailian-verification-read" || action == "bailian-short-task-verification-read" || action == "bailian-product-planning-verification-read" ||
 		sellingPointsRead || probeRead
 	if !isRead && !d.ValidFact(key, 128) {
@@ -318,11 +334,15 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 	switch action {
 	case "acquisition-title-approval", "acquisition-title-approval-publish", "acquisition-title-approval-receipt":
 		m.serveBailianAcquisitionTitleApproval(c, id, action, key, out)
+	case "settings-draft-read", "settings-draft-save", "settings-draft-receipt":
+		m.servePlatformSettingsDraft(c, id, action, key, out)
 	case "account-name", "account-name-receipt":
 		m.servePlatformAccountName(c, id, service.Management, action, key, out)
 	case "store-route-choice-approval", "store-route-choice-approval-publish", "store-route-choice-approval-receipt":
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
-	case "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start":
+	case "openai-responses-precheck":
+		m.serveOpenAIResponsesPrecheck(c, id, out)
+	case "text-test-read", "text-test-start", "openai-responses-original-receipt", "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start", "openai-plain-chat-verification-read", "openai-plain-chat-verification-start", "bailian-plain-chat-verification-read", "bailian-plain-chat-verification-start":
 		m.serveOpenAITextProbe(c, id, action, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
 		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",
@@ -398,16 +418,57 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			credentialHTTPFailure(c, err)
 			return
 		}
+		connections := make([]credential.ManagedConnection, len(rows))
 		for index := range rows {
 			rows[index].Publication = platformChannelResponse(rows[index].Publication)
 			if extra := rows[index].RegisteredText; extra != nil && len(extra.Models) > 0 {
 				copy := platformChannelResponse(&d.PlatformChannel{ConnectionID: rows[index].Connection.ConnectionID, TextModels: extra.Models})
 				extra.Models = copy.TextModels
 			}
+			connections[index] = rows[index].Connection
 		}
-		out["canWrite"] = authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
-		out["providerOperations"] = m.providerOperations(ctx, id, true)
+		canWrite := authz.AllowedOrganization(ctx, m.authorizer, actor, id.EffectiveOrganizationID, id.Roles, authz.PermissionListingKitAdminWrite)
+		out["canWrite"] = canWrite
+		if service.TextTests != nil {
+			out["textTestAvailable"] = true
+		}
+		if !canWrite {
+			for i := range rows {
+				if view := rows[i].ModelDraft; view != nil && view.AvailableModel != "" {
+					rows[i].ModelDraft = nil
+				}
+				if view := rows[i].BailianChatDrafts; view != nil {
+					view.CanRegister = false
+				}
+			}
+		}
+		if inspector, ok := m.services.ModelQuery.(platformBailianDirectoryInspector); ok && m.organizationResolver != nil && m.providerAllowed(ctx, id, true) {
+			for i := range rows {
+				if view := rows[i].BailianChatDrafts; view != nil && view.CanRegister {
+					view.DirectoryAvailable = inspector.PlatformBailianDirectoryTarget(id.EffectiveOrganizationID, rows[i].Connection)
+				}
+			}
+		}
+		projectPresetRegistrationTemplates(out, service.Management, credential.PlatformOwner, canWrite)
+		if canWrite && m.organizationResolver != nil && service.Management.CanRenamePlatformAccount() {
+			out["platformAccountNameAvailable"] = true
+		}
+		if canWrite && service.Management != nil {
+			var setup []string
+			for _, template := range providerpreset.PlatformTextSetupTemplates() {
+				if service.Management.CanRegisterPreset(credential.PlatformOwner, template) {
+					setup = append(setup, template)
+				}
+			}
+			if len(setup) > 0 {
+				out["platformTextSetupTemplates"] = setup
+			}
+		}
+		out["providerOperations"] = m.providerOperations(ctx, id, true, connections)
 		out["channels"], out["organizations"] = rows, service.CatalogOrganizations()
+		if org := service.BailianEnterpriseOrganization(); org != "" {
+			out["bailianEnterpriseOrganizations"] = []string{org}
+		}
 		if service.PlatformGRSaiImageRegistration {
 			out["platformGRSaiImageRegistration"] = true
 		}
@@ -449,7 +510,9 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 	case "create-receipt":
 		value, err := service.Management.RegistrationReceipt(ctx, credential.PlatformOwner, actor, key)
 		respond(value, err)
-	case "publication", "publication-receipt", "registered-text-receipt":
+	case "publication", "publication-receipt", "model-draft-receipt", "bailian-chat-draft-receipt", "registered-text-receipt":
+		expectDraft := action == "model-draft-receipt"
+		expectBailianDraft := action == "bailian-chat-draft-receipt"
 		var r d.Revision
 		var err error
 		if action == "publication" {
@@ -464,14 +527,22 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}
-			if input.ModelAction != "" || input.RegisteredText {
+			expectDraft = input.CapabilityProfile == qualified.OfficialOpenAIModelDraftProfile
+			expectBailianDraft = input.CapabilityProfile == qualified.BailianPlainChatDraftProfile
+			if (expectDraft || expectBailianDraft) && input.ModelAction != "register" {
+				modelRouteFailure(c, d.ErrInvalid)
+				return
+			}
+			if input.ModelAction != "" || input.RegisteredText || input.ExpectedConnectionRevision != 0 {
 				authorize := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
 					return m.providerAllowed(ctx, fresh, true)
 				})
 				if input.ModelAction != "" {
 					r, err = service.PublishModel(ctx, actor, key, input.PlatformPublishInput, authorize)
-				} else {
+				} else if input.RegisteredText {
 					r, err = service.PublishRegisteredText(ctx, actor, key, input.PlatformPublishInput, authorize)
+				} else {
+					r, err = service.PublishBailianEnterprise(ctx, actor, key, input.PlatformPublishInput, authorize)
 				}
 				if err == nil && !authorize(ctx) {
 					err = d.ErrOutcomeUnknown
@@ -483,7 +554,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			} else {
 				r, err = service.Publish(ctx, actor, key, input.PlatformPublishInput)
 			}
-		} else if action == "registered-text-receipt" {
+		} else if expectDraft || expectBailianDraft || action == "registered-text-receipt" {
 			allowed := m.liveMember(c, id, func(ctx context.Context, fresh authidentity.AuthenticatedIdentity) bool {
 				return m.providerAllowed(ctx, fresh, true)
 			})
@@ -491,7 +562,13 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 				modelRouteFailure(c, errModelRouteForbidden)
 				return
 			}
-			r, err = service.RegisteredTextReceipt(ctx, connection, actor, key)
+			if expectDraft {
+				r, err = service.ModelDraftReceipt(ctx, connection, actor, key)
+			} else if expectBailianDraft {
+				r, err = service.BailianChatDraftReceipt(ctx, connection, actor, key)
+			} else {
+				r, err = service.RegisteredTextReceipt(ctx, connection, actor, key)
+			}
 			if !allowed(ctx) {
 				modelRouteFailure(c, errModelRouteForbidden)
 				return
@@ -503,10 +580,28 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 			modelRouteFailure(c, err)
 			return
 		}
-		out["revision"], out["result"] = r.ID, platformChannelResponse(r.Payload.PlatformChannel)
-		if r.Scope == d.PlatformRegisteredTextScope(connection) {
-			out["registeredText"] = true
-			out["credentialRevision"] = strconv.FormatInt(r.Payload.PlatformRegisteredTextCredentialRevision, 10)
+		if expectBailianDraft {
+			v := r.Payload.PlatformBailianChatDrafts
+			if v == nil || !v.Valid(connection, r.ID) {
+				modelRouteFailure(c, d.ErrUnavailable)
+				return
+			}
+			out["revision"], out["result"] = r.ID, struct {
+				ConnectionID string `json:"connectionId"`
+				d.PlatformBailianChatDraft
+			}{connection, v.Models[len(v.Models)-1]}
+		} else if expectDraft {
+			if r.Payload.PlatformModelDraft == nil || !r.Payload.PlatformModelDraft.Valid(connection, r.ID) {
+				modelRouteFailure(c, d.ErrUnavailable)
+				return
+			}
+			out["revision"], out["result"] = r.ID, r.Payload.PlatformModelDraft
+		} else {
+			out["revision"], out["result"] = r.ID, platformChannelResponse(r.Payload.PlatformChannel)
+			if r.Scope == d.PlatformRegisteredTextScope(connection) {
+				out["registeredText"] = true
+				out["credentialRevision"] = strconv.FormatInt(r.Payload.PlatformRegisteredTextCredentialRevision, 10)
+			}
 		}
 		c.JSON(200, out)
 	case "credentials", "credential-receipt":

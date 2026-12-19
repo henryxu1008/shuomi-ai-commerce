@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -32,8 +33,14 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 	if evidence == nil {
 		return false
 	}
+	if evidence.TextTest != nil {
+		return validTextTestIdentity(fact)
+	}
 	if evidence.OpenAI != nil {
-		return validOpenAITextProbeIdentity(fact)
+		return evidence.BailianPlain == nil && validOpenAITextProbeIdentity(fact)
+	}
+	if evidence.BailianPlain != nil {
+		return validBailianPlainChatProbeIdentity(fact)
 	}
 	if fact.InvocationID != aicapability.PlatformVerificationInvocationID(evidence.Reference, fact.ConfigurationVersion, fact.PromptVersion, fact.Attempt) ||
 		!routeconfig.ValidFact(evidence.ClaimRevision, 128) || !routeconfig.ValidFact(evidence.Account, 128) ||
@@ -81,7 +88,38 @@ func validPlatformProbeIdentity(fact aicapability.InvocationRecord) bool {
 			evidence.PriceID, tariff.PriceVersion).Capability
 }
 
+func validBailianPlainChatProbeIdentity(f aicapability.InvocationRecord) bool {
+	p := f.PlatformVerification
+	q := p.BailianPlain
+	v := aicapability.BailianPlainChatVerificationVersion
+	ref := aicapability.BailianPlainChatProofReference(p.ConnectionID, f.CredentialReference, p.EndpointSHA, f.ModelID, f.ConfigurationVersion)
+	worst, err := f.OfficialTariff.SettlementMicropoints(aicapability.BillableModelUsage{
+		MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: f.MaximumPromptTokens, OutputText: f.MaximumCompletionTokens,
+	})
+	return p.OpenAI == nil && p.Reference == ref && f.InvocationID == aicapability.PlatformVerificationInvocationID(ref, f.ConfigurationVersion, v, 1) &&
+		f.PromptVersion == v && f.Attempt == 1 && f.ProviderID == credential.BailianResponsesProvider && f.Currency == "CNY" &&
+		f.BillingMode == aicapability.ModelPlatformVerification && f.Operation == aicapability.OperationPlatformModelVerification &&
+		f.Capability == aicapability.CapabilityPlatformModelVerification && f.FallbackIndex == 0 && f.ImageCount == 0 &&
+		credential.IsRegisteredConnection(p.ConnectionID) && safeVerificationDigest(p.EndpointSHA) && safeVerificationDigest(f.InputHash) && p.SchemaSHA == "" &&
+		routeconfig.ValidFact(p.PriceID, 128) && routeconfig.ValidFact(p.Account, 128) && routeconfig.ValidFact(p.ClaimRevision, 128) &&
+		routeconfig.ValidFact(f.CredentialReference, 128) && strings.HasPrefix(f.CredentialReference, "channel-credential-v1:") &&
+		routeconfig.ValidFact(f.ConfigurationVersion, 128) && routeconfig.ValidFact(q.PriceHead, 128) && q.PriceHead != routeconfig.NoRevision &&
+		routeconfig.ValidFact(f.TenantID, 128) && f.TenantID != credential.PlatformOwner && routeconfig.ValidFact(f.UserID, 128) && routeconfig.ValidFact(f.MemberID, 128) &&
+		aicapability.ValidRegisteredPlainChatModel(f.ModelID) && q.CredentialRevision > 0 && q.MaximumRequestedOutput >= 16 && q.MaximumRequestedOutput <= 32 &&
+		f.MaximumPromptTokens > 0 && f.MaximumPromptTokens <= 128 && f.MaximumCompletionTokens == q.MaximumRequestedOutput+aicapability.BailianPlainChatVerificationOutputTolerance &&
+		!q.PriceFrom.IsZero() && !f.StartedAt.Before(q.PriceFrom) && f.StartedAt.Before(q.PriceUntil) && f.StartedAt.Before(q.AuthorizationUntil) &&
+		f.AgentRunID == "" && f.BusinessTaskID == "" && f.ParentInvocationID == "" && f.UpstreamJobID == "" && f.SettlementVersion == "" &&
+		f.TextEstimate == (aicapability.TextEstimate{}) && f.ProviderRejectionProof == nil && !f.EstimatedCostKnown && f.EstimatedCostMicros == 0 &&
+		f.OfficialTariff.Valid() && f.OfficialTariff.Currency == "CNY" && f.OfficialTariff.FXVersion == "cny-identity-v1" &&
+		f.OfficialTariff.Channel == aicapability.BailianPlainChatVerificationPriceChannel && f.OfficialTariff.Model == f.ModelID &&
+		f.OfficialTariff.WireModel == "" && f.OfficialTariff.UsageVersion == aicapability.ReferenceTextTotalsV1 && f.PolicyVersion == f.OfficialTariff.PriceVersion &&
+		err == nil && worst > 0 && worst == q.WorstCaseMicropoints
+}
+
 func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
+	if fact.PlatformVerification != nil && fact.PlatformVerification.TextTest != nil {
+		return validateTextTestUsage(fact)
+	}
 	if fact.PlatformVerification != nil && fact.PlatformVerification.OpenAI != nil {
 		return validateOpenAITextProbeUsage(fact)
 	}
@@ -89,6 +127,13 @@ func validatePlatformProbeUsage(fact aicapability.InvocationRecord) error {
 		return aicapability.ErrInvalidInvocationUsage
 	}
 	probe := fact.PlatformVerification
+	if probe.BailianPlain != nil {
+		over := int64(fact.PromptTokens) > fact.MaximumPromptTokens || int64(fact.CompletionTokens) > fact.MaximumCompletionTokens
+		if fact.OutputHash != "" || probe.Passed && (over || fact.PromptTokens <= 0 || fact.CompletionTokens <= 0 || fact.ErrorCode != "") ||
+			fact.Outcome == aicapability.InvocationUsageObservedFailed && ((over && fact.ErrorCode != "probe_usage_bound_exceeded") || (!over && fact.ErrorCode != "probe_reply_unverified")) {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+	}
 	if probe.Passed != (fact.Outcome == aicapability.InvocationSucceeded) || probe.Passed && !probe.Sent {
 		return aicapability.ErrInvalidInvocationUsage
 	}
@@ -136,9 +181,18 @@ type platformVerificationPricing struct {
 
 func decodePlatformVerificationPricing(raw []byte) (platformVerificationPricing, bool) {
 	var price platformVerificationPricing
-	if len(raw) > 8<<10 || json.Unmarshal(raw, &price) != nil ||
-		price.Version != platformVerificationPricingVersion && price.Version != aicapability.OpenAITextProbeVersion ||
-		(price.Version == aicapability.OpenAITextProbeVersion) != (price.Probe.OpenAI != nil) {
+	if len(raw) > 8<<10 || json.Unmarshal(raw, &price) != nil {
+		return platformVerificationPricing{}, false
+	}
+	switch {
+	case price.Probe.TextTest != nil:
+		if price.Probe.OpenAI != nil || price.Probe.BailianPlain != nil || price.Version != aicapability.TextTestVersion {
+			return platformVerificationPricing{}, false
+		}
+	case price.Probe.OpenAI != nil && price.Probe.BailianPlain == nil && price.Version == aicapability.OpenAITextProbeVersion:
+	case price.Probe.BailianPlain != nil && price.Probe.OpenAI == nil && price.Version == aicapability.BailianPlainChatVerificationVersion:
+	case price.Probe.BailianPlain == nil && price.Probe.OpenAI == nil && price.Version == platformVerificationPricingVersion:
+	default:
 		return platformVerificationPricing{}, false
 	}
 	canonical, err := json.Marshal(price)

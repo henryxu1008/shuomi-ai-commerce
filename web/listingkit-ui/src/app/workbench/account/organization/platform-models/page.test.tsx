@@ -26,6 +26,14 @@ it("preserves the requested platform area through sign-in", async () => {
   expect(auth).toHaveBeenLastCalledWith(platform + "?section=prices");
 });
 
+it("opens the regular overview for retired or unknown areas without remembering them at sign-in", async () => {
+  for (const section of ["unknown-area"]) {
+    const page = await PlatformModelsPage({ searchParams: Promise.resolve({ section }) });
+    expect(page.props.platformSection).toBe("overview");
+    expect(auth).toHaveBeenLastCalledWith(platform);
+  }
+});
+
 it("opens the multimodal area after sign-in", async () => {
   const section = "multimodal";
   const page = await PlatformModelsPage({ searchParams: Promise.resolve({ section }) });
@@ -33,6 +41,27 @@ it("opens the multimodal area after sign-in", async () => {
   expect(page.props.platformSection).toBe(section);
 });
 
+it("returns to the chosen model workspace after sign-in without forwarding unrelated query data", async () => {
+  const enterprise = "/workbench/account/organization/model-route-pricing";
+  const providerChannel = "uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+  const extra = { apiKey: "ignored", name: "ignored", next: "https://example.invalid" };
+  for (const view of ["purposes", "text", "images", "search", "history"]) {
+    await EnterpriseModelsPage({ searchParams: Promise.resolve({ view, ...extra }) });
+    expect(auth).toHaveBeenLastCalledWith(enterprise + "?view=" + view);
+  }
+  const selected = await EnterpriseModelsPage({ searchParams: Promise.resolve({ view: "provider-models", providerChannel, ...extra }) });
+  expect(auth).toHaveBeenLastCalledWith(enterprise + "?view=provider-models&providerChannel=" + providerChannel);
+  expect(selected.props.activeChannelId).toBe(providerChannel);
+  const editing = await PlatformModelsPage({ searchParams: Promise.resolve({ providerChannel, ...extra }) });
+  expect(auth).toHaveBeenLastCalledWith(platform + "?providerChannel=" + providerChannel);
+  expect(editing.props.activeChannelId).toBe(providerChannel);
+  for (const value of [[providerChannel, providerChannel], providerChannel + "?extra", "https://example.invalid"]) {
+    await PlatformModelsPage({ searchParams: Promise.resolve({ providerChannel: value }) });
+    expect(auth).toHaveBeenLastCalledWith(platform);
+    await EnterpriseModelsPage({ searchParams: Promise.resolve({ view: "provider-models", providerChannel: value }) });
+    expect(auth).toHaveBeenLastCalledWith(enterprise + "?view=provider-models");
+  }
+});
 it("restores a valid older bookmark within the single platform settings landing",async()=>{
  const settings=await PlatformModelsPage({searchParams:Promise.resolve({section:"chat-features"})});
  expect(auth).toHaveBeenLastCalledWith(platform+"?section=chat-features");
@@ -49,20 +78,32 @@ it("restores a valid older bookmark within the single platform settings landing"
 it("keeps the fixed Brave account route independent of business approvals",async()=>{
  const brave=await PlatformModelsPage({searchParams:Promise.resolve({section:"providers",providerStep:"brave-search"})});
  expect(auth).toHaveBeenLastCalledWith(platform+"?section=providers&providerStep=brave-search");
- expect(brave.props.platformProvider).toEqual({step:"brave-search"});
+ expect(brave.props.platformSection).toBe("providers");
+ await PlatformModelsPage({searchParams:Promise.resolve({section:"providers",providerStep:"brave-search",serviceType:"search"})});
+ expect(auth).toHaveBeenLastCalledWith(platform+"?section=providers&providerStep=brave-search&serviceType=search");
  await PlatformModelsPage({searchParams:Promise.resolve({section:"search",providerStep:"brave-search"})});
  expect(auth).toHaveBeenLastCalledWith(platform+"?section=search");
 });
 
-it("carries the selected service and exact image account through sign-in without switching defaults",async()=>{
- const connectionId="uc-00000000-0000-8000-8000-000000000001";
- const scoped=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",serviceType:"editing",providerChannel:connectionId,imageService:"grsai"})});
- expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel="+connectionId+"&imageService=grsai&serviceType=editing");
- expect(scoped.props.imageTarget).toEqual({connectionId,service:"grsai"});
- const invalid=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",providerChannel:[connectionId,"forged"],serviceType:"editing"})});
- expect(invalid.props.imageTarget).toBeNull();
+it("keeps the exact selected image account and service type on the page sign-in handoff",async()=>{
+ const providerChannel="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1";
+ const target=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",providerChannel,imageService:"grsai",serviceType:"editing",next:"https://example.invalid"})});
+ expect(target.props.imageTarget).toEqual({connectionId:providerChannel,service:"grsai"});
+ expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel="+providerChannel+"&imageService=grsai&serviceType=editing");
+});
+
+it("does not fall through from an invalid or duplicate target to default image settings after sign-in",async()=>{
+ for(const providerChannel of ["https://example.invalid",["bad","bad"]]){
+  const blocked=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",providerChannel,serviceType:"editing"})});
+  expect(blocked.props.imageTarget).toBeNull();
+  expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel=unavailable&serviceType=editing");
+ }
+ const missingAccount=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images",imageService:"grsai",serviceType:"editing"})});
+ expect(missingAccount.props.imageTarget).toBeNull();
  expect(auth).toHaveBeenLastCalledWith(imageSetup+"&providerChannel=unavailable&serviceType=editing");
- const duplicate=await PlatformModelsPage({searchParams:Promise.resolve({serviceType:["generation","search"]})});
- expect(duplicate.props.platformService).toBeUndefined();
+ const bare=await PlatformModelsPage({searchParams:Promise.resolve({setup:"product-images"})});
+ expect(bare.props.imageTarget).toBeUndefined();
+ expect(auth).toHaveBeenLastCalledWith(imageSetup);
+ await PlatformModelsPage({searchParams:Promise.resolve({serviceType:["generation","search"]})});
  expect(auth).toHaveBeenLastCalledWith(platform);
 });

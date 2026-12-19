@@ -43,6 +43,7 @@ import (
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
@@ -1114,7 +1115,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	if channelErr != nil {
-		if cfg.needsChannelSecrets() || cfg.hasOpenAIPlatformTextProbe() {
+		if cfg.needsChannelSecrets() || (cfg.ModelRoutePricing != nil && cfg.ModelRoutePricing.TextTests != nil) || cfg.hasFixedMini() || cfg.hasOpenAIPlatformTextProbe() {
 			return channelErr
 		}
 		channelSecrets = nil
@@ -1206,12 +1207,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				return errors.New("channel management writer unavailable")
 			}
 		}
-		if cfg.channelModelQueryEnabled() && channelSecrets != nil {
-			metadata, e := channelstore.New(agentDB, nil)
-			if e != nil {
-				return e
-			}
-			modelQuery = qualified.NewModelQuery(catalog, metadata, channelSecrets).WithManagedDefinitions(manage.Catalog.(*qualified.SharedCatalog).Managed)
+		modelQuery, e = prepareChannelModelQuery(cfg, catalog, manage.Catalog.(*qualified.SharedCatalog).Managed, agentDB, channelSecrets)
+		if e != nil {
+			return e
 		}
 		if org := cfg.enterpriseBailianCatalogOwner(); org != "" && channelSecrets != nil && channelstore.EnterpriseBailianCatalogRegistrationEnabled(startupContext, agentDB) {
 			managed := manage.Catalog.(*qualified.SharedCatalog).Managed
@@ -1239,7 +1237,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
 		if chat := cfg.AIWorkbench; chat != nil && chat.PlainReplyOrganizationID != "" {
-			settings := &d.RegisteredChatSettings{OrganizationID: chat.PlainReplyOrganizationID, Configurable: chat.RegisteredPlainChatEnabled, OfficialResponsesModels: slices.Clone(chat.RegisteredOfficialResponsesModels), Reader: read.Repository, Writer: manage.Repository, Management: credentialManager}
+			settings := &d.RegisteredChatSettings{OrganizationID: chat.PlainReplyOrganizationID, Configurable: chat.RegisteredPlainChatEnabled, AllowManualChatCompletions: chat.AllowManualChatCompletions, OfficialResponsesModels: slices.Clone(chat.RegisteredOfficialResponsesModels), Reader: read.Repository, Writer: manage.Repository, Management: credentialManager}
 			if managed := sharedCatalog.Managed; managed != nil {
 				settings.Metadata, settings.Registrations = managed.Metadata, managed.Registrations
 			}
@@ -1268,38 +1266,57 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				return errors.New("platform model channels require a trusted maintainer and the managed channel writer")
 			}
 			platformChannels = &qualified.PlatformChannels{
+				FixedMiniPurposes:      cfg.ModelRoutePricing.FixedMiniPurposes,
 				MaintainerOrganization: org, ProjectID: cfg.Identity.ProjectID,
 				Reader: read.Repository, Writer: manage.Repository, Catalog: sharedCatalog, Management: credentialManager,
-				StoreRouteChoiceApprovalTarget: cfg.ModelRoutePricing.StoreRouteChoiceApprovalTarget,
-				VerificationSecrets:            channelSecrets,
-				TextEvidence:                   cfg.ModelRoutePricing.PlatformTextEvidence,
-				OpenAITextEvidence:             cfg.ModelRoutePricing.OpenAITextEvidence,
-				BailianTextEvidence:            cfg.ModelRoutePricing.BailianTextEvidence,
-				ConfirmedChatVerification:      cfg.ModelRoutePricing.ConfirmedChatVerification,
-				DescriptionPilot:               cfg.ModelRoutePricing.BailianDescriptionPilot,
-				ContentVerification:            cfg.ModelRoutePricing.BailianContentVerification,
-				IndependentContentQuote:        cfg.ModelRoutePricing.BailianIndependentContentQuote,
-				IndependentContentConfirmation: cfg.ModelRoutePricing.BailianIndependentContentConfirmation,
-				ProjectPlanPilot:               cfg.ModelRoutePricing.BailianProjectPlanPilot,
-				OpenAIResponsesRegistration:    channelstore.OpenAIResponsesRegistrationEnabled(startupContext, agentDB),
-				GRSaiResponsesRegistration:     channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
-				PlatformGRSaiImageRegistration: channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
-				BailianResponsesRegistration:   channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
+				StoreRouteChoiceApprovalTarget:     cfg.ModelRoutePricing.StoreRouteChoiceApprovalTarget,
+				VerificationSecrets:                cfg.platformVerificationSecrets(channelSecrets),
+				TextEvidence:                       cfg.ModelRoutePricing.PlatformTextEvidence,
+				OpenAITextEvidence:                 cfg.ModelRoutePricing.OpenAITextEvidence,
+				BailianTextEvidence:                cfg.ModelRoutePricing.BailianTextEvidence,
+				ConfirmedChatVerification:          cfg.ModelRoutePricing.ConfirmedChatVerification,
+				DescriptionPilot:                   cfg.ModelRoutePricing.BailianDescriptionPilot,
+				ContentVerification:                cfg.ModelRoutePricing.BailianContentVerification,
+				IndependentContentQuote:            cfg.ModelRoutePricing.BailianIndependentContentQuote,
+				IndependentContentConfirmation:     cfg.ModelRoutePricing.BailianIndependentContentConfirmation,
+				ProjectPlanPilot:                   cfg.ModelRoutePricing.BailianProjectPlanPilot,
+				OpenAIResponsesRegistration:        channelstore.OpenAIResponsesRegistrationEnabled(startupContext, agentDB),
+				OfficialOpenAIModelDraftConnection: cfg.ModelRoutePricing.OfficialOpenAIModelDraftConnection,
+				GRSaiResponsesRegistration:         channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
+				PlatformGRSaiImageRegistration:     channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
+				BailianResponsesRegistration:       channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),
 			}
-			if g := cfg.ModelRoutePricing.OpenAIPlatformTextProbe; g != nil {
-				if agentDB == nil || cfg.hasOpenAIPlatformTextProbe() && channelSecrets == nil {
-					return errors.New("platform OpenAI probe requires existing bounded secrets and filtered usage storage")
+			probe, err := cfg.prepareOpenAIPlatformTextProbe(startupContext, agentDB, channelSecrets)
+			if err != nil {
+				return err
+			}
+			platformChannels.OpenAITextProbe = probe
+			if tests := cfg.ModelRoutePricing.TextTests; tests != nil {
+				if tests.Operator.Project != cfg.Identity.ProjectID {
+					return errors.New("platform test project mismatch")
 				}
-				ledger, err := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
-				if err != nil || !ledger.SharedPlatformDispatchPrepared(startupContext) {
-					return errors.New("platform OpenAI probe requires the independently prepared platform verification dispatch ledger")
+				ledger, e := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+				if e != nil {
+					return e
 				}
-				probe := &qualified.PlatformOpenAITextProbe{Grant: *g, Ledger: ledger}
-				if cfg.hasOpenAIPlatformTextProbe() {
-					probe.Secrets = channelSecrets
-					probe.Transport = governed.NewRegisteredChannelTransport()
+				if !ledger.SharedPlatformDispatchPrepared(startupContext) {
+					return errors.New("platform test ledger unavailable")
 				}
-				platformChannels.OpenAITextProbe = probe
+				platformChannels.TextTests, e = qualified.NewTextTests(*tests, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewDocumentTransport(tests.OpenAIDocsIP))
+				if e != nil {
+					return e
+				}
+			}
+			if approval := cfg.ModelRoutePricing.fixedMini; approval != nil {
+				ledger, e := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+				if e != nil {
+					return e
+				}
+				mini, e := approval.Open(startupContext, ledger, sharedCatalog.Prices, channelSecrets, governed.NewRegisteredChannelTransport())
+				if e != nil {
+					return e
+				}
+				platformChannels.OpenAIFixedMiniDiagnostic = mini
 			}
 			if commercialOwnerDB != nil {
 				resources, err := resourceadapter.NewGormRepository(commercialOwnerDB, resourceadapter.TransactionConfig{})
@@ -1526,6 +1543,26 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 	}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
+	if platformChannels != nil && platformChannels.TextTests != nil && cfg.ModelRoutePricing.TextTests.EnterpriseRates {
+		pricingCtx, stopPricing := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			tick := time.NewTicker(6 * time.Hour)
+			defer tick.Stop()
+			for {
+				if err := platformChannels.RefreshEnterprisePrices(pricingCtx); err != nil && pricingCtx.Err() == nil {
+					logger.Warn("Automatic enterprise price refresh incomplete")
+				}
+				select {
+				case <-pricingCtx.Done():
+					return
+				case <-tick.C:
+				}
+			}
+		}()
+		defer func() { stopPricing(); <-done }()
+	}
 
 	var serveErr error
 	var waitForServe bool

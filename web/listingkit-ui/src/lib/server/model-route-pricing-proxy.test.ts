@@ -2,6 +2,70 @@ import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
+it("bounds text-test quotes, submissions and original receipts to the exact member and saved model",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model-v2",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/platform-channels/"+connectionId+"/text-test";
+ const modelVersion="registered-v1",credentialRevision="2";
+ const offer={modelVersion,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
+  quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
+ const input={model,modelVersion,credentialRevision,expectedMemberId:"m",offerId:offer.id,quoteToken:offer.quoteToken};
+ const context={organizationId:"org-a",actorId:"maintainer",memberId:"m"},target={connectionId,model,modelVersion,credentialRevision};
+ const receipt={...context,requestKey:key,result:{...target,status:"verified",currency:"USD",costMicros:71,latencyMs:28,usage:{input:17,output:2,total:19}}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};
+ const post=(body:unknown=input,h={})=>proxyModelRoutePricing(request(body,{...headers,...h},path),"token","maintainer");
+ const get=(search:string,h={})=>proxyModelRoutePricing(request(undefined,{...headers,...h},path+"?model="+encodeURIComponent(model)+search,"GET"),"token","maintainer");
+ const quote="&offerKey="+key,original="&requestKey="+key;
+ for(const s of ["",quote+original,quote+quote,quote+"&prompt=test",quote+"&model=other",original+"x"])expect((await get(s)).status).toBe(400);
+ for(const h of [{Origin:"https://foreign.test"},{"Sec-Purpose":"prefetch"}]){
+  expect((await get(quote,h)).status).toBe(403);
+  expect((await post(input,h)).status).toBe(403);
+ }
+ for(const extra of [{prompt:"ignore"},{endpoint:"https://foreign.test"},{expectedMemberId:"other"},{quoteToken:""}])
+  expect((await post({...input,...extra})).status).toBe(400);
+ expect((await post(input,{"Idempotency-Key":"wrong"})).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
+ expect((await get(quote)).status).toBe(200);
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect((await post()).status).toBe(200);
+ expect(new Headers(fetch.mock.calls[1][1].headers).get("Idempotency-Key")).toBe(key);
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await get(original)).json()).toEqual(receipt);
+ for(const extra of [{model:"other"},{modelVersion:"changed"},{credentialRevision:"3"},{response:"private"},{usage:undefined},{usage:{input:17,output:2,total:20}}]){
+  fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,...extra}}));
+  expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json({...receipt,requestKey:undefined}));
+ expect((await get(original)).status).toBe(502);
+});
+
+it("restricts the fixed Mini test to its signed offer, member, original key and exact response",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="gpt-5.4-mini-2026-03-17",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/platform-channels/"+connectionId+"/openai-fixed-mini-diagnostic";
+ const input={model,modelVersion:"mini-one",credentialRevision:"2",expectedMemberId:"m",offerId:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64)};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"m",requestKey:key,result:{connectionId,model,modelVersion:"mini-one",credentialRevision:"2",status:"unknown",reason:"probe_rate_limit",miniProtocol:"openai-platform-fixed-mini-responses-v2"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};
+ const post=(body:unknown=input,h={})=>proxyModelRoutePricing(request(body,{...headers,...h},path),"token","maintainer");
+ const get=(search:string)=>proxyModelRoutePricing(request(undefined,headers,path+"?model="+model+search,"GET"),"token","maintainer");
+ for(const bad of [{...input,model:"other"},{...input,input:"custom"},{...input,quoteToken:""}])expect((await post(bad)).status).toBe(400);
+ expect((await post(input,{"Idempotency-Key":"wrong"})).status).toBe(400);
+ expect((await post(input,{"Sec-Purpose":"prefetch"})).status).toBe(403);
+ expect((await post(input,{Origin:"https://foreign.test"})).status).toBe(403);
+ expect((await get("&model="+model)).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ expect((await post()).status).toBe(200);
+ expect(new Headers(fetch.mock.calls[0][1].headers).get("Idempotency-Key")).toBe(key);
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ expect((await get("&requestKey="+key)).status).toBe(200);
+ for(const bad of [{...reply,memberId:"other"},{...reply,requestKey:undefined},{...reply,result:{...reply.result,status:"verified"}},{...reply,result:{...reply.result,raw:"secret"}}]){
+  fetch.mockResolvedValueOnce(Response.json(bad));
+  expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+});
+
 it("reads automatic FX status through the authenticated platform path",async()=>{
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({state:"CHECKED",checkedAt:"2026-11-12T00:00:00Z",stopRequested:false})));
  const result=await proxyModelRoutePricing(request(undefined,{},"/platform-prices/automatic-fx","GET"),"token","maintainer");
@@ -35,6 +99,45 @@ function request(body:unknown=input,extra:Record<string,string>={},path="/enterp
 const receipt=()=>({receipt:{id:"r1",scope:{organizationId:"org-a",capability:"ai.models.enterprise"},parent:"NONE",schemaVersion:1,payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:selection},digest:"digest",actorId:"maintainer",publishedAt:"2026-11-03T00:00:00Z",key:"original"}});
 beforeEach(()=>{vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","https://console.test");vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:9000/api/v1")});
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs()});
+
+it("binds a platform account name write and original readback to the exact member, actor, account, version, and operation",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/platform-channels/"+connectionId+"/name";
+ const input={expectedMemberId:"member",input:{name:"百炼 · 店铺运营",expectedRevision:"7"}};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",requestKey:"original",result:{
+  organizationId:"platform-model-channel-owner",connectionId,template:"platform-bailian-text-setup-v1",name:input.input.name,revision:"8",
+ }};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+ const receipt=(member?:string)=>request(undefined,member?{"X-Expected-Member-ID":member}:{},path+"/receipts/original","GET");
+ expect((await proxy(request({...input,owner:"other"},{},path))).status).toBe(400);
+ expect((await proxy(request({...input,input:{...input.input,apiKey:"irrelevant"}},{},path))).status).toBe(400);
+ expect((await proxy(request(input,{origin:"https://foreign.test"},path))).status).toBe(403);
+ expect((await proxy(request(input,{"sec-purpose":"prefetch"},path))).status).toBe(403);
+ expect((await proxy(receipt())).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+
+ for(const bad of [{...reply,organizationId:"another-org"},{...reply,actorId:"another-user"},{...reply,memberId:"another-member"},
+  {...reply,requestKey:"another-key"},{...reply,result:{...reply.result,organizationId:"org-a"}},
+  {...reply,result:{...reply.result,connectionId:"uc-12ff6319-fdb7-8c55-9fa6-c7c16c0048d1"}},
+  {...reply,result:{...reply.result,revision:"7"}},{...reply,result:{...reply.result,name:"other"}}]){
+  fetch.mockResolvedValueOnce(Response.json(bad));
+  const invalid=await proxy(request(input,{},path));
+  expect(invalid.status).toBe(502);expect(await invalid.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ const save=await proxy(request(input,{},path));
+ expect(save.status).toBe(200);
+ expect(fetch.mock.lastCall?.[1].method).toBe("POST");
+ expect(new Headers(fetch.mock.lastCall?.[1].headers).get("Idempotency-Key")).toBe("original");
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ expect((await proxy(receipt("another-member"))).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ const original=await proxy(receipt("member"));
+ expect(original.status).toBe(200);
+ expect(new Headers(fetch.mock.lastCall?.[1].headers).get("X-Expected-Member-ID")).toBe("member");
+ expect(fetch.mock.lastCall?.[0]).toMatch(/\/name\/receipts\/original$/);
+ expect(fetch.mock.lastCall?.[1].body).toBeUndefined();
+});
 
 it("only proxies a confirmed and exact OpenAI platform text verification; reads never send or accept a foreign result",async()=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
@@ -459,13 +562,163 @@ it.each(["managed-channels","platform-channels"])("restricts %s provider reads t
  expect((await read({},{purpose:"prefetch"})).status).toBe(403);
  expect(fetch).not.toHaveBeenCalled();
  const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
-  result:{status:"listed",models:["Model.A","Model.a"],checkedAt:new Date().toISOString()}};
- for(const bad of [{...reply,memberId:"other"},{...reply,expectedRevision:"4"},{...reply,result:{...reply.result,models:["<unsafe>"]}}]){
+  result:{status:"listed",models:["gpt-5.4-mini","gpt-5.3-codex"],checkedAt:new Date().toISOString()}};
+ const invalidReplies=[{...reply,memberId:"other"},{...reply,actorId:"other"},{...reply,organizationId:"other"},{...reply,connectionId:"other"},
+ {...reply,expectedRevision:"4"},{...reply,result:{...reply.result,models:["<unsafe>"]}},{...reply,result:{...reply.result,models:["ft:private"]}},
+ {...reply,result:{...reply.result,models:["future.model"]}},{...reply,result:{...reply.result,models:["gpt-6.3-astra-internal"]}},
+ {...reply,result:{...reply.result,models:["GPT-5.4-MINI"]}},{...reply,result:{...reply.result,owned_by:"private"}},{...reply,result:{status:"configured",checkedAt:reply.result.checkedAt}}];
+ for(const bad of invalidReplies){
   fetch.mockResolvedValueOnce(Response.json(bad));expect((await read()).ok).toBe(false);
  }
- fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
- expect(fetch).toHaveBeenCalledTimes(4);
- expect(new Headers(fetch.mock.calls[3][1].headers).has("Idempotency-Key")).toBe(false);
+ fetch.mockResolvedValueOnce(Response.json(reply));const accepted=await read();expect(await accepted.json()).toEqual(reply);
+ expect(accepted.headers.get("Cache-Control")).toContain("no-store");
+ expect(fetch).toHaveBeenCalledTimes(invalidReplies.length+1);
+ expect(new Headers(fetch.mock.calls[invalidReplies.length][1].headers).has("Idempotency-Key")).toBe(false);
+});
+
+it("preserves the stopped search message only on current settings reads",async()=>{
+ const fetch=vi.fn().mockImplementation(async()=>Response.json({code:"SEARCH_NOT_ENABLED"},{status:503}));
+ vi.stubGlobal("fetch",fetch);
+ const run=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
+ for(const path of ["/search/enterprise","/search/owned-key","/search/platform","/search/platform-key"]){
+  const disabled=await run(request(undefined,{},path,"GET"));
+  expect(disabled.status).toBe(503);
+  expect(await disabled.json()).toEqual({code:"SEARCH_NOT_ENABLED"});
+ }
+ expect(await (await run(request(undefined,{},"/enterprise","GET"))).json()).toEqual({code:"UNAVAILABLE"});
+ const original=await run(request(undefined,{},"/search/enterprise/receipts/ba3c2838-63fa-4d2b-a454-e4079a3dfb7f","GET"));
+ expect(await original.json()).toEqual({code:"UNAVAILABLE"});
+ const write=await run(request({revision:0,source:"owned",expectedMemberId:"member"},{},"/search/enterprise"));
+ expect(await write.json()).toEqual({code:"OUTCOME_UNKNOWN"});
+});
+
+it.each(["managed-channels","platform-channels"] as const)("keeps preset save and readback in the existing %s contract",async family=>{
+ const platform=family==="platform-channels",template="ark-beijing-chat-v1",baseUrl="https://ark.cn-beijing.volces.com/api/v3";
+ const connectionId="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d1",organizationId=platform?"platform-model-channel-owner":"org-a";
+ const registration={organizationId,connectionId,template,name:"Preset account",revision:"1"};
+ const connection={organizationId,connectionId,provider:"volcengine",channel:template,region:"cn-beijing",account:"default",
+  revision:"1",enabled:true,keyPresent:true,models:[],baseUrl,registration};
+ const operation={template,name:registration.name,apiKey:"synthetic-not-a-real-key"};
+ const envelope={organizationId:"org-a",actorId:"maintainer",requestKey:"original",...(!platform?{memberId:"member"}:{}),result:{registration,connection}};
+ const expectedMemberId="member",path="/"+family+"/create";
+ const body=(overrides:object={})=>platform?{expectedMemberId,...operation,...overrides}:{expectedMemberId,input:{...operation,...overrides}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const proxy=(r:Request)=>proxyModelRoutePricing(r,"token","maintainer");
+
+ expect((await proxy(request(body({baseUrl}),{},path))).status).toBe(400);
+ expect((await proxy(request(body({manufacturer:"bytedance"}),{},path))).status).toBe(400);
+ expect((await proxy(request(body({apiKey:"synthetic\nkey"}),{},path))).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+
+ fetch.mockResolvedValueOnce(Response.json({...envelope,result:{registration:{...registration,name:"different"},connection}}));
+ expect(await (await proxy(request(body(),{},path))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json({...envelope,result:{registration:{...registration,name:"different"},connection:{...connection,registration:{...registration,name:"different"}}}}));
+ expect(await (await proxy(request(body(),{},path))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json({...envelope,result:{registration,connection:{...connection,apiKey:operation.apiKey}}}));
+ expect(await (await proxy(request(body(),{},path))).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ fetch.mockResolvedValueOnce(Response.json(envelope));
+ const saved=await proxy(request(body(),{},path));
+ expect(saved.status).toBe(200);
+ expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual(body());
+ expect(JSON.stringify(await saved.json())).not.toContain(operation.apiKey);
+ fetch.mockResolvedValueOnce(Response.json(envelope));
+ const receipt=await proxy(request(undefined,{},path+"/receipts/original","GET"));
+ expect(receipt.status).toBe(200);
+ expect(fetch.mock.calls.at(-1)![1].body).toBeUndefined();
+});
+
+
+it("forwards only an approved official text draft and keeps its receipt separate from model publication",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const root="/platform-channels/"+connectionId,path=root+"/publish";
+ const input={expectedMemberId:"member",expectedRevision:"NONE",expectedConnectionRevision:"3",
+  modelAction:"register",capabilityProfile:"official-openai-model-draft-v1",channel:{connectionId,priceId:"",organizations:[]},
+  textModel:{model:"gpt-6.2-sol",priceId:"",organizations:[]}};
+ const result={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"route-draft",
+  result:{connectionId,model:"gpt-6.2-sol",version:"route-draft"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const call=(b:unknown,h={},p=path,method="POST")=>proxyModelRoutePricing(request(b,h,p,method),"token","maintainer");
+ for(const rejected of [
+  {...input,modelAction:"configure"},
+  {...input,textModel:{...input.textModel,model:"private-model"}},
+  {...input,textModel:{...input.textModel,priceId:"forced-price"}},
+  {...input,textModel:{...input.textModel,organizations:["other-tenant"]}},
+  {...input,apiKey:"forged"}
+ ])expect((await call(rejected)).status).toBe(400);
+ expect((await call(input,{Origin:"https://other.test"})).status).toBe(403);
+ expect(fetch).not.toHaveBeenCalled();
+ for(const rejected of [
+  {...result,actorId:"other-actor"},
+  {...result,organizationId:"other-org"},
+  {...result,result:{...result.result,version:"other-version"}},
+  {...result,result:{...result.result,priceId:"forged-price"}},
+  {...result,result:{...result.result,connectionId:"uc-00000000-0000-8aaa-8000-000000000000"}},
+  {...result,result:{connectionId,priceId:"",organizations:[],textModels:[]}},
+ ]){
+  fetch.mockResolvedValueOnce(Response.json(rejected));expect(await (await call(input)).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json(result));
+ const accepted=await call(input);expect(accepted.status).toBe(200);expect(await accepted.json()).toEqual(result);
+ expect(accepted.headers.get("Cache-Control")).toContain("no-store");
+ expect(JSON.parse(fetch.mock.calls.at(-1)![1].body)).toEqual(input);
+ fetch.mockResolvedValueOnce(Response.json(result));
+ const recovered=await call(undefined,{},root+"/model-draft-receipts/original","GET");
+ expect(recovered.status).toBe(200);expect(await recovered.json()).toEqual(result);
+ expect(fetch.mock.calls.at(-1)![1].body).toBeUndefined();
+ fetch.mockResolvedValueOnce(Response.json(result));
+ expect((await call(undefined,{},root+"/receipts/original","GET")).ok).toBe(false);
+});
+
+it.each(["directory-authorization-stale","directory-authentication-rejected","directory-permission-denied","directory-network-error"])(
+ "only projects sanitized %s to a platform directory call",async status=>{
+  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+  const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId,expectedRevision:"3",
+   result:{status,checkedAt:"2026-12-16T12:00:00Z"}};
+  const send=(family:string)=>proxyModelRoutePricing(request({expectedMemberId:"member",expectedRevision:"3"},{},
+   "/"+family+"/"+connectionId+"/model-directory"),"token","maintainer");
+  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+  fetch.mockResolvedValueOnce(Response.json(reply));
+  expect(await (await send("platform-channels")).json()).toEqual(reply);
+  fetch.mockResolvedValueOnce(Response.json(reply));
+  expect((await send("managed-channels")).ok).toBe(false);
+  fetch.mockResolvedValueOnce(Response.json({...reply,result:{...reply.result,error:"upstream-secret"}}));
+  expect((await send("platform-channels")).ok).toBe(false);
+  fetch.mockResolvedValueOnce(Response.json({...reply,result:{...reply.result,models:["gpt-6.2-sol"]}}));
+  expect((await send("platform-channels")).ok).toBe(false);
+ });
+
+it("proxies only an explicit, authorized, page-bound Bailian directory read",async()=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const connection="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/platform-channels/"+connection+"/bailian-model-directory";
+ const input={expectedMemberId:"member",expectedRevision:"1",page:2};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"member",connectionId:connection,expectedRevision:"1",
+  result:{status:"listed",page:2,hasMore:true,models:["synthetic-text-model"]}};
+ const run=(body:unknown=input,headers={},sub=path,verb="POST")=>proxyModelRoutePricing(request(body,headers,sub,verb),"token","maintainer");
+ expect((await run(input,{},path,"GET")).status).toBe(400);
+ expect((await run(input,{purpose:"prefetch"})).status).toBe(403);
+ expect((await run(input,{Origin:"https://foreign.test"})).status).toBe(403);
+ expect((await run(input,{},path+"?host=anywhere")).status).toBe(400);
+ expect((await run({...input,page:0})).status).toBe(400);
+ expect((await run({...input,page:101})).status).toBe(400);
+ expect((await run({...input,url:"https://foreign.test"})).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ for(const invalid of [{...reply,connectionId:connection.replace("92ff","32ff")},{...reply,memberId:"other"},
+  {...reply,result:{...reply.result,page:1}},{...reply,result:{...reply.result,prices:[1]}}]){
+  fetch.mockResolvedValueOnce(Response.json(invalid));
+  expect((await run()).status).not.toBe(200);
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ const verified=await run();
+ expect(verified.status).toBe(200);
+ expect(verified.headers.get("Cache-Control")).toBe("private, no-store");
+ expect(await verified.json()).toEqual(reply);
+ const [url,init]=fetch.mock.calls.at(-1)!;
+ expect(url).toBe("http://localhost:9000/api/v1/model-route-pricing"+path);
+ expect(init.method).toBe("POST");
+ expect(init.redirect).toBe("manual");
+ expect(new Headers(init.headers).has("Idempotency-Key")).toBe(false);
+ expect(JSON.parse(init.body)).toEqual(input);
 });
 
 it("preserves the stopped search message only on current settings reads",async()=>{
@@ -514,4 +767,57 @@ it("keeps the enterprise directory reply separate from platform probe and generi
   fetch.mockResolvedValueOnce(Response.json({...reply,...mismatch}));
   expect((await proxy()).status).toBe(502);
  }
+});
+
+it("forwards only an actor-bound exact Sol original receipt GET, never a public model status",async()=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const conn="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",key="b8094f71-65eb-4f0a-91f5-1d27823a6933";
+ const path="/platform-channels/"+conn+"/openai-text-probe/receipts/"+key;
+ const response={organizationId:"org-a",actorId:"maintainer",memberId:"member",requestKey:key,result:{originalReceipt:true,connectionId:conn,model:"gpt-6.2-sol",modelVersion:"enrolled-r1",credentialRevision:"1",status:"unknown",reason:"probe_unknown"}};
+ const run=(route=path,headers:Record<string,string>={"X-Expected-Member-ID":"member"})=>proxyModelRoutePricing(request(undefined,headers,route,"GET"),"token","maintainer");
+ expect((await run(path,{})).status).toBe(400);
+ expect((await run(path+"?model=gpt-6.2-sol")).status).toBe(400);
+ expect((await run(path.replace(key,"not-a-uuid"))).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ for(const wrong of [{...response,requestKey:"a8094f71-65eb-4f0a-91f5-1d27823a6933"},{...response,actorId:"other"},{...response,memberId:"other"},
+  {...response,result:{...response.result,originalReceipt:undefined}},{...response,result:{...response.result,credentialReference:"private"}}]){
+  fetch.mockResolvedValueOnce(Response.json(wrong));
+  expect((await run()).status).toBe(502);
+ }
+ fetch.mockResolvedValueOnce(Response.json(response));
+ const receipt=await run();expect(receipt.status).toBe(200);expect(await receipt.json()).toEqual(response);
+ expect(receipt.headers.get("Cache-Control")).toBe("private, no-store");
+ const [url,opts]=fetch.mock.calls.at(-1)!;
+ expect(url).toBe("http://localhost:9000/api/v1/model-route-pricing"+path);
+ expect(opts.method).toBe("GET");
+ expect(new Headers(opts.headers).get("X-Expected-Member-ID")).toBe("member");
+});
+
+it("proxies the read-only Responses precheck without accepting a forged proof, wrong member, or mutation",async()=>{
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const conn="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const selected={model:"gpt-6.2-sol",modelVersion:"enrolled-exact-v1",credentialRevision:"1",registrationRevision:"2"};
+ const endpoint="/platform-channels/"+conn+"/openai-responses-precheck",path=endpoint+"?"+new URLSearchParams(selected);
+ const response={organizationId:"org-a",actorId:"maintainer",memberId:"member",result:{...selected,connectionId:conn,
+  modelRegistration:"registered",localContract:"official-responses",account:"configured",authorization:"not-active",tariffEvidence:"unproven"}};
+ const run=(route=path,member?:string,method="GET")=>proxyModelRoutePricing(request(undefined,member?{"X-Expected-Member-ID":member}:{},route,method),"token","maintainer");
+ expect((await run()).status).toBe(400);
+ expect((await run(path+"&model=gpt-6-sol","member")).status).toBe(400);
+ expect((await run(path.replace("credentialRevision=1","credentialRevision=01"),"member")).status).toBe(400);
+ expect((await run(endpoint,"member","POST")).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ for(const wrong of [{...response,memberId:"other"},{...response,result:{...response.result,modelVersion:"other"}},
+  {...response,result:{...response.result,registrationRevision:"9"}},{...response,result:{...response.result,providerProof:"private"}},
+  {...response,result:{...response.result,authorization:"recorded"}}]){
+  fetch.mockResolvedValueOnce(Response.json(wrong));
+  expect((await run(path,"member")).status).toBe(502);
+ }
+ fetch.mockResolvedValueOnce(Response.json(response));
+ const result=await run(path,"member");expect(result.status).toBe(200);expect(await result.json()).toEqual(response);
+ expect(result.headers.get("Cache-Control")).toBe("private, no-store");
+ const [url,opts]=fetch.mock.calls.at(-1)!;
+ expect(url).toBe("http://localhost:9000/api/v1/model-route-pricing"+path);
+ expect(opts.method).toBe("GET");
+ expect(opts.body).toBeUndefined();
+ expect(new Headers(opts.headers).get("X-Expected-Member-ID")).toBe("member");
 });
