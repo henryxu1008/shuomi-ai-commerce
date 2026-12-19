@@ -84,7 +84,14 @@ func (s *SharedModelService) ReadModelPurpose(ctx context.Context, org string, o
 }
 
 // A purpose-only publication may be considered only for an explicit choice.
-func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
+func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit, dedicatedTitle bool) (ModelQualification, error) {
+	if dedicatedTitle {
+		q, err := s.Catalog.(titleCatalog).QualifyTitle(ctx, org, ref, explicit)
+		if errors.Is(err, ErrNeedsConfiguration) {
+			return ModelQualification{Category: ModelCategoryText, OrganizationID: org, Reference: ref, Reason: "OPEN_CONSUMER_MISSING"}, nil
+		}
+		return validateModelQualification(org, ModelCategoryText, ref, q, err)
+	}
 	if c, ok := s.Catalog.(interface {
 		QualifyExplicitText(context.Context, string, ModelBindingReference) (ModelQualification, error)
 	}); ok && explicit && category == ModelCategoryText && PlatformConnection(ref.ID) != "" {
@@ -96,11 +103,22 @@ func (s *SharedModelService) purposeBase(ctx context.Context, org string, catego
 
 func (s *SharedModelService) qualifyPurpose(ctx context.Context, org, p string, ref ModelBindingReference) (ModelQualification, error) {
 	op := ai.PurposeOperation(p)
-	q, err := s.purposeBase(ctx, org, purposeCategory(op), ref, true)
+	q, err := s.purposeBase(ctx, org, purposeCategory(op), ref, true, s.usesTitleScope(org, p))
 	if err != nil {
 		return q, err
 	}
 	return s.forPurpose(ctx, org, op, q)
+}
+
+type titleCatalog interface {
+	UsesTitleScope(string) bool
+	ExplicitTitleOptions(string) []ModelOption
+	QualifyTitle(context.Context, string, ModelBindingReference, bool) (ModelQualification, error)
+}
+
+func (s *SharedModelService) usesTitleScope(org, p string) bool {
+	c, ok := s.Catalog.(titleCatalog)
+	return ok && p == string(ai.OperationProductAgentDecision) && c.UsesTitleScope(org)
 }
 
 func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.Operation, q ModelQualification) (ModelQualification, error) {
@@ -179,9 +197,10 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	}
 	result.Revision = version
 	type cacheKey struct {
-		category ModelCategory
-		ref      ModelBindingReference
-		explicit bool
+		category       ModelCategory
+		ref            ModelBindingReference
+		explicit       bool
+		dedicatedTitle bool
 	}
 	qualified := make(map[cacheKey]ModelQualification)
 	for _, key := range purposes {
@@ -192,11 +211,11 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if ref.ID == "" {
 				return nil, nil
 			}
-			k := cacheKey{cat, ref, explicit}
+			k := cacheKey{cat, ref, explicit, s.usesTitleScope(org, key)}
 			base, ok := qualified[k]
 			if !ok {
 				var err error
-				base, err = s.purposeBase(ctx, org, cat, ref, explicit)
+				base, err = s.purposeBase(ctx, org, cat, ref, explicit, k.dedicatedTitle)
 				if err != nil {
 					return nil, err
 				}
@@ -240,6 +259,13 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	options, err := s.optionsForCategory(ctx, org, cat)
 	if err != nil {
 		return result, err
+	}
+	if s.usesTitleScope(org, p) {
+		for _, extra := range s.Catalog.(titleCatalog).ExplicitTitleOptions(org) {
+			if !slices.ContainsFunc(options, func(o ModelOption) bool { return o.Category == cat && o.Reference == extra.Reference }) {
+				options = append(options, extra)
+			}
+		}
 	}
 	for _, candidate := range options {
 		if candidate.Category != cat {

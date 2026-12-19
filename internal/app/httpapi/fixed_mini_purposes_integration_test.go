@@ -62,6 +62,8 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	catalog := f.platform.Catalog
 	catalog.Managed.Catalog, catalog.Catalog = c, c
 	catalog.PurposeEnabled = func(string, ai.Operation) bool { return true }
+	catalog.ExplicitTitleOrganization = org
+	catalog.TitleMaximumTokens, catalog.TitleMaximumCostMicros, catalog.TitleCurrency = 40960, 61440, "USD"
 	choices, err := f.service.TextChoices(ctx, org)
 	require.NoError(t, err)
 	require.Len(t, choices.Options, 1)
@@ -189,6 +191,38 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		selected = append(selected, p)
 	}
 	require.True(t, sameMiniTextAllocationRoute(selected[0], selected[1]))
+	const title = ai.OperationProductAgentDecision
+	titleInput := ai.TextInputIdentity{OrganizationID: org, Operation: title, AgentRunID: "title-run"}
+	checkTitle := func(want d.ModelBindingReference, specified bool) {
+		t.Helper()
+		view, e := f.service.ModelPurposes(ctx, org, string(title))
+		require.NoError(t, e)
+		require.Len(t, view.Rows, 1)
+		row := view.Rows[0]
+		require.Equal(t, specified, row.Specified)
+		require.NotNil(t, row.Default)
+		require.Equal(t, owned.Reference(), row.Default.Reference)
+		require.NotNil(t, row.Current)
+		require.True(t, row.Current.Ready, row.Current.Reason)
+		require.Equal(t, want, row.Current.Reference)
+		route, e := resolver.Resolve(ctx, titleInput)
+		require.NoError(t, e)
+		require.True(t, route.Profile.IsSharedProductTitle())
+		require.Equal(t, want.ID, route.Profile.ClientName)
+		if specified {
+			require.Equal(t, cred.PlatformOwner, route.CredentialOwner)
+			require.True(t, route.Profile.PlatformMiniUSD())
+			require.Equal(t, conn, route.Profile.ConnectionID)
+		} else {
+			require.Empty(t, route.CredentialOwner)
+			require.Equal(t, ai.ModelUsageOnly, route.Profile.BillingMode)
+			require.Equal(t, local.Connection.ConnectionID, route.Profile.ConnectionID)
+		}
+	}
+	// The copy-title override above must not select the title Agent's model.
+	checkTitle(owned.Reference(), false)
+	choose(string(title))
+	checkTitle(ref, true)
 	plain, e := resolver.Resolve(ctx, plainReplyRoute(org))
 	require.NoError(t, e)
 	require.True(t, plain.Profile.AcceptsPlainReplyHistory(plain.Profile))
@@ -254,7 +288,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		original, err := f.prices.Repository.Revision(ctx, d.PlatformPricesScope(), head.ID)
 		require.NoError(t, err)
 		require.Equal(t, old, original.Payload.PlatformPrices)
-		for _, op := range []ai.Operation{chat, content} {
+		for _, op := range []ai.Operation{chat, content, title} {
 			input := ai.TextInputIdentity{OrganizationID: org, Operation: op}
 			if op == content {
 				input.ModelPurpose = ai.ContentTitle
@@ -283,11 +317,28 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	f.platform.FixedMiniPurposes.CredentialRevision++
 	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	_, _, err = f.service.ReadModelPurpose(ctx, org, title, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	f.platform.FixedMiniPurposes.CredentialRevision--
 	pub.Organizations = []string{}
 	_, err = publish(published.ID)
 	require.NoError(t, err)
 	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	// A revoked pin remains visible and blocks the Agent until an explicit reset.
+	_, err = resolver.Resolve(ctx, titleInput)
+	require.ErrorIs(t, err, governed.ErrNotDispatched)
+	revoked, err := f.service.ModelPurposes(ctx, org, string(title))
+	require.NoError(t, err)
+	require.Len(t, revoked.Rows, 1)
+	require.True(t, revoked.Rows[0].Specified)
+	require.NotNil(t, revoked.Rows[0].Current)
+	require.False(t, revoked.Rows[0].Current.Ready)
+	require.Equal(t, ref, revoked.Rows[0].Current.Reference)
+	_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: string(title), ExpectedRevision: revoked.Revision, Clear: true}, allow)
+	require.NoError(t, err)
+	checkTitle(owned.Reference(), false)
+	_, _, err = f.service.ReadModelPurpose(ctx, org, content, ai.ContentTitle)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	q, _, err := f.service.ReadModelPurpose(ctx, org, research, "")
 	require.NoError(t, err)

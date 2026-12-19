@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"slices"
 	"sort"
 	"time"
 
@@ -19,14 +20,18 @@ import (
 // SharedCatalog resolves admission metadata and published official price facts.
 // It neither reads keys nor owns a second current selection or resource balance.
 type SharedCatalog struct {
-	ContentTitleOnly bool
-	PurposeEnabled   func(string, aicapability.Operation) bool
-	Platform         *PlatformChannels
-	Managed          *ManagedDefinitions
-	Catalog          *Catalog
-	Credentials      d.CredentialReader
-	Prices           *d.PlatformPricesService
-	Now              func() time.Time
+	ContentTitleOnly          bool
+	ExplicitTitleOrganization string
+	TitleMaximumTokens        int64
+	TitleMaximumCostMicros    int64
+	TitleCurrency             string
+	PurposeEnabled            func(string, aicapability.Operation) bool
+	Platform                  *PlatformChannels
+	Managed                   *ManagedDefinitions
+	Catalog                   *Catalog
+	Credentials               d.CredentialReader
+	Prices                    *d.PlatformPricesService
+	Now                       func() time.Time
 	// ImagePurposeAccess must prove both current publications are open to this tenant.
 	// The common platform defaults alone do not grant an explicit model choice.
 	ImagePurposeAccess func(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
@@ -46,7 +51,55 @@ func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 			ops = append(ops, op)
 		}
 	}
+	if c.UsesTitleScope(org) && c.PurposeEnabled(org, aicapability.OperationProductAgentDecision) && !slices.Contains(ops, aicapability.OperationProductAgentDecision) {
+		ops = append(ops, aicapability.OperationProductAgentDecision)
+	}
 	return ops
+}
+
+// This optional consumer does not participate in the shared category's admission.
+func (c *SharedCatalog) UsesTitleScope(org string) bool {
+	return c != nil && org != "" && c.ExplicitTitleOrganization == org
+}
+
+func (c *SharedCatalog) ExplicitTitleOptions(org string) []d.ModelOption {
+	sc := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductAgentDecision)}
+	if !c.UsesTitleScope(org) || c.Catalog == nil || !c.Catalog.optionalTitles[sc] {
+		return nil
+	}
+	var out []d.ModelOption
+	for id, def := range c.Catalog.definitions[sc] {
+		if d.ValidFact(def.ReferenceVersion, 128) {
+			out = append(out, d.ModelOption{Category: d.ModelCategoryText, Reference: d.ModelBindingReference{ID: id, Version: def.ReferenceVersion}})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Reference.ID < out[j].Reference.ID })
+	return out
+}
+
+func (c *SharedCatalog) QualifyTitle(ctx context.Context, org string, ref d.ModelBindingReference, explicit bool) (d.ModelQualification, error) {
+	sc := d.Scope{OrganizationID: org, Capability: string(aicapability.OperationProductAgentDecision)}
+	if !c.UsesTitleScope(org) || c.Catalog == nil || c.PurposeEnabled == nil || !c.PurposeEnabled(org, aicapability.OperationProductAgentDecision) {
+		return d.ModelQualification{}, d.ErrNeedsConfiguration
+	}
+	if d.PlatformConnection(ref.ID) != "" || d.IsManagedBindingID(ref.ID) {
+		if !c.PurposeEnabled(org, aicapability.OperationProductContentDecision) {
+			return d.ModelQualification{}, d.ErrNeedsConfiguration
+		}
+		q, err := c.qualifyModel(ctx, org, d.ModelCategoryText, ref, explicit)
+		if err != nil || !q.Ready {
+			return q, err
+		}
+		return c.titleFromContent(q), nil
+	}
+	if !explicit || !c.Catalog.optionalTitles[sc] {
+		return d.ModelQualification{}, d.ErrNeedsConfiguration
+	}
+	def, ok := c.Catalog.definitions[sc][ref.ID]
+	if !ok || def.Text == nil || def.Text.Profile.BillingMode == aicapability.ModelUsageOnly || def.Text.Profile.AdapterPolicyVersion == governed.TitlePilotOpenAIAdapterPolicy || def.Text.Profile.PromptVersion != aicapability.ProductTitleProfilePrompt || def.Text.Profile.OutputSchemaVersion != aicapability.ProductTitleProfileOutput {
+		return d.ModelQualification{}, d.ErrNeedsConfiguration
+	}
+	return c.qualifyDefinitions(ctx, org, d.ModelCategoryText, ref, modelDefinitions{values: []Definition{def}, optionalScope: sc})
 }
 
 func (c *SharedCatalog) now() time.Time {

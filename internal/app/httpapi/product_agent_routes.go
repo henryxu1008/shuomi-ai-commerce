@@ -92,7 +92,7 @@ func buildProductAgentModule(ctx context.Context, productDB *gorm.DB, deps route
 		a.content.originRoles = a.originRoles
 		a.content.organizationStatus = a.organizationStatus
 	}
-	routes := productAgentProfileRoutes(a, agentCfg.ContentTitleOnly || agentCfg.ContentOnly)
+	routes := productAgentProfileRoutes(a, agentCfg.contentRoutesOnly())
 	// Candidate intake returns an ID understood by the existing review UI.
 	// Its original decision/Apply handlers retain their current permission checks.
 	binder := productReviewCapabilityBinder{now: time.Now}
@@ -157,6 +157,10 @@ func productAgentRoutes(a *productAgentApplication) []httproute.Descriptor {
 }
 
 // Mounting and global admission share the trusted profile's exact inventory.
+func (cfg ProductAgentDependencies) contentRoutesOnly() bool {
+	return cfg.ContentTitleOnly || cfg.ContentOnly && !cfg.OwnedTitleOptimization
+}
+
 func productAgentProfileRoutes(a *productAgentApplication, titleOnly bool) []httproute.Descriptor {
 	var routes []httproute.Descriptor
 	if !titleOnly {

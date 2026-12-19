@@ -214,6 +214,37 @@ func TestChatAndContentUseOneEnterpriseTextBindingAndPrice(t *testing.T) {
 	require.Equal(t, plan.OfficialTariff, content.OfficialTariff)
 	require.Equal(t, plan.ConnectionID, content.ConnectionID)
 	require.Equal(t, plan.CredentialVersion, content.CredentialVersion)
+	t.Run("independent title", func(t *testing.T) {
+		title := defs[0]
+		tp := *title.Text
+		tp.Profile.ClientName = "title-client"
+		tp.Profile.PromptVersion = "product-title-agent-v1"
+		tp.Profile.OutputSchemaVersion = "product-title-action-v1"
+		title.Text = &tp
+		title.Scope.Capability = string(aicapability.OperationProductAgentDecision)
+		title.OptionalTitle = true
+		c := *shared
+		c.Catalog, err = NewCatalog(append(defs, title))
+		require.NoError(t, err)
+		bindTestChannel(c.Catalog, &metadata.credential)
+		c.ExplicitTitleOrganization = "org"
+		c.TitleCurrency, c.TitleMaximumTokens, c.TitleMaximumCostMicros = "CNY", 200, 100
+		c.PurposeEnabled = func(org string, op aicapability.Operation) bool { return org == "org" }
+		same, err := c.QualifyModel(t.Context(), "org", d.ModelCategoryText, ref)
+		require.NoError(t, err)
+		require.Equal(t, q, same)
+		opts := c.ExplicitTitleOptions("org")
+		require.Len(t, opts, 1)
+		require.Empty(t, c.ExplicitTitleOptions("other"))
+		tq, err := c.QualifyTitle(t.Context(), "org", opts[0].Reference, true)
+		require.NoError(t, err)
+		require.True(t, tq.Ready, tq.Reason)
+		require.Len(t, tq.TextProfiles, 1)
+		require.Contains(t, tq.TextProfiles, title.Scope.Capability)
+		_, err = c.QualifyTitle(t.Context(), "other", opts[0].Reference, true)
+		require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	})
+
 	scope := d.Scope{OrganizationID: "org", Capability: string(aicapability.OperationAIWorkbenchChatPlan)}
 	changed := catalog.definitions[scope][ref.ID]
 	changed.PriceID = "other-price"

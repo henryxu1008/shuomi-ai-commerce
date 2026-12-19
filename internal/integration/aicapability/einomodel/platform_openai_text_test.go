@@ -46,7 +46,7 @@ func paidOpenAIFixture(t *testing.T) (*OrganizationRouteResolver, *changingPolic
 }
 
 func TestPlatformOpenAITextExecution(t *testing.T) {
-	for _, kind := range []string{"plan", "content", "plain", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
+	for _, kind := range []string{"plan", "content", "title", "plain", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
 		t.Run(kind, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", InvocationID: "invoke", Operation: ai.OperationAIWorkbenchChatPlan, System: "task", Prompt: "question"}
@@ -58,6 +58,10 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 				in.Operation = ai.OperationProductContentDecision
 				in.AgentRunID = "run"
 				live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-content-agent-v1", "product-content-action-v1"
+			}
+			if kind == "title" {
+				in.Operation, in.AgentRunID = ai.OperationProductAgentDecision, "title-run"
+				live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
 			}
 			if kind == "unpriced" || kind == "zero" {
 				live.policy.Profile.OfficialTariff.Rates.CachedInputText = 0
@@ -74,7 +78,7 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 			route, err := resolver.Resolve(t.Context(), in)
 			require.NoError(t, err)
 			in.Profile = route.Profile
-			if kind != "fixed" {
+			if kind != "fixed" && kind != "title" {
 				in.Budget = ai.MiniTextBudget(in.Profile, 20000, 61440, 1, 10000000)
 			}
 			quote, err := ai.QuoteText(in)
@@ -144,6 +148,11 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 			require.True(t, ledger.reserved)
 			require.Len(t, ledger.records, 2)
 			terminal := ledger.records[1]
+			if kind == "title" {
+				require.Equal(t, ai.OperationProductAgentDecision, terminal.Operation)
+				require.Equal(t, "title-run", terminal.AgentRunID)
+				require.Empty(t, terminal.SettlementVersion)
+			}
 			require.Equal(t, quote.MaximumTokens, terminal.MaximumPromptTokens+terminal.MaximumCompletionTokens)
 			require.EqualValues(t, 44, terminal.TotalTokens)
 			require.True(t, terminal.UsageKnown)

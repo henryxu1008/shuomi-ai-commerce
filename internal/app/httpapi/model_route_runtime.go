@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -57,6 +58,24 @@ type workbenchPilotTextReader struct {
 }
 
 func (r workbenchPilotTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if cfg := r.product; cfg != nil && key.Operation == aicapability.OperationProductAgentDecision && (cfg.ContentOnly || cfg.ContentTitleOnly) {
+		if !cfg.OwnedTitleOptimization || len(cfg.AllowedOrganizationIDs) != 1 || key.OrganizationID != cfg.AllowedOrganizationIDs[0] || r.current == nil {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		policy, err := r.current.ReadPolicy(ctx, key)
+		// Preserve the shared reader's unconfigured result for the scoped
+		// title consumer. Resolution still stops before any credential read.
+		if errors.Is(err, d.ErrNeedsConfiguration) || err == nil && policy.Profile == (aicapability.ModelProfile{}) {
+			return governed.RoutePolicy{}, nil
+		}
+		if err != nil {
+			return governed.RoutePolicy{}, err
+		}
+		if !validOwnedTitleRoute(cfg, key, policy) {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		return policy, nil
+	}
 	if cfg := r.product; cfg != nil && (key.Operation == aicapability.OperationProductSelectionDecision || key.Operation == aicapability.OperationProductResearchDecision) {
 		if cfg.ContentOnly || cfg.ContentTitleOnly {
 			if !cfg.OwnedResearchSelection || len(cfg.AllowedOrganizationIDs) != 1 || key.OrganizationID != cfg.AllowedOrganizationIDs[0] {
@@ -177,4 +196,33 @@ func (r protectedLegacyTextReader) ReadPolicy(ctx context.Context, key governed.
 		err = r.platform.CheckLegacyTextConnection(policy.CredentialOwner, policy.Profile.ConnectionID)
 	}
 	return policy, err
+}
+
+// The optional title consumer reads the same published choice at preparation
+// and dispatch. It never uses a pilot or a content operation to send a request.
+func validOwnedTitleRoute(cfg *ProductAgentDependencies, key governed.RouteKey, policy governed.RoutePolicy) bool {
+	p := policy.ShapeProfile()
+	if p.PromptVersion != aicapability.ProductTitleProfilePrompt || p.OutputSchemaVersion != aicapability.ProductTitleProfileOutput ||
+		p.AdapterPolicyVersion == governed.TitlePilotOpenAIAdapterPolicy || !governed.ValidRouteProfile(p, key.Operation) ||
+		p.MaximumPromptTokens+p.MaximumCompletionTokens > cfg.Limits.Tokens {
+		return false
+	}
+	if p.IsSharedProductTitle() {
+		if policy.Profile != p || policy.AdmittedCredentialVersion == "" {
+			return false
+		}
+		if p.BillingMode == aicapability.ModelUsageOnly {
+			return policy.CredentialOwner == ""
+		}
+		if policy.CredentialOwner != credential.PlatformOwner || p.Currency != cfg.Limits.Currency {
+			return false
+		}
+		if p.PlatformTextLimits != (aicapability.TextPurposeSpendLimits{}) {
+			return policy.TextPurposeSpendLimits == p.PlatformTextLimits && p.PlatformTextLimits.MaximumCostMicros > 0 && p.PlatformTextLimits.MaximumCostMicros <= cfg.Limits.CostMicros
+		}
+	} else if _, ok := cfg.TextPolicies[key.OrganizationID]; !ok || p.BillingMode == aicapability.ModelUsageOnly {
+		return false
+	}
+	cost, err := p.MaximumCost()
+	return err == nil && p.Currency == cfg.Limits.Currency && cost <= cfg.Limits.CostMicros
 }

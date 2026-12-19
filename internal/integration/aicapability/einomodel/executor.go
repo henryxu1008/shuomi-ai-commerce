@@ -131,6 +131,10 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 		(standardResponsesAdapter(AdapterKind(input.Profile.AdapterKind)) || platformMiniUSD(input.Profile)) && route.CredentialOwner != credential.PlatformOwner || !sameRoute(route, QualifiedRoute{CredentialOwner: route.CredentialOwner, Profile: input.Profile, Endpoint: route.Endpoint, APIKey: route.APIKey}) {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Operation == aicapability.OperationProductAgentDecision && input.Profile.PlatformMiniUSD() &&
+		!withinPaidTextPurpose(route, input.Profile, quote, false) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
 	if input.Profile.PlatformEnterpriseText() {
 		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
 		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText()

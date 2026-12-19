@@ -13,7 +13,7 @@ const (
 	TitlePilotPromptTokens         = 16_384
 	TitlePilotCompletionTokens     = 2_048
 	OpenAIMiniTextAdapterPolicy    = aicapability.OpenAIMiniTextPolicy
-	RegisteredCompatibleMiniPolicy = "registered-compatible-mini-v1"
+	RegisteredCompatibleMiniPolicy = aicapability.RegisteredCompatibleMiniPolicy
 )
 
 func validTitlePilotWire(raw []byte, modelID string) bool {

@@ -107,6 +107,33 @@ func TestContentImageScope(t *testing.T) {
 		c.AccountAuditUsage = &AccountAuditUsageConfig{Image: reader}
 		return c
 	}
+	t.Run("distinct title purpose", func(t *testing.T) {
+		c := makeProfile()
+		p := c.ProductAgent
+		p.OwnedTitleOptimization = true
+		require.Error(t, p.validate(c))
+		writer := p.Database
+		writer.User, writer.MaxConnections = "model_route_config_writer", 2
+		c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: &writer}
+		require.NoError(t, p.validate(c))
+		p.TextPolicies = p.ContentTextPolicies
+		require.Error(t, p.validate(c))
+		p.TextPolicies = agentRuntimeConfig().ProductAgent.TextPolicies
+		p.Tokens, p.CostMicros = 5000000, 5000000
+		require.NoError(t, p.validate(c))
+		defs, err := c.modelRouteDefinitions()
+		require.NoError(t, err)
+		require.Len(t, defs, 3)
+		require.True(t, defs[0].OptionalTitle)
+		p.OwnedTitleOptimization = false
+		require.Error(t, p.validate(c))
+		p.OwnedTitleOptimization = true
+		c.TitlePilot = &TitlePilotConfig{}
+		require.Error(t, p.validate(c))
+		c.TitlePilot = nil
+		p.ContentImageConfigurationOnly = false
+		require.Error(t, p.validate(c))
+	})
 	t.Run("owned decision scope", func(t *testing.T) {
 		c := makeProfile()
 		p := c.ProductAgent

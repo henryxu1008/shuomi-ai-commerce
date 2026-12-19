@@ -26,6 +26,7 @@ type ProductAgentConfig struct {
 	ScriptSandbox                 *skillsandbox.Config               `json:"scriptSandbox,omitempty"`
 	ScriptTrialIdentity           *agent.ExecutionIdentity           `json:"scriptTrialIdentity,omitempty"`
 	Enabled                       bool                               `json:"enabled"`
+	OwnedTitleOptimization        bool                               `json:"ownedTitleOptimization,omitempty"`
 	OwnedResearchSelection        bool                               `json:"ownedResearchSelection,omitempty"`
 	ContentImageConfigurationOnly bool                               `json:"contentImageConfigurationOnly,omitempty"`
 	ContentConfigurationOnly      bool                               `json:"contentConfigurationOnly,omitempty"`
@@ -77,6 +78,11 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 	if p.OwnedResearchSelection && (!cfg.ProductCollections || cfg.MarketResearch == nil || cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.Writer == nil || !cfg.channelManagementEnabled()) {
 		return errors.New("invalid owned research and selection configuration")
 	}
+	if p.OwnedTitleOptimization && (!p.Enabled || !p.ContentOnly || !p.ContentImageConfigurationOnly ||
+		cfg.TitlePilot != nil || cfg.SupplyChain == nil || cfg.ShopifyPreviewOnly() || cfg.ControlledLocalDraft != nil ||
+		cfg.PrivateDraftTrial != nil || cfg.LocalTrial != nil || cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.Writer == nil) {
+		return errors.New("title optimization requires the shared formal product, asset and managed route owners")
+	}
 	if p.ContentConfigurationOnly || p.ContentImageConfigurationOnly {
 		chat := cfg.AIWorkbench
 		if !p.Enabled || !p.ContentOnly || chat == nil || !chat.Enabled || chat.ConversationOnly || !chat.ContentTasks ||
@@ -114,7 +120,7 @@ func (p *ProductAgentConfig) validate(cfg *Config) error {
 		if p.Database.User != "product_agent_runtime" || p.ReviewDatabase.User != "product_review_runtime" {
 			return errors.New("content-title-only requires the prepared Run and Review runtime identities")
 		}
-		if p.AssetDatabase != (DatabaseConfig{}) || len(p.ContentTextPolicies) == 0 || len(p.TextPolicies) != 0 ||
+		if p.AssetDatabase != (DatabaseConfig{}) || len(p.ContentTextPolicies) == 0 || !p.OwnedTitleOptimization && len(p.TextPolicies) != 0 ||
 			len(p.MaterialsTextPolicies) != 0 || !p.OwnedResearchSelection && (len(p.ResearchTextPolicies) != 0 || len(p.SelectionTextPolicies) != 0) || len(p.DiagnosisTextPolicies) != 0 || len(p.ImageAnalysisPolicies) != 0 || len(p.ImagePlanningPolicies) != 0 || len(p.OwnIntakePolicies) != 0 ||
 			p.ContentTitleOnly && cfg.AIWorkbench != nil && (len(cfg.AIWorkbench.PlanningTextPolicies) != 0 || cfg.AIWorkbench.Enabled && !cfg.AIWorkbench.ConversationOnly) {
 			return errors.New("content-title-only requires only content policies and no Asset or Chat execution")
@@ -171,7 +177,7 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 	if p.ContentOnly && p.ContentTitleOnly {
 		return errors.New("contentOnly and contentTitleOnly are mutually exclusive")
 	}
-	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || len(p.TextPolicies)+len(p.MaterialsTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) != 0 || !p.OwnedResearchSelection && len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies) != 0) {
+	if (p.ContentOnly || p.ContentTitleOnly) && (len(p.ContentTextPolicies) == 0 || !p.OwnedTitleOptimization && len(p.TextPolicies) != 0 || len(p.MaterialsTextPolicies)+len(p.DiagnosisTextPolicies)+len(p.ImageAnalysisPolicies)+len(p.ImagePlanningPolicies)+len(p.OwnIntakePolicies) != 0 || !p.OwnedResearchSelection && len(p.ResearchTextPolicies)+len(p.SelectionTextPolicies) != 0) {
 		return errors.New("content-only metadata requires only content policies")
 	}
 	if !p.Limits().Valid() || p.RuntimeSeconds > 120 || p.RuntimeSeconds < 1 || p.Steps > 16 || p.ModelCalls > 8 {
@@ -193,7 +199,7 @@ func (p *ProductAgentConfig) validatePolicyMetadata() error {
 	for organizationID, policy := range p.TextPolicies {
 		profile := policy.ShapeProfile()
 		costMicros, err := profile.MaximumCost()
-		if !seen[organizationID] || profile.PromptVersion != "product-title-agent-v1" || profile.OutputSchemaVersion != "product-title-action-v1" ||
+		if p.OwnedTitleOptimization && (profile.BillingMode == aicapability.ModelUsageOnly || profile.AdapterPolicyVersion == governed.TitlePilotOpenAIAdapterPolicy) || !seen[organizationID] || profile.PromptVersion != "product-title-agent-v1" || profile.OutputSchemaVersion != "product-title-action-v1" ||
 			profile.Currency != p.Currency || !governed.ValidRouteShape(profile, aicapability.OperationProductAgentDecision) || err != nil ||
 			profile.MaximumPromptTokens+profile.MaximumCompletionTokens > p.Tokens || costMicros > p.CostMicros {
 			return errors.New("product agent organization text policy invalid")

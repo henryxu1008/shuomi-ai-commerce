@@ -46,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection bool }
+type productAgentCatalog struct{ contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -71,6 +71,8 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 			switch entry.Definition.ID {
 			case agentconfig.ContentAgentID:
 				return false
+			case agentconfig.TitleAgentID:
+				return !catalog.ownedTitleOptimization
 			case agentconfig.ImageAgentID:
 				return !catalog.contentImageOnly
 			case agentconfig.ResearchAgentID, agentconfig.SelectionAgentID:
@@ -112,7 +114,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedTitleOptimization: runtime != nil && runtime.config.OwnedTitleOptimization, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.SelectionHistoryOnly = contentImageOnly && !runtime.config.OwnedResearchSelection && selection != nil && selection.store != nil
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
@@ -424,7 +426,7 @@ func productAgentCapabilities(ctx context.Context, resolver organizationIdentity
 			if err == nil && allowed && fresh.UserID == original.UserID && fresh.TenantID == original.EffectiveOrganizationID && fresh.EffectiveOrganizationID == fresh.TenantID {
 				status := runtime.model.RouteReadinessForVerifiedOrganization(authidentity.WithAuthenticatedIdentity(ctx, fresh), fresh.EffectiveOrganizationID)
 				_, configured := runtime.config.TextPolicies[fresh.EffectiveOrganizationID]
-				if !configured && runtime.definition.ID == "product.title.agent" {
+				if !configured && !runtime.config.OwnedTitleOptimization && runtime.definition.ID == agentconfig.TitleAgentID {
 					status = texteino.TextRouteNeedsConfiguration
 				}
 				switch status {
@@ -434,6 +436,9 @@ func productAgentCapabilities(ctx context.Context, resolver organizationIdentity
 				case texteino.TextRouteNeedsConfiguration:
 					text.Readiness = "NEEDS_CONFIGURATION"
 					text.Reason = "当前企业标题模型凭据需由部署者配置"
+					if runtime.config.OwnedTitleOptimization {
+						text.Reason = "请在「按业务选模型」检查商品处理可用的企业默认模型或单独指定的型号及使用权限。"
+					}
 				default:
 					text.Reason = "当前企业标题执行尚未开放"
 				}

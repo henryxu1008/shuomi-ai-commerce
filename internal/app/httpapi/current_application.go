@@ -607,6 +607,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			p.ContentConfigurationOnly && (supplied.imageAgents != 0 || p.ContentImageConfigurationOnly) || supplied.agentCustomizations != 0 {
 			return nil, errors.New("content configuration scope requires one shared content organization without additional consumers")
 		}
+		if p.OwnedTitleOptimization && (supplied.listing == nil || p.AssetDB == nil || supplied.listing.AssetDB != p.AssetDB) {
+			return nil, errors.New("title optimization requires the shared approved asset reader")
+		}
 		if p.ContentImageConfigurationOnly {
 			i := cfg.ImageAgent
 			if supplied.imageAgents != 1 || supplied.fullImages == nil || !i.Admission.Enabled || len(i.Admission.AllowedTenantIDs) != 1 ||
@@ -1826,7 +1829,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		OwnIntake:            intakeRuntime != nil,
 		ProductAgent:         supplied.productAgent != nil,
 		ContentTitleOnly:     supplied.productAgent != nil && supplied.productAgent.ContentTitleOnly,
-		ContentOnly:          supplied.productAgent != nil && supplied.productAgent.ContentOnly,
+		ContentOnly:          supplied.productAgent != nil && supplied.productAgent.ContentOnly && supplied.productAgent.contentRoutesOnly(),
 		AIWorkbench:          supplied.aiWorkbench != nil,
 		ShopTitleReceipts:    projectChat != nil && projectChat.shopTitleReceipts,
 		ProjectCenter:        supplied.projectCenterDB != nil,

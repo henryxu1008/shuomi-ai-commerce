@@ -36,6 +36,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  const purposes=()=>[
   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current,default:current},
   {purpose:"product.content.title",category:"text",specified:true,current:purposeChoice,default:current},
+  {purpose:"product_agent_decision",category:"text",specified:false,current,default:current},
  ];
  const readContext={organizationId:"org",actorId:"user",memberId:"member",requestKey:""};
  await page.route("**/*",async route=>{
@@ -83,6 +84,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
   if(scope.endsWith("/enterprise/registered-chat"))return json({organizationId:"org",view:{revision:"registered-1",current:chatProfile,models:[chatProfile],channels:[channelInfo]}});
   if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:purposeRevision,rows:purposes(),options:[]}});
   if(scope.endsWith("/enterprise/model-purposes/options/product.content.title"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[1]],options:[platform,own]}});
+  if(scope.endsWith("/enterprise/model-purposes/options/product_agent_decision"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[2]],options:[platform,own]}});
   if(scope.endsWith("/enterprise/options"))return json({organizationId:"org",channels:[channel],models:[platform,own,gaze,draft,secondImage]});
   if(scope.endsWith("/search/enterprise"))return json({...readContext,organizationId:wrongSearch?"other":"org",result:{selection:{source:searchChoice,revision:searchRevision},options:[
    {source:"platform",name:"平台 Brave",available:true,limit:10},{source:"owned",name:"企业 Brave",available:true,limit:30},
@@ -151,7 +153,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await expect(text).toContainText("团队 OpenAI");
  await expect(chat).toContainText("chat-only-model");
  const shortcut=page.locator("#console-main").getByRole("link",{name:"按业务选模型",exact:true});
- await expect(shortcut).toContainText("1 项跟随默认 · 2 项单独指定");
+ await expect(shortcut).toContainText("2 项跟随默认 · 2 项单独指定");
  await expect(page.getByRole("heading",{name:/企业自有渠道/})).toBeVisible();
  await shortcut.click();
  await expect(page.getByRole("heading",{name:"按业务选模型",exact:true})).toBeVisible();
@@ -166,6 +168,16 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await page.getByRole("button",{name:"查看全部用途"}).click();
  await expect(findPurpose).toHaveValue("");
  await expect(page.getByRole("searchbox",{name:"搜索业务用途或模型"})).toBeVisible();
+ const product=page.getByRole("button",{name:"设置商品处理"});
+ await expect(product).toContainText("跟随");
+ await product.click();
+ dialog=page.getByRole("dialog",{name:"商品处理 · 选择模型"});
+ await expect(dialog.getByRole("radio",{name:/跟随企业设置.*团队 OpenAI/})).toBeChecked();
+ await dialog.getByRole("region",{name:"平台已开放"}).getByRole("radio").check();
+ await expect(dialog.getByRole("button",{name:"确认指定"})).toBeEnabled();
+ await fits();
+ await dialog.getByRole("button",{name:"取消"}).click();
+ await expect(product).toBeFocused();
  await page.getByRole("button",{name:/^设置生成商品标题/}).click();
  dialog=page.getByRole("dialog",{name:/标题.*选择模型/});
  await dialog.getByRole("region",{name:"平台已开放"}).getByRole("radio").check();

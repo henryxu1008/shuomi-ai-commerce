@@ -59,7 +59,7 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 
 func TestPlatformMiniUSDDispatch(t *testing.T) {
 	const suffix = "a7fb0cfe-0ec6-8a63-bd16-aae105cfd692"
-	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision} {
+	for _, op := range []aicapability.Operation{aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationProductContentDecision, aicapability.OperationProductAgentDecision} {
 		t.Run(string(op), func(t *testing.T) {
 			p := testTextProfile(credential.OfficialOpenAIBaseURL)
 			p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
@@ -68,6 +68,10 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
 			p.CostPricingVersion = p.OfficialTariff.PriceVersion
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = p.OfficialTariff.Rates.InputText, p.OfficialTariff.Rates.OutputText
+			if op == aicapability.OperationProductAgentDecision {
+				p.PromptVersion, p.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
+				require.False(t, ValidRouteProfile(p, aicapability.OperationProductContentDecision))
+			}
 			require.True(t, ValidRouteProfile(p, op))
 			require.False(t, ValidRouteProfile(p, aicapability.OperationAIWorkbenchStoreRoute))
 			for _, change := range []func(*aicapability.ModelProfile){
@@ -86,6 +90,9 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 				in.AgentRunID = "fixture-run"
 				in.ModelPurpose = aicapability.ContentTitle
 			}
+			if op == aicapability.OperationProductAgentDecision {
+				in.AgentRunID = "title-run"
+			}
 			q, err := aicapability.QuoteText(in)
 			require.NoError(t, err)
 			route := QualifiedRoute{Profile: p, Endpoint: credential.OfficialOpenAIBaseURL, APIKey: "fixture-only"}
@@ -95,6 +102,13 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			require.ErrorIs(t, err, ErrNotDispatched)
 			require.Zero(t, sends)
 			route.CredentialOwner = credential.PlatformOwner
+			if op == aicapability.OperationProductAgentDecision {
+				route.TextPurposeSpendLimits.MaximumCostMicros = q.MaximumCostMicros - 1
+				_, err = executor.Generate(context.Background(), in, q, nil)
+				require.ErrorIs(t, err, ErrNotDispatched)
+				require.Zero(t, sends)
+				route.TextPurposeSpendLimits.MaximumCostMicros++
+			}
 			out, err := executor.Generate(context.Background(), in, q, nil)
 			require.NoError(t, err)
 			require.NotNil(t, out.Usage.BillableUsage)
@@ -379,6 +393,83 @@ func testMiniPurposeSpendAtHandoff(t *testing.T, operation aicapability.Operatio
 		require.True(t, miniPurposeAdmitted(route, input, whole))
 		route.TextPurposeSpendLimits.MaximumMicropoints--
 		require.False(t, miniPurposeAdmitted(route, input, whole), "a fixed authoring quote must count the original paid reservation")
+	}
+}
+
+func TestManagedTitleOnlyConsumesOwnedUsage(t *testing.T) {
+	for _, compatible := range []bool{false, true} {
+		endpoint, channel := TitlePilotOpenAIEndpoint, credential.OfficialOpenAIChannel
+		if compatible {
+			endpoint, channel = "https://example.invalid/v1", credential.CompatibleOpenAIChannel
+		}
+		p := testTextProfile(endpoint)
+		p.ProviderID, p.ModelID = "openai", aicapability.SingleImageMiniModel
+		p.ClientName = aicapability.ScopedCommandID("um-", "fixture", "org", "actor", "model")
+		p.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
+		p.PromptVersion, p.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
+		p.AdapterPolicyVersion, p.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
+		if compatible {
+			p.AdapterPolicyVersion, p.UsageMappingVersion = RegisteredCompatibleMiniPolicy, aicapability.ReferenceTextTotalsV1
+		}
+		p.BillingMode, p.Currency, p.CostPricingVersion = aicapability.ModelUsageOnly, "", ""
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 0, 0
+		p.OfficialTariff = aicapability.OfficialModelTariff{}
+		require.True(t, ValidRouteProfile(p, aicapability.OperationProductAgentDecision))
+		require.False(t, ValidRouteProfile(p, aicapability.OperationProductContentDecision))
+		in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", AgentRunID: "run", InvocationID: "invoke", Operation: aicapability.OperationProductAgentDecision, System: "system", Prompt: "task"}
+		reader := testChannelReader("org", p.ConnectionID, endpoint)
+		meta := reader.secret.Metadata
+		meta.Provider, meta.Channel, meta.Region = "openai", channel, "global"
+		reader.secret.Metadata = meta.WithIdentity()
+		live := &changingPolicies{policy: fixtureChannelPolicy(p, reader)}
+		resolver, err := NewManagedOrganizationRouteResolver(reader, live)
+		require.NoError(t, err)
+		route, err := resolver.Resolve(t.Context(), in)
+		require.NoError(t, err)
+		in.Profile = route.Profile
+		q, err := aicapability.QuoteText(in)
+		require.NoError(t, err)
+		require.Zero(t, q.MaximumCostMicros)
+		require.Zero(t, q.EffectiveBudget.MaximumMicropoints)
+		ledger := &recordingLedger{}
+		sends := 0
+		executor := &Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve,
+			Authorize:           func(context.Context, aicapability.TextInputIdentity) error { return nil },
+			AuthorizeInvocation: func(context.Context, aicapability.InvocationRecord) error { return nil },
+			BaseTransport: imageFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				sends++
+				require.Equal(t, endpoint+"/chat/completions", req.URL.String())
+				return singleImageResponse(), nil
+			})}
+		_, err = executor.Generate(t.Context(), in, q, nil)
+		require.NoError(t, err)
+		require.Equal(t, 1, sends)
+		require.False(t, ledger.reserved)
+		require.Len(t, ledger.records, 2)
+		terminal := ledger.records[1]
+		require.True(t, terminal.UsageKnown)
+		require.Equal(t, p.UsageMappingVersion, terminal.BillableUsage.MappingVersion)
+		require.Equal(t, p.ClientName, terminal.RoutingKey)
+		require.Equal(t, in.AgentRunID, terminal.AgentRunID)
+		require.Empty(t, terminal.SettlementVersion)
+		meta.Channel = "wrong-channel"
+		reader.secret.Metadata = meta.WithIdentity()
+		live.policy = fixtureChannelPolicy(p, reader)
+		_, err = resolver.Resolve(t.Context(), in)
+		require.Error(t, err)
+		for _, change := range []func(*aicapability.ModelProfile){
+			func(x *aicapability.ModelProfile) { x.ClientName = "unknown" },
+			func(x *aicapability.ModelProfile) { x.PromptVersion = "product-content-agent-v1" },
+			func(x *aicapability.ModelProfile) { x.OutputSchemaVersion = "product-content-action-v1" },
+			func(x *aicapability.ModelProfile) { x.ModelID = "unrelated" },
+		} {
+			bad := p
+			change(&bad)
+			require.False(t, ValidRouteProfile(bad, aicapability.OperationProductAgentDecision))
+			in.Profile = bad
+			_, err = aicapability.QuoteText(in)
+			require.Error(t, err)
+		}
 	}
 }
 
