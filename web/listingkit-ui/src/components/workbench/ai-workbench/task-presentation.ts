@@ -80,6 +80,14 @@ export function reviewPrimaryAction(state: "pending" | "accepted", writable: boo
 export const errorText = (error: unknown) => error instanceof AIWorkbenchError ? ({
   TASK_OUTCOME_UNKNOWN: "操作结果暂无法确认，请刷新任务状态后重试核实",
   OUTCOME_UNKNOWN: "网络结果暂无法确认，请刷新任务状态后重试核实",
+  AUTHENTICATION_REQUIRED: "请重新登录后核实原操作",
+  IDENTITY_CONTEXT_CHANGED: "登录身份已变化，请使用原身份核实",
+  ORGANIZATION_CONTEXT_CHANGED: "当前企业已变化，请返回原企业核实",
+  FORBIDDEN: "当前身份没有操作权限，请恢复权限后再试",
+  PERMISSION_DENIED: "当前身份没有操作权限，请恢复权限后再试",
+  ORGANIZATION_ACCESS_DENIED: "当前身份没有企业访问权限",
+  ORGANIZATION_ACCESS_REVOKED: "当前身份没有企业访问权限",
+  DEPENDENCY_UNAVAILABLE: "暂时无法核实任务状态，请稍后重试",
   REVISION_MISMATCH: "原任务状态已变化，请刷新后再操作",
   PROJECT_EXECUTION_STOPPED: "项目已停止，这条任务无法再启动或继续",
 } as Record<string, string>)[error.code] ?? "请求未完成，请稍后重试" : "任务服务暂不可用";

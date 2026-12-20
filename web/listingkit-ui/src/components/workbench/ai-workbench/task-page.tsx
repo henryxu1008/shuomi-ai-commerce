@@ -29,7 +29,7 @@ export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable 
   }
   const tasksAvailable = context.aiWorkbenchAvailable === true || context.imageDeliveryTasksAvailable === true;
   if (taskId) return <ConsolePage title="任务详情" breadcrumbs={findConsoleRoute("/workbench/ai/tasks")?.trail}>
-    {tasksAvailable ? <TaskDetail key={identity} scope={scope} authorizationKey={authorizationKey} taskId={taskId} /> : <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState>}
+    {tasksAvailable ? <TaskDetail key={JSON.stringify([identity,taskId])} scope={scope} authorizationKey={authorizationKey} taskId={taskId} /> : <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState>}
   </ConsolePage>;
   return <TaskBrowser key={identity + mode} scope={scope} authorizationKey={authorizationKey} mode={mode}
     nativeRunDestinations={nativeRunDestinations}

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { requestAIWorkbench, AIWorkbenchError, type AIScope } from "@/lib/api/ai-workbench";
+import { aiResumeBody } from "@/lib/contracts/ai-workbench";
 import { errorText } from "./task-presentation";
 
 type TaskAction = "start" | "resume" | "review";
@@ -9,17 +10,19 @@ type PendingTaskAction = { key: string; revision: string; feedback: string };
 type UncertainCommand = { action: TaskAction; attempt: PendingTaskAction };
 const taskActionStorageKey = (scope: AIScope, taskId: string, action: TaskAction) =>
   `ai-workbench-task-action:${scope.userId}:${scope.organizationId}:${taskId}:${action}`;
-function validAttempt(value: unknown): value is PendingTaskAction {
+function validAttempt(value: unknown, action: TaskAction): value is PendingTaskAction {
   return !!value && typeof value === "object" && "key" in value && typeof value.key === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value.key) &&
-    "revision" in value && typeof value.revision === "string" && "feedback" in value && typeof value.feedback === "string";
+    Object.keys(value).length === 3 && "revision" in value && "feedback" in value &&
+    (action === "resume" ? aiResumeBody.safeParse({revision:value.revision, feedback:value.feedback}).success
+      : value.revision === "" && value.feedback === "");
 }
 function savedCommand(scope: AIScope, taskId: string): UncertainCommand | undefined {
   try {
     for (const action of ["start", "resume", "review"] as const) {
       const saved = sessionStorage.getItem(taskActionStorageKey(scope, taskId, action));
       const attempt: unknown = saved ? JSON.parse(saved) : undefined;
-      if (validAttempt(attempt)) return {action,attempt};
+      if (validAttempt(attempt, action)) return {action,attempt};
     }
   } catch { /* The request guard still requires storage before any dispatch. */ }
 }
@@ -28,7 +31,7 @@ function savedResumeFeedback(scope: AIScope, taskId: string): string {
     const saved = sessionStorage.getItem(taskActionStorageKey(scope, taskId, "resume"));
     if (saved) {
       const attempt = JSON.parse(saved) as PendingTaskAction;
-      if (typeof attempt.feedback === "string") return attempt.feedback;
+      if (validAttempt(attempt, "resume")) return attempt.feedback;
     }
   } catch { /* The request guard reports unavailable storage before dispatch. */ }
   return "";
@@ -59,32 +62,45 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     const storageKey = taskActionStorageKey(scope, taskId, action);
     const revision = original?.revision ?? (action === "resume" ? agentRevision ?? "" : "");
     const currentFeedback = original?.feedback ?? (action === "resume" ? feedback : "");
-    let attempt: PendingTaskAction;
+    let attempt: PendingTaskAction, encoded: string;
+    const verifying = !!original;
     try {
       const saved = sessionStorage.getItem(storageKey);
       attempt = original ?? (saved ? JSON.parse(saved) as PendingTaskAction : { key: crypto.randomUUID(), revision, feedback: currentFeedback });
-      if (!validAttempt(attempt)) {
+      if (!validAttempt(attempt, action)) {
         setError("上次操作记录不可用，暂时不能提交"); setPending(false); return;
       }
-      if (attempt.revision !== revision || attempt.feedback !== currentFeedback) {
+      encoded = JSON.stringify(attempt);
+      if (original && (uncertain?.action !== action || saved !== encoded)) {
+        setError("原操作记录已变化，请重新打开任务后核实"); setPending(false); return;
+      }
+      if (!original && saved !== null) {
         setUncertain({action,attempt}); setError("上次操作的输入仍待核实，请先核实上次操作"); setPending(false); return;
       }
-      sessionStorage.setItem(storageKey, JSON.stringify(attempt));
+      if (!verifying) sessionStorage.setItem(storageKey, encoded);
     } catch { setError("无法保存操作记录，暂时不能提交"); setPending(false); return; }
+    function clearAttempt() {
+      try {
+        if (sessionStorage.getItem(storageKey) === encoded) sessionStorage.removeItem(storageKey);
+      } catch { /* A storage failure cannot change a known server result. */ }
+    }
     const controller = new AbortController(); abort.current = controller;
     let confirmed = false;
     try {
       const result = await requestAIWorkbench({ route: `task-${action}`, method: "POST", path: `tasks/${taskId}/${action}`, scope,
         key: attempt.key, signal: controller.signal, ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
-      try { sessionStorage.removeItem(storageKey); } catch { /* The server receipt is terminal. */ }
+      clearAttempt();
       if (!controller.signal.aborted) {
         setUncertain(undefined);
         confirmed = true;
         return result;
       }
     } catch (cause) {
-      if (cause instanceof AIWorkbenchError && cause.code !== "TASK_OUTCOME_UNKNOWN" && cause.code !== "OUTCOME_UNKNOWN") {
-        try { sessionStorage.removeItem(storageKey); } catch { /* The next request may replay the known result. */ }
+      // Authentication and dependency checks can fail before the original receipt is read.
+      // Only the owner's revision rejection proves the previous action failed on replay.
+      if (cause instanceof AIWorkbenchError && (cause.code === "REVISION_MISMATCH" ||
+          !verifying && cause.code !== "TASK_OUTCOME_UNKNOWN" && cause.code !== "OUTCOME_UNKNOWN")) {
+        clearAttempt();
         if (!controller.signal.aborted) setUncertain(undefined);
       } else if (!controller.signal.aborted) {
         setUncertain({action,attempt});
