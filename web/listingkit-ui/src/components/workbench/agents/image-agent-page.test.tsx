@@ -147,6 +147,69 @@ it("pages legal near-limit image templates within the configuration response cap
   expect(fetch.mock.calls.filter(([url])=>String(url).includes("/templates?")).map(([url])=>new URL(String(url),"https://app.test").searchParams.get("pageSize"))).toEqual(["1","1"]);
 });
 
+const template = imageTemplateSchema.parse({
+  templateId:"45a227bb-b572-4138-8e2a-5f1a0be98617", agentId:id, lifecycle:"ACTIVE",
+  revision:"1", version:"1", schemaVersion:"image-config-v1", name:"测试模板", targetPlatform:"product", createdAt:detail.agent.updatedAt,
+  image:{schema:"image-config-v1",mode:"standard",shareOriginals:true,background:"白色",language:"en",
+    carousel:[{id:"main-identity",purpose:"product_identity"}],detail:[{id:"detail-closeup",purpose:"detail_closeup"}]},
+});
+const imagePage = () => <ImageAgentPage scope={{userId:"actor",organizationId:"org-a"}} organization="企业A"/>;
+const canSwitch = () => [...configurationContext.guards].every(guard=>guard());
+
+it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision conflict on %s only after checking the original image command",async(action)=>{
+  const writes:{key:string|null;version:string|null;method:string;path:string;body:BodyInit|null|undefined}[]=[];
+  const responses=[
+    [503,"OUTCOME_UNKNOWN"],[403,"FORBIDDEN"],[503,"DEPENDENCY_UNAVAILABLE"],
+    [412,"OUTCOME_UNKNOWN"],[412,"REVISION_MISMATCH"],
+  ] as const;
+  vi.stubGlobal("fetch",vi.fn(async (url:string,init?:RequestInit)=>{
+    if(init?.method==="PUT" || init?.method==="POST"){
+      const h=new Headers(init.headers);
+      writes.push({key:h.get("Idempotency-Key"),version:h.get("If-Match"),method:init.method,path:url,body:init.body});
+      const [status,code]=responses[writes.length-1]??responses[0];
+      return Response.json({code},{status});
+    }
+    const current=writes.length?{...template,revision:"2",version:"2"}:template;
+    return Response.json(url.includes("/templates?")?{items:[current],nextCursor:""}:detail);
+  }));
+  const first=render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:action}));
+  if(action==="编辑"){
+    fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"本地编辑"}});
+    fireEvent.click(screen.getByRole("button",{name:"保存图片模板"}));
+  }
+  for(const text of [/操作结果尚未确认/,/当前身份没有操作权限/,/当前能力或依赖不可用/,/操作结果尚未确认/]){
+    await screen.findByText(text);
+    const retry=screen.getByRole("button",{name:"核实原操作"});
+    await waitFor(()=>expect(retry).toBeEnabled());
+    expect(writes[0].key).toBeTruthy();
+    expect(JSON.stringify(localStorage)).toContain(writes[0].key);
+    expect(canSwitch()).toBe(false);
+    fireEvent.click(retry);
+  }
+  await screen.findByText(/配置已被更新/);
+  expect(writes).toEqual(Array(responses.length).fill(writes[0]));
+  expect(writes[0].version).toBe('"1"');
+  expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  await waitFor(()=>expect(canSwitch()).toBe(true));
+  await screen.findByRole("heading",{name:"测试模板 · v2"});
+  if(action==="编辑"){
+    expect(screen.getByLabelText("模板名称")).toHaveValue("本地编辑");
+    expect(screen.getByRole("button",{name:"保存图片模板"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"取消编辑"}));
+  }
+  expect(screen.getByRole("button",{name:"新建图片模板"})).toBeEnabled();
+  first.unmount();
+  render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:"编辑"}));
+  expect(screen.getByLabelText("模板名称")).toHaveValue("测试模板");
+  expect(screen.getByRole("button",{name:"保存图片模板"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
+  expect(canSwitch()).toBe(true);
+  expect(writes).toHaveLength(responses.length);
+});
+
 it("keeps the original full template save frozen when its receipt is unknown",async()=>{
   let attempts=0;
   const fetch=vi.fn(async(url:unknown,init?:RequestInit)=>{

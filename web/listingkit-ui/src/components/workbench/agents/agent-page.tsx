@@ -39,7 +39,7 @@ import styles from "./agents.module.css";
 import { ExecutionModeSettings } from "./execution-mode-settings";
 import { SkillManagerTrigger } from "../skills/skill-manager";
 import { ImageAgentPage } from "./image-agent-page";
-import { configurationError, useConfigurationRead as useRead } from "./agent-configuration-hooks";
+import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead as useRead } from "./agent-configuration-hooks";
 import { PrivateAgentCards } from "./private-agent-page";
 import { ContentSelectionFields } from "./content-selection-fields";
 import { contentSelectionSchema, contentSelectionLabel, type ContentSelection } from "@/lib/contracts/content-selection";
@@ -261,10 +261,7 @@ function ScopedPage({
         setIntent(null);
       } else if (template) {
         if (error instanceof ConfigurationError && [401, 403].includes(error.status)) setTemplateDenied(true);
-        // The store replays committed receipts before checking If-Match. Only
-        // a definite stale update resolves a pending check, never a denial.
-        const stale = command.method === "PUT" && error instanceof ConfigurationError &&
-          error.status === 412 && error.code === "REVISION_MISMATCH";
+        const stale = command.method === "PUT" && isConfigurationRevisionMismatch(error);
         if (dispatched && (stale || (!verifying && error instanceof ConfigurationError &&
             error.code !== "OUTCOME_UNKNOWN" && error.status < 500))) {
           forgetTemplateSave(command);

@@ -9,7 +9,7 @@ import { executionModeInputSchema, executionModeViewSchema, type ExecutionMode, 
 import { knowledgeId } from "@/lib/api/knowledge";
 import { useResourcePending } from "../resources/resource-pending";
 import { ResourceDialog } from "../resources/resource-dialog";
-import { configurationError, useConfigurationRead } from "./agent-configuration-hooks";
+import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead } from "./agent-configuration-hooks";
 import styles from "./execution-mode-settings.module.css";
 
 export const executionModeLabels: Record<ExecutionMode,string> = {default:"默认权限",auto_approve:"自动审批",read_only:"只读",full_access:"完全访问"};
@@ -52,8 +52,11 @@ function BoundExecutionModeSettings({scope,subject,onSaved,onRefresh}:{scope:Con
   } catch(error) {
    if(!active.current)return;
    setFailure(error);
-   if(error instanceof ConfigurationError&&error.code!=="OUTCOME_UNKNOWN"&&error.status<500&&!verifying)pending.clear(intent);
-   if(verifying)setMessage("暂时无法核实原保存结果，请保留原请求编号，恢复授权后核实。");
+   const stale=isConfigurationRevisionMismatch(error);
+   if(stale || (!verifying && error instanceof ConfigurationError && error.code!=="OUTCOME_UNKNOWN" && error.status<500)){
+    try { pending.clear(intent); } catch(storageError) { setFailure(storageError); return; }
+    if(stale){setOpen(false);setNonce(n=>n+1);}
+   } else if(verifying)setMessage("暂时无法核实原保存结果，请保留原请求编号，恢复授权后核实。");
   } finally { flight.current=false;if(active.current)setBusy(false) }
  }
  const operationStatus=<>
