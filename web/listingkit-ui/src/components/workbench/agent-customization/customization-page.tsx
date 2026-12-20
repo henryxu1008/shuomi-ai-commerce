@@ -10,7 +10,7 @@ import { WorkbenchViewNav } from "../console/workbench-view-nav";
 import { customizationRequest, CustomizationError, customInput, customPage, customDetail, customReceipt, customUpdate, customStages, stageLabels, type CustomScope, type CustomRequest, type CustomDetail } from "@/lib/api/agent-customization";
 import styles from "./customization.module.css";
 import { useResourcePending } from "../resources/resource-pending";
-import { customizationPending, freezeCustomization, restoreCustomization, forgetCustomization, type CustomIntent as Intent } from "./pending";
+import { customizationContent, customizationPending, freezeCustomization, restoreCustomization, forgetCustomization, type CustomIntent as Intent, type CustomPending } from "./pending";
 type Mode = "intro" | "new" | "progress" | "admin";
 const base = "/workbench/agents/custom";
 const directions = [["PRODUCT_SUPPLY", "商品与供应链"], ["STORE_OPERATIONS", "店铺运营"], ["DATA_ANALYSIS", "数据分析"], ["OTHER", "其他"]] as const;
@@ -28,14 +28,14 @@ export function CustomizationPage({ mode }: {
         return <ConsoleState kind="loading" title="正在确认身份与企业"/>;
     if (!c.user || c.error || c.blockingError)
         return <ConsoleState kind="unavailable" title="请先确认登录身份与当前企业"/>;
-    if (mode !== "admin" && !c.effectiveOrganization)
+    if (mode !== "admin" && (!c.effectiveOrganization || c.selectionRequired))
         return <ConsoleState kind="unavailable" title="请先选择企业"/>;
     const canRead = mode === "admin" || c.permissions.includes("workbench.agent.read");
     const canSubmit = c.permissions.includes("workbench.agent.use");
     if (!canRead || mode === "new" && !canSubmit)
         return <ConsoleState kind="unavailable" title="当前身份没有智能体定制权限"/>;
     const scope = { userId: c.user.id, organizationId: mode === "admin" ? "" : c.effectiveOrganization!.id, admin: mode === "admin" };
-    return <ScopedPage key={[mode, scope.userId, scope.organizationId, c.permissions.join("|")].join(":")} mode={mode} scope={scope} canSubmit={canSubmit} organizationName={c.effectiveOrganization?.name ?? ""}/>;
+    return <ScopedPage key={JSON.stringify([mode, scope.userId, scope.organizationId, c.permissions])} mode={mode} scope={scope} canSubmit={canSubmit} organizationName={c.effectiveOrganization?.name ?? ""}/>;
 }
 function useCommands(scope: CustomScope) {
     const context = useWorkbenchContext(), mounted = useRef(true), running = useRef(false), controllers = useRef(new Set<AbortController>());
@@ -46,7 +46,7 @@ function useCommands(scope: CustomScope) {
     const locked = !pending.ready || !!pending.command || busy;
     useEffect(() => guard?.(() => !locked && !running.current), [guard, locked]);
     async function execute(i: Intent) {
-        if (running.current || !pending.ready)
+        if (running.current || !pending.ready || scope.admin !== !!i.path)
             return null;
         running.current = true;
         setBusy(true);
@@ -54,10 +54,15 @@ function useCommands(scope: CustomScope) {
         const controller = new AbortController();
         controllers.current.add(controller);
         const timer = setTimeout(() => controller.abort(), 45000);
+        let record: CustomPending | undefined;
         try {
-            const record = await freezeCustomization(pending.storageKey, i);
+            record = await freezeCustomization(pending.storageKey, i);
             if (!mounted.current)
                 return null;
+            if (pending.command && !pending.read()) {
+                setMessage("原操作记录已变化，请重新打开页面核实。");
+                return null;
+            }
             pending.persist(record);
             const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": i.key });
             if (i.version)
@@ -74,11 +79,12 @@ function useCommands(scope: CustomScope) {
             if (!mounted.current)
                 return null;
             setMessage(errorText(e));
-            if (e instanceof CustomizationError && ((e.code === "CUSTOMIZATION_INVALID" && e.status === 400) || (e.code === "CUSTOMIZATION_REVISION_MISMATCH" && e.status === 412) || (e.code === "CUSTOMIZATION_NOT_FOUND" && e.status === 404))) {
-                const saved = pending.read();
-                if (saved) {
-                    pending.clear(saved);
+            if (record && e instanceof CustomizationError && ((e.code === "CUSTOMIZATION_INVALID" && e.status === 400) || (e.code === "CUSTOMIZATION_REVISION_MISMATCH" && e.status === 412) || (e.code === "CUSTOMIZATION_NOT_FOUND" && e.status === 404))) {
+                try {
+                    pending.clear(record);
                     forgetCustomization(pending.storageKey, i.key);
+                } catch {
+                    setMessage("原操作记录已变化，请重新打开页面核实。");
                 }
             }
             return null;
@@ -91,15 +97,47 @@ function useCommands(scope: CustomScope) {
                 setBusy(false);
         }
     }
-    const notice = pending.error ? "无法读取原操作记录，已暂停新的提交。请保留浏览器数据并联系平台核实。" : pending.command && !intent ? "原操作尚未确认，附件载荷已无法恢复。已暂停新的提交，请在定制进度中查看并联系平台核实。" : message || pending.command ? message || "原操作尚未确认，请核实同一次操作。" : "";
+    const notice = pending.error ? "无法读取原操作记录，已暂停新的提交。请保留浏览器数据并联系平台核实。" : pending.command && !intent ? "原操作尚未确认，附件载荷已无法恢复。已暂停新的提交，请在定制进度中查看并联系平台核实。" : message || (pending.command && !busy ? "原操作尚未确认，请核实同一次操作。" : "");
     return { intent, busy, locked, message: notice, setMessage, execute };
 }
 type Commands = ReturnType<typeof useCommands>;
-function Notice({ commands, retry }: {
+function Notice({ commands, retry, target }: {
     commands: Commands;
-    retry: () => void;
+    retry: (intent: Intent) => void;
+    target: { organizationName: string } | { request: CustomRequest; open: (id: string) => void };
 }) {
-    return commands.message ? <Card className={styles.notice} role="status"><p>{commands.message}</p>{commands.intent && !commands.busy ? <Button variant="outline" onClick={retry}>核实同一次操作</Button> : null}</Card> : null;
+    const { message, intent } = commands;
+    if (!message) return null;
+    if (!intent) return <Card className={styles.notice} role="status"><p>{message}</p></Card>;
+    const original = customizationContent(intent);
+    if (!original || (original.kind === "create") !== ("organizationName" in target))
+        return <Card className={styles.notice} role="status"><p>无法核对原操作，请保留浏览器数据并联系平台。</p></Card>;
+    if (original.kind === "progress" && "request" in target && original.requestId !== target.request.id)
+        return <Card className={styles.notice} role="status">
+            <p>另一份需求的跟进记录尚待核实，请先查看原需求。</p>
+            <Button variant="outline" onClick={() => target.open(original.requestId)}>查看原需求</Button>
+        </Card>;
+    return <Card className={styles.notice} role="status">
+        <div className={styles.original}>
+            <p>{message}</p>
+            {original.kind === "create" && "organizationName" in target ? <>
+                <h2>原定制需求 · {original.input.name}</h2>
+                <p>{target.organizationName} · {directions.find(([key]) => key === original.input.direction)?.[1]} · {original.input.scenario}</p>
+                <p>原申请已同意平台专员按原联系方式联系评估。需求、联系方式和 {original.input.files?.length ?? 0} 份参考资料将对当前企业有权限的成员可见。</p>
+                <p>若此前未收到申请，核实可能提交原需求。下方表单不会参与本次核实。</p>
+            </> : null}
+            {original.kind === "progress" && "request" in target ? <>
+                <h2>原跟进记录 · {target.request.input.name}</h2>
+                <p>企业 {target.request.organizationId} · 需求编号 {target.request.id} · 原版本 {intent.version}</p>
+                <p className={styles.multiline}>{stageLabels[original.input.stage]} · {original.input.note}</p>
+                {original.input.proposal && <p className={styles.multiline}>方案与报价 · {original.input.proposal}</p>}
+                {original.input.offlineConfirmation && <p className={styles.multiline}>线下确认记录 · {original.input.offlineConfirmation}</p>}
+                <p>若此前未保存，核实可能写入这条跟进记录{original.input.deliverQualityAgent
+                    ? "，并向该企业交付平台草稿资料质检智能体 v2.0.0。" : "。本次不交付新的智能体。"}</p>
+            </> : null}
+        </div>
+        <Button variant="outline" onClick={() => retry(intent)}>核实同一次操作</Button>
+    </Card>;
 }
 const customizationViews = [
     { mode: "intro", href: base, label: "定制介绍" },
@@ -129,7 +167,7 @@ function ScopedPage({ mode, scope, canSubmit, organizationName }: {
                     </Link>
                 ))}
             </WorkbenchViewNav>}
-            {mode === "intro" ? <Introduction /> : mode === "new" ? <RequestForm scope={scope}/> : <Progress scope={scope}/>}
+            {mode === "intro" ? <Introduction /> : mode === "new" ? <RequestForm scope={scope} organizationName={organizationName}/> : <Progress scope={scope}/>}
         </ConsolePage>
     );
 }
@@ -162,8 +200,9 @@ function Introduction() {
         </Card>
     </>;
 }
-function RequestForm({ scope }: {
+function RequestForm({ scope, organizationName }: {
     scope: CustomScope;
+    organizationName: string;
 }) {
     const commands = useCommands(scope), [files, setFiles] = useState<File[]>([]), [fileError, setFileError] = useState(""), [preparing, setPreparing] = useState(false), preparingRef = useRef(false), active = useRef(true), [saved, setSaved] = useState("");
     useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
@@ -208,8 +247,7 @@ function RequestForm({ scope }: {
     }
     if (saved)
         return <Card className={styles.success} role="status"><h2>定制需求已保存</h2><p>需求编号：{saved}</p><p>平台专员将根据提交的联系方式沟通评估。你可以在当前企业的定制进度中查看需求。</p><Button asChild><Link href={base + "/progress"}>查看已保存需求</Link></Button></Card>;
-    return <><Notice commands={commands} retry={() => { if (commands.intent)
-        void send(commands.intent); }}/><div className={styles.formGrid}>
+    return <><Notice commands={commands} retry={send} target={{organizationName}}/><div className={styles.formGrid}>
   <Card className={styles.formCard}><h2>填写定制需求</h2><p>请尽量描述业务场景、目标和当前操作方式，便于专员评估。</p><form onSubmit={e => void submit(e)}><fieldset disabled={commands.locked || preparing}>
    <div className={styles.twoColumns}><label>需求名称 *<Input name="name" required maxLength={120} placeholder="例如：商品标题优化智能体"/></label><label>主要使用场景 *<Input name="scenario" required maxLength={240} placeholder="例如：商品维护、运营分析"/></label></div>
    <fieldset className={styles.directions}><legend>定制方向 *</legend>{directions.map(([id, label]) => <label key={id}><input type="radio" name="direction" value={id} required/>{label}</label>)}</fieldset>
@@ -237,7 +275,7 @@ function Progress({ scope }: {
         setResult({ key, data: v }); }).catch(e => { if (alive)
         setResult({ key, error: e }); }); return () => { alive = false; clearTimeout(timer); controller.abort(); }; }, [userId, organizationId, admin, cursor, key]);
     if (selected)
-        return <RequestDetail key={selected} scope={scope} id={selected} close={() => { setSelected(""); setReload(v => v + 1); }}/>;
+        return <RequestDetail key={selected} scope={scope} id={selected} open={setSelected} close={() => { setSelected(""); setReload(v => v + 1); }}/>;
     return <>{scope.admin ? <p>方案、报价与费用在线下确认；后台记录沟通事实与交付进度。开发记录不代表线上支付或用户验收。</p> : <p>展示当前企业已保存的需求与平台专员记录的进度。</p>}
   {failure ? <Failure error={failure} retry={() => setReload(v => v + 1)}/> : !data ? <ConsoleState kind="loading" title="正在读取定制需求"/> : !data.items.length ? <ConsoleState kind="empty" title={scope.admin ? "暂无待处理的定制需求" : "当前企业暂无定制需求"}/> : <Card className={styles.list}><div className={styles.tableWrap}><table><thead><tr><th>需求</th>{scope.admin ? <th>企业</th> : null}<th>进度</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{data.items.map(r => <tr key={r.id}><td><strong>{r.input.name}</strong><small>{r.input.scenario}</small></td>{scope.admin ? <td>{r.organizationId}</td> : null}<td><span className={styles.stage}>{stageLabels[r.stage]}</span></td><td>{date(r.updatedAt)}</td><td><Button variant="outline" onClick={() => setSelected(r.id)}>查看需求</Button></td></tr>)}</tbody></table></div><div className={styles.actions}><Button variant="outline" onClick={() => { setCursor(""); setReload(v => v + 1); }}>刷新首页</Button>{data.nextCursor ? <Button variant="outline" onClick={() => setCursor(data.nextCursor)}>下一页</Button> : null}</div></Card>}
  </>;
@@ -246,10 +284,11 @@ function Failure({ error, retry }: {
     error: unknown;
     retry: () => void;
 }) { return <ConsoleState kind="error" title={errorText(error)}><Button variant="outline" onClick={retry}>重新读取</Button></ConsoleState>; }
-function RequestDetail({ scope, id, close }: {
+function RequestDetail({ scope, id, close, open }: {
     scope: CustomScope;
     id: string;
     close: () => void;
+    open: (id: string) => void;
 }) {
     const commands = useCommands(scope), [result, setResult] = useState<{
         key: string;
@@ -300,10 +339,11 @@ function RequestDetail({ scope, id, close }: {
         return;
     } void send({ path: "/" + id + "/progress", key: crypto.randomUUID(), body: JSON.stringify(parsed.data), version: data.request.version }); }
     const r = data?.request;
-    return <div className={styles.detail}><Button variant="outline" disabled={commands.locked} onClick={close}>返回需求列表</Button><Notice commands={commands} retry={() => { if (commands.intent)
-        void send(commands.intent); }}/>{failure ? <Failure error={failure} retry={() => setReload(v => v + 1)}/> : !r ? <ConsoleState kind="loading" title="正在读取需求与进度"/> : <>
+    return <div className={styles.detail}><Button variant="outline" disabled={commands.busy} onClick={close}>返回需求列表</Button>
+  {scope.admin && r?.id === id ? <Notice commands={commands} retry={send} target={{request: r, open}}/> : null}
+  {failure ? <Failure error={failure} retry={() => setReload(v => v + 1)}/> : !r ? <ConsoleState kind="loading" title="正在读取需求与进度"/> : <>
   <Card><div className={styles.detailHeading}><h2>{r.input.name}</h2><span className={styles.stage}>{stageLabels[r.stage]}</span></div><dl><dt>需求编号</dt><dd>{r.id}</dd><dt>当前企业</dt><dd>{r.organizationId}</dd><dt>使用场景</dt><dd>{r.input.scenario}</dd><dt>定制方向</dt><dd>{directions.find(d => d[0] === r.input.direction)?.[1]}</dd><dt>具体需求</dt><dd className={styles.multiline}>{r.input.description}</dd><dt>联系人</dt><dd>{r.input.contactName} · {r.input.contactMethod}</dd><dt>联系授权</dt><dd>提交时已明确同意平台专员联系评估</dd><dt>提交时间</dt><dd>{date(r.createdAt)}</dd><dt>方案与报价</dt><dd className={styles.multiline}>{r.proposal || "尚未记录"}</dd><dt>线下确认记录</dt><dd className={styles.multiline}>{r.offlineConfirmation || "尚未记录"}</dd></dl>{r.attachments.length ? <div className={styles.actions}>{r.attachments.map(f => <Button key={f.id} variant="outline" onClick={() => void download(f)}>下载 {f.name}</Button>)}</div> : <p>未附参考资料</p>}{downloadError ? <p role="alert">{downloadError}</p> : null}</Card>
-  <Card><h2>跟进记录</h2><ol className={styles.events}>{data!.events.map(event => <li key={event.version}><div><strong>{stageLabels[event.stage]}</strong><time>{date(event.at)}</time></div><p className={styles.multiline}>{event.note}</p>{event.proposal ? <p className={styles.multiline}>方案与报价：{event.proposal}</p> : null}{event.offlineConfirmation ? <p className={styles.multiline}>线下确认：{event.offlineConfirmation}</p> : null}</li>)}</ol><div className={styles.actions}>{after ? <Button variant="outline" disabled={commands.locked} onClick={() => setAfter("")}>最早记录</Button> : null}{data!.nextEventVersion ? <Button variant="outline" disabled={commands.locked} onClick={() => setAfter(data!.nextEventVersion)}>后续记录</Button> : null}<Button variant="outline" onClick={() => setReload(v => v + 1)}>刷新进度</Button></div></Card>
+  <Card><h2>跟进记录</h2><ol className={styles.events}>{data!.events.map(event => <li key={event.version}><div><strong>{stageLabels[event.stage]}</strong><time>{date(event.at)}</time></div><p className={styles.multiline}>{event.note}</p>{event.proposal ? <p className={styles.multiline}>方案与报价：{event.proposal}</p> : null}{event.offlineConfirmation ? <p className={styles.multiline}>线下确认：{event.offlineConfirmation}</p> : null}</li>)}</ol><div className={styles.actions}>{after ? <Button variant="outline" disabled={commands.busy} onClick={() => setAfter("")}>最早记录</Button> : null}{data!.nextEventVersion ? <Button variant="outline" disabled={commands.busy} onClick={() => setAfter(data!.nextEventVersion)}>后续记录</Button> : null}<Button variant="outline" onClick={() => setReload(v => v + 1)}>刷新进度</Button></div></Card>
   <Card><h2>实际智能体交付</h2>{r.deliveryId ? <><p>仅需求所属企业可使用；具体业务与版本以智能体详情为准。</p>{scope.admin ? <p>客户可从所属企业的“我的智能体”进入使用。</p> : <Button asChild><Link href={"/workbench/agents/mine/private/"+r.deliveryId}>进入私有智能体</Link></Button>}</> : <p>尚未发布可执行智能体；人工交付记录仅说明处理进度。</p>}</Card>
   {scope.admin ? <Card><h2>记录本次跟进</h2><p>只能保留当前阶段或进入下一阶段。方案与费用线下确认后，才能开始开发。</p><StaffForm key={r.version} request={r} commands={commands} update={update}/></Card> : null}
  </>}</div>;

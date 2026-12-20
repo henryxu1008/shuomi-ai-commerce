@@ -10,7 +10,7 @@ vi.mock("next/link", () => ({ default: ({ children, href, prefetch, ...props }: 
     return <a href={href} {...props}>{children}</a>;
 } }));
 beforeEach(() => vi.stubGlobal("crypto", webcrypto));
-afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); ctx.effectiveOrganization = { id: "org-a", name: "企业A" }; ctx.permissions = ["workbench.agent.read", "workbench.agent.use"]; });
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); ctx.user.id = "member"; ctx.effectiveOrganization = { id: "org-a", name: "企业A" }; ctx.permissions = ["workbench.agent.read", "workbench.agent.use"]; });
 const id = "11111111-1111-4111-8111-111111111111";
 const at = "2026-10-09T00:00:00Z";
 it("marks the current customization page and offers the existing form and progress routes", () => {
@@ -72,17 +72,136 @@ it("restores an unknown request after leaving and returning without creating a n
     vi.stubGlobal("fetch", fetch);
     const page = render(<CustomizationPage mode="new"/>);
     fill();
+    const file = new File(["private sample bytes"], "参考.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText(/参考资料（选填/), { target: { files: [file] } });
     fireEvent.click(screen.getByLabelText(/我同意平台专员/));
     fireEvent.click(screen.getByRole("button", { name: "提交定制需求" }));
     await screen.findByText(/操作结果尚未确认/);
     const original = fetch.mock.calls[0][1];
     page.unmount();
-    render(<CustomizationPage mode="new"/>);
+    const reopened = render(<CustomizationPage mode="new"/>);
     expect(screen.getByRole("button", { name: "提交定制需求" })).toBeDisabled();
+    expect(screen.getByLabelText(/我同意平台专员/)).not.toBeChecked();
+    const summary = (await screen.findByRole("button", { name: "核实同一次操作" })).closest('[role="status"]')!;
+    for (const text of ["企业A", "标题需求", "商品维护", "其他", "1 份", "已同意", "可能提交"]) {
+        expect(summary).toHaveTextContent(text);
+    }
+    expect(summary).not.toHaveTextContent(/测试联系人|test-contact|private sample bytes/);
+    expect(document.body).not.toHaveTextContent(JSON.parse(original.body).files[0].data);
+    for (const update of [
+        () => { ctx.user.id = "another"; },
+        () => { ctx.user.id = "member"; ctx.effectiveOrganization = {id: "org-b", name: "企业B"}; },
+        () => { ctx.effectiveOrganization = {id: "org-a", name: "企业A"}; ctx.permissions = ["workbench.agent.read"]; },
+    ]) {
+        update();
+        reopened.rerender(<CustomizationPage mode="new"/>);
+        expect(screen.queryByRole("button", { name: "核实同一次操作" })).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent("标题需求");
+    }
+    ctx.permissions = ["workbench.agent.read", "workbench.agent.use"];
+    reopened.rerender(<CustomizationPage mode="new"/>);
+    expect(fetch).toHaveBeenCalledTimes(1);
     fireEvent.click(await screen.findByRole("button", { name: "核实同一次操作" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(fetch.mock.calls[1][1].body).toBe(original.body);
     expect(new Headers(fetch.mock.calls[1][1].headers).get("Idempotency-Key")).toBe(new Headers(original.headers).get("Idempotency-Key"));
+});
+const enterpriseSlot = "resource.pending:" + JSON.stringify(["member", "org-a", "agent-customization", "enterprise"]);
+const delivery = { id, organizationId: "org-a", createdBy: "member", input: { name: "原客户需求", scenario: "场景", direction: "OTHER", description: "说明", contactName: "联系人", contactMethod: "test", consent: true }, stage: "DEVELOPING", version: "4", proposal: "原方案", offlineConfirmation: "已确认", consentVersion: "agent-customization-contact-v1", attachments: [], createdAt: at, updatedAt: at };
+const second = { ...delivery, id: "22222222-2222-4222-8222-222222222222", organizationId: "org-b", input: {...delivery.input, name: "另一客户需求"} };
+const retryName = { name: "核实同一次操作" };
+
+it("never submits an unresolved enterprise request from an unrelated read-only detail", async () => {
+    const record = await freezeCustomization(enterpriseSlot, { key: id, path: "", body: JSON.stringify({...delivery.input, name: "私人草稿"}) });
+    sessionStorage.setItem(enterpriseSlot, JSON.stringify(record));
+    const fetch = vi.fn(async (url: string) => Response.json(url.endsWith(id) ? { request: delivery, events: [], nextEventVersion: "" } : { items: [delivery], nextCursor: "" }));
+    vi.stubGlobal("fetch", fetch);
+    ctx.permissions = ["workbench.agent.read"];
+    render(<CustomizationPage mode="progress"/>);
+    fireEvent.click(await screen.findByRole("button", { name: "查看需求" }));
+    await screen.findByText("原客户需求");
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("私人草稿");
+    fireEvent.click(screen.getByRole("button", { name: "返回需求列表" }));
+    await screen.findByRole("button", { name: "查看需求" });
+    expect(sessionStorage.getItem(enterpriseSlot)).toBe(JSON.stringify(record));
+});
+
+it("retries private delivery only on its original authorized detail, including after version changes", async () => {
+    const posts: {url: string; body: unknown; key: string | null; version: string | null}[] = [];
+    let denied = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+        if (init.method === "POST") {
+            const headers = new Headers(init.headers);
+            posts.push({url, body: init.body, key: headers.get("Idempotency-Key"), version: headers.get("If-Match")});
+            if (posts.length === 1) throw new Error("lost");
+            return Response.json({requestId: id, key: posts[0].key, stage: "DELIVERED", version: "5", at});
+        }
+        const request = [delivery, second].find(r => url.endsWith(r.id));
+        if (!request) return Response.json({items: [delivery, second], nextCursor: ""});
+        if (denied) return Response.json({code: "CUSTOMIZATION_FORBIDDEN"}, {status: 403});
+        return Response.json({request: {...request, version: posts.length ? "5" : "4"}, events: [], nextEventVersion: ""});
+    }));
+    const open = async (index: number) => fireEvent.click((await screen.findAllByRole("button", { name: "查看需求" }))[index]);
+    const page = render(<CustomizationPage mode="admin"/>);
+    await open(0);
+    fireEvent.change(await screen.findByLabelText("本次阶段"), {target: {value: "DELIVERED"}});
+    fireEvent.change(screen.getByLabelText("跟进说明 *"), {target: {value: "专属交付记录"}});
+    fireEvent.click(screen.getByLabelText(/交付平台草稿资料质检/));
+    fireEvent.click(screen.getByRole("button", {name: "保存跟进记录"}));
+    await screen.findByText(/操作结果尚未确认/);
+    page.unmount();
+    render(<CustomizationPage mode="admin"/>);
+    await open(1);
+    await screen.findByText("另一客户需求");
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/原客户需求|专属交付记录/);
+    expect(screen.getByRole("button", {name: "保存跟进记录"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", {name: "返回需求列表"}));
+    denied = true;
+    await open(0);
+    await screen.findByRole("button", {name: "重新读取"});
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("专属交付记录");
+    denied = false;
+    fireEvent.click(screen.getByRole("button", {name: "重新读取"}));
+    const retry = await screen.findByRole("button", retryName);
+    const summary = retry.closest('[role="status"]')!;
+    for (const text of ["org-a", "原客户需求", "专属交付记录", "交付使用", "质检智能体", "2.0.0", "版本 4", "可能"]) {
+        expect(summary).toHaveTextContent(text);
+    }
+    expect(posts).toHaveLength(1);
+    fireEvent.click(retry);
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[0].url).toContain("/" + id + "/progress");
+    expect(posts[0].version).toBe('"4"');
+    expect(posts[1]).toEqual(posts[0]);
+    await waitFor(() => expect(sessionStorage.length).toBe(0));
+});
+
+it("does not clear another pending operation when an older rejection arrives", async () => {
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetch);
+    render(<CustomizationPage mode="new"/>);
+    fill();
+    fireEvent.click(screen.getByLabelText(/我同意平台专员/));
+    fireEvent.click(screen.getByRole("button", {name: "提交定制需求"}));
+    await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    const replacement = await freezeCustomization(enterpriseSlot, {key: id, path: "", body: JSON.stringify(delivery.input)});
+    sessionStorage.setItem(enterpriseSlot, JSON.stringify(replacement));
+    await act(async () => finish(Response.json({code: "CUSTOMIZATION_INVALID"}, {status: 400})));
+    expect(sessionStorage.getItem(enterpriseSlot)).toBe(JSON.stringify(replacement));
+    expect(screen.getByRole("button", { name: "提交定制需求" })).toBeDisabled();
+});
+
+it("fails closed without exposing an invalid stored contact consent", async () => {
+    const record = await freezeCustomization(enterpriseSlot, {key: id, path: "", body: JSON.stringify(delivery.input)});
+    sessionStorage.setItem(enterpriseSlot, JSON.stringify({...record, body: JSON.stringify({...delivery.input, consent: false})}));
+    render(<CustomizationPage mode="new"/>);
+    expect(screen.getByRole("button", { name: "提交定制需求" })).toBeDisabled();
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("原客户需求");
 });
 it("keeps an unresolved marker locked if large attachment bytes cannot be recovered", async () => {
     const storageKey = 'resource.pending:' + JSON.stringify(["member", "org-a", "agent-customization", "enterprise"]), key = "22222222-2222-4222-8222-222222222222";
