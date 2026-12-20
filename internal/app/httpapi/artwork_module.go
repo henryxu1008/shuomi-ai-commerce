@@ -108,13 +108,17 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 			return
 		}
 		rows := []imageagent.ImageGenerationOption{}
+		defaultAvailable := false
 		for _, o := range options {
+			if o.Route == nil && o.Ability == "" {
+				defaultAvailable = true
+			}
 			if o.Ability == "generation" && o.Route != nil && o.Route.Valid() {
 				rows = append(rows, o)
 			}
 		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"options": rows})
+		c.JSON(http.StatusOK, gin.H{"options": rows, "defaultAvailable": defaultAvailable})
 		return
 	}
 	var p imageagent.RunProjection

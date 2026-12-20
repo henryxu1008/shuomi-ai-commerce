@@ -26,10 +26,10 @@ it("rejects editing bindings at the artwork endpoint",async()=>{
   points:"0",unitVersion:"provider-image-count-v1",route};
  const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
  const read=()=>proxyPOD(request("model-options"),"private-token","user-a");
- fetcher.mockResolvedValueOnce(Response.json({options:[option]}));
+ fetcher.mockResolvedValueOnce(Response.json({defaultAvailable:false,options:[option]}));
  expect((await read()).status).toBe(200);
  for(const bad of [{ability:"editing"},{credential:"secret"},{points:"1"},{route:{...route,BindingID:route.BindingID.replace("generation","editing")}}]){
-  fetcher.mockResolvedValueOnce(Response.json({options:[{...option,...bad}]}));
+  fetcher.mockResolvedValueOnce(Response.json({defaultAvailable:false,options:[{...option,...bad}]}));
   expect((await read()).status).toBe(502);
  }
  const body={theme:"原创图案",requirements:"水彩",contextId:id,expectedModeRevision:"0",route:{...route,BindingID:route.BindingID.replace("generation","editing")}};

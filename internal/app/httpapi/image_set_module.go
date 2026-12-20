@@ -271,10 +271,10 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 				}
 			}
 			rows = filtered
-			if len(rows) == 0 {
-				writeFullImageError(c, imageagent.ErrBudgetQuoteUnavailable, false)
-				return
-			}
+		}
+		if len(rows) == 0 {
+			writeFullImageError(c, imageagent.ErrBudgetQuoteUnavailable, false)
+			return
 		}
 		c.JSON(http.StatusOK, gin.H{"contextKind": kind, "contextId": contextID, "options": rows})
 		return

@@ -11,7 +11,7 @@ import {PlatformTextTest} from "./platform-text-test";
 import styles from "./model-route-pricing.module.css";
 import css from "./model-abilities.module.css";
 
-export type AccessSelection={
+type AccessSelection={
  current:string[];available:string[];canAdd:boolean;checked:Set<string>;setChecked:(next:Set<string>)=>void;
 };
 type Target={

@@ -59,8 +59,9 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
   enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
  const modelChoice=choices.find(o=>o.route&&o.route.BindingID+"/"+o.route.RevisionID===modelRoute);
+ const defaultAvailable=models.isSuccess&&models.data.defaultAvailable;
  const stale=!!modelRoute&&!modelChoice;
- const newAllowed=entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&!(modelRoute&&models.isFetching);
+ const newAllowed=entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&models.isSuccess&&!models.isFetching&&(defaultAvailable||!!modelChoice);
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
   <h2>AI 生成新图案</h2><p>输入主题和设计要求，生成一张全新图案。确认保存作品后，继续模板布局与效果图。</p>
@@ -73,12 +74,13 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    <label>设计要求<textarea value={requirements} maxLength={4096} disabled={locked} onChange={e=>setRequirements(e.target.value)} placeholder="构图、配色、需要避免的元素…"/></label>
    <label>原创图案模板<select value={template} disabled={locked} onChange={e=>setTemplate(e.target.value)}><option value="">使用企业默认精确版本</option>{options.map(t=><option key={t.templateId} value={t.templateId}>{t.name} · v{t.version}</option>)}</select></label>
    {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setModelRoute(e.target.value)}>
-    <option value="">使用企业默认模型</option>
+    <option value="" disabled={!defaultAvailable}>{defaultAvailable?"使用企业默认模型":"请选择生图模型"}</option>
     {stale&&<option value={modelRoute} disabled>原选择已不可用，请重新选择</option>}
     {choices.map(option=><option key={option.route!.BindingID} value={option.route!.BindingID+"/"+option.route!.RevisionID}>
      {option.channelName} · {option.model} · {option.unitVersion===providerImageUsageUnit?"企业自有":"平台提供"}
     </option>)}
    </select></label>}
+   {models.isSuccess&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
    {modelChoice&&<p>{modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>

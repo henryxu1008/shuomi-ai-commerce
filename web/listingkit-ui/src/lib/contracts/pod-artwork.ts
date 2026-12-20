@@ -8,6 +8,7 @@ const hash=z.string().regex(/^[a-f0-9]{64}$/), integer=z.number().int().nonnegat
 const text=(n:number)=>z.string().refine(s=>new TextEncoder().encode(s).length<=n&&!/[\u0000-\u001f\u007f]/.test(s));
 
 export const artworkModelOptions=z.strictObject({
+ defaultAvailable:z.boolean(),
  options:z.array(imageGenerationOptionSchema.refine(o=>o.ability==="generation")).max(275)
   .refine(options=>new Set(options.map(o=>o.route?.BindingID)).size===options.length),
 });
