@@ -35,8 +35,26 @@ function endpoint(url:URL,method:string){
   else if(v(p[3])&&p.length===5&&post&&["publish","enable","disable","revoke"].includes(p[4])){output=s.skillReceiptSchema;input=z.strictObject({});match=true}
   else return null;
  }else return null;
- for(const [k,value] of url.searchParams){if(!get||url.searchParams.getAll(k).length!==1)return null;if(p[1]==="candidates"&&k==="target"){if(!s.skillTargetSchema.safeParse(value).success)return null;continue}if(p.length!==1)return null;if(k==="limit"){if(!/^[1-9][0-9]*$/.test(value)||Number(value)>50)return null}else if(k!=="cursor"||!/^[A-Za-z0-9_-]{1,1400}$/.test(value))return null}
- return {p,path:p.join("/"),space:space.data,output,input,match,zero};
+ let selected:s.SkillSelection|undefined;
+ const params=url.searchParams;
+ for(const [k,value] of params){
+  if(!get||params.getAll(k).length!==1)return null;
+  if(output===s.skillCandidatesSchema){
+   if(p[1]==="candidates"&&k==="target"&&["product-title","product-image"].includes(value))continue;
+   if(!["skillId","version","digest"].includes(k))return null;
+   continue;
+  }
+  if(p.length!==1)return null;
+  if(k==="limit"){if(!/^[1-9][0-9]*$/.test(value)||Number(value)>50)return null}else if(k!=="cursor"||!/^[A-Za-z0-9_-]{1,1400}$/.test(value))return null;
+ }
+ if(output===s.skillCandidatesSchema&&["skillId","version","digest"].some(k=>params.has(k))){
+  const version=params.get("version");
+  if(!version||!v(version))return null;
+  const parsed=s.skillSelectionSchema.safeParse({skillId:params.get("skillId"),version:Number(version),digest:params.get("digest")});
+  if(!parsed.success)return null;
+  selected=parsed.data;
+ }
+ return {p,path:p.join("/"),space:space.data,output,input,match,zero,selected};
 }
 export async function proxySkill(request:Request,token:string,user:string,dispatch:SkillDispatch={forwarded:false}):Promise<Response>{
  if(!token||!user)return skillFailure(401,"AUTHENTICATION_REQUIRED");
@@ -76,7 +94,17 @@ export async function proxySkill(request:Request,token:string,user:string,dispat
   if(route.output===s.skillProjectionSchema)checkVersion(s.skillProjectionSchema.parse(value).version);
   if(route.output===s.skillPageSchema)for(const item of s.skillPageSchema.parse(value).items)checkVersion(item.version);
   if(route.output===s.skillVersionsSchema)for(const item of s.skillVersionsSchema.parse(value).items)checkVersion(item);
-  if(route.output===s.skillCandidatesSchema)for(const item of s.skillCandidatesSchema.parse(value).items){const o=item.skill.owner,target=route.p[1]==="image-candidates"?"product-image":u.searchParams.get("target")??"product-title";if(item.state!=="ENABLED"||o.kind==="USER"&&(o.id!==user||target==="product-image")||o.kind==="ORGANIZATION"&&o.id!==org||o.kind==="PLATFORM"&&o.id!=="official"||(item.package.target??"product-title")!==target)throw Error()}
+  if(route.output===s.skillCandidatesSchema){
+   const {items}=s.skillCandidatesSchema.parse(value);
+   const target=route.p[1]==="image-candidates"?"product-image":u.searchParams.get("target")??"product-title";
+   if(route.selected&&items.length>1)throw Error();
+   for(const item of items){
+    const o=item.skill.owner;
+    if(item.state!=="ENABLED"||item.package.files!==null||(item.package.target??"product-title")!==target)throw Error();
+    if(o.kind==="USER"?(o.id!==user||target==="product-image"):item.visibility!=="SHARED"||o.id!==(o.kind==="ORGANIZATION"?org:"official"))throw Error();
+    if(route.selected&&!s.sameSkill(route.selected,{skillId:item.skill.id,version:item.version,digest:item.package.digest}))throw Error();
+   }
+  }
   if(route.output===s.skillSharesSchema)for(const item of s.skillSharesSchema.parse(value).items){if(route.space==="personal"?item.submittedBy!==user:item.organizationId!==org)throw Error()}
   if(route.output===s.skillShareSchema){const item=s.skillShareSchema.parse(value);if(route.space==="personal"?item.submittedBy!==user:item.organizationId!==org)throw Error();if(route.p[2]&&item.id!==route.p[2])throw Error();if(route.p.length===2){const wanted=s.skillSelectionSchema.extend({consent:z.literal(true)}).parse(JSON.parse(body!));if(item.source.id!==wanted.skillId||item.source.version!==wanted.version||item.source.digest!==wanted.digest||item.submittedBy!==user)throw Error()}}
   if(route.output===s.skillReceiptSchema){const v=s.skillReceiptSchema.parse(value),op=route.p.length===1?"create":route.p[1]==="copy"?"copy":route.p.length===3?"save-version":route.p[4];if(v.operation!==op||route.p[2]==="versions"&&v.skillId!==route.p[1]||route.p.length===5&&v.version!==Number(route.p[3]))throw Error()}

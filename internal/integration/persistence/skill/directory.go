@@ -149,11 +149,11 @@ func (s *Store) ResolveSelectionForTarget(ctx context.Context, p d.Principal, id
 // Candidates contains only metadata and already-enabled exact versions usable
 // in this organization. It is never supplied as a model/tool authority catalog.
 func (s *Store) Candidates(ctx context.Context, p d.Principal) ([]d.Version, error) {
-	return s.CandidatesForTarget(ctx, p, d.TitleTarget)
+	return s.CandidatesForTarget(ctx, p, d.TitleTarget, nil)
 }
 
-func (s *Store) CandidatesForTarget(ctx context.Context, p d.Principal, target string) ([]d.Version, error) {
-	if target != d.TitleTarget && target != d.ImageTarget {
+func (s *Store) CandidatesForTarget(ctx context.Context, p d.Principal, target string, selected *d.CandidateSelection) ([]d.Version, error) {
+	if target != d.TitleTarget && target != d.ImageTarget || selected != nil && !selected.Valid() {
 		return nil, d.ErrInvalid
 	}
 	if !agent.ValidID(p.OrganizationID) || !agent.ValidID(p.MemberID) || !p.UseOrganization {
@@ -176,7 +176,20 @@ func (s *Store) CandidatesForTarget(ctx context.Context, p d.Principal, target s
 	var afterVersion uint64
 	for {
 		rows = nil
-		e := s.db.WithContext(ctx).Raw(`SELECT s.id,v.version FROM skill_capability.skills s JOIN skill_capability.versions v ON v.skill_id=s.id WHERE v.state='ENABLED' AND ((s.owner_kind='USER' AND s.owner_id=? AND ?) OR (s.owner_kind='ORGANIZATION' AND s.owner_id=? AND v.visibility='SHARED') OR (s.owner_kind='PLATFORM' AND s.owner_id='official' AND v.visibility='SHARED')) AND (s.id>? OR (s.id=? AND v.version<?)) ORDER BY s.id,v.version DESC LIMIT 50`, p.UserID, allow, p.OrganizationID, afterID, afterID, afterVersion).Scan(&rows).Error
+		// Filter the authorized set before applying the ordinary page limit.
+		const base = `SELECT s.id,v.version FROM skill_capability.skills s JOIN skill_capability.versions v ON v.skill_id=s.id
+			WHERE v.state='ENABLED' AND ((s.owner_kind='USER' AND s.owner_id=? AND ?)
+			OR (s.owner_kind='ORGANIZATION' AND s.owner_id=? AND v.visibility='SHARED')
+			OR (s.owner_kind='PLATFORM' AND s.owner_id='official' AND v.visibility='SHARED'))`
+		filter := " AND (s.id>? OR (s.id=? AND v.version<?))"
+		args := []any{p.UserID, allow, p.OrganizationID}
+		if selected != nil {
+			filter = " AND s.id=? AND v.version=? AND v.digest=?"
+			args = append(args, selected.ID, selected.Version, selected.Digest)
+		} else {
+			args = append(args, afterID, afterID, afterVersion)
+		}
+		e := s.db.WithContext(ctx).Raw(base+filter+" ORDER BY s.id,v.version DESC LIMIT 50", args...).Scan(&rows).Error
 		if e != nil {
 			return nil, e
 		}
@@ -185,7 +198,7 @@ func (s *Store) CandidatesForTarget(ctx context.Context, p d.Principal, target s
 			if e != nil {
 				return nil, e
 			}
-			if !d.Authorized(p, v, d.Use) || !v.Package.Supports(target) {
+			if !d.Authorized(p, v, d.Use) || !v.Package.Supports(target) || selected != nil && v.Package.Digest != selected.Digest {
 				continue
 			}
 			if target == d.ImageTarget {

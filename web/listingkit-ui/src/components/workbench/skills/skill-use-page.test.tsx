@@ -15,7 +15,7 @@ it("reads existing products and carries exact image choice to explicit transfer 
  const crumb=within(screen.getByRole("navigation",{name:"面包屑"}));expect(crumb.getByRole("link",{name:"AI工作台"})).toHaveAttribute("href","/workbench/ai");expect(crumb.getByRole("link",{name:"技能库"})).toHaveAttribute("href","/workbench/agents/skills/official");
  const link=await screen.findByRole("link",{name:"选择此商品"});const url=new URL(link.getAttribute("href")!,"https://test");expect(url.pathname).toBe(`/workbench/data/mine/own/${item}/prepare`);expect(parseSkillLaunch(url.searchParams)).toEqual(launch);
  expect(f.products).toHaveBeenCalledWith({userId:"actor",organizationId:"org"},{keyword:"",limit:20,after:undefined},expect.any(AbortSignal));
- expect(f.skills.mock.calls.every(([,path])=>path==="organization/image-candidates")).toBe(true);
+ expect(f.skills.mock.calls.every(([,path])=>path==="organization/image-candidates?skillId="+id+"&version=2&digest="+launch.selection.digest)).toBe(true);
 });
 it("supports existing product search and cursor paging",async()=>{
  f.products.mockResolvedValueOnce({items:[],total:2,nextCursor:"next"}).mockResolvedValue({items:[{id:item,title:"搜索结果",source:{kind:"own",version:"1"}}],total:1,nextCursor:""});render(<SkillUsePage launch={launch} titleAvailable imageAvailable/>);

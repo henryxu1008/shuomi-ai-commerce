@@ -1,8 +1,9 @@
 "use client";
 import {useCallback,useEffect,useId,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
-import {skillRequest,skillError,type SkillScope} from "@/lib/api/skill";
-import {skillCandidatesSchema,type SkillVersion,type SkillSelection} from "@/lib/contracts/skill";
+import {skillError,type SkillScope} from "@/lib/api/skill";
+import {readSkillCandidates} from "@/lib/api/skill-candidates";
+import type {SkillVersion,SkillSelection} from "@/lib/contracts/skill";
 const publisher=(v:SkillVersion)=>v.skill.owner.kind==="USER"?"本人":v.skill.owner.kind==="ORGANIZATION"?"当前团队":"官方";
 const name=(v:SkillVersion)=>v.package.displayName||v.package.name;
 type Changed=(selection:SkillSelection|undefined,ready:boolean)=>void;
@@ -18,12 +19,21 @@ function ScopedSkillPicker({scope,onChange,target="product-title",disabled=false
   request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setFailure("");
   const current=selection.current;notify.current(current,image&&!current);
   try{
-   const r=await skillRequest({userId,organizationId},image?"organization/image-candidates":"organization/candidates",skillCandidatesSchema,{signal:c.signal});if(c.signal.aborted)return;
-   setItems(r.items);const valid=!!current&&r.items.some(v=>v.skill.id===current.skillId&&v.version===current.version&&v.package.digest===current.digest);
+   const scope={userId,organizationId};
+   const page=await readSkillCandidates(scope,target,c.signal);if(c.signal.aborted)return;
+   let choices=page.items;
+   const matches=(v:SkillVersion)=>v.skill.id===current?.skillId&&v.version===current.version&&v.package.digest===current.digest;
+   if(current&&choices.length===50&&!choices.some(matches)){
+    const exact=await readSkillCandidates(scope,target,c.signal,current);if(c.signal.aborted)return;
+    const pinned=exact.items.find(matches);
+    // The verified selection is additional to the ordinary page, never a replacement.
+    if(pinned)choices=[pinned,...choices];
+   }
+   setItems(choices);const valid=!!current&&choices.some(matches);
    if(current&&!valid)setFailure(image?"所选版本不可用或缺少视觉 brief，请重新选择或明确不使用技能。":"所选版本已不可用，请重新选择或明确取消使用技能。");
    notify.current(current,valid||image&&!current);
   }catch(e){if(!c.signal.aborted){setItems([]);setFailure(skillError(e));notify.current(current,image&&!current)}}finally{if(!c.signal.aborted)setLoading(false)}
- },[userId,organizationId,image]);
+ },[userId,organizationId,image,target]);
  useEffect(()=>{let cancelled=false;if(image||initialSelection)queueMicrotask(()=>{if(!cancelled)void load()});return()=>{cancelled=true;request.current?.abort()}},[image,load,initialSelection]);
  function choose(value:SkillSelection|undefined){selection.current=value;setSelected(value);setFailure("");notify.current(value,image||!!value)}
  const value=items.find(v=>v.skill.id===selected?.skillId&&v.version===selected.version&&v.package.digest===selected.digest);
@@ -50,6 +60,6 @@ function ScopedSkillPicker({scope,onChange,target="product-title",disabled=false
 
 export function ImageMethodSummary({scope,method,refresh}:{scope:SkillScope;method:{Skill:{id:string;ownerKind:string;version:number;digest:string};PolicyVersion:string};refresh:unknown}){
  const {id,version,digest,ownerKind}=method.Skill,[label,setLabel]=useState<{key:string;text:string}>(),key=`${id}:${version}:${digest}`;
- useEffect(()=>{const c=new AbortController();void skillRequest(scope,"organization/image-candidates",skillCandidatesSchema,{signal:c.signal}).then(r=>{if(c.signal.aborted)return;const v=r.items.find(v=>v.skill.id===id&&v.version===version&&v.package.digest===digest);setLabel(v?{key,text:name(v)}:undefined)}).catch(()=>{if(!c.signal.aborted)setLabel(undefined)});return()=>c.abort()},[scope,id,version,digest,key,refresh]);
+ useEffect(()=>{const c=new AbortController();void readSkillCandidates(scope,"product-image",c.signal,{skillId:id,version,digest}).then(r=>{if(c.signal.aborted)return;const v=r.items.find(v=>v.skill.id===id&&v.version===version&&v.package.digest===digest);setLabel(v?{key,text:name(v)}:undefined)}).catch(()=>{if(!c.signal.aborted)setLabel(undefined)});return()=>c.abort()},[scope,id,version,digest,key,refresh]);
  return <div className="space-y-1 rounded-lg border border-border p-3 text-sm"><p>计划使用的方法：{label?.key===key?label.text:id} · {ownerKind==="PLATFORM"?"官方":"当前团队"} · v{version}</p><p className="break-all text-xs text-muted-foreground">版本摘要：{digest}</p><p className="text-xs text-muted-foreground">准确版本保留在计划与报价中，方法不改变任务、素材或点数上限。</p></div>;
 }

@@ -1034,7 +1034,7 @@ it.each([["image-method-visual-brief-v4",1],["image-method-visual-brief-v4",2]] 
  const method={skill:{id:skillId,owner:{kind:"PLATFORM",id:"official"},creator:"maintainer",headVersion:version,revision:3,createdAt:date,updatedAt:date},version,package:{name:"product-image-standard",displayName:"标准商品套图",description:"围绕已选任务组织表达",target:"product-image",digest:skillDigest,files:null},state:"ENABLED",visibility:"SHARED",allowCopy:true,allowExport:true,createdAt:date};
  const binding={Skill:{kind:"skill-version-v1",id:skillId,ownerKind:"PLATFORM",ownerId:"official",version,digest:skillDigest,policyVersion:"skill-method-v1"},PolicyVersion:policy};
  const real=fetch.getMockImplementation()!;
- fetch.mockImplementation((url,init)=>String(url).endsWith("/skills/organization/image-candidates")?Promise.resolve(Response.json({items:[method]})):String(url).endsWith("/prepare")?Promise.resolve(Response.json({...state,plan:{...state.plan,Method:binding}},{status:201})):real(url,init));
+ fetch.mockImplementation((url,init)=>[ "/skills/organization/image-candidates", `/skills/organization/image-candidates?skillId=${skillId}&version=${version}&digest=${skillDigest}` ].some(suffix=>String(url).endsWith(suffix))?Promise.resolve(Response.json({items:[method]})):String(url).endsWith("/prepare")?Promise.resolve(Response.json({...state,plan:{...state.plan,Method:binding}},{status:201})):real(url,init));
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  await screen.findByRole("option",{name:/标准商品套图/});fireEvent.change(screen.getByLabelText("使用的方法/技能（可选）"),{target:{value:`${skillId}:${version}`}});
  await prepare();await screen.findByText(/计划使用的方法：标准商品套图/);
