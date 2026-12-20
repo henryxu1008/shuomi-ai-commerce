@@ -852,7 +852,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, errOpenAIParameterRejected
 	}
 	boundExceeded := output.Usage.PromptTokens > int(record.MaximumPromptTokens) || output.Usage.CompletionTokens > int(record.MaximumCompletionTokens)
-	if !output.Usage.Known || (usageOnly || input.Image != nil || input.Operation == aicapability.OperationProductImagePlanning || guardCfg.visionText != nil || p.AdapterPolicyVersion == DashScopeDeepSeekV41FlashNonThinkingPolicy || p.OfficialTariff.IsReferenceEstimate()) && output.Usage.BillableUsage == nil ||
+	if !output.Usage.Known || output.Usage.BillableUsage == nil ||
 		!estimated && !direct && boundExceeded ||
 		errors.Is(generationErr, ErrOutcomeUnknown) || errors.Is(generationErr, ErrUsageUnknown) {
 		category := "outcome_or_usage_unknown"
@@ -862,8 +862,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		diagnostic.emit(ctx, "usage", category)
 		return TextOutput{}, ErrOutcomeUnknown
 	}
-	if p.OfficialTariff.IsReferenceEstimate() && !estimated {
-		if _, err := p.OfficialTariff.SettlementMicropoints(*output.Usage.BillableUsage); err != nil {
+	// Both successful and invalid answers become terminal usage facts. For a
+	// reserved, metered call the frozen tariff must price that fact first.
+	if !usageOnly && !estimated && !direct {
+		if _, err := record.OfficialTariff.SettlementMicropoints(*output.Usage.BillableUsage); err != nil {
+			diagnostic.emit(ctx, "usage", "outcome_or_usage_unknown")
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 	}
@@ -871,10 +874,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	record.ProviderRequestID = googleinteractions.SafeRequestID(output.ProviderRequestID)
 	record.LatencyMilliseconds = record.FinishedAt.Sub(now).Milliseconds()
 	record.PromptTokens, record.CompletionTokens, record.TotalTokens = output.Usage.PromptTokens, output.Usage.CompletionTokens, output.Usage.TotalTokens
-	if output.Usage.BillableUsage != nil {
-		billable := *output.Usage.BillableUsage
-		record.BillableUsage = &billable
-	}
+	billable := *output.Usage.BillableUsage
+	record.BillableUsage = &billable
 	record.UsageKnown = true
 	if !usageOnly && !direct {
 		record.EstimatedCostKnown = true

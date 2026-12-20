@@ -182,6 +182,14 @@ func TestPlatformChannelChatUsesConsumerLedger(t *testing.T) {
 	testProductAgentOwners(t, "full runtime content flow chat platform-mini")
 }
 
+func TestProductAgentKeepsUnpriceableCacheUsageReserved(t *testing.T) {
+	for _, scenario := range []string{"missing cache count", "cache without rate"} {
+		t.Run(scenario, func(t *testing.T) {
+			testProductAgentOwners(t, scenario)
+		})
+	}
+}
+
 func testProductAgentOwners(t *testing.T, mode string, imageProvider ...string) {
 	testProductAgentOwnersWithTitleRehearsal(t, mode, nil, imageProvider...)
 }
@@ -206,6 +214,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	mode, standaloneSkillBudget := strings.CutSuffix(mode, " standalone skill budget")
 	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
 	mode, chatImageBudgetFixture := strings.CutSuffix(mode, " image question budget")
+	unpriceableCache := mode == "missing cache count" || mode == "cache without rate"
 	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
@@ -888,6 +897,14 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				finish, refusal = "stop", `"refused"`
 			}
 			_, _ = fmt.Fprintf(w, `{"id":"synthetic","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":%s,"refusal":%s},"finish_reason":%q}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, encoded, refusal, finish)
+			return
+		}
+		if unpriceableCache {
+			details := ""
+			if mode == "cache without rate" {
+				details = `,"prompt_tokens_details":{"cached_tokens":2}`
+			}
+			_, _ = fmt.Fprintf(w, `{"id":"isolated-grsai","model":"gemini-2.5-flash","choices":[{"message":{"content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30%s}}`, encoded, details)
 			return
 		}
 		_, _ = w.Write([]byte(`{"id":"isolated-grsai","model":"gpt-5.4-mini-2026-03-17","choices":[{"message":{"content":` + string(encoded) + `},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`))
@@ -1763,6 +1780,33 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	require.Equal(t, 200, code, string(raw))
 	var result productAgentResultDTO
 	require.NoError(t, json.Unmarshal(raw, &result))
+	if unpriceableCache {
+		require.NotEmpty(t, result.RunID)
+		for range 2 {
+			code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, startBody)
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var replay productAgentResultDTO
+			require.NoError(t, json.Unmarshal(raw, &replay))
+			require.Equal(t, result.RunID, replay.RunID)
+			require.Equal(t, agent.StopModelUnknown, replay.StopReason)
+			require.Equal(t, "unknown_reserved", replay.UsageStatus)
+		}
+		require.EqualValues(t, 1, calls.Load())
+		var ids []string
+		require.NoError(t, f.owner.Table("ai_invocations").Where("tenant_id = ?", "B").Pluck("invocation_id", &ids).Error)
+		require.Len(t, ids, 1)
+		fact, err := ledger.ReadModelInvocation(t.Context(), "B", ids[0])
+		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationDispatched, fact.Outcome)
+		require.False(t, fact.UsageKnown)
+		var reserved, finalized int64
+		require.NoError(t, f.owner.Table("saas_organization_resource_reservations").Where("owner_type = ? AND state = ?", "model_invocation_v1", "reserved").Count(&reserved).Error)
+		require.EqualValues(t, 1, reserved)
+		require.NoError(t, f.owner.Table("saas_organization_resource_operations").Where("organization_id = ? AND operation_type = ?", "B", "model_point_finalize").Count(&finalized).Error)
+		require.Zero(t, finalized)
+		return
+	}
 	if kf != nil {
 		require.NotNil(t, result.Knowledge)
 		require.Equal(t, "available", result.Knowledge.Status)
