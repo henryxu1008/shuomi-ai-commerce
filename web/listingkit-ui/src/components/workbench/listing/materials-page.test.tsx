@@ -11,12 +11,21 @@ vi.mock("next/navigation",()=>({useSearchParams:()=>f.params}));
 vi.mock("next/link",()=>({default:({href,children}:React.ComponentProps<"a">)=><a href={href}>{children}</a>}));
 vi.mock("@/lib/api/supply-chain",async importOriginal=>({...await importOriginal<typeof import("@/lib/api/supply-chain")>(),readSupplyRecord:(...a:unknown[])=>f.record(...a),supplyRules:(...a:unknown[])=>f.rules(...a)}));
 vi.mock("@/lib/api/listing-materials",()=>({prepareMaterials:(...a:unknown[])=>f.prepare(...a),startMaterials:(...a:unknown[])=>f.start(...a),readMaterials:(...a:unknown[])=>f.read(...a),resumeMaterials:(...a:unknown[])=>f.resume(...a),adoptMaterials:(...a:unknown[])=>f.adopt(...a),readMaterialsAdoption:(...a:unknown[])=>f.adoption(...a)}));
-vi.mock("../agents/agent-configuration-hooks",()=>({configurationError:()=>"配置不可用",useConfigurationRead:(_scope:unknown,path:string)=>({data:path.includes("execution-modes")?{mode:f.mode,revision:"1"}:path.includes("templates?")?{items:[]}:f.authority==="error"||f.authority==="pending"?undefined:{canUse:true,agent:{agentId:"listing.materials.agent",activation:"ENABLED"},capabilities:[{id:"listing.materials.inspect",support:"REQUIRED",readiness:"AVAILABLE"},{id:"text.generate",support:"REQUIRED",readiness:f.authority==="ready"?"AVAILABLE":"NEEDS_CONFIGURATION"}]},error:f.authority==="error"?new Error("denied"):undefined})}));
+vi.mock("../agents/agent-configuration-hooks",async importOriginal=>{
+ const hooks=await importOriginal<typeof import("../agents/agent-configuration-hooks")>();
+ return {...hooks,useConfigurationRead:(...args:Parameters<typeof hooks.useConfigurationRead>)=>{
+  const path=args[1];
+  if(path.includes("templates?"))return hooks.useConfigurationRead(...args);
+  if(path.includes("execution-modes"))return {data:{mode:f.mode,revision:"1"}};
+  return {data:f.authority==="error"||f.authority==="pending"?undefined:{canUse:true,agent:{agentId:"listing.materials.agent",activation:"ENABLED"},capabilities:[{id:"listing.materials.inspect",support:"REQUIRED",readiness:"AVAILABLE"},{id:"text.generate",support:"REQUIRED",readiness:f.authority==="ready"?"AVAILABLE":"NEEDS_CONFIGURATION"}]},error:f.authority==="error"?new Error("denied"):undefined};
+ }};
+});
 const draft=initialListingDraft({product:{}} as Parameters<typeof initialListingDraft>[0]);
 const base={id,targetId:id,revision:1,effectiveVersion:"1",input:{sourceId:id,storeId:id,expectedRevision:0,effectiveVersion:"1",draft},merchant:{site:"shein-us"},source:{id},result:{ready_for_upload:false,issues:[]}};
 const ref={Kind:"agent-configuration-v1",ID:key,Digest:"a".repeat(64)},modeRef={Kind:"agent-execution-mode-v1",ID:key,Digest:"b".repeat(64)};
 function run(requestKey=key){return {runId:key,requestKey,recordId:id,phase:"human_review_required",revision:"2",configurationSnapshotRef:ref,modeSnapshotRef:modeRef,executionMode:f.mode,modeRevision:"1",before:base.input,after:{...base.input,draft:{...draft,product:{...draft.product,brand_code:"fixture-brand"}}},proposal:{brandCode:"fixture-brand",evidenceIds:["observed"]},candidateHash:"c".repeat(64),unresolved:["类目待补齐"],canRequestAdoption:f.mode!=="read_only",steps:[],tokens:30,estimatedCostMicros:20,currency:"CNY",usageStatus:"observed"}}
 beforeEach(()=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:[],nextCursor:""})));
  f.mode="default";f.authority="ready";f.params=new URLSearchParams();f.guards=[];vi.clearAllMocks();window.history.replaceState(null,"",`/workbench/listing/materials/${id}`);
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
  f.record.mockResolvedValue(base);
@@ -24,8 +33,87 @@ beforeEach(()=>{
  f.prepare.mockImplementation(async(_scope,_record,input)=>({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null}));
  f.start.mockImplementation(async(_scope,_record,requestKey)=>run(requestKey));f.read.mockResolvedValue(run());
 });
-afterEach(()=>cleanup());
-async function generate(){fireEvent.click(await screen.findByRole("button",{name:"准备平台资料"}));await screen.findByRole("heading",{name:"确认准备平台资料"});fireEvent.click(screen.getByRole("button",{name:"确认生成建议"}));}
+afterEach(()=>{cleanup();vi.unstubAllGlobals();context.effectiveOrganization.id="org"});
+
+const templatesPath="/api/workbench/agents/listing.materials.agent/templates?lifecycle=ACTIVE&pageSize=100";
+function templateItem(n:number,version="7"){
+ return {agentId:"listing.materials.agent",schemaVersion:"listing-materials-config-v1",targetPlatform:"shein",lifecycle:"ACTIVE",
+  templateId:`550e8400-e29b-41d4-a716-${String(n).padStart(12,"0")}`,version,revision:"13",name:`上架模板 ${n}`,createdAt:"2026-10-03T00:00:00Z"};
+}
+it.each([100,2])("selects an exact version after a %i-item first page using the server cursor",async count=>{
+ const first=Array.from({length:count},(_,i)=>templateItem(i+1)),chosen=templateItem(count+1);
+ const list=vi.mocked(fetch)
+  .mockResolvedValueOnce(Response.json({items:first,nextCursor:"opaque_N-2"}))
+  .mockResolvedValueOnce(Response.json({items:[chosen,{...templateItem(count+2),lifecycle:"ARCHIVED"}],nextCursor:""}));
+ render(<MaterialsPage recordId={id}/>);
+ await screen.findByRole("option",{name:"上架模板 1 · v7"});
+ expect(list).toHaveBeenCalledTimes(1);
+ fireEvent.click(screen.getByRole("button",{name:"下一页模板"}));
+ const option=await screen.findByRole<HTMLOptionElement>("option",{name:chosen.name+" · v7"});
+ expect(list.mock.calls.map(([path])=>path)).toEqual([templatesPath,templatesPath+"&cursor=opaque_N-2"]);
+ expect(screen.queryByRole("button",{name:"下一页模板"})).toBeNull();
+ expect(screen.queryByRole("option",{name:`上架模板 ${count+2} · v7`})).toBeNull();
+ fireEvent.change(screen.getByLabelText("本次模板"),{target:{value:option.value}});
+ expect(f.prepare).not.toHaveBeenCalled();
+ await generate();
+ await waitFor(()=>expect(f.prepare).toHaveBeenCalledTimes(1));
+ expect(f.prepare.mock.calls[0][2].template).toEqual({templateId:chosen.templateId,revision:chosen.version});
+});
+
+it("retries a failed page with the same cursor and preserves the explicitly selected version across pages",async()=>{
+ const list=vi.mocked(fetch)
+  .mockResolvedValueOnce(Response.json({items:[templateItem(1)],nextCursor:"page_B"}))
+  .mockResolvedValueOnce(Response.json({code:"DEPENDENCY_UNAVAILABLE"},{status:503}))
+  .mockResolvedValueOnce(Response.json({items:[templateItem(2)],nextCursor:"page_C"}))
+  .mockResolvedValueOnce(Response.json({items:[templateItem(3)],nextCursor:""}))
+  .mockResolvedValueOnce(Response.json({items:[templateItem(2,"8")],nextCursor:"page_C"}));
+ render(<MaterialsPage recordId={id}/>);
+ const initial=await screen.findByRole<HTMLOptionElement>("option",{name:"上架模板 1 · v7"});
+ fireEvent.change(screen.getByLabelText("本次模板"),{target:{value:initial.value}});
+ fireEvent.click(screen.getByRole("button",{name:"下一页模板"}));
+ await screen.findByRole("alert");
+ expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("上架模板 1 · v7");
+ expect(f.prepare).not.toHaveBeenCalled();
+ fireEvent.click(await screen.findByRole("button",{name:"重试读取模板"}));
+ const option=await screen.findByRole<HTMLOptionElement>("option",{name:"上架模板 2 · v7"});
+ expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("上架模板 1 · v7");
+ fireEvent.change(screen.getByLabelText("本次模板"),{target:{value:option.value}});
+ fireEvent.click(screen.getByRole("button",{name:"下一页模板"}));
+ await screen.findByRole("option",{name:"上架模板 3 · v7"});
+ expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("上架模板 2 · v7");
+ fireEvent.click(screen.getByRole("button",{name:"上一页模板"}));
+ await screen.findByRole("option",{name:"上架模板 2 · v8"});
+ expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("上架模板 2 · v7");
+ expect(list.mock.calls.map(([path])=>path)).toEqual(["","&cursor=page_B","&cursor=page_B","&cursor=page_C","&cursor=page_B"].map(s=>templatesPath+s));
+ await generate();
+ await waitFor(()=>expect(f.prepare).toHaveBeenCalledTimes(1));
+ expect(f.prepare.mock.calls[0][2].template).toEqual({templateId:templateItem(2).templateId,revision:"7"});
+});
+
+it("drops the old cursor and ignores a late page when the organization changes",async()=>{
+ let finish!:(v:Response)=>void;
+ const list=vi.mocked(fetch)
+  .mockResolvedValueOnce(Response.json({items:[templateItem(1)],nextCursor:"company_A"}))
+  .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  .mockResolvedValueOnce(Response.json({items:[templateItem(3)],nextCursor:""}));
+ const page=render(<MaterialsPage recordId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"下一页模板"}));
+ await waitFor(()=>expect(list).toHaveBeenCalledTimes(2));
+ context.effectiveOrganization.id="other";
+ page.rerender(<MaterialsPage recordId={id}/>);
+ await screen.findByRole("option",{name:"上架模板 3 · v7"});
+ expect(list.mock.calls[1][1]?.signal?.aborted).toBe(true);
+ expect(list.mock.calls[2][0]).toBe(templatesPath);
+ expect(new Headers(list.mock.calls[2][1]?.headers).get("X-Expected-Organization-ID")).toBe("other");
+ await act(async()=>finish(Response.json({items:[templateItem(2)],nextCursor:""})));
+ expect(screen.queryByRole("option",{name:"上架模板 2 · v7"})).toBeNull();
+ expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("本次不使用模板");
+});
+async function generate(){
+ fireEvent.click(await screen.findByRole("button",{name:"准备平台资料"}));
+ await screen.findByRole("heading",{name:"确认准备平台资料"});
+ await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"确认生成建议"}))});
+}
 it("restores keyboard focus after cancelling the original confirmation without executing",async()=>{
  render(<MaterialsPage recordId={id}/>);
  const trigger=await screen.findByRole("button",{name:"准备平台资料"});
