@@ -735,15 +735,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		switch receipt.State {
 		case aiworkbench.TaskActionComplete:
 			view, viewErr := a.taskView(ctx, scope, task, false)
-			if viewErr != nil {
-				writeAIWorkbenchError(c, aiworkbench.ErrTaskOutcomeUnknown)
-				return
-			}
-			if view.ScopeUnavailable {
-				writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
-				return
-			}
-			workbenchReply(c, http.StatusOK, gin.H{"task": view, "replay": true})
+			replyCompletedTaskAction(c, view, viewErr, true)
 		case aiworkbench.TaskActionFailed:
 			if receipt.ErrorCode == "REVISION_MISMATCH" {
 				writeAIWorkbenchError(c, aiworkbench.ErrRevisionMismatch)
@@ -786,6 +778,10 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		return
 	}
 	view, err := a.taskView(ctx, scope, task, false)
+	replyCompletedTaskAction(c, view, err, false)
+}
+
+func replyCompletedTaskAction(c *gin.Context, view workbenchTaskView, err error, replay bool) {
 	if err != nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrTaskOutcomeUnknown)
 		return
@@ -794,7 +790,8 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
-	workbenchReply(c, http.StatusOK, gin.H{"task": view, "replay": false})
+	// The receipt is already complete. A failed response must not invite a new key.
+	workbenchReplyOrError(c, http.StatusOK, gin.H{"task": view, "replay": replay}, aiworkbench.ErrTaskOutcomeUnknown)
 }
 
 // crossedOwner means the Agent or Review mutation may have started. An error

@@ -332,9 +332,13 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 const workbenchResponseMaxBytes = 256 << 10
 
 func workbenchReply(c *gin.Context, status int, value any) {
+	workbenchReplyOrError(c, status, value, aiworkbench.ErrUnavailable)
+}
+
+func workbenchReplyOrError(c *gin.Context, status int, value any, replyErr error) {
 	wire, err := json.Marshal(value)
 	if err != nil || len(wire) > workbenchResponseMaxBytes {
-		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+		writeAIWorkbenchError(c, replyErr)
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
