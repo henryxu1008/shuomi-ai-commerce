@@ -259,7 +259,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const createStorageKey = prepareDescriptionPilot ? pendingComposeStorageKey(scope) + ":short-description-pilot"
     : directCompose ? pendingComposeStorageKey(scope) : pendingCreateStorageKey(scope);
   const [activeCreateKey,setActiveCreateKey] = useState(createStorageKey);
-  const firstReply = usePlainReplyPreview(mode==="new" && canUse && directCompose && scopeContext==="general" && !prepareDescriptionPilot
+  const {send:sendFirst,finish:finishFirst,text:firstReplyText,previewRef:firstPreviewRef} = usePlainReplyPreview(mode==="new" && canUse && directCompose && scopeContext==="general" && !prepareDescriptionPilot
     ? JSON.stringify([scope.userId,scope.organizationId,authorizationKey,createStorageKey,search.toString()]) : null);
   useEffect(() => {
     let active = true;
@@ -443,7 +443,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           finishCreate();
           try{
             const sent=fresh.plainReplyStreamingAvailable===true
-              ? await firstReply.send(scope,chat,first.key,body.content,controller)
+              ? await sendFirst(scope,chat,first.key,body.content,controller)
               : await requestAIWorkbench({route:"message",method:"POST",path:`chat/conversations/${chat}/messages`,scope,key:first.key,body,signal:controller.signal});
             controller.signal.throwIfAborted();
             if(!("scopeUnavailable" in sent && sent.scopeUnavailable)&&sent.state==="COMPLETE"&&sent.plainReply==="chat-plain-reply-v2"&&sent.userMessageId&&sent.assistantMessageId){
@@ -452,7 +452,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             }
           }catch{if(controller.signal.aborted)return; /* The detail can verify the original receipt; do not send again here. */}
           finally{
-            firstReply.finish(controller);
+            finishFirst(controller);
             // Navigation can keep this composer mounted. The pending message
             // already belongs to the original conversation, including its key.
             if(controller.signal.aborted && abort.current===controller){
@@ -522,13 +522,13 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       </div>
     </Card> : null;
   const viewNavigation = <ChatViewNavigation mode={mode} operationId={selectedOperationId} />;
-  const firstText = firstReply.text();
+  const firstText = firstReplyText();
   if (firstText && createIntent?.firstPlain) return <div className={styles.detail} data-docked>
     <div className={styles.detailHeader}>{viewNavigation}</div>
-    <div className={styles.timeline}>
+    <div className={styles.timeline} data-chat-timeline>
       <div className={styles.messages} role="log" aria-label="会话消息">
         <Card className={styles.userMessage}><p className="m-0 whitespace-pre-wrap break-words">{createIntent.draft}</p></Card>
-        <PlainReplyPreview text={firstText}/>
+        <PlainReplyPreview text={firstText} ref={firstPreviewRef}/>
       </div>
     </div>
   </div>;
@@ -1273,7 +1273,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const plainAvailable = canUse && newest?.plainReplyAvailable === true && current?.businessScope?.kind === "general" &&
     !current.Archived && !current.businessScope.trialQuoteOnly && !verificationConfirmationOnly;
   const previewAvailable = plainAvailable && canDisplayConversation && !detail.isError && newest?.plainReplyStreamingAvailable===true;
-  const replyPreview = usePlainReplyPreview(previewAvailable ? JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id]) : null);
+  const replyPreview = usePlainReplyPreview(previewAvailable ? JSON.stringify([scope.userId,scope.organizationId,authorizationKey,id]) : null,id);
   const replyPreviewText=replyPreview.text(assistantId=>messages.some(item=>item.ID===assistantId&&item.Author==="ASSISTANT"));
   const canRetryOriginalPlain = plainAvailable && pendingMessage && "plainReply" in pendingMessage.body &&
     pendingMessage.body.plainReply === "chat-plain-reply-v2" && pendingMessage.key === plainReceiptMissing;
@@ -1678,7 +1678,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     skillConflict:!!(templateId||knowledgeBaseId),
     onKnowledgeOpen:()=>{if(subject&&(canReadKnowledge||canReadTemplates))setContextExpanded(true)},
   });
-  const welcome=docked&&!messageRows.length&&!detail.hasNextPage&&!inListing&&!activeProposal&&!editingTitle&&!error;
+  const welcome=docked&&!replyPreviewText&&!messageRows.length&&!detail.hasNextPage&&!inListing&&!activeProposal&&!editingTitle&&!error;
   const canChooseSaved=canUse&&contentTasks&&current?.businessScope?.kind==="general"&&!current.Archived&&!current.businessScope.trialQuoteOnly&&
     !projectTask&&!resourcesLocked&&!photoLocked&&!photosBusy&&!reviewLocked&&!checkingProduct&&!skillAuthoringSelected&&!textSkill&&
     !library.launch&&!templateId&&!knowledgeBaseId&&draftHydrated&&!draftSaveError&&!messageRecoveryError&&
@@ -1910,7 +1910,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       }}
       search={search.toString()} canRead={historyProjectionFresh && !detail.isFetching && !detail.isError && !newest?.scopeUnavailable}/>
     </> : conversationProblem}
-    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} data-chat-message-id={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
+    {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} ref={item?.Author==="ASSISTANT"?replyPreview.messageRef:undefined} data-chat-message-id={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
         {messageListingAvailable && !listingOrigin && listingManage && item.Author==="USER" && !item.listingBound && !item.listingSuggested && item.kind!=="OWN_PRODUCT_INTAKE" &&
           <DropdownMenu.Root>
@@ -2001,7 +2001,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         <span className={styles.visuallyHidden}>开始讨论</span>
         {(subject||!canSaveIntake)&&<p>{subject?"已选择商品，描述一下你想完成的任务。":canReadProducts?"从资源中选择商品，或直接描述你的需求。":"直接描述问题或工作目标。"}</p>}
       </ChatGreeting> : <ConsoleState kind="empty" title="开始讨论">先选定已有商品，再描述任务目标。</ConsoleState>}
-      {replyPreviewText?<PlainReplyPreview text={replyPreviewText}/>:null}
+      {replyPreviewText?<PlainReplyPreview text={replyPreviewText} ref={replyPreview.previewRef}/>:null}
       {canDisplayConversation && detail.hasNextPage ? <Button variant="outline" disabled={detail.isFetching} onClick={() => void loadEarlierMessages()}>{detail.isFetchingNextPage ? "正在加载…" : "加载更早消息"}</Button> : null}</div></Card>}
     {canDisplayConversation && current && <>
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}

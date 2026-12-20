@@ -33,7 +33,7 @@ function actionGroupProps(kind:MessageActionKind){
 type ReturnPoint={row:HTMLElement;viewport:HTMLElement;offset:number;entered:boolean;restore:boolean};
 const rowSelector="[data-chat-message-id]";
 
-function scrollViewport(row:HTMLElement) {
+export function scrollViewport(row:HTMLElement) {
  for(let ancestor=row.parentElement;ancestor;ancestor=ancestor.parentElement) {
   if (["auto","scroll","overlay"].includes(getComputedStyle(ancestor).overflowY)) return ancestor;
  }

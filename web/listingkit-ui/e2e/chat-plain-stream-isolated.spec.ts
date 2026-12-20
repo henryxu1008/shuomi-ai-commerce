@@ -11,12 +11,22 @@ const stamp="2026-11-12T00:00:00Z",confirmation="a".repeat(64),inputText="你好
 const partialText="网络先发来的暂态预览。",finalText="已经存入原会话的一条回复。";
 const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,
  NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
-const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",
+const receiptBase={state:"COMPLETE",plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",
  assistantMessageId:"33333333-3333-4333-8333-333333333333"};
 
-for(const mode of ["new-handoff","new-mobile","new-cut","new-switch","new-navigation","detail-mobile","cut-committed","cut-missing","switch","json-same-request","default-off"] as const)
+for(const mode of ["new-handoff","new-mobile","new-cut","new-switch","new-navigation","detail-mobile","cut-committed","cut-missing","switch","json-same-request","default-off",
+ "new-scroll","detail-scroll-mobile","empty-scroll-mobile","new-scroll-paused","detail-scroll-paused","detail-scroll-history-paused"] as const)
 test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
  const first=mode.startsWith("new-");
+ const scrolling=mode.includes("-scroll");
+ const paused=mode.endsWith("-paused");
+ const history=mode.startsWith("detail-scroll")?[
+  {ID:"44444444-4444-4444-8444-444444444444",ConversationID:id,Sequence:1,Author:"USER",Content:"之前的问题",CreatedAt:stamp},
+  {ID:"55555555-5555-4555-8555-555555555555",ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"历史内容。\n\n".repeat(45),CreatedAt:stamp},
+ ]:[];
+ const sequence=history.length+1;
+ const receipt={...receiptBase,sourceSequence:sequence};
+ let answer=finalText;
  test.setTimeout(60_000);
  const origin=baseURL!;
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
@@ -70,9 +80,9 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
    if(req.method()==="GET"&&p===api+"/"+id){
     reads++;
     if(organization!=="org")return reply({code:"NOT_FOUND"},404);
-    return reply({conversation:{...conversation,NextSequence:accepted?3:1},
-     messages:accepted?[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:inputText,CreatedAt:stamp},
-      {ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:finalText,CreatedAt:stamp}]:[],
+    return reply({conversation:{...conversation,NextSequence:accepted?sequence+2:sequence},
+     messages:accepted?[...history,{ID:receipt.userMessageId,ConversationID:id,Sequence:sequence,Author:"USER",Content:inputText,CreatedAt:stamp},
+      {ID:receipt.assistantMessageId,ConversationID:id,Sequence:sequence+1,Author:"ASSISTANT",Content:answer,CreatedAt:stamp}]:history,
      proposals:[],before:"",plainReplyAvailable:true,...(mode==="default-off"?{}:{plainReplyStreamingAvailable:true})});
    }
    if(req.method()==="POST"&&p===api+"/"+id+"/messages"){
@@ -103,6 +113,9 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   expect(seen[0].body).toEqual({content:inputText,plainReply:"chat-plain-reply-v2"});
   expect(seen[0].stream).toBe(mode!=="default-off");
   const preview=page.getByRole("group",{name:"正在回复"});
+  const timeline=page.locator("[data-docked] [data-chat-timeline]");
+  const scrollTop=()=>timeline.evaluate(el=>el.scrollTop);
+  let readingPosition=0;
   if(mode!=="default-off"&&mode!=="json-same-request"){
    await expect(preview.getByText(partialText,{exact:true})).toBeVisible();
    await expect(preview).toBeInViewport();
@@ -137,7 +150,44 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
     expect(seen).toHaveLength(1);expect(looks).toHaveLength(0);
     return;
    }
-   if(mode==="cut-committed"||mode==="cut-missing"||mode==="new-cut"){
+   if(scrolling){
+    answer=partialText;
+    const append=async(seq:number,lines:number)=>{
+     const text="\n\n回复段落。".repeat(lines)+"\n\n第"+seq+"段末尾";
+     answer+=text;
+     eventResponse!.write(frame("answer_delta",{seq,text}));
+     await expect(preview).toContainText("第"+seq+"段末尾");
+    };
+    const tailVisible=()=>expect.poll(()=>preview.locator("p").evaluate(el=>{
+     const box=el.closest("[data-chat-timeline]")!;
+     const bottom=el.getBoundingClientRect().bottom;
+     return box.scrollHeight>box.clientHeight+300 && bottom>box.getBoundingClientRect().top &&
+      bottom<=Math.min(innerHeight,box.getBoundingClientRect().bottom)+1;
+    })).toBe(true);
+    await append(2,60);
+    await tailVisible();
+    await append(3,20);
+    await tailVisible();
+    await timeline.hover();
+    const historyReader=mode==="detail-scroll-history-paused";
+    await page.mouse.wheel(0,historyReader?200-await scrollTop():-420);
+    await expect.poll(()=>timeline.evaluate(el=>el.scrollHeight-el.clientHeight-el.scrollTop)).toBeGreaterThan(300);
+    readingPosition=await scrollTop();
+    await append(4,20);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    expect(Math.abs(await scrollTop()-readingPosition)).toBeLessThan(2);
+    let next=5;
+    if(!paused){
+     await page.mouse.wheel(0,9000);
+     await tailVisible();
+     // Small consecutive writes can race the browser's previous scroll event.
+     for(;next<13;next++)await append(next,3);
+     await tailVisible();
+    }
+    answer+="\n\n"+finalText;
+    accepted=true;
+    eventResponse!.end(frame("committed",{seq:next,receipt}));
+   } else if(mode==="cut-committed"||mode==="cut-missing"||mode==="new-cut"){
     accepted=mode!=="cut-missing";
     eventResponse!.destroy();
    } else {
@@ -167,6 +217,13 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   await expect(page.getByText(finalText,{exact:true})).toBeVisible();
   await expect(preview).toHaveCount(0);
   await expect(input).toHaveValue("");
+  if(scrolling){
+   if(paused){
+    await expect.poll(scrollTop).toBeGreaterThan(100);
+    if(mode==="detail-scroll-history-paused")expect(Math.abs(await scrollTop()-readingPosition)).toBeLessThan(2);
+    await expect(page.getByText(finalText,{exact:true})).not.toBeInViewport();
+   }else await expect(page.getByText(finalText,{exact:true})).toBeInViewport({ratio:1});
+  }
   expect(reads).toBeGreaterThanOrEqual(2);
   expect(creates).toBe(first?1:0);
   expect(looks).toEqual(mode==="default-off"?[]:Array(mode==="cut-missing"?2:1).fill(seen[0].key));
