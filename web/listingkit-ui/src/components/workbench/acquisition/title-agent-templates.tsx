@@ -14,18 +14,23 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-export function TitleAgentTemplates({
-  scope,
-  agentId = "product.title.agent",
-  onChoose,
-  onReady,
-}: {
+type TemplateProps = {
   scope: ConfigurationScope;
   agentId?: "product.title.agent" | "product.content.agent";
   onChoose: (template: AgentTemplate | null) => void;
   onReady: (ready: boolean) => void;
-}) {
+};
+
+export function TitleAgentTemplates(props: TemplateProps) {
+  const { userId, organizationId } = props.scope;
+  return <ScopedTemplates key={JSON.stringify([userId,organizationId,props.agentId])} {...props}/>;
+}
+
+function ScopedTemplates({scope, agentId = "product.title.agent", onChoose, onReady}: TemplateProps) {
   const { userId, organizationId } = scope;
+  // A pinned revision is a separate choice, never a substitute for a catalog head.
+  const [pinned, setPinned] = useState<AgentTemplate>();
+  const [pageFailed, setPageFailed] = useState(false);
   const [items, setItems] = useState<AgentTemplate[]>([]),
     [selected, setSelected] = useState(""),
     [version, setVersion] = useState(""),
@@ -77,11 +82,10 @@ export function TitleAgentTemplates({
         );
         if (controller.signal.aborted || generation.current !== token) return;
         if (page.items.some(t=>t.agentId!==agentId)) throw Error("wrong agent");
-        setItems(page.items);
+        setItems(page.items.filter(t => t.lifecycle === "ACTIVE"));
         setNext(page.nextCursor);
         if (entry.agent.defaultTemplate) {
           const ref = entry.agent.defaultTemplate;
-          setSelected(ref.templateId);
           setVersion(ref.revision);
           try {
             const template = await configurationRequest(
@@ -92,12 +96,10 @@ export function TitleAgentTemplates({
             );
             if (controller.signal.aborted || generation.current !== token)
               return;
-            if (template.agentId !== agentId || template.lifecycle !== "ACTIVE") throw Error("archived");
-            setItems((old) =>
-              old.some((t) => t.templateId === template.templateId)
-                ? old
-                : [template, ...old],
-            );
+            if (template.agentId !== agentId || template.lifecycle !== "ACTIVE" ||
+                template.templateId !== ref.templateId || template.version !== ref.revision) throw Error("invalid default");
+            setPinned(template);
+            setSelected("default");
             callbacks.current.onChoose(template);
             callbacks.current.onReady(true);
           } catch {
@@ -124,6 +126,7 @@ export function TitleAgentTemplates({
     })();
     return () => {
       controller.abort();
+      current.current?.abort();
     };
   }, [userId, organizationId, agentId]);
   async function choose(id: string, v?: string) {
@@ -140,9 +143,10 @@ export function TitleAgentTemplates({
       setBusy(false);
       return;
     }
-    const revision = v ?? items.find((t) => t.templateId === id)?.version ?? "";
+    const choice = id === "default" ? pinned : items.find(t => t.templateId === id);
+    const revision = v ?? choice?.version ?? "";
     setVersion(revision);
-    if (!configVersion.safeParse(revision).success) {
+    if (!choice || !configVersion.safeParse(revision).success) {
       setFailure("请输入完整的正整数版本。");
       return;
     }
@@ -152,12 +156,13 @@ export function TitleAgentTemplates({
     try {
       const template = await configurationRequest(
         { userId, organizationId },
-        `${agentId}/templates/${id}/revisions/${revision}`,
+        `${agentId}/templates/${choice.templateId}/revisions/${revision}`,
         templateSchema,
         { signal: controller.signal },
       );
       if (controller.signal.aborted || generation.current !== token) return;
-      if (template.agentId !== agentId || template.lifecycle !== "ACTIVE") throw Error("archived");
+      if (template.agentId !== agentId || template.lifecycle !== "ACTIVE" ||
+          template.templateId !== choice.templateId || template.version !== revision) throw Error("invalid choice");
       callbacks.current.onChoose(template);
       callbacks.current.onReady(true);
     } catch {
@@ -175,7 +180,7 @@ export function TitleAgentTemplates({
     try {
       const page = await configurationRequest(
         { userId, organizationId },
-        `${agentId}/templates?lifecycle=ACTIVE&pageSize=100&cursor=${next}`,
+        `${agentId}/templates?lifecycle=ACTIVE&pageSize=100&cursor=${encodeURIComponent(next)}`,
         templatesPageSchema,
         { signal: controller.signal },
       );
@@ -184,13 +189,14 @@ export function TitleAgentTemplates({
         setItems((old) => [
           ...old,
           ...page.items.filter(
-            (t) => !old.some((o) => o.templateId === t.templateId),
+            (t) => t.lifecycle === "ACTIVE" && !old.some((o) => o.templateId === t.templateId),
           ),
         ]);
         setNext(page.nextCursor);
+        setPageFailed(false);
       }
     } catch {
-      if (!controller.signal.aborted) setFailure("后续模板读取失败，请重试。");
+      if (!controller.signal.aborted) setPageFailed(true);
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -206,6 +212,7 @@ export function TitleAgentTemplates({
         onChange={(e) => void choose(e.target.value)}
       >
         <option value="">不使用模板</option>
+        {pinned && <option value="default">{pinned.name} · 企业默认 v{pinned.version}</option>}
         {selected === "unresolved" && (
           <option value="unresolved" disabled>
             默认版本不可用，请重新选择
@@ -238,6 +245,7 @@ export function TitleAgentTemplates({
       )}
       {busy && <p role="status">正在读取企业模板…</p>}
       {failure && <p role="alert">{failure}</p>}
+      {pageFailed && <p role="alert">后续模板读取失败，请重试。</p>}
       <p className="text-sm">
         模板仅预填本次选择；发送前仍需明确确认，模板新版本不会自动替换本次选择。
       </p>
