@@ -16,6 +16,7 @@ import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {researchAnalysisInput,researchAnalysisIntent,researchPrepareSchema,researchSavedPreparation,type ResearchAnalysisIntent,type ResearchInspection} from "@/lib/contracts/research-analysis";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
 import {factLabel,savedFactValue} from "../agents/product-selection-flow";
+import {preparedRunActions} from "../agents/prepared-run";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {configurationError} from "../agents/agent-configuration-hooks";
 import {useResourcePending} from "../resources/resource-pending";
@@ -53,7 +54,8 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  const recent=useQuery({queryKey:[...keys,"recent",after],queryFn:({signal})=>recentResearchRuns(scope,projectId,after,signal),enabled:view==="selection"&&!!historyAvailable,retry:false});
  const pointer=chosen??(pending.command?.kind!=="prepare"?pending.command?.key:undefined)??saved?.key;
  const runKey=[...keys,"run",pointer,evidenceReadKey];
- const run=useQuery({queryKey:runKey,queryFn:({signal})=>readResearchRun(scope,projectId,pointer!,signal),enabled:!!pointer&&evidenceReadable,retry:false,refetchInterval:q=>q.state.data?.phase==="running"?3000:false,refetchIntervalInBackground:false});
+ const run=useQuery({queryKey:runKey,queryFn:({signal})=>readResearchRun(scope,projectId,pointer!,signal),enabled:!!pointer&&evidenceReadable,staleTime:0,retry:false,refetchInterval:q=>q.state.data?.phase==="running"?3000:false,refetchIntervalInBackground:false});
+ const actions=preparedRunActions(saved?.prepared,pointer?{contextId:projectId,key:pointer}:null,run);
  const denied=(e:unknown)=>e instanceof MarketAPIError&&[403,401].includes(e.status);
  const masked=denied(failure)||denied(facts.error)||denied(run.error)||!!run.error&&!(run.error instanceof MarketAPIError&&run.error.status===404);
  const evidencePending=!evidenceReadable||run.isFetching;
@@ -89,9 +91,15 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
    if(active.current)setBusy(false);
   }
  }
+ function isCurrentPreparation(){
+  try {
+   const current=preparation.read();
+   return !!saved&&!pending.read()&&current?.projectId===projectId&&current.key===saved.key;
+  } catch {return false;}
+ }
  async function send(intent:ResearchAnalysisIntent){
  if(flight.current||!active.current||!pending.ready||intent.projectId!==projectId||archived)return;
- if(intent.kind==="start"&&!pending.command&&(!preparedFactsMatch||!modeMatch)){setFailure(new Error("请重新核对本次准备的依据和权限版本。"));return;}
+ if(intent.kind==="start"&&!pending.command&&(!actions.canStart||!preparedFactsMatch||!modeMatch||!isCurrentPreparation())){setFailure(new Error("请重新核对本次准备的依据和权限版本。"));return;}
  flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
  let freshStart=false;
  try{
@@ -130,8 +138,7 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  if(intent.kind==="start"||BigInt(result.revision)>BigInt(intent.body.revision)||(leave&&canLeaveResumeVerification(intent,result)))pending.clear(intent);
  }
  }catch(e){if(active.current){setFailure(e);setAbsentKey(e instanceof MarketAPIError&&e.status===404&&e.operationMayExist===false?intent.key:undefined);}}finally{flight.current=false;if(active.current)setBusy(false);}}
- const noRun=run.error instanceof MarketAPIError&&run.error.status===404;
- const canClear=!!saved&&!locked&&!masked&&!run.isFetching&&(!!showRun&&showRun.phase!=="running"&&showRun.usageStatus!=="unknown_reserved"&&showRun.usageStatus!=="pending"||noRun);
+ const canClear=!!saved&&!locked&&!masked&&actions.canClear;
  if(view==="research"&&!showComparison)return null;
  return <>
  <Card id="research-summary" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>{view==="research"?"重点商品比较":"价格与特点比较"}</h3><p>选 2–5 件商品。不同币种和报价条件分别比较。</p></div><Button variant={view==="research"?"default":"outline"} disabled={comparisonLocked||archived||!input.success||facts.isFetching} onClick={()=>void inspect()}>查看所选商品比较</Button></div>
@@ -153,7 +160,10 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  <Button variant="ghost" disabled={busy} onClick={()=>{void catalog.refetch();void mode.refetch();}}>刷新分析设置</Button>
  {cached&&!saved?<p role="status">{restored.isFetching?"正在核实原准备…":"暂时无法核实原准备，已保留请求编号。"}<Button disabled={restored.isFetching||!evidenceReadable} onClick={()=>void restored.refetch()}>核实原准备</Button></p>:null}
  {!cached&&!pending.command?<><label className={styles.goal}>这次想重点了解什么<Input aria-label="这次想重点了解什么" value={goal} disabled={locked} onChange={e=>setGoal(e.target.value)}/></label><Button disabled={locked||archived||!textReady||!mode.data||mode.isFetching||!!mode.error||!factsMatch||!goalCheck.success} onClick={()=>{if(!input.success||!goalCheck.success||!mode.data)return;const key=crypto.randomUUID();void send({kind:"prepare",projectId,key,body:{...input.data,requestKey:key,expectedModeRevision:mode.data.revision,goalSummary:goalCheck.data}});}}>准备AI分析</Button></>:null}
- {saved&&!masked?<section className={styles.confirmation} aria-label="确认本次AI分析"><h4>确认本次AI分析</h4><p>{saved.input.goalSummary}</p><p>所选 {saved.input.candidates.length} 件商品 · 最多调用AI2次 · 处理用量上限 {saved.prepared.maximumTokens} tokens</p>{saved.prepared.billingMode==="usage_only"?<p>企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</p>:<p>本次费用估算上限 {(saved.prepared.maximumCostMicros/1e6).toFixed(6)} {saved.prepared.currency} · 每次AI处理费用估算上限 {(saved.prepared.maximumCallCostMicros/1e6).toFixed(6)} {saved.prepared.currency}</p>}{saved.prepared.billingMode==="platform_points"&&saved.prepared.referencePriceVersion?<p>参考价版本：{saved.prepared.referencePriceVersion}。费用按此版本估算，不代表厂商最终账单。</p>:null}<p>本次操作确认方式：{mode.data?executionModeLabels[mode.data.mode]:"待核对"}。点击确认后才开始分析。</p>{!modeMatch?<p role="status">分析的操作设置尚未确认或已变化，请重新确认后再准备。</p>:null}{!preparedFactsMatch?<p>请重新查看本次选中的商品资料，确认与准备分析时一致。</p>:null}<div className={styles.actions}><Button disabled={locked||archived||!textReady||!modeMatch||!preparedFactsMatch||run.isFetching||!!run.data||!!run.error&&!noRun} onClick={()=>void send({kind:"start",projectId,key:saved.key,body:{configurationSnapshotRef:saved.prepared.configurationSnapshotRef}})}>确认生成AI建议</Button><Button variant="outline" disabled={!canClear} onClick={()=>{if(!saved||!canClear)return;preparation.clear(cached!);setChosen(undefined);setFailure(undefined);}}>分析另一组商品</Button></div><small>更换商品只结束本页的待确认准备；已有分析记录和已发生的费用仍会保留。</small></section>:null}
+ {saved&&!actions.current?<Button variant="outline" disabled={locked} onClick={()=>{setChosen(saved.key);setFailure(undefined);}}>返回本次分析</Button>:null}
+ {actions.unavailable?<p role="status">暂时无法核实本次运行，已保留原请求。</p>:null}
+ {actions.current&&!actions.canClear?<Button variant="outline" disabled={locked||run.isFetching} onClick={()=>{setFailure(undefined);void run.refetch();}}>核实本次分析</Button>:null}
+ {saved&&!masked?<section className={styles.confirmation} aria-label="确认本次AI分析"><h4>确认本次AI分析</h4><p>{saved.input.goalSummary}</p><p>所选 {saved.input.candidates.length} 件商品 · 最多调用AI2次 · 处理用量上限 {saved.prepared.maximumTokens} tokens</p>{saved.prepared.billingMode==="usage_only"?<p>企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</p>:<p>本次费用估算上限 {(saved.prepared.maximumCostMicros/1e6).toFixed(6)} {saved.prepared.currency} · 每次AI处理费用估算上限 {(saved.prepared.maximumCallCostMicros/1e6).toFixed(6)} {saved.prepared.currency}</p>}{saved.prepared.billingMode==="platform_points"&&saved.prepared.referencePriceVersion?<p>参考价版本：{saved.prepared.referencePriceVersion}。费用按此版本估算，不代表厂商最终账单。</p>:null}<p>本次操作确认方式：{mode.data?executionModeLabels[mode.data.mode]:"待核对"}。点击确认后才开始分析。</p>{!modeMatch?<p role="status">分析的操作设置尚未确认或已变化，请重新确认后再准备。</p>:null}{!preparedFactsMatch?<p>请重新查看本次选中的商品资料，确认与准备分析时一致。</p>:null}<div className={styles.actions}><Button disabled={locked||archived||!textReady||!modeMatch||!preparedFactsMatch||!actions.canStart} onClick={()=>void send({kind:"start",projectId,key:saved.key,body:{configurationSnapshotRef:saved.prepared.configurationSnapshotRef}})}>确认生成AI建议</Button><Button variant="outline" disabled={!canClear} onClick={()=>{if(!canClear||!isCurrentPreparation())return;preparation.clear(cached!);setChosen(undefined);setFailure(undefined);}}>分析另一组商品</Button></div><small>更换商品只结束本页的待确认准备；已有分析记录和已发生的费用仍会保留。</small></section>:null}
  {masked?<p role="alert">本次分析使用的部分资料现在无法查看，比较结果和建议暂时不显示；已有操作记录仍会保留。</p>:null}
  {showRun?<section className={styles.result}><h4>{showRun.validated?"AI建议已生成":showRun.phase==="running"?"AI正在分析":"AI分析还未完成"}</h4><p>本次关注的问题：{showRun.goalSummary}</p>{showRun.stopReason?<p>{analysisStopMessage(showRun.stopReason)}</p>:null}<p>{showRun.billingMode==="usage_only"?"企业自有模型，不消耗硕米 AI 点数。"+ownedDecisionUsage(showRun):showRun.usageStatus==="unknown_reserved"?"这次分析的结果或费用还未确认，请查询操作结果。":`已记录处理用量 ${showRun.tokens} tokens · 费用估算 ${(showRun.costMicros/1e6).toFixed(6)} ${showRun.currency}`}</p>
  {showRun.validated&&showRun.proposal?<><p>{showRun.proposal.overview}</p><Citations ids={showRun.proposal.overviewEvidenceIds} inspection={showRun.inspection!}/>

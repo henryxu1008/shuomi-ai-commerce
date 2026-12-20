@@ -377,3 +377,45 @@ it("rechecks a paused project resume before leaving local verification without a
  expect(mock.execute).toHaveBeenCalledOnce();
  expect(mock.prepare).not.toHaveBeenCalled();
 });
+
+it("keeps the original research key while reading another result and rechecks it on return",async()=>{
+ const pending={...result,runId:"44444444-4444-4444-8444-444444444444",phase:"stopped",validated:false,proposal:undefined,billingMode:"usage_only",currency:undefined,costMicros:undefined,tokens:30,usageStatus:"pending"};
+ const history={...result,configurationSnapshotRef:{...result.configurationSnapshotRef,ID:other}};
+ mock.recent.mockResolvedValue({items:[{...history,startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
+ mock.execute.mockImplementation(async(_scope,intent)=>({...pending,requestKey:intent.key}));
+ open();
+ await prepare();
+ const start=()=>screen.getByRole("button",{name:"确认生成AI建议"});
+ const clear=()=>screen.getByRole("button",{name:"分析另一组商品"});
+ await waitFor(()=>expect(start()).toBeEnabled());
+ fireEvent.click(start());
+ await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
+ const original=mock.execute.mock.calls[0][1].key;
+ expect(clear()).toBeDisabled();
+ mock.run.mockImplementation(async(_scope,_project,k)=>k===key?history:{...pending,requestKey:original});
+ fireEvent.click(await screen.findByRole("button",{name:/查看建议/}));
+ await screen.findByText("Saved advisory overview");
+ expect(clear()).toBeDisabled();
+ expect(start()).toBeDisabled();
+ expect(JSON.stringify(localStorage)).toContain(original);
+ fireEvent.click(screen.getByRole("button",{name:"返回本次分析"}));
+ await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
+ expect(clear()).toBeDisabled();
+ mock.run.mockResolvedValue({...result,requestKey:original,runId:pending.runId});
+ fireEvent.click(screen.getByRole("button",{name:"核实本次分析"}));
+ await waitFor(()=>expect(clear()).toBeEnabled());
+ fireEvent.click(clear());
+ expect(JSON.stringify(localStorage)).not.toContain(original);
+ expect(mock.execute).toHaveBeenCalledOnce();
+});
+
+it("does not clear a preparation using a result for a different snapshot",async()=>{
+ mock.run.mockImplementation(async(_scope,_project,requestKey)=>({...result,requestKey,configurationSnapshotRef:{...result.configurationSnapshotRef,Digest:"b".repeat(64)}}));
+ open();
+ await prepare();
+ await waitFor(()=>expect(mock.run).toHaveBeenCalledOnce());
+ await waitFor(()=>expect(queries.isFetching()).toBe(0));
+ expect(screen.getByRole("button",{name:"分析另一组商品"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeDisabled();
+ expect(mock.execute).not.toHaveBeenCalled();
+});

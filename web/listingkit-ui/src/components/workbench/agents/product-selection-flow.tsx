@@ -45,6 +45,7 @@ import { executionModeViewSchema } from "@/lib/contracts/execution-mode";
 import { CollectionPicker } from "../pod/collection-picker";
 import { CollectionProductImage } from "../collections/collection-product-image";
 import productGrid from "../collections/product-grid.module.css";
+import { preparedRunActions } from "./prepared-run";
 import { useResourcePending } from "../resources/resource-pending";
 import { configurationError } from "./agent-configuration-hooks";
 import { executionModeLabels } from "./execution-mode-settings";
@@ -191,10 +192,12 @@ export function ProductSelectionFlow({
         signal,
       ),
     enabled: !!currentPointer,
+    staleTime: 0,
     retry:false,
     refetchInterval: (q) => (q.state.data?.phase === "running" ? 3000 : false),
     refetchIntervalInBackground: false,
   });
+  const actions = preparedRunActions(saved?.prepared, currentPointer, run);
   const locked =
     busy || !pending.ready || pending.error || cacheFailed || !!pending.command || (!!cached && !saved);
   const textReady = !!entry && entry.capabilities.some(
@@ -256,7 +259,7 @@ export function ProductSelectionFlow({
   }
   async function send(intent: SelectionIntent) {
     if (!entry || flight.current || !active.current || !pending.ready) return;
-    if (intent.kind === "start" && !pending.command && (!preparedFactsMatch || !preparedModeMatch)) {
+    if (intent.kind === "start" && !pending.command && (!actions.canStart || !preparedFactsMatch || !preparedModeMatch || !isCurrentPreparation())) {
       setFailure(new Error("请核对本次准备的事实和权限版本；权限变化后须重新准备。"));
       return;
     }
@@ -350,20 +353,21 @@ export function ProductSelectionFlow({
       if (active.current) setBusy(false);
     }
   }
+  function isCurrentPreparation() {
+    try {
+      return !!saved && !pending.read() && localStorage.getItem(cacheKey) === cacheRaw;
+    } catch {
+      return false;
+    }
+  }
   function clearPreparation() {
-    if (
-      locked ||
-      run.data?.phase === "running" ||
-      (run.data?.usageStatus === "unknown_reserved" || run.data?.usageStatus === "pending")
-    )
-      return;
+    if (locked || !actions.canClear || !isCurrentPreparation()) return;
     localStorage.removeItem(cacheKey);
     window.dispatchEvent(new Event("resource-pending"));
     setChosenRun(null);
     setFacts(undefined);
   }
-  const selectedSavedPointer = !!saved && chosenRun?.contextId === saved.prepared.contextId && chosenRun?.key === saved.prepared.requestKey;
-  const display = (!!cached && !saved) || !!run.error && (!!run.data || !(run.error instanceof MarketAPIError && run.error.status===404)) ? undefined : run.data ? run.data.inspection : chosenRun && !selectedSavedPointer ? undefined : facts;
+  const display = (!!cached && !saved) || !!run.error && (!!run.data || !(run.error instanceof MarketAPIError && run.error.status===404)) ? undefined : run.data ? run.data.inspection : chosenRun && !actions.current ? undefined : facts;
   const prepareAllowed =
     !!entry && entry.canUse &&
     entry.agent.activation === "ENABLED" &&
@@ -448,7 +452,7 @@ export function ProductSelectionFlow({
           <p>建议保存在原运行历史，所有模式均只分析，不采购或修改商品。</p>
           {!preparedModeMatch ? <p role="alert">权限模式已变化或待核对，请重新准备；原请求编号和运行保留。</p> : null}
           {!run.data && !preparedFactsMatch ? <><p>请先核对本次准备对应的商品事实。</p><Button variant="outline" disabled={locked || !factsReady} onClick={()=>void inspect()}>核对确认依据</Button></> : null}
-          {currentPointer?.contextId !== saved.prepared.contextId || currentPointer?.key !== saved.prepared.requestKey ? (
+          {!actions.current ? (
             <Button variant="outline" disabled={locked} onClick={() => setChosenRun({contextId:saved!.prepared.contextId,key:saved!.prepared.requestKey})}>
               返回待确认的对比
             </Button>
@@ -456,10 +460,10 @@ export function ProductSelectionFlow({
           <Button
             disabled={
               locked ||
-              !!run.data ||
+              !actions.canStart ||
               entry.agent.activation !== "ENABLED" ||
               !entry.canUse ||
-              run.isFetching || !(run.error instanceof MarketAPIError && run.error.status===404) || !textReady || !preparedFactsMatch || !preparedModeMatch
+              !textReady || !preparedFactsMatch || !preparedModeMatch
             }
             onClick={() =>
               void send({
@@ -475,13 +479,15 @@ export function ProductSelectionFlow({
           >
             确认生成建议
           </Button>
+          {actions.unavailable && <p role="status">暂时无法核实本次运行，已保留原请求。</p>}
+          {actions.current && !actions.canClear && (
+            <Button variant="outline" disabled={locked || run.isFetching} onClick={() => void run.refetch()}>
+              核实本次对比
+            </Button>
+          )}
           <Button
             variant="outline"
-            disabled={
-              locked ||
-              run.data?.phase === "running" ||
-              (run.data?.usageStatus === "unknown_reserved" || run.data?.usageStatus === "pending")
-            }
+            disabled={locked || !actions.canClear}
             onClick={clearPreparation}
           >
             准备另一组对比
@@ -642,6 +648,7 @@ export function ProductSelectionFlow({
               {recent.data.items.map((r) => (
                 <li key={r.runId}>
                   <Button
+                    className="h-auto max-w-full text-left break-all whitespace-normal"
                     variant="ghost"
                     disabled={!!entry && locked}
                     onClick={() =>

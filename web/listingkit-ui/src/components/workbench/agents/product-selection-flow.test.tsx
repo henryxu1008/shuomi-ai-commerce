@@ -594,3 +594,90 @@ it("reads authorized history without exposing a new dispatch when the agent is u
  expect(screen.queryByText("准备分析")).toBeNull();
  expect(writes).toHaveLength(0);
 });
+
+it("keeps the pending selection when a different history item is opened and the original later returns 404", async () => {
+ const originalFetch=fetch, historyContext="33333333-3333-4333-8333-333333333333";
+ const history={runId:id,contextId:historyContext,requestKey:other,phase:"stopped",revision:"4",
+   configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:other,Digest:"c".repeat(64)},
+   modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},
+   executionMode:"read_only",modeRevision:"0",goalSummary:"已结束的历史对比",validated:false,unresolved:[],
+   tokens:60,billingMode:"usage_only",usageStatus:"observed"};
+ let starts=0, originalReads=0;
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+   const path=String(url);
+   if(path.includes("/recent-runs"))return Response.json({items:[{
+     runId:id,operationId:historyContext,requestKey:other,contextKind:"product-selection-v1",productKey:"",
+     targetPlatform:"product",phase:"stopped",revision:"4",startedAt:"2026-10-14T00:00:00Z"
+   }],nextCursor:""});
+   if(path.endsWith("/contexts/"+historyContext+"/runs/"+other))return Response.json(history);
+   if(path.endsWith("/prepare")){
+     const data=await (await originalFetch(url,init)).json();
+     return Response.json({...data,billingMode:"usage_only",currency:undefined,maximumCallCostMicros:undefined,maximumCostMicros:undefined});
+   }
+   if(path.endsWith("/runs")&&init?.method==="POST"){
+     starts++;
+     const input=writes[1].body as {contextId:string;goalSummary:string};
+     return Response.json({...history,runId:"44444444-4444-4444-8444-444444444444",requestKey:writes[1].key,
+       contextId:input.contextId,goalSummary:input.goalSummary,tokens:30,usageStatus:"pending",stopReason:"model_outcome_unknown",
+       configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)}});
+   }
+   if(path.endsWith("/runs/"+writes[1]?.key))originalReads++;
+   return originalFetch(url,init);
+ }));
+ show({...entry,canReadRuns:true});
+ choose();
+ await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ const start=()=>screen.getByRole("button",{name:"确认生成建议"});
+ const clear=()=>screen.getByRole("button",{name:"准备另一组对比"});
+ await waitFor(()=>expect(start()).toBeEnabled());
+ fireEvent.click(start());
+ await screen.findByText(/已确认 30 tokens。仍有用量待核实/);
+ expect(clear()).toBeDisabled();
+ fireEvent.click(await screen.findByRole("button",{name:new RegExp("分析已停止.*"+id)}));
+ await screen.findByText(/已结束的历史对比/);
+ expect(clear()).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"返回待确认的对比"}));
+ await waitFor(()=>expect(originalReads).toBe(2));
+ await screen.findByText(/暂时无法核实本次运行/);
+ expect(clear()).toBeDisabled();
+ expect(start()).toBeDisabled();
+ expect(JSON.stringify(localStorage)).toContain(writes[1].key);
+ expect(starts).toBe(1);
+});
+
+it.each([403,503])("blocks changing the selection while the run lookup is pending or fails with %i",async status=>{
+ const original=fetch;
+ let resolve!: (response:Response)=>void;
+ const lookup=new Promise<Response>(done=>{resolve=done});
+ vi.stubGlobal("fetch",vi.fn((url,init)=>String(url).includes("/runs/")?lookup:original(url,init)));
+ show();
+ choose();
+ await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ const clear=await screen.findByRole("button",{name:"准备另一组对比"});
+ expect(clear).toBeDisabled();
+ resolve(Response.json({code:status===403?"PERMISSION_DENIED":"DEPENDENCY_UNAVAILABLE"},{status}));
+ await screen.findByRole("alert");
+ expect(clear).toBeDisabled();
+ expect(JSON.stringify(localStorage)).toContain(writes[1].key);
+ expect(writes).toHaveLength(2);
+});
+
+it("preserves a newer cached selection even before the storage event reaches this tab", async () => {
+ show();
+ choose();
+ await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ const clear=()=>screen.getByRole("button",{name:"准备另一组对比"});
+ await waitFor(()=>expect(clear()).toBeEnabled());
+ const storageKey="product.selection.prepared:"+JSON.stringify([scope.userId,scope.organizationId]);
+ const next=JSON.parse(localStorage.getItem(storageKey)!);
+ next.input.contextId=other;
+ next.input.requestKey=id;
+ localStorage.setItem(storageKey,JSON.stringify(next));
+ fireEvent.click(clear());
+ expect(localStorage.getItem(storageKey)).toBe(JSON.stringify(next));
+ fireEvent.click(screen.getByRole("button",{name:"确认生成建议"}));
+ expect(writes).toHaveLength(2);
+});
