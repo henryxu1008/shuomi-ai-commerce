@@ -1,6 +1,46 @@
 import {describe, expect, it} from "vitest";
-import {priceInput, pricePreview, routeOptions} from "./model-route-pricing";
+import {modelOption, priceInput, pricePreview, routeOptions} from "./model-route-pricing";
 import {matchesPlatformRegisteredTextSettings,selectionEndpoint} from "./platform-model-channels";
+
+it("keeps a platform image generation alias distinct from its frozen wire snapshot",()=>{
+ const purpose="image.generation.default",channel="openai-direct",model="example-platform-image";
+ const price={wireModel:"example-platform-image-2026-12-09",unitVersion:"ai-micropoint-v1",priceVersion:"media-1",fxVersion:"fx-v1",
+  currency:"USD",cnyMicrosPerCurrencyUnit:7000000,model,channel,usageVersion:"openai-image-low-tokens-v1",
+  rates:{inputText:1250000,cachedInputText:0,inputImage:5000000,cachedInputImage:0,outputText:0,outputImage:20000000}};
+ const option={billingMode:"platform_points",source:"platform",quote:"proof",channelName:"Platform OpenAI",category:"image-generation",
+  reference:{id:"generation-375e1ce0-317a-859c-8a70-0860bb7b20a6",version:"media-1"},channel,model,ready:true,price};
+ const endpoint=selectionEndpoint(["enterprise","model-purposes","options",purpose],"GET")!;
+ const accepts=(price:object)=>endpoint.output.safeParse({organizationId:"org",view:{revision:"p1",
+  rows:[{purpose,category:"image-generation",specified:false}],options:[{...option,price}]}}).success;
+ expect(accepts(price)).toBe(true);
+ expect(accepts({...price,wireModel:model})).toBe(true);
+ for(const change of [{model:"other"},{model:"other",wireModel:model},{wireModel:undefined},{currency:"CNY"},{usageVersion:"openai-text-v1"},
+  {rates:{...price.rates,inputImage:0}},{rates:{...price.rates,outputImagePerItem:10000}}]){
+  expect(accepts({...price,...change})).toBe(false);
+ }
+ for(const change of [{category:"text"},{channel:"other",price:{...price,channel:"other"}},{billingMode:undefined}]){
+  expect(modelOption.safeParse({...option,...change}).success).toBe(false);
+ }
+});
+
+it.each(["image.generation.default"])("limits %s to its own image generation options and writes",purpose=>{
+ const options=selectionEndpoint(["enterprise","model-purposes","options",purpose],"GET");
+ const row={purpose,category:"image-generation",specified:false};
+ const response=(item:typeof row)=>({organizationId:"org",view:{revision:"r1",rows:[item],options:[]}});
+ expect(options?.output.safeParse(response(row)).success).toBe(true);
+ expect(options?.output.safeParse(response({...row,category:"multimodal"})).success).toBe(false);
+ expect(options?.output.safeParse(response({...row,purpose:"product.image.manual"})).success).toBe(false);
+ const select=selectionEndpoint(["enterprise","model-purposes","select"],"POST")!.input!;
+ const input={purpose,expectedRevision:"r1",expectedMemberId:"member",reference:{id:"generation-approved",version:"snapshot"},quote:"proof"};
+ expect(select.safeParse(input).success).toBe(true);
+ expect(selectionEndpoint(["enterprise","model-purposes","options","pod.artwork.generate"],"GET")).toBeUndefined();
+ expect(select.safeParse({...input,purpose:"pod.artwork.generate"}).success).toBe(false);
+ expect(select.safeParse({...input,confirmArtwork:true}).success).toBe(true);
+ expect(select.safeParse({...input,purpose:"product.image.manual",confirmArtwork:true}).success).toBe(false);
+ expect(select.safeParse({...input,quote:undefined}).success).toBe(false);
+ expect(select.safeParse({...input,reference:null,quote:undefined,clear:true}).success).toBe(true);
+ expect(select.safeParse({...input,purpose:"pod.artwork.not-registered"}).success).toBe(false);
+});
 
 it("accepts explicit per-model access with the original Beijing account revision only on an empty parent",()=>{
  const connectionId="uc-00000000-0000-4000-8000-000000000001";
@@ -85,4 +125,17 @@ describe("qualified multi-provider model contracts", () => {
     expect(priceInput.safeParse({expectedRevision: "NONE", prices: snapshot.prices, fx: snapshot.fx}).success).toBe(true);
     expect(pricePreview.safeParse({expectedRevision: "NONE", snapshot}).success).toBe(true);
   });
+});
+
+it("accepts a matching preset generation price without admitting text or mixed tariffs",()=>{
+ const channel="google-gemini-content-v1",model="new-image";
+ const rates={inputText:500000,cachedInputText:0,inputImage:500000,cachedInputImage:0,outputText:3000000,outputImage:60000000};
+ const price={unitVersion:"ai-micropoint-v1",priceVersion:"media-1",fxVersion:"fx-v1",currency:"USD",
+  cnyMicrosPerCurrencyUnit:7000000,model,channel,usageVersion:"preset-image-tokens-v1",rates};
+ const option={billingMode:"platform_points",source:"platform",quote:"proof",category:"image-generation",
+  reference:{id:"generation-375e1ce0-317a-859c-8a70-0860bb7b20a6",version:"media-1"},channel,model,ready:true,price};
+ expect(modelOption.safeParse(option).success).toBe(true);
+ for(const change of [{category:"text"},{price:{...price,model:"other"}},{price:{...price,rates:{...rates,outputImagePerItem:123}}}]){
+  expect(modelOption.safeParse({...option,...change}).success).toBe(false);
+ }
 });

@@ -6,6 +6,31 @@ const scope={userId:"actor",organizationId:"org",kind:"acquisition" as const,con
 const route={BindingID:"retired-plan-binding",RevisionID:"original-revision"};
 const response={contextKind:scope.kind,contextId:scope.contextId,options:[{unitVersion:"ai-micropoint-v1",model:"synthetic-image",quality:"auto",resolution:"1024x1024",points:"1250000"}]};
 afterEach(()=>{cleanup();vi.unstubAllGlobals();document.documentElement.className=""});
+it("retains the enterprise default before any automatic platform choice",async()=>{
+ const platform={...response.options[0],route:{BindingID:"platform-product-image-default",RevisionID:"version"}};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[platform,...response.options]})));
+ const change=vi.fn();
+ render(<ImagePlanRoutePicker scope={{...scope,kind:"supply"}} value={null} disabled={false} onChange={change} onValidity={vi.fn()} allowOwned preferPlatformDefault/>);
+ const picker=await screen.findByRole("combobox");
+ expect(picker).toHaveValue("default");
+ expect(change).not.toHaveBeenCalled();
+ fireEvent.change(picker,{target:{value:"platform-product-image-default/version"}});
+ expect(change).toHaveBeenCalledExactlyOnceWith(platform.route);
+});
+
+it("allows a single manual recommendation only for an eligible OpenAI listing option",()=>{
+ const option={unitVersion:"provider-image-count-v1",provider:"openai",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"0",channelName:"企业渠道",
+  route:{BindingID:"b".repeat(64),RevisionID:"c".repeat(64)},recommendedForPlan:true};
+ const valid=(options:unknown[],contextKind="supply")=>imageGenerationOptionsSchema.safeParse({...response,contextKind,options}).success;
+ expect(valid([option])).toBe(true);
+ expect(valid([option],"own_product")).toBe(false);
+ expect(valid([option],"acquisition")).toBe(false);
+ expect(valid([option,option])).toBe(false);
+ expect(valid([{...option,provider:"grsai",model:"gpt-image-2.6"}])).toBe(false);
+ expect(valid([{...response.options[0],recommendedForPlan:true}])).toBe(false);
+ expect(valid([{...editing,recommendedForPlan:true}])).toBe(false);
+ expect(valid([{...editing,unitVersion:"provider-image-count-v1",points:"0",recommendedForPlan:true}])).toBe(false);
+});
 it("discloses image reference estimation without claiming a supplier hard bound",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,options:[{...response.options[0],referencePriceVersion:"reference-v1"}]})));
  render(<ImagePlanRoutePicker scope={scope} value={null} disabled={false} onChange={vi.fn()} onValidity={vi.fn()}/>);

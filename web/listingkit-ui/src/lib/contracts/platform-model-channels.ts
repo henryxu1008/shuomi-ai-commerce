@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { providerInput, providerOperations, channelAPIKey, channelBaseUrl, channelName, channelRegistration, channelTemplate, credentialInput, credentialReceipt, managedConnection, presetRegistrationTemplates, platformTextSetupTemplates, isCredentialSetupTemplate, hasPresetCreateIdentity, validPresetCreateRequest } from "./channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "./enterprise-bailian-catalog";
-import { modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact, presetTextProtocol, officialRates, publishedModelManufacturers } from "./model-route-pricing";
+import { generationPurposes, modelPurpose, imageModelPurpose, imagePurposeSelection, modelOption, modelReference, routeFact, presetTextProtocol, officialRates, publishedModelManufacturers } from "./model-route-pricing";
 
 const uc = z.string().regex(/^uc-[0-9a-f-]{36}$/);
 const platformOwner = "platform-model-channel-owner";
@@ -344,11 +344,13 @@ export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({.
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
 // Combined copy remains a business purpose and may occur in historical receipts.
-const selectablePurpose=modelPurpose.exclude(["product.content.combined"]);
+const selectablePurpose=modelPurpose.exclude(["product.content.combined","pod.artwork.generate"]);
 const purposeRow=z.strictObject({
- purpose:selectablePurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
- separateTitleSettings:z.literal(true).optional(),combinedNeedsConfirmation:z.literal(true).optional(),
-}).refine(row=>(!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
+ purpose:selectablePurpose,category:z.enum(["text","multimodal","image-generation"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
+ separateTitleSettings:z.literal(true).optional(),combinedNeedsConfirmation:z.literal(true).optional(),artworkNeedsConfirmation:z.literal(true).optional(),
+}).refine(row=>(row.category==="image-generation")===(row.purpose==="product.image.manual"||generationPurposes.some(p=>p===row.purpose))&&
+ (!row.artworkNeedsConfirmation||row.purpose==="image.generation.default")&&
+ (!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
  (!["product.title","product.content.default"].includes(row.purpose)||row.category==="text")&&
  (row.separateTitleSettings?row.purpose==="product.title"&&row.specified&&!row.current:!row.specified||!!row.current)&&
  (!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
@@ -358,8 +360,9 @@ export const currentModelPurposes=z.strictObject({...context,view:z.strictObject
  view.rows.filter(row=>["product.title","product_agent_decision","product.content.title"].includes(row.purpose)).length<=1&&
  view.options.every(item=>view.rows.length===1&&item.ready&&!!item.quote&&view.rows[0].category===item.category));
 const selectModelPurpose=z.strictObject({purpose:selectablePurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
- confirmCombined:z.literal(true).optional(),
+ confirmCombined:z.literal(true).optional(),confirmArtwork:z.literal(true).optional(),
  quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})
+ .refine(input=>!input.confirmArtwork||input.purpose==="image.generation.default")
  .refine(input=>!input.confirmCombined||input.purpose==="product.content.default")
  .refine(input=>input.reference===null?input.clear===true&&!input.quote:!input.clear&&!!input.quote);
 export const modelPurposeConfirmation=z.object({purpose:modelPurpose,reference:modelReference.nullable()});

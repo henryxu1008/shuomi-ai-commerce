@@ -1249,6 +1249,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.Enabled {
 			sharedCatalog.ContentTitleOnly = cfg.ProductAgent.ContentTitleOnly
+			if cfg.ProductAgent.ContentImageConfigurationOnly && cfg.ImageAgent != nil && cfg.ImageAgent.Generation.Enabled {
+				sharedCatalog.ManualImageOrganization = cfg.ImageAgent.Generation.OwnedOpenAIOrganization
+			}
 			if cfg.ProductAgent.OwnedTitleOptimization {
 				sharedCatalog.ExplicitTitleOrganization = cfg.ProductAgent.AllowedOrganizationIDs[0]
 				sharedCatalog.TitleMaximumTokens = cfg.ProductAgent.Tokens

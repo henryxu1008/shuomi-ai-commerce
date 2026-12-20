@@ -85,7 +85,7 @@ function ArtworkIntentDetails({intent,templates,model}:{intent:ArtworkIntent;tem
    <dt>生图模型</dt><dd>{route?<>{model&&<>{model.channelName} · {model.model} · </>}{route.BindingID} / {route.RevisionID}</>:"企业默认模型"}</dd>
    <dt>执行模式版本</dt><dd>{expectedModeRevision}</dd>
   </dl>
-  {(!route||!template)&&<p>如果原计划尚未建立，未指定的选项会使用当前企业默认配置。</p>}
+  {!template&&<p>如果原计划尚未建立，模板会使用当前企业默认版本。</p>}
   {model&&<p>当前计费说明 · {charge(model)}</p>}
   <p>核实只读取原结果。重试可能启动生成并计费，已受理的请求沿用原计划。图案生成后仍需另行确认保存。</p>
  </>;
@@ -181,23 +181,30 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const options = templates.filter(t => t.agentId === "pod.design.agent" && t.lifecycle === "ACTIVE")
    .map(({templateId, version, name}) => ({templateId, version, name}));
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
- const [modelRoute,setModelRoute]=useState("");
+ const [manualRoute,setManualRoute]=useState<string | null>(null);
  const enabled=entry.agent.activation==="ENABLED"&&entry.canUse;
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
-  enabled:enabled&&(!runId||!!start),retry:false,refetchOnWindowFocus:false});
+  enabled:enabled&&(!runId||!!start),staleTime:0,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
+ const selected=models.isSuccess?models.data.selected:undefined;
+ const source=models.isSuccess?models.data.selectionSource:undefined;
+ const savedChoice=selected&&choices.find(({route})=>route?.BindingID===selected.BindingID&&route.RevisionID===selected.RevisionID);
+ const savedValue=savedChoice&&selected?selected.BindingID+"/"+selected.RevisionID:"";
+ const modelRoute=manualRoute??savedValue;
  const modelChoice=choices.find(o=>o.route&&o.route.BindingID+"/"+o.route.RevisionID===modelRoute);
  const defaultAvailable=models.isSuccess&&models.data.defaultAvailable;
  const stale=!!modelRoute&&!modelChoice;
+ const unavailable=source==="unavailable"||!!selected&&!savedChoice;
  const writableMode=enabled&&mode.isSuccess&&!mode.isFetching&&mode.data.mode!=="read_only";
  const mayGenerate=writableMode&&models.isSuccess&&!models.isFetching;
  const newAllowed=template!=="archived"&&!locked&&mayGenerate&&!stale&&(defaultAvailable||!!modelChoice);
  const originalRoute=start?.body.route;
  const originalModel=originalRoute?choices.find(o=>o.route?.BindingID===originalRoute.BindingID&&o.route.RevisionID===originalRoute.RevisionID):undefined;
+ // An enterprise preselection applies only to a new design. A replay uses the original route, including an omitted binding.
+ const originalModelAvailable=originalRoute?!!originalModel:defaultAvailable;
  const archived=templates.some(t=>t.templateId===start?.body.template?.templateId&&t.lifecycle==="ARCHIVED");
  const canRetry=!!original&&blockedKey!==original.key&&(original.kind==="start"
-  ?mayGenerate&&mode.data?.revision===original.body.expectedModeRevision&&!archived&&(!runId||!!current?.generationAllowed)&&
-   (originalRoute?!!originalModel:defaultAvailable)
+  ?mayGenerate&&mode.data?.revision===original.body.expectedModeRevision&&!archived&&(!runId||!!current?.generationAllowed)&&originalModelAvailable
   :!run.isFetching&&canRetryCommand(original,current,writableMode&&mode.data?.revision===current?.modeRevision));
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
@@ -208,6 +215,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
   {pending.error?<p role="alert">原请求记录不可用，请恢复浏览器存储后核实。</p>:null}
   {original&&<section className={styles.recovery} aria-label="待核实的图案操作">
    <ArtworkIntentDetails intent={original} templates={templates} model={originalModel}/>
+   {start&&models.isSuccess&&!models.isFetching&&!originalModelAvailable&&<p>无法确认原生图模型仍可用，只能核实原操作，不会改用当前企业默认模型。</p>}
    <p role="status">原请求编号 {original.key}。结果未核实前不会创建另一请求。</p>
    {failure==="unresolved"&&canRetry&&<p>原请求尚未核实，可再次读取或明确重试同一请求。</p>}
    {!busy&&!canRetry&&<p>尚未确认当前权限、配置或图案状态仍适用于原请求。可先核实原操作，暂不能重试。</p>}
@@ -229,16 +237,20 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
     {template === "archived" && <option value="archived" disabled>原模板已归档，请重新选择</option>}
     {options.map(t => <option key={templateKey(t)} value={templateKey(t)}>{t.name} · v{t.version}</option>)}
    </select></label>
-   {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setModelRoute(e.target.value)}>
+   {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setManualRoute(e.target.value)}>
     <option value="" disabled={!defaultAvailable}>{defaultAvailable?"使用企业默认模型":"请选择生图模型"}</option>
     {stale&&<option value={modelRoute} disabled>原选择已不可用，请重新选择</option>}
     {choices.map(option=><option key={option.route!.BindingID} value={option.route!.BindingID+"/"+option.route!.RevisionID}>
      {option.channelName} · {option.model} · {option.unitVersion===providerImageUsageUnit?"企业自有":"平台提供"}
     </option>)}
    </select></label>}
-   {models.isSuccess&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
+   {unavailable&&!modelChoice&&<p role="status">已配置的生图模型当前不可用。{choices.length?"请为本次创作另选模型。":"请在模型与服务中检查图片生成配置。"}</p>}
+   {models.isSuccess&&!unavailable&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
-   {modelChoice&&<p>{charge(modelChoice)}</p>}
+   {modelChoice&&<div className={styles.modelCost}>
+    <strong>{modelRoute===savedValue?"企业默认":"本次选用"} · {modelChoice.model}</strong>
+    <p>{charge(modelChoice)}</p>
+   </div>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>
    <Button type="submit" disabled={!newAllowed}>生成一张图案</Button>
    {!entry.canUse?<p>请先完成本企业启用、模板和图片模型配置。未配置时不会调用模型。</p>:null}
@@ -252,7 +264,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    {!current.generationAllowed&&!current.saved?<p>只读模式或当前授权、配置已变化；新生成和保存操作不可执行，原结果保留。</p>:null}
    {current.recoverableEffects?.map(effect=>typeof effect.SlotID==="string"&&effect.SlotID==="artwork"&&typeof effect.Attempt==="number"?<Button key={effect.Attempt} variant="outline" disabled={locked} onClick={()=>void send({kind:"recover",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,slotId:"artwork",attempt:effect.Attempt as number}})}>恢复原图案结果（不重新生成）</Button>:null)}
    {current.pendingCommand?.Kind==="approve_results"&&current.pendingCommand.PlanRevision===current.planRevision?<Button disabled={locked} variant="outline" onClick={()=>void send({kind:"resume",key:current.pendingCommand!.ActionID,runId:current.runId,body:{planRevision:current.planRevision}})}>继续核实原保存操作</Button>:null}
-   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
+   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setManualRoute(null);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
    <p className={styles.reference}>原运行编号：{current.runId} · 请求编号：{current.requestKey}</p>
   </>:null}
   {entry.canReadRuns?<section><h3>图案运行历史</h3>{recent.error?<p role="alert">{configurationError(recent.error)}</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={locked} onClick={()=>{localStorage.setItem(pointer,r.runId);setRunId(r.runId)}}>{statusNames[r.status]} · {new Date(r.createdAt).toLocaleString("zh-CN")} · {r.runId}</Button></li>)}</ul>:recent.data?.unavailableCount?null:<p>暂无当前企业及本人的图案运行。</p>}{recent.data?.unavailableCount?<p role="status">本页有 {recent.data.unavailableCount} 个原任务无法读取，记录已保留。</p>:null}{recent.data?.nextCursor?<Button variant="outline" onClick={()=>setAfter(recent.data!.nextCursor)}>下一页历史</Button>:null}{after?<Button variant="outline" onClick={()=>setAfter("")}>返回第一页</Button>:null}</section>:null}

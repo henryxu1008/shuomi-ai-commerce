@@ -19,12 +19,21 @@ type admittedAbility struct {
 	Target                      textTestTarget
 	Rate                        testrates.Observation
 	Name, Version, Proof, Owner string
+	Grant                       d.ModelAbilityGrant
+	Registration                cred.Registration
 }
 
 func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind string) ([]admittedAbility, error) {
-	return s.selectAbilities(ctx, org, kind, "")
+	return s.admittedMedia(ctx, org, kind, true)
+}
+
+func (s *PlatformChannels) admittedMedia(ctx context.Context, org, kind string, refresh bool) ([]admittedAbility, error) {
+	return s.imageCandidates(ctx, org, kind, "", refresh)
 }
 func (s *PlatformChannels) selectAbilities(ctx context.Context, org, kind, binding string) ([]admittedAbility, error) {
+	return s.imageCandidates(ctx, org, kind, binding, false)
+}
+func (s *PlatformChannels) imageCandidates(ctx context.Context, org, kind, binding string, refresh bool) ([]admittedAbility, error) {
 	if s == nil || s.TextTests == nil || !ValidMediaAbility(kind) || org == "" || org != s.PresetEnterpriseOrganization() || s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil || s.Reader == nil {
 		return nil, nil
 	}
@@ -92,9 +101,10 @@ func (s *PlatformChannels) selectAbilities(ctx context.Context, org, kind, bindi
 				if !valid(ctx) {
 					continue
 				}
+				// Overview reads and publication under the channel lock must remain local.
 				rate, cached := p.rates.CurrentAbility(t.meta.Provider, g.Model, kind, time.Now())
 				var why string
-				if binding == "" {
+				if refresh {
 					rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, g.Model, kind, valid)
 				} else if !cached {
 					continue
@@ -136,7 +146,7 @@ func (s *PlatformChannels) selectAbilities(ctx context.Context, org, kind, bindi
 				}
 				identity, _ := json.Marshal([]any{owner, conn, t.registration, t.version, t.meta.Reference, t.meta.EndpointDigest, t.source, g, proof, rate.Source, rate.Price, rate.ImageMicros, rate.EnterpriseMaxInput})
 				revision := ai.ScopedCommandID("media-", "account-ability-v1", org, kind, string(identity))
-				out = append(out, admittedAbility{Target: t, Rate: rate, Name: reg.Name, Version: revision, Proof: proof, Owner: owner})
+				out = append(out, admittedAbility{Target: t, Rate: rate, Name: reg.Name, Version: revision, Proof: proof, Owner: owner, Grant: g, Registration: reg})
 				if binding != "" {
 					return out, nil
 				}
@@ -186,20 +196,21 @@ func (c *SharedCatalog) ReadAbilityImages(ctx context.Context, org string) ([]d.
 			return nil, err
 		}
 		for _, a := range options {
-			if a.Target.controlledImage() {
-				var fx []d.PublishedFXRate
-				if a.Owner == cred.PlatformOwner {
-					fx = c.Platform.publishedImageFX(ctx)
-				}
-				if row, ok := a.controlledOption(c.Platform.AbilityMaximumMicropoints, fx); ok {
-					out = append(out, row)
-				}
-				continue
-			}
-			if row, ok := a.imageOption(c.Platform.AbilityMaximumMicropoints); ok {
+			if row, ok := c.Platform.qualifiedImageOption(ctx, a); ok {
 				out = append(out, row)
 			}
 		}
 	}
 	return out, nil
+}
+
+func (s *PlatformChannels) qualifiedImageOption(ctx context.Context, a admittedAbility) (d.AbilityImageOption, bool) {
+	if !a.Target.controlledImage() {
+		return a.imageOption(s.AbilityMaximumMicropoints)
+	}
+	var fx []d.PublishedFXRate
+	if a.Owner == cred.PlatformOwner {
+		fx = s.publishedImageFX(ctx)
+	}
+	return a.controlledOption(s.AbilityMaximumMicropoints, fx)
 }

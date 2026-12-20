@@ -1984,3 +1984,87 @@ it.each(["listed","unsupported","empty"])("registered Chat directory never offer
  }
  client.clear();
 });
+
+it.each(["bailian","openai","google","siliconflow"])("shows the automatic generation default, prices %s images and clears only that selection",async provider=>{
+ const client=prepare(),user=userEvent.setup(),writes:unknown[]=[];
+ const openAI=provider==="openai",google=provider==="google",silicon=provider==="siliconflow",purpose="image.generation.default";
+ const model=openAI?"example-image":google||silicon?"new-image":"qwen-image-2.0",channel=openAI?"openai-direct":google?"google-gemini-content-v1":silicon?"siliconflow-cn-chat-v1":"platform-bailian-text-setup-v1";
+ const owned={category:"image-generation",source:"enterprise",billingMode:"usage_only",model,channelName:"企业文生图账号",channel:provider==="bailian"?"bailian":channel,ready:true,
+  reference:{id:"generation-owned",version:"v1"},quote:"owned-proof"};
+ const platform={...owned,source:"platform",billingMode:"platform_points",channelName:"平台文生图账号",channel,
+  reference:{id:"generation-platform",version:"v2"},quote:"platform-proof",
+  price:google?{...sharedMini.price,model,channel,usageVersion:"preset-image-tokens-v1",rates:{...sharedMini.price.rates,inputText:500000,inputImage:500000,outputText:3000000,outputImage:60000000}}:
+   openAI?{...sharedMini.price,model,wireModel:model+"-2026-12-09",channel,usageVersion:"openai-image-low-tokens-v1",
+   rates:{...sharedMini.price.rates,inputText:1250000,inputImage:5000000,outputText:0,outputImage:20000000}}:
+   {...sharedMini.price,model,channel,currency:"CNY",cnyMicrosPerCurrencyUnit:1000000,usageVersion:silicon?"preset-image-items-v1":"qwen-image-count-v1",
+   rates:{...sharedMini.price.rates,inputText:0,outputText:0,outputImagePerItem:200000}}};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  const organizationId=scope.organizationId;
+  if(init.method==="POST"){
+   const body=JSON.parse(String(init.body));
+   writes.push([url,body]);
+   return Response.json({organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),
+    revision:"r"+(writes.length+1),purpose:body.purpose,reference:body.reference});
+  }
+  const specified=writes.length===1,current=specified?platform:owned;
+  const row={purpose,category:owned.category,current,default:owned,specified};
+  const rows=[row,
+   {purpose:"product.image.manual",category:owned.category,specified:false}];
+  const options=url.endsWith("/options/"+purpose);
+  return Response.json({organizationId,view:{revision:"r"+(writes.length+1),rows:options?[row]:rows,options:options?[owned,platform]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const defaults=within(await screen.findByRole("region",{name:"图片生成"}));
+ expect(defaults.getByRole("button",{name:"设置图片生成"})).toHaveTextContent("自动选用");
+ expect(defaults.getByText(openAI?/企业直接向 OpenAI 付费/:google||silicon?/企业.*付费.*超额由企业/:/企业向服务商付费/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"设置POD 原创图案"})).toBeNull();
+ expect(screen.getByRole("region",{name:"图片编辑"})).not.toHaveTextContent(model);
+ await user.click(defaults.getByRole("button",{name:"设置图片生成"}));
+ const dialog=within(screen.getByRole("dialog"));
+ const billed=await dialog.findByRole("radio",{name:google?/平台文生图账号.*文字输入 US\$0\.5.*图片输出 US\$60/:silicon?/平台文生图账号.*¥0\.2.*张/:openAI?/平台文生图账号.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/:/平台文生图账号.*每张 0.2 CNY/});
+ if(openAI||google||silicon){
+  expect(billed).toHaveAccessibleName(/最多扣 70 点/);
+  expect(dialog.getByRole("radio",{name:/单独|企业文生图账号/,checked:false})).toHaveAccessibleName(/企业.*不扣.*超.*企业/);
+ }
+ expect(dialog.queryByText(/文字参考价|跟随企业设置/)).toBeNull();
+ await user.click(billed);
+ expect(writes).toHaveLength(0);
+ await user.click(dialog.getByRole("button",{name:"确认指定"}));
+ await user.click(await screen.findByRole("button",{name:"清除指定 · 图片生成"}));
+ await user.click(await within(screen.getByRole("dialog")).findByRole("button",{name:"清除指定"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ const endpoint="/api/model-route-pricing/enterprise/model-purposes/select";
+ expect(writes).toEqual([[endpoint,{purpose,expectedMemberId:"member",expectedRevision:"r1",reference:platform.reference,quote:platform.quote}],
+  [endpoint,{purpose,expectedMemberId:"member",expectedRevision:"r2",reference:null,clear:true}]]);
+ client.clear();
+});
+
+it("confirms replacing a former POD choice only on an explicit generation save",async()=>{
+ const client=prepare(),user=userEvent.setup();
+ const purpose="image.generation.default";
+ const writes:unknown[]=[];
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   writes.push(JSON.parse(String(init.body)));
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose,reference:null});
+  }
+  const rows=[{purpose,category:"image-generation",specified:false,artworkNeedsConfirmation:writes.length?undefined:true}];
+  return Response.json({organizationId:scope.organizationId,view:{revision:writes.length?"r2":"r1",rows,options:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const button=await screen.findByRole("button",{name:"设置图片生成"});
+ expect(screen.queryByRole("button",{name:"设置POD 原创图案"})).toBeNull();
+ await user.click(button);
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByText(/解除原图案指定/)).toBeVisible();
+ const automatic=dialog.getByRole("radio",{name:/自动选用/});
+ expect(automatic).not.toBeChecked();
+ expect(writes).toHaveLength(0);
+ await user.click(automatic);
+ await user.click(dialog.getByRole("button",{name:"确认使用图片生成设置"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(writes).toEqual([{purpose,expectedMemberId:"member",expectedRevision:"r1",clear:true,reference:null,confirmArtwork:true}]);
+ client.clear();
+});

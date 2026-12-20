@@ -14,6 +14,10 @@ import (
 
 type imageGenerationQuoteReader struct{ factory generationProviderFactory }
 
+type manualProductImagePreferenceReader interface {
+	ManualProductImagePreference(context.Context, string) (d.ModelBindingReference, error)
+}
+
 func NewImageGenerationQuoteReader(price config.ImageAgentGenerationConfig, current d.SharedCategoryReader, stopReaders ...imageagent.PlatformProductImageStopReader) (imageagent.ImageSetQuoteReader, error) {
 	if current == nil || !price.Configured() || len(stopReaders) > 1 {
 		return nil, imageagent.ErrBudgetQuoteUnavailable
@@ -101,6 +105,16 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 	if err != nil {
 		return nil, err
 	}
+	// A preference can only highlight an already admitted option. Missing or
+	// stale preferences must not change the available routes or a frozen quote.
+	var preferred d.ModelBindingReference
+	if len(owned) > 0 && r.factory.price.OwnedOpenAIOrganization == identity.TenantID {
+		if reader, ok := r.factory.current.(manualProductImagePreferenceReader); ok {
+			if ref, err := reader.ManualProductImagePreference(ctx, identity.TenantID); err == nil {
+				preferred = ref
+			}
+		}
+	}
 	for _, option := range owned {
 		route := imageagent.ImageRouteSelection{BindingID: option.BindingID, RevisionID: option.RevisionID}
 		quote := ownedProductImageMetadata(option).ImageQuote()
@@ -109,6 +123,7 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		}
 		row := project(&route, quote)
 		row.ChannelName = option.ChannelName
+		row.RecommendedForPlan = quote.UsesOwnedFlare() && preferred.ID == route.BindingID && preferred.Version == route.RevisionID
 		rows = append(rows, row)
 	}
 	abilities, readErr := r.factory.abilityOptions(ctx, identity.TenantID)

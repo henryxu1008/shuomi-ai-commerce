@@ -41,7 +41,7 @@ type SharedModelSelection struct {
 }
 
 func ValidModelChoicePurpose(p string) bool {
-	return p == ProductTitlePurpose || choiceOperation(p) != ""
+	return p == ProductTitlePurpose || generationPurpose(p) || p == ArtworkPurpose || p == ManualProductImagePurpose || choiceOperation(p) != ""
 }
 func (s SharedModelSelection) Validate() error {
 	if _, unified := s.ModelPurposes[ProductTitlePurpose]; unified && s.hasTitleOverrides() {
@@ -184,6 +184,7 @@ type SharedModelInput struct {
 // receipt repository. It does not dispatch, grant permissions or mint resources.
 // HTTP/runtime callers must first obtain verified identity and fresh authority.
 type SharedModelService struct {
+	ArtworkOrganization  string
 	RegisteredChat       *RegisteredChatSettings
 	Repository           Repository
 	PurposeSelectionOnly bool
