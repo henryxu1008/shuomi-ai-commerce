@@ -147,6 +147,7 @@ function ScopedTemplates({scope, agentId = "product.title.agent", onChoose, onRe
     const revision = v ?? choice?.version ?? "";
     setVersion(revision);
     if (!choice || !configVersion.safeParse(revision).success) {
+      setBusy(false);
       setFailure("请输入完整的正整数版本。");
       return;
     }
@@ -231,6 +232,10 @@ function ScopedTemplates({scope, agentId = "product.title.agent", onChoose, onRe
             inputMode="numeric"
             value={version}
             onChange={(e) => {
+              // An edit supersedes any read, even before the next blur.
+              current.current?.abort();
+              ++generation.current;
+              setBusy(false);
               setVersion(e.target.value);
               callbacks.current.onReady(false);
             }}
