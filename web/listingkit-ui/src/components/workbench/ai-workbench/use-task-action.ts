@@ -96,10 +96,10 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
         return result;
       }
     } catch (cause) {
+      // NOT_FOUND can also mask an inaccessible projection after a committed action.
       // Authentication and dependency checks can fail before the original receipt is read.
-      // Only the owner's revision rejection proves the previous action failed on replay.
       if (cause instanceof AIWorkbenchError && (cause.code === "REVISION_MISMATCH" ||
-          !verifying && cause.code !== "TASK_OUTCOME_UNKNOWN" && cause.code !== "OUTCOME_UNKNOWN")) {
+          !verifying && !["TASK_OUTCOME_UNKNOWN", "OUTCOME_UNKNOWN", "NOT_FOUND"].includes(cause.code))) {
         clearAttempt();
         if (!controller.signal.aborted) setUncertain(undefined);
       } else if (!controller.signal.aborted) {

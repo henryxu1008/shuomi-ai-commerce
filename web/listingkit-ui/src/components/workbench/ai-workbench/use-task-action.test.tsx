@@ -57,8 +57,31 @@ it.each(["start", "resume", "review"] as const)("preserves an uncertain %s throu
   expect(sessionStorage.getItem(slot)).toBeNull();
 });
 
-it("unlocks after an explicit revision rejection and does not retain a first authorization denial", async () => {
-  const writes = responses([403,"FORBIDDEN"], [503,"OUTCOME_UNKNOWN"], [409,"REVISION_MISMATCH"]);
+it.each(["start", "resume", "review"] as const)("retains the first %s when the committed task projection is unavailable", async action => {
+  const writes = responses([404, "NOT_FOUND"], [404, "NOT_FOUND"]);
+  const first = await mount();
+  act(() => first.result.current.setFeedback(feedback));
+  await act(async () => { await first.result.current.act(action, undefined, "2") });
+  expect(first.result.current.uncertain?.action).toBe(action);
+  expect(first.result.current.error).not.toMatch(/不存在|已完成|已提交|已成功|权限|NOT_FOUND/);
+  const slot = sessionStorage.key(0)!;
+  const original = sessionStorage.getItem(slot);
+  expect(original).toBeTruthy();
+  first.unmount();
+  const { result } = await mount();
+  expect(writes).toHaveLength(1);
+  const verify = () => act(async () => { await result.current.act(action, result.current.uncertain!.attempt, "3") });
+  await verify();
+  expect(sessionStorage.getItem(slot)).toBe(original);
+  await verify();
+  expect(writes).toEqual(Array(3).fill(writes[0]));
+  expect(result.current.uncertain).toBeUndefined();
+  expect(sessionStorage.getItem(slot)).toBeNull();
+});
+
+it.each([[403, "FORBIDDEN"], [503, "DEPENDENCY_UNAVAILABLE"]] as const)(
+  "does not retain a first %i rejection and unlocks on explicit revision mismatch", async (status, code) => {
+  const writes = responses([status, code], [503,"OUTCOME_UNKNOWN"], [409,"REVISION_MISMATCH"]);
   const { result } = await mount();
   act(() => result.current.setFeedback(feedback));
   const submit = () => act(async () => { await result.current.act("resume", result.current.uncertain?.attempt, "2") });

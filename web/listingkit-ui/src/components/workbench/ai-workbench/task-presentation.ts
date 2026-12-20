@@ -88,6 +88,7 @@ export const errorText = (error: unknown) => error instanceof AIWorkbenchError ?
   ORGANIZATION_ACCESS_DENIED: "当前身份没有企业访问权限",
   ORGANIZATION_ACCESS_REVOKED: "当前身份没有企业访问权限",
   DEPENDENCY_UNAVAILABLE: "暂时无法核实任务状态，请稍后重试",
+  NOT_FOUND: "暂时无法核实，请稍后再试",
   REVISION_MISMATCH: "原任务状态已变化，请刷新后再操作",
   PROJECT_EXECUTION_STOPPED: "项目已停止，这条任务无法再启动或继续",
 } as Record<string, string>)[error.code] ?? "请求未完成，请稍后重试" : "任务服务暂不可用";
