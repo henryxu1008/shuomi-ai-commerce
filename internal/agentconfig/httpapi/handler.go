@@ -23,6 +23,7 @@ import (
 
 const Base = "/api/v1/workbench/agents"
 const Module = "agent-configuration"
+const maxReplyBytes = 128 << 10
 
 // RecentItems adds per-page read availability without exposing an unreadable
 // task's identity, source, status, or execution data.
@@ -120,7 +121,7 @@ func Failure(c *gin.Context, e error) {
 }
 func reply(c *gin.Context, v any, revision string) {
 	raw, e := json.Marshal(v)
-	if e != nil || len(raw) > 128<<10 {
+	if e != nil || len(raw) > maxReplyBytes {
 		Failure(c, agentconfig.ErrUnavailable)
 		return
 	}
@@ -297,6 +298,40 @@ func (h *Handler) protect(ctx context.Context, scope agent.Scope, t agentconfig.
 	}
 	return out
 }
+
+// pageSize bounds rows, not encoded bytes. Size each protected projection
+// exactly once, including the cursor needed if the following row won't fit.
+func (h *Handler) replyTemplates(c *gin.Context, scope agent.Scope, rows []agentconfig.Template, next string) {
+	items := make([]json.RawMessage, 0, len(rows))
+	used := len(`{"items":[],"nextCursor":""}`)
+	end := cursor(next)
+	for i, row := range rows {
+		item, err := json.Marshal(h.protect(c.Request.Context(), scope, row))
+		if err != nil {
+			Failure(c, agentconfig.ErrUnavailable)
+			return
+		}
+		after := cursor(next)
+		if i+1 < len(rows) {
+			after = cursor(row.TemplateID)
+		}
+		used += len(item)
+		if i > 0 {
+			used++ // comma
+		}
+		if used+len(after) > maxReplyBytes {
+			if i == 0 {
+				Failure(c, agentconfig.ErrUnavailable)
+				return
+			}
+			break
+		}
+		items = append(items, item)
+		end = after
+	}
+	reply(c, gin.H{"items": items, "nextCursor": end}, "")
+}
+
 func (h *Handler) project(ctx context.Context, scope agent.Scope, e agentconfig.CatalogEntry) (gin.H, error) {
 	a, err := h.Repository.ReadAgent(ctx, scope, e.Definition.ID)
 	if errors.Is(err, agentconfig.ErrNotFound) {
@@ -488,11 +523,7 @@ func (h *Handler) serve(c *gin.Context, s spec) {
 			Failure(c, e)
 			return
 		}
-		out := []gin.H{}
-		for _, r := range rows {
-			out = append(out, h.protect(ctx, scope, r))
-		}
-		reply(c, gin.H{"items": out, "nextCursor": cursor(n)}, "")
+		h.replyTemplates(c, scope, rows, n)
 	case "template", "template-version":
 		if c.Request.URL.RawQuery != "" {
 			Failure(c, agentconfig.ErrInvalid)
