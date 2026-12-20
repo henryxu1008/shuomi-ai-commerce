@@ -106,7 +106,14 @@ it("retains an unconfirmed rename with the exact input and version after a poll 
  await flush(5010);
  expect(input).toBeDisabled();
  expect(screen.queryByRole("button",{name:"按最新版本继续编辑"})).toBeNull();
+ expect(screen.getByRole("alert")).toHaveTextContent(/品牌指南.*甲的草稿/);
+ expect(screen.getByRole("alert")).toHaveTextContent(/版本 v1/);
  click("重试同一次操作");await flush();
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ expect(screen.queryByText(/甲的草稿/)).toBeNull();
+ click("重新确认");await flush();
+ // A fresh context mounts a second set of query observers.
+ await flush();
  click("重试同一次操作");await flush();
  expect(writes).toEqual([writes[0],writes[0],writes[0]]);
  expect(screen.getByText("操作已保存。")).toBeVisible();
@@ -264,6 +271,7 @@ it("reuses the original command after admission succeeded but the HTTP response 
  return Response.json({items:[],pagination:{page:1,pageSize:20,total:0}});
  }));
  const unmount=mount();await screen.findByText("当前企业还没有知识库");await userEvent.click(screen.getByRole("button",{name:"创建知识库"}));await userEvent.type(screen.getByLabelText("知识库名称"),"品牌指南");await userEvent.click(screen.getByRole("button",{name:"保存"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent(/创建知识库.*品牌指南/);
  await userEvent.click(await screen.findByRole("button",{name:"重试同一次操作"}));await screen.findByText("操作已保存。");expect(keys).toHaveLength(2);expect(keys[1]).toBe(keys[0]);unmount();
 });
 it("retains an unknown write through failed context confirmation and same-scope recovery",async()=>{
@@ -287,10 +295,17 @@ it("retains the original unknown intent when refreshed authority becomes read-on
  await userEvent.click(screen.getByRole("button",{name:"创建知识库"}));await userEvent.type(screen.getByLabelText("知识库名称"),"品牌指南");await userEvent.click(screen.getByRole("button",{name:"保存"}));await screen.findByRole("button",{name:"重试同一次操作"});
  await userEvent.click(screen.getByRole("button",{name:"更新企业授权"}));await waitFor(()=>expect(screen.queryByRole("button",{name:"创建知识库"})).not.toBeInTheDocument());
  await userEvent.click(screen.getByRole("radio", { name: /企业乙/ })); await userEvent.click(screen.getByRole("button", { name: "确认切换" }));await waitFor(()=>expect(screen.getByRole("radio", { name: /企业甲/ })).toBeChecked());
- await userEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));await waitFor(()=>expect(keys).toHaveLength(2));expect(keys[1]).toBe(keys[0]);await screen.findByRole("button",{name:"重试同一次操作"});
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ expect(screen.getByRole("alert")).not.toHaveTextContent("品牌指南");
+ expect(keys).toHaveLength(1);
  await userEvent.click(screen.getByRole("button",{name:"更新企业授权"}));await screen.findByText("当前身份没有知识库读取权限");expect(screen.queryByRole("button",{name:"重试同一次操作"})).not.toBeInTheDocument();
  await userEvent.click(screen.getByRole("button",{name:"更新企业授权"}));await waitFor(()=>expect(screen.getByRole("button",{name:"创建知识库"})).toBeDisabled());
- await userEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));await screen.findByText("操作已保存。");expect(keys).toHaveLength(3);expect(keys[2]).toBe(keys[0]);unmount();
+ await userEvent.click(await screen.findByRole("button",{name:"重试同一次操作"}));
+ await screen.findByText(/原请求结果仍未确认/);
+ expect(keys[1]).toBe(keys[0]);
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ await userEvent.click(screen.getByRole("button",{name:"重新确认"}));
+ await userEvent.click(await screen.findByRole("button",{name:"重试同一次操作"}));await screen.findByText("操作已保存。");expect(keys).toHaveLength(3);expect(keys[2]).toBe(keys[0]);unmount();
 });
 it("uploads a legal long filename with a separately bounded source display name",async()=>{
  let sent:FormData|undefined;
@@ -319,6 +334,119 @@ const pickerSource={id:sourceId,knowledgeBaseId:baseId,name:"产品资料",state
 const replacedRevision = {...old,id:latestId,number:2,filename:"new.txt"};
 const replacedSource = {...pickerSource,version:2,name:"新版资料",latestRevision:replacedRevision,currentReadableRevision:replacedRevision};
 const disabledSource = {...pickerSource,state:"DISABLED",version:2,name:"",latestRevision:{...old,filename:""},currentReadableRevision:null};
+
+async function lostDisable(target:"source"|"base"="source") {
+ vi.useFakeTimers();
+ const first={...pickerSource,name:"资料甲",version:7};
+ const second={...replacedSource,id:"22222222-2222-4222-8222-222222222222",name:"资料乙"};
+ const server={
+  base:()=>Response.json(base),
+  sources:():Response|Promise<Response>=>Response.json({items:[first,second]}),
+  submit:()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503}),
+ };
+ const writes:{url:string;key:string|null;version:string|null}[]=[];
+ const confirm=vi.fn(()=>true);
+ const previews:string[]=[];
+ vi.stubGlobal("confirm",confirm);
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(init?.method==="POST"){
+   const headers=new Headers(init.headers);
+   writes.push({url,key:headers.get("Idempotency-Key"),version:headers.get("If-Match")});
+   return server.submit();
+  }
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(url.endsWith("/sources"))return server.sources();
+  if(url.endsWith("/preview"))previews.push(url);
+  return server.base();
+ }));
+ const flush=async(ms=30)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
+ const unmount=mount(baseId);
+ await flush();
+ server.sources=()=>Response.json({items:[second,first]});
+ fireEvent.click(screen.getAllByRole("button",{name:target==="source"?"停用":"停用知识库"})[0]);
+ await flush();
+ expect(writes).toHaveLength(1);
+ return {server,first,second,writes,confirm,previews,flush,unmount};
+}
+
+it.each(["source","base"] as const)("identifies the original %s disable and warns of the irreversible write after reordering",async target=>{
+ const {writes,confirm,previews,flush,unmount}=await lostDisable(target);
+ const source=target==="source";
+ expect(screen.getAllByRole("article")[0]).toHaveTextContent("资料乙");
+ const retry=screen.getByRole("button",{name:"重试同一次操作"});
+ const alert=screen.getByRole("alert");
+ expect(alert).toHaveTextContent(source?/停用资料.*资料甲/:/停用知识库.*品牌指南/);
+ expect(alert).toHaveTextContent(source?"版本 v7":"版本 v1");
+ expect(alert).toHaveTextContent(/重试.*可能.*停用/);
+ expect(alert).toHaveTextContent("无法恢复");
+ expect(alert).not.toHaveTextContent(/资料乙|重复创建/);
+ expect(retry).toHaveAccessibleDescription(/停用/);
+ expect(confirm).toHaveBeenCalledWith(expect.stringContaining(source?"资料甲":"品牌指南"));
+ fireEvent.click(retry);
+ await flush();
+ expect(writes[0].key).toBeTruthy();
+ expect(writes[0].url).toBe("/api/workbench/"+(source?"knowledge-sources/"+sourceId:"knowledge-bases/"+baseId)+"/disable");
+ expect(writes[0].version).toBe(source?'"7"':'"1"');
+ expect(writes).toEqual([writes[0],writes[0]]);
+ expect(previews).toEqual([]);
+ unmount();
+});
+
+it("withholds the original disable during revalidation and when the source is unavailable",async()=>{
+ const {server,first,second,writes,previews,flush,unmount}=await lostDisable();
+ const pending=Promise.withResolvers<Response>();
+ server.sources=()=>pending.promise;
+ await flush(5020);
+ const retry=()=>screen.queryByRole("button",{name:"重试同一次操作"});
+ expect(retry()).toBeNull();
+ pending.resolve(Response.json({items:[second]}));
+ await flush();
+ for(const response of [
+  ()=>Response.json({items:[second]}),
+  ()=>Response.json({},{status:503}),
+  ()=>Response.json({items:[second,{...disabledSource,state:"DISABLING"}]}),
+  ()=>Response.json({items:[second,disabledSource]}),
+ ]){
+  server.sources=response;
+  await flush(5020);
+  expect(retry()).toBeNull();
+  expect(screen.queryByText(/资料甲|old\.txt/)).toBeNull();
+  expect(screen.getByRole("button",{name:"停用知识库"})).toBeDisabled();
+  expect(writes).toHaveLength(1);
+ }
+ server.sources=()=>Response.json({items:[second,first]});
+ server.base=()=>Response.json({...base,id:sourceId});
+ await flush(5020);
+ expect(retry()).toBeNull();
+ server.base=()=>Response.json(base);
+ await flush(5020);
+ fireEvent.click(retry()!);
+ await flush();
+ expect(writes).toEqual([writes[0],writes[0]]);
+ expect(previews).toEqual([]);
+ unmount();
+});
+
+it("keeps the original disable pending after a receipt for a different source, version or operation",async()=>{
+ const {server,first,second,writes,flush,unmount}=await lostDisable();
+ const disabled={...first,name:"",version:8,state:"DISABLED"};
+ for(const source of [{...disabled,id:second.id},{...disabled,version:9},first]){
+  server.submit=()=>Response.json({source});
+  fireEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
+  await flush();
+  expect(screen.queryByText("操作已保存。")).toBeNull();
+  expect(screen.getByRole("button",{name:"停用知识库"})).toBeDisabled();
+ }
+ server.submit=()=>Response.json({source:{...disabled,state:"DISABLING"}},{status:202});
+ server.sources=()=>Response.json({items:[second,{...disabled,state:"DISABLING"}]});
+ fireEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
+ await flush();
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ expect(screen.getByText("正在停用")).toBeVisible();
+ expect(writes).toEqual(Array(5).fill(writes[0]));
+ unmount();
+});
 
 async function openReplacement() {
  vi.useFakeTimers();
@@ -413,7 +541,7 @@ it("requires a fresh file and targets the current version after reselecting a re
  unmount();
 });
 
-it("hides a disabled replacement name but retries only the original unknown request",async()=>{
+it("hides a disabled replacement and withholds the original upload while it cannot be verified",async()=>{
  const {server,requests,submit,advance,unmount}=await openReplacement();
  server.sources=()=>Response.json({items:[disabledSource]});
  server.submit=()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
@@ -422,8 +550,25 @@ it("hides a disabled replacement name but retries only the original unknown requ
  await advance();
  expect(screen.getByRole("heading",{name:"已停用资料"})).toBeVisible();
  expect(screen.queryByLabelText("替换：产品资料")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ expect(screen.getByRole("alert")).not.toHaveTextContent(/产品资料|brand\.txt/);
+ expect(JSON.stringify({...localStorage})).toContain(new Headers(requests[0].init.headers).get("Idempotency-Key")!);
  expect(submit).toBeDisabled();
  expect(screen.getByRole("button",{name:"取消替换"})).toBeDisabled();
+ unmount();
+});
+
+it("retries only the original upload after the same replacement source can be read again",async()=>{
+ const {server,requests,submit,advance,unmount}=await openReplacement();
+ server.sources=()=>Response.json({items:[]});
+ server.submit=()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+ fireEvent.click(submit);
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(1));});
+ await advance();
+ expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+ server.sources=()=>Response.json({items:[pickerSource]});
+ await advance(5020);
+ expect(screen.getByRole("alert")).toHaveTextContent(/替换.*产品资料.*brand\.txt/);
  server.submit=()=>Response.json({source:pickerSource,revision:old},{status:201});
  fireEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
  await advance();
@@ -479,10 +624,12 @@ it("keeps the native file picker and original upload during UNKNOWN retry",async
  const keys:string[]=[],bodies:FormData[]=[];
  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
  if(url==="/api/workbench/context")return Response.json(context);
+ if(url.includes("/original-files?"))return Response.json(originalPage([]));
  if(init?.method==="POST"){keys.push(new Headers(init.headers).get("Idempotency-Key")!);bodies.push(init.body as FormData);return keys.length===1?Response.json({code:"OUTCOME_UNKNOWN"},{status:503}):Response.json({source:pickerSource,revision:old},{status:201});}
  return Response.json(url.endsWith("/sources")?{items:[pickerSource]}:base);
  }));const unmount=mount(baseId);await screen.findByText("产品资料");const picker=screen.getByLabelText("上传新资料") as HTMLInputElement;
  await userEvent.upload(picker,new File(["hello"],"brand.txt",{type:"text/plain"}));await userEvent.click(screen.getByRole("button",{name:"上传并处理"}));await screen.findByRole("button",{name:"重试同一次操作"});
+ expect(screen.getByRole("alert")).toHaveTextContent(/上传.*brand\.txt/);
  expect(picker.files).toHaveLength(1);expect(picker.value).toContain("brand.txt");expect(picker).toBeDisabled();expect(screen.getByRole("button",{name:"重新上传"})).toBeDisabled();
  await userEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));await screen.findByText("操作已保存。");expect(keys).toHaveLength(2);expect(keys[1]).toBe(keys[0]);expect(bodies[1]).toBe(bodies[0]);expect((bodies[1].get("file") as File).name).toBe("brand.txt");expect(picker).toHaveValue("");expect(picker.files).toHaveLength(0);unmount();
 });
@@ -687,7 +834,9 @@ it.each(["accepted","not found"])("checks a lost upload across logins without st
   await userEvent.click(submit);
   await screen.findByText(/原请求结果仍未确认/);
   expect(JSON.stringify({...localStorage})).toContain(lostKey!);
-  await userEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
+  expect(screen.queryByRole("button",{name:"重试同一次操作"})).toBeNull();
+  await userEvent.click(screen.getByRole("button",{name:"重新确认"}));
+  await userEvent.click(await screen.findByRole("button",{name:"重试同一次操作"}));
   await screen.findByText("操作已保存。");
   expect(writes).toHaveLength(3);
   for(const write of writes)expect(new Headers(write.headers).get("Idempotency-Key")).toBe(lostKey!);
