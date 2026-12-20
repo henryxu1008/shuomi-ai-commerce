@@ -14,7 +14,7 @@ import { knowledgeId } from "@/lib/api/knowledge";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 import { ResourceDialog } from "../resources/resource-dialog";
 import { useResourcePending } from "../resources/resource-pending";
-import { configurationError, useConfigurationRead } from "./agent-configuration-hooks";
+import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead } from "./agent-configuration-hooks";
 import { ImageConfigurationDialog } from "./image-configuration-dialog";
 import { ExecutionModeSettings } from "./execution-mode-settings";
 import { AgentCapabilityPanel } from "./agent-capability-panel";
@@ -37,7 +37,7 @@ const intentSchema = z.strictObject({path:z.string().max(200),payload:z.unknown(
   }
 });
 type Intent = z.infer<typeof intentSchema>;
-type Draft = { name: string; targetPlatform: ImageAgentTemplate["targetPlatform"]; image: ImageSetTemplate; original?: ImageAgentTemplate };
+type Draft = { name: string; targetPlatform: ImageAgentTemplate["targetPlatform"]; image: ImageSetTemplate; original?: ImageAgentTemplate; stale?: boolean };
 function initialDraft(): Draft {
   return { name: "", targetPlatform: "product", image: { schema: "image-config-v1", mode: "standard", shareOriginals: true, background: "白色", language: "en", carousel: [{ id: "main-identity", purpose: "product_identity" }], detail: [{ id: "detail-closeup", purpose: "detail_closeup" }] } };
 }
@@ -83,7 +83,18 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     } catch (error) {
       if (!active.current) return;
       setFailure(error);
-      if (!verification && error instanceof ConfigurationError && error.code !== "OUTCOME_UNKNOWN" && [400,403,404,409,412,422].includes(error.status)) pending.clear(command);
+      const stale = command.operation !== "create-template" && isConfigurationRevisionMismatch(error);
+      if (stale || (!verification && error instanceof ConfigurationError && error.code !== "OUTCOME_UNKNOWN" && [400,403,404,409,412,422].includes(error.status))) {
+        try { pending.clear(command); } catch (storageError) { setFailure(storageError); return; }
+        if (stale) {
+          if (command.operation === "update-template") {
+            setDraft(current => current?.original && current.original.templateId === command.templateId &&
+              current.original.revision === command.revision ? { ...current, stale: true } : current);
+          }
+          setDisable(false);
+          setNonce(value => value + 1);
+        }
+      }
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);
@@ -94,7 +105,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     void send({ ...command, key: crypto.randomUUID() });
   }
   function save() {
-    if (!draft || locked) return;
+    if (!draft || draft.stale || locked) return;
     const name = draft.name.trim();
     if (!name || [...name].length > 120 || new TextEncoder().encode(name).length > 512 || /[\u0000-\u001f\u007f]/.test(name)) { setFormError("请填写 1–120 字的模板名称。"); return; }
     const image = imageSetTemplateSchema.safeParse(draft.image);
@@ -103,14 +114,21 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     mutate({ path: draft.original ? `${agentId}/templates/${draft.original.templateId}` : `${agentId}/templates`, payload: { name, targetPlatform: draft.targetPlatform, image: image.data }, method: draft.original ? "PUT" : "POST", operation: draft.original ? "update-template" : "create-template", revision: draft.original?.revision, templateId: draft.original?.templateId });
   }
 
+  const disableOpen = disable && entry && pending.ready && (!intent || intent.operation === "disable");
+  const operationStatus = intent ? (
+    <ConsoleState kind="error" title={failure ? configurationError(failure) : "原操作尚未核实，请沿用原请求编号。"}>
+      <Button disabled={busy} onClick={() => void send(intent, true)}>核实原操作</Button>
+    </ConsoleState>
+  ) : failure ? <ConsoleState kind="error" title={configurationError(failure)} /> : null;
+
   return <ConsolePage title="商品图片智能体" description={`当前企业：${organization} · 整套主图与详情图配置`} breadcrumbs={[{ label: "我的智能体", href: "/workbench/agents/mine" }, { label: "商品图片智能体" }]} actions={<Button variant="outline" disabled={busy} onClick={() => setNonce(value => value + 1)}>刷新配置</Button>}>
     {message && <p role="status">{message}</p>}
-    {intent ? <ConsoleState kind="error" title={failure ? configurationError(failure) : "原操作尚未核实，请沿用原请求编号。"}><Button disabled={busy} onClick={() => void send(intent,true)}>核实原操作</Button></ConsoleState> : failure ? <ConsoleState kind="error" title={configurationError(failure)} /> : null}
+    {!disableOpen && operationStatus}
     {pending.error && <ConsoleState kind="unavailable" title="无法读取原操作记录，请恢复浏览器存储后重试。" />}
     {detail.error ? <ConsoleState kind="error" title={configurationError(detail.error)} /> : !entry ? <ConsoleState kind="loading" title="正在读取图片智能体配置" /> : <>
       <Card className={styles.detailHead}>
         <div><h2>{entry.name}</h2><p>{entry.description}</p><p>{activationNames[entry.agent.activation]} · 配置版本 {entry.agent.revision || "尚未建立"}</p></div>
-        {entry.canConfigure && (entry.agent.activation === "ENABLED" ? <Button variant="outline" disabled={locked} onClick={() => setDisable(true)}>停用智能体</Button> : <Button disabled={locked} onClick={() => mutate({ path: `${agentId}/enable`, payload: {}, method: "POST", operation: "enable", revision: entry.agent.revision || undefined, absent: entry.agent.activation === "NOT_ENABLED" })}>启用到当前企业</Button>)}
+        {entry.canConfigure && (entry.agent.activation === "ENABLED" ? <Button variant="outline" disabled={locked} onClick={() => { setFailure(null); setDisable(true); }}>停用智能体</Button> : <Button disabled={locked} onClick={() => mutate({ path: `${agentId}/enable`, payload: {}, method: "POST", operation: "enable", revision: entry.agent.revision || undefined, absent: entry.agent.activation === "NOT_ENABLED" })}>启用到当前企业</Button>)}
       </Card>
       {entry.agent.activation !== "NOT_ENABLED" ? <ExecutionModeSettings scope={scope} subject={{kind:"registered_agent",id:agentId}}/> : null}
       <Card className={styles.panel}><AgentCapabilityPanel entry={entry}/><p>使用时先选择真实原图与平台类目，再核对整套计划和点数。主图与详情图分别生成，共用素材时仅共用原图。</p>{entry.canUse && <><p>选择自有商品，打开商品的待补全资料，在商品图片智能体中选择已有原图，无需重新采集。采集商品仍可从原商品详情处理图片。</p><Link href="/workbench/data/mine?view=own">选择已有商品处理图片 →</Link></>}</Card>
@@ -132,9 +150,18 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
       </Card>
     </>}
     {entry?.canReadRuns&&<RecentImageSets key={`${scope.userId}:${scope.organizationId}`} scope={scope} nonce={nonce}/>}
-    {draft && <Card className={styles.panel}><h2>{draft.original ? `编辑模板 · 当前 v${draft.original.version}` : "新建图片模板"}</h2><label>模板名称<Input aria-label="模板名称" value={draft.name} disabled={locked} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>素材平台<Select aria-label="素材平台" value={draft.targetPlatform} disabled={locked} onChange={event => setDraft({ ...draft, targetPlatform: event.target.value as Draft["targetPlatform"] })}><option value="product">通用商品素材</option><option value="shein">SHEIN</option>{["temu", "amazon"].includes(draft.targetPlatform) && <option value={draft.targetPlatform}>{draft.targetPlatform.toUpperCase()} · 当前未开放执行</option>}</Select></label><p>主图 {draft.image.carousel.length} 张 · 详情图 {draft.image.detail.length} 张 · {draft.image.background} · {draft.image.language}</p><div className={styles.actions}><Button variant="outline" disabled={locked} onClick={() => setConfigure(true)}>配置整套图片</Button><Button variant="outline" disabled={locked} onClick={() => setDraft(null)}>取消编辑</Button><Button disabled={locked} onClick={save}>保存图片模板</Button></div>{formError && <p role="alert">{formError}</p>}</Card>}
+    {draft && <Card className={styles.panel}><h2>{draft.original ? `编辑模板 · 基于 v${draft.original.version}` : "新建图片模板"}</h2><label>模板名称<Input aria-label="模板名称" value={draft.name} disabled={locked} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>素材平台<Select aria-label="素材平台" value={draft.targetPlatform} disabled={locked} onChange={event => setDraft({ ...draft, targetPlatform: event.target.value as Draft["targetPlatform"] })}><option value="product">通用商品素材</option><option value="shein">SHEIN</option>{["temu", "amazon"].includes(draft.targetPlatform) && <option value={draft.targetPlatform}>{draft.targetPlatform.toUpperCase()} · 当前未开放执行</option>}</Select></label><p>主图 {draft.image.carousel.length} 张 · 详情图 {draft.image.detail.length} 张 · {draft.image.background} · {draft.image.language}</p><div className={styles.actions}><Button variant="outline" disabled={locked} onClick={() => setConfigure(true)}>配置整套图片</Button><Button variant="outline" disabled={locked} onClick={() => setDraft(null)}>取消编辑</Button><Button disabled={locked || draft.stale} onClick={save}>保存图片模板</Button></div>
+      {draft.stale && <p role="alert">本次修改未保存。请先复制需要保留的内容，再取消编辑并打开最新版本。</p>}
+      {formError && <p role="alert">{formError}</p>}</Card>}
     {configure && draft && <ImageConfigurationDialog initial={draft.image} locked={locked} onClose={() => setConfigure(false)} onSave={image => { setDraft({ ...draft, image }); setConfigure(false); }} />}
-    {disable && entry && <ResourceDialog title="停用商品图片智能体" locked={locked} onClose={() => setDisable(false)}><p>停用后不能确认新的生成计划。已准入的任务仍按原预算完成，图片资产与已有回执保留。</p><div className={styles.actions}><Button variant="outline" disabled={locked} onClick={() => setDisable(false)}>取消</Button><Button disabled={locked} onClick={() => mutate({ path: `${agentId}/disable`, payload: {}, method: "POST", operation: "disable", revision: entry.agent.revision })}>确认停用</Button></div></ResourceDialog>}
+    {disableOpen && <ResourceDialog title="停用商品图片智能体" locked={locked} onClose={() => setDisable(false)}>
+      <p>停用后不能确认新的生成计划。已准入的任务仍按原预算完成，图片资产与已有回执保留。</p>
+      {operationStatus}
+      <div className={styles.actions}>
+        <Button variant="outline" disabled={locked} onClick={() => setDisable(false)}>取消</Button>
+        <Button disabled={locked} onClick={() => mutate({ path: `${agentId}/disable`, payload: {}, method: "POST", operation: "disable", revision: entry.agent.revision })}>确认停用</Button>
+      </div>
+    </ResourceDialog>}
     {chosen && <Card className={styles.panel}><div className={styles.cardActions}><h2>{chosen.name} · 不可变模板版本</h2><Button variant="outline" onClick={() => setChosen(null)}>关闭版本</Button></div><label>版本号<Input aria-label="图片模板版本号" value={history} onChange={event => setHistory(event.target.value)} /></label>{historic.error ? <p role="alert">{configurationError(historic.error)}</p> : historic.data ? <><p>v{historic.data.version} · {historic.data.targetPlatform} · {historic.data.image.background} · {historic.data.image.language}</p><p>{historic.data.image.shareOriginals ? "共用原始素材，两组仍独立生成" : "两组分别选择原始素材"}</p>{(["carousel", "detail"] as const).map(group => <div key={group}><h3>{group === "carousel" ? "主图任务" : "详情图任务"}</h3><ol>{historic.data!.image[group].map(task => <li key={task.id}>{[...carouselTasks, ...detailTasks].find(item => item.purpose === task.purpose)?.label ?? "自定义任务"}{task.brief ? `：${task.brief}` : ""}</li>)}</ol></div>)}</> : <p>输入有效版本号以读取此版本。</p>}</Card>}
   </ConsolePage>;
 }

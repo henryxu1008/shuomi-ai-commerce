@@ -3,6 +3,12 @@ import { useEffect, useState } from "react";
 import { z } from "zod";
 import { configurationRequest, ConfigurationError, type ConfigurationScope } from "@/lib/api/agent-configuration";
 
+// Both configuration stores replay a committed command before checking its
+// revision. A denied or unavailable recheck cannot prove the original failed.
+export function isConfigurationRevisionMismatch(error: unknown) {
+  return error instanceof ConfigurationError && error.status === 412 && error.code === "REVISION_MISMATCH";
+}
+
 export function configurationError(error: unknown) {
   const code = error instanceof ConfigurationError ? error.code : "DEPENDENCY_UNAVAILABLE";
   return ({

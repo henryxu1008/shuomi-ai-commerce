@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ImageAgentPage } from "./image-agent-page";
 import { imageTemplateSchema } from "@/lib/contracts/image-set-configuration";
 
@@ -145,6 +145,113 @@ it("pages legal near-limit image templates within the configuration response cap
   fireEvent.click(screen.getByRole("button",{name:"编辑"}));
   expect(screen.getByLabelText("模板名称")).toHaveValue(rows[1]!.name);
   expect(fetch.mock.calls.filter(([url])=>String(url).includes("/templates?")).map(([url])=>new URL(String(url),"https://app.test").searchParams.get("pageSize"))).toEqual(["1","1"]);
+});
+
+const template = imageTemplateSchema.parse({
+  templateId:"45a227bb-b572-4138-8e2a-5f1a0be98617", agentId:id, lifecycle:"ACTIVE",
+  revision:"1", version:"1", schemaVersion:"image-config-v1", name:"测试模板", targetPlatform:"product", createdAt:detail.agent.updatedAt,
+  image:{schema:"image-config-v1",mode:"standard",shareOriginals:true,background:"白色",language:"en",
+    carousel:[{id:"main-identity",purpose:"product_identity"}],detail:[{id:"detail-closeup",purpose:"detail_closeup"}]},
+});
+const imagePage = () => <ImageAgentPage scope={{userId:"actor",organizationId:"org-a"}} organization="企业A"/>;
+const canSwitch = () => [...configurationContext.guards].every(guard=>guard());
+
+it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision conflict on %s only after checking the original image command",async(action)=>{
+  const writes:{key:string|null;version:string|null;method:string;path:string;body:BodyInit|null|undefined}[]=[];
+  const responses=[
+    [503,"OUTCOME_UNKNOWN"],[403,"FORBIDDEN"],[503,"DEPENDENCY_UNAVAILABLE"],
+    [412,"OUTCOME_UNKNOWN"],[412,"REVISION_MISMATCH"],
+  ] as const;
+  vi.stubGlobal("fetch",vi.fn(async (url:string,init?:RequestInit)=>{
+    if(init?.method==="PUT" || init?.method==="POST"){
+      const h=new Headers(init.headers);
+      writes.push({key:h.get("Idempotency-Key"),version:h.get("If-Match"),method:init.method,path:url,body:init.body});
+      const [status,code]=responses[writes.length-1]??responses[0];
+      return Response.json({code},{status});
+    }
+    const current=writes.length?{...template,revision:"2",version:"2"}:template;
+    return Response.json(url.includes("/templates?")?{items:[current],nextCursor:""}:detail);
+  }));
+  const first=render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:action}));
+  if(action==="编辑"){
+    fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"本地编辑"}});
+    fireEvent.click(screen.getByRole("button",{name:"保存图片模板"}));
+  }
+  for(const text of [/操作结果尚未确认/,/当前身份没有操作权限/,/当前能力或依赖不可用/,/操作结果尚未确认/]){
+    await screen.findByText(text);
+    const retry=screen.getByRole("button",{name:"核实原操作"});
+    await waitFor(()=>expect(retry).toBeEnabled());
+    expect(writes[0].key).toBeTruthy();
+    expect(JSON.stringify(localStorage)).toContain(writes[0].key);
+    expect(canSwitch()).toBe(false);
+    fireEvent.click(retry);
+  }
+  await screen.findByText(/配置已被更新/);
+  expect(writes).toEqual(Array(responses.length).fill(writes[0]));
+  expect(writes[0].version).toBe('"1"');
+  expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  await waitFor(()=>expect(canSwitch()).toBe(true));
+  await screen.findByRole("heading",{name:"测试模板 · v2"});
+  if(action==="编辑"){
+    expect(screen.getByLabelText("模板名称")).toHaveValue("本地编辑");
+    expect(screen.getByRole("button",{name:"保存图片模板"})).toBeDisabled();
+    fireEvent.click(screen.getByRole("button",{name:"取消编辑"}));
+  }
+  expect(screen.getByRole("button",{name:"新建图片模板"})).toBeEnabled();
+  first.unmount();
+  render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:"编辑"}));
+  expect(screen.getByLabelText("模板名称")).toHaveValue("测试模板");
+  expect(screen.getByRole("button",{name:"保存图片模板"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
+  expect(canSwitch()).toBe(true);
+  expect(writes).toHaveLength(responses.length);
+});
+
+it.each(["receipt","conflict"])("keeps the original disable request reachable in the modal through denial until %s",async(result)=>{
+  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+  const requests:{url:string;key:string|null;revision:string|null;body:BodyInit|null|undefined}[]=[];
+  vi.stubGlobal("fetch",vi.fn(async (url:string,init?:RequestInit)=>{
+    if(init?.method==="POST"){
+      const headers=new Headers(init.headers);
+      requests.push({url,key:headers.get("Idempotency-Key"),revision:headers.get("If-Match"),body:init.body});
+      if(requests.length===1)return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+      if(requests.length===2)return Response.json({code:"FORBIDDEN"},{status:403});
+      if(result==="conflict")return Response.json({code:"REVISION_MISMATCH"},{status:412});
+      return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:"disable",agentId:id,beforeRevision:"1",revision:"2",noop:false,committedAt:"2026-10-09T00:01:00Z"});
+    }
+    if(url.includes("/templates?"))return Response.json({items:[],nextCursor:""});
+    return Response.json(requests.length<3?detail:{...detail,agent:{...detail.agent,activation:result==="receipt"?"DISABLED":"ENABLED",revision:"2"}});
+  }));
+  render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:"停用智能体"}));
+  const modal=screen.getByRole("dialog",{name:"停用商品图片智能体"});
+  const dialog=within(modal);
+  fireEvent.click(dialog.getByRole("button",{name:"确认停用"}));
+  for(const text of [/操作结果尚未确认/,/当前身份没有操作权限/]){
+    await screen.findByText(text);
+    fireEvent(modal,new Event("cancel",{bubbles:false,cancelable:true}));
+    expect(modal).toHaveAttribute("open");
+    expect(dialog.getByRole("alert")).toHaveTextContent(text);
+    for(const name of ["取消","关闭","确认停用"])expect(dialog.getByRole("button",{name})).toBeDisabled();
+    const retry=dialog.getByRole("button",{name:"核实原操作"});
+    expect(screen.getAllByRole("button",{name:"核实原操作"})).toHaveLength(1);
+    expect(retry).toBeEnabled();
+    expect(canSwitch()).toBe(false);
+    fireEvent.click(retry);
+  }
+  await screen.findByText(result==="receipt"?/已停用 · 配置版本 2/:/已启用 · 配置版本 2/);
+  expect(screen.getByText(result==="receipt"?/操作已保存/:/配置已被更新/)).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[0]).toEqual({url:`/api/workbench/agents/${id}/disable`,key:expect.any(String),revision:'"1"',body:"{}"});
+  expect(requests).toEqual(Array(3).fill(requests[0]));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
+  expect(localStorage.length).toBe(0);
+  await waitFor(()=>expect(canSwitch()).toBe(true));
 });
 
 it("keeps the original full template save frozen when its receipt is unknown",async()=>{

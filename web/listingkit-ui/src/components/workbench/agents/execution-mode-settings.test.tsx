@@ -58,6 +58,50 @@ it.each([400,403,404,409])("retains the original uncertain command when verifica
  await waitFor(()=>expect(state.send).toHaveBeenCalledTimes(2));await screen.findByText("当前身份没有操作权限。");
  expect(screen.getByRole("button",{name:"核实原保存操作"})).toBeInTheDocument();expect(localStorage.length).toBe(1);expect(state.send.mock.calls[1][3].body).toBe(original.body);
 });
+it.each([
+ {kind:"registered_agent",id:"product.image.agent"},
+ {kind:"registered_agent",id:"product.content.agent"},
+ {kind:"private_delivery",id:"33f645f6-a896-4eac-84fe-8f2bf9210993"},
+] as const)("unlocks $id after verifying a stale execution mode without claiming success",async target=>{
+ const onSaved=vi.fn();
+ state.view.subject=target;
+ state.send.mockRejectedValueOnce(new ConfigurationError("OUTCOME_UNKNOWN",503))
+   .mockRejectedValueOnce(new ConfigurationError("REVISION_MISMATCH",409))
+   .mockRejectedValueOnce(new ConfigurationError("DEPENDENCY_UNAVAILABLE",503))
+   .mockRejectedValueOnce(new ConfigurationError("REVISION_MISMATCH",412));
+ const page=()=> <ExecutionModeSettings scope={scope} subject={target} onSaved={onSaved}/>;
+ const first=render(page());
+ fireEvent.click(await screen.findByRole("button",{name:"配置权限"}));
+ fireEvent.click(screen.getByRole("radio",{name:/^只读/}));
+ fireEvent.click(screen.getByRole("button",{name:"保存配置"}));
+ for(const expected of [/操作结果尚未确认/,/配置已被更新/,/当前能力或依赖不可用/]){
+   const dialog=within(screen.getByRole("dialog"));
+   await dialog.findByText(expected);
+   expect(localStorage.length).toBe(1);
+   expect(dialog.getByRole("button",{name:"保存配置"})).toBeDisabled();
+   fireEvent.click(dialog.getByRole("button",{name:"核实原保存操作"}));
+ }
+ await screen.findByText(/配置已被更新/);
+ expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+ expect(screen.queryByText(/暂时无法核实原保存结果/)).not.toBeInTheDocument();
+ expect(localStorage.length).toBe(0);
+ expect(onSaved).not.toHaveBeenCalled();
+ const original=state.send.mock.calls[0][3];
+ expect(state.send).toHaveBeenCalledTimes(4);
+ for(const [,,,call] of state.send.mock.calls){
+   expect(call.body).toBe(original.body);
+   expect(call.headers["Idempotency-Key"]).toBe(original.headers["Idempotency-Key"]);
+ }
+ first.unmount();
+ state.view={...state.view,mode:"auto_approve",revision:"1"};
+ render(page());
+ expect(screen.queryByRole("button",{name:"核实原保存操作"})).not.toBeInTheDocument();
+ fireEvent.click(await screen.findByRole("button",{name:"配置权限"}));
+ expect(screen.getByRole("radio",{name:/^自动审批/})).toBeChecked();
+ expect(screen.getByRole("button",{name:"保存配置"})).toBeEnabled();
+ expect(state.send).toHaveBeenCalledTimes(4);
+});
+
 it("does not replace the current revision after a known conflict",async()=>{
  state.send.mockRejectedValue(new ConfigurationError("REVISION_MISMATCH",409));render(<ExecutionModeSettings scope={scope} subject={subject}/>);fireEvent.click(await screen.findByRole("button",{name:"配置权限"}));fireEvent.click(screen.getByRole("button",{name:"保存配置"}));await screen.findByText(/配置已被更新/);await waitFor(()=>expect(localStorage.length).toBe(0));expect(screen.getByText("默认权限 · 配置版本 0")).toBeInTheDocument();
 });
