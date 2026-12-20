@@ -39,16 +39,16 @@ func InspectEmptyContractTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if alignmentCatalogEqual(actual, expected, false) {
+	if alignmentCatalogEqual(actual, expected, false, pgschema.SchemaConstraintEqual) {
 		return true, nil
 	}
-	if alignmentCatalogEqual(actual, expected, true) {
+	if alignmentCatalogEqual(actual, expected, true, pgschema.SchemaConstraintEqual) {
 		return false, nil
 	}
 	return false, errors.New("observation contract is mixed, unknown or differs from the exact baseline")
 }
 
-func alignmentCatalogEqual(actual, expected []byte, baseline bool) bool {
+func alignmentCatalogEqual(actual, expected []byte, baseline bool, equivalent func(string, string) bool) bool {
 	var got, want map[string]any
 	if json.Unmarshal(actual, &got) != nil || json.Unmarshal(expected, &want) != nil {
 		return false
@@ -82,12 +82,23 @@ func alignmentCatalogEqual(actual, expected []byte, baseline bool) bool {
 			if !okA || !okB {
 				return false
 			}
-			same := pgschema.SchemaConstraintEqual(defA, defB)
-			if section == "indexes" {
-				same = pgschema.SchemaIndexEqual(defA, defB)
+			if defA == defB {
+				continue
 			}
-			if !same {
-				return false
+			if section == "indexes" {
+				if !pgschema.SchemaIndexEqual(defA, defB) {
+					return false
+				}
+			} else {
+				// An exact A-only CHECK rules out B without parsing. The
+				// caller still verifies the entire A catalog independently.
+				key := y[0].(string) + "." + y[1].(string)
+				if original, ok := alignmentBaselineChecks[key]; !baseline && ok && defA == original {
+					return false
+				}
+				if !equivalent(defA, defB) {
+					return false
+				}
 			}
 			x[position] = defB
 		}

@@ -183,13 +183,14 @@ func TestEmptyObservationAlignmentPostgres(t *testing.T) {
 			wg.Add(1)
 			go func() { defer wg.Done(); errs <- AlignEmptyObservationsContract(ctx, owner, "store_center") }()
 		}
-		// Observe six distinct database waiters before letting them contend.
+		// The parser can start before the lock. Observe all six database
+		// waiters, or stop on any completion (including a real lock timeout).
 		var waiting int
-		deadline := time.Now().Add(4 * time.Second)
-		for time.Now().Before(deadline) {
-			err := lock.Raw(`SELECT count(*) FROM pg_locks WHERE locktype='advisory'
+		var pollErr error
+		for ctx.Err() == nil && len(errs) == 0 {
+			pollErr = lock.WithContext(ctx).Raw(`SELECT count(*) FROM pg_locks WHERE locktype='advisory'
 				AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`).Row().Scan(&waiting)
-			if err != nil || waiting == 6 {
+			if pollErr != nil || waiting == 6 {
 				break
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -198,11 +199,12 @@ func TestEmptyObservationAlignmentPostgres(t *testing.T) {
 		require.NoError(t, lock.Rollback().Error)
 		wg.Wait()
 		t.Logf("database waiters: %d, six completions after release: %s", waiting, time.Since(released))
-		require.Equal(t, 6, waiting)
+		require.NoError(t, pollErr)
 		close(errs)
 		for e := range errs {
 			require.NoError(t, e)
 		}
+		require.Equal(t, 6, waiting)
 	})
 	t.Run("refuse-drift-before-writes", func(t *testing.T) {
 		for _, tc := range []struct{ name, sql string }{

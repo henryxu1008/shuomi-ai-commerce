@@ -84,9 +84,9 @@ func VerifyCoreAlignmentState(ctx context.Context, q coreSchemaQueryer) (current
 	}
 	definitions := currentConstraintDefinitions
 	switch {
-	case pgschema.SchemaConstraintEqual(platform, currentConstraintDefinitions["store_platform"]) && pgschema.SchemaConstraintEqual(merchant, currentMerchantCheck) && extras == 2:
+	case extras == 2 && pgschema.SchemaConstraintEqual(platform, currentConstraintDefinitions["store_platform"]) && pgschema.SchemaConstraintEqual(merchant, currentMerchantCheck):
 		current = true
-	case pgschema.SchemaConstraintEqual(platform, baselinePlatformCheck) && pgschema.SchemaConstraintEqual(merchant, baselineMerchantCheck) && extras == 0:
+	case extras == 0 && pgschema.SchemaConstraintEqual(platform, baselinePlatformCheck) && pgschema.SchemaConstraintEqual(merchant, baselineMerchantCheck):
 		definitions = maps.Clone(currentConstraintDefinitions)
 		definitions["store_platform"] = baselinePlatformCheck
 		delete(definitions, "store_tiktok_identity")

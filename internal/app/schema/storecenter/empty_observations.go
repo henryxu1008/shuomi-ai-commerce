@@ -7,6 +7,7 @@ import (
 	"time"
 
 	observations "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storeobservations"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/pgschema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"gorm.io/gorm"
 )
@@ -19,6 +20,14 @@ func AlignEmptyObservationsContract(ctx context.Context, db *gorm.DB, database s
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	// PostgreSQL can rewrite the CHECK casts during ADD CONSTRAINT. Its
+	// readback needs semantic comparison even on a clean A -> B transition.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := pgschema.PrepareDefinitionParser(); err != nil {
+		return err
+	}
 	err := db.WithContext(ctx).Transaction(func(g *gorm.DB) error {
 		tx, ok := g.Statement.ConnPool.(*sql.Tx)
 		if !ok {
