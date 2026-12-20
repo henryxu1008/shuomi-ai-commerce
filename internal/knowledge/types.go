@@ -120,6 +120,18 @@ type Result struct {
 	Source   *Source   `json:"source,omitempty"`
 	Revision *Revision `json:"revision,omitempty"`
 }
+
+// UploadReceipt is a read-only projection of a previously admitted operation.
+// ExpectedVersion is the original replacement precondition, not today's head.
+type UploadReceipt struct {
+	BaseID          string `json:"knowledgeBaseId"`
+	SourceID        string `json:"sourceId"`
+	RevisionID      string `json:"revisionId"`
+	Key             string `json:"key"`
+	ExpectedVersion int64  `json:"expectedVersion,omitempty"`
+	CanRestore      bool   `json:"canRestore"`
+	Name            string `json:"name,omitempty"`
+}
 type Preview struct {
 	RevisionID string `json:"revisionId"`
 	Text       string `json:"text"`
@@ -130,6 +142,7 @@ type Preview struct {
 // The implementation must never hold a transaction over object/parser I/O.
 type Repository interface {
 	Apply(context.Context, Command) (Result, error)
+	UploadReceipt(context.Context, Scope, string, string, string) (UploadReceipt, error)
 	ListBases(context.Context, string, int, int) ([]Base, int64, error)
 	GetBase(context.Context, string, string) (Base, error)
 	ListSources(context.Context, string, string) ([]Source, error)

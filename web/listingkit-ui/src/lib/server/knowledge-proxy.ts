@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { baseSchema,basesSchema,sourceSchema,sourcesSchema,previewSchema,resultSchema,knowledgeId,originalFileSchema,originalFilesSchema } from "@/lib/api/knowledge";
+import { baseSchema,basesSchema,sourceSchema,sourcesSchema,previewSchema,resultSchema,knowledgeId,originalFileSchema,originalFilesSchema,uploadReceiptSchema,matchesUpload } from "@/lib/api/knowledge";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import { officialListSchema, officialArticleSchema, officialArticleID, officialRevision } from "@/lib/api/official-knowledge";
 import { hasTrustedSameOriginWrite } from "./same-origin-write";
@@ -21,6 +21,7 @@ function endpoint(url:URL,method:string) {
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="sources" && ["GET","POST"].includes(method)) {schema=mutation?resultSchema:sourcesSchema; upload=mutation;}
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="disable" && method==="POST") {schema=resultSchema;cas=true;}
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="original-files" && method==="GET") schema=originalFilesSchema;
+ else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===5 && action==="uploads" && ["source_create","revision_create","revision"].includes(revision) && knowledgeId.safeParse(preview).success && method==="GET") schema=uploadReceiptSchema;
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===2 && method==="GET") schema=sourceSchema;
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===3 && ["disable","revisions"].includes(action) && method==="POST") {schema=resultSchema;upload=action==="revisions";cas=true;}
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===5 && action==="revisions" && knowledgeId.safeParse(revision).success && preview==="preview" && method==="GET") schema=previewSchema;
@@ -84,6 +85,7 @@ export async function proxyKnowledge(request:Request,token:string,userId:string)
  return knowledgeFailure(response.status>=400 && response.status<600 ? response.status : 502,error.success?error.data.code:(route.mutation?"OUTCOME_UNKNOWN":"INVALID_UPSTREAM_RESPONSE"));
  }
  const parsed=route.schema.safeParse(payload);if(!parsed.success)throw new Error("invalid response");
+ if(route.schema===uploadReceiptSchema && !matchesUpload(uploadReceiptSchema.parse(parsed.data),route.id,route.revision,route.action))throw new Error("wrong upload receipt");
  if(route.schema===officialArticleSchema) {const article=officialArticleSchema.parse(parsed.data);if(article.id!==route.id || article.revision!==route.revision)throw new Error("wrong official version");}
  if(route.schema===originalFilesSchema) {
    const page=originalFilesSchema.parse(parsed.data);

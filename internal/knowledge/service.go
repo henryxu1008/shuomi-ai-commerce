@@ -88,6 +88,11 @@ func (s *Service) Upload(ctx context.Context, c Command, filename string, data [
 	var capacityReservation storagecapacity.Reservation
 	if s.capacity != nil {
 		capacityReservation, err = s.capacity.Writer.ReserveWrite(ctx, storagecapacity.WriteIntent{OrganizationID: c.Scope.OrganizationID, Owner: "knowledge", OperationID: c.Kind + ":" + c.Key, Fingerprint: c.Fingerprint, MaxBytes: c.Upload.SizeBytes, MaxObjects: 1})
+		if errors.Is(err, storagecapacity.ErrConflict) {
+			// A reused upload key with different bytes is a command conflict
+			// even when the capacity owner detects it before Apply.
+			return Result{}, errors.Join(ErrConflict, err)
+		}
 		if err != nil {
 			return Result{}, err
 		}
@@ -222,6 +227,12 @@ func (s *Service) ListSources(ctx context.Context, scope Scope, id string) ([]So
 		return nil, ErrInvalid
 	}
 	return s.repo.ListSources(ctx, scope.OrganizationID, id)
+}
+func (s *Service) UploadReceipt(ctx context.Context, scope Scope, base, lookup, id string) (UploadReceipt, error) {
+	if !validScope(scope) || !ValidID(base) || !ValidID(id) || (lookup != "source_create" && lookup != "revision_create" && lookup != "revision") {
+		return UploadReceipt{}, ErrInvalid
+	}
+	return s.repo.UploadReceipt(ctx, scope, base, lookup, id)
 }
 func (s *Service) GetSource(ctx context.Context, scope Scope, id string) (Source, error) {
 	if !validScope(scope) || !ValidID(id) {

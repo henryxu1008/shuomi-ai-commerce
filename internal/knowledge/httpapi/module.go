@@ -37,6 +37,7 @@ func Routes(h *Handler) []httproute.Descriptor {
 		{http.MethodGet, base, read, h.ListBases}, {http.MethodPost, base, manage, h.CreateBase},
 		{http.MethodGet, base + "/:knowledge_base_id", read, h.GetBase}, {http.MethodPut, base + "/:knowledge_base_id", manage, h.UpdateBase}, {http.MethodPost, base + "/:knowledge_base_id/disable", manage, h.DisableBase},
 		{http.MethodGet, base + "/:knowledge_base_id/sources", read, h.ListSources}, {http.MethodPost, base + "/:knowledge_base_id/sources", manage, h.CreateSource},
+		{http.MethodGet, base + "/:knowledge_base_id/uploads/:lookup/:upload_id", manage, h.UploadReceipt},
 		{http.MethodGet, source, read, h.GetSource}, {http.MethodPost, source + "/revisions", manage, h.CreateRevision}, {http.MethodPost, source + "/disable", manage, h.DisableSource},
 		{http.MethodGet, source + "/revisions/:revision_id/preview", read, h.Preview},
 		{http.MethodGet, base + "/:knowledge_base_id/original-files", manage, h.ListOriginalFiles},

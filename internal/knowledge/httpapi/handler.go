@@ -240,6 +240,19 @@ func (h *Handler) ListSources(c *gin.Context) {
 	}
 	c.JSON(200, gin.H{"items": publicSources(items)})
 }
+func (h *Handler) UploadReceipt(c *gin.Context) {
+	s, ok := scope(c)
+	if !ok || !noQuery(c) {
+		return
+	}
+	receipt, err := h.service.UploadReceipt(c.Request.Context(), s, c.Param("knowledge_base_id"), c.Param("lookup"), c.Param("upload_id"))
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, receipt)
+}
+
 func publicSources(sources []knowledge.Source) []knowledge.Source {
 	for i := range sources {
 		if sources[i].State != knowledge.Active || sources[i].BaseState != knowledge.Active {

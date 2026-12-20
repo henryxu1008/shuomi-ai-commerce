@@ -93,3 +93,27 @@ it("restricts the administrator recovery list to the requested base and page", a
  fetch.mockImplementationOnce(async()=>Response.json({code:"PERMISSION_DENIED",message:"",requestId:"",fieldErrors:[]},{status:403}));
  expect((await request()).status).toBe(403);
 });
+
+it("binds an upload recovery receipt to the exact base, revision or command and expected actor",async()=>{
+ configure();
+ const sourceId="4016328f-353f-4ea3-89b2-2bee3b525db6",revisionId="0316328f-353f-4ea3-89b2-2bee3b525db6",key="5016328f-353f-4ea3-89b2-2bee3b525db6";
+ const receipt={knowledgeBaseId:id,sourceId,revisionId,key,expectedVersion:3,canRestore:true,name:"资料"};
+ const send=(lookup:string,user="actor")=>proxyKnowledge(new Request("http://localhost:3000/api/workbench/knowledge-bases/"+id+"/uploads/"+lookup,{headers}),"token",user);
+ const fetch=vi.fn(async()=>Response.json(receipt));vi.stubGlobal("fetch",fetch);
+ expect((await send("revision/"+revisionId,"other")).status).toBe(409);
+ expect((await send("revision/"+revisionId+"?actor=other")).status).toBe(400);
+ expect((await send("disable/"+key)).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ const current=await send("revision/"+revisionId);
+ expect(current.status).toBe(200);
+ expect(current.headers.get("Cache-Control")).toContain("no-store");
+ expect(await current.json()).toEqual(receipt);
+ expect((await send("revision_create/"+key)).status).toBe(200);
+ for(const wrong of ["revision/"+sourceId,"source_create/"+key,"revision_create/"+sourceId]){
+  expect((await send(wrong)).status).toBe(502);
+ }
+ for(const wrong of [{...receipt,knowledgeBaseId:sourceId},{...receipt,objectKey:"private"},{...receipt,canRestore:false}]){
+  fetch.mockResolvedValueOnce(Response.json(wrong));
+  expect((await send("revision/"+revisionId)).status).toBe(502);
+ }
+});

@@ -1,11 +1,13 @@
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import {afterEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {webcrypto} from "node:crypto";
 import {WorkbenchContextProvider,useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {OrganizationSwitcher} from "@/components/workbench/organization-switcher";
 import {KnowledgePage} from "./knowledge-page";
-afterEach(()=>{cleanup();vi.useRealTimers();vi.unstubAllGlobals();});
+beforeEach(()=>{vi.stubGlobal("crypto",webcrypto);});
+afterEach(()=>{cleanup();localStorage.clear();vi.useRealTimers();vi.unstubAllGlobals();});
 const baseId="4841d296-ef14-4c16-8d25-a7667e534feb",sourceId="d6c33a5b-95dd-4a3c-a420-652ec52b5f08",oldId="f5dd72eb-e639-436e-b057-38c713d12ce9",latestId="b6f6b343-b4d6-4db4-ac21-98585bc527f6";
 const context={user:{id:"reader"},homeOrganizationId:"org-a",effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",name:"企业甲",roles:["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"]},{id:"org-b",name:"企业乙",roles:["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"]}]};
 const timestamp="2026-09-28T10:00:00Z";
@@ -386,8 +388,8 @@ it("keeps the file through a failed read and allows replacement when the same ta
  expect(screen.getByLabelText("替换：产品资料")).toBeEnabled();
  expect(submit).toBeEnabled();
  fireEvent.click(submit);
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(1));});
  await advance();
- expect(requests).toHaveLength(1);
  expect(((requests[0].init.body as FormData).get("file") as File).name).toBe("brand.txt");
  unmount();
 });
@@ -401,8 +403,8 @@ it("requires a fresh file and targets the current version after reselecting a re
  expect(submit).toBeDisabled();
  fireEvent.change(screen.getByLabelText("替换：新版资料"),{target:{files:[new File(["next"],"next.txt",{type:"text/plain"})]}});
  fireEvent.click(submit);
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(1));});
  await advance();
- expect(requests).toHaveLength(1);
  const {url,init}=requests[0];
  expect(url).toBe("/api/workbench/knowledge-sources/"+sourceId+"/revisions");
  expect(new Headers(init.headers).get("If-Match")).toBe('"2"');
@@ -416,6 +418,7 @@ it("hides a disabled replacement name but retries only the original unknown requ
  server.sources=()=>Response.json({items:[disabledSource]});
  server.submit=()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
  fireEvent.click(submit);
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(1));});
  await advance();
  expect(screen.getByRole("heading",{name:"已停用资料"})).toBeVisible();
  expect(screen.queryByLabelText("替换：产品资料")).not.toBeInTheDocument();
@@ -597,5 +600,125 @@ it("keeps the current receipt visible when it moves past the page boundary",asyn
  await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.includes("/original-files?")).length).toBeGreaterThan(1));
  expect(await screen.findByRole("heading",{name:"已释放"})).toBeVisible();
  expect(screen.getByText("操作单号 "+latestId)).toBeVisible();
+ unmount();
+});
+const lostUploadKey="db87a727-42db-4e3e-8cd5-15dbed821ada";
+
+it.each(["source_create","revision_create"])("recovers an incomplete %s on a fresh visit with the original upload key and version",async kind=>{
+ const revision={...old,filename:"brand.txt",state:"FAILED",failure:"UPLOAD_INCOMPLETE"};
+ const source={...pickerSource,version:kind==="source_create"?1:5,latestRevision:revision,currentReadableRevision:null};
+ const receipt={knowledgeBaseId:baseId,sourceId,revisionId:oldId,key:lostUploadKey,name:source.name,canRestore:true,...(kind==="revision_create"?{expectedVersion:4}:{})};
+ const writes:{url:string;init:RequestInit}[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(init?.method==="POST"){
+   writes.push({url,init});
+   return Response.json({source:{...source,latestRevision:old},revision:old},{status:202});
+  }
+  if(url.endsWith("/uploads/revision/"+oldId))return Response.json(receipt);
+  if(url.endsWith("/sources"))return Response.json({items:[source]});
+  return Response.json(base);
+ }));
+ const unmount=mount(baseId);
+ await userEvent.click(await screen.findByRole("button",{name:"恢复原上传"}));
+ const picker=await screen.findByLabelText("重新选择原文件");
+ expect(writes).toHaveLength(0);
+ await userEvent.upload(picker,new File(["hello"],"other.txt",{type:"text/plain"}));
+ expect(screen.getByRole("button",{name:"提交原上传"})).toBeDisabled();
+ await userEvent.upload(picker,new File(["hello"],"brand.txt",{type:"text/plain"}));
+ await userEvent.click(screen.getByRole("button",{name:"提交原上传"}));
+ await waitFor(()=>expect(writes).toHaveLength(1));
+ const {url,init}=writes[0],headers=new Headers(init.headers);
+ expect(url).toBe("/api/workbench/"+(kind==="source_create"?"knowledge-bases/"+baseId+"/sources":"knowledge-sources/"+sourceId+"/revisions"));
+ expect(headers.get("Idempotency-Key")).toBe(lostUploadKey);
+ expect(headers.get("If-Match")).toBe(kind==="source_create"?null:'"4"');
+ expect((init.body as FormData).get("name")).toBe("产品资料");
+ unmount();
+});
+
+it.each(["accepted","not found"])("checks a lost upload across logins without storing content or automatically posting (%s)",async outcome=>{
+ const writes:RequestInit[]=[];
+ let lostKey:string;
+ let account=context;
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(account);
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(init?.method==="POST"){
+   writes.push(init);
+   if(writes.length===1){
+    lostKey=new Headers(init.headers).get("Idempotency-Key")!;
+    return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+   }
+   if(writes.length===2)return Response.json({code:"ORGANIZATION_CONTEXT_CHANGED"},{status:409});
+   return Response.json({source:pickerSource,revision:old},{status:202});
+  }
+  if(url.endsWith("/uploads/source_create/"+lostKey)&&outcome==="not found")return Response.json({code:"KNOWLEDGE_NOT_FOUND"},{status:404});
+  if(url.endsWith("/uploads/source_create/"+lostKey))return Response.json({knowledgeBaseId:baseId,sourceId,revisionId:oldId,key:lostKey,canRestore:false});
+  if(url.endsWith("/sources"))return Response.json({items:writes.length&&outcome==="accepted"?[pickerSource]:[]});
+  return Response.json(base);
+ }));
+ const unmount=mount(baseId);
+ await screen.findByText("尚未上传资料");
+ await userEvent.upload(screen.getByLabelText("上传新资料"),new File(["agency body"],"secret.txt",{type:"text/plain"}));
+ await userEvent.click(screen.getByRole("button",{name:"上传并处理"}));
+ await screen.findByRole("button",{name:"重试同一次操作"});
+ unmount();
+ const saved=JSON.stringify({...localStorage});
+ expect(saved).toContain(lostKey!);
+ expect(saved).not.toMatch(/secret|agency body|产品资料/);
+ for(account of [{...context,user:{id:"other"}},{...context,effectiveOrganizationId:"org-b"}]){
+  const close=mount(baseId);
+  await screen.findByText(outcome==="accepted"?"产品资料":"尚未上传资料");
+  expect(screen.queryByRole("button",{name:"核对原上传"})).toBeNull();
+  close();
+ }
+ account=context;
+ const leave=mount(baseId);
+ await userEvent.click(await screen.findByRole("button",{name:"核对原上传"}));
+ if(outcome==="not found"){
+  const picker=await screen.findByLabelText("重新选择原文件");
+  const submit=screen.getByRole("button",{name:"提交原上传"});
+  await userEvent.upload(picker,new File(["wrong bytes"],"secret.txt",{type:"text/plain"}));
+  await userEvent.click(submit);
+  await screen.findByText(/文件或资料名称与原上传不一致/);
+  expect(writes).toHaveLength(1);
+  await userEvent.upload(picker,new File(["agency body"],"secret.txt",{type:"text/plain"}));
+  await userEvent.click(submit);
+  await screen.findByText(/原请求结果仍未确认/);
+  expect(JSON.stringify({...localStorage})).toContain(lostKey!);
+  await userEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
+  await screen.findByText("操作已保存。");
+  expect(writes).toHaveLength(3);
+  for(const write of writes)expect(new Headers(write.headers).get("Idempotency-Key")).toBe(lostKey!);
+ } else expect(writes).toHaveLength(1);
+ await waitFor(()=>expect(JSON.stringify({...localStorage})).not.toContain(lostKey!));
+ leave();
+});
+
+it("keeps an accepted replacement distinct from an explicitly chosen fresh version after upload failure",async()=>{
+ const {server,requests,submit,advance,unmount}=await openReplacement();
+ const latest={...replacedRevision,filename:"brand.txt",state:"ADMITTED",failure:undefined as string|undefined};
+ const source={...pickerSource,latestRevision:latest,version:2};
+ server.submit=()=>Response.json({source,revision:latest},{status:202});
+ server.sources=()=>Response.json({items:[source]});
+ fireEvent.click(submit);
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(1));});
+ await advance();
+ expect(screen.getByText(/上传请求已受理/)).toBeVisible();
+ latest.state="FAILED"; latest.failure="UPLOAD_INCOMPLETE";
+ await advance(5020);
+ expect(screen.getByRole("button",{name:"恢复原上传"})).toBeEnabled();
+ expect(requests).toHaveLength(1);
+ fireEvent.click(screen.getByRole("button",{name:"改传新版本"}));
+ fireEvent.change(screen.getByLabelText("替换：产品资料"),{target:{files:[new File(["new"],"new.txt",{type:"text/plain"})]}});
+ fireEvent.click(screen.getByRole("button",{name:"提交新版本"}));
+ await act(async()=>{await vi.waitFor(()=>expect(requests).toHaveLength(2));});
+ await advance();
+ expect(requests[1].url).toBe(requests[0].url);
+ const first=new Headers(requests[0].init.headers),next=new Headers(requests[1].init.headers);
+ expect(first.get("If-Match")).toBe('"1"');
+ expect(next.get("If-Match")).toBe('"2"');
+ expect(next.get("Idempotency-Key")).not.toBe(first.get("Idempotency-Key"));
  unmount();
 });
