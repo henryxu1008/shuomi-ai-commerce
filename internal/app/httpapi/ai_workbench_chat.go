@@ -9,11 +9,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -689,8 +691,17 @@ func (a *aiWorkbenchApplication) confirmProposal(c *gin.Context, ctx context.Con
 	}
 	task, replay, err := a.service.Confirm(ctx, scope, conversationID, proposalID, key)
 	if err != nil && task.ID == "" {
-		if errors.Is(err, aiworkbench.ErrRevisionMismatch) {
+		switch {
+		case errors.Is(err, aiworkbench.ErrRevisionMismatch):
 			err = aiworkbench.ErrProposalStale
+		case errors.Is(err, knowledge.ErrContextTooLarge):
+			// Preparation also reports the model envelope limit through this
+			// error, even when the proposal has no Knowledge selection.
+			if proposal.KnowledgeBaseID != "" {
+				workbenchReply(c, http.StatusConflict, gin.H{"code": knowledge.ErrContextTooLarge.Error()})
+				return
+			}
+			err = agent.ErrContentInputLimit
 		}
 		writeAIWorkbenchError(c, err)
 		return

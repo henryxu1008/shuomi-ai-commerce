@@ -1504,7 +1504,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		})
 		require.NoError(t, e)
 		if !qwenEstimate {
-			if validateSkillEstimate := testBailianDailyWorkbench(t, server, app, selected, acquired, template, kf, calls); validateSkillEstimate != nil {
+			if validateSkillEstimate := testBailianDailyWorkbench(t, actor, server, app, selected, acquired, template, kf, calls); validateSkillEstimate != nil {
 				// Complete the existing Workbench fixture before charging its separate
 				// estimate cases or leaving an unresolved risk hold.
 				defer validateSkillEstimate()

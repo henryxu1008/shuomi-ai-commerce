@@ -114,7 +114,7 @@ func TestKnowledgeContextPostgresLivePermissionCitationAndUnavailableSources(t *
 	require.NoError(t, err)
 	client.roles = []string{"listingkit_viewer"}
 	for _, operation := range []func() error{
-		func() error { _, err := service.ObserveSelection(ctx, f.scope, f.base.ID); return err },
+		func() error { _, err := service.ObserveSelection(ctx, f.scope, f.base.ID, req.Binding); return err },
 		func() error { _, err := service.Materialize(ctx, req); return err },
 		func() error {
 			b, err := service.ReadContext(ctx, f.scope, ref)
@@ -211,23 +211,60 @@ func TestKnowledgeSelectionRevisionSetFencesChatMaterialization(t *testing.T) {
 	f := newContextFixture(t)
 	source := f.source("first revision", "")
 	ctx := context.Background()
-	observed, err := f.repo.ObserveSelection(ctx, f.scope, f.base.ID)
+	request := f.request()
+	observed, err := f.repo.ObserveSelection(ctx, f.scope, f.base.ID, request.Binding)
 	require.NoError(t, err)
 	require.Equal(t, f.base.ID, observed.BaseID)
 	require.Len(t, observed.Digest, 64)
-	request := f.request()
 	request.ExpectedRevisionSetDigest = observed.Digest
 	_, err = f.repo.Materialize(ctx, request)
 	require.NoError(t, err)
 	created := f.apply(k.Command{Kind: "revision_create", SourceID: source.ID, Version: source.Version, Name: source.Name,
 		Upload: &k.Revision{Filename: "next.txt", ContentType: "text/plain", SizeBytes: 5, SHA256: k.Digest([]byte("newer"))}})
-	f.promote(*created.Revision, "new current revision", "")
+	f.promote(*created.Revision, strings.Repeat("a", k.MaxContextRevisionBytes+1), "")
+	_, err = f.repo.ObserveSelection(ctx, f.scope, f.base.ID, request.Binding)
+	require.ErrorIs(t, err, k.ErrContextTooLarge)
 	_, err = f.repo.Materialize(ctx, request)
 	require.ErrorIs(t, err, k.ErrSelectionChanged, "same-key adoption must recheck the observed revision set before T1")
 	changed := f.request()
 	changed.ExpectedRevisionSetDigest = observed.Digest
 	_, err = f.repo.Materialize(ctx, changed)
 	require.ErrorIs(t, err, k.ErrSelectionChanged)
+}
+
+func TestKnowledgeSelectionFitsTheExactEncodedBinding(t *testing.T) {
+	f := newContextFixture(t)
+	ctx := context.Background()
+	source := f.source("x", "")
+	req := f.request()
+	ref, err := f.repo.Materialize(ctx, req)
+	require.NoError(t, err)
+	bundle, err := f.repo.ReadContext(ctx, f.scope, ref)
+	require.NoError(t, err)
+	payload, err := k.EncodeContextBundle(bundle)
+	require.NoError(t, err)
+	// Keep metadata widths fixed. Each '<' consumes six bytes in the encoded
+	// bundle. Fill the remaining capacity exactly, then grow the binding by one.
+	space := k.MaxContextPayloadBytes - len(payload) + 1
+	text := strings.Repeat("<", space/6) + strings.Repeat("a", space%6)
+	next := f.apply(k.Command{Kind: "revision_create", SourceID: source.ID, Version: source.Version, Name: source.Name,
+		Upload: &k.Revision{Filename: "next.txt", ContentType: "text/plain", SizeBytes: 5, SHA256: k.Digest([]byte("newer"))}})
+	f.promote(*next.Revision, text, "")
+	req = f.request()
+	observed, err := f.repo.ObserveSelection(ctx, f.scope, f.base.ID, req.Binding)
+	require.NoError(t, err)
+	req.ExpectedRevisionSetDigest = observed.Digest
+	_, err = f.repo.Materialize(ctx, req)
+	require.NoError(t, err)
+	req.Key = uuid.NewString()
+	req.Binding.ContextID += "x"
+	_, err = f.repo.ObserveSelection(ctx, f.scope, f.base.ID, req.Binding)
+	require.ErrorIs(t, err, k.ErrContextTooLarge)
+	_, err = f.repo.Materialize(ctx, req)
+	require.ErrorIs(t, err, k.ErrContextTooLarge)
+	var count int64
+	require.NoError(t, f.db.Table("public.knowledge_context_bundles").Count(&count).Error)
+	require.EqualValues(t, 2, count)
 }
 
 func TestKnowledgeContextPostgresFrozenAdoptionAndContentAdmission(t *testing.T) {
@@ -283,7 +320,7 @@ func TestKnowledgeContextPostgresFrozenAdoptionAndContentAdmission(t *testing.T)
 func TestKnowledgeContextPostgresConcurrentIdentityAndBounds(t *testing.T) {
 	f := newContextFixture(t)
 	ctx := context.Background()
-	f.source("frozen", "")
+	f.source(strings.Repeat("a", k.MaxContextRevisionBytes), "")
 	req := f.request()
 	var wg sync.WaitGroup
 	refs := make(chan k.ContextSnapshotRef, 12)
@@ -307,10 +344,17 @@ func TestKnowledgeContextPostgresConcurrentIdentityAndBounds(t *testing.T) {
 	var count int64
 	require.NoError(t, f.db.Table("public.knowledge_context_bundles").Count(&count).Error)
 	require.EqualValues(t, 1, count)
-	for range 3 {
+	for range 2 {
 		f.source(strings.Repeat("a", k.MaxContextRevisionBytes), "")
 	}
-	_, err := f.repo.Materialize(ctx, f.request())
+	_, err := f.repo.ObserveSelection(ctx, f.scope, f.base.ID, req.Binding)
+	require.NoError(t, err)
+	_, err = f.repo.Materialize(ctx, f.request())
+	require.NoError(t, err)
+	f.source("a", "")
+	_, err = f.repo.ObserveSelection(ctx, f.scope, f.base.ID, req.Binding)
+	require.ErrorIs(t, err, k.ErrContextTooLarge)
+	_, err = f.repo.Materialize(ctx, f.request())
 	require.ErrorIs(t, err, k.ErrContextTooLarge)
 	_, err = f.repo.Materialize(ctx, req)
 	require.NoError(t, err) // adoption never recomputes latest source count/bytes

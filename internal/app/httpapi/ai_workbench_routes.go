@@ -262,6 +262,8 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, aiworkbench.ErrIdempotencyConflict), errors.Is(err, agentconfig.ErrConflict):
 		status, code = http.StatusConflict, "IDEMPOTENCY_CONFLICT"
+	case messageRejected && errors.Is(notAccepted.Cause, knowledge.ErrContextTooLarge):
+		status, code = http.StatusConflict, knowledge.ErrContextTooLarge.Error()
 	// Release the original message for editing only after the store ruled out
 	// a receipt. Do not reveal whether an inaccessible knowledge base exists.
 	case messageRejected && (errors.Is(notAccepted.Cause, agentconfig.ErrNotEnabled) ||

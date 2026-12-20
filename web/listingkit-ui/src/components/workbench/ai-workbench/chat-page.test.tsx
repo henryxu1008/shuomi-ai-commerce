@@ -1216,7 +1216,34 @@ it("sends the chosen template version and knowledge without exposing their ident
  expect(fixture.request.mock.calls.find(([v])=>v.route==="message")![0].body).toMatchObject({operationId,templateId,templateRevision:"2",knowledgeBaseId:baseId});
  expect(screen.queryByText(templateId)).not.toBeInTheDocument();
 });
-it.each(["INVALID_REQUEST","PROPOSAL_STALE"])("retains the original intent for %s without owner rejection evidence",async(code)=>{
+it("allows removing oversized knowledge and resending the original requirement", async () => {
+  fixture.knowledge.mockResolvedValue({items:[{id:operationId,name:"品牌知识",state:"ACTIVE"}],pagination:{page:1,pageSize:100,total:1}});
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages:[], proposals:[], before:""};
+    throw new AIWorkbenchError("KNOWLEDGE_CONTEXT_TOO_LARGE", false);
+  });
+  render(tree());
+  await screen.findByText("开始讨论");
+  fireEvent.click(screen.getByRole("button",{name:"选择采集商品"}));
+  fireEvent.change(screen.getByLabelText("需求"),{target:{value:"整理商品标题"}});
+  fireEvent.click(screen.getByText("模板与知识库（可选）"));
+  await screen.findByRole("option",{name:"品牌知识"});
+  fireEvent.change(screen.getByLabelText("知识库"),{target:{value:operationId}});
+  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+  expect(await screen.findByText(/移除或更换知识库/)).toBeVisible();
+  expect(screen.getByLabelText("需求")).toHaveValue("整理商品标题");
+  expect(screen.getByLabelText("需求")).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("知识库"),{target:{value:""}});
+  fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+  const messages = () => fixture.request.mock.calls.filter(([v]) => v.route === "message");
+  await waitFor(() => expect(messages()).toHaveLength(2));
+  const [[first],[next]] = messages();
+  expect(first.body).toMatchObject({knowledgeBaseId:operationId});
+  expect(next.key).not.toBe(first.key);
+  expect(next.body).toMatchObject({content:"整理商品标题",operationId});
+  expect(next.body).not.toHaveProperty("knowledgeBaseId");
+});
+it.each(["INVALID_REQUEST","PROPOSAL_STALE","KNOWLEDGE_CONTEXT_TOO_LARGE"])("retains the original intent for %s without owner rejection evidence",async(code)=>{
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};throw new AIWorkbenchError(code)});
  render(tree());await screen.findByText("开始讨论");fireEvent.click(screen.getByRole("button",{name:"选择采集商品"}));fireEvent.change(screen.getByLabelText("需求"),{target:{value:"原需求"}});fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
  await screen.findByRole("button",{name:"重试同一消息"});expect(screen.getByLabelText("需求")).toBeDisabled();
@@ -2237,6 +2264,27 @@ it("shows the frozen selling-point count and the original requirements before co
   fireEvent.click(summary);
   expect(screen.getByText(requirements)).toBeVisible();
   expect(screen.getByRole("button", {name: "确认并创建任务"})).toBeEnabled();
+});
+
+it.each([true, false])("releases an oversized knowledge confirmation with project access %s", async available => {
+  fixture.context.projectCenterAvailable = available;
+  if (available) fixture.context.permissions.push("workbench.project.read");
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  const proposal = {id: operationId, digest: "a".repeat(64), sourceSequence: 1, kind: "product.content.localize",
+    goalSummary: "生成商品卖点", knowledgeBaseId: conversationId, sellingPointsCount: 5, detailsAvailable: true,
+    executionProfileReady: true, executionAuthorized: true, humanReviewRequired: true};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "conversation-read") return {conversation, messages:[{ID:operationId,Sequence:1,Author:"USER",
+      Content:"生成商品卖点",CreatedAt:conversation.CreatedAt}], proposals:[proposal], before:""};
+    if (route === "confirm") throw new AIWorkbenchError("KNOWLEDGE_CONTEXT_TOO_LARGE");
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:"确认并创建任务"}));
+  expect(await screen.findByText(/移除或更换知识库/)).toBeVisible();
+  expect(screen.getByLabelText("需求")).toBeEnabled();
+  expect(JSON.parse(sessionStorage.getItem("ai-workbench:confirm:user-a:org-a:"+conversationId)!)[operationId]).toBeUndefined();
+  expect(fixture.push).not.toHaveBeenCalled();
 });
 
 it("keeps the proposal and reuses its confirmation key after a point shortage", async () => {
