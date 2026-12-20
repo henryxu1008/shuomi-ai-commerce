@@ -522,6 +522,42 @@ function podTemplatePage(archived = false) {
   return {writes, chosen: template(2).templateId};
 }
 
+it("restores the exact POD design before a same-key retry after a lost reply", async () => {
+  localStorage.clear();
+  try {
+    const first = podTemplatePage();
+    const picker = await screen.findByLabelText("原创图案模板");
+    const option = await within(picker).findByRole("option", {name: "图案方案2 · v1"});
+    fireEvent.change(picker, {target: {value: (option as HTMLOptionElement).value}});
+    fireEvent.change(screen.getByLabelText("图案主题"), {target: {value: "森林狐狸"}});
+    fireEvent.change(screen.getByLabelText("设计要求"), {target: {value: "蓝色水彩，留白"}});
+    const submit = screen.getByRole("button", {name: "生成一张图案"});
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(first.writes).toHaveLength(1));
+    cleanup();
+
+    const second = podTemplatePage();
+    const retry = await screen.findByRole("button", {name: "重试同一请求"});
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(screen.queryByLabelText("图案主题")).toBeNull();
+    expect(screen.queryByLabelText("原创图案模板")).toBeNull();
+    const details = screen.getByRole("region", {name: "待核实的图案操作"});
+    expect(details).toHaveTextContent("森林狐狸");
+    expect(details).toHaveTextContent("蓝色水彩，留白");
+    expect(details).toHaveTextContent("图案方案2 · v1");
+    expect(details).toHaveTextContent(first.chosen);
+    expect(details).toHaveTextContent("企业默认模型");
+    expect(details).toHaveTextContent("一张 1024 × 1024");
+    expect(details).toHaveTextContent("计费");
+    expect(second.writes).toHaveLength(0);
+    fireEvent.click(retry);
+    await waitFor(() => expect(second.writes).toEqual(first.writes));
+  } finally {
+    localStorage.clear();
+  }
+});
+
 it.each(["another page", "new head", "explicit new head", "explicit default", "archived selection"])(
   "starts POD artwork with the exact chosen version after %s", async scenario => {
     localStorage.clear();

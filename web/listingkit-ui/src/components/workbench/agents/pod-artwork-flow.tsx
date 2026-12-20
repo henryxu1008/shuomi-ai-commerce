@@ -23,6 +23,73 @@ import styles from "./pod-artwork-flow.module.css";
 const statusNames:Record<ArtworkRun["status"],string>={planning:"准备中",awaiting_plan_approval:"尚未开始生成",executing:"正在生成",evaluating:"正在核对图案",repairing:"正在恢复原结果",awaiting_final_approval:"待确认保存作品",blocked:"原操作待处理",completed:"作品已保存",failed:"生成未完成",cancelled:"已取消"};
 type TemplateChoice = Pick<AgentTemplate, "templateId" | "version" | "name">;
 const templateKey = (choice: TemplateChoice) => choice.templateId + "/" + choice.version;
+type ModelOption = Awaited<ReturnType<typeof readArtworkModels>>["options"][number];
+
+function charge(model:ModelOption) {
+ if(model.quality==="low"&&model.provider)return "向 "+imageProviderName(model.provider)+" 发送主题和设计要求，使用 low 画质。"+imageAbilityCharge(model.unitVersion,model.points,model.provider);
+ return model.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(model.points)+" 点，按实际用量结算。";
+}
+
+function sameSave(run:ArtworkRun,key:string){
+ const command=run.pendingCommand;
+ return command?.Kind==="approve_results"&&command.ActionID===key&&command.PlanRevision===run.planRevision;
+}
+
+function matchesIntent(intent:ArtworkIntent,run:ArtworkRun) {
+ if(intent.kind!=="start")return run.runId===intent.runId&&run.planRevision===intent.body.planRevision;
+ const {contextId,theme,requirements,expectedModeRevision,template}=intent.body;
+ return run.contextId===contextId&&run.requestKey===intent.key&&run.theme===theme&&run.requirements===requirements&&
+  run.modeRevision===expectedModeRevision&&(!template||template.templateId===run.template.templateId&&template.revision===run.template.revision);
+}
+
+function canRetryCommand(intent:ArtworkIntent,run:ArtworkRun|undefined,canUse:boolean){
+ if(!run||!matchesIntent(intent,run))return false;
+ switch(intent.kind){
+  case "save":return canUse&&run.saveAvailable&&intent.body.resultDigest===run.resultDigest;
+  case "resume":return sameSave(run,intent.key);
+  case "cancel":return !["completed","failed","cancelled"].includes(run.status);
+  case "recover":return run.status==="blocked"&&!!run.recoverableEffects?.some(effect=>effect.SlotID===intent.body.slotId&&effect.Attempt===intent.body.attempt);
+  default:return false;
+ }
+}
+
+function originalObserved(intent:ArtworkIntent,run:ArtworkRun){
+ switch(intent.kind){
+  case "start":return run.confirmationActionId===intent.key&&!["planning","awaiting_plan_approval","executing"].includes(run.status);
+  case "save":return run.resultDigest===intent.body.resultDigest&&(!!run.saved||sameSave(run,intent.key));
+  case "resume":return !!run.saved||sameSave(run,intent.key);
+  case "cancel":return run.status==="cancelled";
+  case "recover":return !run.recoverableEffects?.length&&(["failed","cancelled"].includes(run.status)||
+   !!run.resultDigest&&run.candidates.length===1&&["awaiting_final_approval","completed"].includes(run.status));
+ }
+}
+
+function ArtworkIntentDetails({intent,templates,model}:{intent:ArtworkIntent;templates:AgentTemplate[];model?:ModelOption}){
+ if(intent.kind!=="start"){
+  const label={save:"保存作品到我的数据",resume:"继续保存原作品",cancel:"取消原运行",recover:"恢复原图案结果，不重新生成"}[intent.kind];
+  return <>
+   <h3>{label}</h3>
+   <p>原运行 {intent.runId} · 计划 v{intent.body.planRevision}</p>
+   {intent.kind==="recover"&&<p>原图案生成尝试 {intent.body.attempt}</p>}
+   {intent.kind==="save"&&<p>原作品摘要 {intent.body.resultDigest}</p>}
+  </>;
+ }
+ const {theme,requirements,template,route,expectedModeRevision}=intent.body;
+ const original=templates.find(t=>t.templateId===template?.templateId&&t.version===template.revision);
+ return <>
+  <h3>生成一张 1024 × 1024 图案</h3>
+  <dl className={styles.details}>
+   <dt>图案主题</dt><dd>{theme}</dd>
+   <dt>设计要求</dt><dd>{requirements||"未填写"}</dd>
+   <dt>原创图案模板</dt><dd>{template?<>{original?.name??"原模板"} · v{template.revision} · {template.templateId}</>:"企业默认模板"}</dd>
+   <dt>生图模型</dt><dd>{route?<>{model&&<>{model.channelName} · {model.model} · </>}{route.BindingID} / {route.RevisionID}</>:"企业默认模型"}</dd>
+   <dt>执行模式版本</dt><dd>{expectedModeRevision}</dd>
+  </dl>
+  {!template&&<p>如果原计划尚未建立，模板会使用当前企业默认版本。</p>}
+  {model&&<p>当前计费说明 · {charge(model)}</p>}
+  <p>核实只读取原结果。重试可能启动生成并计费，已受理的请求沿用原计划。图案生成后仍需另行确认保存。</p>
+ </>;
+}
 
 export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:{scope:ConfigurationScope;entry:CatalogEntry;templates:AgentTemplate[];nonce:number;podAvailable?:boolean}){
  const context=useWorkbenchContext();
@@ -32,7 +99,14 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const flight=useRef(false),active=useRef(true),controller=useRef<AbortController|null>(null);
  const pointer=`pod.artwork.last:${JSON.stringify([scope.userId,scope.organizationId])}`;
  const restored=useSyncExternalStore(listener=>{window.addEventListener("storage",listener);window.addEventListener("resource-pending",listener);return()=>{window.removeEventListener("storage",listener);window.removeEventListener("resource-pending",listener)}},()=>{try{return localStorage.getItem(pointer)??new URLSearchParams(window.location.search).get("artwork_run")??""}catch{return "unreadable"}},()=>"");
- const runId=selectedRun??(knowledgeId.safeParse(restored).success?restored:"");
+ const original=pending.command;
+ const start=original?.kind==="start"?original:null;
+ const [verifiedStart,setVerifiedStart]=useState<ArtworkRun>();
+ const [blockedKey,setBlockedKey]=useState<string>();
+ // A history pointer can belong to another tab. Only a by-key read can associate an unknown start with a run.
+ const historyRunId=selectedRun??(knowledgeId.safeParse(restored).success?restored:"");
+ const verifiedRunId=start&&verifiedStart&&matchesIntent(start,verifiedStart)?verifiedStart.runId:"";
+ const runId=original?.kind==="start"?verifiedRunId:original?.runId??historyRunId;
  useEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
@@ -40,23 +114,64 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const mode=useQuery({queryKey:[...key,"mode",nonce],queryFn:({signal})=>configurationRequest(scope,"execution-modes/registered_agent/pod.design.agent",executionModeViewSchema,{signal}),enabled:entry.agent.activation!=="NOT_ENABLED"});
  const run=useQuery({queryKey:[...key,"run",runId],queryFn:({signal})=>readArtworkRun(scope,runId,signal),enabled:!!runId,refetchInterval:q=>q.state.data&&(["executing","evaluating","repairing"].includes(q.state.data.status)||!!q.state.data.pendingCommand)?3000:false,refetchIntervalInBackground:false});
  const recent=useQuery({queryKey:[...key,"recent",after,nonce,run.data?.status],queryFn:({signal})=>configurationRequest(scope,`pod.design.agent/recent-runs?pageSize=20${after?"&cursor="+after:""}`,artworkRecentSchema,{signal}),enabled:entry.canReadRuns});
- const current=run.data,locked=busy||!!pending.command||!pending.ready||pending.error;
+ const readable=run.isSuccess?run.data:run.isPending&&start?verifiedStart:undefined;
+ const current=readable&&readable.runId===runId&&(!start||matchesIntent(start,readable))?readable:undefined;
+ const locked=busy||!!original||!pending.ready||pending.error;
  function remember(r:ArtworkRun){localStorage.setItem(pointer,r.runId);if(localStorage.getItem(pointer)!==r.runId)throw new Error("无法保留原运行编号");setRunId(r.runId)}
- async function send(intent:ArtworkIntent,replay=false){
-  if(flight.current||!active.current||!pending.ready)return;
-  flight.current=true;setBusy(true);setFailure(undefined);const abort=new AbortController();controller.current=abort;
-  try{pending.persist(intent);const result=await writeArtwork(scope,intent,abort.signal);if(!active.current)return;
-   if(intent.kind==="start"&&(result.contextId!==intent.body.contextId||result.requestKey!==intent.key)||intent.kind!=="start"&&result.runId!==intent.runId)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
-   remember(result);pending.clear(intent);if(result.runId===runId)await run.refetch();
-  }catch(error){if(active.current){setFailure(error);if(!replay&&error instanceof MarketAPIError&&error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status))pending.clear(intent)}}finally{flight.current=false;if(active.current)setBusy(false)}
+ function stillPending(intent:ArtworkIntent) {
+  try{
+   if(JSON.stringify(pending.read())===JSON.stringify(artworkIntentSchema.parse(intent)))return true;
+  }catch{/* The storage subscriber will surface unreadable records. */}
+  window.dispatchEvent(new Event("resource-pending"));
+  return false;
  }
- async function verify(){const i=pending.command;if(!i||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);try{
-  const result=i.kind==="start"?await readArtworkByKey(scope,i.body.contextId,i.key):await readArtworkRun(scope,i.runId);if(!active.current)return;
-  if(i.kind==="start"&&(result.contextId!==i.body.contextId||result.requestKey!==i.key)||i.kind!=="start"&&result.runId!==i.runId)throw new MarketAPIError("OUTCOME_UNKNOWN",502);
-  remember(result);
-  const accepted=i.kind==="start"&&result.confirmationActionId===i.key&&!["planning","awaiting_plan_approval","executing"].includes(result.status)||(i.kind==="save"||i.kind==="resume")&&(result.saved||result.pendingCommand?.ActionID===i.key)||i.kind==="cancel"&&result.status==="cancelled";
-  if(accepted)pending.clear(i);else setFailure(new Error("原请求尚未核实，可再次读取或明确重试同一请求。"));if(result.runId===runId)await run.refetch();
- }catch(error){if(active.current)setFailure(error)}finally{flight.current=false;if(active.current)setBusy(false)}}
+ async function send(intent:ArtworkIntent,replay=false){
+  if(flight.current||!active.current||!pending.ready||replay&&(!canRetry||!stillPending(intent)))return;
+  flight.current=true;setBusy(true);setFailure(undefined);const abort=new AbortController();controller.current=abort;
+  try{
+   if(!replay){
+    try{pending.persist(intent)}catch{
+     window.dispatchEvent(new Event("resource-pending"));
+     setFailure(new Error("无法保留这次操作，请检查浏览器存储和其他页面的待核实请求。"));return;
+    }
+   }
+   const result=await writeArtwork(scope,intent,abort.signal);
+   if(!active.current||!stillPending(intent))return;
+   if(!matchesIntent(intent,result))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
+   remember(result);pending.clear(intent);if(result.runId===runId)await run.refetch();
+  }catch(error){
+   if(active.current&&stillPending(intent)){
+    setFailure(error);
+    if(error instanceof MarketAPIError&&error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status)){
+     if(replay)setBlockedKey(intent.key);else pending.clear(intent);
+    }
+   }
+  }finally{flight.current=false;if(active.current)setBusy(false)}
+ }
+ async function verify(){
+  if(!original||flight.current||!stillPending(original))return;
+  flight.current=true;setBusy(true);setFailure(undefined);
+  const abort=new AbortController();controller.current=abort;
+  try{
+   const result=original.kind==="start"?await readArtworkByKey(scope,original.body.contextId,original.key,abort.signal):await readArtworkRun(scope,original.runId,abort.signal);
+   if(!active.current||!stillPending(original))return;
+   if(!matchesIntent(original,result)){
+    setBlockedKey(original.key);
+    throw new Error("读取的图案或计划与原操作不一致，已保留原请求。");
+   }
+   setBlockedKey(undefined);
+   if(original.kind==="start")setVerifiedStart(result);
+   remember(result);
+   if(originalObserved(original,result))pending.clear(original);
+   else setFailure("unresolved");
+   if(result.runId===runId)await run.refetch();
+  }catch(error){
+   if(active.current&&stillPending(original)){
+    if(error instanceof MarketAPIError&&[401,403,409,412].includes(error.status))setBlockedKey(original.key);
+    setFailure(error);
+   }
+  }finally{flight.current=false;if(active.current)setBusy(false)}
+ }
  // The management list is paged. An explicit choice is an immutable version,
  // independent of the current page and of subsequent changes to its head.
  const chosen = template === "archived" ? null : template;
@@ -67,8 +182,9 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    .map(({templateId, version, name}) => ({templateId, version, name}));
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
  const [manualRoute,setManualRoute]=useState<string | null>(null);
+ const enabled=entry.agent.activation==="ENABLED"&&entry.canUse;
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
-  enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,staleTime:0,retry:false,refetchOnWindowFocus:false});
+  enabled:enabled&&(!runId||!!start),staleTime:0,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
  const selected=models.isSuccess?models.data.selected:undefined;
  const source=models.isSuccess?models.data.selectionSource:undefined;
@@ -79,15 +195,36 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const defaultAvailable=models.isSuccess&&models.data.defaultAvailable;
  const stale=!!modelRoute&&!modelChoice;
  const unavailable=source==="unavailable"||!!selected&&!savedChoice;
- const newAllowed=template!=="archived"&&entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&models.isSuccess&&!models.isFetching&&(defaultAvailable||!!modelChoice);
+ const writableMode=enabled&&mode.isSuccess&&!mode.isFetching&&mode.data.mode!=="read_only";
+ const mayGenerate=writableMode&&models.isSuccess&&!models.isFetching;
+ const newAllowed=template!=="archived"&&!locked&&mayGenerate&&!stale&&(defaultAvailable||!!modelChoice);
+ const originalRoute=start?.body.route;
+ const originalModel=originalRoute?choices.find(o=>o.route?.BindingID===originalRoute.BindingID&&o.route.RevisionID===originalRoute.RevisionID):undefined;
+ // An enterprise preselection applies only to a new design. A replay uses the original route, including an omitted binding.
+ const originalModelAvailable=originalRoute?!!originalModel:defaultAvailable;
+ const archived=templates.some(t=>t.templateId===start?.body.template?.templateId&&t.lifecycle==="ARCHIVED");
+ const canRetry=!!original&&blockedKey!==original.key&&(original.kind==="start"
+  ?mayGenerate&&mode.data?.revision===original.body.expectedModeRevision&&!archived&&(!runId||!!current?.generationAllowed)&&originalModelAvailable
+  :!run.isFetching&&canRetryCommand(original,current,writableMode&&mode.data?.revision===current?.modeRevision));
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
-  <h2>AI 生成新图案</h2><p>输入主题和设计要求，生成一张全新图案。确认保存作品后，继续模板布局与效果图。</p>
-  {failure?<p role="alert">{failure instanceof Error&&!(failure instanceof MarketAPIError)?failure.message:configurationError(failure)}</p>:null}
+  <h2>AI 生成新图案</h2>
+  {!original&&<p>输入主题和设计要求，生成一张全新图案。确认保存作品后，继续模板布局与效果图。</p>}
+  {failure&&failure!=="unresolved"?<p role="alert">{failure instanceof MarketAPIError&&original?"暂时无法确认图案操作的结果，已保留原请求。":failure instanceof Error&&!(failure instanceof MarketAPIError)?failure.message:configurationError(failure)}</p>:null}
   {restored==="unreadable"?<p role="alert">原运行记录暂不可读，请恢复浏览器存储。</p>:null}
   {pending.error?<p role="alert">原请求记录不可用，请恢复浏览器存储后核实。</p>:null}
-  {pending.command?<div className={styles.actions}><p role="status">原请求编号：{pending.command.key}。结果未核实前不会创建另一请求。</p><Button disabled={busy} onClick={()=>void verify()}>核实原操作</Button><Button variant="outline" disabled={busy} onClick={()=>void send(pending.command!,true)}>重试同一请求</Button></div>:null}
-  {!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const body=artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId:crypto.randomUUID(),expectedModeRevision:mode.data.revision,...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
+  {original&&<section className={styles.recovery} aria-label="待核实的图案操作">
+   <ArtworkIntentDetails intent={original} templates={templates} model={originalModel}/>
+   {start&&models.isSuccess&&!models.isFetching&&!originalModelAvailable&&<p>无法确认原生图模型仍可用，只能核实原操作，不会改用当前企业默认模型。</p>}
+   <p role="status">原请求编号 {original.key}。结果未核实前不会创建另一请求。</p>
+   {failure==="unresolved"&&canRetry&&<p>原请求尚未核实，可再次读取或明确重试同一请求。</p>}
+   {!busy&&!canRetry&&<p>尚未确认当前权限、配置或图案状态仍适用于原请求。可先核实原操作，暂不能重试。</p>}
+   <div className={styles.actions}>
+    <Button disabled={busy} onClick={()=>void verify()}>核实原操作</Button>
+    <Button variant="outline" disabled={busy||!canRetry} onClick={()=>void send(original,true)}>重试同一请求</Button>
+   </div>
+  </section>}
+  {!original&&!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const body=artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId:crypto.randomUUID(),expectedModeRevision:mode.data.revision,...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
    <label>图案主题<Input required maxLength={512} value={theme} disabled={locked} onChange={e=>setTheme(e.target.value)} placeholder="例如：水彩风格的森林小狐狸"/></label>
    <label>设计要求<textarea value={requirements} maxLength={4096} disabled={locked} onChange={e=>setRequirements(e.target.value)} placeholder="构图、配色、需要避免的元素…"/></label>
    <label>原创图案模板<select value={template === "archived" ? "archived" : template ? templateKey(template) : ""} disabled={locked} onChange={e=>{
@@ -112,8 +249,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
    {modelChoice&&<div className={styles.modelCost}>
     <strong>{modelRoute===savedValue?"企业默认":"本次选用"} · {modelChoice.model}</strong>
-    <p>{modelChoice.quality==="low"&&modelChoice.provider?"向 "+imageProviderName(modelChoice.provider)+" 发送主题和设计要求，使用 low 画质。"+imageAbilityCharge(modelChoice.unitVersion,modelChoice.points,modelChoice.provider):
-     modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>
+    <p>{charge(modelChoice)}</p>
    </div>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>
    <Button type="submit" disabled={!newAllowed}>生成一张图案</Button>

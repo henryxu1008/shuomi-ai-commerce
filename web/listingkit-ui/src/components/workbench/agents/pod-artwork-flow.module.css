@@ -18,3 +18,8 @@
   .preview button { min-height: 200px; }
 }
 @media(max-width:760px){.result{grid-template-columns:1fr}.panel{padding:16px}.preview button{min-height:240px}}
+.recovery{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}
+.details{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;font-size:var(--body-text-size)}
+.details dt{color:var(--console-muted,var(--muted-foreground))}
+.details dd{white-space:pre-wrap;margin:0}
+@media(max-width:500px){.details{grid-template-columns:minmax(0,1fr);gap:4px}.details dd{margin-bottom:6px}}

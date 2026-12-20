@@ -1,5 +1,5 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
-import {render,screen,waitFor,cleanup,fireEvent} from "@testing-library/react";
+import {act,render,screen,waitFor,cleanup,fireEvent} from "@testing-library/react";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import type {ArtworkRun} from "@/lib/contracts/pod-artwork";
@@ -11,7 +11,7 @@ const scope={userId:"actor",organizationId:"org"};
 const entry:CatalogEntry={agent:{agentId:"pod.design.agent",activation:"ENABLED",revision:"1",activationEpoch:"1",defaultTemplate:{templateId:template,revision:"1"},updatedAt:"2026-10-14T00:00:00Z"},name:"POD设计智能体",description:"原创图案",definitionVersion:"v1.0.0",parameterSchema:"pod-artwork-config-v1",canConfigure:true,canUse:true,canReadRuns:true,capabilities:[]};
 let current:ArtworkRun;let post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();
 beforeEach(()=>{localStorage.clear();post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();current={runId,requestKey:id,contextId:id,theme:"森林狐狸",requirements:"水彩风格",status:"awaiting_plan_approval",planRevision:1,planDigest:"a".repeat(64),quoteDigest:"b".repeat(64),unitVersion:"ai-micropoint-v1",points:"12000000",settledPoints:"0",candidates:[],resultDigest:"",confirmationActionId:"",generationAdmitted:false,generationAllowed:true,saveAvailable:false,saved:null,mode:"default",modeRevision:"0",template:{templateId:template,revision:"1"},block:null,pendingCommand:null,recoverableEffects:[]};
-vi.stubGlobal("fetch",vi.fn(async(url,init)=>{const path=String(url);if(path.endsWith("/model-options"))return Response.json({defaultAvailable:true,options:[]});if(path.includes("execution-modes"))return Response.json({subject:{kind:"registered_agent",id:"pod.design.agent"},definition:{id:"pod.design.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:true,updatedAt:"2026-10-14T00:00:00Z",updatedBy:""});if(path.includes("recent-runs"))return Response.json({items:[],nextCursor:""});if(init?.method==="POST"){post(path,JSON.parse(init.body),init.headers);if(path.endsWith("start")){const b=JSON.parse(init.body);current.contextId=b.contextId;current.requestKey=new Headers(init.headers).get("Idempotency-Key")!;current.status="awaiting_final_approval";current.confirmationActionId=new Headers(init.headers).get("Idempotency-Key")!;current.generationAdmitted=true;current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];current.resultDigest="d".repeat(64);current.saveAvailable=true}if(path.endsWith("save")){current.status="completed";current.saveAvailable=false;current.saved={operationId:id,batchId:id,itemId,productKey:"product",publicationId:id,sourceVersion:"1",artifactHash:"c".repeat(64)}}}return Response.json(structuredClone(current))}));});
+vi.stubGlobal("fetch",vi.fn(async(url,init)=>{const path=String(url);if(path.endsWith("/model-options"))return Response.json({defaultAvailable:true,options:[]});if(path.includes("execution-modes"))return Response.json({subject:{kind:"registered_agent",id:"pod.design.agent"},definition:{id:"pod.design.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:true,updatedAt:"2026-10-14T00:00:00Z",updatedBy:""});if(path.includes("recent-runs"))return Response.json({items:[],nextCursor:""});if(init?.method==="POST"){post(path,JSON.parse(init.body),init.headers);if(path.endsWith("start")){const b=JSON.parse(init.body);current.contextId=b.contextId;current.theme=b.theme;current.requirements=b.requirements;current.template=b.template??current.template;current.requestKey=new Headers(init.headers).get("Idempotency-Key")!;current.status="awaiting_final_approval";current.confirmationActionId=new Headers(init.headers).get("Idempotency-Key")!;current.generationAdmitted=true;current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];current.resultDigest="d".repeat(64);current.saveAvailable=true}if(path.endsWith("save")){current.status="completed";current.saveAvailable=false;current.saved={operationId:id,batchId:id,itemId,productKey:"product",publicationId:id,sourceVersion:"1",artifactHash:"c".repeat(64)}}}return Response.json(structuredClone(current))}));});
 afterEach(()=>{cleanup();vi.unstubAllGlobals()});
 
 it("blocks a new artwork command when model lookup fails",async()=>{
@@ -136,6 +136,190 @@ it.each(["unavailable","changed"])("requires an explicit choice for %s defaults"
  expect(post).not.toHaveBeenCalled();
 });
 function mount(podAvailable=true,value=entry,staleTime=0){const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
+
+const pendingKey=`resource.pending:${JSON.stringify([scope.userId,scope.organizationId,"pod-artwork-start-v1"])}`;
+const pointer=`pod.artwork.last:${JSON.stringify([scope.userId,scope.organizationId])}`;
+const start={kind:"start",key:id,body:{contextId:id,theme:"森林狐狸",requirements:"水彩风格",expectedModeRevision:"0"}};
+const originalRoute={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
+
+it.each(["enterprise","manual","removed","unbound"])("keeps the original %s route after an enterprise default change",async scenario=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const next={BindingID:"generation-22222222-2222-8222-8222-222222222222",RevisionID:"version-b"};
+ const option={ability:"generation",provider:"bailian",quality:"auto",resolution:"1024x1024",channelName:"百炼北京",unitVersion:"ai-micropoint-v1",points:"10000000"};
+ const existing={...option,model:"original-image",route:originalRoute,unitVersion:"provider-image-count-v1",points:"0"};
+ const replacement={...option,model:"other-image",route:next};
+ let reopened=false;
+ const writes:{key:string|null;body:unknown}[]=[];
+ vi.mocked(fetch).mockImplementation(async(url,init)=>{
+  if(String(url).endsWith("/model-options")){
+   if(!reopened&&scenario==="unbound")return Response.json({defaultAvailable:true,options:[]});
+   return Response.json({defaultAvailable:false,selectionSource:"enterprise",
+    selected:reopened||scenario==="manual"?next:originalRoute,
+    options:reopened&&scenario==="removed"?[replacement]:[replacement,existing]});
+  }
+  if(init?.method==="POST"){
+   writes.push({key:new Headers(init.headers).get("Idempotency-Key"),body:JSON.parse(String(init.body))});
+   return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+  }
+  return base(url,init);
+ });
+ mount();
+ fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"蓝色狐狸"}});
+ const submit=screen.getByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(submit).toBeEnabled());
+ if(scenario==="manual")fireEvent.change(screen.getByLabelText("生图模型"),{target:{value:originalRoute.BindingID+"/"+originalRoute.RevisionID}});
+ fireEvent.click(submit);
+ await waitFor(()=>expect(writes).toHaveLength(1));
+ expect(writes[0].key).toBeTruthy();
+ if(scenario==="unbound")expect(writes[0].body).not.toHaveProperty("route");
+ else expect(writes[0].body).toMatchObject({route:originalRoute});
+ cleanup();
+ reopened=true;
+ mount();
+ const details=await screen.findByRole("region",{name:"待核实的图案操作"});
+ const retry=screen.getByRole("button",{name:"重试同一请求"});
+ expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled();
+ if(scenario==="removed"||scenario==="unbound"){
+  await screen.findByText(/不会改用当前企业默认模型/);
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(writes).toHaveLength(1);
+ }else{
+  await waitFor(()=>expect(retry).toBeEnabled());
+  expect(details).toHaveTextContent("original-image");
+  expect(details).toHaveTextContent("企业直接向服务商付费");
+  fireEvent.click(retry);
+  await waitFor(()=>expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual(writes[0]);
+ }
+ expect(details).not.toHaveTextContent("other-image");
+});
+
+it.each(["original","changed route","read only","permission","mode revision","disabled"])("restores the original model and checks authority for %s",async scenario=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const original={...start,body:{...start.body,template:{templateId:template,revision:"7"},route:originalRoute}};
+ localStorage.setItem(pendingKey,JSON.stringify(original));
+ localStorage.setItem(pointer,itemId);
+ vi.mocked(fetch).mockImplementation(async(url,init)=>{
+  const route=scenario==="changed route"?{...originalRoute,RevisionID:"model-revision-v2"}:originalRoute;
+  if(String(url).endsWith("/model-options"))return Response.json({defaultAvailable:true,options:[{
+   model:scenario==="changed route"?"other-image":"original-image",ability:"generation",channelName:"企业账号",provider:"openai",route,
+   quality:"low",resolution:"1024x1024",unitVersion:"provider-image-count-v1",points:"0",
+  }]});
+  const response=await base(url,init);
+  if(String(url).includes("execution-modes"))return Response.json({...await response.json(),mode:scenario==="read only"?"read_only":"default",revision:scenario==="mode revision"?"1":"0"});
+  return response;
+ });
+ mount(true,{...entry,canUse:scenario!=="permission",agent:{...entry.agent,activation:scenario==="disabled"?"DISABLED":"ENABLED"}});
+ const retry=await screen.findByRole("button",{name:"重试同一请求"});
+ await screen.findByText("暂无当前企业及本人的图案运行。");
+ expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/runs/"+itemId),expect.anything());
+ const details=screen.getByRole("region",{name:"待核实的图案操作"});
+ expect(details).toHaveTextContent(template);
+ expect(details).toHaveTextContent("v7");
+ expect(details).toHaveTextContent(originalRoute.RevisionID);
+ expect(details).not.toHaveTextContent("other-image");
+ expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled();
+ if(scenario==="original"){
+  await waitFor(()=>expect(retry).toBeEnabled());
+  expect(details).toHaveTextContent("original-image");
+  expect(details).toHaveTextContent(/OpenAI.*企业.*不扣/);
+  fireEvent.click(retry);
+  await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1]).toEqual(original.body);
+  expect(new Headers(post.mock.calls[0][2]).get("Idempotency-Key")).toBe(id);
+ }else{
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(post).not.toHaveBeenCalled();
+  expect(localStorage.getItem(pendingKey)).toBe(JSON.stringify(original));
+ }
+});
+
+it.each(["cleared","replaced"])("does not recreate a pending command %s by another tab",async scenario=>{
+ localStorage.setItem(pendingKey,JSON.stringify(start));
+ mount();
+ const retry=await screen.findByRole("button",{name:"重试同一请求"});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ const next=scenario==="cleared"?null:JSON.stringify({...start,key:itemId});
+ if(next)localStorage.setItem(pendingKey,next);else localStorage.removeItem(pendingKey);
+ fireEvent.click(retry);
+ expect(post).not.toHaveBeenCalled();
+ expect(localStorage.getItem(pendingKey)).toBe(next);
+});
+
+it("ignores a late by-key response after another tab replaced the original request",async()=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ let respond!:(response:Response)=>void;
+ const delayed=new Promise<Response>(resolve=>{respond=resolve});
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes("/by-key/")?delayed:base(url,init));
+ localStorage.setItem(pendingKey,JSON.stringify(start));
+ mount();
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ const next=JSON.stringify({...start,key:itemId,body:{...start.body,theme:"新图案"}});
+ localStorage.setItem(pendingKey,next);
+ localStorage.setItem(pointer,template);
+ await act(async()=>respond(Response.json({...current,status:"failed",confirmationActionId:id,generationAdmitted:true})));
+ await screen.findByText("新图案");
+ expect(localStorage.getItem(pendingKey)).toBe(next);
+ expect(localStorage.getItem(pointer)).toBe(template);
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("reads the original admitted result after permission loss without submitting again",async()=>{
+ localStorage.setItem(pendingKey,JSON.stringify(start));
+ Object.assign(current,{status:"awaiting_final_approval",confirmationActionId:id,generationAdmitted:true,generationAllowed:false,
+  candidates:[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}]});
+ mount(true,{...entry,canUse:false});
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("img",{name:"森林狐狸"});
+ expect(localStorage.getItem(pendingKey)).toBeNull();
+ expect(localStorage.getItem(pointer)).toBe(runId);
+ expect(screen.queryByRole("button",{name:"确认并保存作品"})).toBeNull();
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("preserves the original start when a by-key result disagrees on the exact template version",async()=>{
+ const original={...start,body:{...start.body,template:{templateId:template,revision:"2"}}};
+ localStorage.setItem(pendingKey,JSON.stringify(original));
+ Object.assign(current,{status:"failed",confirmationActionId:id,generationAdmitted:true});
+ mount();
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByText(/读取的图案或计划与原操作不一致/);
+ expect(screen.getByRole("button",{name:"重试同一请求"})).toBeDisabled();
+ expect(localStorage.getItem(pendingKey)).toBe(JSON.stringify(original));
+ expect(localStorage.getItem(pointer)).toBeNull();
+ expect(post).not.toHaveBeenCalled();
+});
+
+it.each(["resume","save","recover","cancel"])("never targets another run or a changed %s command",async kind=>{
+ const body={planRevision:1,...kind==="save"?{resultDigest:"c".repeat(64)}:kind==="recover"?{slotId:"artwork",attempt:1}:{}};
+ const original={kind,key:id,runId,body};
+ localStorage.setItem(pendingKey,JSON.stringify(original));
+ localStorage.setItem(pointer,itemId);
+ current.status="blocked";
+ if(kind==="resume")current.pendingCommand={ActionID:template,Kind:"approve_results",Phase:"publication_started",PlanRevision:1};
+ if(kind==="save"){
+  current.status="awaiting_final_approval";current.saveAvailable=true;current.resultDigest="d".repeat(64);
+  current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];
+ }
+ if(kind==="recover")current.recoverableEffects=[{SlotID:"artwork",Attempt:2,Code:"unknown"}];
+ if(kind==="cancel")current.planRevision=2;
+ mount();
+ await screen.findByRole("heading",{name:"森林狐狸"});
+ expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/runs/"+runId),expect.anything());
+ expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/runs/"+itemId),expect.anything());
+ const details=screen.getByRole("region",{name:"待核实的图案操作"});
+ expect(details).toHaveTextContent(runId);
+ expect(details).toHaveTextContent({resume:"继续保存",save:"保存作品",recover:"恢复",cancel:"取消"}[kind]!);
+ const retry=screen.getByRole("button",{name:"重试同一请求"});
+ expect(retry).toBeDisabled();
+ fireEvent.click(retry);
+ fireEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());
+ expect(localStorage.getItem(pendingKey)).toBe(JSON.stringify(original));
+ expect(post).not.toHaveBeenCalled();
+});
 
 it("keeps unavailable-only artwork history distinct from empty history",async()=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
