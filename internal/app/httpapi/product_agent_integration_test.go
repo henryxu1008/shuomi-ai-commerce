@@ -967,7 +967,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	}
 	auth, err := authz.NewListingKitAuthorizer(platformUsers, nil)
 	require.NoError(t, err)
-	if nativeTitle || qwenShared || sharedPlanning != nil {
+	if nativeTitle || qwenShared || sharedPlanning != nil || contentFixture != nil && contentFixture.managedChatProduct != nil {
 		auth.SetRolePolicyReader(acquisitionCurrentPolicies{})
 	}
 	deps.authorizer = auth
@@ -1073,7 +1073,10 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		title.Profile.MaximumCompletionTokens = governed.TitlePilotCompletionTokens
 		title.Profile.PromptVersion = "product-title-agent-v1"
 		title.Profile.OutputSchemaVersion = "product-title-action-v1"
-		if fullRuntime {
+		if contentFixture != nil && contentFixture.managedChatProduct != nil {
+			settings.ContentOnly, settings.ContentImageConfigurationOnly, settings.OwnedTitleOptimization = true, true, true
+			settings.TextPolicies = nil
+		} else if fullRuntime {
 			settings.TextPolicies["B"] = title
 		}
 		if ownedDecision {
@@ -1097,6 +1100,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.MaximumInputBytes = 64 << 10
 		planner.Profile.MaximumCompletionTokens = 512
 		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
+		if contentFixture != nil && contentFixture.setupManagedProduct != nil {
+			contentFixture.setupManagedProduct(t, &settings, f.owner)
+		}
 	}
 	if chatTasks && fullRuntime && !miniRuntime {
 		planner := settings.ContentTextPolicies["B"]

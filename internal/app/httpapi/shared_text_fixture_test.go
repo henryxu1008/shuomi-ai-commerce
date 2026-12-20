@@ -180,10 +180,15 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	catalog, err := qualified.NewCatalog(defs)
 	require.NoError(t, err)
 	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: repo, Prices: prices}
+	if settings.OwnedTitleOptimization {
+		shared.PurposeEnabled = func(org string, _ aicapability.Operation) bool { return org == "B" }
+		shared.ExplicitTitleOrganization = "B"
+		shared.TitleMaximumTokens, shared.TitleMaximumCostMicros, shared.TitleCurrency = settings.Limits.Tokens, settings.Limits.CostMicros, settings.Limits.Currency
+	}
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 	selection := d.SharedModelSelection{SchemaVersion: 1, UnitVersion: aicapability.AIPointMicrounitV1, DefaultChannel: connection.Channel, Text: d.ModelBindingReference{ID: "default", Version: "chat-shared-v1"}, Image: d.ModelBindingReference{ID: "openai-flare", Version: "approved-default-v1"}, Multimodal: d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}}
 	if managedTemplate != "" {
-		channels := installManagedChatChannelFixture(t, ctx, db, repo, catalog, managedTemplate)
+		channels := installManagedChatChannelFixture(t, ctx, db, repo, catalog, managedTemplate, settings.OwnedTitleOptimization)
 		shared.Managed = channels.definitions
 		selection.Text = channels.binding.Reference()
 		if platform {
@@ -276,7 +281,7 @@ type managedChatChannelFixture struct {
 	binding     d.ManagedBinding
 }
 
-func installManagedChatChannelFixture(t *testing.T, ctx context.Context, db *gorm.DB, repo *routestore.Store, catalog *qualified.Catalog, template string) managedChatChannelFixture {
+func installManagedChatChannelFixture(t *testing.T, ctx context.Context, db *gorm.DB, repo *routestore.Store, catalog *qualified.Catalog, template string, sharedTitle bool) managedChatChannelFixture {
 	t.Helper()
 	require.NoError(t, db.Exec(`DO $$ BEGIN
  IF NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='product_agent_runtime') THEN CREATE ROLE product_agent_runtime NOLOGIN; END IF;
@@ -305,7 +310,7 @@ END $$`).Error)
 	definitions := &qualified.ManagedDefinitions{Catalog: catalog, Bindings: repo, Registrations: channels, Metadata: channels}
 	require.True(t, definitions.Supports("B", template))
 	if template == credential.OfficialMiniTemplate {
-		require.False(t, definitions.Supports("B", credential.CompatibleMiniTemplate), "the official title pilot scope still requires its approved route")
+		require.Equal(t, sharedTitle, definitions.Supports("B", credential.CompatibleMiniTemplate), "only the title pilot scope requires its approved route")
 	}
 	cmd := d.ManagedBindingCommand{OrganizationID: "B", ActorID: "admin", ConnectionID: created.Connection.ConnectionID,
 		RequestKey: uuid.NewString(), Input: d.ManagedBindingInput{Action: "attach", ExpectedRevision: created.Connection.Revision}}

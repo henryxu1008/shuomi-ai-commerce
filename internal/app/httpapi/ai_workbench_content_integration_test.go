@@ -172,6 +172,8 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
+	setupManagedProduct func(*testing.T, *ProductAgentDependencies, *gorm.DB)
+	managedChatProduct  func(*testing.T, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, agent.Binding, *atomic.Int32, *atomic.Int32)
 	nativeStartup       func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
 	shopTitleReceipts   *shopTitleFixture
 	descriptionStarted  chan struct{}
@@ -415,7 +417,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			a.config.CurrentTextPolicies = reader
 		}
 	}
-	if fullRuntime {
+	if fullRuntime && (contentFixture == nil || contentFixture.managedChatProduct == nil) {
 		testFullChatApplicationComposition(t, f, m.application.config, deps, db, policy, operationID)
 	}
 	if fullRuntime && miniRuntime {
@@ -488,7 +490,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		secondTenantBinding = &binding
 	}
 	plainOrg := ""
-	if contentFixture != nil && contentFixture.plainReply {
+	if contentFixture != nil && (contentFixture.plainReply || contentFixture.managedChatProduct != nil) {
 		plainOrg = "B"
 		chatTurns = false
 		intentPolicies = nil
@@ -609,6 +611,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	if isAcquisitionTitleRetirementFixture(t) {
 		checkPendingLegacyAcquisitionTitleAtNativeCutover(t, actor, f.owner, app, server, operationID, calls, planningCalls)
+		return
+	}
+	if contentFixture != nil && contentFixture.managedChatProduct != nil {
+		contentFixture.managedChatProduct(t, f, app, server, binding, calls, planningCalls)
 		return
 	}
 	if contentFixture != nil && (secondTenantBinding != nil || contentFixture.plainReply) {
