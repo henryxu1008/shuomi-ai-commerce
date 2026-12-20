@@ -1202,6 +1202,7 @@ it("restores a historical run even when the current source version is unavailabl
  render(<ProductImageSetPanel kind="supply" contextId={operation} effectiveVersion="3" applyReceiptId={templateId} initialRunId={runId}/>);
  fireEvent.click(await screen.findByRole("button",{name:"选择原图 1"}));
  expect(screen.getByRole("img",{name:"拟采用：原图 1"})).toHaveAttribute("src","https://images.test/historical.png");
+ await screen.findByDisplayValue("qwen-image-3.0-pro");
  expect(screen.queryByRole("button",{name:/准备整套图片计划/})).not.toBeInTheDocument();expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
  fireEvent.click(screen.getAllByRole("checkbox",{name:"重新生成此项"})[0]);const regenerate=screen.getByRole("button",{name:"准备所选 1 项的新计划"});await waitFor(()=>expect(regenerate).toBeEnabled());fireEvent.click(regenerate);
  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/regenerate"))).toBe(true));
@@ -1642,6 +1643,42 @@ it("blocks a platform-specific default until its target matches",async()=>{
  expect(prepare).toBeDisabled();
  fireEvent.click(prepare);expect(fetch.mock.calls.some(([url])=>/\/(prepare|regenerate|confirm)$/.test(String(url)))).toBe(false);
 });
+it.each(["templates","default-version","recent","model-options"])("keeps regeneration unavailable while waiting for %s",async gate=>{
+ const parent=sheinProjection(),real=fetch.getMockImplementation()!;
+ let release!:()=>void,reached=false,versions=0;
+ const blocked=new Promise<void>(resolve=>{release=resolve});
+ fetch.mockImplementation(async(url,init)=>{
+  const path=new URL(String(url),"http://localhost").pathname;
+  if(path.endsWith("/requirements"))return Response.json(sheinRequirements);
+  if(path.endsWith(`/runs/${runId}`))return Response.json(parent);
+  if(path.endsWith("/regenerate"))return Response.json(state,{status:201});
+  if(path.includes("/revisions/"))versions++;
+  if(gate==="templates"&&path.endsWith("/templates")||gate==="default-version"&&path.includes("/revisions/")&&versions===2||
+     gate==="recent"&&path.endsWith("/images/runs")||gate==="model-options"&&path.endsWith("/model-options")){
+   reached=true;await blocked;
+  }
+  return real(url,init);
+ });
+ const writes=()=>fetch.mock.calls.filter(([url])=>/\/(prepare|regenerate|confirm)$/.test(String(url)));
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await waitFor(()=>expect(reached).toBe(true));
+ await screen.findByText(/规则 current-official-rules/);
+ const slot=screen.getAllByRole("checkbox",{name:"重新生成此项"})[0];
+ fireEvent.click(slot);
+ fireEvent.change(within(slot.closest("article")!).getByLabelText("官方图片位置"),{target:{value:"spu:0:0"}});
+ const prepare=screen.getByRole("button",{name:"准备所选 1 项的新计划"});
+ try{
+  expect(prepare).toBeDisabled();
+  fireEvent.click(prepare);
+  expect(writes()).toHaveLength(0);
+ }finally{await act(async()=>release())}
+ await waitFor(()=>expect(prepare).toBeEnabled());
+ expect(writes()).toHaveLength(0);
+ fireEvent.click(prepare);
+ await waitFor(()=>expect(writes()).toHaveLength(1));
+ expect(String(writes()[0][0])).toMatch(/\/regenerate$/);
+ expect(JSON.parse(String(writes()[0][1]!.body)).officialPlacements).toEqual({main:officialPlacement});
+});
 it.each(["prepare","regenerate"] as const)("enforces the official per-type maximum before %s",async(action)=>{
  const p=sheinProjection(),real=fetch.getMockImplementation()!;
  const rules={...sheinRequirements,groups:[{...sheinRequirements.groups[0],types:[...sheinRequirements.groups[0].types,{type:5,minimum:0,maximum:1,nativeCompatible:true}]}]};
@@ -1652,6 +1689,7 @@ it.each(["prepare","regenerate"] as const)("enforces the official per-type maxim
   fireEvent.click(screen.getByRole("button",{name:"读取当前图片规则"}));
  }
  await screen.findByText(/规则 current-official-rules/);
+ await screen.findByDisplayValue("qwen-image-3.0-pro");
  let positions:HTMLElement[],sorts:HTMLElement[],types:HTMLElement[];
  if(action==="regenerate"){
   const slots=screen.getAllByRole("checkbox",{name:"重新生成此项"});slots.forEach(slot=>fireEvent.click(slot));
@@ -1682,6 +1720,7 @@ it.each(["prepare","regenerate"] as const)("requires unique official group sorts
   fireEvent.click(screen.getByRole("button",{name:"读取当前图片规则"}));
  }
  await screen.findByText(/规则 current-official-rules/);
+ await screen.findByDisplayValue("qwen-image-3.0-pro");
  let positions:HTMLElement[],sorts:HTMLElement[],types:HTMLElement[];
  if(action==="regenerate"){
   const slots=screen.getAllByRole("checkbox",{name:"重新生成此项"});slots.forEach(slot=>fireEvent.click(slot));

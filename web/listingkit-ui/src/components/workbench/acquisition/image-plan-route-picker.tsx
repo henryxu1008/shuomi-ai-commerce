@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useState,type ReactNode} from "react";
+import {useEffect,useLayoutEffect,useState,type ReactNode} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
@@ -39,7 +39,10 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  const provider=imageProviderName(selected?.provider??"grsai");
  const showChoices=hasPlatform||options.some(option=>option.unitVersion===providerImageUsageUnit);
  const defaultModel=options.find(option=>!option.route);
- useEffect(()=>onValidity(valid),[valid,onValidity]);
+ useLayoutEffect(()=>{
+  onValidity(valid);
+  return ()=>onValidity(false);
+ },[valid,onValidity]);
  const maximumReferences=selected?.maximumReferences??1;
  useEffect(()=>onOwnedSelection?.(owned,openAI?"openai":editing&&owned?(selected.provider==="bailian"?"bailian":"image"):owned&&!toapis?"grsai":undefined,platformSelected,maximumReferences),[owned,toapis,openAI,editing,selected?.provider,platformSelected,maximumReferences,onOwnedSelection]);
  useEffect(()=>{if(preferPlatformDefault&&!value&&!hasEnterpriseOpenAI&&!disabled&&platformDefault?.route)onChange(platformDefault.route)},[preferPlatformDefault,value,hasEnterpriseOpenAI,disabled,platformDefault,onChange]);
