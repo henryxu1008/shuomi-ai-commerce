@@ -75,7 +75,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  useEffect(()=>{savedCallback.current=onSaved},[onSaved]);
  const [entry,setEntry]=useState<z.infer<typeof catalogEntrySchema>>(),[templates,setTemplates]=useState<ImageAgentTemplate[]>([]),[cursor,setCursor]=useState("");
  const [template,setTemplate]=useState<ImageAgentTemplate>(),[sources,setSources]=useState<z.infer<typeof imageSetSourcesSchema>>(),[run,setRun]=useState<ImageSetRun>();
- const [routeDraft,setRouteDraft]=useState<ImageRouteSelection|null|undefined>(),[routeReady,setRouteReady]=useState(true),[routeNonce,setRouteNonce]=useState(0);
+ const [routeDraft,setRouteDraft]=useState<ImageRouteSelection|null|undefined>(),[routeValid,setRouteReady]=useState(false),[routeNonce,setRouteNonce]=useState(0);
  const [outdatedReferencePlans,setOutdatedReferencePlans]=useState<ReadonlySet<string>>(()=>new Set());
  const outdatedReferencePlan=!!run&&outdatedReferencePlans.has(run.planDigest);
  const invalidateReferencePreview=useCallback(()=>{
@@ -173,6 +173,9 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const executionDisabled=run?.modeUnavailableReason==="EXECUTION_DISABLED";
  const activation=memberRead?memberSettings?.activation:entry?.agent.activation;
  const canReadQuote=memberRead?activation==="ENABLED":!!entry?.canUse;
+ // A restored run can be visible before the route picker has even mounted.
+ const showRoutePicker=!loading&&canReadQuote&&!!(sources||runSources);
+ const routeReady=showRoutePicker&&routeValid;
  const mayStartSeparatePlan=imageWriteAllowed&&!executionDisabled&&activation==="ENABLED"&&canReadQuote&&
   !!executionMode&&executionMode.mode!=="read_only"&&kind==="supply"&&platform==="product"&&
   run?.status==="blocked"&&run.generationAdmitted&&run.unitVersion===providerImageUsageUnit&&
@@ -273,10 +276,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     const restoredIntent=saved?parseImageIntent(saved):undefined;
     if(restoredIntent){savedIntentRaw.current=saved;setIntent(restoredIntent)}
     else if(saved)localStorage.removeItem(storageKey+":intent");
-    if(memberRead){
-     setLoading(true);
-     setMemberSettings(undefined);
-    }
+    setLoading(true);
+    if(memberRead)setMemberSettings(undefined);
     const request={signal:controller.signal,query:settingsQuery};
     let currentSettings:z.infer<typeof imageMemberSettingsSchema>|undefined;
     if(memberRead){
@@ -657,7 +658,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
    <p>原任务仍待核实，GRSai 仍可能扣费。另建的计划需要单独确认。</p>
    <Button disabled={locked} variant="outline" onClick={()=>editSeparatePlan(!editingSeparatePlan)}>{editingSeparatePlan?"取消另建":"另建生成计划"}</Button>
   </section>:null}
-  {!loading&&sources&&canReadQuote?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} ownProduct={ownProduct} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
+  {showRoutePicker?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} ownProduct={ownProduct} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
   {!loading&&memberRead&&activation==="ENABLED"&&!templates.length&&!template?<p className="text-sm text-muted-foreground">暂无可用的商品图片模板，请联系企业管理员添加。</p>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>
