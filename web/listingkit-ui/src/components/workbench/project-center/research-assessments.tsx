@@ -98,12 +98,7 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
    <p>{selected.detail.input.channel} · {selected.detail.input.fulfillment} · {selected.detail.input.specification} · 采购意向 {selected.detail.input.quantity||"待补"} 件</p>
    <p>原商品 v{selected.detail.market.version} · 货源绑定 {selected.detail.supplierBinding} · {selected.detail.ruleVersion}</p>
    {selected.detail.supplierReview&&<p>原核对 SKU：{selected.detail.supplierSkuId} · {selected.detail.supplierQuantity} 件 · 原货源 v{selected.detail.supplierVersion}。规格说明和费用属于手工假设，不修改这份核对。</p>}
-   <details><summary>记录中的完整条件</summary><dl>
-    <dt>假设售价 / 退款概率</dt><dd>{selected.detail.input.price||"未知"} USD / {selected.detail.input.refundRate||"未知"}%</dd>
-    <dt>销售依据</dt><dd>{selected.detail.input.salesBasis.source||"待补"} · {selected.detail.input.salesBasis.asOf||"待补"}</dd>
-    <dt>采购币种 / 人工汇率</dt><dd>{selected.detail.input.purchaseCurrency} / {selected.detail.input.exchangeRate||"未使用"} · {selected.detail.input.exchangeBasis.source} · {selected.detail.input.exchangeBasis.asOf}</dd>
-    {(["completed","refunded"] as const).map(name=><div key={name}><dt>{name==="completed"?"正常成交":"全额退款"} · {selected.detail!.input[name].basis.source} · {selected.detail!.input[name].basis.asOf}</dt>{costFields.map(field=>{const value=selected.detail!.input[name].costs[field];return <dd key={field}>{costFieldLabels[field]}：{value.kind==="value"?value.value||"未知":"不适用 · "+value.reason}{value.kind==="value"&&value.basis?" · "+value.basis.source+" · "+value.basis.asOf:""}</dd>})}</div>)}
-   </dl></details>
+   <AssessmentConditions input={selected.detail.input}/>
    <PreviewResult result={selected.detail.result}/>
    {canWrite&&<Button type="button" variant="outline" onClick={()=>{setSelected(undefined);onChoose(undefined)}}>本次不引用经营评估</Button>}
   </section>}
@@ -115,4 +110,15 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
   </div>)}
   <div className="flex gap-2">{page.nextBefore&&<Button variant="outline" onClick={()=>setBefore(page.nextBefore)}>更早的评估</Button>}{before&&<Button variant="outline" onClick={()=>setBefore(undefined)}>返回最近评估</Button>}<Button variant="ghost" onClick={()=>{setSelected(undefined);onChoose(undefined);setRefresh(v=>v+1)}}>重新读取评估</Button></div>
  </section>
+}
+
+export function AssessmentConditions({input}:{input:CostDraft}){
+ return (
+   <details><summary>记录中的完整条件</summary><dl>
+    <dt>假设售价 / 退款概率</dt><dd>{input.price?input.price+" USD":"未知"} / {input.refundRate?input.refundRate+"%":"未知"}</dd>
+    <dt>销售依据</dt><dd>{input.salesBasis.source||"待补"} · {input.salesBasis.asOf||"待补"}</dd>
+    <dt>采购币种 / 人工汇率</dt><dd>{input.purchaseCurrency} / {input.exchangeRate||"未使用"} · {input.exchangeBasis.source} · {input.exchangeBasis.asOf}</dd>
+    {(["completed","refunded"] as const).map(name=><div key={name}><dt>{name==="completed"?"正常成交":"全额退款"} · {input[name].basis.source} · {input[name].basis.asOf}</dt>{costFields.map(field=>{const value=input[name].costs[field];return <dd key={field}>{costFieldLabels[field]}：{value.kind==="value"?value.value||"未知":"不适用 · "+value.reason}{value.kind==="value"&&value.basis?" · "+value.basis.source+" · "+value.basis.asOf:""}</dd>})}</div>)}
+   </dl></details>
+ );
 }

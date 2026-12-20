@@ -3,6 +3,7 @@ import {render,screen,fireEvent,waitFor,cleanup} from "@testing-library/react";
 import {readFileSync} from "node:fs";
 import {webcrypto} from "node:crypto";
 import {ResearchPanel} from "./research-panel";
+import * as collection from "@/lib/api/product-collection";
 import {ResearchError} from "@/lib/api/market-research";
 import {researchPage} from "@/lib/contracts/market-research";
 import {blankCostDraft} from "@/lib/workbench/research-cost-preview";
@@ -356,4 +357,126 @@ it("keeps a lost assessment save in the existing session journal and reconciles 
  mock.read.mockImplementation(async(_scope,_project,_schema,_signal,options)=>options?.lookup?{key:sent.key,candidateIds:[id],revisions:{[id]:3},replayed:true,assessmentRef:{assessmentId:sent.key,revision:1,inputHash:"a".repeat(64),contextHash:"b".repeat(64)}}:options?.assessment?{items:[]}:{items:[{...candidate,assessment:true}],incomplete:false});
  render(<ResearchPanel {...props}/>);fireEvent.click(await screen.findByRole("button",{name:"查询操作结果"}));
  await waitFor(()=>expect(sessionStorage.getItem(storageKey)).toBeNull());expect(mock.read.mock.calls.filter(call=>call[4]?.intent)).toHaveLength(1);expect(mock.read.mock.calls.find(call=>call[4]?.lookup)?.[4].lookup).toBe(sent.key);
+});
+
+it("shows the original assessment, price and currency before retrying the exact session command",async()=>{
+ assessmentReads();const scope={userId:"u",organizationId:"o"};const props={scope,projectId:id,archived:false,view:"selection" as const};
+ const view=render(<ResearchPanel {...props}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"填写经营假设"}));fireEvent.change(screen.getByLabelText("假设售价（USD/件）"),{target:{value:"30"}});fireEvent.click(screen.getByRole("button",{name:"查看参考试算"}));await screen.findByText("资料仍有缺项");
+ fireEvent.click(screen.getByRole("button",{name:"保存本次评估"}));await screen.findByText("上一次操作还没有确认结果。");
+ const sent=mock.read.mock.calls.find(call=>call[4]?.intent)?.[4].intent;
+ expect(sent.body.assessment.cost.price).toBe("30");
+ const storageKey="resource.pending:"+JSON.stringify(["u","o","research",id]);expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(sent);expect(localStorage.getItem(storageKey)).toBeNull();
+ view.unmount();
+
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{if(o?.lookup)throw new ResearchError("NOT_FOUND",404);if(o?.intent)throw new ResearchError("OUTCOME_UNKNOWN",503);return o?.assessment?{items:[]}:{items:[candidate],incomplete:false}});
+ render(<ResearchPanel {...props}/>);fireEvent.click(await screen.findByRole("button",{name:"查询操作结果"}));
+ const retry=await screen.findByRole("button",{name:"按原内容重试"});const disclosure=screen.getByRole("region",{name:"核对原操作"});
+ expect(disclosure).toHaveTextContent("保存本次评估");
+ expect(disclosure).toHaveTextContent("真实保存商品");
+ expect(disclosure).toHaveTextContent("假设售价 30 USD/件");
+ expect(disclosure).toHaveTextContent("采购币种 "+sent.body.assessment.cost.purchaseCurrency);
+ expect(disclosure).toHaveTextContent("商品版本 2");
+ fireEvent.click(retry);await waitFor(()=>expect(mock.read.mock.calls.filter(c=>c[4]?.intent).map(c=>c[4].intent)).toEqual([sent,sent]));
+});
+
+const pendingScope={userId:"u",organizationId:"o"};
+const pendingKey="resource.pending:"+JSON.stringify(["u","o","research",id]);
+const pendingDecision={key:"22222222-2222-4222-8222-222222222222",body:{action:"decide",candidateId:id,expectedRevision:2,evidenceDigest:candidate.evidenceDigest,state:"REJECTED",reason:"运费超出目标"}};
+it.each(["changed","hidden","unavailable","different page","denied"])("masks a pending decision and blocks replay on %s",async scenario=>{
+ sessionStorage.setItem(pendingKey,JSON.stringify(pendingDecision));
+ const item={...candidate,state:"PENDING_CONFIRMATION",revision:scenario==="changed"?3:2,observation:scenario==="hidden"?undefined:candidate.observation};
+ if(scenario==="denied")mock.context.permissions=["workbench.project.manage"];
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{
+  if(o?.lookup)throw new ResearchError("NOT_FOUND",404);
+  if(scenario==="unavailable")throw new ResearchError("DEPENDENCY_UNAVAILABLE",503);
+  return {items:scenario==="different page"?[]:[item],incomplete:false};
+ });
+ render(<ResearchPanel scope={pendingScope} projectId={id} archived={false} view="selection"/>);
+ const check=screen.getByRole("button",{name:"查询操作结果"});
+ fireEvent.click(check);await waitFor(()=>expect(check).toBeEnabled());
+ expect(screen.queryByText(/运费超出目标/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"按原内容重试"})).toBeNull();
+ expect(sessionStorage.getItem(pendingKey)).toBeTruthy();
+ expect(mock.read.mock.calls.every(c=>!c[4]?.intent)).toBe(true);
+});
+
+it("reveals the original decision, reason and evidence and drops an old absence proof on a failed second lookup",async()=>{
+ sessionStorage.setItem(pendingKey,JSON.stringify(pendingDecision));
+ let found=false;
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{
+  if(o?.lookup)throw found?new ResearchError("FORBIDDEN",403):new ResearchError("NOT_FOUND",404);
+  return {items:[{...candidate,state:"PENDING_CONFIRMATION"}],incomplete:false};
+ });
+ render(<ResearchPanel scope={pendingScope} projectId={id} archived={false} view="selection"/>);
+ const check=screen.getByRole("button",{name:"查询操作结果"});
+ fireEvent.click(check);
+ const details=await screen.findByRole("region",{name:"核对原操作"});
+ expect(details).toHaveTextContent("真实保存商品");
+ expect(details).toHaveTextContent("放弃该商品");
+ expect(details).toHaveTextContent("运费超出目标");
+ expect(details).toHaveTextContent("未引用经营评估");
+ found=true;fireEvent.click(check);
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(screen.queryByText(/运费超出目标/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"按原内容重试"})).toBeNull();
+});
+
+it.each(["select","unlink"])("discloses the exact alternative observation before a pending %s",async action=>{
+ const linkId="33333333-3333-4333-8333-333333333333";
+ const command={key:pendingDecision.key,body:{action,candidateId:id,expectedRevision:2,linkId}};
+ sessionStorage.setItem(pendingKey,JSON.stringify(command));
+ const evidence=[{id:linkId,observation:{...candidate.observation,title:"原先操作的资料"}}];
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{
+  if(o?.lookup)throw new ResearchError("NOT_FOUND",404);
+  if(o?.intent)throw new ResearchError("OUTCOME_UNKNOWN",503);
+  return {items:[{...candidate,evidence}],incomplete:false};
+ });
+ render(<ResearchPanel scope={pendingScope} projectId={id} archived={false}/>);
+ fireEvent.click(screen.getByRole("button",{name:"查询操作结果"}));
+ const details=await screen.findByRole("region",{name:"核对原操作"});
+ expect(details).toHaveTextContent("原先操作的资料");
+ expect(details).not.toHaveTextContent("真实保存商品");
+ expect(details).toHaveTextContent(action==="select"?"使用这份资料":"从项目移除资料");
+ fireEvent.click(screen.getByRole("button",{name:"按原内容重试"}));
+ await waitFor(()=>expect(mock.read.mock.calls.find(c=>c[4]?.intent)?.[4].intent).toEqual(command));
+});
+
+it("checks collection ownership and the original item version before linking",async()=>{
+ const item={...candidate.observation.item,title:"原商品",batchId:id,createdAt:"2026-11-02T00:00:00Z",source:{...candidate.observation.item.source,kind:"amazon_data" as const,productKey:id}};
+ const readItem=vi.spyOn(collection,"readCollectionItem").mockResolvedValue({item,product:{}});
+ const command={key:pendingDecision.key,body:{action:"link",selections:[candidate.observation.ref.selection]}};
+ sessionStorage.setItem(pendingKey,JSON.stringify(command));
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{
+  if(o?.lookup)throw new ResearchError("NOT_FOUND",404);
+  return {items:[],incomplete:false};
+ });
+ try{
+  render(<ResearchPanel scope={pendingScope} projectId={id} archived={false}/>);
+  const check=screen.getByRole("button",{name:"查询操作结果"});
+  fireEvent.click(check);
+  expect(await screen.findByRole("region",{name:"核对原操作"})).toHaveTextContent("原商品");
+  readItem.mockResolvedValueOnce({item:{...item,revision:2},product:{}});
+  fireEvent.click(check);
+  await waitFor(()=>expect(check).toBeEnabled());
+  expect(screen.queryByRole("button",{name:"按原内容重试"})).toBeNull();
+  expect(mock.read.mock.calls.every(c=>!c[4]?.intent)).toBe(true);
+ }finally{readItem.mockRestore();}
+});
+
+it("does not disclose the decision reason when its exact assessment is no longer readable",async()=>{
+ const assessmentRef={assessmentId:id,revision:1,inputHash:"a".repeat(64),contextHash:"b".repeat(64)};
+ const command={...pendingDecision,body:{...pendingDecision.body,assessmentRef}};
+ sessionStorage.setItem(pendingKey,JSON.stringify(command));
+ mock.read.mockImplementation(async(_s,_p,_z,_a,o)=>{
+  if(o?.lookup)throw new ResearchError("NOT_FOUND",404);
+  if(o?.assessment)return {id,applicability:"DETAIL_UNAVAILABLE"};
+  return {items:[candidate],incomplete:false};
+ });
+ render(<ResearchPanel scope={pendingScope} projectId={id} archived={false}/>);
+ fireEvent.click(screen.getByRole("button",{name:"查询操作结果"}));
+ await screen.findByText(/尚未核实原商品/);
+ expect(mock.read.mock.calls.some(c=>c[4]?.assessment?.id===id)).toBe(true);
+ expect(screen.queryByText(/运费超出目标/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"按原内容重试"})).toBeNull();
 });
