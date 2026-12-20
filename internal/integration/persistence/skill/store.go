@@ -181,6 +181,10 @@ func (s *Store) Execute(ctx context.Context, c d.Command, resolve d.ResolvePrinc
 				if source.Ref() != *c.Source || !d.Authorized(principal, source, d.Copy) {
 					return d.ErrForbidden
 				}
+				// Only DecideShare can create an organization copy of a personal version.
+				if source.Metadata.Owner.Kind == d.UserOwner && c.Owner.Kind == d.OrganizationOwner {
+					return d.ErrForbidden
+				}
 				if source.Package.Supports(d.ChatTextTarget) && c.Owner.Kind != d.UserOwner {
 					return d.ErrForbidden
 				}
