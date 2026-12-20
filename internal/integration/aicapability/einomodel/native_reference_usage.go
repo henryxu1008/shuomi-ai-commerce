@@ -1,6 +1,11 @@
 package einomodel
 
-import "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+import (
+	"encoding/json"
+
+	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+)
 
 func matchesResponseModel(actual string, cfg GuardConfig) bool {
 	if cfg.ownedText && cfg.Adapter == AdapterOpenAIResponses {
@@ -23,17 +28,18 @@ func observeNativeReferenceUsage(raw []byte, cfg GuardConfig) ObservedUsage {
 			CacheWrite *int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 		Metadata *struct {
-			Prompt     *int64 `json:"promptTokenCount"`
-			Candidates *int64 `json:"candidatesTokenCount"`
-			Thoughts   *int64 `json:"thoughtsTokenCount"`
-			Total      *int64 `json:"totalTokenCount"`
-			ToolPrompt *int64 `json:"toolUsePromptTokenCount"`
+			Prompt     *int64          `json:"promptTokenCount"`
+			Candidates *int64          `json:"candidatesTokenCount"`
+			Thoughts   json.RawMessage `json:"thoughtsTokenCount"`
+			Total      *int64          `json:"totalTokenCount"`
+			ToolPrompt *int64          `json:"toolUsePromptTokenCount"`
 		} `json:"usageMetadata"`
 	}
 	if !decodeOfficialUsage(raw, &envelope) {
 		return ObservedUsage{}
 	}
 	var input, output int64
+	var geminiCandidates *int64
 	switch cfg.Adapter {
 	case AdapterQwenCompatible, AdapterOpenAICompatible:
 		if !matchesResponseModel(envelope.Model, cfg) {
@@ -60,8 +66,13 @@ func observeNativeReferenceUsage(raw []byte, cfg GuardConfig) ObservedUsage {
 		input, output = *u.Prompt, *u.Total-*u.Prompt
 		// Absent thought count is not interpreted as zero: output is derived
 		// from explicit total minus input, so it includes any hidden thoughts.
-		if u.Thoughts != nil && (!observedCounter(u.Thoughts, 1<<30) || *u.Candidates+*u.Thoughts != output) {
-			return ObservedUsage{}
+		if u.Thoughts != nil {
+			var thoughts *int64
+			if !decodeOfficialUsage(u.Thoughts, &thoughts) || thoughts != nil && (!observedCounter(thoughts, 1<<30) || *u.Candidates+*thoughts != output) {
+				return ObservedUsage{}
+			}
+		} else if cfg.Adapter == AdapterGoogleGenerateContent && *u.Candidates < output {
+			geminiCandidates = u.Candidates
 		}
 	default:
 		return ObservedUsage{}
@@ -70,5 +81,17 @@ func observeNativeReferenceUsage(raw []byte, cfg GuardConfig) ObservedUsage {
 		return ObservedUsage{}
 	}
 	return ObservedUsage{PromptTokens: int(input), CompletionTokens: int(output), TotalTokens: int(input + output), Known: true,
-		BillableUsage: &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: input, OutputText: output}}
+		geminiSDKCandidates: geminiCandidates,
+		BillableUsage:       &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: input, OutputText: output}}
+}
+
+func (u ObservedUsage) matchesSDKUsage(adapter AdapterKind, sdk *schema.TokenUsage) bool {
+	if sdk == nil || sdk.PromptTokens != u.PromptTokens || sdk.TotalTokens != u.TotalTokens {
+		return false
+	}
+	// Eino Gemini adds the explicit thought count to candidates. If absent,
+	// the SDK only sees candidates. Billing still uses total minus prompt.
+	return sdk.CompletionTokens == u.CompletionTokens ||
+		adapter == AdapterGoogleGenerateContent && u.geminiSDKCandidates != nil &&
+			int64(sdk.CompletionTokens) == *u.geminiSDKCandidates && sdk.CompletionTokensDetails.ReasoningTokens == 0
 }

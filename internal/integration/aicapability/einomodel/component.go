@@ -240,6 +240,9 @@ type ObservedUsage struct {
 	CompletionTokens int
 	TotalTokens      int
 	Known            bool
+
+	// SDK comparison only. Never substitutes for the raw completion total.
+	geminiSDKCandidates *int64
 }
 
 type GuardedClient struct {
@@ -1009,9 +1012,7 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		return output, ErrUsageUnknown
 	}
 	if guard.decisionRejected.Load() || message == nil || message.Role != schema.Assistant || message.ResponseMeta == nil ||
-		message.ResponseMeta.Usage == nil || message.ResponseMeta.Usage.PromptTokens != usage.PromptTokens ||
-		message.ResponseMeta.Usage.CompletionTokens != usage.CompletionTokens ||
-		message.ResponseMeta.Usage.TotalTokens != usage.TotalTokens ||
+		!usage.matchesSDKUsage(guard.cfg.Adapter, message.ResponseMeta.Usage) ||
 		len(message.ToolCalls) != 0 || message.ToolCallID != "" ||
 		!validComponentTextParts(message, guard.cfg.Adapter) ||
 		message.ReasoningContent != "" || !safeComponentMetadata(message.Extra) ||
