@@ -61,3 +61,116 @@ it("keeps the same key, exact body and CAS after an unknown write and refuses a 
  vi.mocked(ecoRequest).mockResolvedValueOnce({request:request()});await act(async()=>{await result.current.execute(original)});
  const retried=vi.mocked(ecoRequest).mock.calls[1][3]!;expect(new Headers(retried.headers).get("Idempotency-Key")).toBe(key);expect(new Headers(retried.headers).get("If-Match")).toBe('"7"');expect(retried.body).toBe(sent.body);expect(result.current.intent).toBeNull();client.clear();
 });
+
+
+it("never confirms request A from B or another side, shows the exact delivery and consequence on A",async()=>{
+ const {wrapper,client}=harness();
+ const other="22222222-2222-4222-8222-222222222222";
+ vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("OUTCOME_UNKNOWN",503));
+ const original=renderHook(()=>useEcoCommands(scope),{wrapper});
+ await act(async()=>{await original.result.current.json("requests/"+id+"/accept",{deliveryVersion:"4"},"9").catch(()=>undefined)});
+ original.unmount();client.clear();
+ for(const r of [{...request(),id:other},{...request(),side:"provider"}]){
+  vi.mocked(ecoRequest).mockResolvedValue({requests:[r],total:"1"});
+  const v=render(<RequestDetail scope={scope} id={r.id} onClose={()=>undefined}/>,{wrapper});
+  await screen.findByText("原需求");
+  expect(screen.queryByRole("button",{name:"重试原操作"})).not.toBeInTheDocument();
+  v.unmount();client.clear();
+ }
+ vi.mocked(ecoRequest).mockResolvedValue({requests:[request()],total:"1"});
+ render(<RequestDetail scope={scope} id={id} onClose={()=>undefined}/>,{wrapper});
+ const retry=await screen.findByRole("button",{name:"重试原操作"});
+ const text=retry.closest('[role="status"]');
+ expect(text).toHaveTextContent(/验收.*交付版本 4/);
+ expect(text).toHaveTextContent("分账");
+ expect(text).toHaveTextContent("原服务");
+ expect(text).toHaveTextContent("版本 9");
+ expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(1);
+ client.clear();
+});
+
+it("shows the original provider quote with exact cents, scope and terms",async()=>{
+ const {wrapper,client}=harness();
+ context.permissions=["workbench.ecoservices.manage"];
+ vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("OUTCOME_UNKNOWN",503));
+ const original=renderHook(()=>useEcoCommands(scope),{wrapper});
+ const quote={amountMinor:"9007199254740993",scope:"本次服务范围",acceptanceCriteria:"以登记结果为准",deliveryDays:9};
+ await act(async()=>{await original.result.current.json("provider/requests/"+id+"/quote",quote,"2").catch(()=>undefined)});
+ original.unmount();client.clear();
+ vi.mocked(ecoRequest).mockResolvedValue({requests:[{...request(),side:"provider"}],total:"1"});
+ render(<RequestDetail scope={scope} id={id} onClose={()=>undefined}/>,{wrapper});
+ const notice=(await screen.findByRole("button",{name:"重试原操作"})).closest('[role="status"]');
+ expect(notice).toHaveTextContent("¥90071992547409.93");
+ expect(notice).toHaveTextContent("本次服务范围");
+ expect(notice).toHaveTextContent("以登记结果为准");
+ expect(notice).toHaveTextContent("9 天");
+ client.clear();
+});
+
+it("does not attribute the current refund amount to a different reviewed revision",async()=>{
+ const {wrapper,client}=harness(),adminScope={...scope,organizationId:""};
+ context.permissions=["platform.ecoservices.review"];
+ vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("OUTCOME_UNKNOWN",503));
+ const original=renderHook(()=>useEcoCommands(adminScope),{wrapper});
+ await act(async()=>{await original.result.current.json("requests/"+id+"/refund-reject",{refundVersion:"2",reason:"原审核意见"},"6",true).catch(()=>undefined)});
+ original.unmount();client.clear();
+ const r={...request(),refund:{version:"3",amountMinor:"2000",reason:"新退款",buyerConfirmed:true,providerConfirmed:false,state:"NEGOTIATING"}};
+ vi.mocked(ecoRequest).mockResolvedValue({requests:[r],total:"1"});
+ render(<RequestDetail admin scope={adminScope} id={id} onClose={()=>undefined}/>,{wrapper});
+ const notice=(await screen.findByRole("button",{name:"重试原操作"})).closest('[role="status"]');
+ expect(notice).toHaveTextContent("拒绝退款提案版本 2");
+ expect(notice).toHaveTextContent("原审核意见");
+ expect(notice).not.toHaveTextContent("¥20.00");
+ client.clear();
+});
+
+it("only recovers a license inside the application form which receives the upload",async()=>{
+ const {wrapper,client}=harness();context.permissions=["workbench.ecoservices.join"];
+ vi.mocked(ecoRequest).mockResolvedValue({total:"0"});
+ const v=render(<EcoservicesJoin/>,{wrapper});
+ const open=screen.getByRole("button",{name:"提交机构入驻申请 →"});
+ await waitFor(()=>expect(open).toBeEnabled());fireEvent.click(open);
+ vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("OUTCOME_UNKNOWN",503));
+ fireEvent.change(screen.getByLabelText(/私有材料/),{target:{files:[new File(["file"],"执照.png")]}});
+ await screen.findByRole("button",{name:"重试原操作"});
+ v.unmount();render(<EcoservicesJoin/>,{wrapper});
+ expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+ const reopen=screen.getByRole("button",{name:/入驻申请 →/});
+ await waitFor(()=>expect(reopen).toBeEnabled());fireEvent.click(reopen);
+ vi.mocked(ecoRequest).mockResolvedValueOnce({id,parentId:"",parentKind:"APPLICATION",filename:"执照.png",contentType:"image/png",sizeBytes:"4",state:"CONFIRMED"});
+ fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));
+ expect(await screen.findByText("已确认保存 1 份材料")).toBeVisible();
+ expect(screen.getByLabelText("机构法定名称")).toBeEnabled();
+ expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(2);
+ client.clear();
+});
+
+it.each(["pending","unrelated","wrong request"])("keeps the original pending after a %s receipt",async kind=>{
+ const {wrapper,client}=harness();
+ const original=renderHook(()=>useEcoCommands(scope),{wrapper});
+ const other="22222222-2222-4222-8222-222222222222";
+ const form=new FormData();form.set("file",new File(["file"],"执照.png"));
+ const mismatch=kind==="wrong request";
+ const receipt=mismatch?{request:{...request(),id:other}}:{id,parentId:kind==="unrelated"?other:"",parentKind:"APPLICATION",filename:"执照.png",contentType:"image/png",sizeBytes:"4",state:kind==="pending"?"PENDING":"CONFIRMED"};
+ vi.mocked(ecoRequest).mockResolvedValueOnce(receipt);
+ await act(async()=>{await (mismatch?original.result.current.json("requests/"+id+"/accept",{deliveryVersion:"1"},"8"):
+  original.result.current.execute({path:"applications/files",body:form,key:crypto.randomUUID(),output:"file"})).catch(()=>undefined)});
+ expect(original.result.current.intent).toBeTruthy();
+ expect(original.result.current.resolved).toBeNull();
+ client.clear();
+});
+it("keeps the same upload available to all mounted consumers until it resolves",async()=>{
+ const {wrapper,client}=harness();
+ const a=renderHook(()=>useEcoCommands(scope),{wrapper});
+ const b=renderHook(()=>useEcoCommands(scope),{wrapper});
+ const form=new FormData();form.set("file",new File(["file"],"执照.png"));
+ const key=crypto.randomUUID();
+ vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("OUTCOME_UNKNOWN",503));
+ await act(async()=>{await a.result.current.execute({path:"applications/files",body:form,key,output:"file"}).catch(()=>undefined)});
+ await waitFor(()=>expect(b.result.current.intent?.key).toBe(key));
+ expect(localStorage.length).toBe(0);
+ vi.mocked(ecoRequest).mockResolvedValueOnce({id,parentId:"",parentKind:"APPLICATION",filename:"执照.png",contentType:"image/png",sizeBytes:"4",state:"CONFIRMED"});
+ await act(async()=>{await b.result.current.execute(b.result.current.intent!,true)});
+ await waitFor(()=>expect(a.result.current.intent).toBeNull());
+ client.clear();
+});
