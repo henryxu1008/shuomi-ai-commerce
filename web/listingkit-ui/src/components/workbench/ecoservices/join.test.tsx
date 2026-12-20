@@ -6,7 +6,7 @@ import {ecoRequest} from "@/lib/api/ecoservices";
 vi.mock("@/lib/api/ecoservices",async importOriginal=>({...await importOriginal<typeof import("@/lib/api/ecoservices")>(),ecoRequest:vi.fn()}));
 const state=vi.hoisted(()=>({permissions:["workbench.ecoservices.join"],json:vi.fn().mockResolvedValue({})}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({permissions:state.permissions})}));
-vi.mock("./shared",async original=>({...await original<typeof import("./shared")>(),EcoBoundary:({children}:{children:(v:unknown)=>React.ReactNode})=>children({userId:"actor",organizationId:"org"}),useEcoCommands:()=>({notice:null,locked:false,json:state.json}),ReadFailure:()=> <p>读取失败</p>,EcoPagination:()=>null,date:()=>"today"}));
+vi.mock("./shared",async original=>({...await original<typeof import("./shared")>(),EcoBoundary:({children}:{children:(v:unknown)=>React.ReactNode})=>children({userId:"actor",organizationId:"org"}),useEcoCommands:()=>({notice:()=>null,locked:false,json:state.json}),ReadFailure:()=> <p>读取失败</p>,EcoPagination:()=>null,date:()=>"today"}));
 vi.mock("@/components/workbench/resources/resource-dialog",()=>({ResourceDialog:({children}:{children:React.ReactNode})=><div>{children}</div>}));
 vi.mock("./files",()=>({FileLinks:()=>null,FileUpload:()=>null}));
 vi.mock("./merchant",()=>({MerchantOnboarding:()=> <p>商户执行入口</p>}));

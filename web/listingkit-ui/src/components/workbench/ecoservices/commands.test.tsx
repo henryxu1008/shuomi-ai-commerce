@@ -9,6 +9,11 @@ const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"org"
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
 vi.mock("@/lib/api/ecoservices",async original=>({...await original<typeof import("@/lib/api/ecoservices")>(),ecoRequest:vi.fn()}));
 const scope={userId:"actor",organizationId:"org"},id="4841d296-ef14-4c16-8d25-a7667e534feb";
+const created={request:{
+ id:"22222222-2222-4222-8222-222222222222",listingId:id,listingVersion:"1",title:"服务",category:"STORE_OPENING",
+ description:"原需求",fileIds:[],state:"REQUESTED",version:"1",acceptedDeliveryVersion:"0",financialHold:false,
+ financialState:"",financialReason:"",createdAt:"2026-10-08T00:00:00Z",updatedAt:"2026-10-08T00:00:00Z",side:"buyer",
+}};
 function harness(){const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});return {client,wrapper:({children}:{children:ReactNode})=><QueryClientProvider client={client}>{children}</QueryClientProvider>}}
 beforeEach(()=>{
  localStorage.clear();sessionStorage.clear();vi.resetAllMocks();context.user={id:"actor"};context.effectiveOrganization={id:"org"};
@@ -24,7 +29,7 @@ it("restores an ambiguous create in a fresh client, without automatic dispatch o
  const second=harness(),b=renderHook(()=>useEcoCommands(scope),{wrapper:second.wrapper});
  await waitFor(()=>expect(b.result.current.intent).toBeTruthy());expect(ecoRequest).toHaveBeenCalledTimes(1);
  await expect(b.result.current.json("catalog/"+id+"/requests",{description:"不同需求",fileIds:[]})).rejects.toBeTruthy();expect(ecoRequest).toHaveBeenCalledTimes(1);
- vi.mocked(ecoRequest).mockResolvedValueOnce({});await act(async()=>{await b.result.current.execute(b.result.current.intent!)});
+ vi.mocked(ecoRequest).mockResolvedValueOnce(created);await act(async()=>{await b.result.current.execute(b.result.current.intent!)});
  const retry=vi.mocked(ecoRequest).mock.calls[1];expect(retry[1]).toBe(original[1]);expect(retry[3]?.body).toBe(original[3]?.body);expect(new Headers(retry[3]?.headers).get("Idempotency-Key")).toBe(new Headers(original[3]?.headers).get("Idempotency-Key"));
  await waitFor(()=>expect(b.result.current.intent).toBeNull());expect(localStorage.length).toBe(0);second.client.clear();
 });
@@ -35,7 +40,7 @@ it.each([new EcoservicesError("ECOSERVICES_UNAVAILABLE",503),new EcoservicesErro
  await waitFor(()=>expect(b.result.current.intent).toMatchObject({body:'{"deliveryVersion":"3"}',version:"7"}));expect(ecoRequest).toHaveBeenCalledTimes(1);second.client.clear();
 });
 it("shares the pending intent across hooks and excludes concurrent dispatch",async()=>{
- let release!:()=>void;vi.mocked(ecoRequest).mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve({})}));
+ let release!:()=>void;vi.mocked(ecoRequest).mockImplementationOnce(()=>new Promise(resolve=>{release=()=>resolve(created)}));
  const h=harness(),a=renderHook(()=>useEcoCommands(scope),{wrapper:h.wrapper}),b=renderHook(()=>useEcoCommands(scope),{wrapper:h.wrapper});
  let pending!:Promise<unknown>;await act(async()=>{pending=a.result.current.json("catalog/"+id+"/requests",{description:"原需求",fileIds:[]})});
  await waitFor(()=>expect(b.result.current.locked).toBe(true));
@@ -88,7 +93,7 @@ it("rechecks the live identity after acquiring the lock, before saving or dispat
  context.user={id:"other"};a.rerender();await act(async()=>{release(null);await pending});expect(ecoRequest).not.toHaveBeenCalled();expect(localStorage.length).toBe(0);h.client.clear();
 });
 it("retains a known original result when storage cleanup fails, and only retries its same key",async()=>{
- vi.mocked(ecoRequest).mockResolvedValue({});const h=harness(),a=renderHook(()=>useEcoCommands(scope),{wrapper:h.wrapper});
+ vi.mocked(ecoRequest).mockResolvedValue(created);const h=harness(),a=renderHook(()=>useEcoCommands(scope),{wrapper:h.wrapper});
  const clear=vi.spyOn(Storage.prototype,"removeItem").mockImplementation(()=>{throw new Error("storage unavailable")});
  await act(async()=>{await a.result.current.json("catalog/"+id+"/requests",{description:"原需求",fileIds:[]}).catch(()=>undefined)});
  expect(a.result.current.intent).toBeTruthy();expect(localStorage.length).toBe(1);const first=vi.mocked(ecoRequest).mock.calls[0];clear.mockRestore();

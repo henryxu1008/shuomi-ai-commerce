@@ -5,7 +5,7 @@ import {MerchantOnboarding} from "./merchant";
 import {ecoRequest,type EcoApplication} from "@/lib/api/ecoservices";
 const mocks=vi.hoisted(()=>({execute:vi.fn().mockResolvedValue({}),locked:false}));
 vi.mock("@/lib/api/ecoservices",async importOriginal=>({...await importOriginal<typeof import("@/lib/api/ecoservices")>(),ecoRequest:vi.fn()}));
-vi.mock("./shared",()=>({useEcoCommands:()=>({...mocks,notice:null}),ReadFailure:()=>null,date:()=>"today",yuan:(v:string)=>v}));
+vi.mock("./shared",()=>({useEcoCommands:()=>({...mocks,notice:()=>null}),ReadFailure:()=>null,date:()=>"today",yuan:(v:string)=>v}));
 vi.mock("./files",()=>({FileUpload:()=>null}));
 vi.mock("@/components/workbench/resources/resource-dialog",()=>({ResourceDialog:({children}:{children:React.ReactNode})=><div>{children}</div>}));
 const id="4841d296-ef14-4c16-8d25-a7667e534feb";

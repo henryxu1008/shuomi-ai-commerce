@@ -85,3 +85,116 @@ it("explains an overlong Chinese search before requesting the catalog and clears
   expect(input).not.toHaveAttribute("aria-invalid");
   expect(screen.getByRole("button", { name: "搜索" })).toBeEnabled();
 });
+
+
+const listing:EcoListing={id:"4841d296-ef14-4c16-8d25-a7667e534feb",providerName:"实际服务商",category:"COMPANY_REGISTRATION",title:"公司注册方案甲",description:"实际交付范围",items:["实际事项"],regions:["中国"],platforms:[],priceMinor:"12345",deliveryDays:7,state:"PUBLISHED",version:"1"};
+const other={...listing,id:"22222222-2222-4222-8222-222222222222",title:"方案乙"};
+async function loseRequest(){
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(_name:string,_options:unknown,run:(lock:unknown)=>unknown)=>run({})}});
+  vi.mocked(ecoRequest).mockImplementation(async(_scope,_path,_schema,init)=>{
+    if(init?.method==="POST")throw new EcoservicesError("OUTCOME_UNKNOWN",503);
+    return {...empty,listings:[listing,other],total:"2"};
+  });
+  mount();
+  await screen.findByRole("heading",{name:listing.title});
+  fireEvent.click(screen.getAllByRole("button",{name:/查看详情/})[0]);
+  fireEvent.change(screen.getByLabelText("具体需求"),{target:{value:"只办理甲公司的登记"}});
+  fireEvent.click(screen.getByRole("button",{name:"提交需求"}));
+  await waitFor(()=>expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(1));
+  cleanup();client.clear();
+}
+it("restores the original listing and exact request before retry, never from an unrelated service",async()=>{
+  await loseRequest();mount();
+  const retry=await screen.findByRole("button",{name:"重试原操作"});
+  const notice=retry.closest('[role="status"]');
+  expect(notice).toHaveTextContent(listing.title);
+  expect(notice).toHaveTextContent("只办理甲公司的登记");
+  expect(notice).toHaveTextContent(/可能.*提交/);
+  fireEvent.click(screen.getAllByRole("button",{name:/查看详情/})[1]);
+  expect(screen.getByRole("dialog",{name:"方案乙"})).not.toHaveTextContent("只办理甲公司的登记");
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  cleanup();client.clear();mount();
+  fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));
+  const writes=()=>vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST");
+  await waitFor(()=>expect(writes()).toHaveLength(2));
+  const [first,second]=writes();
+  expect(second[1]).toBe("catalog/"+listing.id+"/requests");
+  expect(second[3]?.body).toBe(first[3]?.body);
+  expect(new Headers(second[3]?.headers).get("Idempotency-Key")).toBe(new Headers(first[3]?.headers).get("Idempotency-Key"));
+});
+it.each(["permission","qualification only"])("keeps pending requests private under %s restrictions",async reason=>{
+  await loseRequest();
+  if(reason==="permission")context.permissions=["workbench.ecoservices.read"];
+  mount(reason!=="permission");
+  await screen.findByRole("heading",{name:listing.title});
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  expect(document.body.textContent).not.toContain("只办理甲公司的登记");
+  expect(localStorage.length).toBe(1);
+});
+it("does not recreate a settled request from a stale tab",async()=>{
+  await loseRequest();mount();
+  const retry=await screen.findByRole("button",{name:"重试原操作"});
+  localStorage.clear();
+  fireEvent.click(retry);
+  await screen.findByText(/原操作记录已变化/);
+  expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(1);
+  expect(localStorage.length).toBe(0);
+});
+
+it("keeps the original pending command but stops offering it after an explicit refusal",async()=>{
+  await loseRequest();mount();
+  const retry=await screen.findByRole("button",{name:"重试原操作"});
+  vi.mocked(ecoRequest).mockRejectedValueOnce(new EcoservicesError("ECOSERVICES_FORBIDDEN",403));
+  fireEvent.click(retry);
+  await screen.findByText(/当前身份没有这项操作权限/);
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  expect(document.body.textContent).not.toContain("只办理甲公司的登记");
+  expect(localStorage.length).toBe(1);
+});
+it("never offers a pending attachment to another listing or writes its contents to storage",async()=>{
+  vi.mocked(ecoRequest).mockImplementation(async(_s,_p,_schema,init)=>{
+    if(init?.method==="POST")throw new EcoservicesError("OUTCOME_UNKNOWN",503);
+    return {...empty,listings:[listing,other],total:"2"};
+  });
+  mount();
+  await screen.findByRole("heading",{name:listing.title});
+  fireEvent.click(screen.getAllByRole("button",{name:/查看详情/})[0]);
+  fireEvent.change(screen.getByLabelText(/私有材料/),{target:{files:[new File(["confidential"],"甲.txt")]}});
+  expect((await screen.findByRole("button",{name:"重试原操作"})).closest('[role="status"]')).toHaveTextContent("甲.txt");
+  cleanup();mount();
+  await screen.findByRole("heading",{name:other.title});
+  fireEvent.click(screen.getAllByRole("button",{name:/查看详情/})[1]);
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  expect(document.body.textContent).not.toContain("甲.txt");
+  expect(localStorage.length).toBe(0);
+  cleanup();mount();
+  fireEvent.click((await screen.findAllByRole("button",{name:/查看详情/}))[0]);
+  fireEvent.click(await screen.findByRole("button",{name:"重试原操作"}));
+  await waitFor(()=>expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(2));
+});
+
+it("finishes the same request on a successful retry instead of offering a second submission",async()=>{
+  await loseRequest();mount();
+  await screen.findByRole("button",{name:"重试原操作"});
+  fireEvent.click(screen.getAllByRole("button",{name:/查看详情/})[0]);
+  vi.mocked(ecoRequest).mockResolvedValueOnce({request:{id:other.id,listingId:listing.id,listingVersion:"1",title:listing.title,category:listing.category,description:"只办理甲公司的登记",fileIds:[],state:"REQUESTED",version:"1",acceptedDeliveryVersion:"0",financialHold:false,financialState:"",financialReason:"",createdAt:"2026-10-08T00:00:00Z",updatedAt:"2026-10-08T00:00:00Z",side:"buyer"}});
+  fireEvent.click(screen.getByRole("button",{name:"重试原操作"}));
+  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+  expect(localStorage.length).toBe(0);
+  expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(2);
+});
+
+it("does not reuse cached permission to offer a refused operation after reopening",async()=>{
+  await loseRequest();mount();
+  const retry=await screen.findByRole("button",{name:"重试原操作"});
+  vi.mocked(ecoRequest).mockImplementation(async(_s,_p,_schema,init)=>{
+    if(init?.method)throw new EcoservicesError("ECOSERVICES_FORBIDDEN",403);
+    return new Promise<never>(()=>{});
+  });
+  fireEvent.click(retry);
+  await screen.findByText(/当前身份没有这项操作权限/);
+  cleanup();mount();
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  expect(document.body.textContent).not.toContain("只办理甲公司的登记");
+  expect(localStorage.length).toBe(1);
+});

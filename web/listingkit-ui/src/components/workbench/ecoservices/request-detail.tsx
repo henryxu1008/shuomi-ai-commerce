@@ -17,8 +17,8 @@ export function RequestDetail({scope,id,onClose,admin=false}:{scope:EcoScope;id:
  const qr=commands.resolved?.intent.output==="checkout"?ecoCheckoutSchema.safeParse(commands.resolved.data):null;
  const action=(name:string,body:unknown={})=>r?commands.json(prefix+r.id+"/"+name,body,r.version,admin).catch(()=>undefined):Promise.resolve();
  function numericAction(name:string,body:Record<string,unknown>){try{void action(name,{...body,amountMinor:toMinor(amount)})}catch(e){commands.setMessage(e instanceof Error?e.message:"金额不正确")}}
- return <ResourceDialog title={r?.title??"服务详情"} onClose={onClose} locked={commands.locked}><div className="eco-detail">
-  {commands.notice}
+ return <ResourceDialog title={r?.title??"服务详情"} onClose={onClose} locked={commands.busy}><div className="eco-detail">
+  {commands.notice(r&&r.id===id&&(admin||buyer||provider)?{kind:"request",request:r,side:admin?"admin":buyer?"buyer":"provider"}:undefined)}
   {query.isPending?<ConsoleState kind="loading" title="正在读取原服务状态"/>:query.error?<ReadFailure error={query.error} retry={()=>void query.refetch()}/>:!r?<ConsoleState kind="empty" title="服务不存在或不属于当前企业"/>:<>
    <dl><dt>服务状态</dt><dd>{serviceStates[r.state]??r.state}</dd><dt>资金状态</dt><dd>{financialStates[r.financialState]??"尚未收款"}</dd><dt>当前身份</dt><dd>{admin?"平台审核":r.side==="buyer"?"客户":"服务商"}</dd><dt>提交时间</dt><dd>{date(r.createdAt)}</dd>{r.fundsExpireAt?<><dt>冻结到期</dt><dd>{date(r.fundsExpireAt)}（到期仍未处理，渠道可能自动解冻）</dd></>:null}</dl>
    {r.financialHold?<p role="status">当前争议或资金核实未结束，开始、交付、验收及后续资金操作暂停。</p>:null}
