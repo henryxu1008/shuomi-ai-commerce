@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -17,7 +17,11 @@ import accountStyles from "./account.module.css";
 import memberStyles from "./members.module.css";
 import styles from "./roles.module.css";
 
-type Intent = { key: string; id: string; input: { name?: string; modules: string[]; expectedVersion?: number } };
+const roleIntent = z.union([
+  z.strictObject({ key: z.uuid(), id: z.literal(""), input: createRoleInput }),
+  z.strictObject({ key: z.uuid(), id: enterpriseRoleKey, input: saveRoleInput }),
+]);
+type Intent = z.infer<typeof roleIntent>;
 
 export function RolePermissions({ scope, organizationName }: { scope: MemberScope; organizationName: string }) {
   const queryClient = useQueryClient();
@@ -33,27 +37,57 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [intent, setIntent] = useState<Intent | null>(null);
+  const [stored, setStored] = useState<{ raw: string; intent: Intent } | null>(null);
+  const intent = stored?.intent;
   const [storageError, setStorageError] = useState(false);
   const [authorityFailed, setAuthorityFailed] = useState(false);
   const key = `enterprise-role.intent:${JSON.stringify([scope.expectedUserId, scope.expectedOrganizationId])}`;
   const controller = useRef<AbortController | null>(null), active = useRef(false);
   useEffect(() => {
     const c = new AbortController(); controller.current = c;
-    queueMicrotask(() => { if(c.signal.aborted) return; try { const raw = sessionStorage.getItem(key); if (raw) { const value = JSON.parse(raw); if (!z.uuid().safeParse(value.key).success || (value.id !== "" && !enterpriseRoleKey.safeParse(value.id).success)) throw new Error("invalid intent"); const parsed = value.id ? saveRoleInput.parse(value.input) : createRoleInput.parse(value.input); setIntent({ key: value.key, id: value.id, input: parsed }); } } catch { setStorageError(true); } });
+    queueMicrotask(() => {
+      if (c.signal.aborted) return;
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (raw !== null) setStored({ raw, intent: roleIntent.parse(JSON.parse(raw)) });
+      } catch { setStorageError(true); }
+    });
     return () => c.abort();
   }, [key]);
   async function run(value: Intent) {
     const c = controller.current; if (!c || c.signal.aborted || active.current || !query.data?.canManage || query.isFetching || authorityFailed || storageError) return;
+    function storageFailed() {
+      setStorageError(true);
+      setSelected(null);
+      setCreating(false);
+    }
+    const raw = stored?.raw ?? JSON.stringify(value);
+    try {
+      if (sessionStorage.getItem(key) !== (stored?.raw ?? null)) return storageFailed();
+      if (!stored) {
+        sessionStorage.setItem(key, raw);
+        setStored({ raw, intent: value });
+      }
+    } catch {
+      return storageFailed();
+    }
+    function clearIntent() {
+      try {
+        if (sessionStorage.getItem(key) === raw) {
+          sessionStorage.removeItem(key);
+          setStored(null);
+          return true;
+        }
+      } catch { /* Retain the pending operation if browser storage failed. */ }
+      storageFailed();
+      return false;
+    }
     active.current = true; setBusy(true); setError("");
     try {
-      sessionStorage.setItem(key, JSON.stringify(value)); setIntent(value);
       const request = { ...scope, signal: c.signal };
       if (value.id) await saveEnterpriseRole(request, value.key, value.id, saveRoleInput.parse(value.input));
       else await createEnterpriseRole(request, value.key, createRoleInput.parse(value.input));
-      if (!c.signal.aborted) {
-        sessionStorage.removeItem(key);
-        setIntent(null);
+      if (!c.signal.aborted && clearIntent()) {
         setSelected(null);
         setCreating(false);
         await query.refetch();
@@ -67,9 +101,9 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
           setCreating(false);
           setSelected(null);
         }
-        if (failure instanceof MemberError && [400, 403, 409].includes(failure.status)) {
-          sessionStorage.removeItem(key);
-          setIntent(null);
+        // Refusing a retry says nothing about the original request's outcome.
+        if (!stored && failure instanceof MemberError &&
+          (failure.status === 400 || failure.status === 403 || failure.code === "MEMBER_OPERATION_CONFLICT") && clearIntent()) {
           if (!isMembershipAuthorityFailure(failure)) void query.refetch();
           setError(failure.status === 409 ? "角色已变化或名称已存在，请重新读取后修改。" : "无法保存，请检查角色名称和所选权限后重试。");
         } else {
@@ -110,12 +144,10 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
         <Card className={accountStyles.enterpriseHeader}><OrganizationIdentity name={organizationName} detail="当前企业" /></Card>
         <RoleSummary data={data} />
         {(storageError || (error && !formOpen)) && <p className={styles.notice} role="alert">
-          {storageError ? "暂不能更改角色，请检查浏览器是否允许保存操作信息。" : error}
+          {storageError ? "无法确认原操作记录，请检查浏览器存储并重新打开角色权限页面。" : error}
         </p>}
-        {intent && <div className={styles.notice}>
-          <p>有一项角色保存结果待确认。操作编号：{intent.key}</p>
-          <Button disabled={busy || !data.canManage || query.isFetching || storageError} variant="outline" onClick={() => void run(intent)}>核实原保存</Button>
-        </div>}
+        {intent && !storageError && <PendingRoleSave intent={intent} data={data} organizationName={organizationName}
+          disabled={busy || query.isFetching} retry={() => void run(intent)} refresh={refresh} />}
         <section className={memberStyles.listPanel} aria-labelledby="organization-role-list">
           <h2 id="organization-role-list">企业角色</h2>
           <div className={styles.tableWrap} role="region" aria-label="角色表格，可横向滚动" tabIndex={0}>
@@ -148,6 +180,54 @@ export function RolePermissions({ scope, organizationName }: { scope: MemberScop
         </AccountDialog>}
       </div>}
   </AccountShell>;
+}
+
+function PendingRoleSave({ intent, data, organizationName, disabled, retry, refresh }: {
+  intent: Intent;
+  data: EnterpriseRoles;
+  organizationName: string;
+  disabled: boolean;
+  retry: () => void;
+  refresh: () => void;
+}) {
+  const description = useId();
+  const { input } = intent;
+  const creating = "name" in input;
+  const role = data.items.find(item => !item.system && item.id === intent.id);
+  const name = creating ? input.name : role?.name;
+  const selected = input.modules;
+  const current = role?.modules ?? [];
+  const known = [...new Set([...current, ...selected])].every(id => {
+    const matches = data.catalog.filter(module => module.id === id);
+    return matches.length === 1 && matches[0].available && matches[0].label.trim();
+  });
+  const labels = (ids: string[]) => data.catalog.filter(module => ids.includes(module.id)).map(module => module.label).join("、");
+  // The retained command only includes the target modules. A newer version is not the original baseline.
+  const sameVersion = !creating && role?.version === input.expectedVersion;
+  const added = known && sameVersion && labels(selected.filter(id => !current.includes(id)));
+  const removed = known && sameVersion && labels(current.filter(id => !selected.includes(id)));
+  const blocked = !name?.trim() ? "无法确认原角色，请重新读取角色。"
+    : !known ? "无法确认原模块权限，请重新读取角色。"
+    : !data.canManage ? "当前没有角色管理权限，暂不能核实。"
+    : "";
+
+  return <section className={styles.pending} aria-label="待核实的角色保存">
+    <h2>{organizationName} · {creating ? "新建角色" : "修改角色权限"}{name && `「${name}」`}，结果待核实</h2>
+    {!creating && <p>原版本 {input.expectedVersion}{role && !sameVersion && `，当前版本 ${role.version}。核实仍使用原版本。`}</p>}
+    {known && selected.length > 0 && <p>原请求指定的模块权限为 {labels(selected)}。</p>}
+    {creating && !selected.length && <p>原请求未分配模块权限。</p>}
+    {added && <p>新增 {added}</p>}
+    {removed && <p>移除 {removed}</p>}
+    {!creating && !selected.length && <strong>原操作会清空全部模块权限。</strong>}
+    <small>操作编号 {intent.key}</small>
+    <p id={description}>{blocked || (creating
+      ? "核实会重新提交原请求。如果上次未完成，本次可能创建角色。"
+      : "核实会重新提交原请求。如果上次未完成，本次可能保存以上权限。")}</p>
+    <div className={memberStyles.actions}>
+      <Button aria-describedby={description} disabled={disabled || !!blocked} variant="outline" onClick={retry}>核实原保存</Button>
+      <Button variant="ghost" disabled={disabled} onClick={refresh}>重新读取角色</Button>
+    </div>
+  </section>;
 }
 
 function RoleSummary({ data }: { data: EnterpriseRoles }) {

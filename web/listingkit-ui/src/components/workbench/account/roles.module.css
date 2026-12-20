@@ -1,4 +1,8 @@
 .page { display: grid; gap: 16px; min-width: 0; }
+.pending { display: grid; gap: 8px; justify-items: start; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); overflow-wrap: anywhere; font-size: var(--body-text-size); }
+.pending h2 { font-size: var(--section-title-size); font-weight: 600; }
+.pending strong { color: var(--destructive); }
+.pending small { color: var(--muted-foreground); font-size: var(--label-text-size); }
 .createAction { display: grid; justify-items: end; gap: 6px; }
 .createAction small, .configuration > p { color: var(--muted-foreground); font-size: var(--label-text-size); line-height: 1.6; }
 .tableWrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); }

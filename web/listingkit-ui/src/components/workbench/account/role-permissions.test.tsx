@@ -113,3 +113,154 @@ it("hides previously loaded roles when a save detects that authority has changed
   expect(screen.queryByRole("button", { name: "新建角色" })).not.toBeInTheDocument();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+const pendingRoleKey = 'enterprise-role.intent:["actor","org"]';
+const operation = "4841d296-ef14-4c16-8d25-a7667e534feb";
+const pendingSave = { key: operation, id: key, input: { modules: ["store-browser"], expectedVersion: 1 } };
+const allRoles = { ...data, catalog: [...data.catalog, browserModule] };
+
+it("explains the original removal after reopening and retries exactly the save that clears all modules", async () => {
+  api.save.mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce({ role: { ...role, modules: [], version: 2 } });
+  const first = mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "配置权限：客服" }));
+  await user.click(screen.getByRole("button", { name: "移除成员与权限" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await screen.findByRole("button", { name: "核实原保存" });
+  first.unmount();
+  mount();
+
+  const recovery = await screen.findByRole("region", { name: "待核实的角色保存" });
+  expect(screen.getByRole("row", { name: /客服/ })).toHaveTextContent("成员与权限");
+  expect(recovery).toHaveTextContent("试用企业");
+  expect(recovery).toHaveTextContent("客服");
+  expect(recovery).toHaveTextContent("原版本 1");
+  expect(recovery).toHaveTextContent(/移除.*成员与权限/);
+  expect(recovery).toHaveTextContent("清空全部模块权限");
+  expect(recovery).toHaveTextContent(api.save.mock.calls[0][1]);
+  expect(api.save).toHaveBeenCalledOnce();
+
+  const retry = within(recovery).getByRole("button", { name: "核实原保存" });
+  expect(retry).toHaveAccessibleDescription(/可能.*保存/);
+  await user.click(retry);
+  await waitFor(() => expect(api.save).toHaveBeenCalledTimes(2));
+  expect(api.save.mock.calls[1].slice(1)).toEqual(api.save.mock.calls[0].slice(1));
+  expect(api.save.mock.calls[1].slice(2)).toEqual([key, { modules: [], expectedVersion: 1 }]);
+  await waitFor(() => expect(sessionStorage.getItem(pendingRoleKey)).toBeNull());
+});
+
+it("shows the actual modules to add and remove for the retained role", async () => {
+  sessionStorage.setItem(pendingRoleKey, JSON.stringify(pendingSave));
+  mount(allRoles);
+  const recovery = await screen.findByRole("region", { name: "待核实的角色保存" });
+  expect(recovery).toHaveTextContent(/新增.*店铺浏览器使用/);
+  expect(recovery).toHaveTextContent(/移除.*成员与权限/);
+  expect(recovery).not.toHaveTextContent("清空");
+  expect(recovery).not.toHaveTextContent("我的报告");
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+it.each<[string, EnterpriseRoles]>([
+  ["missing role", { ...allRoles, items: [data.items[0]] }],
+  ["missing module", data],
+  ["unavailable module", { ...data, catalog: [...data.catalog, { ...browserModule, available: false }] }],
+  ["no management permission", { ...allRoles, canManage: false, canCreate: false }],
+])("retains the original request without a blind retry for %s", async (_, current) => {
+  const raw = JSON.stringify(pendingSave);
+  sessionStorage.setItem(pendingRoleKey, raw);
+  mount(current);
+  const recovery = await screen.findByRole("region", { name: "待核实的角色保存" });
+  expect(recovery).toHaveTextContent(operation);
+  expect(recovery).toHaveTextContent(/无法|暂不能/);
+  const retry = within(recovery).getByRole("button", { name: "核实原保存" });
+  expect(retry).toBeDisabled();
+  await userEvent.click(retry);
+  expect(api.save).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(pendingRoleKey)).toBe(raw);
+});
+
+it("keeps the original version and avoids presenting newer modules as the original diff", async () => {
+  sessionStorage.setItem(pendingRoleKey, JSON.stringify(pendingSave));
+  api.save.mockResolvedValueOnce({ role: { ...role, modules: pendingSave.input.modules, version: 2 } });
+  mount({ ...allRoles, items: [{ ...role, version: 3 }] });
+
+  const recovery = await screen.findByRole("region", { name: "待核实的角色保存" });
+  expect(recovery).toHaveTextContent("原版本 1");
+  expect(recovery).toHaveTextContent("当前版本 3");
+  expect(recovery).toHaveTextContent("店铺浏览器使用");
+  expect(recovery).not.toHaveTextContent(/移除.*成员与权限/);
+  await userEvent.click(within(recovery).getByRole("button", { name: "核实原保存" }));
+  expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ expectedUserId: "actor", expectedOrganizationId: "org" }), operation, key, pendingSave.input);
+  await waitFor(() => expect(sessionStorage.getItem(pendingRoleKey)).toBeNull());
+});
+
+it.each([[403, "PERMISSION_DENIED"], [409, "ORGANIZATION_CONTEXT_CHANGED"], [409, "MEMBER_OPERATION_CONFLICT"], [400, "INVALID_REQUEST"]] as const)(
+  "never treats %s %s after a lost save as proof it did not run",
+  async (status, code) => {
+    const raw = JSON.stringify(pendingSave);
+    sessionStorage.setItem(pendingRoleKey, raw);
+    api.save.mockRejectedValueOnce(new MemberError(status, code));
+    mount(allRoles);
+    await userEvent.click(await screen.findByRole("button", { name: "核实原保存" }));
+    expect(api.save).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(pendingRoleKey)).toBe(raw);
+    if (code === "PERMISSION_DENIED" || code === "ORGANIZATION_CONTEXT_CHANGED") {
+      expect(await screen.findByRole("heading", { name: "角色权限暂不可用" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: "核实原保存" })).not.toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole("alert")).toHaveTextContent(/尚未|未确认/);
+      expect(screen.getByRole("button", { name: "新建角色" })).toBeDisabled();
+    }
+  },
+);
+
+it("shows the original name and selected modules when creating a role", async () => {
+  const input = { name: "商品运营", modules: ["store-browser"] };
+  sessionStorage.setItem(pendingRoleKey, JSON.stringify({ key: operation, id: "", input }));
+  mount(allRoles);
+  const recovery = await screen.findByRole("region", { name: "待核实的角色保存" });
+  expect(recovery).toHaveTextContent(/新建.*商品运营/);
+  expect(recovery).toHaveTextContent("店铺浏览器使用");
+  expect(recovery).not.toHaveTextContent(/原版本|移除|清空/);
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+it.each(["before retry", "before receipt"])("does not overwrite a request replaced %s", async timing => {
+  sessionStorage.setItem(pendingRoleKey, JSON.stringify(pendingSave));
+  const replacement = JSON.stringify({ ...pendingSave, input: { modules: [], expectedVersion: 1 } });
+  api.save.mockImplementationOnce(async () => {
+    sessionStorage.setItem(pendingRoleKey, replacement);
+    return { role: { ...role, modules: pendingSave.input.modules, version: 2 } };
+  });
+  mount(allRoles);
+  const retry = await screen.findByRole("button", { name: "核实原保存" });
+  if (timing === "before retry") sessionStorage.setItem(pendingRoleKey, replacement);
+  await userEvent.click(retry);
+  expect(api.save).toHaveBeenCalledTimes(timing === "before retry" ? 0 : 1);
+  expect(sessionStorage.getItem(pendingRoleKey)).toBe(replacement);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/重新打开/);
+  api.save.mockReset();
+});
+
+it("allows a fresh read to resolve the original role without writing", async () => {
+  sessionStorage.setItem(pendingRoleKey, JSON.stringify(pendingSave));
+  mount({ ...allRoles, items: [data.items[0]] });
+  expect(await screen.findByRole("button", { name: "核实原保存" })).toBeDisabled();
+  api.read.mockResolvedValue(allRoles);
+  await userEvent.click(screen.getByRole("button", { name: "重新读取角色" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "核实原保存" })).toBeEnabled());
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+it("retains the original save if the response belongs to another enterprise", async () => {
+  api.save.mockRejectedValueOnce(new MemberError(409, "ORGANIZATION_CONTEXT_CHANGED"));
+  mount();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "配置权限：客服" }));
+  await user.click(screen.getByRole("button", { name: "移除成员与权限" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(await screen.findByRole("heading", { name: "角色权限暂不可用" })).toBeVisible();
+  expect(JSON.parse(sessionStorage.getItem(pendingRoleKey)!)).toEqual({
+    key: api.save.mock.calls[0][1], id: key, input: { modules: [], expectedVersion: 1 },
+  });
+});

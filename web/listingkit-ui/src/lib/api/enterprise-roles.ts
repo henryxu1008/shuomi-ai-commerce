@@ -96,18 +96,38 @@ export const getEnterpriseRoles = (
     "GET",
     parseEnterpriseRoles,
   );
+function confirmedRoleMutation(
+  value: unknown,
+  key: string,
+  input: z.infer<typeof createRoleInput> | z.infer<typeof saveRoleInput>,
+  id?: string,
+) {
+  const result = parseRoleMutation(value, key, id);
+  const { role } = result;
+  // The service sorts module IDs before saving. Both schemas require unique IDs.
+  if (
+    role.modules.length !== input.modules.length ||
+    role.modules.some(module => !input.modules.includes(module)) ||
+    ("name" in input
+      ? role.name !== input.name || role.version !== 1
+      : role.version !== input.expectedVersion + 1)
+  ) throw new MemberError(502, "INVALID_UPSTREAM_RESPONSE");
+  return result;
+}
+
 export function createEnterpriseRole(
   scope: MemberScope,
   key: string,
   input: z.infer<typeof createRoleInput>,
 ) {
+  const command = createRoleInput.parse(input);
   return requestMembers(
     "/roles",
     scope,
     "POST",
-    (v) => parseRoleMutation(v, key),
+    (v) => confirmedRoleMutation(v, key, command),
     key,
-    createRoleInput.parse(input),
+    command,
   );
 }
 export function saveEnterpriseRole(
@@ -116,12 +136,13 @@ export function saveEnterpriseRole(
   id: string,
   input: z.infer<typeof saveRoleInput>,
 ) {
+  const command = saveRoleInput.parse(input);
   return requestMembers(
     `/roles/${enterpriseRoleKey.parse(id)}/permissions`,
     scope,
     "POST",
-    (v) => parseRoleMutation(v, key, id),
+    (v) => confirmedRoleMutation(v, key, command, id),
     key,
-    saveRoleInput.parse(input),
+    command,
   );
 }
