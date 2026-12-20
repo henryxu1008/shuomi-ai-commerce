@@ -405,15 +405,10 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		return nil, empty, imageagent.ErrCommandBlocked
 	}
 	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, autonomous: autonomous, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
-	maximum := max(current.ImageAgent.Generation.MaximumMicropoints, current.ImageAgent.Generation.AbilityMaximumMicropoints)
-	unit := current.ImageAgent.Generation.UnitVersion
-	if current.ImageAgent.Generation.AbilityMaximumMicropoints > 0 {
-		unit = "ai-micropoint-v1"
-	}
-	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(restricted), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: unit, Images: 32, Points: 32 * maximum, ElapsedSeconds: 3600}})}
+	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(restricted), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: imageRunCeiling(current.ImageAgent.Generation, 32)})}
 	options = append(options, imageagent.WithImageMethodContext(methods))
 	if artworkConfiguration != nil {
-		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: maximum, ElapsedSeconds: 3600}}))
+		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: imageRunCeiling(current.ImageAgent.Generation, 1)}))
 	}
 	service, err := imageagent.NewService(apiRepository, workflows, closedImageSetCatalog{}, options...)
 	if err != nil {
@@ -473,6 +468,17 @@ func (r imagePreparationProductReader) ReadEffectiveTargetProduct(ctx context.Co
 		return catalog.PublishedSnapshot{}, err
 	}
 	return r.products.ReadEffectiveImageProduct(ctx, imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: scope.MemberID}, original, version, applyID)
+}
+
+// Both entry points accept provider usage without a platform budget.
+// An explicit platform ceiling also admits metered quotes within that limit.
+func imageRunCeiling(price config.ImageAgentGenerationConfig, images int) agentconfig.ImageRunLimits {
+	unit := price.UnitVersion
+	if price.AbilityMaximumMicropoints > 0 {
+		unit = "ai-micropoint-v1"
+	}
+	maximum := max(price.MaximumMicropoints, price.AbilityMaximumMicropoints)
+	return agentconfig.ImageRunLimits{UnitVersion: unit, Images: images, Points: int64(images) * maximum, ElapsedSeconds: 3600}
 }
 
 func artworkConfigurationReady(ctx context.Context, configurationDB, productDB *gorm.DB, collectionsEnabled bool) bool {
