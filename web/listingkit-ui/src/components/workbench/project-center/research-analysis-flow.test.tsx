@@ -24,6 +24,209 @@ beforeEach(()=>{localStorage.clear();for(const f of [mock.inspect,mock.prepare,m
 afterEach(()=>{cleanup();queries?.clear();localStorage.clear();vi.unstubAllGlobals();});
 async function prepare(){fireEvent.click(screen.getByRole("button",{name:"查看所选商品比较"}));await waitFor(()=>expect(screen.getByRole("button",{name:"准备AI分析"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"准备AI分析"}));}
 
+async function loseStartResponse() {
+ mock.execute.mockRejectedValue(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+ open();
+ fireEvent.change(screen.getByRole("textbox"),{target:{value:"核实原目标和成本"}});
+ await prepare();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"确认生成AI建议"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"查询本次分析结果"})).toBeEnabled());
+ cleanup();
+ queries.clear();
+ mock.inspect.mockClear();
+ return mock.execute.mock.calls[0][1];
+}
+
+it("rebuilds the original research disclosure and costs before replaying a lost start after remount", async () => {
+ const original=await loseStartResponse();
+ open([]);
+ const retry=await screen.findByRole("button",{name:"按原内容重试分析"});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ const disclosure=within(screen.getByRole("region",{name:"核对原分析内容"}));
+ expect(disclosure.getByText(/Sample A/)).toHaveTextContent("样本版本 1");
+ expect(disclosure.getByText(/Sample B/)).toHaveTextContent("资料版本 1");
+ expect(disclosure.getByText(/核实原目标和成本/)).toBeVisible();
+ expect(disclosure.getByText(/1.000000 CNY/)).toBeVisible();
+ expect(disclosure.getByText(/可能启动/)).toBeVisible();
+ expect(mock.inspect.mock.calls[0][1]).toBe(project);
+ expect(mock.inspect.mock.calls[0][2]).toEqual({candidates:mock.prepare.mock.calls[0][1].body.candidates});
+ expect(mock.execute).toHaveBeenCalledOnce();
+ fireEvent.click(retry);
+ await waitFor(()=>expect(mock.execute).toHaveBeenCalledTimes(2));
+ expect(mock.execute.mock.calls[1][1]).toEqual(original);
+});
+
+it.each(["denied","snapshot","mode","sample","project","read-only","permission","started"])(
+ "blocks research replay when the original target cannot be established (%s)",async scenario=>{
+ const original=await loseStartResponse();
+ if(scenario==="denied")mock.preparation.mockRejectedValue(new MarketAPIError("PERMISSION_DENIED",403,true));
+ if(scenario==="snapshot")mock.preparation.mockResolvedValue({...prepared,requestKey:original.key,input:mock.prepare.mock.calls[0][1].body,configurationSnapshotRef:{...prepared.configurationSnapshotRef,Digest:"b".repeat(64)}});
+ if(scenario==="sample")mock.inspect.mockResolvedValue({...facts,candidates:facts.candidates.map(c=>({...c,research:{...c.research,CandidateRevision:"2"}}))});
+ if(scenario==="project")mock.inspect.mockResolvedValue({...facts,projectId:other});
+ if(scenario==="mode"||scenario==="permission")mock.config.mockImplementation(async(_s,path)=>path.startsWith("execution-modes")?{mode:"default",revision:scenario==="mode"?"1":"0"}:{agent:{activation:"ENABLED"},canUse:scenario!=="permission",canReadRuns:true,capabilities:[{id:"text.generate",readiness:"AVAILABLE"}]});
+ if(scenario==="started")mock.run.mockResolvedValue({...result,requestKey:original.key});
+ open([],scenario==="read-only"?"research":"selection");
+ const check=await screen.findByRole("button",{name:"查询本次分析结果"});
+ await waitFor(()=>expect(queries.isFetching()).toBe(0));
+ const retry=screen.queryByRole("button",{name:"按原内容重试分析"});
+ if(retry)expect(retry).toBeDisabled();
+ expect(screen.queryByRole("region",{name:"核对原分析内容"})).toBeNull();
+ if(scenario==="denied")expect(screen.queryByText(/核实原目标和成本/)).toBeNull();
+ expect(JSON.stringify(localStorage)).toContain(original.key);
+ mock.run.mockResolvedValue({...result,requestKey:original.key});
+ fireEvent.click(check);
+ await waitFor(()=>expect(check).not.toBeInTheDocument());
+ expect(mock.execute).toHaveBeenCalledOnce();
+});
+
+it("keeps a same-key preparation unresolved until every original field matches",async()=>{
+ mock.prepare.mockRejectedValue(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+ open();await prepare();
+ const check=await screen.findByRole("button",{name:"查询本次分析结果"});
+ const original=mock.prepare.mock.calls[0][1];
+ mock.preparation.mockResolvedValueOnce({...prepared,requestKey:original.key,input:{...original.body,goalSummary:"另一次分析"}});
+ fireEvent.click(check);
+ await waitFor(()=>expect(mock.preparation).toHaveBeenCalledOnce());
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(screen.queryByText("另一次分析")).toBeNull();
+ mock.preparation.mockResolvedValueOnce({...prepared,requestKey:original.key,input:{...original.body,candidates:[...original.body.candidates].reverse()}});
+ fireEvent.click(check);
+ await screen.findByRole("heading",{name:"确认本次AI分析"});
+ expect(mock.prepare).toHaveBeenCalledOnce();
+ expect(mock.execute).not.toHaveBeenCalled();
+});
+
+it("recovers a lost pointer only from the matching owner receipt and invalidates a failed recheck",async()=>{
+ const original=await loseStartResponse();
+ localStorage.removeItem(Object.keys(localStorage).find(k=>k.includes("prepared"))!);
+ mock.preparation.mockRejectedValueOnce(new MarketAPIError("UNAVAILABLE",503,true));
+ open([]);
+ const retry=await screen.findByRole("button",{name:"按原内容重试分析"});
+ fireEvent.click(await screen.findByRole("button",{name:"核实原准备"}));
+ await waitFor(()=>expect(retry).toBeEnabled());
+ mock.run.mockRejectedValueOnce(new MarketAPIError("UNAVAILABLE",503,true));
+ const check=screen.getByRole("button",{name:"查询本次分析结果"});
+ fireEvent.click(check);
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(retry).toBeDisabled();
+ expect(screen.queryByText(/核实原目标和成本/)).toBeNull();
+ fireEvent.click(check);
+ await waitFor(()=>expect(retry).toBeEnabled());
+ fireEvent.click(retry);
+ await waitFor(()=>expect(mock.execute).toHaveBeenCalledTimes(2));
+ expect(mock.execute.mock.calls[1][1]).toEqual(original);
+});
+
+it("does not revive a start another tab already cleared before the storage notification",async()=>{
+ await loseStartResponse();
+ open([]);
+ const retry=await screen.findByRole("button",{name:"按原内容重试分析"});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ const commandKey=Object.keys(localStorage).find(k=>!k.includes("prepared"))!;
+ localStorage.removeItem(commandKey);
+ fireEvent.click(retry);
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"按原内容重试分析"})).toBeNull());
+ expect(localStorage.getItem(commandKey)).toBeNull();
+ expect(mock.execute).toHaveBeenCalledOnce();
+});
+
+it("rechecks the original preparation target after proven absence and never silently starts",async()=>{
+ mock.prepare.mockRejectedValueOnce(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+ open();await prepare();
+ await screen.findByRole("button",{name:"查询本次分析结果"});
+ const intent=mock.prepare.mock.calls[0][1];
+ cleanup();queries.clear();
+ mock.preparation.mockRejectedValueOnce(new MarketAPIError("NOT_FOUND",404,false));
+ open([]);
+ const retry=await screen.findByRole("button",{name:"按原内容重新准备"});
+ expect(retry).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"查询本次分析结果"}));
+ await waitFor(()=>expect(retry).toBeEnabled());
+ expect(screen.getByRole("region",{name:"核对原分析内容"})).toHaveTextContent(intent.body.goalSummary);
+ fireEvent.click(retry);
+ await screen.findByRole("heading",{name:"确认本次AI分析"});
+ expect(mock.prepare.mock.calls[1][1]).toEqual(intent);
+ expect(mock.execute).not.toHaveBeenCalled();
+});
+
+it("requires the original paused revision, goal and snapshot to retry a resume from history",async()=>{
+ const paused={...result,phase:"interrupted",validated:false,proposal:undefined,canResume:true};
+ mock.recent.mockResolvedValue({items:[{runId:other,requestKey:key,phase:"interrupted",startedAt:"2026-10-14T00:00:00Z"}],nextCursor:""});
+ mock.run.mockResolvedValue(paused);
+ mock.execute.mockRejectedValue(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+ open();await prepare();
+ const original=mock.prepare.mock.calls[0][1];
+ const originalInput={...original.body,goalSummary:paused.goalSummary,requestKey:key};
+ mock.preparation.mockResolvedValue({...prepared,input:originalInput});
+ fireEvent.click(await screen.findByRole("button",{name:/查看分析进度/}));
+ const resume=await screen.findByRole("button",{name:"继续本次分析"});
+ await waitFor(()=>expect(resume).toBeEnabled());
+ fireEvent.click(resume);
+ await screen.findByRole("button",{name:"查询本次分析结果"});
+ cleanup();queries.clear();
+ mock.run.mockResolvedValue({...paused,revision:"5"});
+ open([]);
+ const retry=await screen.findByRole("button",{name:"按原内容重试分析"});
+ await waitFor(()=>expect(queries.isFetching()).toBe(0));
+ expect(retry).toBeDisabled();
+ mock.run.mockResolvedValue({...paused,goalSummary:"另一目标"});
+ const check=screen.getByRole("button",{name:"查询本次分析结果"});
+ fireEvent.click(check);
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(retry).toBeDisabled();
+ mock.run.mockResolvedValue(paused);
+ fireEvent.click(check);
+ await waitFor(()=>expect(retry).toBeEnabled());
+ expect(screen.getByRole("region",{name:"核对原分析内容"})).toHaveTextContent(paused.goalSummary);
+ fireEvent.click(retry);
+ await waitFor(()=>expect(mock.execute).toHaveBeenCalledTimes(2));
+ expect(mock.execute.mock.calls[1][1]).toEqual(mock.execute.mock.calls[0][1]);
+});
+
+
+it("hides a pending analysis while evidence access is lost and after switching members",async()=>{
+ const original=await loseStartResponse();
+ const view=open([]);
+ const props={scope:{userId:"user",organizationId:"org"},projectId:project,selected:[],archived:false,view:"selection" as const};
+ await screen.findByRole("region",{name:"核对原分析内容"});
+ view.rerender(<QueryClientProvider client={queries}><ResearchAnalysisFlow {...props} evidenceReadable={false}/></QueryClientProvider>);
+ expect(screen.queryByText(/核实原目标和成本/)).toBeNull();
+ expect(screen.getByRole("button",{name:"按原内容重试分析"})).toBeDisabled();
+ try{
+  mock.context.effectiveMemberId="other member";
+  view.rerender(<QueryClientProvider client={queries}><ResearchAnalysisFlow {...props}/></QueryClientProvider>);
+  expect(screen.queryByText(/核实原目标和成本/)).toBeNull();
+  expect(screen.queryByRole("button",{name:"查询本次分析结果"})).toBeNull();
+  expect(JSON.stringify(localStorage)).toContain(original.key);
+  expect(mock.execute).toHaveBeenCalledOnce();
+ }finally{mock.context.effectiveMemberId="member";}
+});
+
+
+it.each(["post","verify"])("does not rebuild a prepared pointer after another tab clears the pending %s",async stage=>{
+ let finish!: (value:unknown)=>void;
+ const response=new Promise(resolve=>{finish=resolve});
+ if(stage==="post")mock.prepare.mockReturnValueOnce(response);
+ else{
+  mock.prepare.mockRejectedValueOnce(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+  mock.preparation.mockReturnValueOnce(response);
+ }
+ open();await prepare();
+ if(stage==="verify"){
+  fireEvent.click(await screen.findByRole("button",{name:"查询本次分析结果"}));
+  await waitFor(()=>expect(mock.preparation).toHaveBeenCalled());
+ }
+ const intent=mock.prepare.mock.calls[0][1];
+ const commandKey=Object.keys(localStorage).find(k=>!k.includes("prepared"))!;
+ localStorage.removeItem(commandKey);
+ await act(async()=>{finish({...prepared,requestKey:intent.key,input:intent.body});await response;});
+ expect(localStorage.length).toBe(0);
+ expect(screen.queryByRole("heading",{name:"确认本次AI分析"})).toBeNull();
+ expect(mock.execute).not.toHaveBeenCalled();
+});
+
+
 it("shows market research comparison only on its own step and keeps the chosen products", async () => {
  vi.stubGlobal("crypto",webcrypto);
  mock.page.mockResolvedValue({items:selected,incomplete:false});

@@ -18,6 +18,7 @@ import {ResearchComparison} from "./research-comparison";
 import {amazonMarket,researchMissingLabel,researchQuote} from "./research-comparison-results";
 import {SheinUSTrialPanel} from "./shein-us-trial-panel";
 import {ResearchSupplierReview} from "./research-supplier-review";
+import {readResearchTargets,ResearchCommandReview} from "./research-command-review";
 import {ResearchAssessments} from "./research-assessments";
 import type {AssessmentRef} from "@/lib/contracts/research-assessment";
 import {researchStep} from "@/lib/workbench/research-navigation";
@@ -50,12 +51,18 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
   if (archived && store?.getSnapshot()?.projectId===projectId) store.clear();
  },[archived,store,projectId]);
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["research",projectId],researchIntent,{maxLength:65536});
- const [items,setItems]=useState<ResearchCandidate[]>([]),[after,setAfter]=useState(initialAfter),[next,setNext]=useState(""),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[incomplete,setIncomplete]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[picker,setPicker]=useState(false),[unsupported,setUnsupported]=useState<string[]>([]),[chosen,setChosen]=useState<string[]>([]),[compare,setCompare]=useState(false),[absent,setAbsent]=useState(false);
+ const [items,setItems]=useState<ResearchCandidate[]>([]),[after,setAfter]=useState(initialAfter),[next,setNext]=useState(""),[refresh,setRefresh]=useState(0),[loading,setLoading]=useState(true),[incomplete,setIncomplete]=useState(false),[error,setError]=useState(""),[busy,setBusy]=useState(false),[picker,setPicker]=useState(false),[unsupported,setUnsupported]=useState<string[]>([]),[chosen,setChosen]=useState<string[]>([]),[compare,setCompare]=useState(false);
+ const [review,setReview]=useState<{command:NonNullable<typeof pending.command>;scopeKey:string;targets:string[]}>();
   const [openedSupplier,setOpenedSupplier]=useState("");
  const [loadedCostPage,setLoadedCostPage]=useState("");
  const [openedAssessment,setOpenedAssessment]=useState<string|null>(null);
  const [assessmentChoices,setAssessmentChoices]=useState<Record<string,{ref:AssessmentRef;readKey:string}|undefined>>({});
- const costPageKey=JSON.stringify([scope.userId,scope.organizationId,projectId,after,refresh,canRead,canWrite,archived]);
+ const costPageKey=JSON.stringify([scope.userId,scope.organizationId,context.effectiveMemberId,projectId,after,refresh,canRead,canWrite,archived]);
+ const reviewScope=JSON.stringify([costPageKey,context.permissions,researchToken,active?.confirmed?.representative]);
+ const allowedHere=(body:ResearchCommand)=>!special||!!active&&!!store&&"candidateId" in body&&
+  active.confirmed?.representative===body.candidateId&&["review","decide","reset","save_assessment"].includes(body.action);
+ const verified=review&&review.command===pending.command&&review.scopeKey===reviewScope&&canWrite&&
+  !loading&&!busy&&loadedCostPage===costPageKey?review:undefined;
  const selected=items.filter(v=>chosen.includes(v.id)&&v.observation&&!("shein" in v.observation));
  const sampleContext=JSON.stringify([scope.userId,scope.organizationId,projectId]);
  const outgoingChoices=selected.length>=2?JSON.stringify(analysisChoices(selected)):"";
@@ -76,7 +83,7 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  useEffect(()=>{const controller=new AbortController();lifetime.current=controller;return()=>controller.abort();},[]);
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
- useEffect(()=>{const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setLoading(true);setItems([]);setCompare(false);setError("");if(!canRead){setLoading(false);return;}try{const page=await researchRequest(scope,projectId,researchPage,controller.signal,{after});if(!controller.signal.aborted){setItems(page.items);setNext(page.nextCursor??"");setIncomplete(page.incomplete);setLoadedCostPage(costPageKey);
+ useEffect(()=>{const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setLoading(true);setReview(undefined);setLoadedCostPage("");setItems([]);setCompare(false);setError("");if(!canRead){setLoading(false);return;}try{const page=await researchRequest(scope,projectId,researchPage,controller.signal,{after});if(!controller.signal.aborted){setItems(page.items);setNext(page.nextCursor??"");setIncomplete(page.incomplete);setLoadedCostPage(costPageKey);
  if(!handoff.current&&sample){
   const current=analysisChoices(page.items.filter(v=>v.observation&&!("shein" in v.observation)));
   try {
@@ -132,11 +139,10 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
  }
  async function submit(body:ResearchCommand,original=pending.command){
   const controller=lifetime.current;if(!controller||controller.signal.aborted||flight.current)return;
+  if(!canWrite||original&&verified?.command!==original)return;
   const intent=original??{key:crypto.randomUUID(),body};
-  if (special && (!active || !canWrite || !store ||
-      !("candidateId" in intent.body) || active.confirmed?.representative!==intent.body.candidateId ||
-      !["review","decide","reset","save_assessment"].includes(intent.body.action))) return;
-  flight.current=true;setBusy(true);setError("");setAbsent(false);
+  if(!allowedHere(intent.body))return;
+  flight.current=true;setBusy(true);setError("");setReview(undefined);
   try{
    if (active) {
     try {await verifyResearchHandoff(scope,active,controller.signal);}
@@ -146,7 +152,13 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
     }
     if (controller.signal.aborted || store?.getSnapshot()!==active) return;
    } else invalidateChoice();
-   try{pending.persist(intent);}catch{setError("无法保存原操作，请恢复会话存储后继续。");return;}
+   try{
+    if(original){
+     if(JSON.stringify(pending.read())!==JSON.stringify(original)){
+      setError("原操作已更改，请刷新后核对。");return;
+     }
+    }else pending.persist(intent);
+   }catch{setError("无法保存原操作，请恢复会话存储后继续。");return;}
    const receipt=await researchRequest(scope,projectId,researchReceipt,controller.signal,{intent});
    if(!controller.signal.aborted){
     if (active && "candidateId" in intent.body) advanceRevision(active,intent.body.candidateId,intent.body.expectedRevision,receipt.revisions[intent.body.candidateId],intent.body.action==="decide"&&intent.body.state==="APPROVED_FOR_TEST");
@@ -156,7 +168,32 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
   catch(e){if(controller.signal.aborted)return;setError(message(e));if(e instanceof ResearchError&&e.code==="SOURCE_NOT_SUPPORTED"){pending.clear(intent);const rejected=intent.body.action==="link"?intent.body.selections.map(s=>s.itemId):[];setUnsupported(old=>[...old,...rejected]);return;}if(e instanceof ResearchError&&["INVALID_REQUEST","REVISION_CONFLICT","PROJECT_ARCHIVED"].includes(e.code)){pending.clear(intent);reload();}}
   finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}
  }
- async function lookup(){const intent=pending.command,controller=lifetime.current;if(!intent||!controller||flight.current)return;flight.current=true;setBusy(true);setError("");try{const receipt=await researchRequest(scope,projectId,researchReceipt,controller.signal,{lookup:intent.key});if(!controller.signal.aborted){if(active&&"candidateId" in intent.body)advanceRevision(active,intent.body.candidateId,intent.body.expectedRevision,receipt.revisions[intent.body.candidateId],intent.body.action==="decide"&&intent.body.state==="APPROVED_FOR_TEST");pending.clear(intent);setAbsent(false);reload();}}catch(e){if(!controller.signal.aborted){setAbsent(e instanceof ResearchError&&e.code==="NOT_FOUND");setError(e instanceof ResearchError&&e.code==="NOT_FOUND"?"尚未查到这次操作记录，可以按原内容重试。":message(e));}}finally{flight.current=false;if(!controller.signal.aborted)setBusy(false);}}
+ async function lookup(){
+  const intent=pending.command,controller=lifetime.current;
+  if(!intent||!controller||flight.current)return;
+  flight.current=true;setBusy(true);setError("");setReview(undefined);
+  try{
+   const receipt=await researchRequest(scope,projectId,researchReceipt,controller.signal,{lookup:intent.key});
+   if(controller.signal.aborted)return;
+   if(active&&"candidateId" in intent.body)advanceRevision(active,intent.body.candidateId,intent.body.expectedRevision,receipt.revisions[intent.body.candidateId],intent.body.action==="decide"&&intent.body.state==="APPROVED_FOR_TEST");
+   pending.clear(intent);reload();
+  }catch(e){
+   if(controller.signal.aborted)return;
+   if(!(e instanceof ResearchError&&e.code==="NOT_FOUND"&&e.status===404&&canWrite&&allowedHere(intent.body))){
+    setError(message(e));return;
+   }
+   try{
+    const targets=await readResearchTargets(scope,projectId,intent.body,after,controller.signal);
+    if(controller.signal.aborted)return;
+    if(targets)setReview({command:intent,scopeKey:reviewScope,targets});
+    else setError("尚未核实原商品或资料版本。请回到原商品所在页，刷新后重新查询。原操作已保留。");
+   }catch{
+    if(!controller.signal.aborted)setError("原资料暂时无法查看。请恢复权限或刷新后再查询，原操作已保留。");
+   }
+  }finally{
+   flight.current=false;if(!controller.signal.aborted)setBusy(false);
+  }
+ }
  const groups=new Map<string,ResearchCandidate[]>();for(const v of selected.filter(v=>v.state==="APPROVED_FOR_TEST")){const batch=v.observation!.batchId;groups.set(batch,[...(groups.get(batch)??[]),v]);}
  const navigationQuery=new URLSearchParams(returnQuery);
  navigationQuery.delete("step");
@@ -179,7 +216,14 @@ export function ResearchPanel({scope,projectId,archived,view="embedded",sample="
    showResearchFixture={showResearchFixture} showResearchPaginationFixture={showResearchPaginationFixture} canStartQuery={!showResearchFixture&&context.permissions.includes("workbench.data-market.use")} blocked={locked||!!error||incomplete} onJobChange={()=>{setChosen([]);setCompare(false);}}/>:null}
  {active && opportunityInspection?<ConfirmedOpportunity draft={active} inspection={opportunityInspection}/>:null}
  {pending.error?<p role="alert">本次操作记录暂时无法读取，请检查浏览器设置后刷新。</p>:null}
- {pending.command?<Card className={styles.section}><p>上一次操作还没有确认结果。</p><div className={styles.actions}><Button disabled={busy} onClick={()=>void lookup()}>查询操作结果</Button>{absent&&canWrite?<Button variant="outline" disabled={busy} onClick={()=>void submit(pending.command!.body,pending.command)}>按原内容重试</Button>:null}</div></Card>:null}
+ {pending.command?<Card className={styles.section}>
+  <p>上一次操作还没有确认结果。</p>
+  {verified&&<ResearchCommandReview body={verified.command.body} targets={verified.targets}/>}
+  <div className={styles.actions}>
+   <Button disabled={busy} onClick={()=>void lookup()}>查询操作结果</Button>
+   {verified&&<Button variant="outline" onClick={()=>void submit(verified.command.body,verified.command)}>按原内容重试</Button>}
+  </div>
+ </Card>:null}
  {error?<p role="alert">{error}</p>:null}
  {view!=="selection"?<Card id="research-sources" tabIndex={-1} className={styles.section}><div className={styles.heading}><div><h3>收集与整理资料</h3><p>把已保存的 Amazon 商品资料或 SHEIN 美国站商品卡片添加到项目。SHEIN 卡片可查看和切换资料。</p></div><div className={styles.actions}><Button variant="outline" asChild><Link href="/workbench/data/market" prefetch={false}>去收集资料</Link></Button>{canWrite?<Button disabled={locked} onClick={()=>setPicker(v=>!v)}>添加已有商品资料</Button>:null}</div></div>{picker?<CollectionPicker scope={scope} kind="product" productLayout="grid" authorizationKey={JSON.stringify([projectId,context.permissions])} disabled={locked} isEligible={item=>(item.source.kind==="amazon_data"||item.source.kind==="shein_us_data")&&!unsupported.includes(item.id)} emptyMessage="这页还没有可添加的商品资料。" onSelect={item=>void submit({action:"link",selections:[selectionOf(item)]},null)}/>:null}
  {view==="research"&&showSheinTrial&&canRead&&context.permissions.includes("workbench.data-market.use")?<SheinUSTrialPanel key={JSON.stringify([scope,projectId])} scope={scope} projectId={projectId} canWrite={canWrite}/>:null}</Card>:null}
