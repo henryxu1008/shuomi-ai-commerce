@@ -3,11 +3,34 @@ package routeconfiguration
 import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	"github.com/stretchr/testify/require"
 	"testing"
 	"time"
 )
+
+func TestOpenAIUnpricedCacheCannotHideUsageOverrun(t *testing.T) {
+	for _, tc := range []struct {
+		input, output int
+		want          string
+	}{
+		{33, 192, "probe_usage_unverified"},
+		{33, 193, "probe_usage_bound_exceeded"},
+		{129, 12, "probe_usage_bound_exceeded"},
+	} {
+		f := ai.InvocationRecord{Outcome: ai.InvocationDispatched, PlatformVerification: &ai.PlatformVerificationEvidence{TextTest: &ai.TextTestEvidence{InputCount: 33}}}
+		o := governed.OpenAITextProbeObservation{Sent: true, Passed: true, CachedTokens: 1,
+			Usage: governed.ObservedUsage{Known: true, PromptTokens: tc.input, CompletionTokens: tc.output, TotalTokens: tc.input + tc.output}}
+		require.True(t, recordTextTestObservation(textTestTarget{enterpriseOpenAI: true}, textTestQuote{input: 128, output: 192}, &f, o, ""))
+		require.Equal(t, tc.want, f.ErrorCode)
+		require.Equal(t, ai.InvocationDispatched, f.Outcome)
+		require.False(t, f.UsageKnown)
+		require.False(t, f.PlatformVerification.Passed)
+		_, priced := ai.TestReceiptCost(f)
+		require.False(t, priced)
+	}
+}
 
 func TestTextTestPricingIsByProtocolAndAccount(t *testing.T) {
 	at := time.Now().UTC()

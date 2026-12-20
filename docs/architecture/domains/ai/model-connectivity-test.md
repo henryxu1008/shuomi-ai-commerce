@@ -2,6 +2,14 @@
 
 #1420 原版状态 **只读查询 IMPLEMENTATION_READY；付费测试已搁置**。Design Basis **Independent Architecture**。用户已确认测试权限的授予方式及付费测试单次 0.30 AI 点上限。原版只细化 OpenAI 模型资料查询。用户已授权在 #1405 合入主分支后按 [#1420](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1420) 实施。首版页面依据 [「模型与服务」设计](https://github.com/henryxu1008/shuomi-ai-commerce/blob/9a089c968553995fa7fa5e18a6247816fdbf44a4/docs/architecture/domains/ai/model-and-services.md)。
 
+## OpenAI 普通文本测试的未核实回执
+
+2026-12-20，[#2182](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2182)，Independent Architecture，独立复核 IMPLEMENTATION_READY。用户授权本节仅替代下文对**收到 HTTP 应答但用量未核实的 OpenAI 普通手动文本测试**永久阻断同付款方新测试的限制。平台和企业自有遵循同一规则，保留各自的账号、付款方和权限边界。既有业务选用、扣点、价格、单次和滚动一分钟预算均不变。
+
+1. [OpenAI 的缓存用量](https://developers.openai.com/api/docs/guides/prompt-caching)区分读取与写入。现行严格 Responses 文本计量可识别明确为零的写入数量及可选、完整且同为零的 30 分钟和 12 小时写入细分。未提供写入字段时保留原规则。缺失必要分项、非零写入、未知计费维度、重复字段、档位或型号不符、数字不一致均不得按既有普通费率认账。既有输入、缓存读取、输出含推理及总量校验不变。
+2. 保留原调用记录、原始状态和付款方事务锁。仅允许通过原事实校验、已预检完整输入、已发送、有供应商请求号摘要且标为 `probe_usage_unverified` 的普通文本测试，在没有用量、观察时间或待结算标记时，于原报价截止再过完整一分钟后不再独占付款方。新请求在锁内按数据库时钟复核，仍计入其他全部风险和预算。晚到的可信用量照原流程核实。进行中、仅预检、无应答、超额、待结算、其他供应商、图片或看图测试的未决记录沿用原拦截。
+3. 原请求号只能回读，旧结果保持待核实，不标为成功或零费，不授权业务使用。页面说明旧请求可能已付费，显示能另测的时间。到时仅接受用户再次主动点击，同型号或其他型号均使用新请求号和新报价。刷新、倒计时、查询和提交重放均不得触发新的供应商调用。沿用原幂等、发布条件和凭据保护，不回填历史费用。
+
 ## 平台和企业自有文本账号共用接入
 
 [#2153](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2153) 用户决定。替代本文件仅平台可自动取目录、执行真实文本验证，以及企业百炼、预设仅允许登记的对应限制。用途和使用费用归[平台渠道与租户选用](platform-model-channels.md)。沿用原登记、Eino 及固定协议适配器、公开价目解析、调用账本和路由版本库，无新外部依赖或第二账本。

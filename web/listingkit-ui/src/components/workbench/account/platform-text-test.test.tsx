@@ -3,6 +3,7 @@ import {cleanup,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PlatformChannelConfiguration} from "./model-channel-configuration";
+import {PlatformTextTest} from "./platform-text-test";
 import {EnterpriseTextModels} from "./enterprise-text-models";
 import {abilitiesReply} from "@/lib/contracts/model-abilities";
 import {textTestReply} from "@/lib/contracts/platform-text-test";
@@ -63,6 +64,105 @@ function setup(entry:"overview"|"account",model:string,bailian=false,canWrite=tr
  };
  return {calls,fetch,reply,result,offer,target,post,quote,read,mount,prices,row,list,publish,user:userEvent.setup()};
 }
+
+const sol="gpt-6.2-sol";
+const after=new Date(Date.now()-60000).toISOString();
+
+it("limits a new test time to a receipt for unverified text usage without charges",()=>{
+ const receipt={connectionId,credentialRevision,model:sol,modelVersion:"v1",status:"unknown",reason:"probe_usage_unverified",newTestAfter:after};
+ const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
+ expect(accepts({})).toBe(true);
+ expect(textTestReply.safeParse({...imageScope,result:receipt}).success).toBe(false);
+ for(const invalid of [{ability:"vision"},{ability:"generation"},{reason:"probe_unknown"},{status:"failed"},{currency:"USD",costMicros:3},
+  {usage:{input:2,output:1,total:3}},{newTestAfter:"soon"}])expect(accepts(invalid)).toBe(false);
+});
+
+it.each(["platform","enterprise"] as const)("only starts a fresh %s test on a separate click after reading an unverified receipt",async owner=>{
+ const t=setup("overview",sol),old=crypto.randomUUID();
+ const slot=JSON.stringify([owner+"-text-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,sol,t.target.modelVersion]);
+ localStorage.setItem(slot,old);
+ t.read.mockImplementation(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
+ render(<PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision} model={sol}
+  modelVersion={t.target.modelVersion} disabled={false} terms="每次最多 US$0.01" onVerified={async()=>true}/>);
+ const review=screen.getByRole("button",{name:"查看测试结果"});
+ expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull();
+ await t.user.click(review);
+ const retry=await screen.findByRole("button",{name:"重新测试"});
+ expect(retry).toHaveAccessibleDescription(/用量.*可能已计费.*US\$0.01/);
+ await t.user.click(review);
+ expect(t.calls.map(c=>c.key)).toEqual([old,old]);
+ expect(t.post).not.toHaveBeenCalled();
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-missing"}));
+ await t.user.click(screen.getByRole("button",{name:"重新测试"}));
+ expect(await screen.findByText(/价格.*未发送/)).toBeVisible();
+ expect(localStorage.getItem(slot)).toBe(old);
+ expect(t.post).not.toHaveBeenCalled();
+ t.post.mockImplementationOnce(async key=>{
+  expect(localStorage.getItem(slot)).toBe(key);
+  return t.reply(t.result,key);
+ });
+ await t.user.dblClick(screen.getByRole("button",{name:"重新测试"}));
+ await screen.findByText(/测试成功/);
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(t.post.mock.calls[0][0]).not.toBe(old);
+ expect(t.calls.at(-2)?.key).toEqual(t.post.mock.calls[0][0]);
+ expect(localStorage.getItem(slot)).toBeNull();
+ expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull();
+});
+
+it("reads an older revision but quotes the current one and recovers only the new key if its reply is lost",async()=>{
+ const t=setup("account",sol),old=crypto.randomUUID();
+ const target=["platform-text-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,sol];
+ const original=JSON.stringify([...target,"previous"]),current=JSON.stringify([...target,t.target.modelVersion]);
+ localStorage.setItem(original,old);
+ t.read.mockImplementationOnce(async key=>t.reply({...t.target,modelVersion:"previous",status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
+ t.post.mockRejectedValueOnce(new Error("lost"));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
+ await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
+ await t.user.click(await screen.findByRole("button",{name:"重新测试"}));
+ await screen.findByText(/暂未查到原请求/);
+ const next=t.post.mock.calls[0][0];
+ expect(next).not.toBe(old);
+ expect(localStorage.getItem(original)).toBeNull();
+ expect(localStorage.getItem(current)).toBe(next);
+ expect(t.calls[2].body).toMatchObject({modelVersion:t.target.modelVersion});
+ await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
+ expect(t.calls.map(c=>[c.method,c.key])).toEqual([["GET",old],["GET",next],["POST",next],["GET",next],["GET",next]]);
+});
+
+it("waits for the protected window and never posts when it elapses or on an ordinary unknown",async()=>{
+ const t=setup("account",sol);
+ t.post.mockImplementationOnce(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:new Date(Date.now()+750).toISOString()},key));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ const retry=await screen.findByRole("button",{name:"重新测试"});
+ expect(retry).toBeDisabled();
+ expect(retry).toHaveAccessibleDescription(/\d+:\d+:\d+/);
+ await waitFor(()=>expect(retry).toBeEnabled(),{timeout:2200});
+ expect(t.post).toHaveBeenCalledTimes(1);
+ t.read.mockImplementationOnce(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified"},key));
+ await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull());
+ expect(t.post).toHaveBeenCalledTimes(1);
+});
+
+it("revalidates the receipt key after quoting before a new charge",async()=>{
+ const t=setup("account",sol),other=crypto.randomUUID();
+ t.post.mockImplementationOnce(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
+ t.quote.mockImplementationOnce(async()=>{
+  localStorage.setItem(localStorage.key(0)!,other);
+  return t.reply({...t.target,status:"ready",offer:t.offer});
+ });
+ await t.user.click(await screen.findByRole("button",{name:"重新测试"}));
+ await screen.findByText(/另一页面已更新测试/);
+ expect(t.post).toHaveBeenCalledTimes(1);
+ expect(localStorage.getItem(localStorage.key(0)!)).toBe(other);
+});
 
 const verifiedAt="2026-01-01T00:00:00Z",effectiveUntil="2099-01-08T00:00:00Z";
 const automatic={sourceDigest:"b".repeat(64),maxInput:4096};
