@@ -1251,7 +1251,7 @@ it("distinguishes search that was not enabled from a failed read, with no unusab
  expect(screen.getByRole("button",{name:"重新读取"})).toBeEnabled();
 });
 
-function imageDefaultsFixture(view:"purposes"|"overview"|"images",fails=false,stale=false){
+function imageDefaultsFixture(view:"purposes"|"overview"|"images",fails=false,stale=false,hasOriginal=true){
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
  const requests=fixture(true),base=requests.getMockImplementation()!;
@@ -1261,7 +1261,7 @@ function imageDefaultsFixture(view:"purposes"|"overview"|"images",fails=false,st
  const next={...own,model:"new-editor",reference:{id:"new",version:"v1"},quote:"locked-quote"};
  const generate={...own,model:"chosen-generator",reference:{id:"gen",version:"v2"}};
  const rows=[{purpose:"image.generation.default",category:"image-generation",specified:true,current:generate},
-  {purpose:"product.image.manual",category:"image-generation",specified:true,current:edit,default:old}];
+  {purpose:"product.image.manual",category:"image-generation",specified:true,current:edit,...(hasOriginal?{default:old}:{})}];
  requests.mockImplementation(async(url,init={})=>{
   if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,textChoiceEnabled:true,imageDefaultsEnabled:true,preview:{ready:true,models:models(true)}});
   if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId:"org-a",view:{revision:"current",options:[]}});
@@ -1320,4 +1320,15 @@ it("keeps an unavailable editing selection separate until explicitly restored, p
  const calls=requests.mock.calls.filter(([,init])=>init?.method==="POST");
  expect(calls).toHaveLength(1);
  expect(JSON.parse(String(calls[0][1]?.body))).toEqual({expectedMemberId:"member-a",expectedRevision:"current",purpose:"product.image.manual",reference:null,clear:true});
+});
+
+it("shows the absence of a preselection when clearing an edit choice with no original",async()=>{
+ const requests=imageDefaultsFixture("images",false,false,false),user=userEvent.setup();
+ await user.click(await screen.findByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/不预选图片编辑模型/}));
+ expect(dialog.getByText(/保存后将不再为新计划预选图片编辑模型/)).toBeVisible();
+ expect(dialog.queryByText(/默认使用此模型/)).toBeNull();
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ expect(requests.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
 });
