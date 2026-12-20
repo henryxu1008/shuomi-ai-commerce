@@ -62,6 +62,8 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 				MaxTokens           int                              `json:"max_tokens"`
 				MaxCompletionTokens int                              `json:"max_completion_tokens"`
 				Format              json.RawMessage                  `json:"response_format"`
+				Stream              bool                             `json:"stream"`
+				Options             map[string]bool                  `json:"stream_options"`
 				Tools               json.RawMessage                  `json:"tools"`
 			}
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
@@ -102,6 +104,16 @@ func exerciseRegisteredChatAccounts(t *testing.T, compatible bool) {
 			answer := "Text from " + wire.Model
 			if legacy {
 				answer = `{"answer":"Original default restored","listingRequest":false,"revisionHint":"none"}`
+			}
+			if wire.Stream {
+				require.True(t, legacy)
+				require.Equal(t, "text/event-stream", r.Header.Get("Accept"))
+				require.Equal(t, map[string]bool{"include_usage": true}, wire.Options)
+				w.Header().Set("Content-Type", "text/event-stream")
+				writeMiniReplyChunk(w, wire.Model, fmt.Sprintf(`[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":"stop"}]`, answer), "null")
+				writeMiniReplyChunk(w, wire.Model, "[]", `{"prompt_tokens":14,"completion_tokens":6,"total_tokens":20,"prompt_tokens_details":{"cached_tokens":0}}`)
+				_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id": "isolated-response", "object": "chat.completion", "model": wire.Model, "choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": answer}, "finish_reason": "stop"}},

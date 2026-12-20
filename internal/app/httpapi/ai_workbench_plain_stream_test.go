@@ -23,6 +23,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func writeMiniReplyChunk(w http.ResponseWriter, model, choices, usage string) {
+	_, _ = fmt.Fprintf(w, "data: {\"id\":\"chatcmpl-plain-fixture\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":%s,\"usage\":%s}\n\n", model, choices, usage)
+	w.(http.Flusher).Flush()
+}
+
 func TestPlainReplyStreamTLSPostgres(t *testing.T) {
 	startIsolatedChatPostgres(t)
 	release := make(chan struct{}, 1)
@@ -52,9 +57,11 @@ func TestPlainReplyStreamTLSPostgres(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "text/event-stream")
+				if mode == 2 && (len(in.Messages) != 4 || in.Messages[2].Role != "assistant" || in.Messages[2].Content != "早安 😃") {
+					t.Error("follow-up must have exactly the previous committed answer")
+				}
 				write := func(choices, usage string) {
-					_, _ = fmt.Fprintf(w, "data: {\"id\":\"chatcmpl-plain-fixture\",\"created\":1,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":%s,\"usage\":%s}\n\n", in.Model, choices, usage)
-					w.(http.Flusher).Flush()
+					writeMiniReplyChunk(w, in.Model, choices, usage)
 				}
 				write(`[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":\"早"},"finish_reason":null}]`, "null")
 				switch mode {
@@ -100,8 +107,6 @@ func TestPlainReplyStreamTLSPostgres(t *testing.T) {
 			create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
 			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), create, 200), &created))
 			path := workbenchChatBase + "/" + created.Conversation.ID
-			require.NotContains(t, string(call("GET", path, "", "", 200)), "plainReplyStreamingAvailable")
-			app.plainReplyPreviewTrial = true
 			require.Contains(t, string(call("GET", path, "", "", 200)), `"plainReplyStreamingAvailable":true`)
 			const text = `{"plainReply":"chat-plain-reply-v2","content":"你好"}`
 			open := func(attempt context.Context, org, key string) *http.Response {
@@ -166,6 +171,9 @@ func TestPlainReplyStreamTLSPostgres(t *testing.T) {
 			dropKey := uuid.NewString()
 			drop := open(canceled, "B", dropKey)
 			require.Contains(t, drop.Header.Get("Content-Type"), "text/event-stream")
+			line, err = bufio.NewReader(drop.Body).ReadString('\n')
+			require.NoError(t, err)
+			require.Equal(t, "event: answer_delta\n", line)
 			cancel()
 			drop.Body.Close()
 			select {

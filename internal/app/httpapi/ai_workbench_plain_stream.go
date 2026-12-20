@@ -17,13 +17,8 @@ type plainReplyHTTPPreview struct {
 	started, closed bool
 }
 
-func (a *aiWorkbenchApplication) plainReplyPreviewEnabled(org string) bool {
-	return a != nil && a.plainReplyPreviewTrial && a.plainReplyEnabled(org) && a.plan != nil &&
-		a.plan.text != nil && a.plan.text.BaseTransport != nil
-}
-
 func (a *aiWorkbenchApplication) plainReplyPreviewRoute(org string, profile aicapability.ModelProfile) bool {
-	return profile.BillingMode == aicapability.ModelUsageOnly && a.plainReplyEnabled(org) && (profile.RegisteredPlainResponsesProfile() || a.plainReplyPreviewEnabled(org))
+	return a.plainReplyEnabled(org) && profile.SupportsPlainReplyPreview()
 }
 
 func (a *aiWorkbenchApplication) openPlainReplyPreview(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, in aiworkbench.MessageInput) (*plainReplyHTTPPreview, context.Context) {

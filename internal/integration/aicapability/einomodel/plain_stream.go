@@ -160,13 +160,17 @@ func readPlainProviderStream(ctx context.Context, src io.Reader, model string, r
 			refusal.WriteString("yes")
 		}
 		if c.Delta.Content != nil && *c.Delta.Content != "" {
-			if raw.Len()+len(*c.Delta.Content) > plainBrowserPreviewBytes || !role {
+			before := raw.Len()
+			if int64(before+len(*c.Delta.Content)) > resultLimit || !role {
 				outputInvalid = true
 			} else if !outputInvalid {
 				raw.WriteString(*c.Delta.Content)
 			}
-			if preview != nil && !outputInvalid && refusal.Len() == 0 {
-				next := plainStreamAnswerPrefix([]byte(raw.String()))
+			// The preview is a bounded prefix. Keep the rest of the structured
+			// reply for normal terminal validation, including its usage.
+			if preview != nil && !outputInvalid && refusal.Len() == 0 && before < plainBrowserPreviewBytes {
+				prefix := raw.String()[:min(raw.Len(), plainBrowserPreviewBytes)]
+				next := plainStreamAnswerPrefix([]byte(prefix))
 				if len(next) > len(shown) && strings.HasPrefix(next, shown) {
 					preview(ctx, next[len(shown):])
 					shown = next

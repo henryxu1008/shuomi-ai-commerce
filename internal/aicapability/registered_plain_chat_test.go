@@ -23,6 +23,7 @@ func TestRegisteredPlainChatQuoteDoesNotRequireAPredefinedModel(t *testing.T) {
 		System: "ordinary conversation", Prompt: "What was the name?", PlainHistory: []PlainReplyTurn{{User: "My name is Allan.", Assistant: "Thanks, Allan."}}, Profile: profile, Budget: budget, TaskBudget: task}
 	quote, err := QuoteText(in)
 	require.NoError(t, err)
+	require.False(t, profile.SupportsPlainReplyPreview())
 	require.NotEmpty(t, quote.InputHash)
 	require.EqualValues(t, 0, quote.MaximumCostMicros)
 	require.Positive(t, quote.EffectiveBudget.OutputTokens)

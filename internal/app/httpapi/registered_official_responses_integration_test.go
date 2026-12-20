@@ -162,7 +162,7 @@ func TestRegisteredOfficialResponsesSwitchesTwoConfiguredTextModels(t *testing.T
 				require.Len(t, pivot.Input, 2)
 				require.Equal(t, "First official Edge question", next.Input[1].Content)
 				require.Equal(t, "Registered reply via "+modelA, next.Input[2].Content)
-				require.False(t, first.Stream)
+				require.True(t, first.Stream)
 				require.True(t, next.Stream)
 				require.Zero(t, plans.Load())
 				return

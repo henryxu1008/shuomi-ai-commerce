@@ -47,6 +47,25 @@ func TestOwnedEnterpriseTextQuote(t *testing.T) {
 	mini.ModelID, mini.AdapterKind, mini.AdapterPolicyVersion = SingleImageMiniModel, "openai-compatible", OpenAIMiniTextPolicy
 	mini.OwnedTextEvidence, mini.OwnedTextSnapshot = "", ""
 	require.True(t, mini.OwnedPlainMini())
+	require.False(t, mini.SupportsPlainReplyPreview(), "planning is not an ordinary reply")
+	plain := mini
+	plain.PromptVersion, plain.OutputSchemaVersion = PlainReplyPrompt, PlainReplyOutput
+	require.True(t, plain.SupportsPlainReplyPreview())
+	for _, change := range []func(*ModelProfile){
+		func(v *ModelProfile) { v.BillingMode = ModelPlatformPoints },
+		func(v *ModelProfile) { v.PromptVersion = "chat-plain-roles-v6" },
+		func(v *ModelProfile) { v.OutputSchemaVersion = RegisteredPlainChatOutput },
+		func(v *ModelProfile) { v.CredentialVersion = "" },
+		func(v *ModelProfile) { v.UsageMappingVersion = ReferenceTextTotalsV1 },
+		func(v *ModelProfile) { v.EndpointIdentityDigest = "other" },
+	} {
+		invalid := plain
+		change(&invalid)
+		require.False(t, invalid.SupportsPlainReplyPreview())
+	}
+	unified := p
+	unified.PromptVersion, unified.OutputSchemaVersion = PlainTextReplyPrompt, PlainReplyOutput
+	require.False(t, unified.SupportsPlainReplyPreview())
 	for _, change := range []func(*ModelProfile){
 		func(v *ModelProfile) { v.OwnedTextEvidence = "expired" },
 		func(v *ModelProfile) { v.OwnedTextSnapshot = SingleImageMiniModel },

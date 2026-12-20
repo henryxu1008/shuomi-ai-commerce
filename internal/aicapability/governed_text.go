@@ -357,6 +357,14 @@ func (p ModelProfile) OwnedPlainMini() bool {
 	return p.BillingMode == ModelUsageOnly && IsScopedCommandID("um-", p.ClientName) && p.SupportsMiniTextAllocation()
 }
 
+// SupportsPlainReplyPreview is a transport capability of the selected ordinary
+// reply profile. It never grants permission to send a message or select a model.
+func (p ModelProfile) SupportsPlainReplyPreview() bool {
+	return p.RegisteredPlainResponsesProfile() ||
+		p.OwnedPlainMini() && p.PromptVersion == PlainReplyPrompt &&
+			p.OutputSchemaVersion == PlainReplyOutput && p.Validate() == nil
+}
+
 func (input TextInputIdentity) PlainReplyPurpose() bool {
 	return input.ChatPlainReply && input.Operation == OperationAIWorkbenchChatPlan && !input.ChatTextSkill &&
 		!input.ChatGeneralProduct && !input.ChatGeneralProductFacts && !input.ChatProjectStep && !input.ProductPlanning &&
