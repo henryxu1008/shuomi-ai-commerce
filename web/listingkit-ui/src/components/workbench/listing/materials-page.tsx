@@ -54,7 +54,6 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const config=useListingMaterialsAccess(scope);
  const readyToWrite=useRef(config.ready);
  useLayoutEffect(()=>{readyToWrite.current=config.ready},[config.ready]);
- const templates=useConfigurationRead(scope,`${listingMaterialsAgentId}/templates?lifecycle=ACTIVE&pageSize=100`,materialsTemplatesPageSchema,0,!!config.data?.canUse);
  const mode=useConfigurationRead(scope,`execution-modes/registered_agent/${listingMaterialsAgentId}`,executionModeViewSchema);
  const mayLoadCategories=purpose==="category-rules"&&config.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation;
  const categories=mayLoadCategories&&categoryResult?.base===base?categoryResult?.categories??[]:[];
@@ -125,7 +124,9 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  if(brokenIntent&&!key)return <ConsoleState kind="unavailable" title="原确认资料不可读，请保留原编号核对。"/>;
  return <ConsolePage title="平台上架资料" description="使用已保存的标准商品和真实店铺规则完善本地草稿。商品内容由内容智能体负责，平台发布另行授权。" breadcrumbs={[...listingBreadcrumbs,{label:"平台上架资料"}]}>
   <Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本次资料依据</h2>{base?<><p>当前企业 · {organization} · SHEIN 美国站</p><p>店铺 {base.input.storeId} · 本地草稿 v{base.revision} · 标准商品 v{base.effectiveVersion}</p><p className="break-all text-sm text-muted-foreground">记录 {recordId}</p></>:<p role="status">{loadError?failureText[loadError]??"草稿当前不可读。":"正在读取原草稿…"}</p>}
-   {key?<><p className="break-all">本次编号 {key}</p><div className="flex flex-wrap gap-3"><Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>{!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}{config.ready&&intent&&!result&&!brokenIntent&&!brokenMutation&&!mutation&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}</div></>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading||!config.ready} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}<label className="block space-y-2">本次模板<Select disabled={busy} value={template?.templateId??""} onChange={e=>setTemplate(templates.data?.items.find(t=>t.templateId===e.target.value))}><option value="">本次不使用模板</option>{templates.data?.items.map(t=><option key={t.templateId} value={t.templateId}>{t.name} · v{t.version}</option>)}</Select></label><Button disabled={!mayGenerate||busy} onClick={()=>setConfirm(true)}>{purpose==="category-rules"?"查询候选类目规则":"准备平台资料"}</Button></>}
+   {key?<><p className="break-all">本次编号 {key}</p><div className="flex flex-wrap gap-3"><Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>{!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}{config.ready&&intent&&!result&&!brokenIntent&&!brokenMutation&&!mutation&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}</div></>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading||!config.ready} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}
+    <MaterialsTemplatePicker scope={scope} enabled={!!config.data?.canUse} busy={busy} selected={template} onSelect={setTemplate}/>
+    <Button disabled={!mayGenerate||busy} onClick={()=>setConfirm(true)}>{purpose==="category-rules"?"查询候选类目规则":"准备平台资料"}</Button></>}
    {key&&!config.ready&&<p role="status">平台资料智能体当前不可用，只能核对原运行和保存结果。</p>}
    {!!config.error&&<p role="status">{configurationError(config.error)}</p>}{config.data?.capabilities.filter(c=>c.support==="REQUIRED"&&c.readiness!=="AVAILABLE").map(c=><p role="status" key={c.id}>{c.reason}</p>)}
    {brokenMutation&&<p role="alert">原写入请求资料不可读，请先核对原运行或保存结果。</p>}{error&&<p role="alert">{failureText[error]??"操作暂不可用，请用原编号核对。"}</p>}{busy&&<p role="status">正在处理原请求，请保留本次编号…</p>}
@@ -160,6 +161,43 @@ function MaterialDifferences({result,saved}:{result:MaterialsRun;saved:boolean})
  }
  return <section className="overflow-x-auto"><h3 className="mb-3 font-semibold">{saved?"已采用的建议差异":"建议差异 · 尚未保存"}</h3><table className="w-full text-left text-sm"><thead><tr><th>资料</th><th>原值</th><th>建议值</th></tr></thead><tbody>{rows.map(([label,old,next])=><tr key={label} className="border-t border-border"><th className="p-3">{label}</th><td className="max-w-md break-all p-3">{typeof old==="string"?old:JSON.stringify(old)}</td><td className="max-w-md break-all p-3">{typeof next==="string"?next:JSON.stringify(next)}</td></tr>)}</tbody></table></section>;
 }
+function templateValue(t:AgentTemplate){
+ return `${t.templateId}:${t.version}`;
+}
+
+function MaterialsTemplatePicker({scope,enabled,busy,selected,onSelect}:{
+ scope:SupplyScope;enabled:boolean;busy:boolean;selected?:AgentTemplate;onSelect:(template?:AgentTemplate)=>void;
+}){
+ const [cursors,setCursors]=useState<string[]>([]);
+ const [retry,setRetry]=useState(0);
+ const cursor=cursors.at(-1);
+ const page=useConfigurationRead(scope,
+  `${listingMaterialsAgentId}/templates?lifecycle=ACTIVE&pageSize=100${cursor?"&cursor="+encodeURIComponent(cursor):""}`,
+  materialsTemplatesPageSchema,retry,enabled);
+ const next=page.data?.nextCursor;
+ const loading=enabled&&!page.data&&!page.error;
+ const items=page.data?.items.filter(t=>t.lifecycle==="ACTIVE")??[];
+ // Keep only this page and the explicit choice. A newer head on a return
+ // visit must not change the version displayed or sent for confirmation.
+ const choices=selected&&!items.some(t=>templateValue(t)===templateValue(selected))?[selected,...items]:items;
+ return <div className="space-y-2">
+  <label className="block space-y-2">本次模板
+   <Select disabled={!enabled||busy||loading} value={selected?templateValue(selected):""}
+    onChange={e=>onSelect(choices.find(t=>templateValue(t)===e.target.value))}>
+    <option value="">本次不使用模板</option>
+    {choices.map(t=><option key={templateValue(t)} value={templateValue(t)}>{t.name} · v{t.version}</option>)}
+   </Select>
+  </label>
+  {loading&&<p role="status">正在读取模板…</p>}
+  {!!page.error&&<p role="alert">模板读取失败。{configurationError(page.error)}</p>}
+  {(cursor||next||!!page.error)&&<nav aria-label="模板分页" className="flex flex-wrap gap-2">
+   {cursor&&<Button variant="outline" disabled={busy||loading} onClick={()=>setCursors(cursors.slice(0,-1))}>上一页模板</Button>}
+   {next&&<Button variant="outline" disabled={busy} onClick={()=>setCursors([...cursors,next])}>下一页模板</Button>}
+   {!!page.error&&<Button variant="outline" disabled={busy} onClick={()=>setRetry(n=>n+1)}>重试读取模板</Button>}
+  </nav>}
+ </div>;
+}
+
 function MaterialsConfirmation({organization,base,mode,template,candidate,busy,canConfirm,onCancel,onConfirm}:{organization:string;base:SupplyTarget;mode:string;template?:AgentTemplate;candidate?:{id:string;name:string};busy:boolean;canConfirm:boolean;onCancel:()=>void;onConfirm:()=>void}){
  const dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const current=dialog.current,previous=document.activeElement;current?.showModal();return()=>{current?.close();if(previous instanceof HTMLElement&&previous.isConnected)previous.focus()}},[]);
