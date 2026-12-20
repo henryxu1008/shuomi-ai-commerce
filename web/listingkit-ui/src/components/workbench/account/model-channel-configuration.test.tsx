@@ -814,6 +814,31 @@ function prepareLikeNamedModels(firstEmpty=false) {
  return {client,user,result};
 }
 
+it.each(["account","overview"])("shows only the selected account and model's purpose evidence in %s",async entry=>{
+ const {client,user,result}=prepareLikeNamedModels();
+ const [first,second]=result.channels,model=first.publication.textModels[0].model;
+ const data={...result,channels:[
+  {...first,plainChatVerificationAvailable:true,verifiedPurposes:[{model:"different",purposes:["product.content.title"]}]},
+  {...second,verifiedPurposes:[{model,purposes:["aiworkbench_chat_plan","product.content.decision"],plainChatReady:true}],
+   planningAvailable:[model],sellingPointsAvailable:["different"]},
+ ]};
+ const fetch=vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):Response.json(data));
+ vi.stubGlobal("fetch",fetch);
+ const view=(connectionId:string)=><QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}
+  {...(entry==="account"?{initialTextView:"channels" as const,providerRoute:{location:{step:"detail" as const,connectionId},go:vi.fn()}}:{})}/></QueryClientProvider>;
+ const {rerender}=render(view(first.connection.connectionId));
+ const records=()=>screen.getByRole("region",{name:"用途核验"});
+ expect(await screen.findByRole("region",{name:"用途核验"})).toHaveTextContent("暂无单独的用途核验记录");
+ expect(records()).not.toHaveTextContent(/普通聊天|生成商品标题/);
+ if(entry==="account")rerender(view(second.connection.connectionId));
+ else await user.click(screen.getByRole("button",{name:model+" · 渠道乙"}));
+ await waitFor(()=>expect(records()).toHaveTextContent("普通聊天"));
+ expect(records()).toHaveTextContent(/Chat 任务规划.*商品内容.*商品规划/);
+ expect(records()).not.toHaveTextContent(/生成商品标题|卖点|已开放/);
+ expect(fetch.mock.calls.every(([url])=>url.endsWith("/platform-prices")||url.endsWith("/platform-channels"))).toBe(true);
+ client.clear();
+});
+
 it("filters multi-capability models by account and clears unrelated details without network probes",async()=>{
  const {client,result,user}=prepareLikeNamedModels();
  const [first,second]=result.channels,model=first.publication.textModels[0];

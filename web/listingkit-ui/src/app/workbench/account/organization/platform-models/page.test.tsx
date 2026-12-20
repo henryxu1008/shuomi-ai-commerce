@@ -62,17 +62,17 @@ it("returns to the chosen model workspace after sign-in without forwarding unrel
     expect(auth).toHaveBeenLastCalledWith(enterprise + "?view=provider-models");
   }
 });
-it("restores a valid older bookmark within the single platform settings landing",async()=>{
+it("returns retired approval links to the platform overview without restoring approval controls",async()=>{
  const settings=await PlatformModelsPage({searchParams:Promise.resolve({section:"chat-features"})});
- expect(auth).toHaveBeenLastCalledWith(platform+"?section=chat-features");
+ expect(auth).toHaveBeenLastCalledWith(platform);
  expect(settings.props.platformSection).toBe("overview");
- expect(settings.props.openBusinessApprovals).toBe(true);
+ expect(settings.props.openBusinessApprovals).toBeUndefined();
  const duplicate=await PlatformModelsPage({searchParams:Promise.resolve({section:["chat-features","providers"]})});
  expect(duplicate.props.platformSection).toBe("overview");
- expect(duplicate.props.openBusinessApprovals).toBe(false);
+ expect(duplicate.props.openBusinessApprovals).toBeUndefined();
  const image=await PlatformModelsPage({searchParams:Promise.resolve({section:"chat-features",setup:"product-images"})});
  expect(image.props.platformSection).toBe("images");
- expect(image.props.openBusinessApprovals).toBe(false);
+ expect(image.props.openBusinessApprovals).toBeUndefined();
 });
 
 it("keeps the fixed Brave account route independent of business approvals",async()=>{

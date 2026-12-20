@@ -7,8 +7,6 @@ export const platformModelPricesPath = platformModelServicesPath + "?section=pri
 export const platformProductImagesPath = platformModelServicesPath + "?setup=product-images";
 export const platformMultimodalModelsPath = platformModelServicesPath + "?section=multimodal";
 export const platformSearchServicesPath = platformModelServicesPath + "?section=search";
-export const platformBusinessApprovalsHref = platformModelServicesPath + "?section=chat-features";
-export const platformTextPurposesAnchor = "#platform-text-purposes";
 
 const platformServiceTypes = ["all", "text", "vision", "generation", "editing", "search", "unknown"] as const;
 export type PlatformServiceType = (typeof platformServiceTypes)[number];

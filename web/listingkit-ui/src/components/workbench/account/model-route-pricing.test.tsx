@@ -346,45 +346,16 @@ it("opens only credential management for its independent grant and drops the sec
  expect(screen.getByText("无模型配置权限或当前企业不可用")).toBeVisible();
 });
 function mount(page=false,surface:"enterprise"|"platform"="enterprise",platformSection?:"prices"|"overview"){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);return render(<QueryClientProvider client={client}>{page?<ModelRoutePricingPage expectedUserId="maintainer" surface={surface} platformSection={platformSection}/>:<EnterpriseModelEditor scope={scope}/>}</QueryClientProvider>)}
-it.each([true,false])("preserves both original business approvals on the platform overview (can publish: %s)",async canPublish=>{
+it.each([true,false])("does not load standalone approval targets on the platform overview (can publish: %s)",async canPublish=>{
  state.context.permissions=["listingkit.platform_admin",...(canPublish?["listingkit.admin.write"]:[])];
- const fetch=fixture(),fallback=fetch.getMockImplementation()!;
- const store="/api/model-route-pricing/platform-store-route-choice",title="/api/model-route-pricing/platform-acquisition-title";
- const titleApproval={enabled:true,organizationId:"org-a",priceVersion:"title-price",validUntil:"2027-01-01T00:00:00Z"};
- const storeApproval={enabled:true,organizationId:"org-a",operation:"aiworkbench_store_route",capability:"decision",model:"decision-model",
-  region:"cn-beijing",adapter:"bailian-systemone",usageVersion:"bailian-systemone-input-v1",
-  connectionId:"uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",credentialVersion:"credential-reference",
-  account:"beijing-payer",endpointDigest:"a".repeat(64),priceId:"beijing-systemone",priceVersion:"price-v1",validUntil:"2027-01-01T00:00:00Z"};
- fetch.mockImplementation(async (url,init={})=>{
-  if(url===store||url===title)return Response.json({organizationId:"org-a",revision:"NONE",
-   result:url===store?{enabled:false,validUntil:"0001-01-01T00:00:00Z"}:{enabled:false,organizationId:""},
-   target:{version:"b".repeat(64),approval:url===store?storeApproval:titleApproval}});
-  return fallback(url,init);
- });
+ const fetch=fixture();
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
- const page=(open=false)=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"
-  surface="platform" workspaceNavigation platformSection="overview" openBusinessApprovals={open}/></QueryClientProvider>;
- const view=render(page());
- const opened=()=>within(screen.getByRole("region",{name:"业务用途授权"}));
- expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
- expect(screen.queryByRole("region",{name:"业务用途授权"})).not.toBeInTheDocument();
- expect(screen.getByRole("link",{name:/查看店铺识别与采集商品英文标题授权/})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=chat-features");
- view.rerender(page(true));
- expect(opened().getByRole("heading",{name:"业务用途授权"})).toHaveFocus();
- expect(await opened().findByText("尚未允许识别店铺。")).toBeVisible();
- expect(await opened().findByText("尚未开放生成英文标题。")).toBeVisible();
- expect(fetch.mock.calls.filter(([url])=>url===store||url===title).map(([url])=>url).sort()).toEqual([store,title].sort());
- if(canPublish){
-  expect(opened().getByRole("button",{name:"允许 Chat 识别店铺"})).toBeEnabled();
-  expect(opened().getByRole("button",{name:"发布标题批准"})).toBeEnabled();
- }else{
-  expect(opened().queryByRole("button",{name:"允许 Chat 识别店铺"})).not.toBeInTheDocument();
-  expect(opened().queryByRole("button",{name:"发布标题批准"})).not.toBeInTheDocument();
- }
- expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
- fetch.mockClear();state.context.permissions=["workbench.agent.configure"];view.rerender(page(true));
- expect(screen.queryByRole("region",{name:"业务用途授权"})).not.toBeInTheDocument();
- expect(fetch.mock.calls.filter(([url])=>url===store||url===title)).toHaveLength(0);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"
+  surface="platform" workspaceNavigation platformSection="overview"/></QueryClientProvider>);
+ expect(await screen.findByRole("heading",{name:"平台模型与服务"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"业务用途授权"})).toBeNull();
+ expect(screen.queryByRole("link",{name:/店铺识别.*英文标题授权/})).toBeNull();
+ expect(fetch.mock.calls.some(([url])=>/platform-(store-route-choice|acquisition-title)/.test(url))).toBe(false);
 });
 
 // Exercise each unchanged approval contract and receipt independently.

@@ -37,7 +37,8 @@ func (s *PlatformChannels) listBailianEnterprise(ctx context.Context, v *Platfor
 	// A stale publication must remain visible so its grants can be withdrawn.
 	v.BailianEnterpriseText = true
 	for _, model := range pub.TextModels {
-		if s.enterpriseTextReady(ctx, org, conn, model) {
+		if proof, ready := s.enterpriseTextPurposes(ctx, org, conn, model); ready {
+			v.VerifiedPurposes = append(v.VerifiedPurposes, proof)
 			v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
 		}
 	}
@@ -45,15 +46,32 @@ func (s *PlatformChannels) listBailianEnterprise(ctx context.Context, v *Platfor
 }
 
 func (s *PlatformChannels) enterpriseTextReady(ctx context.Context, org, conn string, model d.PlatformTextModel) bool {
+	_, ready := s.enterpriseTextPurposes(ctx, org, conn, model)
+	return ready
+}
+
+// Project only the current qualified consumers of this registered model.
+// Account-wide probe availability and generic test results are not purpose evidence.
+func (s *PlatformChannels) enterpriseTextPurposes(ctx context.Context, org, conn string, model d.PlatformTextModel) (VerifiedPlatformPurpose, bool) {
+	var proof VerifiedPlatformPurpose
 	if org == "" || s.FixedMiniPurposes == nil || org != s.FixedMiniPurposes.OrganizationID {
-		return false
+		return proof, false
 	}
 	defs, e := s.resolveTextModel(ctx, org, conn, model)
 	if e != nil || defs.enterpriseModelVersion == "" {
-		return false
+		return proof, false
 	}
 	q, e := s.Catalog.qualifyDefinitions(ctx, org, d.ModelCategoryText, model.Reference(conn), defs)
-	return e == nil && q.Ready && q.PlainChatReady
+	if e != nil || !q.Ready || !q.PlainChatReady {
+		return proof, false
+	}
+	proof.Model, proof.PlainChatReady = model.Model, q.PlainChatReady
+	for _, op := range []ai.Operation{ai.OperationAIWorkbenchChatPlan, ai.OperationProductContentDecision} {
+		if _, ok := q.TextProfiles[string(op)]; ok {
+			proof.Purposes = append(proof.Purposes, op)
+		}
+	}
+	return proof, true
 }
 
 // PublishBailianEnterprise changes only the grants of a service-linked model.

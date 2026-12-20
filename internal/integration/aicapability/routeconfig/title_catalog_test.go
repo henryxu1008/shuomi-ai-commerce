@@ -127,6 +127,17 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 		require.NoError(t, e)
 		return p
 	}
+	proof, ok := c.Platform.enterpriseTextPurposes(ctx, org, conn, extra)
+	require.True(t, ok)
+	require.Equal(t, extra.Model, proof.Model)
+	require.True(t, proof.PlainChatReady)
+	require.Equal(t, []ai.Operation{ai.OperationAIWorkbenchChatPlan, ai.OperationProductContentDecision}, proof.Purposes)
+	_, ok = c.Platform.enterpriseTextPurposes(ctx, "other", conn, extra)
+	require.False(t, ok)
+	unverified := extra
+	unverified.Model = "another-model"
+	_, ok = c.Platform.enterpriseTextPurposes(ctx, org, conn, unverified)
+	require.False(t, ok)
 	original := read()
 	require.Equal(t, ai.ModelUsageOnly, original.Profile.BillingMode)
 	require.True(t, original.Profile.IsSharedProductTitle())

@@ -22,7 +22,7 @@ import styles from "./provider-model-workspace.module.css";
 import platform from "./platform-model-workspace.module.css";
 
 type Channel={id:string;label:string;template?:string;endpoint?:string;enabled:boolean;hasKey:boolean};
-type AccountModel={name:string;abilities?:readonly string[];status?:string;byAbility?:boolean;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
+type AccountModel={name:string;abilities?:readonly string[];status?:string;byAbility?:boolean;verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
 type Props={
  channels:Channel[];current:Channel;models:AccountModel[];
  category?:ModelCategory;onCategoryChange?:(value:ModelCategory)=>void;

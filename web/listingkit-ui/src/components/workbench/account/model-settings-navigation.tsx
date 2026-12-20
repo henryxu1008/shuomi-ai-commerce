@@ -25,7 +25,7 @@ export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:
  const credentials=permissions.includes("workbench.ai.credentials.manage");
  const channels=permissions.includes("workbench.ai.channels.manage");
  const manage=credentials||channels;
- const serviceType=platformSection==="overview"&&search.get("section")==="chat-features"?"text":platformWorkspaceType(platformSection,platformServiceTypeFromQuery(search));
+ const serviceType=platformWorkspaceType(platformSection,platformServiceTypeFromQuery(search));
  const groups=platform?[
   {label:"平台设置",items:[
    {id:"overview",label:"平台模型与服务",href:withPlatformServiceType(platformModelServicesPath,serviceType),Icon:Server},

@@ -68,8 +68,9 @@ type PlatformChannels struct {
 // VerifiedPlatformPurpose exposes the qualified operations only. Payer,
 // credentials, price and enterprise availability are not implied.
 type VerifiedPlatformPurpose struct {
-	Model    string                   `json:"model"`
-	Purposes []aicapability.Operation `json:"purposes"`
+	PlainChatReady bool                     `json:"plainChatReady,omitempty"`
+	Model          string                   `json:"model"`
+	Purposes       []aicapability.Operation `json:"purposes"`
 }
 
 type PlatformChannelView struct {
@@ -220,10 +221,12 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 					if s.OpenAITextProbe != nil && template == credential.OpenAIResponsesTemplate && s.verifiedOpenAITextProbe(ctx, s.MaintainerOrganization, row.ConnectionID, model.Model) {
 						v.VerifiedOpenAITextProbes = append(v.VerifiedOpenAITextProbes, model.Model)
 					}
-					if v.RegisteredText != nil && v.RegisteredText.EnterpriseOrganizations != nil && len(*v.RegisteredText.EnterpriseOrganizations) == 1 &&
-						s.enterpriseTextReady(ctx, (*v.RegisteredText.EnterpriseOrganizations)[0], row.ConnectionID, model) {
-						v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
-						continue
+					if v.RegisteredText != nil && v.RegisteredText.EnterpriseOrganizations != nil && len(*v.RegisteredText.EnterpriseOrganizations) == 1 {
+						if proof, ready := s.enterpriseTextPurposes(ctx, (*v.RegisteredText.EnterpriseOrganizations)[0], row.ConnectionID, model); ready {
+							v.VerifiedTextModels = append(v.VerifiedTextModels, model.Model)
+							v.VerifiedPurposes = append(v.VerifiedPurposes, proof)
+							continue
+						}
 					}
 					evidence, ok := s.textModelEvidence(ctx, template, row.ConnectionID, meta.Reference, model.Model, meta.BaseURL, model.PriceID)
 					if ok && (model.ProductPlanningContract == "" || model.ProductPlanningContract == evidence.ProductPlanningContract) {
