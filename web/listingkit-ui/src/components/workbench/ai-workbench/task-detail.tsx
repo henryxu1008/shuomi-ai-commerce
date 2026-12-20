@@ -3,11 +3,11 @@ import Link from "next/link";
 import {requestContentReturn,contentReturnKey,contentRevision} from "./content-return";
 import {textFailureMessage} from "./text-failure-feedback";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConsoleState } from "../console/console-page";
-import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
+import { requestAIWorkbench, type AIScope, type AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { KnowledgeCitations } from "../task-center/knowledge-citations";
 import { executionModeLabels } from "../agents/execution-mode-settings";
 import { taskState, taskReason, errorText } from "./task-presentation";
@@ -19,7 +19,8 @@ import styles from "./task-detail.module.css";
 import { useTaskAction } from "./use-task-action";
 
 export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference, onLocked, onChanged, embedded = false, interactionLocked = false }: { scope: AIScope; authorizationKey: string; taskId: string; onChanged?:()=>void; onReviewReference?: (id?: string) => void; onLocked?: (locked: boolean) => void; embedded?: boolean; interactionLocked?: boolean }) {
-  const { act: dispatch, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback } = useTaskAction(scope, taskId, interactionLocked);
+  const [accessFailure, setAccessFailure] = useState<AIWorkbenchError>();
+  const { act: dispatch, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback } = useTaskAction(scope, taskId, interactionLocked, setAccessFailure);
   useEffect(() => { onLocked?.(!restored || pending || !!uncertain); }, [restored, pending, uncertain, onLocked]);
   const task = useQuery({ queryKey: ["ai-task", scope.userId, scope.organizationId, authorizationKey, taskId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
@@ -27,7 +28,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     refetchInterval: query => restored && !pending && !uncertain && !interactionLocked && query.state.status === "success" && query.state.data?.task.projectionAvailable && query.state.data.task.state === "RUNNING" ? 10_000 : false });
   // A cached projection can remain in data during a refetch and after a denied read.
   const reading = !restored || task.isPending || (!!uncertain && (!task.isFetchedAfterMount || task.fetchStatus !== "idle"));
-  const item = !reading && task.isSuccess && task.data.task.id === taskId && !task.data.task.scopeUnavailable
+  const item = !reading && !accessFailure && task.isSuccess && task.data.task.id === taskId && !task.data.task.scopeUnavailable
     ? task.data.task : undefined;
   useEffect(() => { if (item) onReviewReference?.(item.reviewId); }, [item, onReviewReference]);
   async function act(...[action, original]: Parameters<typeof dispatch>) {
@@ -37,9 +38,12 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   const retained = uncertain && <p>原请求已保留。重新读取原任务后才能核实结果。</p>;
   if (reading) return <ConsoleState kind="loading" title="正在读取任务">{retained}</ConsoleState>;
   if (!item || item.historyUnavailable) return <ConsoleState kind={item ? "unavailable" : "error"} title={item ? "相关商品当前不可访问" : "任务不可用"}>
-    {item ? "此任务没有可显示的结果或可执行操作。" : errorText(task.error)}
+    {item ? "此任务没有可显示的结果或可执行操作。" : errorText(accessFailure ?? task.error)}
     {retained}
-    {(!item || uncertain) && <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void task.refetch()}>{uncertain ? "重新读取任务" : "重试"}</Button>}
+    {(!item || uncertain) && <Button variant="outline" disabled={pending || interactionLocked} onClick={async () => {
+      await task.refetch();
+      setAccessFailure(undefined);
+    }}>{uncertain ? "重新读取任务" : "重试"}</Button>}
   </ConsoleState>;
   if (item.kind === "product.image.delivery") {
     if (!item.productDetailsAvailable || !item.operationId || !item.imageSource) return <ConsoleState kind="unavailable" title="商品图片当前不可访问"/>;

@@ -304,6 +304,28 @@ it.each(["FORBIDDEN","NOT_FOUND","mismatched","redacted"])("hides a saved Resume
   client.clear();
 });
 
+it.each(["FORBIDDEN","NOT_FOUND"])("withdraws the previous projection after a %s verification response",async code=>{
+  const id="550e8400-e29b-41d4-a716-446655440000", storageKey=`ai-workbench-task-action:user-a:org-a:${id}:resume`;
+  const item={id,title:"授权商品建议",agentRevision:"3",state:"RUNNING",projectionAvailable:true,canResume:false};
+  const original=JSON.stringify({key:id,revision:"2",feedback:"保留颜色信息"});
+  sessionStorage.setItem(storageKey,original);
+  fixture.request.mockImplementation(async ({route})=>{
+    if(route==="task-read")return {task:item};
+    throw new AIWorkbenchError(code);
+  });
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={id}/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button",{name:"核实原操作结果"}));
+  await screen.findByText("任务不可用");
+  expect(screen.queryByRole("button",{name:"核实原操作结果"})).toBeNull();
+  expect(document.body).not.toHaveTextContent(/授权商品建议|保留颜色信息/);
+  expect(sessionStorage.getItem(storageKey)).toBe(original);
+  fireEvent.click(screen.getByRole("button",{name:"重新读取任务"}));
+  expect(await screen.findByRole("button",{name:"核实原操作结果"})).toBeEnabled();
+  expect(fixture.request.mock.calls.map(([input])=>input.route)).toEqual(["task-read","task-resume","task-read"]);
+  client.clear();
+});
+
 it("bounds Resume feedback by UTF-8 bytes before creating an action receipt", async () => {
   const taskId = "550e8400-e29b-41d4-a716-446655440000";
   const item = { id: taskId, conversationId: taskId, proposalId: taskId, title: "标题任务", goalSummary: "优化标题",
@@ -369,7 +391,7 @@ it("offers reconciliation, without a restart claim, for an expired running execu
   const item = { id: taskId, conversationId: taskId, proposalId: taskId, title: "标题任务", goalSummary: "优化标题",
     createdAt: "2026-10-03T00:00:00Z", projectionAvailable: true, state: "ERROR", reason: "EXECUTION_OUTCOME_UNKNOWN",
     canStart: false, canReconcile: true, canResume: false, canReview: false, productDetailsAvailable: false };
-  fixture.request.mockImplementation(async ({ route }) => route === "task-read" ? { task: item } : {});
+  fixture.request.mockImplementation(async ({ route }) => route === "task-read" ? { task: item } : {task:item,replay:false});
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
   expect(await screen.findByRole("button", { name: "核实超期执行结果" })).toBeInTheDocument();

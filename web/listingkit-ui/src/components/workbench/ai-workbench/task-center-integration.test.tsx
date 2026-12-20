@@ -278,7 +278,7 @@ it("replays the original Resume key and frozen inputs after the task revision ad
   calls.context.aiWorkbenchAvailable = true;
   let item = {...task,reviewId:undefined,canResume:true,agentRevision:"2"};
   let writes = 0;
-  calls.tasks.mockImplementation(({route}) => route === "task-resume" ? ++writes === 1 ? Promise.reject(new AIWorkbenchError("OUTCOME_UNKNOWN")) : Promise.resolve({}) : Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:""}));
+  calls.tasks.mockImplementation(({route}) => route === "task-resume" ? ++writes === 1 ? Promise.reject(new AIWorkbenchError("OUTCOME_UNKNOWN")) : Promise.resolve({task:item,replay:true}) : Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:""}));
   render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   await screen.findByRole("button",{name:"继续原任务"});
@@ -300,7 +300,7 @@ it("recovers a saved Resume intent after reload with a newer task revision", asy
   let item = {...task,reviewId:undefined,canResume:true,agentRevision:"2"};
   const sent: {key:string;body:unknown}[] = [];
   calls.tasks.mockImplementation(({route,key,body}) => {
-    if(route === "task-resume") {sent.push({key,body});return sent.length === 1 ? Promise.reject(new AIWorkbenchError("OUTCOME_UNKNOWN")) : Promise.resolve({});}
+    if(route === "task-resume") {sent.push({key,body});return sent.length === 1 ? Promise.reject(new AIWorkbenchError("OUTCOME_UNKNOWN")) : Promise.resolve({task:item,replay:true});}
     return Promise.resolve(route === "task-read" ? {task:item} : {tasks:[item],next:""});
   });
   const first = render(tree());
@@ -325,7 +325,7 @@ it.each(["start", "resume", "review"] as const)("restores %s verification only a
   const original = {key,revision:action === "resume" ? "2" : "",feedback:action === "resume" ? "原反馈" : ""};
   sessionStorage.setItem(`ai-workbench-task-action:owner:200:${task.id}:${action}`,JSON.stringify(original));
   let unreadable = false;
-  calls.tasks.mockImplementation(({route}) => route === `task-${action}` ? Promise.resolve({}) : route === "task-read" && unreadable ? Promise.reject(new Error("offline")) : Promise.resolve(route === "task-read" ? {task:{...task,reviewId:undefined}} : {tasks:[{...task,reviewId:undefined}],next:""}));
+  calls.tasks.mockImplementation(({route}) => route === `task-${action}` ? Promise.resolve({task,replay:true}) : route === "task-read" && unreadable ? Promise.reject(new Error("offline")) : Promise.resolve(route === "task-read" ? {task:{...task,reviewId:undefined}} : {tasks:[{...task,reviewId:undefined}],next:""}));
   const first = render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   expect(await screen.findByRole("button",{name:"核实原操作结果"})).toBeEnabled();
