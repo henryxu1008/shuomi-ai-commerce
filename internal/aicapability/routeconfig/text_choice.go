@@ -82,7 +82,11 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		current := textOption(q)
 		result.Current = &current
 	}
-	for _, p := range s.EnabledPurposes(org) {
+	purposes, _ := choice.choicePurposes(s.EnabledPurposes(org))
+	for _, p := range purposes {
+		if p == ProductTitlePurpose && choice.hasTitleOverrides() {
+			continue
+		}
 		if _, specified := choice.ModelPurposes[p]; !specified && purposeCategory(aicapability.PurposeOperation(p)) == ModelCategoryText {
 			result.Purposes = append(result.Purposes, p)
 		}

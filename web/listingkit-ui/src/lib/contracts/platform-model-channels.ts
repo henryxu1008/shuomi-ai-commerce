@@ -345,10 +345,14 @@ const sellingPointsVerificationInput=bailianVerificationInput.extend({verificati
 
 const purposeRow=z.strictObject({
  purpose:modelPurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
-}).refine(row=>(!row.specified||!!row.current)&&(!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
+ separateTitleSettings:z.literal(true).optional(),
+}).refine(row=>(row.purpose!=="product.title"||row.category==="text")&&
+ (row.separateTitleSettings?row.purpose==="product.title"&&row.specified&&!row.current:!row.specified||!!row.current)&&
+ (!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
 export const currentModelPurposes=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,rows:z.array(purposeRow).max(modelPurpose.options.length),options:z.array(modelOption),
 })}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&
+ view.rows.filter(row=>["product.title","product_agent_decision","product.content.title"].includes(row.purpose)).length<=1&&
  view.options.every(item=>view.rows.length===1&&item.ready&&!!item.quote&&view.rows[0].category===item.category));
 const selectModelPurpose=z.strictObject({purpose:modelPurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
  quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})

@@ -133,7 +133,7 @@ func exercisePlatformPresetPurposes(t *testing.T, f responsesFixture, ledger *le
 			require.Error(t, err)
 			granted, err := publish(org)
 			require.NoError(t, err)
-			for _, purpose := range []string{string(ai.OperationAIWorkbenchChatPlan), ai.ContentTitle} {
+			for _, purpose := range []string{string(ai.OperationAIWorkbenchChatPlan), d.ProductTitlePurpose} {
 				view, err := f.service.ModelPurposes(ctx, org, purpose)
 				require.NoError(t, err)
 				chosen := false
@@ -148,7 +148,12 @@ func exercisePlatformPresetPurposes(t *testing.T, f responsesFixture, ledger *le
 				}
 				require.True(t, chosen, purpose)
 			}
-			for _, in := range []ai.TextInputIdentity{{OrganizationID: org, Operation: ai.OperationAIWorkbenchChatPlan}, {OrganizationID: org, Operation: ai.OperationProductContentDecision, ModelPurpose: ai.ContentTitle, AgentRunID: "run"}, plainReplyRoute(org)} {
+			for _, in := range []ai.TextInputIdentity{
+				{OrganizationID: org, Operation: ai.OperationAIWorkbenchChatPlan},
+				{OrganizationID: org, Operation: ai.OperationProductContentDecision, ModelPurpose: ai.ContentTitle, AgentRunID: "run"},
+				{OrganizationID: org, Operation: ai.OperationProductAgentDecision, AgentRunID: "title-run"},
+				plainReplyRoute(org),
+			} {
 				route, err := resolver.Resolve(ctx, in)
 				require.NoError(t, err)
 				require.True(t, route.Profile.PlatformEnterpriseText())

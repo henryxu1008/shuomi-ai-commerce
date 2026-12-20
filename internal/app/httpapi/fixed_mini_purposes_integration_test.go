@@ -58,6 +58,77 @@ func fixedMiniPriceBook(now time.Time, price, conn string) d.PlatformPricesInput
 	}}, FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 6706000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
 }
 
+// Start with only the content title enabled. Opening the second consumer must
+// preserve the original pin and receipt until the member explicitly unifies it.
+func selectProductTitleHTTP(t *testing.T, service *d.SharedModelService, org string, ref d.ModelBindingReference) {
+	t.Helper()
+	const base = "/enterprise/model-purposes"
+	live := &imagePurposeLiveResolver{}
+	request := newPurposeHTTPClient(t, service, live)
+	pin := func(purpose string) string {
+		t.Helper()
+		res := request("GET", base+"/options/"+purpose, org, "", "")
+		require.Equal(t, 200, res.Code, res.Body.String())
+		var out struct{ View d.ModelPurposeView }
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &out))
+		require.Len(t, out.View.Rows, 1)
+		require.Equal(t, purpose, out.View.Rows[0].Purpose)
+		if purpose == d.ProductTitlePurpose {
+			require.True(t, out.View.Rows[0].SeparateTitleSettings)
+			require.Nil(t, out.View.Rows[0].Current)
+		}
+		for _, opt := range out.View.Options {
+			if opt.Reference == ref {
+				b, err := json.Marshal(struct {
+					d.ModelPurposeInput
+					ExpectedMemberID string `json:"expectedMemberId"`
+				}{d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: out.View.Revision, Reference: &ref, Quote: opt.Quote}, "member-a"})
+				require.NoError(t, err)
+				return string(b)
+			}
+		}
+		t.Fatalf("missing title candidate for %s", purpose)
+		return ""
+	}
+	post := func(key, body string, status int) string {
+		t.Helper()
+		res := request("POST", base+"/select", org, key, body)
+		require.Equal(t, status, res.Code, res.Body.String())
+		return res.Body.String()
+	}
+	catalog := service.Catalog.(*qualified.SharedCatalog)
+	enabled := catalog.PurposeEnabled
+	catalog.PurposeEnabled = func(o string, op ai.Operation) bool { return op != ai.OperationProductAgentDecision && enabled(o, op) }
+	legacy := post("content-only", pin(ai.ContentTitle), 200)
+	catalog.PurposeEnabled = enabled
+	q, _, err := service.ReadModelPurpose(t.Context(), org, ai.OperationProductAgentDecision, "")
+	require.NoError(t, err)
+	require.NotEqual(t, ref, q.Reference)
+	require.Equal(t, ai.ModelUsageOnly, q.TextProfiles[string(ai.OperationProductAgentDecision)].BillingMode)
+	q, _, err = service.ReadModelPurpose(t.Context(), org, ai.OperationProductContentDecision, ai.ContentTitle)
+	require.NoError(t, err)
+	require.Equal(t, ref, q.Reference)
+	choice := pin(d.ProductTitlePurpose)
+	for _, purpose := range []string{ai.ContentTitle, string(ai.OperationProductAgentDecision)} {
+		post("split-"+purpose, strings.Replace(choice, d.ProductTitlePurpose, purpose, 1), 404)
+	}
+	live.revoked = true
+	post("revoked", choice, 403)
+	live.revoked = false
+	saved := post("unified", choice, 200)
+	var receipt struct {
+		Purpose   string
+		Reference d.ModelBindingReference
+	}
+	require.NoError(t, json.Unmarshal([]byte(saved), &receipt))
+	require.Equal(t, d.ProductTitlePurpose, receipt.Purpose)
+	require.Equal(t, ref, receipt.Reference)
+	require.JSONEq(t, saved, post("unified", choice, 200))
+	require.JSONEq(t, saved, request("GET", base+"/receipts/unified", org, "", "").Body.String())
+	require.JSONEq(t, legacy, request("GET", base+"/receipts/content-only", org, "", "").Body.String())
+	require.Equal(t, 404, request("GET", base+"/receipts/unified", "other", "", "").Code)
+}
+
 func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
 	f := newResponsesFixture(t)
@@ -152,13 +223,15 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		t.Fatalf("missing fixed Mini for %s", purpose)
 	}
 	choose(string(chat))
-	choose(ai.ContentTitle)
+	selectProductTitleHTTP(t, f.service, org, ref)
 	all, err := f.service.ModelPurposes(ctx, org, "")
 	require.NoError(t, err)
 	for _, row := range all.Rows {
 		require.NotNil(t, row.Default)
 		require.Equal(t, owned.Reference(), row.Default.Reference)
-		if row.Purpose == string(chat) || row.Purpose == ai.ContentTitle {
+		require.NotEqual(t, ai.ContentTitle, row.Purpose)
+		require.NotEqual(t, string(ai.OperationProductAgentDecision), row.Purpose)
+		if row.Purpose == string(chat) || row.Purpose == d.ProductTitlePurpose {
 			require.True(t, row.Current.Ready)
 			require.Equal(t, row.Purpose == string(chat), row.Current.PlainChatReady)
 			if row.Purpose == string(chat) {
@@ -224,11 +297,12 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	titleInput := ai.TextInputIdentity{OrganizationID: org, Operation: title, AgentRunID: "title-run"}
 	checkTitle := func(want d.ModelBindingReference, specified bool) {
 		t.Helper()
-		view, e := f.service.ModelPurposes(ctx, org, string(title))
+		view, e := f.service.ModelPurposes(ctx, org, d.ProductTitlePurpose)
 		require.NoError(t, e)
 		require.Len(t, view.Rows, 1)
 		row := view.Rows[0]
 		require.Equal(t, specified, row.Specified)
+		require.False(t, row.SeparateTitleSettings)
 		require.NotNil(t, row.Default)
 		require.Equal(t, owned.Reference(), row.Default.Reference)
 		require.NotNil(t, row.Current)
@@ -238,6 +312,17 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NoError(t, e)
 		require.True(t, route.Profile.IsSharedProductTitle())
 		require.Equal(t, want.ID, route.Profile.ClientName)
+		copyTitle, e := resolver.Resolve(ctx, ai.TextInputIdentity{OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle})
+		require.NoError(t, e)
+		require.Equal(t, want.ID, copyTitle.Profile.ClientName)
+		require.Equal(t, route.Profile.ConnectionID, copyTitle.Profile.ConnectionID)
+		require.Equal(t, route.Profile.BillingMode, copyTitle.Profile.BillingMode)
+		require.NotEqual(t, route.Profile.PromptVersion, copyTitle.Profile.PromptVersion)
+		for purpose, expected := range map[string]d.ModelBindingReference{ai.ContentTitle: want, ai.ContentCombined: owned.Reference()} {
+			actual, err := d.ReadEnterprisePurposeChoice(ctx, repo, f.service.Catalog, org, purpose)
+			require.NoError(t, err)
+			require.Equal(t, expected, actual)
+		}
 		if specified {
 			require.Equal(t, cred.PlatformOwner, route.CredentialOwner)
 			require.True(t, route.Profile.PlatformMiniUSD())
@@ -248,9 +333,6 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			require.Equal(t, local.Connection.ConnectionID, route.Profile.ConnectionID)
 		}
 	}
-	// The copy-title override above must not select the title Agent's model.
-	checkTitle(owned.Reference(), false)
-	choose(string(title))
 	checkTitle(ref, true)
 	plain, e := resolver.Resolve(ctx, plainReplyRoute(org))
 	require.NoError(t, e)
@@ -359,18 +441,20 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	// A revoked pin remains visible and blocks the Agent until an explicit reset.
 	_, err = resolver.Resolve(ctx, titleInput)
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
-	revoked, err := f.service.ModelPurposes(ctx, org, string(title))
+	_, _, err = f.service.ReadModelPurpose(ctx, org, content, ai.ContentTitle)
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	revoked, err := f.service.ModelPurposes(ctx, org, d.ProductTitlePurpose)
 	require.NoError(t, err)
 	require.Len(t, revoked.Rows, 1)
 	require.True(t, revoked.Rows[0].Specified)
 	require.NotNil(t, revoked.Rows[0].Current)
 	require.False(t, revoked.Rows[0].Current.Ready)
 	require.Equal(t, ref, revoked.Rows[0].Current.Reference)
-	_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: string(title), ExpectedRevision: revoked.Revision, Clear: true}, allow)
+	_, err = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: d.ProductTitlePurpose, ExpectedRevision: revoked.Revision, Clear: true}, allow)
 	require.NoError(t, err)
 	checkTitle(owned.Reference(), false)
-	_, _, err = f.service.ReadModelPurpose(ctx, org, content, ai.ContentTitle)
-	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration, "resetting titles must not reset Chat")
 	q, _, err := f.service.ReadModelPurpose(ctx, org, research, "")
 	require.NoError(t, err)
 	require.Equal(t, owned.Reference(), q.Reference)
@@ -474,10 +558,10 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Equal(t, granted.ID, get().ID)
 		require.Equal(t, 3, sends)
 		choose(string(chat))
-		choose(ai.ContentTitle)
+		choose(d.ProductTitlePurpose)
 		checkStoreIntent(t)
 		var profiles []ai.ModelProfile
-		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
+		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org), titleInput} {
 			route, e := resolver.Resolve(ctx, key)
 			require.NoError(t, e, "operation %v plain %v", key.Operation, key.ChatPlainReply)
 			require.True(t, route.Profile.PlatformBailianText())
@@ -681,10 +765,10 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NoError(t, e)
 		ref = m.Reference(conn)
 		choose(string(chat))
-		choose(ai.ContentTitle)
+		choose(d.ProductTitlePurpose)
 		checkStoreIntent(t)
 		var profiles []ai.ModelProfile
-		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
+		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org), titleInput} {
 			route, e := resolver.Resolve(ctx, key)
 			require.NoError(t, e, "op=%s plain=%v", key.Operation, key.ChatPlainReply)
 			require.True(t, route.Profile.PlatformOpenAIText())
@@ -854,7 +938,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		for _, option := range sharedOptions {
 			require.Empty(t, d.OwnedTextConnection(option.Reference), "purpose-only models must not appear in the shared image editor")
 		}
-		for _, purpose := range []string{string(chat), ai.ContentTitle, string(title)} {
+		for _, purpose := range []string{string(chat), d.ProductTitlePurpose} {
 			view, e := f.service.ModelPurposes(ctx, org, purpose)
 			require.NoError(t, e)
 			var candidate d.ModelOption

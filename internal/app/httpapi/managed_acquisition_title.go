@@ -33,8 +33,8 @@ func (a *productAgentApplication) currentManagedAcquisitionTitle(ctx context.Con
 		a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil || a.platformTextTitleSelected(org) {
 		return ai.ModelProfile{}, aiworkbench.ErrUnavailable
 	}
-	// Resolve the exact Product Processing selection, including a revoked
-	// explicit pin. A content-title override is a different business purpose.
+	// Use the shared title choice through the title agent's own admission
+	// and budget. A revoked pin must never fall back to a different payer.
 	profile, err := a.titleRoutes.ProductTitleProfile(ctx, org)
 	if err != nil || !profile.IsSharedProductTitle() {
 		return ai.ModelProfile{}, aiworkbench.ErrUnavailable

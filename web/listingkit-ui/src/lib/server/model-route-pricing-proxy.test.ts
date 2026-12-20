@@ -663,8 +663,30 @@ it("projects and binds acquisition title approval receipts without exposing cred
  expect(await (await proxy(request(withdrawal,{},path+"/publish"))).json()).toEqual(withdrawn);
 });
 
-it("binds a model choice receipt to its purpose and reference",async()=>{
- const path="/enterprise/model-purposes/select",purpose="product.content.combined";
+it("reads unified title selections and validates the separate settings state only for the title row",async()=>{
+ const purpose="product.title",row={purpose,category:"text",specified:true,separateTitleSettings:true};
+ const reference={id:"model",version:"v1"},option={reference,category:"text",channel:"openai-direct",model:"title",ready:true,quote:"offer"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(path:string,reply:unknown)=>{
+  fetch.mockResolvedValueOnce(Response.json(reply));
+  return proxyModelRoutePricing(request(undefined,{},path,"GET"),"token","maintainer");
+ };
+ const view=(rows:object[],options:object[]=[])=>({organizationId:"org-a",view:{revision:"r1",rows,options}});
+ const path="/enterprise/model-purposes";
+ expect((await read(path,view([row]))).status).toBe(200);
+ expect((await read(path+"/options/"+purpose,view([{...row,default:option}],[option]))).status).toBe(200);
+ for(const invalid of [{...row,purpose:"product.content.title"},{...row,current:option},{...row,specified:false},
+  {...row,separateTitleSettings:undefined},{...row,category:"multimodal",specified:false,separateTitleSettings:undefined}]){
+  expect((await read(path,view([invalid]))).ok).toBe(false);
+ }
+ expect((await read(path,view([row,{purpose:"product_agent_decision",category:"text",specified:false}]))).ok).toBe(false);
+ const saved=receipt().receipt;
+ const revision={...saved,payload:{...saved.payload,modelPurposeCommand:purpose,sharedModels:{...selection,modelPurposes:{[purpose]:{reference,model:"title"}}}}};
+ expect((await read("/enterprise",{status:"READY",revision,preview:null})).status).toBe(200);
+});
+
+it.each(["product.content.combined","product.title"])("binds a %s model choice receipt to its purpose and reference",async purpose=>{
+ const path="/enterprise/model-purposes/select";
  const reference={id:"model",version:"v1"};
  const input={expectedMemberId:"member",expectedRevision:"r1",purpose,reference,quote:"quote"};
  const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference};

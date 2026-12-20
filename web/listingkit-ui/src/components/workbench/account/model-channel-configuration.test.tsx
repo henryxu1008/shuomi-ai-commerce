@@ -780,7 +780,7 @@ it("continues the original capped probe after the payer is busy and requires a f
 
 it("filters enterprise options and refuses a quote that changed without a selection revision change",async()=>{
  const client=prepare(),user=userEvent.setup();
- const view={revision:"prior",current:a,options:[a,b],purposes:["aiworkbench_chat_intent","aiworkbench_skill_authoring","shop.operations-diagnosis.decision"]};
+ const view={revision:"prior",current:a,options:[a,b],purposes:["aiworkbench_chat_intent","aiworkbench_skill_authoring","shop.operations-diagnosis.decision","product.title"]};
  const original={organizationId:scope.organizationId,view};
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(original)));
  render(<QueryClientProvider client={client}><EnterpriseTextChoice scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -788,7 +788,7 @@ it("filters enterprise options and refuses a quote that changed without a select
  const dialog=within(screen.getByRole("dialog"));
  expect(dialog.getByText(/跟随默认的用途会随之切换，单独指定的用途不变/)).toBeVisible();
  await user.click(dialog.getByText(/查看跟随默认的用途/));
- expect(dialog.getByText(/Chat 意图判断、技能编写、店铺诊断/)).toBeVisible();
+ expect(dialog.getByText(/Chat 意图判断、技能编写、店铺诊断、商品标题/)).toBeVisible();
  await user.type(dialog.getByRole("searchbox",{name:"搜索型号或渠道"}),"渠道乙");
  expect(dialog.queryByRole("radio",{name:/渠道甲/})).toBeNull();
  await user.click(dialog.getByRole("radio",{name:/渠道乙/}));
@@ -819,7 +819,7 @@ it.each(["account","overview"])("shows only the selected account and model's pur
  const [first,second]=result.channels,model=first.publication.textModels[0].model;
  const data={...result,channels:[
   {...first,plainChatVerificationAvailable:true,verifiedPurposes:[{model:"different",purposes:["product.content.title"]}]},
-  {...second,verifiedPurposes:[{model,purposes:["aiworkbench_chat_plan","product.content.decision"],plainChatReady:true}],
+  {...second,verifiedPurposes:[{model,purposes:["aiworkbench_chat_plan","product.content.decision","product_agent_decision",...(entry==="account"?["product.content.title"]:[])],plainChatReady:true}],
    planningAvailable:[model],sellingPointsAvailable:["different"]},
  ]};
  const fetch=vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):Response.json(data));
@@ -834,6 +834,8 @@ it.each(["account","overview"])("shows only the selected account and model's pur
  else await user.click(screen.getByRole("button",{name:model+" · 渠道乙"}));
  await waitFor(()=>expect(records()).toHaveTextContent("普通聊天"));
  expect(records()).toHaveTextContent(/Chat 任务规划.*商品内容.*商品规划/);
+ if(entry==="account")expect(records()).toHaveTextContent("商品内容 · 商品标题 · 商品规划");
+ else expect(records()).not.toHaveTextContent("商品内容 · 商品标题 · 商品规划");
  expect(records()).not.toHaveTextContent(/生成商品标题|卖点|已开放/);
  expect(fetch.mock.calls.every(([url])=>url.endsWith("/platform-prices")||url.endsWith("/platform-channels"))).toBe(true);
  client.clear();
@@ -993,8 +995,8 @@ it("pins a combined copy model even when equal to the default, then restores the
  expect(revision).toBe("r3");
 });
 
-it("retains the withdrawn binding and verifies a lost reset response against the original purpose",async()=>{
- const user=userEvent.setup(),client=prepare(),purpose="product.content.title";
+it.each([["product.content.title","生成商品标题"],["product.title","商品标题"]])("retains a withdrawn %s binding and verifies a lost reset response against the original purpose",async(purpose,label)=>{
+ const user=userEvent.setup(),client=prepare();
  const stale={...a,channel:"UNKNOWN",ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN",quote:undefined};
  let key="",writes=0,checks=0;
  const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
@@ -1015,13 +1017,14 @@ it("retains the withdrawn binding and verifies a lost reset response against the
  const mount=()=>render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
  const page=mount();
  expect(await screen.findByText("渠道甲")).toBeVisible();
- await user.click(screen.getByRole("button",{name:"设置生成商品标题"}));
+ if(purpose==="product.title")expect(screen.getByText(/两项标题业务尚未全部可用/)).toBeVisible();
+ await user.click(screen.getByRole("button",{name:"设置"+label}));
  const dialog=within(screen.getByRole("dialog"));
  await user.click(await dialog.findByRole("radio",{name:/跟随企业设置/}));
  await user.click(dialog.getByRole("button",{name:"保存选择"}));
  await dialog.findByText(/结果暂未确认/);
  page.unmount();mount();
- expect(await screen.findByText(/生成商品标题.*恢复跟随.*待核实/)).toBeVisible();
+ expect(await screen.findByText(label+" · 恢复跟随的结果待核实。请先查询本次结果。")).toBeVisible();
  await user.click(await screen.findByRole("button",{name:"查询本次结果"}));
  await screen.findByText(/结果暂未确认/);
  await user.click(screen.getByRole("button",{name:"查询本次结果"}));
@@ -1283,7 +1286,48 @@ it("labels the vision rates and account billing when selecting a single-image Ch
  client.clear();
 });
 
-it("shows the title purpose's own eligibility without changing the unrelated content selection",async()=>{
+it.each(["pin","restore"])("keeps the previous title settings until a single explicit %s",async action=>{
+ const client=prepare(),user=userEvent.setup(),purpose="product.title";
+ const next={...b,source:"enterprise",billingMode:"usage_only",model:"title-text"};
+ const writes:unknown[]=[];
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   writes.push(JSON.parse(String(init.body)));
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),
+    revision:"r2",purpose,reference:action==="pin"?next.reference:null});
+  }
+  const row={purpose,category:"text",default:a,...(writes.length?{specified:action==="pin",current:action==="pin"?next:a}:
+   {specified:true,separateTitleSettings:true})};
+  return Response.json({organizationId:scope.organizationId,view:{revision:writes.length?"r2":"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[next]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const title=within(await screen.findByRole("region",{name:"商品标题"}));
+ expect(title.getByRole("button",{name:"设置商品标题"})).toHaveTextContent("分别设置");
+ expect(title.getByText(/保留原设置/)).toBeVisible();
+ expect(title.queryByText(/尚未设置|已失效/)).toBeNull();
+ for(const term of ["商品标题优化","生成商品标题"]){
+  const search=screen.getByRole("searchbox",{name:"搜索业务用途或模型"});
+  await user.clear(search);await user.type(search,term);
+  expect(screen.getByRole("button",{name:"设置商品标题"})).toBeVisible();
+ }
+ await user.click(screen.getByRole("button",{name:"设置商品标题"}));
+ const dialog=within(screen.getByRole("dialog",{name:"商品标题 · 选择模型"}));
+ expect(await dialog.findByText(/原有.*分别生效/)).toBeVisible();
+ expect(dialog.queryByText(/已失效/)).toBeNull();
+ expect(dialog.getByRole("button",{name:"确认选择"})).toBeDisabled();
+ expect(dialog.queryByRole("radio",{checked:true})).toBeNull();
+ await user.click(dialog.getByRole("radio",{name:action==="pin"?/title-text.*企业向服务商付费/:/跟随企业设置/}));
+ expect(writes).toHaveLength(0);
+ await user.click(dialog.getByRole("button",{name:action==="pin"?"确认指定":"恢复跟随企业设置"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(writes).toEqual([{purpose,expectedMemberId:"member",expectedRevision:"r1",...(action==="pin"?{reference:next.reference,quote:next.quote}:{reference:null,clear:true})}]);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"设置商品标题"})).toHaveTextContent(action==="pin"?"单独指定":"跟随企业设置"));
+ expect(screen.getByRole("region",{name:"商品标题"})).toHaveTextContent(action==="pin"?next.model:a.model);
+ client.clear();
+});
+
+it("shows the single optimization purpose's eligibility alongside an unrelated content selection",async()=>{
  const client=prepare(),user=userEvent.setup(),purpose="product_agent_decision";
  const current={...a,ready:false,reason:"COST_BOUND_MISSING"};
  const row={purpose,category:"text",current,default:current,specified:false};
@@ -1291,7 +1335,7 @@ it("shows the title purpose's own eligibility without changing the unrelated con
   expect(init.method??"GET").toBe("GET");
   const selecting=url.includes("/options/");
   return Response.json({organizationId:scope.organizationId,view:{revision:"r1",
-   rows:selecting?[row]:[row,{purpose:"product.content.title",category:"text",current:b,default:b,specified:false}],
+   rows:selecting?[row]:[row,{purpose:"product.content.description",category:"text",current:b,default:b,specified:false}],
    options:selecting?[b]:[]}});
  });
  vi.stubGlobal("fetch",fetch);
@@ -1299,7 +1343,8 @@ it("shows the title purpose's own eligibility without changing the unrelated con
  const button=await screen.findByRole("button",{name:"设置商品处理"});
  expect(button).toHaveTextContent(/跟随/);
  expect(screen.getByText(/无法在当前费用上限内使用/)).toBeVisible();
- expect(screen.getByRole("button",{name:"设置生成商品标题"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"设置生成商品描述"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"设置商品标题"})).toBeNull();
  await user.click(button);
  const dialog=within(screen.getByRole("dialog",{name:"商品处理 · 选择模型"}));
  expect(await dialog.findByRole("radio",{name:/跟随企业设置/})).toBeChecked();

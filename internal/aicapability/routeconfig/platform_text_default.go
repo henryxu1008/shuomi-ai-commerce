@@ -60,7 +60,7 @@ type PlatformTextTitleGrant = PlatformTextPurposeGrant
 // ReadEnterprisePurposeChoice distinguishes an absent choice at its authoritative
 // source from a read failure. Qualification happens only after this read.
 
-func ReadEnterprisePurposeChoice(ctx context.Context, reader CurrentReader, org, purpose string) (ModelBindingReference, error) {
+func ReadEnterprisePurposeChoice(ctx context.Context, reader CurrentReader, catalog SharedModelCatalog, org, purpose string) (ModelBindingReference, error) {
 	if purpose != "" && aicapability.PurposeOperation(purpose) != aicapability.OperationProductContentDecision {
 		return ModelBindingReference{}, ErrInvalid
 	}
@@ -77,6 +77,10 @@ func ReadEnterprisePurposeChoice(ctx context.Context, reader CurrentReader, org,
 	}
 	if rev.Scope != scope || !validSharedRevision(rev) {
 		return ModelBindingReference{}, ErrInvalid
+	}
+	service := SharedModelService{Catalog: catalog}
+	if service.titleConsumerClosed(org, purpose, *rev.Payload.SharedModels) {
+		return ModelBindingReference{}, ErrNeedsConfiguration
 	}
 	return rev.Payload.SharedModels.effective(purpose, ModelCategoryText).reference(ModelCategoryText)
 }

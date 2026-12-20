@@ -32,11 +32,12 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  const writes:{name:string;body:unknown}[]=[];
  let imagePreviews=0;
  let current: typeof platform|typeof own=platform;
- let textRevision="r1",purposeRevision="p1",purposeChoice=own,failDefault=false,limited=false,wrongSearch=false,searchChoice="platform",searchRevision=2;
+ let textRevision="r1",purposeRevision="p1",failDefault=false,limited=false,wrongSearch=false,searchChoice="platform",searchRevision=2;
+ let purposeChoice:typeof platform|undefined;
  const purposes=()=>[
   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current,default:current},
-  {purpose:"product.content.title",category:"text",specified:true,current:purposeChoice,default:current},
-  {purpose:"product_agent_decision",category:"text",specified:false,current,default:current},
+  {purpose:"product.title",category:"text",specified:!!purposeChoice,current:purposeChoice??current,default:current},
+  {purpose:"product.content.combined",category:"text",specified:true,current:own,default:current},
  ];
  const readContext={organizationId:"org",actorId:"user",memberId:"member",requestKey:""};
  await page.route("**/*",async route=>{
@@ -65,9 +66,9 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
     return json({...readContext,requestKey:key,revision:textRevision,reference:ownedRef,memberId:undefined});
    }
    if(scope.endsWith("/enterprise/model-purposes/select")){
-    expect(body).toEqual({purpose:"product.content.title",expectedMemberId:"member",expectedRevision:purposeRevision,reference:platformRef,quote:"quote-platform"});
+    expect(body).toEqual({purpose:"product.title",expectedMemberId:"member",expectedRevision:purposeRevision,reference:platformRef,quote:"quote-platform"});
     purposeChoice=platform;purposeRevision="p2";
-    return json({organizationId:"org",actorId:"user",requestKey:key,revision:purposeRevision,reference:platformRef,purpose:"product.content.title"});
+    return json({organizationId:"org",actorId:"user",requestKey:key,revision:purposeRevision,reference:platformRef,purpose:"product.title"});
    }
    if(scope.endsWith("/search/enterprise")){
     expect(body).toEqual({revision:searchRevision,source:"owned",expectedMemberId:"member"});
@@ -80,11 +81,10 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
    parent:"NONE",schemaVersion:1,payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:{...selection,text:current.reference}},digest:"test-digest",
    actorId:"user",publishedAt:"2026-12-17T00:00:00Z",key:"test-fixture"},
    preview:{ready:false,models:[current,gaze,draft]},textChoiceEnabled:true,registeredChatEnabled:true,modelPurposesEnabled:true});
-  if(scope.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:textRevision,current,options:[platform,own],purposes:["product.content.title","aiworkbench_chat_plan"]}});
+  if(scope.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:textRevision,current,options:[platform,own],purposes:purposeChoice?["aiworkbench_chat_plan"]:["product.title","aiworkbench_chat_plan"]}});
   if(scope.endsWith("/enterprise/registered-chat"))return json({organizationId:"org",view:{revision:"registered-1",current:chatProfile,models:[chatProfile],channels:[channelInfo]}});
   if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:purposeRevision,rows:purposes(),options:[]}});
-  if(scope.endsWith("/enterprise/model-purposes/options/product.content.title"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[1]],options:[platform,own]}});
-  if(scope.endsWith("/enterprise/model-purposes/options/product_agent_decision"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[2]],options:[platform,own]}});
+  if(scope.endsWith("/enterprise/model-purposes/options/product.title"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[1]],options:[platform,own]}});
   if(scope.endsWith("/enterprise/options"))return json({organizationId:"org",channels:[channel],models:[platform,own,gaze,draft,secondImage]});
   if(scope.endsWith("/search/enterprise"))return json({...readContext,organizationId:wrongSearch?"other":"org",result:{selection:{source:searchChoice,revision:searchRevision},options:[
    {source:"platform",name:"平台 Brave",available:true,limit:10},{source:"owned",name:"企业 Brave",available:true,limit:30},
@@ -168,22 +168,25 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await page.getByRole("button",{name:"查看全部用途"}).click();
  await expect(findPurpose).toHaveValue("");
  await expect(page.getByRole("searchbox",{name:"搜索业务用途或模型"})).toBeVisible();
- const product=page.getByRole("button",{name:"设置商品处理"});
+ await expect(page.getByRole("button",{name:/^设置(商品标题优化|商品处理|生成商品标题)$/})).toHaveCount(0);
+ const product=page.getByRole("button",{name:"设置商品标题",exact:true});
  await expect(product).toContainText("跟随");
  await product.click();
- dialog=page.getByRole("dialog",{name:"商品处理 · 选择模型"});
+ dialog=page.getByRole("dialog",{name:"商品标题 · 选择模型"});
  await expect(dialog.getByRole("radio",{name:/跟随企业设置.*团队 OpenAI/})).toBeChecked();
  await dialog.getByRole("region",{name:"平台已开放"}).getByRole("radio").check();
  await expect(dialog.getByRole("button",{name:"确认指定"})).toBeEnabled();
  await fits();
  await dialog.getByRole("button",{name:"取消"}).click();
  await expect(product).toBeFocused();
- await page.getByRole("button",{name:/^设置生成商品标题/}).click();
+ await product.click();
  dialog=page.getByRole("dialog",{name:/标题.*选择模型/});
  await dialog.getByRole("region",{name:"平台已开放"}).getByRole("radio").check();
- await expect(dialog).toContainText("仅影响此用途的新任务，不改企业默认设置或其他用途。");
+ await expect(dialog).toContainText("标题优化和单独生成标题共用此设置");
  await dialog.getByRole("button",{name:"确认指定"}).click();
  await expect(dialog).toHaveCount(0);
+ await expect(product).toContainText("单独指定");
+ await expect(page.getByRole("region",{name:"组合生成商品文案"})).toContainText("团队 OpenAI");
  await page.goto(path);
  await expect(text).toContainText("企业自有");
  expect(purposeChoice).toBe(platform);
