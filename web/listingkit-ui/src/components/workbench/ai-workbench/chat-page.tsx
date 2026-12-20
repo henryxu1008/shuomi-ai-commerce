@@ -1532,7 +1532,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     if (isPrivateConfirmation(proposalId)) return;
 
     const previous = confirmReceipts[proposalId];
-    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId || projectTask && !previous && (!canConfirmProject || supersededProposal===proposalId)) return;
+    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+        !previous && (supersededProposal===proposalId || projectTask && !canConfirmProject)) return;
     const key = confirmReceipts[proposalId]?.key || crypto.randomUUID();
     const receipts = { ...confirmReceipts, [proposalId]: { key,...(projectAvailable?{pending:true as const}:{}) } };
     setConfirmReceipts(receipts);
@@ -1601,7 +1602,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
 
   if (conversationProblem && !reviewLocked) return conversationProblem;
   const planDetails = canDisplayConversation && current && activeProposal ? <ProposalCard confirming={confirmingContent===activeProposal.id} proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
+      disabled={pending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
+        !activeConfirmationPending && (current.Archived || supersededProposal===activeProposal.id ||
+          projectAvailable && (visibleSkill==="create-project" || projectTask && !canConfirmProject))}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
       inlineTitleAction={!!proposalSourceMessageId&&activeProposal.kind==="product.content.localize"&&activeProposal.taskSelection?.subject.kind==="own_product"&&activeProposal.taskSelection.parameters.title===true}

@@ -2284,6 +2284,10 @@ it.each([true, false])("releases an oversized knowledge confirmation with projec
   expect(await screen.findByText(/移除或更换知识库/)).toBeVisible();
   expect(screen.getByLabelText("需求")).toBeEnabled();
   expect(JSON.parse(sessionStorage.getItem("ai-workbench:confirm:user-a:org-a:"+conversationId)!)[operationId]).toBeUndefined();
+  const stale = screen.getByRole("button",{name:"确认并创建任务"});
+  expect(stale).toBeDisabled();
+  fireEvent.click(stale);
+  expect(fixture.request.mock.calls.filter(([call])=>call.route === "confirm")).toHaveLength(1);
   expect(fixture.push).not.toHaveBeenCalled();
 });
 
