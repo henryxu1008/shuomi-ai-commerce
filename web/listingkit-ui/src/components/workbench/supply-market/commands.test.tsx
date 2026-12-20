@@ -23,7 +23,7 @@ it.each(["new","verify"])("does not dispatch %s work after unmount while waiting
  expect(persist).not.toHaveBeenCalled();expect(write).not.toHaveBeenCalled();expect(resolve).not.toHaveBeenCalled();expect(clear).not.toHaveBeenCalled();
 });
 it("a restored unknown command queries its original receipt without sending another write",async()=>{
- resolve.mockResolvedValue({operationId:intent.key,revision:1,replayed:true});
+ resolve.mockResolvedValue({operationId:crypto.randomUUID(),releaseId:intent.command.id,revision:1,replayed:true,collection:{itemId:crypto.randomUUID(),operationId:crypto.randomUUID(),revision:1,replayed:false}});
  const h=renderHook(()=>useMarketCommands({userId:"u",organizationId:"o"}));
  await act(async()=>{await h.result.current.verify()});
  expect(resolve).toHaveBeenCalledWith({userId:"u",organizationId:"o"},intent,expect.any(AbortSignal));expect(write).not.toHaveBeenCalled();expect(clear).toHaveBeenCalledWith(intent);
