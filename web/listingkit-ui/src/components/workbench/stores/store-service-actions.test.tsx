@@ -76,22 +76,29 @@ beforeEach(() => {
   });
 });
 afterEach(cleanup);
-it("reload restores the original renewal version and key even after the Store advances", async () => {
+it("shows and replays the original two-period renewal even after the store expires", async () => {
   state.renew.mockRejectedValue(
     new WorkbenchAPIError(503, "STORE_SERVICE_OUTCOME_UNKNOWN", "safe", "", []),
   );
   const first = render(tree());
   await userEvent.click(screen.getByRole("button", { name: "续费服务" }));
   await screen.findByText("可用 2 期");
+  const periods = screen.getByRole("textbox", { name: /本次续费期数/ });
+  await userEvent.clear(periods);
+  await userEvent.type(periods, "2");
   await userEvent.click(screen.getByRole("button", { name: "确认续费服务" }));
   await screen.findByText(/续费结果未确认/);
   const original = state.renew.mock.calls[0];
   first.unmount();
-  render(tree(false, true, { ...store, version: 3 }));
+  render(tree(false, true, { ...store, version: 3, serviceStatus: "expired" }));
   await userEvent.click(screen.getByRole("button", { name: "续费服务" }));
-  await userEvent.click(
-    await screen.findByRole("button", { name: "核验原操作" }),
-  );
+  const dialog = within(screen.getByRole("dialog", { name: "续费服务" }));
+  expect(dialog.getByRole("textbox")).toHaveValue("2");
+  expect(dialog.getByRole("textbox")).toBeDisabled();
+  const verify = dialog.getByRole("button", { name: "核验原操作" });
+  expect(verify).toHaveAccessibleDescription(/测试店铺.*续费服务.*2 期.*可能继续提交/);
+  expect(state.renew).toHaveBeenCalledOnce();
+  await userEvent.click(verify);
   expect(state.renew.mock.calls[1]).toEqual(original);
 });
 it("member renewals retry only the original key, version and captured user", async () => {

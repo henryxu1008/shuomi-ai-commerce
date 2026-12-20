@@ -38,8 +38,16 @@ function CaptureClient() {
   useEffect(() => { client = current; }, [current]);
   return null;
 }
-function mount() {
-  render(<QueryProvider><CaptureClient /><TransferDialog member={member} memberAvailable action="allocate" scope={scope} onClose={vi.fn()} onChanged={vi.fn().mockResolvedValue(undefined)} /></QueryProvider>);
+function mount(action: "allocate" | "reclaim" = "allocate", identity = scope, target = member) {
+  const onClose = vi.fn();
+  render(
+    <QueryProvider>
+      <CaptureClient />
+      <TransferDialog member={target} memberAvailable action={action} scope={identity}
+        onClose={onClose} onChanged={vi.fn().mockResolvedValue(undefined)} />
+    </QueryProvider>,
+  );
+  return onClose;
 }
 async function open() {
   mount();
@@ -227,4 +235,109 @@ it("keeps an UNKNOWN command frozen and disables price retry until the original 
   await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
   expect(state.write).toHaveBeenCalledTimes(2);
   expect(state.write.mock.calls[1]).toEqual(original);
+});
+
+function reopen(action: "allocate" | "reclaim", identity = scope, target = member) {
+  cleanup();
+  client.clear();
+  return mount(action, identity, target);
+}
+
+async function loseAllocationResponse() {
+  state.quote.mockResolvedValue(quote);
+  state.write.mockRejectedValueOnce(new MemberResourceError(502, "RESULT_UNVERIFIED", "unknown"));
+  await open();
+  await userEvent.click(screen.getByRole("button", { name: "换算数据条数" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "确认分配" })).toBeEnabled());
+  await userEvent.click(screen.getByRole("button", { name: "确认分配" }));
+  await screen.findByRole("button", { name: "核验原操作" });
+  return state.write.mock.calls[0];
+}
+
+it("shows the exact allocation before replay from reclaim after a scoped sign-in", async () => {
+  const original = await loseAllocationResponse();
+  for (const identity of [
+    { ...scope, expectedUserId: "another-admin" },
+    { ...scope, expectedOrganizationId: "another-org" },
+  ]) {
+    reopen("reclaim", identity);
+    expect(screen.queryByRole("button", { name: "核验原操作" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确认回收" })).toBeInTheDocument();
+    expect(screen.queryByText(/1000 条/)).not.toBeInTheDocument();
+  }
+  reopen("reclaim", scope, { ...member, memberId: "another-member" });
+  expect(screen.queryByRole("button", { name: "核验原操作" })).not.toBeInTheDocument();
+  reopen("reclaim");
+  expect(screen.getByRole("dialog", { name: "分配资源" })).toHaveTextContent("向 成员 A 分配数据额度 1000 条");
+  expect(screen.queryByRole("combobox", { name: "资源类型" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  const verify = screen.getByRole("button", { name: "核验原操作" });
+  expect(verify).toHaveAccessibleDescription(/可能继续提交.*分配/);
+  expect(state.write).toHaveBeenCalledOnce();
+  await userEvent.click(verify);
+  expect(state.write.mock.calls[1]).toEqual(original);
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("recovers the original period reclaim from allocation and shows the debt receipt", async () => {
+  mount("reclaim", scope, { ...member, periods: { ...position, free: "3" } });
+  state.write.mockRejectedValueOnce(new MemberResourceError(502, "RESULT_UNVERIFIED", "unknown"))
+    .mockResolvedValueOnce({ netCredit: "1", debtRepaid: "1" });
+  await userEvent.type(screen.getByRole("textbox", { name: /本次期数/ }), "2");
+  await userEvent.click(screen.getByRole("button", { name: "确认回收" }));
+  await screen.findByRole("button", { name: "核验原操作" });
+  reopen("allocate");
+  expect(screen.getByRole("dialog", { name: "回收资源" })).toHaveTextContent("从 成员 A 回收续费期数 2 期");
+  const verify = screen.getByRole("button", { name: "核验原操作" });
+  expect(verify).toHaveAccessibleDescription(/可能继续提交.*回收/);
+  await userEvent.click(verify);
+  expect(state.write.mock.calls[1]).toEqual(state.write.mock.calls[0]);
+  expect(await screen.findByText("已回收，偿还企业欠额 1，转入未分配余额 1。")).toBeInTheDocument();
+});
+
+it("blocks an original command filed under a different member without deleting it", async () => {
+  await loseAllocationResponse();
+  const key = sessionStorage.key(0)!;
+  const mismatch = JSON.stringify({ ...JSON.parse(sessionStorage.getItem(key)!), memberId: "another-member" });
+  sessionStorage.setItem(key, mismatch);
+  reopen("allocate");
+  expect(screen.getByText(/原操作记录不可读取/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "核验原操作" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "确认分配" })).toBeDisabled();
+  expect(sessionStorage.getItem(key)).toBe(mismatch);
+  expect(state.write).toHaveBeenCalledOnce();
+});
+
+it("allows deferring an expired unverified transfer without abandoning it or creating a second transfer", async () => {
+  const original = await loseAllocationResponse();
+  const pending = { ...sessionStorage };
+  const onClose = reopen("reclaim");
+  state.write.mockRejectedValueOnce(new MemberResourceError(409, "QUOTE_EXPIRED"));
+  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  expect(screen.getByRole("alert")).toHaveTextContent(/报价.*待核实/);
+  expect(screen.queryByRole("button", { name: "确认回收" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "稍后核验" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect({ ...sessionStorage }).toEqual(pending);
+  reopen("allocate");
+  expect(screen.getByRole("dialog")).toHaveTextContent(/待核实/);
+  expect(state.write).toHaveBeenCalledTimes(2);
+  expect(state.write.mock.calls[1]).toEqual(original);
+  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  expect(state.write.mock.calls[2]).toEqual(original);
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("keeps the dialog locked while verification is in flight and preserves the key on a conflict", async () => {
+  const original = await loseAllocationResponse();
+  let reject!: (error: MemberResourceError) => void;
+  state.write.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  expect(screen.getByRole("button", { name: "关闭" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "提交中…" })).toBeDisabled();
+  await act(async () => reject(new MemberResourceError(409, "CONFLICT")));
+  expect(screen.getByRole("button", { name: "关闭" })).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/操作结果未确认/);
+  expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!).key).toBe(original[3]);
+  expect(state.write).toHaveBeenCalledTimes(2);
 });

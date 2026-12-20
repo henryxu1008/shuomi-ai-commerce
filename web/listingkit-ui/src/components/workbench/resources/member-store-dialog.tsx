@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,6 +35,7 @@ export function MemberStores({
   const [page, setPage] = useState(1);
   const [availablePage, setAvailablePage] = useState(1);
   const [storeId, setStoreId] = useState("");
+  const verificationId = useId();
   const [message, setMessage] = useState("");
   const pending = useResourcePending(
     scope,
@@ -47,7 +48,7 @@ export function MemberStores({
   } | null>(null);
   const operation =
     currentOperation ??
-    (pending.command ? { command: pending.command, unknown: true } : null);
+    (canManage && pending.command ? { command: pending.command, unknown: true } : null);
   const busy = useRef(false);
   const prefix = [
     "workbench",
@@ -135,6 +136,13 @@ export function MemberStores({
   }
   const list =
     !assigned.isFetching && !assigned.isError ? assigned.data : undefined;
+  const original = operation?.command;
+  const originalStore = original && (
+    list?.items.find((store) => store.id === original.storeId) ??
+    (!available.isFetching && !available.isError
+      ? available.data?.items.find((store) => store.id === original.storeId)
+      : undefined)
+  );
   return (
     <ResourceDialog
       title="成员店铺授权"
@@ -302,9 +310,16 @@ export function MemberStores({
         </p>
       ) : null}
       {operation?.unknown ? (
-        <Button onClick={() => void write(operation.command)}>
-          核验原操作
-        </Button>
+        <section className={styles.allocationSection}>
+          <div id={verificationId} className="wrap-anywhere">
+            <h3>{operation.command.input.active ? "授予" : "撤销"} {name(member)} 的店铺授权</h3>
+            <p>{originalStore?.name ? `${originalStore.name} · ` : null}店铺编号 {operation.command.storeId}</p>
+            <p>核验会沿用原请求。若此前未完成，可能继续提交这次授权变更。</p>
+          </div>
+          <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
+            核验原操作
+          </Button>
+        </section>
       ) : null}
       <div className={styles.dialogFooter}>
         <Button
