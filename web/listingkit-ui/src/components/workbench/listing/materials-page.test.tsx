@@ -228,6 +228,24 @@ function queryRun(requestKey=key){
  return {...common,purpose:"category-rules",candidateCategoryId:"123",canRequestAdoption:false,canResume:false,queryRules:{binding:{CandidateRules:{BaseRevision:"1",CandidateCategoryID:"123"}},categoryPath:[{id:"123",name:"候选类目",productTypeId:"456"}],fill:{fill_in_standard_list:[{field_key:"name",module:"product",required:null,show:true}],picture_config_list:[]},attributes:{attribute_infos:[]},coverage:[{section:"category",status:"available",reason:"实际类目"},{section:"conditional",status:"not_evaluated",reason:"具体属性关联条件未评价"}],unknowns:["未检查真实图片"],evidence:{readAt:"2026-11-03T00:00:00Z",officialVersionStatus:"unknown"}},ruleExplanation:{schemaVersion:"listing-rule-explanation-v1",summary:"先核对该类目的基础填写模板。",references:[],unknowns:[]}};
 }
 
+it.each(["materials-edit", "category-rules"])(
+ "does not report reserved limits as actual usage when recovering an unresolved %s call", async purpose=>{
+  f.params=new URLSearchParams({agent_key:key,agent_actor:"actor",agent_org:"org"});
+  const original=purpose==="category-rules"?queryRun():run();
+  f.read.mockResolvedValue({...original,purpose,phase:"stopped",stopReason:"model_outcome_unknown",
+   proposal:undefined,after:undefined,candidateHash:undefined,ruleExplanation:undefined,canRequestAdoption:false,
+   usageStatus:"unknown_reserved",tokens:26516,estimatedCostMicros:21899});
+  render(<MaterialsPage recordId={id}/>);
+  await screen.findByText(/用量待核实/);
+  expect(screen.queryByText(/26516|0\.021899|已记录 .*tokens|预留仍保留/)).not.toBeInTheDocument();
+  expect(f.read).toHaveBeenCalledTimes(1);
+  expect(f.prepare).not.toHaveBeenCalled();
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.resume).not.toHaveBeenCalled();
+  expect(f.adopt).not.toHaveBeenCalled();
+ },
+);
+
 it("confirms a separate candidate selector without changing the saved draft or offering adoption",async()=>{
  const before=JSON.stringify(base);
  f.prepare.mockImplementation(async(_scope,_record,input)=>({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null,purpose:"category-rules",candidateCategoryId:input.candidateCategoryId}));
@@ -240,6 +258,7 @@ it("confirms a separate candidate selector without changing the saved draft or o
  await screen.findByRole("heading",{name:"确认查询候选类目规则"});
  fireEvent.click(screen.getByRole("button",{name:"确认查询并解释"}));
  await screen.findByText("先核对该类目的基础填写模板。");
+ expect(screen.getByText(/已观察 30 tokens.*费用估算 0\.00002 CNY/)).toBeVisible();
  expect(f.prepare.mock.calls[0][2].candidateCategoryId).toBe("123");
  expect(JSON.stringify(base)).toBe(before);expect(f.adopt).not.toHaveBeenCalled();
  expect(screen.queryByRole("button",{name:"确认保存本地草稿"})).toBeNull();

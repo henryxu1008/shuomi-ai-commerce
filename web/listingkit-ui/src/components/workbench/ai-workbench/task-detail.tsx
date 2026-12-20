@@ -50,8 +50,7 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
   const usage = item.failureFeedback && task.isFetching ? "正在核对本次用量与扣点"
     : item.failureFeedback?.pointsStatus === "charged" ? "已核对本次用量与扣点"
     : item.failureFeedback?.pointsStatus === "not_charged" ? "已确认本次未扣点"
-    : item.usageStatus === "unknown_reserved" ? "用量暂未确认，预留额度仍在"
-    : item.usageStatus === "unknown" ? (confirmedTokens > 0
+    : item.usageStatus === "unknown_reserved" || item.usageStatus === "unknown" ? (confirmedTokens > 0
       ? `已核对 ${confirmedTokens.toLocaleString("zh-CN")} Token，任务结果尚待核实` : "本次用量尚待核实")
     : item.usageStatus === "observed" ? "用量已记录" : "尚无可用用量";
   return <div className={styles.detail}>
