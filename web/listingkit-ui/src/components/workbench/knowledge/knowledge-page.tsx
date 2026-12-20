@@ -67,7 +67,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  // server still authorizes every write with a fresh organization grant.
  const canManage=context.permissions.includes("workbench.knowledge.manage");
  const canRead=context.permissions.includes("workbench.knowledge.read");
- const [page,setPage]=useState(1),[name,setName]=useState(""),[editing,setEditing]=useState(false),[file,setFile]=useState<File|null>(null),[sourceName,setSourceName]=useState(""),[preview,setPreview]=useState<KnowledgeSource|null>(null),[intent,setIntent]=useState<Intent|null>(null),[message,setMessage]=useState("");
+ const [page,setPage]=useState(1),[name,setName]=useState(""),[file,setFile]=useState<File|null>(null),[sourceName,setSourceName]=useState(""),[preview,setPreview]=useState<KnowledgeSource|null>(null),[intent,setIntent]=useState<Intent|null>(null),[message,setMessage]=useState("");
+ const [editing,setEditing]=useState<"new" | {id:string; version:number} | null>(null);
  const [replacement,setReplacement]=useState<ReplacementTarget|null>(null);
  const fileInput=useRef<HTMLInputElement>(null);
  const clearFile=()=>{setFile(null);if(fileInput.current)fileInput.current.value="";};
@@ -104,7 +105,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  },enabled:readable && !!currentPreview && base.data?.state==="ACTIVE",retry:false,gcTime:0,staleTime:0,refetchInterval:5000});
  const mutation=useMutation({mutationKey:[...key,"mutation"],retry:false,mutationFn:(command:Intent)=>knowledgeRequest(scope,command.path,resultSchema,command.init),onSuccess:async(result,command)=>{
  if(command.path.endsWith("/disable"))notifyKnowledgeDisabled();
- setIntent(null);setMessage("操作已保存。");setEditing(false);setName("");clearFile();setSourceName("");setReplacement(null);setPreview(null);
+ setIntent(null);setMessage("操作已保存。");setEditing(null);setName("");clearFile();setSourceName("");setReplacement(null);setPreview(null);
  if(result.knowledgeBase && baseId)client.setQueryData([...readKey,"base",baseId],result.knowledgeBase);
  await client.invalidateQueries({queryKey:key});
  },onError:(error,command)=>{const deniedRetry=command.unconfirmed && error instanceof KnowledgeError && [401,403,429].includes(error.status);const unknown=deniedRetry || error instanceof KnowledgeError && (error.code==="OUTCOME_UNKNOWN" || error.status>=500);setMessage(deniedRetry?errorMessage(error)+" 原请求结果仍未确认，请恢复访问后重试同一次操作。":errorMessage(unknown?new KnowledgeError("OUTCOME_UNKNOWN"):error));setIntent(unknown?{...command,unconfirmed:true}:null);void client.invalidateQueries({queryKey:key});}});
@@ -136,12 +137,39 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
     <KnowledgeNavigation current="mine" enterpriseAvailable/>{state}
   </ConsolePage> : <KnowledgeListLayout view="mine" enterpriseAvailable>{state}</KnowledgeListLayout>;
  }
- const actions=canManage?(!baseId?<Button onClick={()=>setEditing(true)} disabled={busy}>创建知识库</Button>:active?<Button variant="outline" disabled={busy} onClick={()=>{setName(base.data!.name);setEditing(true);}}>编辑名称</Button>:undefined):undefined;
+ const currentBase = base.data && base.data.id === baseId && active && !base.error ? base.data : undefined;
+ const rename = editing && editing !== "new" ? editing : null;
+ const stale = !!rename && (!currentBase || currentBase.version !== rename.version || currentBase.id !== rename.id);
+ const canSave = !busy && !stale && !!name.trim() && [...name.trim()].length <= 120;
+ const actions=canManage?(!baseId?
+   <Button onClick={()=>setEditing("new")} disabled={busy}>创建知识库</Button>
+   :active?<Button variant="outline" disabled={busy || !!editing || !currentBase} onClick={()=>{
+     if (!currentBase) return;
+     setName(currentBase.name);
+     setEditing({id:currentBase.id, version:currentBase.version});
+   }}>编辑名称</Button>:undefined):undefined;
  const content=<>
  {notice}
- {editing && canManage?<Card className="knowledge-form"><form onSubmit={e=>{e.preventDefault();run(baseId?"knowledge-bases/"+baseId:"knowledge-bases",baseId?"PUT":"POST",JSON.stringify({name}),base.data?.version);}}>
+ {editing && canManage?<Card className="knowledge-form"><form onSubmit={e=>{
+   e.preventDefault();
+   if(!canSave)return;
+   if (editing === "new") run("knowledge-bases","POST",JSON.stringify({name}));
+   else run("knowledge-bases/"+editing.id,"PUT",JSON.stringify({name}),editing.version);
+ }}>
  <label htmlFor="knowledge-name">知识库名称</label><Input id="knowledge-name" value={name} onChange={e=>setName(e.target.value)} required disabled={busy} placeholder="例如：品牌资料" />
- <div className="knowledge-actions"><Button type="submit" disabled={busy || !name.trim() || [...name.trim()].length>120}>保存</Button><Button variant="outline" disabled={busy} onClick={()=>setEditing(false)}>取消</Button></div></form></Card>:null}
+ {stale && !busy && <p className="knowledge-reason break-all" role="alert">
+   {currentBase ? "名称已更新为“"+currentBase.name+"”。你的输入已保留，请核对后继续编辑。"
+    : base.data && !active ? "知识库已停用，无法保存名称。你的输入已保留。"
+    : "暂时无法核对知识库状态。你的输入已保留，请重新读取后再保存。"}
+ </p>}
+ <div className="knowledge-actions">
+  {stale && !busy && currentBase && <Button type="button" variant="outline" onClick={()=>{
+    setEditing({id:currentBase.id, version:currentBase.version});
+    setMessage("");
+  }}>按最新版本继续编辑</Button>}
+  <Button type="submit" disabled={!canSave}>保存</Button>
+  <Button variant="outline" disabled={busy} onClick={()=>setEditing(null)}>取消</Button>
+ </div></form></Card>:null}
  {listError || detailError?<ConsoleState kind="error" title={errorMessage(listError||detailError)}><Button onClick={()=>void (baseId?base.refetch():list.refetch())}>重新读取</Button></ConsoleState>:null}
  {!baseId?<>
  {list.isPending?<ConsoleState kind="loading" title="正在读取知识库" />:null}
@@ -153,7 +181,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  {base.data && !active?<ConsoleState kind="unavailable" title="知识库已停用">资料正文已停止读取。</ConsoleState>:null}
  {base.data && canManage?<OriginalFileHistory baseId={baseId} active={active} scope={scope} readKey={readKey}
  onAuthorityError={error=>{if(isAuthorityFailure(error))setAuthorityError(error);}} />:null}
- {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">{selectedCount===undefined?"有效资料数量待确认":`有效资料 ${selectedCount}/4`} · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用知识库后将无法读取资料正文，且无法恢复。是否继续？"))run("knowledge-bases/"+baseId+"/disable","POST",undefined,base.data!.version);}}>停用知识库</Button><Button disabled={busy || !canAdd} onClick={()=>{setReplacement(null);clearFile();setEditing(false);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
+ {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">{selectedCount===undefined?"有效资料数量待确认":`有效资料 ${selectedCount}/4`} · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用知识库后将无法读取资料正文，且无法恢复。是否继续？"))run("knowledge-bases/"+baseId+"/disable","POST",undefined,base.data!.version);}}>停用知识库</Button><Button disabled={busy || !canAdd} onClick={()=>{setReplacement(null);clearFile();setEditing(null);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
  {canManage?<div className="knowledge-upload"><label htmlFor="knowledge-upload">{currentReplacement?"替换："+currentReplacement.name:replacement?"替换资料":"上传新资料"}</label><input id="knowledge-upload" ref={fileInput} type="file" accept=".txt,.md,.markdown,.pdf,.docx" disabled={uploadDisabled} onChange={e=>{const selected=e.target.files?.[0]??null;setFile(selected);if(!replacement)setSourceName([...selected?.name??""].slice(0,120).join(""));}} />
  {replacement && !currentReplacement && !busy?<p className="knowledge-reason" role="status">原资料已更新或暂时无法替换。请核对列表后重新选择资料，或取消替换。</p>:null}
  {!replacement?<><label htmlFor="knowledge-source-name">资料名称</label><Input id="knowledge-source-name" disabled={busy} value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="最多 120 个字符" /></>:null}
