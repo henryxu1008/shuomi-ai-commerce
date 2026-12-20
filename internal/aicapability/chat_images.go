@@ -120,6 +120,9 @@ func ChatImageProfile(p ModelProfile) bool {
 }
 
 func (p ModelProfile) SupportsChatImageAllocation() bool {
+	if p.AdapterPolicyVersion == SharedChatVisionPolicy {
+		return p.SharedChatVision()
+	}
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
 	return p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:]) && p.PromptVersion == ChatImagePromptVersion &&
 		p.OutputSchemaVersion == ChatImageAnswerVersion && ChatImageProfile(p)
@@ -181,9 +184,24 @@ func quoteMultiImages(input TextInputIdentity, profileDigest string, envelope []
 		return TextQuote{}, ErrTextBudgetInsufficient
 	}
 	upper := min(p.MaximumCompletionTokens, chatImageModelContext-promptBound, budget.TokensRemaining-promptBound)
-	output, cost, points, err := fitTextOutput(1, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
-	if err != nil {
-		return TextQuote{}, err
+	var cost, points int64
+	output := upper
+	minimum := int64(1)
+	if p.AdapterPolicyVersion == SharedChatVisionPolicy {
+		minimum = 16
+		if p.ProviderID == "bailian" {
+			minimum += BailianPlainChatVerificationOutputTolerance
+		}
+	}
+	if upper < minimum {
+		return TextQuote{}, ErrTextBudgetInsufficient
+	}
+	if p.BillingMode != ModelUsageOnly {
+		var err error
+		output, cost, points, err = fitTextOutput(minimum, upper, promptBound, budget, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
+		if err != nil {
+			return TextQuote{}, err
+		}
 	}
 	effective := EffectiveTextBudget{ContextInputTokens: promptBound, BillableInputTokens: promptBound,
 		OutputTokens: output, WireBytes: wireBound, MaximumMicropoints: points}

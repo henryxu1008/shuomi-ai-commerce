@@ -21,7 +21,11 @@ export async function handleModelRoutePricing(request: NextRequest) {
     abort = () => controller.abort();
   request.signal.addEventListener("abort", abort, { once: true });
   if (request.signal.aborted) abort();
-  const timer = setTimeout(abort, 28000);
+  // The proxy validates the body before extending its own timer only for
+  // generation or editing. Keep enough time for the original route to finish.
+  const test = request.method === "POST" &&
+    /^\/api\/model-route-pricing\/(managed|platform)-channels\/uc-[0-9a-f-]{36}\/text-test$/.test(request.nextUrl.pathname);
+  const timer = setTimeout(abort, test ? 120000 : 28000);
   let finish = () => {};
   const failure = () =>
     routeFailure(

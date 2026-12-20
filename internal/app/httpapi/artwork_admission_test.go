@@ -15,11 +15,32 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/stretchr/testify/require"
 )
+
+func TestArtworkAndImageSetRespectUsageOnlyDeployment(t *testing.T) {
+	price := config.ImageAgentGenerationConfig{Enabled: true, OwnedOpenAIOrganization: "enterprise", UnitVersion: agentconfig.ProviderImageUsageUnit}
+	for _, cap := range []int64{0, 70_000_000} {
+		price.AbilityMaximumMicropoints = cap
+		require.True(t, price.Configured())
+		artwork := imageRunCeiling(price, 1)
+		batch := imageRunCeiling(price, 32)
+		require.True(t, artwork.Valid())
+		require.True(t, batch.Valid())
+		expected := agentconfig.ProviderImageUsageUnit
+		if cap > 0 {
+			expected = "ai-micropoint-v1"
+		}
+		require.Equal(t, agentconfig.ImageRunLimits{UnitVersion: expected, Images: 1, Points: cap, ElapsedSeconds: 3600}, artwork)
+		require.Equal(t, agentconfig.ImageRunLimits{UnitVersion: expected, Images: 32, Points: 32 * cap, ElapsedSeconds: 3600}, batch)
+		_, err := imageagent.NewService(imageSetHTTPRepository{}, imageSetHTTPWorkflow{}, closedImageSetCatalog{}, imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(price.OwnedOpenAIOrganization), imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: &artworkAdmissionFixture{}, Quotes: ownedImageReadinessQuote{}, HardLimits: artwork}))
+		require.NoError(t, err)
+	}
+}
 
 type artworkAdmissionFixture struct {
 	agentconfig.ArtworkConfigurationRepository

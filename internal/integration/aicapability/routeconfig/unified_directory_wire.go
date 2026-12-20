@@ -12,11 +12,12 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	strictjson "sigs.k8s.io/json"
 )
 
 // No request parameter can choose a host or supply a pagination URL.
-func readUnifiedDirectory(ctx context.Context, tr http.RoundTripper, provider, key string) ([]string, string) {
+func readUnifiedDirectory(ctx context.Context, tr http.RoundTripper, provider, key string, abilities map[string][]string) ([]string, string) {
 	if tr == nil || key == "" {
 		return nil, "unavailable"
 	}
@@ -79,10 +80,27 @@ func readUnifiedDirectory(ctx context.Context, tr http.RoundTripper, provider, k
 	if e != nil || len(raw) > maxBytes || !utf8.Valid(raw) {
 		return nil, "unavailable"
 	}
-	return unifiedDirectoryIDs(provider, raw, key)
+	return unifiedDirectoryIDs(provider, raw, key, abilities)
 }
 
-func unifiedDirectoryIDs(provider string, raw []byte, key string) ([]string, string) {
+func directoryAbilities(text, vision, generation, editing bool) []string {
+	var out []string
+	if text {
+		out = append(out, "text")
+	}
+	if vision {
+		out = append(out, "vision")
+	}
+	if generation {
+		out = append(out, "generation")
+	}
+	if editing {
+		out = append(out, "editing")
+	}
+	return out
+}
+
+func unifiedDirectoryIDs(provider string, raw []byte, key string, abilities map[string][]string) ([]string, string) {
 	var page struct {
 		Error any `json:"error"`
 		Data  []struct {
@@ -90,8 +108,14 @@ func unifiedDirectoryIDs(provider string, raw []byte, key string) ([]string, str
 			Object       string `json:"object"`
 			Type         string `json:"type"`
 			Architecture struct {
+				Input  []string `json:"input_modalities"`
 				Output []string `json:"output_modalities"`
 			} `json:"architecture"`
+			Capabilities struct {
+				ImageInput struct {
+					Supported bool `json:"supported"`
+				} `json:"image_input"`
+			} `json:"capabilities"`
 		} `json:"data"`
 		More   bool `json:"has_more"`
 		Models []struct {
@@ -120,9 +144,20 @@ func unifiedDirectoryIDs(provider string, raw []byte, key string) ([]string, str
 			return nil, "unavailable"
 		}
 		for _, m := range page.Data {
-			if provider == "openai" && (m.Object != "model" || strings.HasPrefix(strings.ToLower(m.ID), "ft:")) || provider == "anthropic" && m.Type != "model" ||
-				provider == "openrouter" && !slices.Contains(m.Architecture.Output, "text") {
+			if provider == "openai" && (m.Object != "model" || strings.HasPrefix(strings.ToLower(m.ID), "ft:")) || provider == "anthropic" && m.Type != "model" {
 				continue
+			}
+			switch provider {
+			case "openrouter":
+				in, out := m.Architecture.Input, m.Architecture.Output
+				h := testrates.RouterDirectoryHint(in, out)
+				types := directoryAbilities(h.Text, h.Vision, h.Generation, h.Editing)
+				if len(types) == 0 {
+					continue
+				}
+				abilities[m.ID] = types
+			case "anthropic":
+				abilities[m.ID] = directoryAbilities(true, m.Capabilities.ImageInput.Supported, false, false)
 			}
 			ids = append(ids, m.ID)
 		}

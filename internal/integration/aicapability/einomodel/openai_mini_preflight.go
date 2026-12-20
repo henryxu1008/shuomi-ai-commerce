@@ -28,6 +28,9 @@ func CountFixedMiniInput(ctx context.Context, w OpenAITextProbeWire, key string,
 }
 
 func countResponseInput(ctx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper) (int64, string) {
+	return countBoundedInput(ctx, count, key, gate, transport, aicapability.OpenAITextProbeMaximumInput)
+}
+func countBoundedInput(ctx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper, maximum int64) (int64, string) {
 	const failed = "input-count-failed"
 	requestCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -67,7 +70,7 @@ func countResponseInput(ctx context.Context, count OpenAISolCountWire, key strin
 	if err != nil {
 		return 0, "input-count-unknown"
 	}
-	n, err := readFixedResponseCount(raw)
+	n, err := readBoundedResponseCount(raw, maximum)
 	if err == ErrOpenAISolCountLimit {
 		return 0, "input-count-exceeded"
 	}

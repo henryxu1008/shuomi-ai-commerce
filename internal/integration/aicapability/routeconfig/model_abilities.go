@@ -1,0 +1,317 @@
+package routeconfiguration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
+)
+
+type DirectoryHint = testrates.DirectoryHint
+
+type AccountAbilities struct {
+	ConnectionID       string           `json:"connectionId"`
+	Model              string           `json:"model"`
+	CredentialRevision int64            `json:"credentialRevision,string"`
+	ModelVersion       string           `json:"modelVersion"`
+	Revision           string           `json:"revision"`
+	Available          []string         `json:"availableOrganizations,omitempty"`
+	Text               bool             `json:"text"`
+	Abilities          []AccountAbility `json:"abilities"`
+}
+
+// Directory metadata is a display hint, never test evidence. Keep all
+// previously opened abilities visible for withdrawal after a policy change.
+func (v *AccountAbilities) projectHints(h DirectoryHint) {
+	if h == (DirectoryHint{}) {
+		return
+	}
+	if !h.Text {
+		v.Text = false
+	}
+	for _, kind := range []string{"generation", "editing", "vision"} {
+		if kind == "generation" && !h.Generation || kind == "editing" && !h.Editing || kind == "vision" && !h.Vision {
+			continue
+		}
+		if !slices.ContainsFunc(v.Abilities, func(a AccountAbility) bool { return a.Ability == kind }) {
+			v.Abilities = append(v.Abilities, AccountAbility{Ability: kind, Reason: "unsupported-protocol", Organizations: []string{}})
+		}
+	}
+}
+
+type AccountAbility struct {
+	Ability            string   `json:"ability"`
+	Verified           bool     `json:"verified"`
+	PublicationBlocked bool     `json:"publicationBlocked,omitempty"`
+	Stale              bool     `json:"stale,omitempty"`
+	Organizations      []string `json:"organizations"`
+	Proof              string   `json:"proof,omitempty"`
+	Reason             string   `json:"reason,omitempty"`
+	Input              int64    `json:"inputText,omitempty"`
+	Output             int64    `json:"outputText,omitempty"`
+	Image              int64    `json:"imageMicros,omitempty"`
+	Currency           string   `json:"currency,omitempty"`
+}
+type AbilityChange struct {
+	Model                      string   `json:"model"`
+	Ability                    string   `json:"ability"`
+	ExpectedRevision           string   `json:"expectedRevision"`
+	ExpectedModelVersion       string   `json:"expectedModelVersion"`
+	ExpectedCredentialRevision int64    `json:"expectedCredentialRevision,string"`
+	ExpectedProof              string   `json:"expectedProof"`
+	Organizations              []string `json:"organizations"`
+}
+
+func currentAbilities(ctx context.Context, reader d.CurrentReader, conn string) (d.ModelAbilityPublication, string, error) {
+	empty := d.ModelAbilityPublication{ConnectionID: conn}
+	scope := d.ModelAbilityScope(conn)
+	r, e := reader.Current(ctx, scope)
+	if errors.Is(e, d.ErrNotFound) {
+		return empty, d.NoRevision, nil
+	}
+	if e != nil {
+		return empty, "", e
+	}
+	p := r.Payload.ModelAbilities
+	if r.SchemaVersion != 1 || r.Scope != scope || p == nil || !p.Valid(conn) || r.Payload != (d.Payload{ModelAbilities: p}) {
+		return empty, "", d.ErrUnavailable
+	}
+	return *p, r.ID, nil
+}
+
+func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, error) {
+	m, op := t.meta, p.cfg.Operator
+	f, ok, e := p.ledger.AbilityProof(ctx, m, t.model, t.version, p.cfg.Version, op.Project, t.ability, t.registration)
+	if e != nil {
+		return "", d.ErrUnavailable
+	}
+	if !ok {
+		return "", nil
+	}
+	if m.OrganizationID == cred.PlatformOwner && (f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member) {
+		return "", nil
+	}
+	if m.OrganizationID != cred.PlatformOwner && (f.PlatformVerification.TextTest.Owned == nil || f.PlatformVerification.TextTest.Owned.Template != t.source) {
+		return "", nil
+	}
+	// A nil price is a cheap preliminary filter before fetching public rates.
+	snapshot := f.PlatformVerification.TextTest.VisionSnapshot
+	if rate != nil && snapshot != t.visionSnapshot(*rate) {
+		return "", nil
+	}
+	// Only a current, successful receipt reaches this point. Retesting the
+	// same wire does not silently withdraw the enterprise's existing grant.
+	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
+	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)), nil
+}
+func (s *PlatformChannels) permitsAbilityPublication(kind string, rate testrates.Observation) bool {
+	if kind == "vision" {
+		return true
+	}
+	return rate.ImageMicros > 0 && rate.ImageMicros <= s.AbilityMaximumMicropoints/100
+}
+
+func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model string, owned bool, authorize func(context.Context) bool) (AccountAbilities, error) {
+	var zero AccountAbilities
+	p := s.TextTests
+	allowed := func(c context.Context) bool {
+		if p == nil || p != s.TextTests {
+			return false
+		}
+		if owned {
+			return s.ownedTestActor(c, op, authorize)
+		}
+		return s.openAIProbeActor(op, authorize, c) && op == p.cfg.Operator
+	}
+	if !allowed(ctx) {
+		return zero, ErrModelQueryForbidden
+	}
+	t, err := s.abilityTarget(ctx, op.Organization, conn, model, "", owned)
+	if err != nil {
+		return zero, err
+	}
+	m := t.meta
+	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: true}
+	var publication d.ModelAbilityPublication
+	if !owned {
+		publication, v.Revision, err = currentAbilities(ctx, s.Reader, conn)
+		if err != nil {
+			return zero, err
+		}
+		if org := s.PresetEnterpriseOrganization(); org != "" {
+			v.Available = []string{org}
+		}
+	}
+	live := func(c context.Context) bool {
+		if !allowed(c) {
+			return false
+		}
+		now, err := s.abilityTarget(c, op.Organization, conn, model, "", owned)
+		return err == nil && now == t
+	}
+	// Only the active model is inspected, without reading an API key.
+	var hint DirectoryHint
+	if s.DirectoryHint != nil {
+		hint = s.DirectoryHint(conn, m.Revision, model)
+	}
+	if hint == (DirectoryHint{}) {
+		hint = p.rates.PublicHint(ctx, m.Provider, model, live)
+	}
+	if hint != (DirectoryHint{}) && !hint.Text {
+		v.Text = false
+	}
+	if m.Provider == "bailian" || m.Provider == "openai" {
+		for _, kind := range []string{"generation", "editing", "vision"} {
+			candidate := t
+			candidate = s.withAbility(candidate, kind)
+			a := AccountAbility{Ability: kind, Organizations: []string{}}
+			var openedProof string
+			for _, g := range publication.Grants {
+				if g.Model == model && g.Ability == kind {
+					openedProof = g.Proof
+					a.Organizations = append(a.Organizations, g.Organization)
+				}
+			}
+			if kind == "vision" && !v.Text && !hint.Vision && len(a.Organizations) == 0 {
+				continue
+			}
+			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, live)
+			if why != "" {
+				if rate.ImageCandidate {
+					v.Text = false
+				}
+				if len(a.Organizations) == 0 && why == "unsupported-protocol" {
+					continue
+				}
+				if len(a.Organizations) == 0 && kind != "vision" && !rate.ImageCandidate {
+					continue
+				}
+				a.Reason = "price-missing"
+			} else {
+				if rate.ImageMicros > 0 {
+					v.Text = false
+				}
+				q, reason := p.quoteFor(candidate, "preview", rate, op, owned)
+				a.Input, a.Output, a.Image, a.Currency = rate.Input, rate.Output, rate.ImageMicros, q.currency
+				a.Reason = reason
+				a.PublicationBlocked = !owned && !s.permitsAbilityPublication(kind, rate)
+				if reason == "" {
+					a.Proof, err = p.abilityProof(ctx, candidate, &rate)
+					if err != nil {
+						return zero, err
+					}
+					a.Verified = a.Proof != ""
+				}
+			}
+			a.Stale = len(a.Organizations) > 0 && (a.Proof != openedProof || a.PublicationBlocked)
+			v.Abilities = append(v.Abilities, a)
+		}
+	}
+	if !live(ctx) {
+		return zero, d.ErrConflict
+	}
+	v.projectHints(hint)
+	return v, nil
+}
+
+func (s *PlatformChannels) PublishAbility(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, key string, in AbilityChange, authorize func(context.Context) bool) error {
+	p := s.TextTests
+	live := func(c context.Context) error {
+		if p == nil || p != s.TextTests || !s.openAIProbeActor(op, authorize, c) || op != p.cfg.Operator {
+			return ErrModelQueryForbidden
+		}
+		return nil
+	}
+	if e := live(ctx); e != nil {
+		return e
+	}
+	if s.Writer == nil || s.Reader == nil {
+		return d.ErrUnavailable
+	}
+	org := s.PresetEnterpriseOrganization()
+	if !cred.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(in.Model) || !ai.ValidOpenAIResponsesRequestKey(key) || !ValidMediaAbility(in.Ability) || in.Organizations == nil || len(in.Organizations) > 1 || !d.ValidFact(in.ExpectedRevision, 128) || !d.ValidFact(in.ExpectedModelVersion, 128) || in.ExpectedCredentialRevision <= 0 {
+		return d.ErrInvalid
+	}
+	grant := len(in.Organizations) > 0
+	if grant && (org == "" || in.Organizations[0] != org || in.ExpectedProof == "") {
+		return ErrModelQueryForbidden
+	}
+	scope := d.ModelAbilityScope(conn)
+	raw, _ := json.Marshal([]any{op, conn, in})
+	hash := sha256.Sum256(raw)
+	cmd := d.Command{Scope: scope, ActorID: op.Actor, Key: key, Fingerprint: hex.EncodeToString(hash[:]), AuthorizeWrite: live, Input: d.Input{ExpectedRevision: in.ExpectedRevision}}
+	var rate testrates.Observation
+	if grant {
+		// Never fetch a price under the publication transaction's locks.
+		t, err := s.abilityTarget(ctx, op.Organization, conn, in.Model, in.Ability, false)
+		if err != nil {
+			return err
+		}
+		var why string
+		rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, in.Model, in.Ability, func(c context.Context) bool { return live(c) == nil })
+		if why != "" {
+			return d.ErrNeedsConfiguration
+		}
+	}
+	_, e := s.Writer.Publish(ctx, cmd, func(tx d.CredentialReader, id string) (d.Payload, error) {
+		var z d.Payload
+		tr, ok := tx.(interface {
+			d.CurrentReader
+			LockPlatformSettingsOrigin(context.Context, string) (cred.Registration, cred.Metadata, error)
+		})
+		if !ok {
+			return z, d.ErrUnavailable
+		}
+		reg, m, err := tr.LockPlatformSettingsOrigin(ctx, conn)
+		if err != nil {
+			return z, err
+		}
+		if err = live(ctx); err != nil {
+			return z, err
+		}
+		if m.Revision != in.ExpectedCredentialRevision || !reg.Matches(m) {
+			return z, d.ErrConflict
+		}
+		next, rev, err := currentAbilities(ctx, tr, conn)
+		if err != nil {
+			return z, err
+		}
+		if rev != in.ExpectedRevision {
+			return z, d.ErrConflict
+		}
+		next.Grants = slices.DeleteFunc(slices.Clone(next.Grants), func(g d.ModelAbilityGrant) bool { return g.Model == in.Model && g.Ability == in.Ability })
+		if grant {
+			locked := *s
+			locked.Reader = tr
+			t, err := locked.abilityTarget(ctx, op.Organization, conn, in.Model, in.Ability, false)
+			if err != nil || t.meta != m || t.registration != reg.Revision || t.version != in.ExpectedModelVersion || !p.cfg.unifiedAccount(m, time.Now()) {
+				return z, d.ErrConflict
+			}
+			proof, err := p.abilityProof(ctx, t, &rate)
+			if err != nil {
+				return z, err
+			}
+			current, valid := p.rates.CurrentAbility(m.Provider, t.model, t.ability, time.Now())
+			if !valid || current != rate || proof != in.ExpectedProof {
+				return z, d.ErrConflict
+			}
+			if _, why := p.quoteFor(t, key, rate, op, false); why != "" || !s.permitsAbilityPublication(t.ability, rate) {
+				return z, d.ErrNeedsConfiguration
+			}
+			next.Grants = append(next.Grants, d.ModelAbilityGrant{Model: t.model, Ability: t.ability, Organization: org, Version: id, Proof: proof})
+		}
+		if !next.Valid(conn) {
+			return z, d.ErrInvalid
+		}
+		return d.Payload{ModelAbilities: &next}, nil
+	})
+	return e
+}

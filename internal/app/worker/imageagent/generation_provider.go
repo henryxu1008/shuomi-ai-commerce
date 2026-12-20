@@ -58,7 +58,12 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	var cfg *openai.ClientConfig
 	var metadata imageagent.GenerationProviderMetadata
 	var err error
-	if f.price.OwnedOpenAIOrganization != "" {
+	if selection != nil && d.ImageBindingAbility(selection.BindingID) != "" {
+		cfg, metadata, err = f.resolve(ctx, selection)
+		if err == nil && !metadata.ImageQuote().ValidAbilityInput(input) {
+			return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
+		}
+	} else if f.price.OwnedOpenAIOrganization != "" {
 		cfg, metadata, err = f.resolve(ctx, selection)
 		if err == nil && !manualFlareInput(input, metadata) {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrImageRouteChanged
@@ -122,6 +127,10 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}
 	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
 		c := openai.SourceImageAdapterConfig{OwnedFlare: metadata.ImageQuote().UsesOwnedFlare(), ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
+		if metadata.ImageQuote().UsesAbilityImage() {
+			c.BailianEdit = true
+			c.OwnedBailianEdit = metadata.ImageQuote().UsesProviderUsage()
+		}
 		if metadata.Billing.OfficialTariff.IsReferenceImageEstimate() {
 			c.ReferenceEstimate = openai.SourceImageReferenceQuote{PriceVersion: metadata.PriceVersion, ProfileDigest: generationConfigDigest(metadata.Billing), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(metadata.Points)}
 		}
@@ -129,7 +138,14 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}
 	var provider synchronousImageProvider
 	var generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
-	if metadata.ImageQuote().UsesOwnedFlare() {
+	if metadata.ImageQuote().UsesAbilityImage() {
+		client := abilityImageClient{factory: f, selection: *selection, meta: metadata, observe: observe}
+		if input.Artwork != nil {
+			executor := tools.NewArtworkSlotExecutor(artworkCreator{generate: client.generate, model: cfg.Model, quality: metadata.ImageQuote().Quality, fetch: f.generatedFetcher})
+			return imageagent.PreparedGenerationProvider{Metadata: metadata, Executor: executor, Rejection: providerRejection(metadata)}, nil
+		}
+		provider, err = build(client)
+	} else if metadata.ImageQuote().UsesOwnedFlare() {
 		if f.facts == nil || f.artifacts == nil {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 		}
@@ -195,7 +211,13 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 		return imageagent.PreparedGenerationProvider{}, err
 	}
 	executor := tools.NewSourceGenerationExecutor(tools.SourceGenerationDependencies{SourceEditor: editor, WhiteBackground: white, UsageQuoter: provider, ProfileResolver: f.profile})
-	return imageagent.PreparedGenerationProvider{Metadata: metadata, Executor: scopedGenerationExecutor{product: executor, artwork: tools.NewArtworkSlotExecutor(artworkCreator{generate: generate, model: cfg.Model, quality: imageagent.GenerationRouteQuality(metadata.Provider, metadata.Model, metadata.Protocol), fetch: f.generatedFetcher})}, Rejection: func(err error) (imageagent.GenerationRejection, bool) {
+	return imageagent.PreparedGenerationProvider{Metadata: metadata, Executor: scopedGenerationExecutor{product: executor, artwork: tools.NewArtworkSlotExecutor(artworkCreator{generate: generate, model: cfg.Model, quality: imageagent.GenerationRouteQuality(metadata.Provider, metadata.Model, metadata.Protocol), fetch: f.generatedFetcher})}, Rejection: providerRejection(metadata)}, nil
+}
+func providerRejection(metadata imageagent.GenerationProviderMetadata) func(error) (imageagent.GenerationRejection, bool) {
+	return func(err error) (imageagent.GenerationRejection, bool) {
+		if metadata.ImageQuote().UsesAbilityImage() && errors.Is(err, bailian.ErrAbilityChanged) {
+			return imageagent.GenerationRejection{Kind: "bailian_ability_preflight", Digest: generationConfigDigest(metadata)}, true
+		}
 		var quota *bailian.QuotaRejection
 		if metadata.Provider == "bailian" && errors.As(err, &quota) {
 			return imageagent.GenerationRejection{Kind: "bailian_free_tier", Digest: quota.ResponseDigest, RequestID: quota.RequestID, HTTPStatus: 403, ProviderCode: "AllocationQuota.FreeTierOnly"}, true
@@ -209,7 +231,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			return imageagent.GenerationRejection{Kind: "source_edit_preflight", Digest: preflight.Digest}, true
 		}
 		return imageagent.GenerationRejection{}, false
-	}}, nil
+	}
 }
 
 func (f generationProviderFactory) grsaiClient(cfg *openai.ClientConfig, publicOnly bool, maximumProductImageReferences int) *grsai.Client {
@@ -227,6 +249,9 @@ type synchronousImageProvider interface {
 }
 
 func selectedImageRoute(input imageagent.SlotExecutionInput) *imageagent.ImageRouteSelection {
+	if input.Artwork != nil {
+		return input.Artwork.Quote.ArtworkRoute()
+	}
 	if input.ImageSet == nil {
 		return nil
 	}
@@ -242,6 +267,12 @@ func (f generationProviderFactory) revalidate(ctx context.Context, input imageag
 		return f.checkAutoFill(ctx, input, expected)
 	}
 	resolve := f.resolveForSend
+	if expected.ImageQuote().UsesAbilityImage() {
+		if !expected.ImageQuote().ValidAbilityInput(input) {
+			return imageagent.ErrImageRouteChanged
+		}
+		resolve = f.resolve
+	}
 	if expected.ImageQuote().UsesOwnedFlare() {
 		if !manualFlareInput(input, expected) {
 			return imageagent.ErrImageRouteChanged
@@ -277,6 +308,9 @@ func (f generationProviderFactory) resolveChannel(ctx context.Context, send bool
 		return invalid()
 	}
 	if len(choices) == 1 && choices[0] != nil {
+		if d.ImageBindingAbility(choices[0].BindingID) != "" {
+			return f.resolveAbilityImage(ctx, *choices[0], send)
+		}
 		if d.IsPlatformGRSaiImageBinding(choices[0].BindingID) {
 			return f.resolvePlatformGRSaiProductImage(ctx, *choices[0], send)
 		}

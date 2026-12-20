@@ -312,3 +312,28 @@ func TestManualEnterpriseOpenAIRejectsAnUnrestrictedInstance(t *testing.T) {
 	generation.PlatformDefaultProductImage = true
 	require.False(t, generation.Configured())
 }
+
+func TestArtworkRequiresExplicitSingleRestrictedEnterprise(t *testing.T) {
+	cfg := fullImageGenericRuntimeConfig(t)
+	i := cfg.ImageAgent
+	org := i.AllowedOrganizationIDs[0]
+	i.ArtworkOrganization = org
+	require.ErrorContains(t, cfg.validate(), "restricted artwork")
+	p := &ProductAgentConfig{ContentImageConfigurationOnly: true, AllowedOrganizationIDs: []string{org}}
+	i.WorkerConfigFile = "/private/worker.yaml"
+	i.Generation.Enabled = true
+	i.Generation.OwnedOpenAIOrganization = org
+	i.Generation.UnitVersion = "provider-image-count-v1"
+	i.Generation.MaximumMicropoints = 0
+	i.Generation.AbilityMaximumMicropoints = 70_000_000
+	i.DeliveryTaskStartEnabled = false
+	require.True(t, i.artworkApproved(p))
+	i.ArtworkOrganization = "other"
+	require.False(t, i.artworkApproved(p))
+	i.ArtworkOrganization = org
+	p.AllowedOrganizationIDs = append(p.AllowedOrganizationIDs, "other")
+	require.False(t, i.artworkApproved(p))
+	p.AllowedOrganizationIDs = []string{org}
+	i.WorkerConfigFile = ""
+	require.False(t, i.artworkApproved(p))
+}

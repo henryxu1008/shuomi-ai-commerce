@@ -1256,6 +1256,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {
 				switch op {
+				case aicapability.OperationAIWorkbenchChatImages:
+					w := cfg.AIWorkbench
+					return w != nil && w.Enabled && w.ChatImageStorage != nil && slices.Contains(w.AllowedOrganizationIDs, org)
 				case aicapability.OperationAIWorkbenchStoreRoute:
 					return cfg.AIWorkbench != nil && (cfg.AIWorkbench.StoreRouteChoice == nil || !slices.Contains(cfg.AIWorkbench.StoreRouteChoice.Organizations, org))
 				case aicapability.OperationAIWorkbenchChatIntent:
@@ -1336,6 +1339,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			if cfg.ImageAgent != nil {
 				platformChannels.ProductImageMaximumMicropoints = cfg.ImageAgent.Generation.MaximumMicropoints
+				platformChannels.AbilityMaximumMicropoints = cfg.ImageAgent.Generation.AbilityMaximumMicropoints
 			}
 			sharedCatalog.Platform = platformChannels
 			manage.PurposeSelectionOnly = true

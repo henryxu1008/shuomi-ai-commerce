@@ -14,6 +14,7 @@ import (
 )
 
 type PrepareArtworkInput struct {
+	Route                                                           *ImageRouteSelection `json:",omitempty"`
 	ExpectedModeRevision, RequestID, ContextID, Theme, Requirements string
 	Template                                                        *agentconfig.TemplateRef
 }
@@ -123,9 +124,12 @@ func (s *Service) PrepareArtwork(ctx context.Context, input PrepareArtworkInput)
 	if snapshot.Scope != (agent.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}) || snapshot.MemberID != id.MemberID || snapshot.RunID != runID || snapshot.ContextID != input.ContextID || snapshot.RequestKey != input.RequestID || snapshot.TargetPlatform != "sds" || snapshot.AgentVersion != agentconfig.ArtworkAgentVersion || snapshot.SourceDigest != intent || snapshot.InputDigest != intent || !snapshot.ArtworkParameters.Valid() || !snapshot.ModeSnapshotRef.Valid() || !snapshot.HardLimits.Valid() || snapshot.HardLimits.Images != 1 {
 		return PreparedArtwork{}, ErrRevisionConflict
 	}
-	quote, err := s.artworks.Quotes.ReadImageGenerationQuote(ctx, id, nil)
+	quote, err := s.artworks.Quotes.ReadImageGenerationQuote(ctx, id, input.Route)
 	if err != nil {
 		return PreparedArtwork{}, err
+	}
+	if route := quote.ArtworkRoute(); !reflect.DeepEqual(input.Route, route) {
+		return PreparedArtwork{}, ErrImageRouteChanged
 	}
 	data, err := json.Marshal(struct{ Theme, Requirements, Style, Constraints string }{input.Theme, input.Requirements, snapshot.ArtworkParameters.Style, snapshot.ArtworkParameters.Constraints})
 	if err != nil {
@@ -136,7 +140,7 @@ func (s *Service) PrepareArtwork(ctx context.Context, input PrepareArtworkInput)
 	if err = ValidateArtworkPlan(plan); err != nil {
 		return PreparedArtwork{}, err
 	}
-	limits := agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: quote.Points, ElapsedSeconds: snapshot.HardLimits.ElapsedSeconds}
+	limits := artworkLimits(artwork, snapshot.HardLimits.ElapsedSeconds)
 	if !limits.Within(snapshot.HardLimits) || !limits.Within(s.artworks.HardLimits) {
 		return PreparedArtwork{}, ErrCommandBlocked
 	}
@@ -186,13 +190,13 @@ func (s *Service) ConfirmArtwork(ctx context.Context, input ConfirmArtworkInput)
 		return p, ErrCommandBlocked
 	}
 	a := p.Plan.Artwork
-	cmd := agentconfig.ArtworkRunAdmissionCommand{Scope: agent.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}, Snapshot: a.Configuration, MemberID: id.MemberID, RunID: p.Run.ID, ConfirmActionID: input.ActionID, SourceDigest: a.InputDigest, InputDigest: a.InputDigest, PlanDigest: digest, QuoteDigest: a.QuoteDigest, Limits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: a.MaxPoints, ElapsedSeconds: int64(p.Run.Budget.MaxElapsed / time.Second)}}
+	cmd := agentconfig.ArtworkRunAdmissionCommand{Scope: agent.Scope{OrganizationID: id.TenantID, ActorID: id.UserID}, Snapshot: a.Configuration, MemberID: id.MemberID, RunID: p.Run.ID, ConfirmActionID: input.ActionID, SourceDigest: a.InputDigest, InputDigest: a.InputDigest, PlanDigest: digest, QuoteDigest: a.QuoteDigest, Limits: artworkLimits(a, int64(p.Run.Budget.MaxElapsed/time.Second))}
 	receipt, err := s.artworks.Configuration.ReadArtworkRunAdmission(ctx, cmd.Scope, cmd.Snapshot)
 	if errors.Is(err, agentconfig.ErrNotFound) {
 		if !s.tenantStartAllowed(ctx, id.TenantID) {
 			return p, ErrCommandBlocked
 		}
-		quote, quoteErr := s.artworks.Quotes.ReadImageGenerationQuote(ctx, id, nil)
+		quote, quoteErr := s.artworks.Quotes.ReadImageGenerationQuote(ctx, id, a.Quote.ArtworkRoute())
 		if quoteErr != nil {
 			return p, quoteErr
 		}
@@ -238,6 +242,9 @@ func ValidateArtworkAdmission(run Run, plan Plan) error {
 		return ErrRevisionConflict
 	}
 	c, a := r.Command, plan.Artwork
+	if c.Limits != artworkLimits(a, c.Limits.ElapsedSeconds) {
+		return ErrRevisionConflict
+	}
 	digest, err := ArtworkPlanDigest(plan)
 	if err != nil || c.PlanDigest != digest || c.Scope != (agent.Scope{OrganizationID: run.TenantID, ActorID: run.UserID}) || c.MemberID != run.MemberID || c.RunID != run.ID || !agentconfig.UUID(c.ConfirmActionID) || c.Snapshot != a.Configuration || c.SourceDigest != a.InputDigest || c.InputDigest != a.InputDigest || c.QuoteDigest != a.QuoteDigest || !c.Limits.Valid() || c.Limits.Images != 1 || c.Limits.Points != a.MaxPoints || run.Budget != ImageSetBudget(c.Limits) {
 		return ErrRevisionConflict

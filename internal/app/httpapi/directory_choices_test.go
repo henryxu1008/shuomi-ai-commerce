@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,6 +36,33 @@ func TestCatalogChoiceIsExactShortLivedAndScoped(t *testing.T) {
 	}
 	now = now.Add(10 * time.Minute)
 	require.False(t, d.contains(id, platformBailian, "account", 4, "first"))
+}
+func TestDirectoryAbilityHintsAreScopedAndExpireWithChoices(t *testing.T) {
+	now := time.Now()
+	d := newDirectoryChoices()
+	d.now = func() time.Time { return now }
+	id := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "org", UserID: "user", EffectiveMemberID: "member"}
+	rows := []qualified.DirectoryEntry{{Model: "future", Abilities: []string{"generation", "editing"}}}
+	d.beginEntries(id, platformUnified, "conn", 5, 1)("partial", rows)
+	rows[0].Abilities[0] = "text"
+	want := qualified.DirectoryHint{Generation: true, Editing: true}
+	require.Equal(t, want, d.hint(id, platformUnified, "conn", 5, "future"))
+	require.True(t, d.contains(id, platformUnified, "conn", 5, "future"))
+	require.Zero(t, d.hint(id, enterpriseUnified, "conn", 5, "future"))
+	require.Zero(t, d.hint(id, platformUnified, "other", 5, "future"))
+	require.Zero(t, d.hint(id, platformUnified, "conn", 6, "future"))
+	require.Zero(t, d.hint(id, platformUnified, "conn", 5, "Future"))
+	other := id
+	other.EffectiveOrganizationID = "other"
+	require.Zero(t, d.hint(other, platformUnified, "conn", 5, "future"))
+	late := d.beginEntries(id, platformUnified, "conn", 5, 1)
+	d.beginEntries(id, platformUnified, "conn", 5, 1)("unavailable", nil)
+	late("listed", rows)
+	require.Zero(t, d.hint(id, platformUnified, "conn", 5, "future"))
+	d.beginEntries(id, enterpriseUnified, "conn", 5, 1)("listed", rows)
+	require.True(t, d.hint(id, enterpriseUnified, "conn", 5, "future").Text)
+	now = now.Add(10 * time.Minute)
+	require.Zero(t, d.hint(id, enterpriseUnified, "conn", 5, "future"))
 }
 func TestCompatibleChoiceOnlyOnAuthoritativeAbsence(t *testing.T) {
 	d := newDirectoryChoices()

@@ -7,6 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
+	"github.com/stretchr/testify/require"
 )
 
 type unifiedDirectoryRoundTrip func(*http.Request) (*http.Response, error)
@@ -25,7 +32,7 @@ func TestUnifiedDirectoryCodec(t *testing.T) {
 		{"zhipu", `{"data":[{"id":"my-private-key"}]}`, "unavailable", nil},
 		{"moonshot", `{"data":[]}`, "empty", nil},
 	} {
-		got, status := unifiedDirectoryIDs(tc.provider, []byte(tc.raw), "private-key")
+		got, status := unifiedDirectoryIDs(tc.provider, []byte(tc.raw), "private-key", map[string][]string{})
 		if status != tc.status || !slices.Equal(got, tc.models) {
 			t.Fatalf("%s: %q %v", tc.provider, status, got)
 		}
@@ -45,8 +52,80 @@ func TestUnifiedDirectoryRequest(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://other.invalid"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		})
-		if _, status := readUnifiedDirectory(context.Background(), transport, p, "private-key"); status != "unavailable" || sent != 1 {
+		if _, status := readUnifiedDirectory(context.Background(), transport, p, "private-key", map[string][]string{}); status != "unavailable" || sent != 1 {
 			t.Fatal(status, sent)
 		}
 	}
+}
+
+func TestUnifiedCapabilitiesRequireStructuredEvidence(t *testing.T) {
+	tc := []struct {
+		provider, raw string
+		want          []string
+	}{
+		{"openrouter", `{"data":[{"id":"future","architecture":{"input_modalities":["text","image"],"output_modalities":["text","image"]}}]}`, []string{"text", "vision", "generation", "editing"}},
+		{"openrouter", `{"data":[{"id":"future","architecture":{"input_modalities":["text"],"output_modalities":["image"]}}]}`, []string{"generation"}},
+		{"anthropic", `{"data":[{"id":"future","type":"model","capabilities":{"image_input":{"supported":true}}}]}`, []string{"text", "vision"}},
+		{"openai", `{"data":[{"id":"future","object":"model","capabilities":{"image_input":{"supported":true}}}]}`, nil},
+	}
+	for _, v := range tc {
+		dst := map[string][]string{}
+		ids, status := unifiedDirectoryIDs(v.provider, []byte(v.raw), "private-key", dst)
+		if status != "listed" || !slices.Equal(ids, []string{"future"}) || !slices.Equal(dst["future"], v.want) {
+			t.Fatalf("%s: %v %s %+v", v.provider, ids, status, dst)
+		}
+	}
+}
+
+func TestDirectoryHintsNeverGrantAbilitiesOrTreatImageAsText(t *testing.T) {
+	for _, tc := range []struct {
+		h    DirectoryHint
+		text bool
+		want []string
+	}{
+		{DirectoryHint{Generation: true}, false, []string{"generation"}},
+		{DirectoryHint{Editing: true, Generation: true}, false, []string{"generation", "editing"}},
+		{DirectoryHint{Text: true, Vision: true}, true, []string{"vision"}},
+		{DirectoryHint{Text: true, Generation: true, Editing: true, Vision: true}, true, []string{"generation", "editing", "vision"}},
+		{DirectoryHint{}, true, nil},
+	} {
+		v := AccountAbilities{Text: true}
+		v.projectHints(tc.h)
+		if v.Text != tc.text || len(v.Abilities) != len(tc.want) {
+			t.Fatalf("%+v -> %+v", tc, v)
+		}
+		for j, a := range v.Abilities {
+			if a.Ability != tc.want[j] || a.Reason != "unsupported-protocol" || a.Verified || a.Proof != "" || a.Organizations == nil || len(a.Organizations) != 0 || a.Input != 0 || a.Image != 0 {
+				t.Fatalf("%+v", a)
+			}
+		}
+	}
+}
+
+func TestAccountAbilitiesRetainsUnpricedBailianImageOnlyDirectoryHint(t *testing.T) {
+	const owner, model = cred.PlatformOwner, "future"
+	conn := ai.ScopedCommandID("uc-", "fixture", owner, "operator", "one")
+	m := cred.Metadata{OrganizationID: owner, ConnectionID: conn, Provider: "bailian", Region: "cn-beijing", Account: "default", Channel: providerpreset.PlatformBailianTextSetup, BaseURL: cred.EnterpriseBailianInferenceBase(cred.EnterpriseBailianCatalogBase("llm-fixture")), Enabled: true, KeyPresent: true, Revision: 1}.WithIdentity()
+	account := &scopedDirectoryAccount{meta: m, reg: cred.Registration{OrganizationID: owner, ConnectionID: conn, Template: m.Channel, Name: "fixture", Revision: 1}}
+	accounts := scopedDirectoryStore{owner: account}
+	rev := d.Revision{ID: "model-v1", SchemaVersion: 1, Scope: d.PlatformBailianChatDraftScope(conn)}
+	rev.Payload.PlatformBailianChatDrafts = &d.PlatformBailianChatDrafts{ConnectionID: conn, Models: []d.PlatformBailianChatDraft{{Model: model, Version: rev.ID, CredentialRevision: 1}}}
+	op := PlatformOpenAITextProbeOperator{"ops", "project", "actor", "member"}
+	docs := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Empty(t, r.Header.Get("Authorization"))
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader("# Empty"))}, nil
+	})
+	s := PlatformChannels{ProjectID: op.Project, MaintainerOrganization: op.Organization, Reader: &bailianVerificationFixture{heads: map[d.Scope]d.Revision{rev.Scope: rev}},
+		Catalog: &SharedCatalog{Managed: &ManagedDefinitions{Metadata: accounts, Registrations: accounts}}, TextTests: &TextTests{cfg: TextTestConfig{Operator: op}, rates: testrates.New(docs)}}
+	s.DirectoryHint = func(connection string, version int64, name string) DirectoryHint {
+		require.Equal(t, conn, connection)
+		require.Equal(t, m.Revision, version)
+		require.Equal(t, model, name)
+		return DirectoryHint{Generation: true}
+	}
+	v, err := s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+	require.NoError(t, err)
+	require.False(t, v.Text)
+	require.Equal(t, []AccountAbility{{Ability: "generation", Reason: "unsupported-protocol", Organizations: []string{}}}, v.Abilities)
+	require.Zero(t, account.reads.Load())
 }

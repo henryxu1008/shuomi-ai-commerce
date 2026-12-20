@@ -47,18 +47,37 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		q.InputMicros > 1_000_000_000_000 || q.OutputMicros > 1_000_000_000_000 {
 		return false
 	}
+	if q.Ability == "vision" && f.ProviderID == "openai" {
+		if !ai.ValidRegisteredPlatformTextModel(q.VisionSnapshot) || q.Owned != nil && q.Owned.Snapshot != q.VisionSnapshot {
+			return false
+		}
+	} else if q.VisionSnapshot != "" {
+		return false
+	}
+	limit := ai.TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability)
+	if q.Ability == "generation" || q.Ability == "editing" {
+		return f.ProviderID == "bailian" && f.Currency == "CNY" &&
+			f.MaximumPromptTokens == 0 && f.MaximumCompletionTokens == 0 &&
+			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 &&
+			q.ImageMicros > 0 && q.ImageMicros == q.WorstMicros && q.WorstMicros <= limit && !q.ReplyOK
+	}
+	if q.ImageMicros != 0 || q.Ability == "vision" && f.ProviderID != "openai" && f.ProviderID != "bailian" {
+		return false
+	}
 	worst, ok := ai.TextTestCost(f.MaximumPromptTokens, f.MaximumCompletionTokens, 0, q.InputMicros, q.OutputMicros, q.CachedMicros)
-	limit := ai.TextTestLimit(f.ProviderID, f.ModelID)
 	if !ok || worst <= 0 || worst != q.WorstMicros || worst > limit {
 		return false
 	}
 	switch f.ProviderID {
 	case "openai":
-		if f.Currency != "USD" || p.EndpointSHA != verificationSchemaDigest(credential.OfficialOpenAIBaseURL) ||
-			f.MaximumPromptTokens != 128 || f.MaximumCompletionTokens < 16 || f.MaximumCompletionTokens > 192 || p.Sent && q.InputCount == 0 {
+		if f.Currency != "USD" || p.EndpointSHA != verificationSchemaDigest(credential.OfficialOpenAIBaseURL) || p.Sent && q.InputCount == 0 {
 			return false
 		}
-		return limit == ai.TextTestLimit(f.ProviderID, "") || f.MaximumCompletionTokens <= ai.OpenAITextProbeMaximumOutput
+		if q.Ability == "vision" {
+			return f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32
+		}
+		return f.MaximumPromptTokens == 128 && f.MaximumCompletionTokens >= 16 && f.MaximumCompletionTokens <= 192 &&
+			(limit == ai.TextTestLimit(f.ProviderID, "") || f.MaximumCompletionTokens <= ai.OpenAITextProbeMaximumOutput)
 	case "bailian":
 		return f.Currency == "CNY" && f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32+ai.BailianPlainChatVerificationOutputTolerance && q.InputCount == 0
 	}
@@ -74,7 +93,9 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 	}
 	p := f.PlatformVerification
 	q := p.TextTest
-	if p.Passed != (f.Outcome == ai.InvocationSucceeded) || q.ReplyOK && !p.Passed || q.Owned != nil && (q.ReplyOK != p.Passed || f.ProviderID == "openai" && q.CachedTokens > 0 && q.CachedMicros == 0) {
+	if p.Passed != (f.Outcome == ai.InvocationSucceeded) || q.ReplyOK && !p.Passed ||
+		(q.Ability == "vision" || q.Owned != nil && q.Ability == "") && q.ReplyOK != p.Passed ||
+		q.Owned != nil && f.ProviderID == "openai" && q.CachedTokens > 0 && q.CachedMicros == 0 {
 		return bad
 	}
 	switch f.Outcome {
@@ -112,11 +133,16 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 			return nil
 		}
 	case ai.InvocationSucceeded, ai.InvocationUsageObservedFailed:
-		u := f.BillableUsage
-		if !p.Sent || !f.UsageKnown || f.FinishedAt.Before(f.StartedAt) || f.PromptTokens <= 0 || f.CompletionTokens < 0 ||
-			f.TotalTokens <= 0 || f.TotalTokens != f.PromptTokens+f.CompletionTokens ||
-			q.CachedTokens < 0 || q.CachedTokens > int64(f.PromptTokens) ||
-			u == nil || u.Validate() != nil || *u != (ai.BillableModelUsage{MappingVersion: ai.ReferenceTextTotalsV1, Complete: true, InputText: int64(f.PromptTokens), OutputText: int64(f.CompletionTokens)}) {
+		if _, ok := ai.TestReceiptCost(f); !ok || !p.Sent || f.FinishedAt.Before(f.StartedAt) || f.BillableUsage.Validate() != nil {
+			return bad
+		}
+		if q.ImageMicros > 0 {
+			if p.Passed && f.ErrorCode == "" || !p.Passed && f.ErrorCode == "probe_reply_unverified" {
+				return nil
+			}
+			return bad
+		}
+		if f.PromptTokens <= 0 || f.CompletionTokens < 0 || f.TotalTokens <= 0 || f.TotalTokens != f.PromptTokens+f.CompletionTokens {
 			return bad
 		}
 		over := int64(f.PromptTokens) > f.MaximumPromptTokens || int64(f.CompletionTokens) > f.MaximumCompletionTokens

@@ -104,6 +104,11 @@ func (s *imageSetRequestCapabilitySource) ReadImageSetSource(ctx context.Context
 	return imageagent.ImageSetPreparation{Source: imageagent.ImageSourceBinding{OperationID: input.ContextID}, OwnProduct: s.privateOnly}, nil
 }
 
+type generationOnlyQuote struct{ ownedImageReadinessQuote }
+
+func (generationOnlyQuote) ReadImageGenerationOptions(context.Context, imageagent.ExecutionIdentity) ([]imageagent.ImageGenerationOption, error) {
+	return []imageagent.ImageGenerationOption{{Ability: "generation"}}, nil
+}
 func TestImageModelOptionsIncludeAProductWithOnlyPrivateOriginals(t *testing.T) {
 	const sourceID = "d1abe8da-b381-4924-8d15-d79bdbfacf70"
 	source := &imageSetRequestCapabilitySource{privateOnly: true}
@@ -125,6 +130,11 @@ func TestImageModelOptionsIncludeAProductWithOnlyPrivateOriginals(t *testing.T) 
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.Contains(t, response.Body.String(), "platform-product-image-default")
 	require.Equal(t, 1, source.calls)
+	module.application.quotes = generationOnlyQuote{}
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusServiceUnavailable, response.Code, response.Body.String())
+	require.Contains(t, response.Body.String(), "IMAGE_UNAVAILABLE")
 }
 
 func TestFullImageHTTPBindsActualRequestCredentialAndRejectsInvalidSessions(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -83,8 +84,34 @@ func (s *SharedModelService) ReadModelPurpose(ctx context.Context, org string, o
 	return s.readCategory(ctx, org, purposeCategory(op), p)
 }
 
+type chatVisionCatalog interface {
+	ChatVisionChoices(context.Context, string) ([]ModelQualification, error)
+}
+
+func chatVisionConnection(ref ModelBindingReference) string {
+	raw, ok := strings.CutPrefix(ref.Version, "vision-v1-")
+	conn, version, found := strings.Cut(raw, ".")
+	if !ok || !found || !ValidFact(version, 79) || !credential.IsRegisteredConnection(conn) ||
+		!ai.IsScopedCommandID("vision-", ref.ID) && !ai.IsScopedCommandID("um-vision-", ref.ID) {
+		return ""
+	}
+	return conn
+}
+
 // A purpose-only publication may be considered only for an explicit choice.
 func (s *SharedModelService) purposeBase(ctx context.Context, org string, category ModelCategory, ref ModelBindingReference, explicit, dedicatedTitle bool) (ModelQualification, error) {
+	if c, ok := s.Catalog.(chatVisionCatalog); ok && explicit && category == ModelCategoryMultimodal && chatVisionConnection(ref) != "" {
+		rows, err := c.ChatVisionChoices(ctx, org)
+		if err != nil {
+			return ModelQualification{}, err
+		}
+		for _, q := range rows {
+			if q.Reference == ref {
+				return validateModelQualification(org, category, ref, q, nil)
+			}
+		}
+		return ModelQualification{OrganizationID: org, Category: category, Reference: ref, Channel: "UNKNOWN", Model: "UNKNOWN", Reason: "MODEL_EVIDENCE_MISSING"}, nil
+	}
 	if dedicatedTitle {
 		q, err := s.Catalog.(titleCatalog).QualifyTitle(ctx, org, ref, explicit)
 		if errors.Is(err, ErrNeedsConfiguration) {
@@ -256,6 +283,27 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		return result, nil
 	}
 	cat := result.Rows[0].Category
+	if c, ok := s.Catalog.(chatVisionCatalog); ok && p == string(ai.OperationAIWorkbenchChatImages) {
+		rows, err := c.ChatVisionChoices(ctx, org)
+		if err != nil {
+			return result, err
+		}
+		for _, candidate := range rows {
+			q, err := validateModelQualification(org, cat, candidate.Reference, candidate, nil)
+			if err != nil {
+				return result, err
+			}
+			if !q.Ready {
+				continue
+			}
+			option := textOption(q)
+			option.Quote, err = purposeQuote(q, p)
+			if err != nil {
+				return result, err
+			}
+			result.Options = append(result.Options, option)
+		}
+	}
 	options, err := s.optionsForCategory(ctx, org, cat)
 	if err != nil {
 		return result, err

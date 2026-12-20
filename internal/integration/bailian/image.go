@@ -33,6 +33,15 @@ const Protocol = "dashscope-image-sync-v1"
 const imagePath = "/api/v1/services/aigc/multimodal-generation/generation"
 
 var workspaceHost = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}\.cn-beijing\.maas\.aliyuncs\.com$`)
+
+// Preserve a proven no-send through the product image capability boundary.
+// A transport error never carries this marker.
+type abilityPreflightError struct{}
+
+func (abilityPreflightError) Error() string          { return "Bailian image grant changed before dispatch" }
+func (abilityPreflightError) NoExternalEffect() bool { return true }
+
+var ErrAbilityChanged = abilityPreflightError{}
 var errInput = errors.New("Bailian image input or route unavailable")
 var errUnknown = errors.New("Bailian image outcome unknown")
 
@@ -48,10 +57,12 @@ type Observation struct {
 }
 type Observer func(context.Context, Observation) error
 type Client struct {
-	cfg      Config
-	endpoint string
-	http     *http.Client
-	observe  Observer
+	cfg       Config
+	endpoint  string
+	http      *http.Client
+	observe   Observer
+	ability   string
+	authorize func(context.Context) bool
 }
 
 // Endpoint validates a Beijing route; caller-controlled compatible URLs are not guessed.
@@ -74,8 +85,29 @@ func Endpoint(base string) (string, error) {
 }
 
 func NewClient(cfg Config, observe Observer) (*Client, error) {
+	if !SupportsModel(cfg.Model) {
+		return nil, errInput
+	}
+	return newClient(cfg, observe)
+}
+
+// NewAbilityClient is restricted to a verified synchronous one-image route.
+// It cannot substitute another operation or the original fixed-model protocol.
+func NewAbilityClient(cfg Config, ability string, authorize func(context.Context) bool, observe Observer) (*Client, error) {
+	if (ability != "generation" && ability != "editing") || authorize == nil || !aicapability.ValidRegisteredPlatformTextModel(cfg.Model) {
+		return nil, errInput
+	}
+	c, err := newClient(cfg, observe)
+	if err != nil {
+		return nil, err
+	}
+	c.ability, c.authorize = ability, authorize
+	return c, nil
+}
+
+func newClient(cfg Config, observe Observer) (*Client, error) {
 	endpoint, err := Endpoint(cfg.BaseURL)
-	if err != nil || !SupportsModel(cfg.Model) || observe == nil || strings.TrimSpace(cfg.APIKey) == "" || cfg.Timeout <= 0 || cfg.Timeout > 5*time.Minute || !canonical(cfg.CredentialReference) || !canonical(cfg.ConfigurationVersion) {
+	if err != nil || observe == nil || strings.TrimSpace(cfg.APIKey) == "" || cfg.Timeout <= 0 || cfg.Timeout > 5*time.Minute || !canonical(cfg.CredentialReference) || !canonical(cfg.ConfigurationVersion) {
 		return nil, errInput
 	}
 	h := http.Client{}
@@ -95,12 +127,18 @@ func (c *Client) matches(route ai.ImageRouteSelection) bool {
 	return c != nil && route.CredentialReference == c.cfg.CredentialReference && route.ConfigurationVersion == c.cfg.ConfigurationVersion
 }
 func (c *Client) GenerateImageWithRoute(ctx context.Context, r *ai.ImageGenerateRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+	if c == nil || c.ability == "editing" {
+		return nil, errInput
+	}
 	if !c.matches(route) || r == nil || r.Model != c.cfg.Model || r.N != 0 && r.N != 1 || r.Size != "" && r.Size != "auto" && r.Size != "1024x1024" || r.Quality != "" && r.Quality != "auto" {
 		return nil, errInput
 	}
 	return c.submit(ctx, r.Prompt, nil)
 }
 func (c *Client) EditImageWithRoute(ctx context.Context, r *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+	if c == nil || c.ability == "generation" || c.ability == "editing" && (r == nil || len(r.ReferenceImages) != 0) {
+		return nil, errInput
+	}
 	if !c.matches(route) || r == nil || r.Model != c.cfg.Model || r.ImageURL != "" || len(r.ImageURLs) > 0 || len(r.Mask) > 0 || r.N != 0 && r.N != 1 || r.Size != "" && r.Size != "auto" && r.Size != "1024x1024" || r.Quality != "" && r.Quality != "auto" || len(r.ReferenceImages) > 2 {
 		return nil, errInput
 	}
@@ -121,16 +159,21 @@ func (c *Client) EditImageWithRoute(ctx context.Context, r *ai.ImageEditRequest,
 	return c.submit(ctx, r.Prompt, images)
 }
 
-func (c *Client) submit(ctx context.Context, prompt string, images []string) (*ai.ImageResponse, error) {
-	if ctx == nil || ctx.Err() != nil || !utf8.ValidString(prompt) || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 {
-		return nil, errInput
-	}
+// SingleImageBody is the shared, synchronous one-output protocol. The
+// business route and the fixed diagnostic each bind their own trusted inputs.
+func SingleImageBody(model, prompt string, images []string) ([]byte, error) {
 	content := make([]map[string]string, 0, len(images)+1)
 	for _, source := range images {
 		content = append(content, map[string]string{"image": source})
 	}
 	content = append(content, map[string]string{"text": prompt})
-	payload, err := json.Marshal(map[string]any{"model": c.cfg.Model, "input": map[string]any{"messages": []any{map[string]any{"role": "user", "content": content}}}, "parameters": map[string]any{"n": 1, "size": "1024*1024", "watermark": false, "prompt_extend": false, "enable_thinking": false}})
+	return json.Marshal(map[string]any{"model": model, "input": map[string]any{"messages": []any{map[string]any{"role": "user", "content": content}}}, "parameters": map[string]any{"n": 1, "size": "1024*1024", "watermark": false, "prompt_extend": false, "enable_thinking": false}})
+}
+func (c *Client) submit(ctx context.Context, prompt string, images []string) (*ai.ImageResponse, error) {
+	if ctx == nil || ctx.Err() != nil || !utf8.ValidString(prompt) || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 {
+		return nil, errInput
+	}
+	payload, err := SingleImageBody(c.cfg.Model, prompt, images)
 	if err != nil {
 		return nil, errInput
 	}
@@ -144,6 +187,9 @@ func (c *Client) submit(ctx context.Context, prompt string, images []string) (*a
 	req.GetBody = nil // Neither redirects nor transport replay may resubmit an image POST.
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	if c.authorize != nil && !c.authorize(ctx) {
+		return nil, ErrAbilityChanged
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, c.unknown("transport", 0, nil, "", transportReason(err))
@@ -171,54 +217,98 @@ func (c *Client) submit(ctx context.Context, prompt string, images []string) (*a
 		}
 		return nil, c.unknown("http_status", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	var result struct {
-		RequestID string `json:"request_id"`
-		Code      string `json:"code"`
-		Output    struct {
-			Finished   *bool  `json:"finished"`
-			TaskID     string `json:"task_id"`
-			TaskStatus string `json:"task_status"`
-			Choices    []struct {
-				Finish  string `json:"finish_reason"`
-				Message struct {
-					Role    string `json:"role"`
-					Content []struct {
-						Image string `json:"image"`
-						Text  string `json:"text"`
-						Type  string `json:"type"`
-					} `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		} `json:"output"`
-		Usage struct {
-			Input  *int `json:"input_image_count"`
-			Count  *int `json:"output_image_count"`
-			Width  *int `json:"output_width"`
-			Height *int `json:"output_height"`
-		} `json:"usage"`
-	}
+	var result SingleImageResponse
 	strict, err := strictjson.UnmarshalStrict(data, &result, strictjson.DisallowDuplicateFields)
-	if err != nil || len(strict) > 0 {
+	if err != nil || len(strict) > 0 || c.ability != "" && !utf8.Valid(data) {
 		return nil, c.unknown("response_json", resp.StatusCode, nil, resp.Header.Get("X-Request-Id"), "")
 	}
-	if !canonical(result.RequestID) || result.Code != "" || result.Output.Finished != nil && !*result.Output.Finished || result.Output.TaskID != "" || result.Output.TaskStatus != "" || len(result.Output.Choices) != 1 || result.Usage.Input == nil || *result.Usage.Input != len(images) || result.Usage.Count == nil || *result.Usage.Count != 1 || result.Usage.Width == nil || *result.Usage.Width != 1024 || result.Usage.Height == nil || *result.Usage.Height != 1024 {
+	if !result.Complete() || result.RequestID == c.cfg.APIKey || !c.validUsage(result.Usage, len(images)) {
 		return nil, c.unknown("response_contract", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
 	choice := result.Output.Choices[0]
 	if choice.Finish != "stop" || choice.Message.Role != "assistant" || len(choice.Message.Content) != 1 {
 		return nil, c.unknown("response_choice", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	item := choice.Message.Content[0]
-	_, publicErr := httpimage.ValidatePublicHTTPSURL(item.Image)
-	u, err := url.Parse(item.Image)
-	if err != nil || publicErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(item.Image) > 4096 || item.Text != "" || item.Type != "" && item.Type != "image" {
+	// Preserve observed per-image usage even when its locator cannot be used.
+	locator, valid := result.ImageURL(c.ability != "")
+	if !valid && c.ability == "" {
 		return nil, c.unknown("response_locator", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
 	digest := sha256.Sum256(data)
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if c.observe(final, Observation{BillableUsage: aicapability.BillableModelUsage{MappingVersion: "qwen-image-count-v1", Complete: true, OutputImageItems: int64(*result.Usage.Count)}, RequestID: result.RequestID, ResultURL: item.Image, ResultDigest: hex.EncodeToString(digest[:])}) != nil {
+	if c.observe(final, Observation{BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.QwenImageCountV1, Complete: true, OutputImageItems: 1}, RequestID: result.RequestID, ResultURL: locator, ResultDigest: hex.EncodeToString(digest[:])}) != nil {
 		return nil, c.unknown("observation", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	return &ai.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []ai.ImageData{{URL: item.Image}}, UsageKnown: false}, nil
+	if !valid {
+		return nil, errUnknown
+	}
+	return &ai.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []ai.ImageData{{URL: locator}}, UsageKnown: false}, nil
+}
+
+type SingleImageResponse struct {
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+	Output    struct {
+		Finished   *bool  `json:"finished"`
+		TaskID     string `json:"task_id"`
+		TaskStatus string `json:"task_status"`
+		Choices    []struct {
+			Finish  string `json:"finish_reason"`
+			Message struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Image string `json:"image"`
+					Text  string `json:"text"`
+					Type  string `json:"type"`
+				} `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	} `json:"output"`
+	Usage json.RawMessage `json:"usage"`
+}
+
+// Complete is shared by the synthetic probe and the synchronous business call.
+func (r SingleImageResponse) Complete() bool {
+	return canonical(r.RequestID) && r.Code == "" && (r.Output.Finished == nil || *r.Output.Finished) &&
+		r.Output.TaskID == "" && r.Output.TaskStatus == "" && len(r.Output.Choices) == 1
+}
+func (r SingleImageResponse) ImageURL(ability bool) (string, bool) {
+	if !r.Complete() {
+		return "", false
+	}
+	c := r.Output.Choices[0]
+	if c.Finish != "stop" || c.Message.Role != "assistant" || len(c.Message.Content) != 1 {
+		return "", false
+	}
+	item := c.Message.Content[0]
+	_, publicErr := httpimage.ValidatePublicHTTPSURL(item.Image)
+	u, err := url.Parse(item.Image)
+	if err != nil || publicErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(item.Image) > 4096 || item.Text != "" || item.Type != "" && item.Type != "image" {
+		return "", false
+	}
+	if ability && (u.Host != u.Hostname() || !strings.HasPrefix(u.Host, "dashscope-result-") || !strings.HasSuffix(u.Host, ".aliyuncs.com") || u.Path == "") {
+		return "", false
+	}
+	return item.Image, true
+}
+func (c *Client) validUsage(data []byte, inputs int) bool {
+	if c.ability != "" {
+		var usage struct {
+			Count  int `json:"image_count"`
+			Width  int `json:"width"`
+			Height int `json:"height"`
+		}
+		// The admitted price covers exactly one image and no other units.
+		rejected, err := strictjson.UnmarshalStrict(data, &usage, strictjson.DisallowDuplicateFields, strictjson.DisallowUnknownFields)
+		return err == nil && len(rejected) == 0 && usage.Count == 1 && usage.Width == 1024 && usage.Height == 1024
+	}
+	var usage struct {
+		Input  *int `json:"input_image_count"`
+		Count  int  `json:"output_image_count"`
+		Width  int  `json:"output_width"`
+		Height int  `json:"output_height"`
+	}
+	rejected, err := strictjson.UnmarshalStrict(data, &usage, strictjson.DisallowDuplicateFields)
+	return err == nil && len(rejected) == 0 && usage.Input != nil && *usage.Input == inputs && usage.Count == 1 && usage.Width == 1024 && usage.Height == 1024
 }

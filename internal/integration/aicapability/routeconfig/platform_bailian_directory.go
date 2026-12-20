@@ -55,6 +55,9 @@ type platformBailianDirectory struct {
 	grant     PlatformBailianDirectoryGrant
 	secrets   PlatformBailianDirectorySecrets
 	transport http.RoundTripper
+	// Request-local projection for the shared account directory only. A
+	// deployment-scoped text-only grant must keep its original TG filter.
+	abilities map[string][]string
 	// Reuse the existing bounded outbound scheduling; do not share OpenAI state.
 	throttle officialModelDirectory
 }
@@ -168,6 +171,9 @@ func (q *ModelQuery) ListPlatformBailianDirectory(ctx context.Context, viewer, i
 }
 
 func platformBailianDirectoryURL(base string, page int) string {
+	return bailianDirectoryURL(base, page, false)
+}
+func bailianDirectoryURL(base string, page int, unified bool) string {
 	if base == "" || credential.BailianResponsesBaseURL(base) != base || page < 1 || page > PlatformBailianDirectoryMaxPage {
 		return ""
 	}
@@ -178,13 +184,18 @@ func platformBailianDirectoryURL(base string, page int) string {
 		return ""
 	}
 	u.Path = "/api/v1/models"
-	u.RawQuery = url.Values{"capabilities": {"TG"}, "page_no": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(platformBailianDirectoryPageSize)}}.Encode()
+	query := url.Values{"capabilities": {"TG"}, "page_no": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(platformBailianDirectoryPageSize)}}
+	if unified {
+		query.Add("capabilities", "VU")
+		query.Add("capabilities", "IG")
+	}
+	u.RawQuery = query.Encode()
 	return u.String()
 }
 
 func (d *platformBailianDirectory) read(ctx context.Context, base, key string, page int) PlatformBailianDirectoryResult {
 	result := PlatformBailianDirectoryResult{Status: "unavailable", Page: page, Models: []string{}}
-	endpoint := platformBailianDirectoryURL(base, page)
+	endpoint := bailianDirectoryURL(base, page, d.abilities != nil)
 	if endpoint == "" {
 		return result
 	}
@@ -243,6 +254,10 @@ func (d *platformBailianDirectory) read(ctx context.Context, base, key string, p
 			Models []struct {
 				ID           string   `json:"model"`
 				Capabilities []string `json:"capabilities"`
+				Modalities   struct {
+					Input  []string `json:"request_modality"`
+					Output []string `json:"response_modality"`
+				} `json:"inference_metadata"`
 			} `json:"models"`
 		} `json:"output"`
 	}
@@ -260,8 +275,21 @@ func (d *platformBailianDirectory) read(ctx context.Context, base, key string, p
 		if !aicapability.ValidRegisteredPlainChatModel(item.ID) || strings.Contains(item.ID, key) {
 			return result
 		}
-		if !slices.Contains(item.Capabilities, "TG") || seen[item.ID] {
+		text := slices.Contains(item.Capabilities, "TG")
+		if d.abilities == nil && !text || seen[item.ID] {
 			continue
+		}
+		if d.abilities != nil {
+			input, output := item.Modalities.Input, item.Modalities.Output
+			canWrite := len(output) == 0 || slices.Contains(output, "Text")
+			readImage := slices.Contains(input, "Image")
+			gen := slices.Contains(item.Capabilities, "IG") && (len(output) == 0 || slices.Contains(output, "Image"))
+			abilities := directoryAbilities(text && canWrite, slices.Contains(item.Capabilities, "VU") && canWrite && (len(input) == 0 || readImage),
+				gen && (len(input) == 0 || slices.Contains(input, "Text")), gen && readImage)
+			if len(abilities) == 0 {
+				continue
+			}
+			d.abilities[item.ID] = abilities
 		}
 		seen[item.ID] = true
 		models = append(models, item.ID)

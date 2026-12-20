@@ -1,6 +1,9 @@
 package imageagent
 
-import "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+import (
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+)
 
 // Only complete, explicitly admitted routes may enter an immutable quote or intent.
 func validGenerationRoute(provider, model, protocol string) bool {
@@ -11,6 +14,9 @@ func validGenerationRoute(provider, model, protocol string) bool {
 // The existing quote and intent fields freeze this value without changing
 // historical metadata serialization or allowing a client-selected quality.
 func GenerationRouteQuality(provider, model, protocol string) string {
+	if provider == "bailian" && protocol == d.AbilityImageProtocol && aicapability.ValidRegisteredPlatformTextModel(model) {
+		return "auto"
+	}
 	if provider == "openai" && model == aicapability.FlareImageModel && protocol == aicapability.FlareImageProtocol {
 		return "auto"
 	}

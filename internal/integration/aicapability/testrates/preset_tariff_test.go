@@ -62,6 +62,10 @@ func TestPaidTierAndExactPublicModel(t *testing.T) {
 |[Pricing](https://platform.claude.com/docs/en/about-claude/pricing)|$1 / input MTok, $2 / output MTok|
 |[Context window](https://platform.claude.com/docs/en/build-with-claude/context-windows)|1M tokens|
 `
+	const vision = "All current models support text and image input, text output, multilingual capabilities, vision, and tool use."
+	hints := parseSchedule("anthropic", []byte(strings.NewReplacer("@", "`", "## Latest models", "## Latest models\n"+vision).Replace(claude)), time.Now()).hints
+	require.Equal(t, map[string]DirectoryHint{"future": {Text: true, Vision: true}}, hints)
+	require.Empty(t, parseSchedule("anthropic", []byte(strings.ReplaceAll(claude, "@", "`")), time.Now()).hints)
 	gemini := `---
 # Gemini Developer API pricing
 

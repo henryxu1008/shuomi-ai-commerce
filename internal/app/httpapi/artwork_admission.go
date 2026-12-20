@@ -100,6 +100,9 @@ func configuredImageAgentCapabilities(ctx context.Context, agentID string, autho
 				if agentID == agentconfig.ArtworkAgentID {
 					capability.Reason = "可输入主题准备原创图案报价，确认后生成"
 				}
+			} else if agentID == agentconfig.ArtworkAgentID && hasGenerationOption(ctx, runtime.quotes, identity) {
+				capability.Readiness = "AVAILABLE"
+				capability.Reason = "可选择已开通的生图型号，确认报价后生成"
 			} else if agentID == agentconfig.ImageAgentID && hasProductImageOption(ctx, runtime.quotes, identity, false) {
 				capability.Readiness = "AVAILABLE"
 				capability.Reason = "自有商品可选用企业图片渠道，确认计划后生成"
@@ -112,6 +115,22 @@ func configuredImageAgentCapabilities(ctx context.Context, agentID string, autho
 	return capabilities
 }
 
+func hasGenerationOption(ctx context.Context, quotes imageagent.ImageSetQuoteReader, identity imageagent.ExecutionIdentity) bool {
+	reader, ok := quotes.(imageagent.ImageGenerationOptionsReader)
+	if !ok {
+		return false
+	}
+	options, err := reader.ReadImageGenerationOptions(ctx, identity)
+	if err != nil {
+		return false
+	}
+	for _, o := range options {
+		if o.Ability == "generation" && o.Route != nil && o.Route.Valid() {
+			return true
+		}
+	}
+	return false
+}
 func hasProductImageOption(ctx context.Context, quotes imageagent.ImageSetQuoteReader, identity imageagent.ExecutionIdentity, platform bool) bool {
 	reader, ok := quotes.(imageagent.ImageGenerationOptionsReader)
 	if !ok {
@@ -122,11 +141,11 @@ func hasProductImageOption(ctx context.Context, quotes imageagent.ImageSetQuoteR
 		return false
 	}
 	for _, option := range options {
-		if option.Route == nil || !option.Route.Valid() {
+		if option.Ability == "generation" || option.Route == nil || !option.Route.Valid() {
 			continue
 		}
 		if platform && d.IsPlatformProductImageBinding(option.Route.BindingID) && option.Points > 0 ||
-			!platform && option.UnitVersion == agentconfig.ProviderImageUsageUnit {
+			!platform && (option.UnitVersion == agentconfig.ProviderImageUsageUnit || option.Ability == "editing" && option.Points > 0) {
 			return true
 		}
 	}

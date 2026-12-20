@@ -447,7 +447,7 @@ func (r *autonomousImageRuntime) generationRoute(ctx context.Context, exec image
 		return imageagent.ImageRouteSelection{}, err
 	}
 	for _, option := range options {
-		if option.Route == nil || option.UnitVersion != aicapability.AIPointMicrounitV1 || !r.app.platformDefaultEnabled {
+		if option.Ability != "" || option.Route == nil || option.UnitVersion != aicapability.AIPointMicrounitV1 || !r.app.platformDefaultEnabled {
 			continue
 		}
 		quote, err := r.app.quotes.ReadImageGenerationQuote(ctx, exec, option.Route)

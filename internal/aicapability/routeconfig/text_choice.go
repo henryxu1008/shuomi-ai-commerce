@@ -160,7 +160,15 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 }
 
 func lockModelChoice(ctx context.Context, tx CredentialReader, org string, ref ModelBindingReference) error {
-	if connection := PlatformConnection(ref.ID); connection != "" {
+	connection, owned := PlatformConnection(ref.ID), OwnedTextConnection(ref)
+	if conn := chatVisionConnection(ref); conn != "" {
+		if aicapability.IsScopedCommandID("um-vision-", ref.ID) {
+			owned = conn
+		} else {
+			connection = conn
+		}
+	}
+	if connection != "" {
 		locker, ok := tx.(interface {
 			LockPlatformSelection(context.Context, string) error
 		})
@@ -171,7 +179,7 @@ func lockModelChoice(ctx context.Context, tx CredentialReader, org string, ref M
 			return err
 		}
 	}
-	if conn := OwnedTextConnection(ref); conn != "" {
+	if conn := owned; conn != "" {
 		locker, ok := tx.(interface {
 			LockRegisteredChatCredential(context.Context, string, string) (credential.Registration, credential.Metadata, error)
 		})

@@ -21,6 +21,25 @@ const (
 func routerDetail(rows string) string {
 	return `{"data":{"id":"seller/future-9.0","endpoints":[` + rows + `]}}`
 }
+func TestRouterPublicHintsSeparateFromTextPriceAndAuthorization(t *testing.T) {
+	calls := 0
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		require.Empty(t, r.Header.Get("Authorization"))
+		require.Equal(t, providerpreset.OfficialTextPriceURL("openrouter"), r.URL.String())
+		resp := publicReply(`{"data":[{"id":"seller/future","architecture":{"input_modalities":["text","image"],"output_modalities":["image"]}}]}`)
+		resp.Header.Set("Content-Type", "application/json")
+		return resp, nil
+	}))
+	allow := func(context.Context) bool { return true }
+	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, c.PublicHint(t.Context(), "openrouter", "seller/future", allow))
+	require.Zero(t, c.PublicHint(t.Context(), "openrouter", "other/future", allow))
+	require.Zero(t, c.PublicHint(t.Context(), "openrouter", "seller/future", func(context.Context) bool { return false }))
+	_, ok := c.Current("openrouter", "seller/future", time.Now())
+	require.False(t, ok)
+	require.Empty(t, c.PublicModels(t.Context(), "openrouter", allow))
+	require.Equal(t, 1, calls)
+}
 func TestRouterIndexBeforeDetail(t *testing.T) {
 	var targets []string
 	endpoint := routerEP

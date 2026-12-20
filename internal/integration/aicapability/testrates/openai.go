@@ -140,7 +140,7 @@ func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, 
 		return Price{}, false
 	}
 	md := parseOpenAI(detail)
-	snapshot, ok := md.textModel(p.Model)
+	snapshot, ok := md.textModel(p.Model, r.vision)
 	if !ok || (model != p.Model && model != snapshot) || !md.responses() || !md.sameRates(p, r) {
 		return Price{}, false
 	}
@@ -159,6 +159,52 @@ type openAIDoc struct {
 
 func parseOpenAI(doc []byte) openAIDoc {
 	return openAIDoc{doc, openAIMarkdown.Parse(text.NewReader(doc))}
+}
+
+// These public rows establish input and output modalities only. Token
+// prices with no guaranteed maximum output are not a single-image price.
+func openAIImageCandidates(doc []byte) map[string]bool {
+	const marker = `<a id="image-generation"></a>`
+	if bytes.Count(doc, []byte(marker)) != 1 {
+		return nil
+	}
+	_, body, _ := bytes.Cut(doc, []byte(marker))
+	body, _, _ = bytes.Cut(body, []byte(`<a id="`))
+	md := parseOpenAI(body)
+	n := md.root.FirstChild()
+	for _, label := range []string{"Images", "Speed", "Standard", "Grouped Pricing Table data"} {
+		if n == nil || md.raw(n) != label {
+			return nil
+		}
+		n = n.NextSibling()
+	}
+	type modalities struct{ text, image, conflict bool }
+	candidates := make(map[string]modalities)
+	for _, row := range md.rows(n, "Model", "Modality", "Input", "Output", "Cached input") {
+		id := row["Model"]
+		if !openAISlug.MatchString(id) {
+			continue
+		}
+		m := candidates[id]
+		_, in := dollars(row["Input"])
+		_, out := dollars(row["Output"])
+		switch {
+		case row["Modality"] == "Image" && in && out && !m.image:
+			m.image = true
+		case row["Modality"] == "Text" && in && row["Output"] == "-" && !m.text:
+			m.text = true
+		default:
+			m.conflict = true
+		}
+		candidates[id] = m
+	}
+	out := make(map[string]bool)
+	for id, v := range candidates {
+		if v.image && v.text && !v.conflict {
+			out[id] = true
+		}
+	}
+	return out
 }
 
 func (md openAIDoc) raw(n ast.Node) string {
@@ -232,7 +278,7 @@ func (md openAIDoc) rows(n ast.Node, fields ...string) []map[string]string {
 	return rows
 }
 
-func (md openAIDoc) textModel(slug string) (string, bool) {
+func (md openAIDoc) textModel(slug string, vision bool) (string, bool) {
 	found := false
 	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Status:") {
@@ -265,6 +311,9 @@ func (md openAIDoc) textModel(slug string) (string, bool) {
 		details[key] = value
 	}
 	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != "text" {
+		return "", false
+	}
+	if vision && !slices.Contains(strings.Split(details["Input modalities"], ", "), "image") {
 		return "", false
 	}
 	raw := details["Default snapshot"]
@@ -305,6 +354,20 @@ func (md openAIDoc) sameRates(p Price, scope *priceScope) bool {
 	}
 	if parent != pricing {
 		return false
+	}
+	if scope.vision {
+		// Only admit the unified Responses input meter. Separate image
+		// token prices or per-image surcharges need a different meter.
+		for n := h.NextSibling(); n != nil; n = n.NextSibling() {
+			if section, ok := n.(*ast.Heading); ok {
+				if section.Level <= 2 {
+					break
+				}
+				if section.Level != 3 || md.raw(n) != "Pricing notes" {
+					return false
+				}
+			}
+		}
 	}
 	n := h.NextSibling()
 	if n != nil && n.Kind() == ast.KindParagraph && md.raw(n) == "Standard rates for `"+p.Model+"` (short context)." {

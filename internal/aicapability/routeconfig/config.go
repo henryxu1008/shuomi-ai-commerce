@@ -59,6 +59,9 @@ func (s Scope) Valid() bool {
 		if connection, ok := strings.CutPrefix(s.Capability, platformModelDraftPrefix); ok {
 			return credential.IsRegisteredConnection(connection)
 		}
+		if connection, ok := strings.CutPrefix(s.Capability, abilityPrefix); ok {
+			return credential.IsRegisteredConnection(connection)
+		}
 		if connection, ok := strings.CutPrefix(s.Capability, platformSettingsPrefix); ok {
 			return credential.IsRegisteredConnection(connection)
 		}
@@ -181,6 +184,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	ModelAbilities                      *ModelAbilityPublication             `json:"modelAbilities,omitempty"`
 	PlatformModelSettingsDrafts         *PlatformModelSettingsDrafts         `json:"platformModelSettingsDrafts,omitempty"`
 	RegisteredPlainChat                 *RegisteredPlainChat                 `json:"registeredPlainChat,omitempty"`
 	PlatformModelDraft                  *PlatformModelDraft                  `json:"platformModelDraft,omitempty"`

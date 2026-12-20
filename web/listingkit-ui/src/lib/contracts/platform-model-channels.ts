@@ -30,6 +30,9 @@ const bailianDirectoryPage=z.number().int().min(1).max(bailianDirectoryMaxPage);
 export const platformTextDirectoryInput=providerInput.extend({page:bailianDirectoryPage.optional()});
 const textCurrency=z.enum(["USD","CNY"]);
 const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
+export const mediaAbility=z.enum(["vision","generation","editing"]);
+export type MediaAbility=z.infer<typeof mediaAbility>;
+const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
 const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 export const platformTextDirectoryReply=z.strictObject({...context,actorId:routeFact,memberId:routeFact,connectionId:uc,
  expectedRevision:platformTextDirectoryInput.shape.expectedRevision,
@@ -37,7 +40,7 @@ export const platformTextDirectoryReply=z.strictObject({...context,actorId:route
   status:z.enum(["listed","partial","empty","permission-denied","invalid-key","unavailable","rate-limited","unsupported","stale"]),
   checkedAt:z.iso.datetime({offset:true}),public:z.literal(true).optional(),truncated:z.literal(true).optional(),
   page:bailianDirectoryPage.optional(),hasMore:z.boolean().optional(),
-  models:z.array(z.strictObject({model:platformTextModelId,rate:catalogRate.optional()})).max(4096),
+  models:z.array(z.strictObject({model:platformTextModelId,rate:catalogRate.optional(),abilities:modelAbilities.optional(),imageMicros:z.number().int().positive().optional()})).max(4096),
  }).refine(r=>(r.page===undefined)===(r.hasMore===undefined)&&(!r.page||r.models.length<=20)&&new Set(r.models.map(m=>m.model)).size===r.models.length&&
   (r.models.length>0)===(r.status==="listed"||r.status==="partial")),
 });

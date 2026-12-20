@@ -65,7 +65,8 @@ func (r *GormInvocationRecorder) ClaimTextTest(ctx context.Context, fact ai.Invo
 		if found {
 			if old.UserID != fact.UserID || old.InputHash != fact.InputHash || old.PlatformVerification.TextTest == nil ||
 				old.PlatformVerification.Reference != p.Reference || old.PlatformVerification.ConnectionID != p.ConnectionID ||
-				old.ProviderID != fact.ProviderID || old.ModelID != fact.ModelID || old.PlatformVerification.TextTest.Project != p.TextTest.Project {
+				old.ProviderID != fact.ProviderID || old.ModelID != fact.ModelID || old.PlatformVerification.TextTest.Project != p.TextTest.Project ||
+				old.PlatformVerification.TextTest.Ability != p.TextTest.Ability {
 				return ai.ErrInvalidInvocationUsage
 			}
 			return nil
@@ -175,7 +176,7 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 		return err
 	}
 	defer rows.Close()
-	left := ai.TextTestLimit(fact.ProviderID, "")
+	left := ai.TestAbilityLimit(fact.ProviderID, "", p.TextTest.Ability)
 	for i := 0; rows.Next(); i++ {
 		if i >= limit {
 			return ErrOpenAITextProbeBudget
@@ -196,10 +197,16 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 			fact.Operation == ai.OperationOwnedTextVerification && (old.Operation != fact.Operation || old.ProviderID != fact.ProviderID || old.TenantID != fact.TenantID || old.PlatformVerification.Account != p.Account) {
 			return ai.ErrPlatformVerificationPayerBusy
 		}
+		// An uncertain or over-bound dispatch blocks the payer across all
+		// abilities. Only after validating the prior fact may we split the
+		// rolling allowance between tokens and single-image charges.
+		previous := old.PlatformVerification.TextTest
+		if (previous != nil && previous.ImageMicros > 0) != (p.TextTest.ImageMicros > 0) {
+			continue
+		}
 		switch {
 		case old.PlatformVerification.TextTest != nil:
-			q := old.PlatformVerification.TextTest
-			cost, ok := ai.TextTestCost(int64(old.PromptTokens), int64(old.CompletionTokens), q.CachedTokens, q.InputMicros, q.OutputMicros, q.CachedMicros)
+			cost, ok := ai.TestReceiptCost(old)
 			if !ok {
 				return ai.ErrInvalidInvocationUsage
 			}

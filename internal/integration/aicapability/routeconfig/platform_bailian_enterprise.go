@@ -204,5 +204,8 @@ func bindBailianCost(p *ai.ModelProfile, rows []d.PublishedFXRate, now time.Time
 		return p.PlatformPresetText()
 	}
 	p.CostPricingVersion = ai.ScopedCommandID("cost-", "bailian-usd-budget-v1", p.ConnectionID, p.OfficialTariff.PriceVersion, fx.Version)
+	if p.AdapterPolicyVersion == ai.SharedChatVisionPolicy {
+		return p.InputMicrosPerMillion > 0 && p.OutputMicrosPerMillion > 0
+	}
 	return p.PlatformBailianText()
 }

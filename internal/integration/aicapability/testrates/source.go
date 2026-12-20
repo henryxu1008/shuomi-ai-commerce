@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	SourceVersion = "official-public-v1"
-	openAIURL     = "https://developers.openai.com/api/docs/pricing.md"
-	bailianURL    = "https://help.aliyun.com/zh/model-studio/model-pricing.md"
+	SourceVersion    = "official-public-v1"
+	openAIURL        = "https://developers.openai.com/api/docs/pricing.md"
+	bailianURL       = "https://help.aliyun.com/zh/model-studio/model-pricing.md"
+	bailianVisionURL = "https://help.aliyun.com/zh/model-studio/text-generation-model.md"
 )
 
 // An observation records the verified short test rate and any narrower
@@ -23,6 +24,8 @@ const (
 // The price limit is not a model capacity or permission to send.
 type Observation struct {
 	Price
+	ImageMicros          int64 `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
+	ImageCandidate       bool  `json:"-"`                     // Public image I/O evidence without a verifiable upper cost bound.
 	EnterpriseMaxInput   int64
 	EnterpriseSharedMode bool
 	Source, PublicModel  string
@@ -38,14 +41,18 @@ const untieredInputLimit int64 = 1_000_000_000
 type priceScope struct {
 	maxInput   int64
 	sharedMode bool
+	vision     bool
 }
 
 type book struct {
 	fetching   sync.Mutex
+	mediaSheet []byte // Public price document only. Protected by fetching.
+	mediaAt    time.Time
 	mu         sync.RWMutex
 	rows       map[string]Observation
 	digest     [sha256.Size]byte
 	public     map[string]Observation
+	hints      map[string]DirectoryHint
 	freshUntil time.Time
 	candidates []string
 }
@@ -69,13 +76,26 @@ func New(transport http.RoundTripper) *Catalog {
 // Current is local even on cache miss. Submission, ledger transaction guards
 // and the final provider handoff must never start a fresh price lookup.
 func (c *Catalog) Current(provider, model string, at time.Time) (Observation, bool) {
+	return c.CurrentAbility(provider, model, "", at)
+}
+
+// Non-text observations must not be usable by existing automatic text
+// publication or test paths. Model IDs cannot contain the key separator.
+func rateKey(model, ability string) string {
+	if ability == "" || ability == "text" {
+		return model
+	}
+	return ability + "\x00" + model
+}
+
+func (c *Catalog) CurrentAbility(provider, model, ability string, at time.Time) (Observation, bool) {
 	b := c.books[provider]
-	if b == nil {
+	if b == nil || strings.ContainsRune(model, '\x00') || strings.ContainsRune(ability, '\x00') {
 		return Observation{}, false
 	}
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	r, ok := b.rows[model]
+	r, ok := b.rows[rateKey(model, ability)]
 	return r, ok && at.Before(r.Until)
 }
 
@@ -109,15 +129,22 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 // Serialize refreshes per public source; a changed price document invalidates
 // every previous row (including aliases) before any more offers are issued.
 func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow func(context.Context) bool) (Observation, string) {
+	return c.ResolveAbility(ctx, provider, model, "", allow)
+}
+
+func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
 	var r Observation
 	b := c.books[provider]
-	if b == nil {
+	image := ability == "generation" || ability == "editing"
+	vision := ability == "vision"
+	if b == nil || (image || vision) && provider != "openai" && provider != "bailian" ||
+		!image && !vision && ability != "" && ability != "text" {
 		return r, "unsupported-protocol"
 	}
-	if !allow(ctx) {
+	if allow == nil || !allow(ctx) {
 		return r, "account-changed"
 	}
-	if old, ok := c.Current(provider, model, c.now()); ok && old.Until.Sub(c.now()) >= 20*time.Second {
+	if old, ok := c.CurrentAbility(provider, model, ability, c.now()); ok && old.Until.Sub(c.now()) >= 20*time.Second {
 		return old, ""
 	}
 	if !b.fetching.TryLock() {
@@ -136,15 +163,34 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 		limit = 2 << 20
 	}
 	start := c.now().UTC()
-	doc, why := c.fetch(ctx, r.Source, limit, allow)
-	if why != "" {
-		return r, why
+	doc := b.mediaSheet
+	// A model detail can request multiple capabilities. Share only the
+	// anonymous source, never a quote, without extending its original expiry.
+	if (image || vision) && len(doc) > 0 && !start.Before(b.mediaAt) && start.Sub(b.mediaAt) < 40*time.Second {
+		start = b.mediaAt
+	} else {
+		var why string
+		doc, why = c.fetch(ctx, r.Source, limit, allow)
+		if why != "" {
+			return r, why
+		}
+		b.mediaSheet, b.mediaAt = doc, start
 	}
 	r.Document = sha256.Sum256(doc)
 	b.reset(r.Document)
 	var ok bool
-	var scope priceScope
-	if provider == "openai" {
+	scope := priceScope{vision: vision}
+	if provider == "openai" && image {
+		if !openAIImageCandidates(doc)[model] {
+			return r, "unsupported-protocol"
+		}
+		if !allow(ctx) {
+			return Observation{}, "account-changed"
+		}
+		r.ImageCandidate = true
+		r.Provider, r.Model = provider, model
+		return r, "price-missing"
+	} else if provider == "openai" {
 		row, found := scope.openAIPrice(doc, model)
 		if !found || !openAISlug.MatchString(row.Model) {
 			return r, "price-missing"
@@ -164,10 +210,29 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 		}
 		b.mu.Unlock()
 		r.Price, ok = scope.verifyOpenAI(row, detail, model)
+	} else if image {
+		if amount := bailianImages(doc)[model]; amount > 0 {
+			r.Price = Price{Provider: provider, Model: model}
+			r.PublicModel, r.ImageMicros, ok = model, amount, true
+		}
+	} else if vision {
+		r.Price, ok = scope.bailianRow(bailianVisionSheet(doc), model)
+		if !ok {
+			r.Price, ok = scope.bailianPrice(doc, model)
+			if ok {
+				detail, why := c.fetch(ctx, bailianVisionURL, 256<<10, allow)
+				if why != "" {
+					return r, why
+				}
+				r.Detail = sha256.Sum256(detail)
+				b.invalidateBailianVision(r.Detail)
+				ok = bailianVisionSupported(detail, model)
+			}
+		}
 	} else {
 		r.Price, ok = scope.bailianPrice(doc, model)
 	}
-	if !ok || r.Provider != provider || r.Model != model || r.Input <= 0 || r.Output <= 0 || r.Cached < 0 || r.Cached > r.Input {
+	if !ok || r.Provider != provider || r.Model != model || !image && (r.Input <= 0 || r.Output <= 0 || r.Cached < 0 || r.Cached > r.Input) || vision && scope.maxInput < 4096 {
 		return r, "price-missing"
 	}
 	if ctx.Err() != nil {
@@ -188,6 +253,6 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 		return r, "price-unavailable"
 	}
 	r.EnterpriseMaxInput, r.EnterpriseSharedMode = scope.maxInput, scope.sharedMode
-	b.rows[model] = r
+	b.rows[rateKey(model, ability)] = r
 	return r, ""
 }

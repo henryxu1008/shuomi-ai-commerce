@@ -34,6 +34,7 @@ const (
 
 func (s *schedule) markdown(provider, doc string) {
 	var chapter, section string
+	claudeVision := false
 	var table [][]string
 	flush := func() {
 		if len(table) < 3 {
@@ -78,6 +79,11 @@ func (s *schedule) markdown(provider, doc string) {
 			}
 		case provider == "anthropic" && chapter == "Latest models" && section == "" && table[0][0] == "Feature":
 			s.claude(table[2:])
+			if claudeVision && s.hints != nil {
+				for id := range s.rows {
+					s.hints[id] = DirectoryHint{Text: true, Vision: true}
+				}
+			}
 		}
 	}
 	for _, row := range strings.Split(doc, "\n") {
@@ -94,12 +100,15 @@ func (s *schedule) markdown(provider, doc string) {
 		table = nil
 		if strings.HasPrefix(row, "## ") {
 			chapter = strings.TrimPrefix(row, "## ")
+			claudeVision = false
 			section = ""
 		} else if strings.HasPrefix(row, "### ") {
 			section = strings.TrimPrefix(row, "### ")
 		} else if strings.HasPrefix(row, "#") {
 			chapter = ""
 			section = ""
+		} else if chapter == "Latest models" && section == "" && strings.HasSuffix(row, "All current models support text and image input, text output, multilingual capabilities, vision, and tool use.") {
+			claudeVision = true
 		}
 	}
 	flush()

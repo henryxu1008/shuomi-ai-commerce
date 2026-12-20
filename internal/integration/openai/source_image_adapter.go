@@ -19,6 +19,8 @@ const sourceWhiteBackgroundPromptVersion = "source-white-background-v1"
 const sourceWhiteBackgroundPrompt = "Edit only the background of the supplied source image to clean white; preserve shape, proportions, colors, materials, patterns, text and accessory count. Do not add decorations or crop the product."
 
 type SourceImageAdapterConfig struct {
+	BailianEdit              bool
+	OwnedBailianEdit         bool
 	OwnedFlare               bool
 	ReferenceEstimate        SourceImageReferenceQuote
 	ImageClient              ai.RouteBoundImageEditor
@@ -49,11 +51,14 @@ func NewSourceImageAdapter(config SourceImageAdapterConfig) (*SourceImageAdapter
 	if config.ImageCostMicrosPerOutput < 0 {
 		return nil, fmt.Errorf("source image cost is invalid")
 	}
+	if config.OwnedBailianEdit && !config.BailianEdit || config.BailianEdit && (config.Provider != "bailian" || config.OwnedFlare || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 || config.OwnedBailianEdit != (config.PricingVersion == "")) {
+		return nil, fmt.Errorf("invalid Bailian editing authorization")
+	}
 	if config.OwnedFlare {
 		if config.Provider != "openai" || config.ImageModel != FlareImageModel || config.PricingVersion != "" || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 {
 			return nil, fmt.Errorf("invalid enterprise Flare authorization")
 		}
-	} else if !canonicalProductImageString(config.PricingVersion) {
+	} else if !config.OwnedBailianEdit && !canonicalProductImageString(config.PricingVersion) {
 		return nil, fmt.Errorf("source image pricing version is required")
 	} else if config.Provider == "openai" && config.ImageModel == FlareImageModel {
 		digest, err := hex.DecodeString(config.ReferenceEstimate.ProfileDigest)
@@ -84,7 +89,7 @@ func (a *SourceImageAdapter) EditSourceWhiteBackground(ctx context.Context, requ
 	return candidate, err
 }
 func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, operation string, maximumOutputs int64) error {
-	if a.config.OwnedFlare && (operation != productimage.SourceEditOperation || authorization == nil) {
+	if (a.config.OwnedFlare || a.config.BailianEdit) && (operation != productimage.SourceEditOperation || authorization == nil) {
 		return productimage.ErrCapabilityUnsupported
 	}
 	if authorization == nil {
@@ -99,6 +104,7 @@ func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, o
 
 	if quote.Provider != provider || quote.RouteReference != routeReference || quote.Model != model ||
 		quote.CredentialReference != credentialReference || quote.ConfigurationVersion != configurationVersion ||
+		quote.BailianEdit != a.config.BailianEdit || quote.OwnedBailianEdit != a.config.OwnedBailianEdit ||
 		quote.OwnedFlare != a.config.OwnedFlare || quote.PricingVersion != a.config.PricingVersion {
 		return productimage.ErrCapabilityUnsupported
 	}
@@ -106,7 +112,7 @@ func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, o
 	return nil
 }
 func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.UsageQuoteRequest) (productimage.UsageQuote, error) {
-	if a.config.OwnedFlare && request.Operation != productimage.SourceEditOperation {
+	if (a.config.OwnedFlare || a.config.BailianEdit) && request.Operation != productimage.SourceEditOperation {
 		return productimage.UsageQuote{}, productimage.ErrCapabilityUnsupported
 	}
 	if !canonicalProductImageString(request.Operation) || !canonicalProductImageString(request.InputFingerprint) {
@@ -157,6 +163,7 @@ func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.
 	}
 	digest := sha256.Sum256(encoded)
 	return productimage.UsageQuote{
+		BailianEdit: a.config.BailianEdit, OwnedBailianEdit: a.config.OwnedBailianEdit,
 		OwnedFlare: a.config.OwnedFlare, ReferencePriceVersion: referenceVersion,
 		Operation: request.Operation, Provider: provider, RouteReference: routeReference, Model: model,
 		CredentialReference: credentialReference, ConfigurationVersion: configurationVersion,

@@ -26,6 +26,8 @@ const (
 )
 
 type OpenAITextProbeWire struct {
+	ability         string
+	countBody       []byte
 	preset          string
 	responseModel   string
 	body            []byte
@@ -183,7 +185,15 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	if ctx == nil || w.digest == "" || key == "" || transport == nil || gate == nil || !aicapability.IsScopedCommandID(prefix, id) {
 		return OpenAITextProbeObservation{}
 	}
-	ctx, cancel := openAITextProbeContext(ctx, time.Now(), quoteExpires)
+	var cancel context.CancelFunc
+	if w.ability == "generation" || w.ability == "editing" {
+		if !test || !time.Now().Before(quoteExpires) {
+			return OpenAITextProbeObservation{}
+		}
+		ctx, cancel = context.WithTimeout(ctx, 90*time.Second)
+	} else {
+		ctx, cancel = openAITextProbeContext(ctx, time.Now(), quoteExpires)
+	}
 	defer cancel()
 	path := "/responses"
 	if w.plain || w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {
@@ -194,6 +204,9 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		endpoint = w.bailianEndpoint
 	}
 	url := endpoint + path
+	if w.ability == "generation" || w.ability == "editing" {
+		url = w.bailianEndpoint
+	}
 	var preset providerpreset.Profile
 	if w.preset != "" {
 		var ok bool
@@ -223,12 +236,12 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	if w.plain && w.preset == "" && w.bailianEndpoint == "" && !validRegisteredPlainPath(req, req.URL.Host) {
 		return OpenAITextProbeObservation{}
 	}
-	if ctx.Err() != nil || !gate(ctx) || ctx.Err() != nil {
+	if ctx.Err() != nil || !gate(ctx) || ctx.Err() != nil || !time.Now().Before(quoteExpires) {
 		return OpenAITextProbeObservation{}
 	}
 	out := OpenAITextProbeObservation{Sent: true, Status: "probe_unknown"}
 	resp, err := transport.RoundTrip(req)
-	if w.preset != "" && errors.Is(err, errRegisteredAddressBlocked) {
+	if (w.preset != "" || w.ability != "") && errors.Is(err, errRegisteredAddressBlocked) {
 		// The preset transport proves that it stopped before dialing.
 		return OpenAITextProbeObservation{}
 	}
@@ -289,6 +302,9 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	var valid bool
 	if w.preset != "" {
 		return observePresetTest(w, raw, out)
+	}
+	if test && (w.ability == "generation" || w.ability == "editing") {
+		return observeSingleImageProbe(raw, out)
 	}
 	if test {
 		return observePlatformTest(w, raw, out)

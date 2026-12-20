@@ -24,15 +24,25 @@ const imageTextSelectionSchema=z.discriminatedUnion("mode",[z.strictObject({mode
 export type ImageTextSelection=z.infer<typeof imageTextSelectionSchema>;
 const frozenImageText=z.object({PolicyVersion:z.literal("image-reviewed-text-v1"),Mode:z.enum(["none","reviewed"]),Language:z.enum(["en","zh","es","fr","de","ja"]),TaskIDs:z.array(id).max(32).optional(),Copy:z.object({Review:z.object({proposalId:uuid,revision:catalogVersionSchema}),ProductID:id,PublicationID:id,Version:catalogVersionSchema,Language:id,OriginRunID:uuid,ModeSnapshot:modeSnapshotRefSchema,Lines:z.array(z.string().min(1).refine(v=>[...v].length<=32)).min(1).max(2)}).optional()}).refine(v=>v.Mode==="none"?!v.Copy&&!v.TaskIDs?.length:!!v.Copy&&!!v.TaskIDs?.length&&v.Copy.Language===v.Language);
 const imageRouteSelectionSchema=z.strictObject({BindingID:z.string().min(1).max(64).regex(/^[^\s\x00-\x1f\x7f]+$/),RevisionID:z.string().min(1).max(128).regex(/^[^\s\x00-\x1f\x7f]+$/)});
+export const generationRouteSchema=imageRouteSelectionSchema.refine(r=>/^generation-[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(r.BindingID));
 export type ImageRouteSelection=z.infer<typeof imageRouteSelectionSchema>;
 export const providerImageUsageUnit="provider-image-count-v1";
 const imageUnits=z.union([aiPointUnit,z.literal(providerImageUsageUnit)]);
-const imageGenerationOptionSchema=z.strictObject({
+export const imageGenerationOptionSchema=z.strictObject({
+ ability:z.enum(["editing","generation"]).optional(),
  referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,
- provider:z.enum(["grsai","toapis","openai"]).optional(),quality:z.enum(["auto","medium","high"]),
+ provider:z.enum(["grsai","toapis","openai","bailian"]).optional(),quality:z.enum(["auto","medium","high"]),
  resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),
  maximumReferences:positive.min(2).max(8).optional(),
 }).refine(option=>{
+ if(option.ability){
+  const route=option.route;
+  if(!route||option.quality!=="auto"||option.maximumReferences!==undefined||!option.channelName||option.provider!=="bailian")return false;
+  if(option.ability==="generation"?!generationRouteSchema.safeParse(route).success:
+   !/^editing-[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(route.BindingID))return false;
+  return option.unitVersion===providerImageUsageUnit?option.points==="0":option.points!=="0";
+ }
+ if(option.route&&/^(generation|editing)-/.test(option.route.BindingID))return false;
  if(option.unitVersion===providerImageUsageUnit){
   if(option.points!=="0"||!option.route||!option.channelName)return false;
   if(option.provider==="openai")return option.quality==="auto"&&option.model==="gpt-image-2.5-flare-2026-09-08"&&!option.referencePriceVersion&&/^[0-9a-f]{64}$/.test(option.route.BindingID)&&/^[0-9a-f]{64}$/.test(option.route.RevisionID);
@@ -46,7 +56,7 @@ const imageGenerationOptionSchema=z.strictObject({
 });
 // 128 enterprise connections (up to two original models each), three platform or default
 // routes, and the server's sixteen additional configured models per enterprise.
-export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply","own_product"]),contextId:uuid,options:z.array(imageGenerationOptionSchema).min(1).max(275)});
+export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply","own_product"]),contextId:uuid,options:z.array(imageGenerationOptionSchema.refine(o=>o.ability!=="generation")).min(1).max(275)});
 export const imageCompositionSchema=z.string().refine(value=>new TextEncoder().encode(value).length<=2048&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value));
 const orderedOriginalIds=z.array(id).min(2).max(8).refine(ids=>new Set(ids).size===ids.length);
 const originalSelectionFields={originalId:id.optional(),originalIds:orderedOriginalIds.optional()};
@@ -61,7 +71,7 @@ const galleryStage=z.strictObject({conversationId:uuid,messageId:uuid,
  preview:galleryReceipt.optional(),redo:galleryReceipt.optional(),
 }).refine(g=>!(g.expansion&&g.storyboardDigest)).refine(g=>g.expansion?g.shots.length===g.expansion.frames.length&&g.shots.length<g.expansion.total&&
  g.shots.every((shot,i)=>shot.taskId==="extra-"+(i+1)):g.shots.length<=6);
-const imageSetRequestFields=z.strictObject({perSlot:perSlotReferencesSchema.optional(),colorImages:colorImageSelectionSchema.optional(),route:imageRouteSelectionSchema.optional(),text:imageTextSelectionSchema.optional(),expectedModeRevision:modeRevisionSchema,skill:skillSelectionSchema.optional(),template:templateRefSchema.optional(),target:z.strictObject({Platform:z.enum(["product","shein"]),StoreID:z.string().max(192).optional(),Site:z.string().max(192).optional(),CategoryID:positive.optional(),RecordID:z.string().max(192).optional()}),sharedOriginalIds:z.array(id).max(8).optional(),carouselOriginalIds:z.array(id).max(8).optional(),detailOriginalIds:z.array(id).max(8).optional(),selectedTaskIds:z.array(id).max(maxImageSetImages).optional(),officialPlacements:z.record(id,officialImagePositionSchema).optional(),effectiveCatalogVersion:catalogVersionSchema.optional(),applyReceiptId:uuid.optional()});
+const imageSetRequestFields=z.strictObject({perSlot:perSlotReferencesSchema.optional(),colorImages:colorImageSelectionSchema.optional(),route:imageRouteSelectionSchema.refine(r=>!generationRouteSchema.safeParse(r).success).optional(),text:imageTextSelectionSchema.optional(),expectedModeRevision:modeRevisionSchema,skill:skillSelectionSchema.optional(),template:templateRefSchema.optional(),target:z.strictObject({Platform:z.enum(["product","shein"]),StoreID:z.string().max(192).optional(),Site:z.string().max(192).optional(),CategoryID:positive.optional(),RecordID:z.string().max(192).optional()}),sharedOriginalIds:z.array(id).max(8).optional(),carouselOriginalIds:z.array(id).max(8).optional(),detailOriginalIds:z.array(id).max(8).optional(),selectedTaskIds:z.array(id).max(maxImageSetImages).optional(),officialPlacements:z.record(id,officialImagePositionSchema).optional(),effectiveCatalogVersion:catalogVersionSchema.optional(),applyReceiptId:uuid.optional()});
 const imageSetRegenerationSchema=imageSetRequestFields.extend({colorRework:colorReworkRequest.optional(),gallery:galleryStage.optional()}).refine(v=>!v.gallery||!!v.gallery.redo&&!v.colorRework)
  .refine(v=>!v.colorImages||v.selectedTaskIds===undefined||v.selectedTaskIds.length>0&&v.selectedTaskIds.length*v.colorImages.groups.length<=maxImageSetImages)
  .refine(v=>!v.colorRework||!v.perSlot&&!v.colorImages&&!v.selectedTaskIds?.length&&!v.sharedOriginalIds?.length&&!v.carouselOriginalIds?.length&&!v.detailOriginalIds?.length);

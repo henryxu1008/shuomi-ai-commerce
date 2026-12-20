@@ -9,6 +9,22 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
+// ResolveAbilityImage opens only an exact current Beijing registration after
+// the worker has requalified the per-tenant image binding. Never accept an
+// arbitrary endpoint or fall back to a different credential owner.
+func (s *Store) ResolveAbilityImage(ctx context.Context, at credential.Metadata) (credential.Secret, error) {
+	if at != at.WithIdentity() {
+		return credential.Secret{}, credential.ErrChanged
+	}
+	if validPlatformBailianMetadata(at) {
+		return s.resolvePlatformBailian(ctx, at)
+	}
+	if at.EnterpriseBailianCatalogAccount() && at.OwnedTextAccount() {
+		return s.ResolveOwnedText(ctx, at)
+	}
+	return credential.Secret{}, credential.ErrChanged
+}
+
 // ResolvePlatformBailianDirectory is only the credential owner for the native
 // catalog. Resolve intentionally continues to reject all setup-only accounts.
 // Never give this capability to execution or shared routing.

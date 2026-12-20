@@ -25,6 +25,14 @@ type bailianTab struct {
 }
 
 func bailianSheet(doc []byte) []bailianTab {
+	return bailianTokenTables(doc, false)
+}
+
+func bailianVisionSheet(doc []byte) []bailianTab {
+	return bailianTokenTables(doc, true)
+}
+
+func bailianTokenTables(doc []byte, vision bool) []bailianTab {
 	var tabs []bailianTab
 	for _, section := range strings.Split("\n"+string(doc), "\n## ")[1:] {
 		switch headingTitle(section) {
@@ -35,8 +43,12 @@ func bailianSheet(doc []byte) []bailianTab {
 		for _, family := range strings.Split(section, "\n### ")[1:] {
 			// These dedicated sections share the text category and sometimes
 			// identical per-token columns. No model ID or series allowlist.
-			switch headingTitle(family) {
-			case "", "千问Omni", "千问Omni-Realtime", "千问VL", "千问OCR", "千问Audio", "Qwen-Audio",
+			title := headingTitle(family)
+			if (title == "千问VL") != vision || vision && headingTitle(section) != "文本生成-千问" {
+				continue
+			}
+			switch title {
+			case "", "千问Omni", "千问Omni-Realtime", "千问OCR", "千问Audio", "Qwen-Audio",
 				"Qwen-MT-Uni", "千问翻译模型", "千问数据挖掘模型", "千问深入研究模型", "通义晓蜜对话分析模型":
 				continue
 			}
@@ -173,6 +185,10 @@ func bailianCell(n *html.Node) string {
 // Expand MDX rowSpan={N} and colSpan={N}. Keep cell identity so a second
 // model row cannot be mistaken for a continuation of the first price tier.
 func bailianRows(table *html.Node) [][]*html.Node {
+	return bailianGrid(table, 8)
+}
+
+func bailianGrid(table *html.Node, maxColumns int) [][]*html.Node {
 	var trs []*html.Node
 	for node := range table.Descendants() {
 		if node.Type != html.ElementNode {
@@ -217,7 +233,7 @@ func bailianRows(table *html.Node) [][]*html.Node {
 			for col < len(rows[i]) && rows[i][col] != nil {
 				col++
 			}
-			if col+width > 8 || i+height > len(rows) || width > 1 && c.Data != "th" {
+			if col+width > maxColumns || i+height > len(rows) || width > 1 && c.Data != "th" {
 				return nil
 			}
 			for j := i; j < i+height; j++ {

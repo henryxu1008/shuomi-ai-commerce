@@ -113,6 +113,7 @@ type ReferralsConfig struct {
 // supplied. Its database is the same owner used by the Organization ImageAgent
 // worker, opened with a bounded API runtime role, never the SRC role.
 type ImageAgentConfig struct {
+	ArtworkOrganization        string                                      `json:"artworkOrganization,omitempty"`
 	DeliveryStorage            *coreconfig.ImageAgentArtifactStoreS3Config `json:"deliveryStorage,omitempty"`
 	DeliveryTaskStartEnabled   bool                                        `json:"deliveryTaskStartEnabled,omitempty"`
 	DeliveryBatchEnabled       bool                                        `json:"deliveryBatchEnabled,omitempty"`
@@ -126,6 +127,14 @@ type ImageAgentConfig struct {
 	PublicBase                 string                                      `json:"publicBase"`
 	Bucket                     string                                      `json:"bucket"`
 	IsolatedTrialGeneratedURLs bool                                        `json:"isolatedTrialGeneratedURLs,omitempty"`
+}
+
+// The restricted profile never inherits permission from a billing limit.
+func (i *ImageAgentConfig) artworkApproved(p *ProductAgentConfig) bool {
+	org := i.ArtworkOrganization
+	return org != "" && p != nil && p.ContentImageConfigurationOnly && len(p.AllowedOrganizationIDs) == 1 && p.AllowedOrganizationIDs[0] == org &&
+		len(i.AllowedOrganizationIDs) == 1 && i.AllowedOrganizationIDs[0] == org && i.Generation.OwnedOpenAIOrganization == org &&
+		i.Generation.Enabled && i.Generation.Configured() && i.WorkerConfigFile != "" && !i.DeliveryTaskStartEnabled
 }
 
 // AccountAuditUsageConfig supplies bounded, read-only pools for the existing
@@ -592,6 +601,9 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if image := cfg.ImageAgent; image != nil {
+		if image.ArtworkOrganization != "" && !image.artworkApproved(cfg.ProductAgent) {
+			return errors.New("restricted artwork requires the same single approved enterprise and full image execution")
+		}
 		if org := image.Generation.OwnedOpenAIOrganization; org != "" && (cfg.ProductAgent == nil || !cfg.ProductAgent.ContentImageConfigurationOnly || len(image.AllowedOrganizationIDs) != 1 || image.AllowedOrganizationIDs[0] != org || image.DeliveryTaskStartEnabled || image.WorkerConfigFile == "" || cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled()) {
 			return errors.New("manual OpenAI image generation requires a single approved enterprise and managed channel access")
 		}
@@ -850,6 +862,9 @@ func (cfg *Config) CoreConfig() *coreconfig.Config {
 		core.ImageAgent.Admission = coreconfig.ImageAgentAdmissionConfig{Enabled: true, AllowedTenantIDs: append([]string(nil), image.AllowedOrganizationIDs...)}
 		if cfg.ProductAgent != nil && cfg.ProductAgent.ContentImageConfigurationOnly && len(image.AllowedOrganizationIDs) == 1 {
 			core.ImageAgent.RestrictedOrganization = image.AllowedOrganizationIDs[0]
+			if image.artworkApproved(cfg.ProductAgent) {
+				core.ImageAgent.ArtworkOrganization = image.ArtworkOrganization
+			}
 		}
 		core.ImageAgent.ArtifactStore = coreconfig.ImageAgentArtifactStoreConfig{Enabled: true, Provider: "s3", PublicBase: image.PublicBase, IsolatedTrialGeneratedURLs: image.IsolatedTrialGeneratedURLs, S3: coreconfig.ImageAgentArtifactStoreS3Config{Bucket: image.Bucket}}
 	}

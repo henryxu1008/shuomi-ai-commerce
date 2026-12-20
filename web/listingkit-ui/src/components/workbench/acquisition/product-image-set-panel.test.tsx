@@ -64,6 +64,26 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
+it.each([true,false])("keeps a tested editing option separate from default image generation, owned=%s",async owned=>{
+ const base=fetch.getMockImplementation()!;
+ const route={BindingID:"editing-11111111-1111-8111-8111-111111111111",RevisionID:"future-v1"};
+ const option={ability:"editing",route,model:"next-model",channelName:"华北账号",provider:"bailian",quality:"auto",
+  resolution:"1024x1024",unitVersion:owned?"provider-image-count-v1":"ai-micropoint-v1",points:owned?"0":"10000000"};
+ fetch.mockImplementation((input,init)=>{
+  const url=new URL(String(input),"https://app.test").pathname;
+  if(url.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:{...source,ContextKind:"supply"},
+   manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals:[{id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024}]}));
+  if(url.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[option]}));
+  return base(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation}/>);
+ const select=await screen.findByRole("combobox",{name:/图片模型/});
+ const item=screen.getByRole("option",{name:/华北账号.*next-model/});
+ fireEvent.change(select,{target:{value:(item as HTMLOptionElement).value}});
+ expect(await screen.findByText(/选.*原图.*百炼/)).toBeVisible();
+ expect(screen.getByText(owned?/企业向.*百炼.*不扣点/:/预留.*10.*点/)).toBeVisible();
+});
+
 it.each(["single","multiple","platform-grsai"])("sends exact per-slot references for the %s points plan",async(mode)=>{
  const defaultRoute={BindingID:"platform-product-image-default",RevisionID:digest};
  const grsai=mode==="platform-grsai", multiple=mode!=="single";

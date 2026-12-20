@@ -50,6 +50,7 @@ type fullImageApplication struct {
 	previewContentImage      func(context.Context, collection.Scope, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ContentMainImagePreview, error)
 	confirmContentImage      func(context.Context, collection.Scope, string, string, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error)
 	restrictedOrganization   string
+	artworkOrganization      string
 	autonomous               *autonomousImageRuntime
 	deliveryTaskStartEnabled bool
 	imageTasks               *aiWorkbenchApplication
@@ -93,6 +94,13 @@ func (p productImagePolicies) ReadPlatformGRSaiAutoFill(ctx context.Context, org
 	return p.autoFill.ReadPlatformGRSaiAutoFill(ctx, org)
 }
 
+func (p productImagePolicies) ReadAbilityImages(ctx context.Context, org string) ([]d.AbilityImageOption, error) {
+	reader, ok := p.SharedCategoryReader.(d.AbilityImageReader)
+	if !ok {
+		return nil, nil
+	}
+	return reader.ReadAbilityImages(ctx, org)
+}
 func (p productImagePolicies) ReadOwnedProductImages(ctx context.Context, org string) ([]d.OwnedProductImageOption, error) {
 	reader, ok := p.SharedCategoryReader.(d.OwnedProductImageReader)
 	if !ok {
@@ -384,7 +392,8 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	gate := imageagent.TenantAllowlistStartGate{Enabled: current.ImageAgent.Admission.Enabled && channelCredentials != nil, AllowedTenantIDs: append([]string(nil), current.ImageAgent.Admission.AllowedTenantIDs...)}
 	var artwork imageagent.ArtworkPublisher
 	var artworkConfiguration agentconfig.ArtworkConfigurationRepository
-	if restricted == "" && artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
+	approvedArtwork := current.ImageAgent.ArtworkOrganization
+	if (restricted == "" || approvedArtwork == restricted) && artworkConfigurationReady(startup, configurationDB, productDB, collections != nil) {
 		artwork, err = buildPODArtworkPublisher(startup, productDB, workerRepository, publicURLs, configuration, imageMediaScopeAuthority{current: live}, trial)
 		if err != nil {
 			return nil, empty, err
@@ -392,11 +401,14 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 		artworkConfiguration = artworkAdmissionConfiguration{ArtworkConfigurationRepository: configuration, authorize: live.AuthorizeExecution}
 	}
 	autonomous := &autonomousImageRuntime{authorizePlanningWorker: live.AuthorizeImageExecution}
+	if approvedArtwork != "" && (restricted != approvedArtwork || artwork == nil) {
+		return nil, empty, imageagent.ErrCommandBlocked
+	}
 	modeContexts := modeBoundImageContexts{ImageSetContextReader: contexts, autonomous: autonomous, ImageSetInventoryReader: inventories, source: contexts, configuration: configuration, artworkConfiguration: artworkConfiguration}
-	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(restricted), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: agentconfig.ImageRunLimits{UnitVersion: current.ImageAgent.Generation.UnitVersion, Images: 32, Points: 32 * current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}})}
+	options := []imageagent.ServiceOption{imageagent.WithOrganizationScope(), imageagent.WithRestrictedOrganization(restricted), imageagent.WithTenantStartGate(gate), imageagent.WithImageSetDependencies(imageagent.ImageSetDependencies{PlatformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, ConfigurationCapacity: capacity, ConfirmedCopy: confirmedCopy, Configuration: configuration, Contexts: modeContexts, Quotes: quotes, ColorReworkInventory: inventories, ColorReworkApprovals: approvals, HardLimits: imageRunCeiling(current.ImageAgent.Generation, 32)})}
 	options = append(options, imageagent.WithImageMethodContext(methods))
 	if artworkConfiguration != nil {
-		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: agentconfig.ImageRunLimits{UnitVersion: "ai-micropoint-v1", Images: 1, Points: current.ImageAgent.Generation.MaximumMicropoints, ElapsedSeconds: 3600}}))
+		options = append(options, imageagent.WithArtworkDependencies(imageagent.ArtworkDependencies{Configuration: artworkConfiguration, Quotes: quotes, HardLimits: imageRunCeiling(current.ImageAgent.Generation, 1)}))
 	}
 	service, err := imageagent.NewService(apiRepository, workflows, closedImageSetCatalog{}, options...)
 	if err != nil {
@@ -412,7 +424,7 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	if artwork != nil {
 		dependencies.ArtworkPublisher = artwork
 	}
-	app := &fullImageApplication{restrictedOrganization: restricted, autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
+	app := &fullImageApplication{restrictedOrganization: restricted, artworkOrganization: approvedArtwork, autonomous: autonomous, platformDefaultEnabled: current.ImageAgent.Generation.PlatformDefaultProductImage, delivery: delivery, history: history, capacity: capacity, skills: skills, artwork: artwork, service: service, readSources: readSources, contexts: contexts, quotes: quotes, selections: selections, inventories: inventories, approvals: approvals, publicURLs: publicURLs, trial: trial, configuration: configuration, memberConfiguration: configuration, memberSettingsAccess: live.AuthorizeImageMemberSettings, recent: recent, generationFacts: generationFacts, gate: gate, rules: rules, manualAvailable: manual != nil}
 	admitContentImage := imageLocalWriteAdmission(configuration, live, "product.image.selected_main.confirm")
 	contentImageAccess := func(scope collection.Scope, target asset.SourceSelectionRequest, current func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) asset.ContentImageReuseAccess {
 		return asset.ContentImageReuseAccess{
@@ -456,6 +468,17 @@ func (r imagePreparationProductReader) ReadEffectiveTargetProduct(ctx context.Co
 		return catalog.PublishedSnapshot{}, err
 	}
 	return r.products.ReadEffectiveImageProduct(ctx, imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: scope.OrganizationID, UserID: scope.ActorID, MemberID: scope.MemberID}, original, version, applyID)
+}
+
+// Both entry points accept provider usage without a platform budget.
+// An explicit platform ceiling also admits metered quotes within that limit.
+func imageRunCeiling(price config.ImageAgentGenerationConfig, images int) agentconfig.ImageRunLimits {
+	unit := price.UnitVersion
+	if price.AbilityMaximumMicropoints > 0 {
+		unit = "ai-micropoint-v1"
+	}
+	maximum := max(price.MaximumMicropoints, price.AbilityMaximumMicropoints)
+	return agentconfig.ImageRunLimits{UnitVersion: unit, Images: images, Points: int64(images) * maximum, ElapsedSeconds: 3600}
 }
 
 func artworkConfigurationReady(ctx context.Context, configurationDB, productDB *gorm.DB, collectionsEnabled bool) bool {

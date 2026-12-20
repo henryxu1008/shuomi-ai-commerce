@@ -17,8 +17,10 @@ type DirectoryRate struct {
 	Cached   int64  `json:"cachedInputText,omitempty"`
 }
 type DirectoryEntry struct {
-	Model string         `json:"model"`
-	Rate  *DirectoryRate `json:"rate,omitempty"`
+	Model       string         `json:"model"`
+	Rate        *DirectoryRate `json:"rate,omitempty"`
+	Abilities   []string       `json:"abilities,omitempty"`
+	ImageMicros int64          `json:"imageMicros,omitempty"`
 }
 type TextDirectoryResult struct {
 	Status    string           `json:"status"`
@@ -107,6 +109,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		return result, ErrModelQueryForbidden
 	}
 	var ids []string
+	abilities := map[string][]string{}
 	if m.Provider == "minimax" {
 		result.Status = "unsupported"
 	} else {
@@ -131,7 +134,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		sent = true
 		read, cancelRead := context.WithTimeout(ctx, 7*time.Second)
 		if bailian {
-			directory := platformBailianDirectory{transport: p.transport}
+			directory := platformBailianDirectory{transport: p.transport, abilities: abilities}
 			base := m.BaseURL
 			if owned {
 				base = ownedInferenceBase(m)
@@ -158,7 +161,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 					}
 				}
 			}
-			ids, result.Status = readUnifiedDirectory(read, tr, m.Provider, secret.APIKey)
+			ids, result.Status = readUnifiedDirectory(read, tr, m.Provider, secret.APIKey, abilities)
 		}
 		cancelRead()
 	}
@@ -188,9 +191,19 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		if !ai.ValidRegisteredPlatformTextModel(model) {
 			continue
 		}
-		row := DirectoryEntry{Model: model}
-		if r, found := rates[model]; found && r.Provider == m.Provider && r.Model == model && r.Input > 0 && r.Output > 0 {
-			row.Rate = &DirectoryRate{currency, r.Input, r.Output, r.Cached}
+		row := DirectoryEntry{Model: model, Abilities: abilities[model]}
+		if r, found := rates[model]; found && r.Provider == m.Provider && r.Model == model {
+			if m.Provider == "openai" && r.ImageCandidate {
+				row.Abilities = []string{"generation", "editing"}
+			} else if bailian && r.ImageMicros > 0 && (slices.Contains(row.Abilities, "generation") || slices.Contains(row.Abilities, "editing")) {
+				row.ImageMicros = r.ImageMicros
+				row.Abilities = []string{"generation", "editing"}
+			} else if r.Input > 0 && r.Output > 0 && (len(row.Abilities) == 0 || slices.Contains(row.Abilities, "text") || slices.Contains(row.Abilities, "vision")) {
+				row.Rate = &DirectoryRate{currency, r.Input, r.Output, r.Cached}
+				if len(row.Abilities) == 0 {
+					row.Abilities = []string{"text"}
+				}
+			}
 		} else if m.Provider == "openai" {
 			// A new name must appear in the official rate sheet or the public
 			// evidence list; never expose a private fine-tune or send its name out.
@@ -204,10 +217,10 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "empty"
 	}
 	slices.SortStableFunc(result.Models, func(a, b DirectoryEntry) int {
-		if a.Rate != nil && b.Rate == nil {
+		if (a.Rate != nil || a.ImageMicros > 0) && b.Rate == nil && b.ImageMicros == 0 {
 			return -1
 		}
-		if a.Rate == nil && b.Rate != nil {
+		if a.Rate == nil && a.ImageMicros == 0 && (b.Rate != nil || b.ImageMicros > 0) {
 			return 1
 		}
 		return 0

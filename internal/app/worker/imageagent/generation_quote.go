@@ -111,6 +111,22 @@ func (r imageGenerationQuoteReader) ReadImageGenerationOptions(ctx context.Conte
 		row.ChannelName = option.ChannelName
 		rows = append(rows, row)
 	}
+	abilities, readErr := r.factory.abilityOptions(ctx, identity.TenantID)
+	if readErr != nil && len(rows) == 0 {
+		return nil, readErr
+	}
+	if readErr == nil {
+		for _, option := range abilities {
+			meta, ok := r.factory.abilityMetadata(identity.TenantID, option)
+			if !ok {
+				continue
+			}
+			route := &imageagent.ImageRouteSelection{BindingID: option.BindingID, RevisionID: option.RevisionID}
+			row := project(route, meta.ImageQuote())
+			row.ChannelName, row.Ability, row.Provider = option.ChannelName, option.Ability, meta.Provider
+			rows = append(rows, row)
+		}
+	}
 	if len(rows) == 0 && e != nil {
 		if platformStopped != nil {
 			return nil, platformStopped

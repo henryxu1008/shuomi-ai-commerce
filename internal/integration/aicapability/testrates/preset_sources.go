@@ -59,9 +59,34 @@ func documentType(target string) string {
 
 type schedule struct {
 	rows       map[string]Observation
+	hints      map[string]DirectoryHint
 	seen       map[string]bool
 	before     time.Time
 	candidates []string
+}
+
+// DirectoryHint is for display only. It cannot supply a price, endpoint,
+// permission, successful test or entry in the selectable model directory.
+type DirectoryHint struct {
+	Text, Vision, Generation, Editing bool
+}
+
+func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow func(context.Context) bool) DirectoryHint {
+	if c == nil || provider != "openrouter" && provider != "anthropic" || !validPublicID(model) || allow == nil || !allow(ctx) {
+		return DirectoryHint{}
+	}
+	b := c.books[provider]
+	if b == nil || !b.fetching.TryLock() {
+		return DirectoryHint{}
+	}
+	defer b.fetching.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	// Only the fixed public index is read. Never send an account model ID.
+	if _, why := c.loadPublic(ctx, b, provider, allow); why != "" || ctx.Err() != nil || !allow(ctx) {
+		return DirectoryHint{}
+	}
+	return b.hints[model]
 }
 
 func validPublicID(model string) bool {
@@ -80,7 +105,7 @@ func (s *schedule) put(model string, input, output, cached, limit int64) {
 }
 
 func parseSchedule(provider string, doc []byte, start time.Time) schedule {
-	s := schedule{rows: map[string]Observation{}, seen: map[string]bool{}}
+	s := schedule{rows: map[string]Observation{}, seen: map[string]bool{}, hints: map[string]DirectoryHint{}}
 	switch provider {
 	case "moonshot":
 		s.kimi(string(doc))
@@ -138,12 +163,19 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 	}
 	digest := sha256.Sum256(doc)
 	b.reset(digest)
+	b.mediaSheet, b.mediaAt = doc, start
 	var md openAIDoc
+	var imageCandidates map[string]bool
 	var tabs []bailianTab
+	var visionTabs []bailianTab
+	var images map[string]int64
 	if provider == "openai" {
 		md = parseOpenAI(doc)
+		imageCandidates = openAIImageCandidates(doc)
 	} else {
 		tabs = bailianSheet(doc)
+		visionTabs = bailianVisionSheet(doc)
+		images = bailianImages(doc)
 	}
 	seen := map[string]bool{}
 	for _, model := range models {
@@ -161,9 +193,20 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 			if !openAISlug.MatchString(model) {
 				continue
 			}
+			if imageCandidates[model] {
+				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageCandidate: true, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
+				continue
+			}
 			p, ok = scope.openAIRow(md, model)
 		} else {
+			if amount := images[model]; amount > 0 {
+				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageMicros: amount, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
+				continue
+			}
 			p, ok = scope.bailianRow(tabs, model)
+			if !ok {
+				p, ok = scope.bailianRow(visionTabs, model)
+			}
 		}
 		if ok && p.Model == model {
 			out[model] = Observation{Price: p, EnterpriseMaxInput: scope.maxInput, EnterpriseSharedMode: scope.sharedMode, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
@@ -245,7 +288,10 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 		b.observeDetail("", detail)
 		s.bindPublicIDs(provider, raw)
 	}
-	if n := len(s.rows) + len(s.candidates); n == 0 || n > 2048 {
+	if len(s.hints) > 4096 {
+		s.hints = nil
+	}
+	if n := len(s.rows) + len(s.candidates); n == 0 && len(s.hints) == 0 || n > 2048 {
 		return nil, "price-missing"
 	}
 	if ctx.Err() != nil || !allow(ctx) {
@@ -279,6 +325,7 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 	}
 	b.candidates = s.candidates
 	b.public = s.rows
+	b.hints = s.hints
 	b.freshUntil = until
 	return b.public, ""
 }

@@ -78,6 +78,8 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		{"POST", "/platform-channels/:id/credentials", "credentials", true},
 		{"GET", "/platform-channels/:id/credentials/receipts/:key", "credential-receipt", true},
 		{"POST", "/platform-channels/:id/text-directory", "text-directory", true},
+		{"GET", "/platform-channels/:id/abilities", "abilities", true},
+		{"POST", "/platform-channels/:id/abilities/publish", "abilities-publish", true},
 		{"GET", "/platform-channels/:id/text-test", "text-test-read", true},
 		{"POST", "/platform-channels/:id/text-test", "text-test-start", true},
 		{"GET", "/platform-channels/:id/openai-fixed-mini-diagnostic", "openai-fixed-mini-diagnostic-read", true},
@@ -122,7 +124,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 		routes = append(routes, httproute.Descriptor{
 			Method: s.method, Path: modelRouteBase + s.path, Module: m.Name(),
 			AuthPolicy: httproute.AuthPolicyCurrentIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite,
-			Permission: permission, RequestTimeout: 30 * time.Second, RejectUnreadRequestBody: s.method == http.MethodGet,
+			Permission: permission, RequestTimeout: channelRequestTimeout(s.action), RejectUnreadRequestBody: s.method == http.MethodGet,
 			Handler: func(c *gin.Context) { m.serveSelection(c, s.action, s.platform) },
 		})
 	}
@@ -130,7 +132,7 @@ func (m modelRoutePricingModule) selectionRoutes() []httproute.Descriptor {
 }
 
 func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, platform bool) {
-	if action == "openai-fixed-mini-diagnostic-start" || action == "text-test-start" {
+	if action == "openai-fixed-mini-diagnostic-start" {
 		// One bounded request includes a 6s input count and an 8s generation,
 		// plus the two local commits. Leave room inside the 25s BFF timeout.
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
@@ -147,7 +149,7 @@ func (m modelRoutePricingModule) serveSelection(c *gin.Context, action string, p
 	}
 	sellingPointsRead := c.Request.Method == http.MethodGet &&
 		(action == "bailian-selling-points-plan-verification-read" || action == "bailian-selling-points-content-verification-read")
-	probeRead := (action == "text-test-read" || action == "openai-responses-precheck" || action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read" || action == "openai-plain-chat-verification-read" || action == "bailian-plain-chat-verification-read") && c.Request.Method == http.MethodGet
+	probeRead := (action == "abilities" || action == "text-test-read" || action == "openai-responses-precheck" || action == "openai-text-probe-read" || action == "openai-fixed-mini-diagnostic-read" || action == "openai-plain-chat-verification-read" || action == "bailian-plain-chat-verification-read") && c.Request.Method == http.MethodGet
 	if c.Request.URL.ForceQuery || c.Request.URL.RawQuery != "" && (!(sellingPointsRead || probeRead || action == "settings-draft-read") || len(c.Request.URL.RawQuery) > 512) {
 		modelRouteFailure(c, d.ErrInvalid)
 		return
@@ -345,7 +347,7 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		m.serveBailianStoreRouteChoiceApproval(c, id, action, key, out)
 	case "openai-responses-precheck":
 		m.serveOpenAIResponsesPrecheck(c, id, out)
-	case "text-test-read", "text-test-start", "openai-responses-original-receipt", "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start", "openai-plain-chat-verification-read", "openai-plain-chat-verification-start", "bailian-plain-chat-verification-read", "bailian-plain-chat-verification-start":
+	case "abilities", "abilities-publish", "text-test-read", "text-test-start", "openai-responses-original-receipt", "openai-text-probe-read", "openai-text-probe-start", "openai-fixed-mini-diagnostic-read", "openai-fixed-mini-diagnostic-start", "openai-plain-chat-verification-read", "openai-plain-chat-verification-start", "bailian-plain-chat-verification-read", "bailian-plain-chat-verification-start":
 		m.serveOpenAITextProbe(c, id, action, out)
 	case "bailian-verification-read", "bailian-verification-start", "bailian-short-task-verification-read", "bailian-short-task-verification-start",
 		"bailian-product-planning-verification-read", "bailian-product-planning-verification-start",

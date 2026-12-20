@@ -46,7 +46,7 @@ func productTitleRegistration() (commercetool.AgentDefinition, []commercetool.De
 	return d, tools
 }
 
-type productAgentCatalog struct{ contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool }
+type productAgentCatalog struct{ restrictedArtwork, contentOnly, contentImageOnly, ownProductAnalysis, ownedResearchSelection, ownedTitleOptimization bool }
 
 func productImageRegistration() commercetool.AgentDefinition {
 	return commercetool.AgentDefinition{ID: agentconfig.ImageAgentID, Version: agentconfig.ImageAgentVersion}
@@ -75,6 +75,8 @@ func (catalog productAgentCatalog) ReadCatalog(context.Context) ([]agentconfig.C
 				return !catalog.ownedTitleOptimization
 			case agentconfig.ImageAgentID:
 				return !catalog.contentImageOnly
+			case agentconfig.ArtworkAgentID:
+				return !catalog.contentImageOnly || !catalog.restrictedArtwork
 			case agentconfig.ResearchAgentID, agentconfig.SelectionAgentID:
 				return !catalog.ownedResearchSelection
 			case agentconfig.OwnIntakeAgentID:
@@ -114,7 +116,7 @@ func buildAgentConfigurationModule(ctx context.Context, db *gorm.DB, resolver or
 	}
 	contentImageOnly := runtime != nil && runtime.config.ContentImageConfigurationOnly
 	contentConfigurationOnly := runtime != nil && runtime.config.ContentConfigurationOnly
-	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedTitleOptimization: runtime != nil && runtime.config.OwnedTitleOptimization, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
+	h := &confighttp.Handler{Repository: repo, ModeRepository: repo, Catalog: productAgentCatalog{restrictedArtwork: contentImageOnly && imageRuntime.restrictedArtworkReady(runtime.config.AllowedOrganizationIDs), contentOnly: contentConfigurationOnly, contentImageOnly: contentImageOnly, ownProductAnalysis: runtime != nil && runtime.ownProductAnalysis != nil, ownedTitleOptimization: runtime != nil && runtime.config.OwnedTitleOptimization, ownedResearchSelection: runtime != nil && runtime.config.OwnedResearchSelection}, Bind: (productReviewCapabilityBinder{now: time.Now}).Bind}
 	h.SelectionHistoryOnly = contentImageOnly && !runtime.config.OwnedResearchSelection && selection != nil && selection.store != nil
 	h.Authorize = func(ctx context.Context, permissions ...string) (agent.Scope, error) {
 		id, ok := authidentity.AuthenticatedIdentityFromContext(ctx)

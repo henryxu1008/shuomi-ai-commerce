@@ -2,6 +2,67 @@ import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
+it.each(["platform-channels","managed-channels"])("binds %s media offers and results to a specific capability",async family=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="new-image-model",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/"+family+"/"+connectionId+"/text-test", headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};
+ const target={connectionId,model,modelVersion:"v1",credentialRevision:"2",ability:"editing"};
+ const offer={modelVersion:"v1",id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
+  quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
+ const body={model,modelVersion:"v1",credentialRevision:"2",ability:"editing",expectedMemberId:"m",offerId:offer.id,quoteToken:offer.quoteToken};
+ const context={organizationId:"org-a",actorId:"maintainer",memberId:"m"};
+ const valid={...target,status:"verified",currency:"CNY",costMicros:120000,images:1};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const post=()=>proxyModelRoutePricing(request(body,headers,path),"token","maintainer");
+ const get=(ability:string)=>proxyModelRoutePricing(request(undefined,headers,path+"?model="+model+"&offerKey="+key+"&ability="+ability,"GET"),"token","maintainer");
+ for(const a of ["video","editing&ability=vision","editing&prompt=secret","text"])expect((await get(a)).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
+ expect((await get("editing")).status).toBe(200);
+ fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
+ expect((await get("generation")).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json({...context,requestKey:key,result:valid}));
+ expect((await post()).status).toBe(200);
+ for(const bad of [{ability:"generation"},{images:2},{images:undefined},{usage:{input:1,output:1,total:2}},{enterprisePrice:"automatic"},{response:"OK"}]){
+  fetch.mockResolvedValueOnce(Response.json({...context,requestKey:key,result:{...valid,...bad}}));
+  expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+});
+it("validates media publication identity, the specific model, revisions and individual grants",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model",key="70c77e2d-929d-4afb-87fc-23962790c619";
+ const path="/platform-channels/"+connectionId+"/abilities",headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};
+ const body={expectedMemberId:"m",expectedRevision:"NONE",model,ability:"vision",organizations:["one"],expectedCredentialRevision:"2",expectedModelVersion:"v1",expectedProof:"proof-v1"};
+ const row={ability:"vision",verified:true,organizations:["one"],currency:"CNY",inputText:100000,outputText:300000,proof:"proof-v1"};
+ const reply={organizationId:"org-a",actorId:"maintainer",memberId:"m",connectionId,model,revision:"rev1",modelVersion:"v1",credentialRevision:"2",text:true,abilities:[row]};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const send=(extra={},h={},p=path)=>proxyModelRoutePricing(request({...body,...extra},{...headers,...h},p+"/publish"),"token","maintainer");
+ const read=(extra="",p=path)=>proxyModelRoutePricing(request(undefined,headers,p+"?model=future%2Fmodel"+extra,"GET"),"token","maintainer");
+ for(const x of [{expectedMemberId:"another"},{ability:"text"},{organizations:["one","one"]},{model:"x?y"},{operation:"other"}])expect((await send(x)).status).toBe(400);
+ expect((await read("&model=x")).status).toBe(400);
+ expect((await send({},{"Sec-Purpose":"prefetch"})).status).toBe(403);
+ expect((await send({},{"Idempotency-Key":"wrong"})).status).toBe(400);
+ expect((await send({}, {},path.replace("platform-","managed-"))).ok).toBe(false);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await read()).json()).toEqual(reply);
+ fetch.mockResolvedValueOnce(Response.json(reply));expect(await (await send()).json()).toEqual(reply);
+ expect(new Headers(fetch.mock.calls[1][1].headers).get("Idempotency-Key")).toBe(key);
+ for(const extra of [{actorId:"other"},{model:"other"},{modelVersion:"other"},{credentialRevision:"3"},{abilities:[row,row]},{abilities:[{...row,organizations:["other"]}]},{abilities:[{...row,proof:"other"}]},
+  {abilities:[{...row,stale:true}]},{abilities:[{...row,publicationBlocked:true}]}]){
+  fetch.mockResolvedValueOnce(Response.json({...reply,...extra}));
+  expect(await (await send()).json()).toEqual({code:"OUTCOME_UNKNOWN"});
+ }
+ fetch.mockResolvedValueOnce(Response.json(reply));
+ expect((await read("",path.replace("platform-","managed-"))).ok).toBe(false);
+ const generation={ability:"generation",currency:"CNY",imageMicros:120000,verified:false,organizations:[],publicationBlocked:true};
+ for(const invalid of [{...row,stale:false},{...generation,publicationBlocked:"true"},{...generation,stale:true},{...row,publicationBlocked:true}]){
+  fetch.mockResolvedValueOnce(Response.json({...reply,abilities:[invalid]}));
+  expect((await read()).ok).toBe(false);
+ }
+ fetch.mockResolvedValueOnce(Response.json({...reply,abilities:[generation]}));
+ expect((await read()).ok).toBe(true);
+ fetch.mockResolvedValueOnce(Response.json({...reply,abilities:[generation]}));
+ expect((await read("",path.replace("platform-","managed-"))).ok).toBe(false);
+});
+
 it.each(["platform-channels","managed-channels"])("bounds %s text-test quotes, submissions and original receipts to the exact member and saved model",async family=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future/model-v2",key="70c77e2d-929d-4afb-87fc-23962790c619";
  const path="/"+family+"/"+connectionId+"/text-test";

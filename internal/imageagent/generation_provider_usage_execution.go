@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
 type ProviderUsageImageResult struct {
@@ -19,7 +20,7 @@ type ProviderUsageImageTasks interface {
 
 func (m GenerationProviderMetadata) ImageQuote() ImageGenerationQuote {
 	quality := GenerationRouteQuality(m.Provider, m.Model, m.Protocol)
-	if m.BillingMode != "" {
+	if m.BillingMode != "" && m.Protocol != d.AbilityImageProtocol {
 		quality = aicapability.OwnedProductImageQuality(m.Provider, m.Model, m.Protocol, m.ConfiguredMaximumReferences)
 	}
 	return ImageGenerationQuote{Billing: m.Billing, Provider: m.Provider, Model: m.Model, Protocol: m.Protocol,

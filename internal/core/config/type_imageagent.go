@@ -3,6 +3,7 @@ package config
 // ImageAgentConfig owns the durable runtime settings consumed by ImageAgent.
 type ImageAgentConfig struct {
 	// Derived only from the application profile. Worker admission still has to match independently.
+	ArtworkOrganization          string                           `json:"-" yaml:"-" mapstructure:"-"`
 	RestrictedOrganization       string                           `json:"-" yaml:"-" mapstructure:"-"`
 	DeliveryStorage              *ImageAgentArtifactStoreS3Config `mapstructure:"deliveryStorage" yaml:"deliveryStorage"`
 	DeliveryTaskStartEnabled     bool                             `mapstructure:"deliveryTaskStartEnabled" yaml:"deliveryTaskStartEnabled"`
@@ -17,6 +18,8 @@ type ImageAgentConfig struct {
 // Generation contains only an explicit admission ceiling, never a customer price.
 // Every charge comes from the shared official tariff and the original ledger.
 type ImageAgentGenerationConfig struct {
+	// This per-image ceiling applies only to explicit capability bindings.
+	AbilityMaximumMicropoints     int64  `mapstructure:"abilityMaximumMicropoints" yaml:"abilityMaximumMicropoints" json:"abilityMaximumMicropoints,string,omitempty"`
 	OwnedOpenAIOrganization       string `mapstructure:"ownedOpenAIOrganization" yaml:"ownedOpenAIOrganization" json:"ownedOpenAIOrganization,omitempty"`
 	Enabled                       bool   `mapstructure:"enabled" yaml:"enabled" json:"enabled"`
 	UnitVersion                   string `mapstructure:"unitVersion" yaml:"unitVersion" json:"unitVersion"`
@@ -28,6 +31,9 @@ type ImageAgentGenerationConfig struct {
 }
 
 func (c ImageAgentGenerationConfig) Configured() bool {
+	if c.AbilityMaximumMicropoints < 0 || c.AbilityMaximumMicropoints > 70_000_000 {
+		return false
+	}
 	if c.OwnedOpenAIOrganization != "" {
 		return c.Enabled && c.UnitVersion == "provider-image-count-v1" && c.MaximumMicropoints == 0 && !c.PlatformDefaultProductImage && !c.PlatformImageActualUsageDebit && !c.OwnedGRSaiProductImage && !c.OwnedToAPIsProductImage
 	}

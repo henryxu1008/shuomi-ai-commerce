@@ -147,6 +147,12 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 	if intent.SettlementVersion != "" && (!intent.UsesDirectSettlement() || !intent.UsesPlatformGRSaiProductImage() || intent.PlatformTrial) {
 		return GenerationFact{}, ErrValidation
 	}
+	if intent.imageQuote().UsesAbilityImage() {
+		if !intent.validAbilityIntent() {
+			return GenerationFact{}, ErrValidation
+		}
+		return GenerationFact{Version: 7, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
+	}
 	if intent.UsesProviderUsage() {
 		if !intent.validProviderUsage() {
 			return GenerationFact{}, ErrValidation
@@ -274,6 +280,9 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 	if f.Intent.UsesAsyncProductImage() {
 		return f.recordProviderSuccess(success)
 	}
+	if f.Intent.imageQuote().UsesAbilityImage() && !validAbilityImageSuccess(success) {
+		return f, ErrValidation
+	}
 	if f.Intent.UsesOwnedFlare() {
 		if !validOwnedFlareSuccess(success) {
 			return f, ErrValidation
@@ -322,7 +331,11 @@ func (f GenerationFact) Validate() error {
 	if f.Intent.UsesAsyncProductImage() {
 		return f.validateAsyncProductImage()
 	}
-	if f.Intent.UsesOwnedFlare() {
+	ability := f.Intent.imageQuote().UsesAbilityImage()
+	if ability && f.State == GenerationSucceeded && !validAbilityImageSuccess(f.Success) {
+		return ErrValidation
+	}
+	if f.Intent.UsesOwnedFlare() || ability && f.Intent.UsesProviderUsage() {
 		if f.ProviderTask != (GenerationProviderTask{}) || f.ProviderOutputInvalid || f.Reservation != (GenerationReservationReceipt{}) || f.Settlement != (GenerationSettlementReceipt{}) || f.ObservedOverage != (GenerationSuccess{}) {
 			return ErrValidation
 		}
@@ -332,7 +345,7 @@ func (f GenerationFact) Validate() error {
 				return ErrValidation
 			}
 		case GenerationSucceeded:
-			if !validOwnedFlareSuccess(f.Success) {
+			if !ability && !validOwnedFlareSuccess(f.Success) {
 				return ErrValidation
 			}
 		default:
