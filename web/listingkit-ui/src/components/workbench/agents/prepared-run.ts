@@ -1,8 +1,8 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { MarketAPIError } from "@/lib/api/supply-market";
-import { matchesDecisionRequest } from "@/lib/contracts/product-selection";
+import { type canRetryResume, matchesDecisionRequest } from "@/lib/contracts/product-selection";
 
-type Run = Parameters<typeof matchesDecisionRequest>[1];
+type Run = Parameters<typeof canRetryResume>[1];
 type Prepared = Pick<Run, "contextId" | "requestKey" | "configurationSnapshotRef">;
 
 // History and the saved preparation share a viewer. Only a completed read of
