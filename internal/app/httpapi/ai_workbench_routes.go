@@ -262,6 +262,11 @@ func writeAIWorkbenchError(c *gin.Context, err error) {
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, aiworkbench.ErrIdempotencyConflict), errors.Is(err, agentconfig.ErrConflict):
 		status, code = http.StatusConflict, "IDEMPOTENCY_CONFLICT"
+	// Release the original message for editing only after the store ruled out
+	// a receipt. Do not reveal whether an inaccessible knowledge base exists.
+	case messageRejected && (errors.Is(notAccepted.Cause, knowledge.ErrInactive) || errors.Is(notAccepted.Cause, knowledge.ErrNotReadable) ||
+		errors.Is(notAccepted.Cause, knowledge.ErrNotFound) || errors.Is(notAccepted.Cause, knowledge.ErrForbidden)):
+		status, code = http.StatusConflict, "PROPOSAL_STALE"
 	case errors.Is(err, aiworkbench.ErrProposalStale), errors.Is(err, agentconfig.ErrChanged), errors.Is(err, agentconfig.ErrRevision), errors.Is(err, knowledge.ErrSelectionChanged):
 		status, code = http.StatusConflict, "PROPOSAL_STALE"
 	case messageRejected && errors.Is(err, errPlainReplyUnavailable):

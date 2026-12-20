@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 )
 
@@ -47,6 +48,29 @@ func TestWorkbenchMessageRejectionProjectsOnlyExplicitUnacceptedProof(t *testing
 		writeAIWorkbenchError(ctx, cause)
 		require.NotContains(t, w.Body.String(), "messageAccepted")
 	}
+}
+
+func TestWorkbenchKnowledgeConflictRequiresMessageRejection(t *testing.T) {
+	for _, cause := range []error{knowledge.ErrInactive, knowledge.ErrNotReadable, knowledge.ErrNotFound, knowledge.ErrForbidden} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			w := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(w)
+			writeAIWorkbenchError(ctx, &aiworkbench.MessageNotAcceptedError{Cause: cause})
+			require.Equal(t, http.StatusConflict, w.Code)
+			require.JSONEq(t, `{"code":"PROPOSAL_STALE","messageAccepted":false}`, w.Body.String())
+
+			w = httptest.NewRecorder()
+			ctx, _ = gin.CreateTestContext(w)
+			writeAIWorkbenchError(ctx, cause)
+			require.Equal(t, http.StatusServiceUnavailable, w.Code)
+			require.JSONEq(t, `{"code":"DEPENDENCY_UNAVAILABLE"}`, w.Body.String())
+		})
+	}
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+	writeAIWorkbenchError(ctx, &aiworkbench.MessageNotAcceptedError{Cause: knowledge.ErrUnavailable})
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.JSONEq(t, `{"code":"DEPENDENCY_UNAVAILABLE","messageAccepted":false}`, w.Body.String())
 }
 
 func TestWorkbenchTextSkillInputLimitProvesMessageWasNotAccepted(t *testing.T) {

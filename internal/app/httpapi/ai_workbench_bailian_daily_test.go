@@ -925,9 +925,43 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		return workbenchMessageBody{Content: content, TaskSelection: &selected, TemplateID: template.TemplateID,
 			TemplateRevision: template.Version, KnowledgeBaseID: kf.base.ID}
 	}
-	first := request("POST", base+"/messages", uuid.NewString(), ownMessage("请补充"))
+	guide, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"},
+		Kind: "base_create", Key: uuid.NewString(), Name: "Retired guide"})
+	require.NoError(t, err)
+	kf.addSource(guide.Base.ID, "Original wording", "")
+	firstKey, firstBody := uuid.NewString(), ownMessage("请补充")
+	firstBody.KnowledgeBaseID = guide.Base.ID
+	first := request("POST", base+"/messages", firstKey, firstBody)
 	require.Contains(t, string(first), `"state":"COMPLETE"`)
 	require.Contains(t, string(first), `"proposalId":""`)
+	t.Run("stale knowledge leaves the product conversation editable", func(t *testing.T) {
+		before := calls.Load()
+		_, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"},
+			Kind: "base_disable", BaseID: guide.Base.ID, Version: guide.Base.Version, Key: uuid.NewString()})
+		require.NoError(t, err)
+		require.JSONEq(t, string(first), string(request("POST", base+"/messages", firstKey, firstBody)))
+		changed, err := json.Marshal(ownMessage(firstBody.Content))
+		require.NoError(t, err)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", firstKey, string(changed))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.JSONEq(t, `{"code":"IDEMPOTENCY_CONFLICT"}`, string(raw))
+		title := selected
+		title.Parameters = reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
+		for _, id := range []string{guide.Base.ID, uuid.NewString()} {
+			key := uuid.NewString()
+			body, err := json.Marshal(workbenchMessageBody{Content: "请补充", TaskSelection: &title,
+				BudgetVersion: aicapability.AuthorizedTextBudgetVersion, KnowledgeBaseID: id})
+			require.NoError(t, err)
+			code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusConflict, code, string(raw))
+			require.JSONEq(t, `{"code":"PROPOSAL_STALE","messageAccepted":false}`, string(raw))
+			_, err = app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+			require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		}
+		require.Equal(t, before, calls.Load())
+	})
 	var plan struct{ ProposalID string }
 	require.NoError(t, json.Unmarshal(request("POST", base+"/messages", uuid.NewString(), ownMessage("整理成英文商品描述和卖点")), &plan))
 	require.NotEmpty(t, plan.ProposalID)
