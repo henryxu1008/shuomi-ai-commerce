@@ -43,6 +43,7 @@ import { cockpitRequest, cockpitErrorText } from "@/lib/api/operations-cockpit";
 import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { executionModeViewSchema } from "@/lib/contracts/execution-mode";
 
+import { preparedRunActions } from "./prepared-run";
 import { useResourcePending } from "../resources/resource-pending";
 import { configurationError } from "./agent-configuration-hooks";
 import { executionModeLabels } from "./execution-mode-settings";
@@ -187,9 +188,11 @@ export function ShopDiagnosisFlow({
         signal,
       ),
     enabled: !!currentPointer,
+    staleTime: 0,
     refetchInterval: (q) => (q.state.data?.phase === "running" ? 3000 : false),
     refetchIntervalInBackground: false,
   });
+  const actions = preparedRunActions(saved?.prepared, currentPointer, run);
   const locked =
     busy || !pending.ready || pending.error || cacheFailed || !!pending.command;
   const textReady = entry.capabilities.some(
@@ -243,7 +246,7 @@ export function ShopDiagnosisFlow({
   }
   async function send(intent: DiagnosisIntent) {
     if (flight.current || !active.current || !pending.ready) return;
-    if (intent.kind === "start" && !pending.command && (!preparedFactsMatch || !preparedModeMatch)) {
+    if (intent.kind === "start" && !pending.command && (!actions.canStart || !preparedFactsMatch || !preparedModeMatch || !isCurrentPreparation())) {
       setFailure(new Error("请先核对本次准备结果对应的经营事实。"));
       return;
     }
@@ -337,20 +340,21 @@ export function ShopDiagnosisFlow({
       if (active.current) setBusy(false);
     }
   }
+  function isCurrentPreparation() {
+    try {
+      return !!saved && !pending.read() && localStorage.getItem(cacheKey) === cacheRaw;
+    } catch {
+      return false;
+    }
+  }
   function clearPreparation() {
-    if (
-      locked ||
-      run.data?.phase === "running" ||
-      run.data?.usageStatus === "unknown_reserved"
-    )
-      return;
+    if (locked || !actions.canClear || !isCurrentPreparation()) return;
     localStorage.removeItem(cacheKey);
     window.dispatchEvent(new Event("resource-pending"));
     setChosenRun(null);
     setFacts(undefined);
   }
-  const selectedSavedPointer = !!saved && chosenRun?.contextId === saved.prepared.contextId && chosenRun?.key === saved.prepared.requestKey;
-  const display = run.data ? run.data.inspection : chosenRun && !selectedSavedPointer ? undefined : facts;
+  const display = run.error && (run.data || !actions.canStart) ? undefined : run.data ? run.data.inspection : chosenRun && !actions.current ? undefined : facts;
   const prepareAllowed =
     entry.canUse &&
     entry.agent.activation === "ENABLED" &&
@@ -505,7 +509,7 @@ export function ShopDiagnosisFlow({
             建议保存在原运行历史，所有模式均只提供建议，不修改店铺、财务或商品。
           </p>
           {!preparedModeMatch ? <p role="alert">权限模式已变化或待核对，请重新准备；原请求编号和运行保留。</p> : null}
-          {currentPointer?.contextId !== saved.prepared.contextId || currentPointer?.key !== saved.prepared.requestKey ? (
+          {!actions.current ? (
             <Button variant="outline" disabled={locked} onClick={() => setChosenRun({contextId:saved!.prepared.contextId,key:saved!.prepared.requestKey})}>
               返回待确认的诊断
             </Button>
@@ -519,7 +523,7 @@ export function ShopDiagnosisFlow({
           <Button
             disabled={
               locked ||
-              !!run.data ||
+              !actions.canStart ||
               entry.agent.activation !== "ENABLED" ||
               !entry.canUse ||
               !textReady ||
@@ -539,13 +543,15 @@ export function ShopDiagnosisFlow({
           >
             确认生成建议
           </Button>
+          {actions.unavailable && <p role="status">暂时无法核实本次运行，已保留原请求。</p>}
+          {actions.current && !actions.canClear && (
+            <Button variant="outline" disabled={locked || run.isFetching} onClick={() => void run.refetch()}>
+              核实本次诊断
+            </Button>
+          )}
           <Button
             variant="outline"
-            disabled={
-              locked ||
-              run.data?.phase === "running" ||
-              run.data?.usageStatus === "unknown_reserved"
-            }
+            disabled={locked || !actions.canClear}
             onClick={clearPreparation}
           >
             准备另一项诊断
@@ -584,7 +590,7 @@ export function ShopDiagnosisFlow({
       ) : null}
       {busy ? <p role="status">正在处理原请求…</p> : null}
       {display ? <FactTable inspection={display} /> : null}
-      {run.data ? (
+      {run.data && !run.error ? (
         <section className="space-y-3">
           <h3>
             {run.data.validated
@@ -668,6 +674,7 @@ export function ShopDiagnosisFlow({
               {recent.data.items.map((r) => (
                 <li key={r.runId}>
                   <Button
+                    className="h-auto max-w-full text-left break-all whitespace-normal"
                     variant="ghost"
                     disabled={locked}
                     onClick={() =>

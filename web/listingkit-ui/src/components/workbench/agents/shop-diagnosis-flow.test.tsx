@@ -307,7 +307,9 @@ it("prepares an exact original key and retains it through uncertain paid start",
   expect((writes[1].body as { requestKey: string }).requestKey).toBe(
     writes[1].key,
   );
-  fireEvent.click(screen.getByRole("button", { name: "确认生成建议" }));
+  const start = screen.getByRole("button", { name: "确认生成建议" });
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
   await screen.findByRole("button", { name: "核实原请求" });
   expect(writes).toHaveLength(3);
   expect(writes[2].key).toBe(writes[1].key);
@@ -536,4 +538,71 @@ it("keeps an outstanding historical run from starting a new paid diagnosis", asy
   await choose();
   expect(screen.getByRole("button", {name:"准备分析"})).toBeDisabled();
   expect(writes).toHaveLength(0);
+});
+
+it("does not discard a diagnosis with unresolved usage when viewing another store history result",async()=>{
+ const base=fetch, past="33333333-3333-4333-8333-333333333333";
+ const history={runId:id,contextId:past,requestKey:other,phase:"stopped",revision:"4",
+   configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:other,Digest:"c".repeat(64)},
+   modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},
+   executionMode:"read_only",modeRevision:"0",goalSummary:"此前的诊断",validated:false,unresolved:[],
+   tokens:60,costMicros:30,currency:"CNY",usageStatus:"observed"};
+ let starts=0;
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+   const path=String(url);
+   if(path.includes("/recent-runs"))return Response.json({items:[{
+     runId:id,operationId:past,requestKey:other,contextKind:"shop-operations-diagnosis-v1",productKey:"",
+     targetPlatform:"business",phase:"stopped",revision:"4",startedAt:"2026-10-14T00:00:00Z"
+   }],nextCursor:""});
+   if(path.endsWith("/contexts/"+past+"/runs/"+other))return Response.json(history);
+   if(path.endsWith("/runs")&&init?.method==="POST"){
+     starts++;
+     const input=writes[1].body as {contextId:string;goalSummary:string};
+     return Response.json({...history,runId:"44444444-4444-4444-8444-444444444444",requestKey:writes[1].key,
+       contextId:input.contextId,goalSummary:input.goalSummary,usageStatus:"unknown_reserved",stopReason:"model_outcome_unknown",
+       configurationSnapshotRef:{Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)}});
+   }
+   return base(url,init);
+ }));
+ show({...entry,canReadRuns:true});
+ await choose();
+ await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ const start=()=>screen.getByRole("button",{name:"确认生成建议"});
+ const clear=()=>screen.getByRole("button",{name:"准备另一项诊断"});
+ await waitFor(()=>expect(start()).toBeEnabled());
+ fireEvent.click(start());
+ await screen.findByText(/原操作结果或费用待核实/);
+ expect(clear()).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:/stopped/}));
+ await screen.findByText(/此前的诊断/);
+ expect(clear()).toBeDisabled();
+ expect(start()).toBeDisabled();
+ expect(JSON.stringify(localStorage)).toContain(writes[1].key);
+ expect(starts).toBe(1);
+});
+
+it("rechecks the original diagnosis on a failed lookup before allowing an unstarted preparation to be cleared",async()=>{
+ const original=fetch;
+ let failed=true;
+ vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+   if(String(url).includes("/runs/")&&failed)return Response.json({code:"PERMISSION_DENIED"},{status:403});
+   return original(url,init);
+ }));
+ show();
+ await choose();
+ await viewFacts();
+ fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
+ await screen.findByRole("alert");
+ const start=screen.getByRole("button",{name:"确认生成建议"});
+ const clear=screen.getByRole("button",{name:"准备另一项诊断"});
+ expect(start).toBeDisabled();
+ expect(clear).toBeDisabled();
+ failed=false;
+ fireEvent.click(screen.getByRole("button",{name:"核实本次诊断"}));
+ await waitFor(()=>expect(start).toBeEnabled());
+ expect(clear).toBeEnabled();
+ fireEvent.click(clear);
+ expect(JSON.stringify(localStorage)).not.toContain(writes[1].key);
+ expect(writes).toHaveLength(2);
 });
