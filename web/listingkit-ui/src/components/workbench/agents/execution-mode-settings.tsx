@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -34,17 +34,27 @@ function BoundExecutionModeSettings({scope,subject,onSaved,onRefresh}:{scope:Con
  const [nonce,setNonce]=useState(0),[open,setOpen]=useState(false),[selected,setSelected]=useState<ExecutionMode>("default"),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[message,setMessage]=useState("");
  const active=useRef(true),flight=useRef(false),abort=useRef<AbortController|null>(null);
  const read=useConfigurationRead(scope,path,executionModeViewSchema,nonce),view=read.data;
- const locked=busy||!!pending.command||!pending.ready||!!pending.error;
+ const recoveryId=useId(),original=pending.command;
+ const canConfigure=view?.canConfigure===true&&view.subject.id===subject.id&&view.subject.kind===subject.kind;
+ const locked=busy||!!original||!pending.ready||!canConfigure;
+ // A different tab can publish a pending command while this form is open.
+ // Keep the local choice separate so the locked controls describe only the command being retried.
+ const displayedMode=original?.payload.mode??selected;
  useEffect(()=>{active.current=true;return()=>{active.current=false;abort.current?.abort()}},[]);
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!open&&!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error,open]);
  async function send(intent:Intent) {
-  if(flight.current||!active.current||!pending.ready)return;
-	const verifying=!!pending.command;
+  if(flight.current||!active.current||!pending.ready||!canConfigure)return;
+  const verifying=!!original;
   flight.current=true;setBusy(true);setFailure(undefined);setMessage("");
   const controller=new AbortController();abort.current=controller;
   try {
-   pending.persist(intent);
+   if(verifying){
+    if(JSON.stringify(pending.read())!==JSON.stringify(intent)){
+     setMessage("原保存请求已变化，请刷新权限状态后重新核对。");
+     return;
+    }
+   }else pending.persist(intent);
    const saved=await configurationRequest(scope,path,executionModeViewSchema,{method:"PUT",headers:{"Content-Type":"application/json","Idempotency-Key":intent.key},body:JSON.stringify(intent.payload),signal:controller.signal});
    if(saved.subject.kind!==subject.kind||saved.subject.id!==subject.id||saved.receipt?.requestKey!==intent.key||saved.mode!==intent.payload.mode||saved.receipt.beforeRevision!==intent.payload.expectedRevision)throw new ConfigurationError("OUTCOME_UNKNOWN");
    if(!active.current)return;
@@ -61,18 +71,24 @@ function BoundExecutionModeSettings({scope,subject,onSaved,onRefresh}:{scope:Con
  }
  const operationStatus=<>
   {failure?<p role="alert" className={styles.error}>{configurationError(failure)}</p>:null}{pending.error?<p role="alert" className={styles.error}>原操作记录不可用，请保留原请求编号并核实。</p>:null}
-  {pending.command?<Button disabled={busy||!pending.ready} onClick={()=>void send(pending.command!)}>核实原保存操作</Button>:null}
+  {original&&canConfigure?<div className={styles.boundary}>
+   <p id={recoveryId} role="status">
+    <strong>待核实的保存请求：{executionModeLabels[original.payload.mode]} · 基于配置版本 {original.payload.expectedRevision}</strong>
+    {descriptions[original.payload.mode]}核实会重新提交原请求。若此前未保存，本次可能使该模式生效。若已保存，只读取原回执。
+   </p>
+   <Button aria-describedby={recoveryId} disabled={busy} onClick={()=>void send(original)}>核实原保存操作</Button>
+  </div>:original?<p role="status">{view?"当前身份没有配置权限。":"尚未确认配置权限。"}原保存请求已保留，请恢复权限后刷新。</p>:null}
   {message?<p role="status">{message}</p>:null}
  </>;
  return <Card className={styles.panel}>
-  <div className={styles.header}><h2>执行权限</h2>{view?.canConfigure?<Button variant="outline" size="sm" disabled={locked} onClick={()=>{setSelected(view.mode);setOpen(true)}}>配置权限</Button>:null}</div>
+  <div className={styles.header}><h2>执行权限</h2>{canConfigure?<Button variant="outline" size="sm" disabled={locked} onClick={()=>{setSelected(view.mode);setOpen(true)}}>配置权限</Button>:null}</div>
   {view?<div className={styles.summary}><p className={styles.modeLabel}>{executionModeLabels[view.mode]} · 配置版本 {view.revision}</p><p>{descriptions[view.mode]}</p></div>:read.error?<p role="alert">{configurationError(read.error)}</p>:<p role="status">正在读取权限模式…</p>}
   <div className={styles.boundary}><strong>权限范围</strong><p>范围受当前企业、成员及资源权限限制。发布、改价、下架、删除和增加付费额度需另行授权；生成前仍须确认计划和预算。</p></div>
   {!open?operationStatus:null}
   <div className={styles.refresh}><Button variant="ghost" size="sm" disabled={busy} onClick={()=>{setNonce(n=>n+1);onRefresh?.()}}>刷新权限状态</Button></div>
   {open&&view?<ResourceDialog title="执行权限配置" onClose={()=>setOpen(false)} locked={locked} className={styles.dialog}>
    <p className={styles.intro}>选择本地结果的处理方式。模式不会增加当前企业、成员或资源的访问权限。</p>
-   <fieldset disabled={locked} className={styles.options}><legend>执行权限模式</legend>{(Object.keys(executionModeLabels) as ExecutionMode[]).map(mode=><label key={mode} className={styles.option} data-selected={selected===mode}><input type="radio" name={`execution-mode-${subject.id}`} value={mode} checked={selected===mode} onChange={()=>setSelected(mode)}/><span className={styles.optionContent}><span className={styles.optionHeading}><strong>{executionModeLabels[mode]}</strong>{selected===mode?<span className={styles.selected} aria-hidden="true">已选</span>:null}</span><span className={styles.description}>{descriptions[mode]}</span></span></label>)}</fieldset>
+   <fieldset disabled={locked} className={styles.options}><legend>执行权限模式</legend>{(Object.keys(executionModeLabels) as ExecutionMode[]).map(mode=><label key={mode} className={styles.option} data-selected={displayedMode===mode}><input type="radio" name={`execution-mode-${subject.id}`} value={mode} checked={displayedMode===mode} onChange={()=>setSelected(mode)}/><span className={styles.optionContent}><span className={styles.optionHeading}><strong>{executionModeLabels[mode]}</strong>{displayedMode===mode?<span className={styles.selected} aria-hidden="true">已选</span>:null}</span><span className={styles.description}>{descriptions[mode]}</span></span></label>)}</fieldset>
    <div className={styles.boundary}><p>保存后只影响新的执行准入；已运行操作变更策略后需要新运行。</p></div>
    {operationStatus}
    <div className={styles.actions}><Button variant="outline" disabled={locked} onClick={()=>setOpen(false)}>关闭</Button><Button disabled={locked} onClick={()=>void send({key:crypto.randomUUID(),payload:{mode:selected,expectedRevision:view.revision}})}>保存配置</Button></div>
