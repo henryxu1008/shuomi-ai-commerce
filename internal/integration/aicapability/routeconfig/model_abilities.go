@@ -33,10 +33,7 @@ type AccountAbilities struct {
 // Directory metadata is a display hint, never test evidence. Keep all
 // previously opened abilities visible for withdrawal after a policy change.
 func (v *AccountAbilities) projectHints(h DirectoryHint) {
-	if h == (DirectoryHint{}) {
-		return
-	}
-	if !h.Text {
+	if h != (DirectoryHint{}) && !h.Text {
 		v.Text = false
 	}
 	// A shared image tariff can be a candidate for both endpoints. Retain
@@ -45,7 +42,7 @@ func (v *AccountAbilities) projectHints(h DirectoryHint) {
 		return kind == "generation" && h.Generation || kind == "editing" && h.Editing || kind == "vision" && h.Vision
 	}
 	v.Abilities = slices.DeleteFunc(v.Abilities, func(a AccountAbility) bool {
-		return len(a.Organizations) == 0 && a.Reason == "unsupported-protocol" && !supports(a.Ability)
+		return len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
 	})
 	for _, kind := range []string{"generation", "editing", "vision"} {
 		if !supports(kind) {
@@ -216,13 +213,21 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		now, err := s.abilityTarget(c, op.Organization, conn, model, "", owned)
 		return err == nil && now == t
 	}
+	// Presets must still be enrolled when reading anonymous material.
+	// The owned target already enforces the current registration and window.
+	canReadPrices := func(c context.Context) bool {
+		return live(c) && (owned || m.Provider == "openai" || m.Provider == "bailian" ||
+			t.preset && p.eligible(t, s.Catalog.now()) == "")
+	}
 	// Only the active model is inspected, without reading an API key.
 	var hint DirectoryHint
 	if s.DirectoryHint != nil {
 		hint = s.DirectoryHint(conn, m.Revision, model)
 	}
 	if hint == (DirectoryHint{}) && !m.OwnedGRSaiImageAccount() {
-		hint = p.rates.PublicHint(ctx, m.Provider, model, live)
+		var why string
+		hint, why = p.rates.PublicHint(ctx, m.Provider, model, canReadPrices)
+		v.PriceUnavailable = why == "price-unavailable"
 	}
 	imageOnly := hint != (DirectoryHint{}) && !hint.Text && !hint.Vision || m.OwnedGRSaiImageAccount()
 	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
@@ -240,7 +245,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 {
 				continue
 			}
-			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, live)
+			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, canReadPrices)
 			if rate.ImageCandidate {
 				imageOnly = true
 				if rate.ImageTokens != (testrates.ImageTokenRate{}) {

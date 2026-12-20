@@ -304,11 +304,13 @@ it("refreshes owned category counts from the server after learning public capabi
  expect(requests.every(x=>x.startsWith("GET ")&&!x.includes("text-test"))).toBe(true);
 });
 
-it("refreshes learned categories on leaving unknown without opening the next account model",async()=>{
+it.each(["before","during","after"])("refreshes learned categories when leaving unknown %s a detail read without inspecting the next model",async timing=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),other="another-official-model";
  const details:string[]=[];
  let learned=false;
+ let release!:()=>void;
+ const pending=new Promise<void>(resolve=>{release=resolve});
  vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
   expect(init?.method??"GET").toBe("GET");
   if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[
@@ -317,6 +319,7 @@ it("refreshes learned categories on leaving unknown without opening the next acc
   if(url.includes("/abilities?")){
    const id=new URL(url,"http://localhost").searchParams.get("model")!;
    details.push(id);
+   if(learned)await pending;
    return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:id,modelVersion:entry.version,
     credentialRevision:"1",revision:"NONE",text:learned,abilities:[]});
   }
@@ -325,13 +328,40 @@ it("refreshes learned categories on leaving unknown without opening the next acc
  render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
   providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
  await screen.findByRole("button",{name:"重新读取参考价"});
- await user.click(screen.getByRole("button",{name:"类型待确认"}));
+ const select=(name:string)=>user.click(screen.getByRole("button",{name}));
+ if(timing!=="before")await select("类型待确认");
  learned=true;
- await user.click(screen.getByRole("button",{name:"重新读取参考价"}));
+ await select("重新读取参考价");
+ await waitFor(()=>expect(details).toHaveLength(2));
+ if(timing==="during")await select("全部模型");
+ if(timing==="before")await select("类型待确认");
+ release();
  await screen.findByRole("button",{name:"测试模型"});
  expect(details).toEqual([model,model]);
- await user.click(screen.getByRole("button",{name:"文本模型"}));
+ if(timing==="during")await waitFor(()=>expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1"));
+ await select("文本模型");
  await waitFor(()=>expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1"));
  expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1");
  expect(details).not.toContain(other);
+});
+
+it("drops an obsolete category after a successful empty detail response",async()=>{
+ const client=new QueryClient();clients.push(client);
+ let confirmed=true;
+ vi.stubGlobal("fetch",async(url:string)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,
+   models:[{...entry,abilities:confirmed?["generation"]:[]}],
+  }}});
+  if(url.includes("/abilities?")){
+   confirmed=false;
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,
+    credentialRevision:"1",revision:"NONE",text:false,abilities:[]});
+  }
+  throw new Error("unexpected request");
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1"));
+ expect(screen.getByRole("button",{name:"图片生成"})).toHaveTextContent("图片生成0");
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState,type ReactNode} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
@@ -74,6 +74,8 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
  const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,currency,renderAccess}=target;
  const owned=owner==="enterprise";
  const client=useQueryClient();
+ const activeCategory=useRef(category);
+ useLayoutEffect(()=>{activeCategory.current=category},[category]);
  const path=(owned?"/managed-channels/":"/platform-channels/")+connectionId+"/abilities";
  const baseHeaders={"X-Expected-Member-ID":member};
  const query=useQuery<AbilitiesReply>({
@@ -92,9 +94,11 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
    // The authorized detail read may have identified other registered models
    // in the same public sheet. Only refresh the matching, local inventory.
    // Do not advance through an unknown-only list as each row is classified.
-   if(!signal.aborted&&(reply.text||reply.abilities.length)){
+   // Even an empty result can withdraw a capability or update other rows.
+   // Use the current filter if it changed while this request was pending.
+   if(!signal.aborted){
     await client.invalidateQueries({queryKey:inventoryKey(scope,owner),exact:true,
-     refetchType:category==="unknown"?"none":"active"},{cancelRefetch:false});
+     refetchType:activeCategory.current==="unknown"?"none":"active"},{cancelRefetch:false});
    }
    return reply;
   },

@@ -200,6 +200,18 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	if !globalImage {
 		rates = p.rates.Preview(ctx, m.Provider, ids, live)
 	}
+	// Use the same endpoint evidence as the account and detail views. A
+	// directory refresh must not broaden a previously verified tariff.
+	var openAIImages map[string]DirectoryHint
+	if m.Provider == "openai" {
+		var candidates []string
+		for model, rate := range rates {
+			if rate.ImageCandidate {
+				candidates = append(candidates, model)
+			}
+		}
+		openAIImages = p.rates.LocalAbilities(ctx, m.Provider, candidates)
+	}
 	images := map[string][]ImagePrice{}
 	if ai.PresetImageProvider(m.Provider) && (result.Status == "listed" || result.Status == "partial" || result.Status == "empty" || result.Status == "unsupported") {
 		for _, entry := range p.rates.ImageListings(ctx, m.Provider, live) {
@@ -248,8 +260,10 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		row := DirectoryEntry{Model: model, Abilities: abilities[model], ImagePrices: images[model]}
 		if r, found := rates[model]; found && r.Provider == m.Provider && r.Model == model {
 			if m.Provider == "openai" && r.ImageCandidate {
-				row.ImageTokens = &r.ImageTokens
-				row.Abilities = []string{"generation", "editing"}
+				if h := openAIImages[model]; h.Generation || h.Editing {
+					row.ImageTokens = &r.ImageTokens
+					row.Abilities = directoryAbilities(false, false, h.Generation, h.Editing)
+				}
 			} else if bailian && r.ImageMicros > 0 && (slices.Contains(row.Abilities, "generation") || slices.Contains(row.Abilities, "editing")) {
 				row.ImageMicros = r.ImageMicros
 				row.Abilities = []string{"generation", "editing"}

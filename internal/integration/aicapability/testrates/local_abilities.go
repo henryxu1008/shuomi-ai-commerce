@@ -14,9 +14,15 @@ type openAIModalities struct {
 	abilities DirectoryHint
 }
 
-func (b *book) keepSheet(doc []byte, start time.Time) {
+func (b *book) keepSheet(doc []byte, start time.Time, digest [sha256.Size]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Lists must see a coherent sheet and its matching details.
+	if b.digest != digest {
+		b.openAIModalities = nil
+		b.rows = make(map[string]Observation)
+		b.digest = digest
+	}
 	b.mediaSheet, b.mediaAt = doc, start
 }
 

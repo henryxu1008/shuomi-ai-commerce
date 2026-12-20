@@ -198,10 +198,9 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		if why != "" {
 			return r, why
 		}
-		b.keepSheet(doc, start)
 	}
 	r.Document = sha256.Sum256(doc)
-	b.reset(r.Document)
+	b.keepSheet(doc, start, r.Document)
 	var ok bool
 	scope := priceScope{vision: vision}
 	if provider == "openai" && image {
