@@ -110,6 +110,47 @@ func (r *GormInvocationRecorder) ReadProductContentRunInvocations(ctx context.Co
 	return facts, nil
 }
 
+// ReadProductDecisionRunInvocations reads ordinary Eino decisions. These
+// dispatches bind the Run directly, unlike native content calls which also
+// require a business task ID. The caller must verify the frozen task and Run.
+func (r *GormInvocationRecorder) ReadProductDecisionRunInvocations(ctx context.Context, org, actor, member, run string, op aicapability.Operation) ([]aicapability.InvocationRecord, error) {
+	if r == nil || r.db == nil || ctx == nil || (op != aicapability.OperationProductContentDecision && op != aicapability.OperationProductAgentDecision) {
+		return nil, fmt.Errorf("product decision lookup unavailable")
+	}
+	for _, id := range []string{org, actor, member, run} {
+		if id == "" || len(id) > 128 || strings.TrimSpace(id) != id {
+			return nil, fmt.Errorf("invalid product decision identity")
+		}
+	}
+	const maxCalls = 50
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var rows []invocationRow
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := authoritativeInvocationPrimary(tx); err != nil {
+			return err
+		}
+		return tx.Where("agent_run_id = ? AND tenant_id = ? AND user_id = ? AND member_id = ?", run, org, actor, member).
+			Where("operation = ? AND business_task_id = '' AND billing_mode = ?", op, aicapability.ModelPlatformPoints).
+			Order("started_at, invocation_id").Limit(maxCalls + 1).Find(&rows).Error
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) > maxCalls {
+		return nil, fmt.Errorf("incomplete product decision lookup")
+	}
+	facts := make([]aicapability.InvocationRecord, 0, len(rows))
+	for _, row := range rows {
+		fact, err := validateModelFact(row)
+		if err != nil {
+			return nil, err
+		}
+		facts = append(facts, fact)
+	}
+	return facts, nil
+}
+
 // ReadModelPurposeInvocations reads the exact in-scope facts needed for one
 // page of usage. Unknown operations and unverified facts have no projection.
 func (r *GormInvocationRecorder) ReadModelPurposeInvocations(ctx context.Context, org, actor, member string, ids []string) ([]aicapability.InvocationRecord, error) {

@@ -212,6 +212,19 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
 	evidence.ConfirmedChatSellingPoints = proof
 	var confirmed struct{ Task workbenchTaskView }
+	lostCheckpoint := strings.Contains(t.Name(), "/normal-confirmed-v9-lost")
+	if lostCheckpoint {
+		// The provider dispatch and its ledger commit independently of the
+		// last Run write. Leave just the durable RUNNING fence behind.
+		require.NoError(t, db.Exec(`CREATE FUNCTION refuse_final_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'synthetic lost Run checkpoint';
+END;
+$$;
+CREATE TRIGGER refuse_final_checkpoint BEFORE UPDATE ON product_agent_runs
+FOR EACH ROW WHEN (OLD.phase = 'running' AND NEW.phase <> 'running')
+EXECUTE FUNCTION refuse_final_checkpoint()`).Error)
+	}
 	reply := get("POST", confirmPath, key, "", http.StatusOK)
 	require.NoError(t, json.Unmarshal(reply, &confirmed))
 	require.Equal(t, beforePlans, planningCalls.Load())
@@ -225,6 +238,70 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 	require.True(t, found)
 	require.Equal(t, before+1, calls.Load())
 	switch {
+	case lostCheckpoint:
+		require.Equal(t, agent.Running, run.State.Phase)
+		require.Empty(t, run.State.PendingInvocationID)
+		require.Empty(t, run.State.History)
+		require.NoError(t, db.Exec("DROP TRIGGER refuse_final_checkpoint ON product_agent_runs").Error)
+		run.State.StartedAt = time.Now().Add(-3 * time.Minute)
+		run.State.Deadline = time.Now().Add(-time.Minute)
+		payload, err := json.Marshal(run)
+		require.NoError(t, err)
+		changed := db.Exec("UPDATE product_agent_runs SET payload=? WHERE run_id=?", payload, run.State.RunID)
+		require.NoError(t, changed.Error)
+		require.EqualValues(t, 1, changed.RowsAffected)
+
+		var ids []string
+		require.NoError(t, db.Table("ai_invocations").Where("agent_run_id=? AND tenant_id=? AND user_id=? AND member_id=?", run.State.RunID, owner.OrganizationID, owner.ActorID, member.MemberID).Pluck("invocation_id", &ids).Error)
+		require.Len(t, ids, 1)
+		fact, err := app.agent.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, ids[0])
+		require.NoError(t, err)
+		hold, err := app.agent.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, ids[0])
+		require.NoError(t, err)
+		require.Empty(t, fact.BusinessTaskID)
+		require.Equal(t, aicapability.OperationProductContentDecision, fact.Operation)
+		reader := app.agent.config.Ledger.(productDecisionRunReader)
+		for _, scope := range [][4]string{
+			{"other", owner.ActorID, member.MemberID, run.State.RunID},
+			{owner.OrganizationID, "other", member.MemberID, run.State.RunID},
+			{owner.OrganizationID, owner.ActorID, "other", run.State.RunID},
+			{owner.OrganizationID, owner.ActorID, member.MemberID, uuid.NewString()},
+		} {
+			unrelated, err := reader.ReadProductDecisionRunInvocations(ctx, scope[0], scope[1], scope[2], scope[3], fact.Operation)
+			require.NoError(t, err)
+			require.Empty(t, unrelated)
+		}
+		t.Logf("original reservation=%s tokens=%d", hold.State, fact.TotalTokens)
+		unknown := strings.HasSuffix(t.Name(), "-unknown")
+		if unknown {
+			require.Equal(t, "reserved", hold.State)
+			require.False(t, fact.UsageKnown)
+		} else {
+			require.Equal(t, "committed", hold.State)
+			require.Equal(t, 225, fact.TotalTokens)
+		}
+		points := snapshotOwnedChannelPointLedger(t, db)
+		taskPath := workbenchTaskBase + "/" + confirmed.Task.ID
+		var prior, after struct{ Task workbenchTaskView }
+		require.NoError(t, json.Unmarshal(get("GET", taskPath, "", "", http.StatusOK), &prior))
+		require.True(t, prior.Task.CanReconcile)
+		receipt := uuid.NewString()
+		get("POST", taskPath+"/start", receipt, "", http.StatusOK)
+		require.Contains(t, string(get("POST", taskPath+"/start", receipt, "", http.StatusOK)), `"replay":true`)
+		require.NoError(t, json.Unmarshal(get("GET", taskPath, "", "", http.StatusOK), &after))
+		get("POST", confirmPath, key, "", http.StatusOK)
+		require.False(t, after.Task.CanReconcile)
+		require.Equal(t, "EXECUTION_OUTCOME_UNKNOWN", after.Task.Reason)
+		require.Equal(t, before+1, calls.Load())
+		require.Equal(t, points, snapshotOwnedChannelPointLedger(t, db))
+		for _, view := range []workbenchTaskView{after.Task, prior.Task} {
+			require.Equal(t, "unknown", view.UsageStatus)
+			require.Len(t, view.UsageReceipts, 1)
+			got := view.UsageReceipts[0]
+			require.Equal(t, ids[0], got.InvocationID)
+			require.Equal(t, !unknown, got.SettlementConfirmed)
+			require.Equal(t, fact.TotalTokens, got.Tokens)
+		}
 	case strings.HasSuffix(t.Name(), "-unknown"):
 		require.NotEmpty(t, run.State.PendingInvocationID)
 		require.Empty(t, run.State.Candidate.Changes)
@@ -241,6 +318,16 @@ func checkConfirmedChatV9(t *testing.T, ctx context.Context, db *gorm.DB, app *a
 	get("GET", workbenchTaskBase+"/"+confirmed.Task.ID, "", "", http.StatusOK)
 	get("POST", confirmPath, key, "", http.StatusOK)
 	require.Equal(t, before+1, calls.Load())
+}
+
+func TestUnknownScriptWithObservedModelUsage(t *testing.T) {
+	state := agent.State{Phase: agent.Stopped, StopReason: agent.StopExecutionOutcomeUnknown,
+		Request: agent.Request{RuntimeVersion: agent.RuntimeADKV2}}
+	state.Usage.Tokens = 225
+	// An expired run may have retained only an earlier model checkpoint.
+	require.True(t, uncertainDecisionUsage(state))
+	state.ScriptReceipt = &agent.ScriptReceipt{Outcome: "outcome_unknown"}
+	require.False(t, uncertainDecisionUsage(state))
 }
 
 func checkRetiredConfirmedChatV9(t *testing.T, ctx context.Context, app *aiWorkbenchApplication, owner aiworkbench.Scope,
