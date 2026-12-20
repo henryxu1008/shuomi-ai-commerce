@@ -39,9 +39,13 @@ func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase
 	defer platformdatabase.Close(db)
 	var installed bool
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SET LOCAL lock_timeout='5s'").Error; err != nil ||
-			tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error != nil {
+		// Queue behind other Product maintainers within the command's existing
+		// deadline. The shorter DDL lock budget applies only once we own the turn.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error; err != nil {
 			return fmt.Errorf("%w: Product maintenance lock unavailable", refused)
+		}
+		if err := tx.Exec("SET LOCAL lock_timeout='5s'").Error; err != nil {
+			return fmt.Errorf("%w: could not bound schema lock waits", refused)
 		}
 		if err := verifyShopifyPreparationOwner(tx, d.Database, d.User); err != nil {
 			return fmt.Errorf("%w: target or Product/Listing ownership mismatch", refused)

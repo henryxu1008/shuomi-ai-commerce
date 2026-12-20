@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	"github.com/stretchr/testify/require"
@@ -85,6 +86,27 @@ func TestRetainedShopifyChannelMaintenanceCLI(t *testing.T) {
 			(organization_id,actor_id,member_id,attempt_id,intent_key,store_id,subject_id,kind,body_hash,body_json)
 			VALUES ('org','actor','member','01910000-0000-7000-8000-000000000001','intent',
 			'44444444-4444-4444-8444-444444444444','receipt','publish',repeat('6',64),'{"kind":"publish","target":{"Platform":"shein"}}')`).Error)
+		// Start the delay only after the second CLI is queued behind this
+		// installer. Startup skew must not turn this into two serial invocations.
+		control := *ownerURL
+		control.User = address.User
+		fault := openChannelFixture(t, control.String())
+		require.NoError(t, fault.Exec(`CREATE FUNCTION fixture_slow_channel_install() RETURNS event_trigger
+		LANGUAGE plpgsql AS $$ BEGIN
+			IF to_regclass('public.listing_shopify_dispatches_open') IS NOT NULL THEN
+				FOR i IN 1..200 LOOP
+					IF EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
+						AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))) THEN
+						PERFORM pg_sleep(6);
+						RETURN;
+					END IF;
+					PERFORM pg_sleep(0.025);
+				END LOOP;
+				RAISE EXCEPTION 'second maintainer did not queue';
+			END IF;
+		END $$;
+		CREATE EVENT TRIGGER fixture_slow_install ON ddl_command_end
+		WHEN TAG IN ('CREATE INDEX') EXECUTE FUNCTION fixture_slow_channel_install()`).Error)
 		before := channelFixtureSnapshot(t, owner, true)
 		results := make(chan string, 2)
 		var jobs sync.WaitGroup
@@ -112,6 +134,32 @@ func TestRetainedShopifyChannelMaintenanceCLI(t *testing.T) {
 		runtime := openChannelFixture(t, runtimeURL.String())
 		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, runtime, caps))
 		require.NoError(t, officialstore.VerifyShopifyChannelSchema(ctx, runtime))
+		t.Run("delivery cancellation while queued leaves the channel unchanged", func(t *testing.T) {
+			lock := owner.Begin()
+			require.NoError(t, lock.Error)
+			defer lock.Rollback()
+			require.NoError(t, lock.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error)
+			wait, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := productsourcing.PrepareShopifyChannelTrial(wait, manifest, ownerURL.Path[1:], true)
+				done <- err
+			}()
+			require.Eventually(t, func() bool {
+				var queued bool
+				return lock.Raw(`SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
+					AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Row().Scan(&queued) == nil && queued
+			}, 5*time.Second, 25*time.Millisecond)
+			cancel()
+			select {
+			case err := <-done:
+				require.ErrorContains(t, err, "Product maintenance lock unavailable")
+			case <-time.After(2 * time.Second):
+				t.Fatal("delivery ignored caller cancellation while waiting for the Product lock")
+			}
+			require.Equal(t, installed, channelFixtureSnapshot(t, owner, false))
+		})
 		for i := 0; i < 2; i++ {
 			result, err := exec.CommandContext(ctx, binary, "--config", manifest, "--confirm-database", ownerURL.Path[1:], "--enable-shopify-delivery-trial").CombinedOutput()
 			require.NoError(t, err, "%s", result)
