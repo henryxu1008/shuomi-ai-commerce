@@ -4,40 +4,53 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 )
 
 func TestSlotEffectV3BudgetConcurrentLastUnitHasOneOwner(t *testing.T) {
-	repository := NewOrganizationRepository(newConcurrentSQLite(t))
+	db := generationTestDatabase(t)
+	repository := NewOrganizationRepository(db)
 	scope, policy := initializeBudgetedSlotEffectRun(t, repository, "run-budget-concurrent")
 	effects := repository.(imageagent.SlotExternalEffectV3Repository)
+	var writes atomic.Int32
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:hold-budget-write", func(tx *gorm.DB) {
+		if tx.Statement.Table == (slotExternalEffectV3Record{}).TableName() && tx.Error == nil && tx.RowsAffected == 1 && writes.Add(1) == 1 {
+			// Keep the winning transaction open while the other seven requests contend.
+			time.Sleep(200 * time.Millisecond)
+		}
+	}))
 	var group sync.WaitGroup
-	var mu sync.Mutex
-	claimedCount := 0
-	for attempt := 1; attempt <= 8; attempt++ {
-		attempt := attempt
-		group.Add(1)
-		go func() {
-			defer group.Done()
-			_, claimed, err := effects.ReserveSlotProviderV3(context.Background(), budgetedV3Reservation(scope, policy, attempt, fmt.Sprintf("quote-%d", attempt)))
-			if err != nil {
-				require.ErrorIs(t, err, imageagent.ErrBudgetExceeded)
-				return
-			}
-			if claimed {
-				mu.Lock()
-				claimedCount++
-				mu.Unlock()
-			}
-		}()
+	start := make(chan struct{})
+	var claimed [8]bool
+	var failures [len(claimed)]error
+	for n := range claimed {
+		group.Go(func() {
+			attempt := n + 1
+			reservation := budgetedV3Reservation(scope, policy, attempt, fmt.Sprintf("quote-%d", attempt))
+			<-start
+			_, claimed[n], failures[n] = effects.ReserveSlotProviderV3(context.Background(), reservation)
+		})
 	}
+	close(start)
 	group.Wait()
+	claimedCount := 0
+	for n, won := range claimed {
+		if won {
+			require.NoError(t, failures[n])
+			claimedCount++
+		} else {
+			require.ErrorIs(t, failures[n], imageagent.ErrBudgetExceeded)
+		}
+	}
 	require.Equal(t, 1, claimedCount)
+	require.EqualValues(t, 1, writes.Load())
 }
 
 func TestBudgetProjectionExposesCommittedAndElapsedUsageOnly(t *testing.T) {
