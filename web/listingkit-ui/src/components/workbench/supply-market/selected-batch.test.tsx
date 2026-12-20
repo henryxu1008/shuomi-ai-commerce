@@ -107,7 +107,7 @@ it("all member command consumers share the batch slot and cannot overwrite or re
 });
 it("restored single operations use the same lock and remain usable on the application page",async()=>{
   const intent={key:crypto.randomUUID(),admin:false,command:{action:"select_release",id:crypto.randomUUID(),expectedRevision:1}};
-  localStorage.setItem(storageKey,JSON.stringify(intent));state.resolve.mockResolvedValue(receipt());
+  localStorage.setItem(storageKey,JSON.stringify(intent));state.resolve.mockResolvedValue({operationId:crypto.randomUUID(),releaseId:intent.command.id,revision:1,replayed:true,collection:{itemId:crypto.randomUUID(),operationId:crypto.randomUUID(),revision:1,replayed:false}});
   const h=renderHook(()=>({single:useMarketCommands(scope),batch:useSelectedBatch(scope)}));
   await act(async()=>{await h.result.current.batch.start(inputs(1));await h.result.current.single.verify()});
   expect(state.write).not.toHaveBeenCalled();expect(state.resolve).toHaveBeenCalledTimes(1);expect(localStorage.getItem(storageKey)).toBeNull();expect(locks).toHaveBeenCalledWith(storageKey,{ifAvailable:true},expect.any(Function));

@@ -12,8 +12,8 @@ import type {MarketCategory,MarketCommand} from "@/lib/contracts/supply-market";
 import {useManagedCategoryLevel} from "./category-fields";
 import {MarketBoundary,MarketReadError,useMarketCommands} from "./shared";
 
+import { categoryTitles as titles } from "./market-actions";
 type Edit = {action:"category_create";parentId?:string}|{action:"category_rename"|"category_disable"|"category_enable";category:MarketCategory};
-const titles={category_create:"新增类目",category_rename:"修改类目名称",category_disable:"停用类目",category_enable:"恢复类目"};
 
 export function MarketCategoryManagement({expectedUserId}:{expectedUserId:string}) {
  return <MarketBoundary admin expectedUserId={expectedUserId}>{scope=><CategoryManagement scope={scope}/>}</MarketBoundary>;
