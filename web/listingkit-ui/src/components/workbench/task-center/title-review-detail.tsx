@@ -7,13 +7,13 @@ import type { ProductTitleProposal, ProductContentProposal, ContentValue } from 
 import { needsDescriptionRewrite, ContentComparison, ContentEditor, ContentChanges, type CopyDraft } from "./content-review-presentation";
 import { TitleApplyConfirmation, TitleComparison, TitleEditor } from "./title-review-presentation";
 import styles from "./title-review.module.css";
-import { KnowledgeCitations } from "./knowledge-citations";
+import { KnowledgeCitations, type ReadCitations } from "./knowledge-citations";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {SkillMethodSummary} from "../skills/skill-method-summary";
 
 const titleReviewStateLabel = { pending: "待审核", accepted: "已接受，待应用", rejected: "已拒绝", applied: "已应用" };
 
-export function TitleReviewDetail({ proposal: p }: { proposal: ProductTitleProposal }) {
+export function TitleReviewDetail({ proposal: p, readCitations }: { proposal: ProductTitleProposal; readCitations?: ReadCitations }) {
   const restore=p.policy==="product-content-review-v1"?p.restored_from:undefined;
   const mixed=restore?.history||restore?.generated;
   const heading=mixed?"组合文案":restore?"恢复上版文案":
@@ -30,7 +30,7 @@ export function TitleReviewDetail({ proposal: p }: { proposal: ProductTitlePropo
           {restore.targets.description&&"描述仅恢复纯文本。"}</p>
       </section>:<p>本次权限：{p.execution_mode ? executionModeLabels[p.execution_mode.mode] : "无法读取本次权限，新采用不可用"}</p>}</> : <TitleComparison before={p.before} after={p.after} originalTitle={p.original_title} />}
     {p.policy==="product-content-review-v1"&&<SkillMethodSummary method={p.execution?.skillVersionRef}/>}
-    <KnowledgeCitations knowledge={p.knowledge} humanEdited={p.policy === "product-content-review-v1" ? (p.content.decisions??[]).some(d=>d.action==="edit") : p.after!==p.original_title || p.decisions.some(decision=>decision.action==="edit")}/>
+    <KnowledgeCitations read={readCitations} knowledge={p.knowledge} humanEdited={p.policy === "product-content-review-v1" ? (p.content.decisions??[]).some(d=>d.action==="edit") : p.after!==p.original_title || p.decisions.some(decision=>decision.action==="edit")}/>
     <section><h3>依据与来源</h3>{p.evidence.length ? <ul>{p.evidence.map((item, index) => <li key={`${item.id}-${index}`}>{item.reference_type === "user_input" ? "用户提供的资料" : item.reference_type === "captured" ? "采集的资料" : "其他已记录来源"}</li>)}</ul> : <p>未提供来源资料。</p>}</section>
     <section><h3>质量与未解决问题</h3><p>以下为提案质量指标，不代表批准或模型置信度。</p>
       <dl><dt>整体质量</dt><dd>{p.quality.overall}</dd><dt>证据覆盖</dt><dd>{p.quality.evidence_coverage}</dd><dt>必填项覆盖</dt><dd>{p.quality.required_field_coverage}</dd></dl>

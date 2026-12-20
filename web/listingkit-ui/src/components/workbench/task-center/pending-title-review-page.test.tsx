@@ -41,6 +41,20 @@ it("rereads access after an action denial while preserving an authorized suggest
 afterEach(() => { cleanup(); client.clear(); });
 async function open() { render(tree()); await userEvent.click(await screen.findByRole("button", { name: /product.*(?:审核结果|查看建议|查看待采用建议)/ })); await screen.findByText("Original title"); }
 
+it("rechecks review citations after another tab disables the base without writing a decision",async()=>{
+  const p=proposal(), id=p.proposal_id;
+  const knowledge={status:"available",originAgentRunId:id,citations:[{id,sourceId:id,revisionId:id,name:"Protected guide",location:"text",excerpt:"Private wording",state:"AVAILABLE"}]};
+  calls.get.mockResolvedValueOnce({...p,knowledge}).mockResolvedValue({...p,knowledge:{...knowledge,status:"unavailable",citations:[]}});
+  await open();
+  expect(screen.queryByText("Private wording")).toBeNull();
+  await userEvent.click(screen.getByRole("button",{name:"查看知识出处"}));
+  await screen.findByText(/名称与摘录已隐藏/);
+  expect(screen.queryByText(/Protected guide/)).toBeNull();
+  expect(calls.get).toHaveBeenCalledTimes(2);
+  expect(calls.get.mock.calls[1][0]).toMatchObject({proposalId:id,organizationId:"200",userId:"owner"});
+  expect(calls.decide).not.toHaveBeenCalled();expect(calls.apply).not.toHaveBeenCalled();
+});
+
 it("discovers the real collection, GETs only the selected proposal and keeps exact versions", async () => {
   await open();
   expect(calls.list).toHaveBeenCalledOnce(); expect(calls.get).toHaveBeenCalledOnce();

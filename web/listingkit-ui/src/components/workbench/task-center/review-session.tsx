@@ -115,7 +115,10 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
       : data ? <>
         {writeError && !uncertain ? <ReviewError error={writeError} content={data.policy==="product-content-review-v1"} /> : null}
         {!uncertain ? <TitleReviewControls key={`${data.revision}:${read}`} copyDraft={copyDraft} proposal={data} roles={roles} permissions={permissions} userId={userId} pending={pending || interactionLocked} decide={decide} apply={apply} /> : null}
-        <TitleReviewDetail proposal={data} />
+        <TitleReviewDetail key={JSON.stringify([scope,proposalId,data.revision])} proposal={data} readCitations={async signal => {
+          const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
+          return fresh.revision === data.revision && (!acceptsProposal || acceptsProposal(fresh)) ? fresh.knowledge : undefined;
+        }} />
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}
           renderAppliedTitleAction={interactionLocked ? undefined : renderAppliedTitleAction}

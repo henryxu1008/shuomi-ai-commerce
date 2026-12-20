@@ -142,7 +142,10 @@ it("shows freshly projected Knowledge and removes protected text after refresh",
   fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, { task: item }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
-  expect(await screen.findByText("受保护的品牌摘录")).toBeInTheDocument();
+  fireEvent.click(await screen.findByText("查看完整需求"));
+  expect(screen.queryByText("受保护的品牌摘录")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "查看知识出处" }));
+  expect(await screen.findByText("受保护的品牌摘录")).toBeVisible();
   expect(screen.getByText(/品牌用语/)).toBeInTheDocument();
   fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, { task: { ...item,
     knowledge: { status: "unavailable", originAgentRunId: taskId, citations: [] } } }));
@@ -150,6 +153,27 @@ it("shows freshly projected Knowledge and removes protected text after refresh",
   await screen.findByText(/名称与摘录已隐藏/);
   expect(screen.queryByText("受保护的品牌摘录")).not.toBeInTheDocument();
   expect(screen.queryByText(/品牌用语/)).not.toBeInTheDocument();
+  client.clear();
+});
+
+it("rechecks a completed task on first citation open after the base was disabled elsewhere", async () => {
+  const taskId = "550e8400-e29b-41d4-a716-446655440000";
+  const knowledge = { status: "available", originAgentRunId: taskId,
+    citations: [{ id: taskId, sourceId: taskId, revisionId: taskId, name: "品牌用语", location: "document", excerpt: "受保护的品牌摘录", state: "PARTIAL" }] };
+  const item = { id: taskId, conversationId: taskId, proposalId: taskId, title: "标题任务", goalSummary: "优化标题",
+    createdAt: "2026-10-03T00:00:00Z", projectionAvailable: true, state: "COMPLETED",
+    canStart: false, canReconcile: false, canResume: false, canReview: false, productDetailsAvailable: true, knowledge };
+  fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, { task: item }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText("查看完整需求"));
+  expect(screen.queryByText("受保护的品牌摘录")).toBeNull();
+  expect(screen.queryByText(/品牌用语/)).toBeNull();
+  fixture.request.mockResolvedValue({task: {...item,knowledge:{...knowledge,status:"unavailable",citations:[]}}});
+  fireEvent.click(await screen.findByRole("button",{name:"查看知识出处"}));
+  await screen.findByText(/名称与摘录已隐藏/);
+  expect(screen.queryByText("受保护的品牌摘录")).toBeNull();
+  expect(fixture.request.mock.calls.map(([r])=>[r.method,r.path])).toEqual(Array(2).fill(["GET","tasks/"+taskId]));
   client.clear();
 });
 
