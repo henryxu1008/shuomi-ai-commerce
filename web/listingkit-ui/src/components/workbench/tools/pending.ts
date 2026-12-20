@@ -22,6 +22,7 @@ function validPath(i: z.infer<typeof pathFields>) {
   );
   return route?.input &&
     route.operation &&
+    i.path === (route.admin ? "admin/" : "") + route.path &&
     !(i.absent && i.revision) &&
     !!(i.absent || i.revision) &&
     !(route.operation === "create" && !i.absent) &&

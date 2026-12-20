@@ -20,6 +20,7 @@ import {
 import { ConsolePage, ConsoleState } from "../console/console-page";
 import { WorkbenchViewNav } from "../console/workbench-view-nav";
 import { CaptureReadiness, matchesToolKeyword, ToolIntroduction, ToolSearch } from "./tool-catalog";
+import { kindNames, stageNames, ToolNotice } from "./tool-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -45,14 +46,6 @@ import {
 import styles from "./tools.module.css";
 
 type Mode = "official" | "mine" | "custom" | "submit" | "progress" | "admin";
-const stageNames: Record<string, string> = {
-  SUBMITTED: "待评估",
-  EVALUATING: "需求评估",
-  PLAN_CONFIRMED: "方案确认",
-  DEVELOPING: "开发联调",
-  DELIVERED: "专员已记录交付",
-  CLOSED: "已关闭",
-};
 const stageHints: Record<string, string> = {
   SUBMITTED: "需求已提交，等待硕米专员联系并评估。",
   EVALUATING: "专员正在核对数据来源、接口权限和技术可行性。",
@@ -82,12 +75,6 @@ function toolStatus(tool: Tool) {
   if (tool.id !== "product-acquisition") return toolStatuses[tool.status];
   return tool.localCapture || tool.onlineCapture ? "已有采集入口" : "采集未开放";
 }
-const kindNames: Record<string, string> = {
-  DATA: "数据采集",
-  CONNECTION: "系统连接",
-  AUTOMATION: "自动化流程",
-  OUTPUT: "输出与权限",
-};
 const toolTags: Record<string, string> = {
   "product-acquisition": "商品采集 · 我的数据",
   "fingerprint-browser": "环境隔离 · 多账号",
@@ -111,7 +98,7 @@ function errorText(e: unknown) {
         INVALID_REQUEST: "请检查填写内容。",
         IDEMPOTENCY_CONFLICT:
           "原请求编号与内容不一致，请保留原操作并联系平台处理。",
-        OUTCOME_UNKNOWN: "结果尚未确认，请重试原操作读取真实回执。",
+        OUTCOME_UNKNOWN: "原操作结果尚未确认。",
       } as Record<string, string>
     )[code] ??
     (e instanceof Error && !code ? e.message : "当前能力暂不可用，请稍后重试。")
@@ -125,6 +112,7 @@ function useCommands(scope: ToolScope, admin: boolean) {
     mounted = useRef(true),
     activeRequest = useRef<AbortController | null>(null),
     [busy, setBusy] = useState(false),
+    [denied, setDenied] = useState(false),
     [message, setMessage] = useState("");
   useEffect(() => {
     live.current = context;
@@ -146,6 +134,27 @@ function useCommands(scope: ToolScope, admin: boolean) {
     { maxLength: 300000 },
   );
   const originalIntent = restoreToolIntent(pending.storageKey, pending.command);
+  const queryKey = ["tool-market", scope.userId, scope.organizationId];
+  async function recheck() {
+    if (running.current || !denied) return;
+    running.current = true;
+    setBusy(true);
+    try {
+      const current = await context.retry();
+      if (!mounted.current || current?.user.id !== scope.userId ||
+        (!admin && (current.selectionRequired || current.effectiveOrganizationId !== scope.organizationId))) return;
+      // Refetch active reads without resetting the update counts that
+      // isFetchedAfterMount compares to a previously cached result.
+      await client.invalidateQueries({ queryKey });
+      if (mounted.current) {
+        setMessage("");
+        setDenied(false);
+      }
+    } finally {
+      running.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   useEffect(
     () =>
       context.registerOrganizationSwitchGuard(
@@ -169,7 +178,8 @@ function useCommands(scope: ToolScope, admin: boolean) {
           live.current.effectiveOrganization?.id !== scope.organizationId)
       )
         throw new ToolMarketError("ORGANIZATION_CONTEXT_CHANGED");
-      if (!pending.ready) throw new Error("当前操作尚未确认");
+      if (denied || !pending.ready || (pending.command && i !== originalIntent))
+        throw new Error("当前操作尚未确认");
       const command = i;
       if (command.path.startsWith("admin/") !== admin)
         throw new ToolMarketError("FORBIDDEN");
@@ -184,6 +194,8 @@ function useCommands(scope: ToolScope, admin: boolean) {
           live.current.effectiveOrganization?.id !== scope.organizationId)
       )
         throw new ToolMarketError("ORGANIZATION_CONTEXT_CHANGED");
+      if (pending.command && !pending.read())
+        throw new Error("原操作记录已变化，请重新打开页面核实。");
       pending.persist(saved);
       const controller = new AbortController();
       activeRequest.current = controller;
@@ -206,12 +218,15 @@ function useCommands(scope: ToolScope, admin: boolean) {
       pending.clear(saved);
       forgetToolIntent(pending.storageKey, command.key);
       setMessage("已保存，正在读取真实状态。");
-      await client.invalidateQueries({
-        queryKey: ["tool-market", scope.userId, scope.organizationId],
-      });
+      await client.invalidateQueries({ queryKey });
+      if (!mounted.current) throw new ToolMarketError("ORGANIZATION_CONTEXT_CHANGED");
       return receipt;
     } catch (e) {
-      if (mounted.current) setMessage(errorText(e));
+      if (mounted.current && e instanceof ToolMarketError && (e.status === 401 || e.status === 403 ||
+        e.code === "IDENTITY_CONTEXT_CHANGED" || e.code === "ORGANIZATION_CONTEXT_CHANGED")) {
+        setDenied(true);
+        void client.invalidateQueries({queryKey, refetchType:"none"});
+      } else if (mounted.current) setMessage(errorText(e));
       if (
         e instanceof ToolMarketError &&
         ((e.status === 400 && e.code === "INVALID_REQUEST") ||
@@ -234,27 +249,16 @@ function useCommands(scope: ToolScope, admin: boolean) {
     }
   }
   const locked = !pending.ready || !!pending.command || busy || pending.error;
-  const notice =
-    message || pending.command || pending.error ? (
-      <Card role="status" className={styles.notice}>
-        <p>
-          {pending.error
-            ? "无法读取待确认操作，已暂停新提交。请保留浏览器数据并联系平台处理。"
-            : pending.command && !originalIntent
-              ? "原操作尚未确认，附件载荷无法恢复。请在定制进度中查看并联系平台核实，暂不能提交新需求。"
-              : message || "原操作尚未确认，请重试原操作。"}
-        </p>
-        {originalIntent && !busy && !pending.error ? (
-          <Button
-            variant="outline"
-            onClick={() => void execute(originalIntent).catch(() => undefined)}
-          >
-            重试原操作
-          </Button>
-        ) : null}
-      </Card>
-    ) : null;
-  return { locked, notice, execute, message };
+  const notice = {
+    intent: busy ? null : originalIntent,
+    message: pending.error
+      ? "无法读取待确认操作，已暂停新提交。请保留浏览器数据并联系平台处理。"
+      : pending.command && !originalIntent
+        ? "原操作尚未确认，附件载荷无法恢复。请在定制进度中查看并联系平台核实，暂不能提交新需求。"
+        : message || (pending.command && !busy ? "原操作结果尚未确认。" : ""),
+    execute,
+  };
+  return { locked, notice, execute, denied, recheck };
 }
 export function ToolPage({
   mode,
@@ -288,7 +292,7 @@ export function ToolPage({
   };
   return (
     <ScopedPage
-      key={JSON.stringify([scope, mode, requestId, c.permissions])}
+      key={JSON.stringify([scope, mode, requestId, c.effectiveMemberId, c.roles, c.permissions])}
       mode={mode}
       scope={scope}
       requestId={requestId}
@@ -305,6 +309,8 @@ function ScopedPage({
   requestId?: string;
 }) {
   const router = useRouter();
+  const organization = useWorkbenchContext().effectiveOrganization?.name ?? scope.organizationId;
+  const viewSaved = (id: string) => router.push("/workbench/tools/custom/progress?request=" + id);
   const admin = mode === "admin",
     commands = useCommands(scope, admin),
     [filter, setFilter] = useState("全部"),
@@ -314,7 +320,10 @@ function ScopedPage({
     [selected, setSelected] = useState(() =>
       z.uuid().safeParse(requestId).success ? requestId! : "",
     );
+  // A remount can follow a change of grant while the workbench cache is fresh.
+  // Require the current catalog, list and detail reads before using their data.
   const market = useQuery({
+    staleTime: 0,
     queryKey: [
       "tool-market",
       scope.userId,
@@ -328,6 +337,7 @@ function ScopedPage({
     enabled: !admin,
   });
   const requests = useQuery({
+    staleTime: 0,
     queryKey: [
       "tool-market",
       scope.userId,
@@ -346,6 +356,12 @@ function ScopedPage({
       ),
     enabled: admin || mode === "progress",
   });
+  if (commands.denied) return (
+    <ConsoleState kind="unavailable" title="当前身份或权限无法核实">
+      <p>原操作仍待核实。请恢复原身份和权限后再试。</p>
+      <Button onClick={() => void commands.recheck()}>重新确认身份与权限</Button>
+    </ConsoleState>
+  );
   const title =
     mode === "official"
       ? "官方工具"
@@ -367,7 +383,9 @@ function ScopedPage({
       <Link href="/workbench/tools/custom">返回工具定制</Link>
     ) : null;
   const customization = mode === "custom" || mode === "submit" || mode === "progress";
-  const availableTools = market.error ? [] : market.data?.tools ?? [];
+  const currentMarket = market.isFetchedAfterMount && market.isSuccess && !market.isPaused ? market.data : undefined;
+  const currentList = requests.isFetchedAfterMount && requests.isSuccess && !requests.isPaused ? requests.data : undefined;
+  const availableTools = currentMarket?.tools ?? [];
   const filteredTools = availableTools.filter(tool =>
     (filter === "全部" || tool.category === filter) &&
     matchesToolKeyword(tool, keyword, toolTags[tool.id]),
@@ -418,21 +436,24 @@ function ScopedPage({
       actions={actions}
     >
       {customization && <WorkbenchViewNav label="工具定制页面" className={styles.views}>
-        {customizationViews.filter(view => view.mode !== "submit" || (!market.error && market.data?.canCustomize)).map(view => (
+        {customizationViews.filter(view => view.mode !== "submit" || currentMarket?.canCustomize).map(view => (
           <Link key={view.mode} href={view.href} prefetch={false} aria-current={mode === view.mode ? "page" : undefined}>
             {view.label}
           </Link>
         ))}
       </WorkbenchViewNav>}
-      {commands.notice}
-      {!admin && market.isPending ? (
+      <ToolNotice {...commands.notice} target={admin
+        ? { kind: "specialist", selected, open: setSelected, ready: !!currentList && !requests.isFetching }
+        : { kind: "market", organization, mode, market: market.isFetching ? undefined : currentMarket, viewSaved }
+      }/>
+      {!admin && (!market.isFetchedAfterMount || market.isPending || market.isPaused) ? (
         <ConsoleState kind="loading" title="正在读取企业工具" />
       ) : !admin && market.error ? (
         <ConsoleState kind="error" title={errorText(market.error)}>
           <Button onClick={() => void market.refetch()}>重新读取</Button>
         </ConsoleState>
       ) : null}
-      {mode === "official" && market.data && !market.error ? (
+      {mode === "official" && currentMarket ? (
         <>
           <div className={styles.catalogHeading}>
             <h2>官方工具列表</h2>
@@ -459,7 +480,7 @@ function ScopedPage({
                       <Button
                         disabled={
                           commands.locked ||
-                          !market.data.canManage ||
+                          !currentMarket.canManage ||
                           !!t.activation?.enabled
                         }
                         onClick={() =>
@@ -485,12 +506,12 @@ function ScopedPage({
             {availableTools.length ? <p>可以更换关键词、分类，或重置后再试。</p> : null}
           </ConsoleState>}
           {introducedTool ? <ToolIntroduction tool={introducedTool} status={toolStatus(introducedTool)} onClose={() => setIntroducedId("")} /> : null}
-          {!market.data.canManage ? (
+          {!currentMarket.canManage ? (
             <p className={styles.muted}>请由当前企业管理员启用工具。</p>
           ) : null}
         </>
       ) : null}
-      {mode === "mine" && market.data && !market.error ? (
+      {mode === "mine" && currentMarket ? (
         <>
           <div className={styles.mineToolbar}>
             <p className={styles.enabledCount}>已启用工具 {availableTools.length}</p>
@@ -509,7 +530,7 @@ function ScopedPage({
                   <Card key={t.id} className={styles.mineCard}>
                     <div className={styles.cardHeading}>
                       <h2>{t.name}</h2>
-                      {market.data.canManage ? (
+                      {currentMarket.canManage ? (
                         <Button
                           variant="outline"
                           disabled={commands.locked}
@@ -683,14 +704,14 @@ function ScopedPage({
           </Link>
         </>
       ) : null}
-      {mode === "submit" ? (
-        !market.error && market.data && !market.data.canCustomize ? (
+      {mode === "submit" && !market.error ? (
+        currentMarket && !currentMarket.canCustomize ? (
           <ConsoleState kind="unavailable" title="当前成员没有提交工具定制需求的权限">
             <p>可以查看定制介绍和已有申请进度。</p>
           </ConsoleState>
         ) : <DemandForm
           scope={scope}
-          locked={commands.locked || !market.data?.canCustomize}
+          locked={commands.locked || !currentMarket?.canCustomize}
           submit={async (body) => {
             const r = await commands.execute({
               path: "requests",
@@ -698,7 +719,7 @@ function ScopedPage({
               body: JSON.stringify(body),
               absent: true,
             });
-            router.push("/workbench/tools/custom/progress?request=" + r!.id);
+            viewSaved(r.id);
           }}
         />
       ) : null}
@@ -715,7 +736,7 @@ function ScopedPage({
                 <h2>{admin ? "所有企业的定制需求" : "定制申请"}</h2>
                 {selected && !admin ? <span>切换定制需求</span> : null}
               </summary>
-              {requests.isPending ? (
+              {!requests.isFetchedAfterMount || requests.isPending || requests.isPaused ? (
                 <p role="status">正在读取需求与权限</p>
               ) : requests.error ? (
                 <p role="alert">
@@ -726,10 +747,10 @@ function ScopedPage({
                 </p>
               ) : (
                 <>
-                  {!requests.data?.items.length ? (
+                  {!currentList?.items.length ? (
                     <p>暂无定制需求。</p>
                   ) : (
-                    requests.data.items.map((r) => (
+                    currentList.items.map((r) => (
                       <button
                         className={styles.requestRow}
                         key={r.id}
@@ -756,8 +777,8 @@ function ScopedPage({
                     </Button>
                     <Button
                       variant="outline"
-                      disabled={!requests.data?.nextCursor}
-                      onClick={() => setCursor(requests.data!.nextCursor)}
+                      disabled={!currentList?.nextCursor}
+                      onClick={() => setCursor(currentList!.nextCursor)}
                     >
                       下一页
                     </Button>
@@ -1165,6 +1186,7 @@ function RequestDetail({
   commands: ReturnType<typeof useCommands>;
 }) {
   const detail = useInfiniteQuery({
+    staleTime: 0,
     queryKey: ["tool-market", scope.userId, scope.organizationId, "detail", id],
     initialPageParam: "",
     queryFn: ({ signal, pageParam }) =>
@@ -1181,21 +1203,29 @@ function RequestDetail({
   });
   const [stage, setStage] = useState(""),
     [note, setNote] = useState("");
-  if (detail.isPending)
+  if (detail.isPending || !detail.isFetchedAfterMount)
     return <ConsoleState kind="loading" title="正在读取原需求与进度" />;
   const historyUnavailable =
     detail.isFetchNextPageError &&
     detail.error instanceof ToolMarketError &&
     detail.error.status >= 500;
   if ((detail.error && !historyUnavailable) || !detail.data)
-    return <ConsoleState kind="error" title={errorText(detail.error)} />;
+    return <ConsoleState kind="error" title={errorText(detail.error)}>
+      <Button onClick={() => void detail.refetch()}>重新读取原需求</Button>
+    </ConsoleState>;
   const r = detail.data.pages[0].request;
+  function resetUpdate() {
+    setStage("");
+    setNote("");
+  }
   const events = detail.data.pages
     .slice()
     .reverse()
     .flatMap((page) => page.events);
   return (
     <section className={styles.detail}>
+      {admin && r.id === id && !detail.error && !detail.isFetching &&
+        <ToolNotice {...commands.notice} target={{kind: "detail", request: r, resetUpdate}}/>}
       <Card className={styles.requestSummary}>
         <div className={styles.summaryHeading}>
           <div>
@@ -1341,10 +1371,7 @@ function RequestDetail({
                   body: JSON.stringify(value.data),
                   revision: r.revision,
                 })
-                .then(() => {
-                  setStage("");
-                  setNote("");
-                })
+                .then(resetUpdate)
                 .catch(() => undefined);
             }}
           >
