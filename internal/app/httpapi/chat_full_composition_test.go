@@ -48,8 +48,15 @@ func testFullChatApplicationComposition(t *testing.T, f *acquisitionHTTPFixture,
 	}
 	cfg := currentApplicationTestConfig()
 	cfg.ListingKit.Zitadel.TenantDirectoryToken = "synthetic"
-	app, err := buildCurrentApplication(ctx, &gorm.DB{}, cfg, logrus.New(), factories, WithProductAcquisition(f.db), WithCommercialOwnerDatabase(f.owner), WithProductCollections(), WithProductAgent(agent), WithAIWorkbench(AIWorkbenchDependencies{DB: chatDB, ContentTasks: true, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}}))
+	// httptest owns only the handler, so it won't invoke app's shutdown hooks.
+	var stopRecovery func()
+	app, err := buildCurrentApplication(ctx, &gorm.DB{}, cfg, logrus.New(), factories,
+		WithResourceConsumerRecoveryStop(&stopRecovery), WithProductAcquisition(f.db),
+		WithCommercialOwnerDatabase(f.owner), WithProductCollections(), WithProductAgent(agent),
+		WithAIWorkbench(AIWorkbenchDependencies{DB: chatDB, ContentTasks: true, AllowedOrganizationIDs: []string{"B"}, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}}))
 	require.NoError(t, err)
+	require.NotNil(t, stopRecovery)
+	defer stopRecovery()
 	server := httptest.NewServer(app.Handler)
 	defer server.Close()
 	code, _, err := acquisitionHTTPRequest(server, "GET", workbenchChatBase, "admin", "B", "", "")

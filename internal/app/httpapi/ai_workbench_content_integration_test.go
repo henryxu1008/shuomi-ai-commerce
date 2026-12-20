@@ -809,6 +809,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		}
 		require.Contains(t, string(start(key, input)), `"state":"COMPLETE"`)
 		require.EqualValues(t, baseline+1, calls.Load(), "same-key requests share the original dispatch")
+		purpose := authoredTarget(input.SkillVersion)
+		history := path + "?purpose=" + purpose
+		require.Contains(t, string(call("GET", history, "", nil, 200)), key)
+		older := call("GET", history+"&after="+key, "", nil, 200)
+		require.NotContains(t, string(older), key)
+		require.Contains(t, string(older), `"next":`)
+		call("GET", history+"&after="+key+"&after="+key, "", nil, 400)
+		call("GET", path+"?purpose=private", "", nil, 400)
+		require.EqualValues(t, baseline+1, calls.Load(), "reading original drafts cannot generate a new answer")
 		stored, err := app.store.AuthoringDraft(actor, owner, created.Conversation.ID, key)
 		require.NoError(t, err)
 		fact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, stored.InvocationID)

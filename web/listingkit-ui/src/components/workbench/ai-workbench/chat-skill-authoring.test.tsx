@@ -6,6 +6,34 @@ import {requestAIWorkbench} from "@/lib/api/ai-workbench";
 import type {AISkillAuthoringJob} from "@/lib/contracts/ai-workbench";
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:vi.fn().mockResolvedValue({valid:true})}));
 afterEach(cleanup);
+it("recovers the ninth general draft by its original key without starting generation", async () => {
+  const conversation = "71800231-9982-4f11-8123-45951e48dd04";
+  const key = "6ce6627e-b82c-4a3a-8fac-63d9e6bbca58";
+  const old: AISkillAuthoringJob = {key, generationKey:key, state:"UNKNOWN", requirement:"旧需求", billing:"pending",
+    savePending:false, savedSkillId:null, purpose:"chat-text", draft:null};
+  const newer = Array.from({length:8}, (_, n) => ({...old, key: key.slice(0,-1)+n, generationKey:key.slice(0,-1)+n,
+    state:"FAILED" as const, billing:"released" as const}));
+  const next = newer[7]!.key;
+  const request = vi.mocked(requestAIWorkbench);
+  const writes:string[] = [];
+  request.mockImplementation(async args => {
+    if (args.route === "skill-authoring-list") return args.path.endsWith("&after="+next)
+      ? {drafts:[old],next:""} : {drafts:newer,next};
+    if (args.method === "POST") writes.push(args.path);
+    if (args.route === "skill-authoring-recover-generation") return old;
+    return {ready:false,skill:null};
+  });
+  try {
+    render(<QueryClientProvider client={new QueryClient()}><GeneralSkillAuthoring scope={{organizationId:"store",userId:"user"}}
+      conversation={conversation} memberId="member" authorizationKey="actor" onClose={vi.fn()}
+      expectedVersion={null} expectedDigest={null} initialRequirement=""/></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("button",{name:"查看更多草稿"}));
+    fireEvent.click(await screen.findByRole("button",{name:"查看待核实的生成"}));
+    expect(writes).toEqual([]);
+    fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+    await waitFor(() => expect(writes).toEqual(["chat/conversations/"+conversation+"/skill-authoring/"+key+"/recover-generation"]));
+  } finally {request.mockReset();}
+});
 it("preserves an edited draft when an older history read changes revision during editing",async()=>{
  const scope={userId:"user",organizationId:"org"},key="11111111-1111-4111-8111-111111111111",revision="22222222-2222-4222-8222-222222222222";
  const job:AISkillAuthoringJob={key,generationKey:key,revision:key,state:"COMPLETE",requirement:"生成",billing:"committed",savePending:false,savedSkillId:null,draft:{name:"title",displayName:"标题",description:"整理",instructions:"原规则"}};
@@ -110,7 +138,7 @@ it.each([false, true])("allows a new explicit request after a failed independent
  const starts:string[]=[];
  const request=vi.mocked(requestAIWorkbench);
  request.mockImplementation(async args=>{
-  if(args.route==="skill-authoring-list")return {drafts:revise?[completed]:[]};
+  if(args.route==="skill-authoring-list")return {drafts:revise?[completed]:[],next:""};
   if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
   if(args.route==="skill-authoring-start" && args.key) {
    starts.push(args.key);
@@ -160,7 +188,7 @@ it("restores the submitted local edits when the original revision failed while t
  sessionStorage.setItem(storage,JSON.stringify({key:attempt,input}));
  const request=vi.mocked(requestAIWorkbench);
  request.mockImplementation(async args=>{
-  if(args.route==="skill-authoring-list")return {drafts:[]};
+  if(args.route==="skill-authoring-list")return {drafts:[],next:""};
   if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
   if(args.route==="skill-authoring-recover-generation")return {key,generationKey:attempt,revision:key,state:"FAILED",
    requirement:input.requirement,billing:"released",savePending:false,savedSkillId:null,purpose:"chat-text",draft:root};
@@ -193,7 +221,7 @@ it.each(["advanced", "saved"] as const)("keeps unapplied edits after the origina
  sessionStorage.setItem(storage,JSON.stringify({key:attempt,input}));
  const request=vi.mocked(requestAIWorkbench);
  request.mockImplementation(async args=>{
-  if(args.route==="skill-authoring-list")return {drafts:[]};
+  if(args.route==="skill-authoring-list")return {drafts:[],next:""};
   if(args.route==="skill-authoring-catalog")return {skill:selected,ready:true};
   if(args.route==="skill-authoring-recover-generation")return {
    key,generationKey:attempt,revision:changed==="advanced"?otherRevision:key,state:"FAILED",requirement:input.requirement,

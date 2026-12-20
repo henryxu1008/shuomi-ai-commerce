@@ -53,7 +53,7 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
   disabled?: boolean;
   onSelect?: () => void;
   onResume?: () => void;
-  onResumeText?: (skill: AISkillAuthoringChoice) => void;
+  onResumeText?: () => void;
   onUseTextSkill?: (skill: SelectedTextSkill) => void;
   onSelectLibrary?: (v:SkillVersion) => void;
 }) {
@@ -114,7 +114,7 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
         {onSelectLibrary && <ChatLibrarySkillOptions category={category} scope={scope} authorizationKey={authorizationKey} onSelect={v=>{onSelectLibrary(v);setOpen(false);}}/>}
         <div className={styles.drawerFooter}>
           {onResume && <Button variant="outline" onClick={() => { onResume(); setOpen(false); }}>查看本会话的标题技能草稿</Button>}
-          {onResumeText && skill?.version === generalAuthoringVersion && <Button variant="outline" onClick={() => {onResumeText(skill); setOpen(false);}}>查看本会话的文字技能草稿</Button>}
+          {onResumeText && <Button variant="outline" onClick={() => {onResumeText(); setOpen(false);}}>查看本会话的文字技能草稿</Button>}
           <Button asChild variant="link"><Link href="/workbench/agents/skills/mine">管理我的技能</Link></Button>
         </div>
         </>}
@@ -166,6 +166,24 @@ export function ChatSkillTurn({scope,authorizationKey,conversation,turnKey,readO
 
 // The editor and original save/recovery endpoints remain shared by history and
 // a message card. Creation and revisions use the one Chat composer.
+function useDraftHistory(scope: AIScope, authorizationKey: string, path: string, purpose: "product-title" | "chat-text", memberId: string, enabled: boolean) {
+  const list = useInfiniteQuery({
+    queryKey: ["chat-skill-authoring-list", scope.userId, scope.organizationId, memberId, authorizationKey, path, purpose],
+    initialPageParam: "", enabled, retry: false, gcTime: 0,
+    queryFn: ({signal, pageParam}) => requestAIWorkbench({
+      route: "skill-authoring-list", method: "GET", scope, signal,
+      path: path + "?purpose=" + purpose + (pageParam ? "&after=" + pageParam : ""),
+    }),
+    getNextPageParam: page => page.next || undefined,
+  });
+  // Keep unresolved operations easy to find without making a changing state the page boundary.
+  const priority = (item: AISkillAuthoringJob) => Number(item.savePending || item.state === "READY" || item.state === "UNKNOWN");
+  const drafts = list.data?.pages.flatMap(page => page.drafts)
+    .filter(item => item.state !== "QUOTED" && (item.purpose ?? "product-title") === purpose)
+    .sort((a,b) => priority(b) - priority(a)) ?? [];
+  return {list, drafts};
+}
+
 export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJob,readOnly,onRevise,onClose}:{scope:AIScope;authorizationKey:string;conversation:string;initialJob?:AISkillAuthoringJob;readOnly?:boolean;onRevise?:(draft:AITitleSkillDraft)=>void;onClose?:()=>void}){
  const queryClient=useQueryClient();
  const path=`chat/conversations/${conversation}/skill-authoring`;
@@ -176,7 +194,7 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
  const action=useRef<AbortController|null>(null);
  const dirty=useRef(false);
  const [edited,setEdited]=useState(false);
- const list=useQuery({queryKey:["chat-skill-authoring-list",scope.userId,scope.organizationId,authorizationKey,conversation],queryFn:({signal})=>requestAIWorkbench({route:"skill-authoring-list",method:"GET",scope,path,signal}),enabled:!initialJob,retry:false,staleTime:0});
+ const {list,drafts}=useDraftHistory(scope,authorizationKey,path,"product-title","",!initialJob);
  useEffect(()=>()=>action.current?.abort(),[]);
  const editable=Boolean(draft&&job?.state==="COMPLETE"&&!readOnly&&!job.savedSkillId&&!job.savePending&&!saveCheck);
  const latest=!initialJob?.savedSkillId && recoveredRevision && recoveredRevision.job.key===job?.key
@@ -222,9 +240,12 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
  return <Card className={styles.authoringCard}>
   <header className={styles.authoringHeader}><div><h2>技能草稿</h2><p>编辑后确认保存到我的技能。</p></div>{onClose&&<Button variant="ghost" onClick={onClose}>收起</Button>}</header>
   {notice&&<p role="status">{notice}</p>}
+  {!initialJob && <>
   {list.isError&&<p role="status">暂时无法读取原草稿。 <Button variant="outline" onClick={()=>void list.refetch()}>重新读取</Button></p>}
-  {list.data?.drafts.filter(item=>item.state!=="QUOTED"&&item.purpose!=="chat-text").map(item=><Button key={item.generationKey??item.key} variant="outline" disabled={busy||saveCheck} onClick={()=>display(item)}>{item.draft?.displayName||generationStatus[item.state]}</Button>)}
-  {!initialJob&&!job&&list.isSuccess&&!list.data.drafts.length?<p>暂无草稿。可以直接在聊天中描述要创建的标题技能。</p>:null}
+  {drafts.map(item=><Button key={item.generationKey??item.key} variant="outline" disabled={busy||saveCheck} onClick={()=>display(item)}>{item.draft?.displayName||generationStatus[item.state]}</Button>)}
+  {list.hasNextPage && <Button variant="outline" disabled={busy || list.isFetching} onClick={()=>void list.fetchNextPage()}>查看更多草稿</Button>}
+  {!job&&list.isSuccess&&!drafts.length?<p>暂无草稿。可以直接在聊天中描述要创建的标题技能。</p>:null}
+  </>}
   {job&&<div className={styles.jobContent}>
    <p role="status">{job.superseded?"这次修改未覆盖当前草稿。":generationStatus[job.state]}</p>
    {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
@@ -294,10 +315,10 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   const [original, setOriginal] = useState<PendingGeneration>();
   const [pointerReady, setPointerReady] = useState(false);
   const [job, setJob] = useState<AISkillAuthoringJob>();
-  const startingSkill = selected ?? candidate;
+  const startingSkill = selected ?? (candidate?.version === generalAuthoringVersion ? candidate : undefined);
   const matchingVersion = job?.purpose === "chat-text" ? generalAuthoringVersion : 2;
   const skill = !job || startingSkill?.version === matchingVersion ? startingSkill : choices.find(choice => choice?.version === matchingVersion);
-  const general = job ? job.purpose === "chat-text" : skill?.version === generalAuthoringVersion;
+  const general = job ? job.purpose === "chat-text" : !skill || skill.version === generalAuthoringVersion;
   const [draft, setDraft] = useState<AITitleSkillDraft>();
   const [validation, setValidation] = useState<{draft: AITitleSkillDraft; valid: boolean; unavailable?: boolean}>();
   const [validationRetry, setValidationRetry] = useState(0);
@@ -305,11 +326,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const action = useRef<AbortController | null>(null);
-  const list = useQuery({
-    queryKey: ["chat-skill-authoring-list", scope.userId, scope.organizationId, memberId, authorizationKey, conversation],
-    queryFn: ({ signal }) => requestAIWorkbench({ route: "skill-authoring-list", method: "GET", scope, path, signal }),
-    retry: false, staleTime: 0,
-  });
+  const {list, drafts} = useDraftHistory(scope, authorizationKey, path, "chat-text", memberId, true);
 
   useEffect(() => {
     let live = true;
@@ -462,7 +479,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     });
   }
 
-  const others = list.data?.drafts.filter(item => item.state !== "QUOTED" && item.purpose === "chat-text" && (item.generationKey ?? item.key) !== (job?.generationKey ?? job?.key));
+  const others = drafts.filter(item => (item.generationKey ?? item.key) !== (job?.generationKey ?? job?.key));
   const genButton = (label: string) => <Button disabled={busy || !input} onClick={() => {
     if (input) startGeneration(input);
   }}>{label}</Button>;
@@ -477,6 +494,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
       <Button key={item.generationKey ?? item.key} variant="outline" disabled={busy || Boolean(pending)} onClick={() => displayJob(item)}>
         {item.state === "READY" || item.state === "UNKNOWN" ? "查看待核实的生成" : item.draft?.displayName || generalGenerationStatus[item.state]}
       </Button>)}</div> : null}
+    {list.hasNextPage && <Button variant="outline" disabled={busy || list.isFetching} onClick={() => void list.fetchNextPage()}>查看更多草稿</Button>}
     {unapplied && original && <div className={styles.draftEditor}>
       <p role="status">原草稿已在其他页面更新或保存。你可以复制这次未保存的编辑。</p>
       <label className={styles.field}>未应用的编辑<Textarea readOnly rows={8} value={[
