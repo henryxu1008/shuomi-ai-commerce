@@ -23,6 +23,14 @@ const saved={state:"saved",messageId:message,itemId,title:"Desk tray"};
 beforeEach(()=>{localStorage.clear();fixture.request.mockReset()});
 afterEach(cleanup);
 
+it("keeps the product photo picker available without the removed hint",()=>{
+ function Picker(){const photos=useProductPhotos();return <ChatProductPhotos photos={photos} disabled={false}/>;}
+ render(<Picker/>);
+ expect(screen.getByRole("button",{name:"商品图片"})).toBeEnabled();
+ expect(screen.queryByText("商品图上传后可通过链接访问。")).toBeNull();
+ expect(screen.getByLabelText("选择商品照片")).toBeEnabled();
+});
+
 it("recovers only an unfrozen save overtaken by a newer server revision",async()=>{
  const store="shuomi_chat_own_intake:"+JSON.stringify([scope.userId,scope.organizationId,member,conversation,message]);
  const url="https://product.example.test/one.png";
