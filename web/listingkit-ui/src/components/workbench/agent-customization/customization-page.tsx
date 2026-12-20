@@ -41,12 +41,34 @@ function useCommands(scope: CustomScope) {
     const context = useWorkbenchContext(), mounted = useRef(true), running = useRef(false), controllers = useRef(new Set<AbortController>());
     const pending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["agent-customization", scope.admin ? "platform" : "enterprise"], customizationPending, { storage: "session", maxLength: 300000 });
     const intent = restoreCustomization(pending.storageKey, pending.command), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
+    const [denied, setDenied] = useState(false);
     useEffect(() => { mounted.current = true; const active = controllers.current; return () => { mounted.current = false; active.forEach(c => c.abort()); }; }, []);
     const guard = context.registerOrganizationSwitchGuard;
     const locked = !pending.ready || !!pending.command || busy;
-    useEffect(() => guard?.(() => !locked && !running.current), [guard, locked]);
+    useEffect(() => guard?.(() => (!locked || denied) && !running.current), [guard, locked, denied]);
+    async function recheck(refresh?: () => void) {
+        if (running.current || !denied) return;
+        running.current = true;
+        setBusy(true);
+        try {
+            const current = await context.retry();
+            if (!mounted.current || current?.user.id !== scope.userId) return;
+            if (!scope.admin) {
+                const permissions = current.organizations.find(org => org.id === scope.organizationId)?.permissions;
+                if (current.selectionRequired || current.effectiveOrganizationId !== scope.organizationId ||
+                    !permissions?.includes("workbench.agent.read") || !permissions.includes("workbench.agent.use")) return;
+            }
+            // A platform user still needs a fresh, authorized read of the same request.
+            refresh?.();
+            setMessage("");
+            setDenied(false);
+        } finally {
+            running.current = false;
+            if (mounted.current) setBusy(false);
+        }
+    }
     async function execute(i: Intent) {
-        if (running.current || !pending.ready || scope.admin !== !!i.path)
+        if (running.current || denied || !pending.ready || scope.admin !== !!i.path)
             return null;
         running.current = true;
         setBusy(true);
@@ -78,6 +100,11 @@ function useCommands(scope: CustomScope) {
         catch (e) {
             if (!mounted.current)
                 return null;
+            if (e instanceof CustomizationError && (e.status === 401 || e.status === 403 ||
+                e.code === "IDENTITY_CONTEXT_CHANGED" || e.code === "ORGANIZATION_CONTEXT_CHANGED")) {
+                setDenied(true);
+                return null;
+            }
             setMessage(errorText(e));
             if (record && e instanceof CustomizationError && ((e.code === "CUSTOMIZATION_INVALID" && e.status === 400) || (e.code === "CUSTOMIZATION_REVISION_MISMATCH" && e.status === 412) || (e.code === "CUSTOMIZATION_NOT_FOUND" && e.status === 404))) {
                 try {
@@ -98,9 +125,15 @@ function useCommands(scope: CustomScope) {
         }
     }
     const notice = pending.error ? "无法读取原操作记录，已暂停新的提交。请保留浏览器数据并联系平台核实。" : pending.command && !intent ? "原操作尚未确认，附件载荷已无法恢复。已暂停新的提交，请在定制进度中查看并联系平台核实。" : message || (pending.command && !busy ? "原操作尚未确认，请核实同一次操作。" : "");
-    return { intent, busy, locked, message: notice, setMessage, execute };
+    return { intent, busy, locked, message: notice, setMessage, execute, denied, recheck };
 }
 type Commands = ReturnType<typeof useCommands>;
+function AccessRequired({ commands, refresh }: { commands: Commands; refresh?: () => void }) {
+    return <ConsoleState kind="unavailable" title="当前身份或权限无法核实">
+        <p>原操作仍待核实。请恢复原身份和权限后再试。</p>
+        <Button disabled={commands.busy} onClick={() => void commands.recheck(refresh)}>重新确认身份与权限</Button>
+    </ConsoleState>;
+}
 function Notice({ commands, retry, target }: {
     commands: Commands;
     retry: (intent: Intent) => void;
@@ -245,6 +278,7 @@ function RequestForm({ scope, organizationName }: {
                 setPreparing(false);
         }
     }
+    if (commands.denied) return <AccessRequired commands={commands}/>;
     if (saved)
         return <Card className={styles.success} role="status"><h2>定制需求已保存</h2><p>需求编号：{saved}</p><p>平台专员将根据提交的联系方式沟通评估。你可以在当前企业的定制进度中查看需求。</p><Button asChild><Link href={base + "/progress"}>查看已保存需求</Link></Button></Card>;
     return <><Notice commands={commands} retry={send} target={{organizationName}}/><div className={styles.formGrid}>
@@ -339,6 +373,7 @@ function RequestDetail({ scope, id, close, open }: {
         return;
     } void send({ path: "/" + id + "/progress", key: crypto.randomUUID(), body: JSON.stringify(parsed.data), version: data.request.version }); }
     const r = data?.request;
+    if (commands.denied) return <AccessRequired commands={commands} refresh={() => { setAfter(""); setReload(v => v + 1); }}/>;
     return <div className={styles.detail}><Button variant="outline" disabled={commands.busy} onClick={close}>返回需求列表</Button>
   {scope.admin && r?.id === id ? <Notice commands={commands} retry={send} target={{request: r, open}}/> : null}
   {failure ? <Failure error={failure} retry={() => setReload(v => v + 1)}/> : !r ? <ConsoleState kind="loading" title="正在读取需求与进度"/> : <>

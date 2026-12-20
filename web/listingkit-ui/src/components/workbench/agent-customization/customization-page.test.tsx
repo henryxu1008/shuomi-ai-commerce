@@ -3,13 +3,16 @@ import { webcrypto } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { CustomizationPage } from "./customization-page";
 import { freezeCustomization, forgetCustomization, restoreCustomization } from "./pending";
-const ctx = vi.hoisted(() => ({ user: { id: "member" }, effectiveOrganization: { id: "org-a", name: "企业A" }, permissions: ["workbench.agent.read", "workbench.agent.use"], roles: ["listingkit_operator"], isLoading: false, isSwitching: false, error: null, blockingError: null, selectionRequired: false }));
+const ctx = vi.hoisted(() => ({ user: { id: "member" }, effectiveOrganization: { id: "org-a", name: "企业A" }, permissions: ["workbench.agent.read", "workbench.agent.use"], roles: ["listingkit_operator"], isLoading: false, isSwitching: false, error: null, blockingError: null, selectionRequired: false, retry: vi.fn() }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ctx }));
 vi.mock("next/link", () => ({ default: ({ children, href, prefetch, ...props }: React.ComponentProps<"a"> & { prefetch?: boolean }) => {
     void prefetch;
     return <a href={href} {...props}>{children}</a>;
 } }));
-beforeEach(() => vi.stubGlobal("crypto", webcrypto));
+beforeEach(() => {
+    vi.stubGlobal("crypto", webcrypto);
+    ctx.retry.mockReset().mockResolvedValue({user: ctx.user, effectiveOrganizationId: "org-a", organizations: [{id: "org-a", permissions: ctx.permissions}]});
+});
 afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); ctx.user.id = "member"; ctx.effectiveOrganization = { id: "org-a", name: "企业A" }; ctx.permissions = ["workbench.agent.read", "workbench.agent.use"]; });
 const id = "11111111-1111-4111-8111-111111111111";
 const at = "2026-10-09T00:00:00Z";
@@ -135,6 +138,7 @@ it("retries private delivery only on its original authorized detail, including a
             const headers = new Headers(init.headers);
             posts.push({url, body: init.body, key: headers.get("Idempotency-Key"), version: headers.get("If-Match")});
             if (posts.length === 1) throw new Error("lost");
+            if (posts.length === 2) return Response.json({code:"CUSTOMIZATION_FORBIDDEN"}, {status:403});
             return Response.json({requestId: id, key: posts[0].key, stage: "DELIVERED", version: "5", at});
         }
         const request = [delivery, second].find(r => url.endsWith(r.id));
@@ -176,7 +180,48 @@ it("retries private delivery only on its original authorized detail, including a
     expect(posts[0].url).toContain("/" + id + "/progress");
     expect(posts[0].version).toBe('"4"');
     expect(posts[1]).toEqual(posts[0]);
+    const confirm = await screen.findByRole("button", {name: "重新确认身份与权限"});
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/专属交付记录|原客户需求|org-a/);
+    expect(sessionStorage.length).toBe(1);
+    denied = true;
+    fireEvent.click(confirm);
+    await screen.findByRole("button", {name: "重新读取"});
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("专属交付记录");
+    denied = false;
+    fireEvent.click(screen.getByRole("button", {name: "重新读取"}));
+    fireEvent.click(await screen.findByRole("button", retryName));
     await waitFor(() => expect(sessionStorage.length).toBe(0));
+    expect(posts[2]).toEqual(posts[0]);
+});
+
+it.each([
+    [401, "AUTHENTICATION_REQUIRED"], [403, "CUSTOMIZATION_FORBIDDEN"],
+    [409, "ORGANIZATION_CONTEXT_CHANGED"], [409, "IDENTITY_CONTEXT_CHANGED"],
+] as const)("hides enterprise inputs and requires fresh authority after %s %s", async (status, code) => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("lost"))
+        .mockResolvedValueOnce(Response.json({code}, {status}));
+    vi.stubGlobal("fetch", fetch);
+    render(<CustomizationPage mode="new"/>);
+    fill();
+    fireEvent.click(screen.getByLabelText(/我同意平台专员/));
+    fireEvent.click(screen.getByRole("button", {name:"提交定制需求"}));
+    const retry = await screen.findByRole("button", retryName);
+    const saved = sessionStorage.getItem(enterpriseSlot);
+    fireEvent.click(retry);
+    const confirm = await screen.findByRole("button", {name:"重新确认身份与权限"});
+    expect(document.body).not.toHaveTextContent(/标题需求|测试联系人/);
+    expect(screen.queryByLabelText("手机或微信 *")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(enterpriseSlot)).toBe(saved);
+    ctx.retry.mockResolvedValueOnce(null);
+    await act(async () => fireEvent.click(confirm));
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", {name:"重新确认身份与权限"}));
+    await screen.findByRole("button", retryName);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(sessionStorage.getItem(enterpriseSlot)).toBe(saved);
 });
 
 it("does not clear another pending operation when an older rejection arrives", async () => {
