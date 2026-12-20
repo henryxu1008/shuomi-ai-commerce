@@ -201,7 +201,7 @@ it("opens a read-only capability dialog with fresh facts and keeps the original 
     {id:"knowledge.context",support:"OPTIONAL",readiness:"AVAILABLE",reason:"引用企业知识仍需在执行前明确选择",observedAt:"2026-10-17T00:00:00Z"},
     {id:"platform.write",support:"NOT_SUPPORTED",readiness:"UNAVAILABLE",reason:"不提供平台写入",observedAt:"2026-10-17T00:00:00Z"},
   ]};
-  const fetch=vi.fn(async(url:unknown,init?:RequestInit)=>{void init;return Response.json(String(url).endsWith("/agents/product.content.agent")?current:{items:String(url).includes("/agents/mine?")?[entry]:[],nextCursor:""});});
+  const fetch=vi.fn(async(url:unknown,init?:RequestInit)=>{void init;return Response.json(String(url).endsWith("/agents/product.content.agent")?current:{items:String(url).includes("/agents/market?")?[entry,item]:[entry],nextCursor:""});});
   vi.stubGlobal("fetch",fetch);
   render(<AgentPage mode="mine"/>);
   const card=await screen.findByRole("article",{name:"商品内容与本地化"});
@@ -477,6 +477,130 @@ function marketEntries() {
   ].map(([agentId, parameterSchema, name]) => ({...item, name, parameterSchema, agent: {...item.agent, agentId}}));
 }
 
+function configuredContent(activation: "ENABLED" | "DISABLED") {
+  const content = marketEntries()[1];
+  return {...content, agent:{...content.agent, activation, revision:"2", activationEpoch:"1"}};
+}
+
+it("uses only visible operations for content status and configuration links without granting use", async () => {
+  installDialogMethods();
+  const content = configuredContent("ENABLED");
+  const fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+    void init;
+    const path = String(url);
+    if (path.endsWith("/agents/product.content.agent")) return Response.json(content);
+    if (path.includes("execution-modes")) return Response.json(modeFixture("product.content.agent"));
+    return Response.json({items: /\/agents\/(?:market|mine)\?/.test(path) ? [content] : [], nextCursor:""});
+  });
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<AgentPage mode="market"/>);
+  const market = await screen.findByRole("article", {name:"商品内容与本地化"});
+  expect(within(market).getByText("已启用")).toBeVisible();
+  expect(within(market).queryByText(/标题优化/)).toBeNull();
+  view.rerender(<AgentPage mode="mine"/>);
+  const mine = await screen.findByRole("article", {name:"商品内容与本地化"});
+  expect(await within(mine).findByText("已启用")).toBeVisible();
+  expect(within(mine).getByRole("button", {name:"暂不可用"})).toBeDisabled();
+  expect(within(mine).queryByRole("combobox")).toBeNull();
+  fireEvent.click(within(mine).getByRole("button", {name:"能力配置"}));
+  const dialog = within(screen.getByRole("dialog", {name:"智能体能力配置"}));
+  await dialog.findByRole("link", {name:"管理权限与模板"});
+  expect(dialog.queryByRole("link", {name:"标题优化配置与历史"})).toBeNull();
+  view.rerender(<AgentPage mode="mine" id="product.content.agent"/>);
+  await screen.findByRole("button", {name:"停用智能体"});
+  expect(screen.queryByRole("link", {name:"标题优化配置与历史"})).toBeNull();
+  expect(fetch.mock.calls.every(([url, init])=>!String(url).includes("product.title.agent") && (!init?.method || init.method==="GET"))).toBe(true);
+});
+
+it.each([false, true])("counts a stopped content operation with no active sibling (title listed %s)", async (listed) => {
+  const stopped = configuredContent("DISABLED");
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown) => Response.json({
+    items:listed && String(url).includes("/agents/market?") ? [item, stopped] : [stopped], nextCursor:"",
+  })));
+  render(<AgentPage mode="mine"/>);
+  fireEvent.click(await screen.findByRole("button", {name:"已停用 1"}));
+  const card = within(screen.getByRole("article", {name:"商品内容与本地化"}));
+  expect(card.getByText("已停用")).toBeVisible();
+  expect(card.queryByRole("link", {name:"进入使用"})).toBeNull();
+});
+
+it("keeps enabled siblings in picker status but targets only the unconfigured operation", async () => {
+  installDialogMethods();
+  const content = {...configuredContent("ENABLED"), canUse:true};
+  const [research, selection] = selectionOperations();
+  const activeResearch = {...research, agent:{...research.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}};
+  vi.stubGlobal("fetch", vi.fn(async (url: unknown) => Response.json({
+    items:String(url).includes("/agents/market?") ? [item, content, activeResearch, selection] : [content, activeResearch],
+    nextCursor:"",
+  })));
+  render(<AgentPage mode="mine"/>);
+  const mine = await screen.findByRole("article", {name:"商品内容与本地化"});
+  expect(await within(mine).findByText("部分已启用")).toBeVisible();
+  expect(within(mine).getByRole("link", {name:"进入使用"})).toHaveAttribute("href","/workbench/data/mine?view=own");
+  fireEvent.click(screen.getByRole("button", {name:"启用智能体"}));
+  const picker = within(screen.getByRole("dialog", {name:"启用当前企业智能体"}));
+  const card = within(await picker.findByRole("article", {name:"商品内容与本地化"}));
+  expect(card.getByText("部分已启用")).toBeVisible();
+  expect(card.getByRole("link", {name:"前往启用"})).toHaveAttribute("href","/workbench/agents/mine/product.title.agent");
+  expect(picker.getByRole("link", {name:"独立商品对比"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
+  expect(picker.queryByRole("link", {name:"项目资料分析"})).toBeNull();
+});
+
+it.each(["market","mine"] as const)("keeps split %s operations unverified on both pages", async (mode) => {
+  const title = {...item, agent:{...item.agent,activation:"DISABLED",revision:"2",activationEpoch:"1"}};
+  vi.stubGlobal("fetch", vi.fn(async (url:unknown) => Response.json(String(url).includes("cursor=second")
+    ? {items:[title],nextCursor:""} : {items:[configuredContent("ENABLED")],nextCursor:"second"})));
+  render(<AgentPage mode={mode}/>);
+  const first = await screen.findByRole("article", {name:"商品内容与本地化"});
+  expect(within(first).getByText("部分状态待核实")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name:"下一页"}));
+  await screen.findByRole("button", {name:"返回智能体首页"});
+  const last = await screen.findByRole("article", {name:"商品内容与本地化"});
+  expect(within(last).getByText("部分状态待核实")).toBeVisible();
+});
+
+it.each(["unavailable", "incomplete"] as const)("does not infer a hidden operation from an %s directory", async (failure) => {
+  installDialogMethods();
+  const stopped = configuredContent("DISABLED");
+  const fetch = vi.fn(async (url: unknown) => {
+    const path = String(url);
+    if (path.endsWith("/agents/product.content.agent")) return Response.json(stopped);
+    if (path.includes("/agents/market?")) return failure === "unavailable"
+      ? Response.json({code:"UNAVAILABLE"}, {status:503})
+      : Response.json({items:[stopped],nextCursor:"more"});
+    return Response.json({items:[stopped],nextCursor:""});
+  });
+  vi.stubGlobal("fetch",fetch);
+  render(<AgentPage mode="mine"/>);
+  const card = within(await screen.findByRole("article", {name:"商品内容与本地化"}));
+  fireEvent.click(card.getByRole("button", {name:"能力配置"}));
+  await screen.findByRole("link", {name:"管理权限与模板"});
+  expect(card.getByText("部分状态待核实")).toBeVisible();
+  expect(screen.getByRole("button", {name:"已停用 0"})).toBeVisible();
+  expect(screen.queryByRole("link", {name:"标题优化配置与历史"})).toBeNull();
+});
+
+it("discards a previous enterprise's delayed full catalog when verifying a missing operation", async () => {
+  const content = configuredContent("ENABLED");
+  let finish!:(response:Response)=>void;
+  const delayed = new Promise<Response>(resolve=>{finish=resolve;});
+  const fetch = vi.fn(async (url: unknown, init?: RequestInit) => {
+    if (String(url).includes("/agents/market?") && new Headers(init?.headers).get("X-Expected-Organization-ID")==="org-a") return delayed;
+    return Response.json({items:[content],nextCursor:""});
+  });
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<AgentPage mode="mine"/>);
+  await screen.findByText("部分状态待核实");
+  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).includes("/agents/market?"))).toBe(true));
+  scope.effectiveOrganization={id:"org-b",name:"企业B"};
+  view.rerender(<AgentPage mode="mine"/>);
+  const current = within(await screen.findByRole("article", {name:"商品内容与本地化"}));
+  expect(await current.findByText("已启用")).toBeVisible();
+  await act(async()=>finish(Response.json({items:[content,item],nextCursor:""})));
+  expect(current.getByText("已启用")).toBeVisible();
+  expect(current.queryByText("部分已启用")).toBeNull();
+});
+
 function selectionOperations() {
   const research={...item,name:"研究证据分析智能体",parameterSchema:"market-research-config-v1",agent:{...item.agent,agentId:"product.research.agent"},capabilities:[{id:"product.research.inspect",support:"REQUIRED",readiness:"AVAILABLE",reason:"",observedAt:"2026-11-03T00:00:00Z"}]};
   const comparison={...marketEntries()[5],capabilities:[{id:"product.selection.inspect",support:"REQUIRED",readiness:"AVAILABLE",reason:"",observedAt:"2026-11-03T00:00:00Z"}]};
@@ -547,13 +671,14 @@ it.each(["product.research.agent","product.selection.agent"])("enables only the 
       return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:"enable",agentId,revision:"1",noop:false,committedAt:"2026-11-03T00:00:00Z"});
     }
     if(path.includes("execution-modes"))return Response.json(modeFixture(agentId));
+    if(path.includes("/agents/market?"))return Response.json({items:selectionOperations(),nextCursor:""});
     if(path.endsWith(`/agents/${agentId}`))return Response.json(enabled?{...original,agent:{...original.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}}:original);
     return Response.json({items:[],nextCursor:""});
   });
   vi.stubGlobal("fetch",fetch);
   render(<AgentPage mode="mine" id={agentId}/>);
   expect(await screen.findByRole("link",{name:"项目资料分析配置与历史"})).toHaveAttribute("href","/workbench/agents/mine/product.research.agent");
-  expect(screen.getByRole("link",{name:"独立商品对比配置与历史"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
+  expect(await screen.findByRole("link",{name:"独立商品对比配置与历史"})).toHaveAttribute("href","/workbench/agents/mine/product.selection.agent");
   fireEvent.click(screen.getByRole("button",{name:"启用到当前企业"}));
   await waitFor(()=>expect(screen.getByText(/^已启用 ·/)).toBeInTheDocument());
   const writes=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
@@ -688,6 +813,7 @@ it("retains separate title and localization configuration and history routes in 
   const content = {...marketEntries()[1],canConfigure:false,agent:{...marketEntries()[1].agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}};
   vi.stubGlobal("fetch",vi.fn(async(url:unknown)=>{
     if(String(url).includes("execution-modes"))return Response.json(modeFixture("product.content.agent",false));
+    if(String(url).includes("/agents/market?"))return Response.json({items:[content,item],nextCursor:""});
     return Response.json(String(url).endsWith("/agents/product.content.agent")?content:{items:[],nextCursor:""});
   }));
   render(<AgentPage mode="mine" id="product.content.agent"/>);

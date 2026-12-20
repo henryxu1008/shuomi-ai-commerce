@@ -26,18 +26,47 @@ const agentGroups: readonly {
   { id: "shop-diagnosis", agentIds: ["shop.operations-diagnosis.agent"], category: "运营", summary: "经营事实诊断 · 有引用建议" },
 ];
 
-export function groupAgentEntries(entries: readonly CatalogEntry[]) {
+function operationsFor(ids: readonly AgentId[], entries: readonly CatalogEntry[]) {
+  return ids.flatMap(id => entries.filter(entry => entry.agent.agentId === id));
+}
+
+export function needsGroupCatalog(entries: readonly CatalogEntry[]) {
+  return agentGroups.some(group => {
+    const count = operationsFor(group.agentIds, entries).length;
+    return count > 0 && count < group.agentIds.length;
+  });
+}
+
+export function groupAgentEntries(entries: readonly CatalogEntry[], catalog?: readonly CatalogEntry[]) {
   return agentGroups.flatMap(group => {
-    const operations = group.agentIds.flatMap(id => entries.filter(entry => entry.agent.agentId === id));
-    return operations.length ? [{...group, name:group.name ?? operations[0].name, description:group.description ?? operations[0].description, entries:operations}] : [];
+    const operations = operationsFor(group.agentIds, entries);
+    if (!operations.length) return [];
+    // Mine omits never-enabled operations. Only a complete market result can
+    // distinguish those from a narrower catalog. Keep actions on this page.
+    const visible = catalog && operations.every(op => catalog.some(entry => entry.agent.agentId === op.agent.agentId))
+      ? operationsFor(group.agentIds, catalog) : [];
+    const singleContent = group.id === "product-content" && visible.length === 1;
+    const known = [...operations, ...visible.filter(entry => entry.agent.activation === "NOT_ENABLED" &&
+      !operations.some(op => op.agent.agentId === entry.agent.agentId))];
+    const status = groupActivation({
+      agentIds:singleContent ? [operations[0].agent.agentId] : group.agentIds,
+      entries:known,
+    });
+    return [{
+      ...group, name:group.name ?? operations[0].name, entries:operations, status,
+      description:singleContent ? operations[0].description : group.description ?? operations[0].description,
+      summary:singleContent ? (operations[0].agent.agentId === "product.content.agent" ? "内容完善与本地化" : "标题优化") : group.summary,
+    }];
   });
 }
 
 export function groupActivation(group: { agentIds: readonly AgentId[]; entries: readonly CatalogEntry[] }) {
   const enabled = group.entries.filter(entry => entry.agent.activation === "ENABLED").length;
   const complete = group.entries.length === group.agentIds.length;
-  const disabled = complete && group.entries.every(entry => entry.agent.activation === "DISABLED");
-  return {active:enabled > 0, disabled, label:enabled === group.agentIds.length ? "已启用" : enabled ? "部分已启用" : !complete ? "部分状态待核实" : disabled ? "已停用" : "尚未启用"};
+  const disabled = complete && !enabled && group.entries.some(entry => entry.agent.activation === "DISABLED");
+  const label = !complete ? "部分状态待核实" : enabled === group.agentIds.length ? "已启用"
+    : enabled ? "部分已启用" : disabled ? "已停用" : "尚未启用";
+  return {active:enabled > 0, disabled, label};
 }
 
 export const selectionOperationLinks = [

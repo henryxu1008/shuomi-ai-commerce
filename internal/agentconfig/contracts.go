@@ -192,7 +192,7 @@ type CatalogReader interface {
 }
 type Repository interface {
 	ReadAgent(context.Context, agent.Scope, string) (OrganizationAgent, error)
-	ListAgents(context.Context, agent.Scope, string, string, int) ([]OrganizationAgent, string, error)
+	ListAgents(context.Context, agent.Scope, []string, string, string, int) ([]OrganizationAgent, string, error)
 	Templates(context.Context, agent.Scope, string, string, string, int) ([]Template, string, error)
 	ReadTemplate(context.Context, agent.Scope, string, string, uint64) (Template, error)
 	Execute(context.Context, Command, ...func(context.Context) error) (Receipt, error)

@@ -8,13 +8,14 @@ import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { ConsoleState } from "../console/console-page";
 import styles from "./agent-market.module.css";
 
-import { agentCategories as categories, groupAgentEntries, groupActivation, type AgentCategory as Category } from "./agent-responsibilities";
+import { agentCategories as categories, groupAgentEntries, type AgentCategory as Category } from "./agent-responsibilities";
 import { SelectionOperationLinks } from "./selection-operation-links";
 import { matchingResearchEntries, ResearchEntries } from "./research-entries";
 import { AgentCatalogSearch, matchesAgentKeyword } from "./agent-catalog-search";
 
-export function AgentMarket({ entries, research, catalogNotice, pageScoped = false, pagination }: {
+export function AgentMarket({ entries, research, catalogNotice, pageScoped = false, pagination, activationOnly = false }: {
   entries: readonly CatalogEntry[];
+  activationOnly?: boolean;
   research?: { enabled: boolean; permissions: readonly string[] };
   catalogNotice?: ReactNode;
   pageScoped?: boolean;
@@ -23,7 +24,8 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
   const [category, setCategory] = useState<Category>("全部");
   const [keyword, setKeyword] = useState("");
   const prefix = useId();
-  const cards = groupAgentEntries(entries).filter(group =>
+  const cards = groupAgentEntries(entries, pageScoped ? undefined : entries).filter(group =>
+    (!activationOnly || group.entries.some(entry => entry.agent.activation !== "ENABLED")) &&
     (!research || group.id !== "product-selection") &&
     (category === "全部" || category === group.category) &&
     matchesAgentKeyword(keyword, group.name, group.description, group.summary),
@@ -51,11 +53,11 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
       {cards.length || researchCards.length ? <div className={styles.grid}>
         {research && researchCards.length ? <ResearchEntries enabled={research.enabled} permissions={research.permissions} entries={entries} visible={researchCards} /> : null}
         {cards.map(card => {
-          const enabled = card.entries.filter(entry => entry.agent.activation === "ENABLED").length;
-          const status = groupActivation(card).label;
-          const target = card.entries.find(entry => entry.canConfigure) ?? card.entries[0];
-          const href = enabled ? "/workbench/agents/mine" : "/workbench/agents/mine/" + target.agent.agentId;
-          const action = enabled ? "前往我的智能体" : target.canConfigure ? "前往启用" : "查看智能体";
+          const candidates = activationOnly ? card.entries.filter(entry => entry.agent.activation !== "ENABLED") : card.entries;
+          const target = candidates.find(entry => entry.canConfigure) ?? candidates[0];
+          const manage = !activationOnly && card.status.active;
+          const href = manage ? "/workbench/agents/mine" : "/workbench/agents/mine/" + target.agent.agentId;
+          const action = manage ? "前往我的智能体" : target.canConfigure ? "前往启用" : "查看智能体";
           const heading = prefix + "-" + card.id;
           return <Card key={card.id} role="article" aria-labelledby={heading} className={styles.card} data-category={card.category}>
             <div className={styles.copy}>
@@ -64,8 +66,8 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
               <p className={styles.summary}>{card.summary}</p>
             </div>
             <div className={styles.actions}>
-              <span className={styles.activation} data-enabled={enabled > 0}>{status}</span>
-              {card.id === "product-selection" ? <SelectionOperationLinks className={styles.operationLinks} configuration={false} agentIds={card.entries.map(entry=>entry.agent.agentId)}/> : <Link href={href} prefetch={false} className={styles.action}>{action}</Link>}
+              <span className={styles.activation} data-enabled={card.status.active}>{card.status.label}</span>
+              {card.id === "product-selection" ? <SelectionOperationLinks className={styles.operationLinks} configuration={false} agentIds={candidates.map(entry=>entry.agent.agentId)}/> : <Link href={href} prefetch={false} className={styles.action}>{action}</Link>}
             </div>
           </Card>;
         })}

@@ -288,11 +288,11 @@ func (s *Store) ReadTemplate(ctx context.Context, scope agent.Scope, agentID, id
 	}
 	return templateView(s.db.WithContext(ctx), r, int64(v))
 }
-func (s *Store) ListAgents(ctx context.Context, scope agent.Scope, cursor, activation string, size int) ([]agentconfig.OrganizationAgent, string, error) {
+func (s *Store) ListAgents(ctx context.Context, scope agent.Scope, visible []string, cursor, activation string, size int) ([]agentconfig.OrganizationAgent, string, error) {
 	if !scopeOK(scope) || size < 1 || size > 100 || (cursor != "" && !agent.ValidID(cursor)) || (activation != "" && activation != "ENABLED" && activation != "DISABLED") {
 		return nil, "", agentconfig.ErrInvalid
 	}
-	q := s.db.WithContext(ctx).Where("organization_id=? AND agent_id>?", scope.OrganizationID, cursor)
+	q := s.db.WithContext(ctx).Where("organization_id=? AND agent_id IN ? AND agent_id>?", scope.OrganizationID, visible, cursor)
 	if activation != "" {
 		q = q.Where("activation=?", activation)
 	}

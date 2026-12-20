@@ -45,8 +45,9 @@ function readiness(entries: readonly CatalogEntry[]) {
   return "当前不能执行，请在能力配置中查看原因。";
 }
 
-export function AgentMine({ entries, scope, pageScoped, pagination }: {
+export function AgentMine({ entries, scope, catalog, pageScoped, pagination }: {
   entries: readonly CatalogEntry[];
+  catalog?: readonly CatalogEntry[];
   scope: ConfigurationScope;
   pageScoped: boolean;
   pagination?: ReactNode;
@@ -64,11 +65,11 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
     }
   },[capability]);
   const { permissions } = useWorkbenchContext();
-  const groups = groupAgentEntries(entries);
-  const enabled = groups.filter(group => groupActivation(group).active).length;
-  const disabled = groups.filter(group => groupActivation(group).disabled).length;
+  const groups = groupAgentEntries(entries, catalog);
+  const enabled = groups.filter(group => group.status.active).length;
+  const disabled = groups.filter(group => group.status.disabled).length;
   const visible = groups.filter(group =>
-    (filter === "ALL" || (filter === "ENABLED" ? groupActivation(group).active : groupActivation(group).disabled)) &&
+    (filter === "ALL" || (filter === "ENABLED" ? group.status.active : group.status.disabled)) &&
     matchesAgentKeyword(keyword, group.name, group.description, group.summary),
   );
   const canConfigure = permissions.includes("workbench.agent.configure");
@@ -85,7 +86,7 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
     <div className={styles.layout}>
       <div className={styles.cards}>
         {visible.map(group => {
-          const activation = groupActivation(group);
+          const activation = group.status;
           const configuration = group.entries.find(entry=>entry.agent.agentId===operations[group.id])
             ?? group.entries.find(entry=>entry.agent.activation==="ENABLED" && entry.canUse)
             ?? group.entries.find(entry=>entry.agent.activation==="ENABLED") ?? group.entries[0];
@@ -131,7 +132,7 @@ export function AgentMine({ entries, scope, pageScoped, pagination }: {
       </aside>
     </div>
     {picker && <ActivationPicker scope={scope} onClose={()=>setPicker(false)}/>}
-    {capability && <AgentCapabilityDialog key={capability} scope={scope} agentId={capability} onClose={()=>setCapability(null)}/>}
+    {capability && <AgentCapabilityDialog key={capability} scope={scope} agentId={capability} catalog={catalog ?? entries} onClose={()=>setCapability(null)}/>}
   </section>;
 }
 
@@ -146,11 +147,12 @@ function ActivationPicker({scope,onClose}:{scope:ConfigurationScope;onClose:()=>
     element?.showModal();
     return ()=>{element?.close();if(previous instanceof HTMLElement && previous.isConnected)previous.focus();};
   },[]);
-  const entries = result.data?.items.filter(entry=>entry.agent.activation!=="ENABLED") ?? [];
+  const hasCandidates = result.data?.items.some(entry=>entry.agent.activation!=="ENABLED");
+  const pageScoped = Boolean(cursor || result.data?.nextCursor);
   return <dialog ref={dialog} className={`${sharedStyles.dialog} ${styles.picker}`} aria-labelledby={`${id}-title`} onCancel={event=>{event.preventDefault();onClose();}}>
     <div className={styles.pickerHeader}><h2 id={`${id}-title`}>启用当前企业智能体</h2><Button variant="outline" size="sm" onClick={onClose}>关闭</Button></div>
     <p>选择智能体后进入本企业的配置页，确认后启用。已启用的操作继续保留原配置。</p>
-    {result.error ? <ConsoleState kind="error" title="可启用智能体暂时不可用"><p>{configurationError(result.error)}</p><Button onClick={()=>setNonce(value=>value+1)}>重新读取目录</Button></ConsoleState> : !result.data ? <ConsoleState kind="loading" title="正在读取可启用智能体"/> : entries.length ? <AgentMarket entries={entries}/> : <ConsoleState kind="empty" title={cursor||result.data.nextCursor ? "本页没有待启用的智能体" : "当前没有待启用的智能体"}/>}
+    {result.error ? <ConsoleState kind="error" title="可启用智能体暂时不可用"><p>{configurationError(result.error)}</p><Button onClick={()=>setNonce(value=>value+1)}>重新读取目录</Button></ConsoleState> : !result.data ? <ConsoleState kind="loading" title="正在读取可启用智能体"/> : hasCandidates ? <AgentMarket entries={result.data.items} activationOnly pageScoped={pageScoped}/> : <ConsoleState kind="empty" title={pageScoped ? "本页没有待启用的智能体" : "当前没有待启用的智能体"}/>}
     {cursor || result.data?.nextCursor ? <nav aria-label="可启用智能体分页" className={styles.pickerPages}>{cursor ? <Button variant="outline" onClick={()=>setCursor("")}>返回目录首页</Button> : null}{result.data?.nextCursor ? <Button variant="outline" onClick={()=>setCursor(result.data!.nextCursor)}>下一页目录</Button> : null}</nav> : null}
   </dialog>;
 }
