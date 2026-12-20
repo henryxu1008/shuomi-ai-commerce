@@ -2727,7 +2727,7 @@ it("preserves the project and acquisition context when going from a conversation
  fixture.search.set("projectTask","1");
  fixture.search.set("operationId",operationId);
  fixture.search.set("skillAuthoring","0");
- fixture.skillRequest.mockImplementation(async(_scope,path)=>({items:path==="organization/candidates"?[{
+ fixture.skillRequest.mockImplementation(async(_scope,path)=>({items:path==="organization/candidates"||path==="organization/candidates?skillId="+operationId+"&version=2&digest="+"a".repeat(64)?[{
   skill:{id:operationId,owner:{kind:"PLATFORM",id:"official"}},version:2,
   package:{target:"product-title",name:"保留型号的标题技能",description:"验收技能",digest:"a".repeat(64)}
  }]:[]}));

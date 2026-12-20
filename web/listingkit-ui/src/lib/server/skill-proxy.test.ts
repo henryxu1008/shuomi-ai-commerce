@@ -27,3 +27,25 @@ it("forwards only the empty official install command and validates the server re
  const r=await proxySkill(request({}),"token","alice");expect(r.status).toBe(200);expect(fetch).toHaveBeenCalledTimes(1);
  expect((await proxySkill(request({files:[],owner:"PLATFORM"}),"token","alice")).status).toBe(400);expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each(["candidates","image-candidates"])("forwards only a complete, scoped %s selection and rejects mismatched metadata", async (path) => {
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://service.test/api/v1");
+ const id="11111111-1111-4111-8111-111111111111",digest="c".repeat(64),time="2026-10-11T00:00:00Z";
+ const item={skill:{id,owner:{kind:"PLATFORM",id:"official"},creator:"alice",headVersion:3,revision:3,createdAt:time,updatedAt:time},version:2,state:"ENABLED",visibility:"SHARED",allowCopy:false,allowExport:false,createdAt:time,
+  package:{name:"method",description:"整理",target:path==="candidates"?"product-title":"product-image",digest,files:null}};
+ const url="/workbench/skills/organization/"+path,query="?skillId="+id+"&version=2&digest="+digest;
+ const get=(suffix:string)=>proxySkill(new Request("http://app.test/api"+url+suffix,{headers:{"X-Expected-User-ID":"alice","X-Expected-Organization-ID":"org-a",cookie:"shuomi_effective_organization=org-a"}}),"token","alice");
+ const fetch=vi.fn().mockResolvedValueOnce(Response.json({items:[item]})).mockResolvedValueOnce(Response.json({items:[]}));vi.stubGlobal("fetch",fetch);
+ for(const bad of ["?version=2","?skillId="+id+"&version=2",query+"&digest="+digest,query.replace("=2","=02"),query+"&owner=official",query.slice(0,-1)]){
+  expect((await get(bad)).status).toBe(400);
+ }
+ expect(fetch).not.toHaveBeenCalled();
+ expect((await get(query)).status).toBe(200);
+ expect(fetch.mock.calls[0][0]).toBe("http://service.test/api/v1"+url+query);
+ expect(new Headers(fetch.mock.calls[0][1].headers).get("X-Requested-Organization-ID")).toBe("org-a");
+ expect((await get("")).status).toBe(200);
+ for(const items of [[{...item,version:3}],[{...item,package:{...item.package,digest:"d".repeat(64)}}],[item,item],[{...item,visibility:"PRIVATE"}]]){
+  fetch.mockResolvedValueOnce(Response.json({items}));
+  expect((await get(query)).status).toBe(503);
+ }
+});

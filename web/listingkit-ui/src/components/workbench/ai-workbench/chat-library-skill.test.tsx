@@ -48,7 +48,11 @@ it("allows another product after reselecting the same skill and keeps both origi
  const secondPath=skillLaunchHref("/workbench/data/mine/own/66666666-6666-4666-8666-666666666666/optimize?agent_key=77777777-7777-4777-8777-777777777777&agent_actor=actor&agent_org=org",launch);
  rememberChatSkillLocation(launch,secondPath);
  returned.unmount();
+ f.skills.mockResolvedValue({items:[]});
  render(tree);
+ await screen.findByText(/所选版本已停用或当前不可用/);
+ expect(f.skills.mock.calls.at(-1)?.[1]).toBe("organization/candidates?skillId="+chosen.skill.id+"&version="+chosen.version+"&digest="+chosen.package.digest);
+ expect(screen.queryByRole("link",{name:"选择另一件商品"})).toBeNull();
  expect(await screen.findByRole("link",{name:/第 2 次/})).toHaveAttribute("href",secondPath);
  expect(screen.getByRole("link",{name:/第 1 次/})).toHaveAttribute("href",firstPath);
  sessionStorage.clear();

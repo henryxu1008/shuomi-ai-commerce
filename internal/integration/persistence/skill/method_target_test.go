@@ -29,7 +29,7 @@ func TestImageMethodsRequireTheirOwnActivationTargetAndSharedOwner(t *testing.T)
 		require.NoError(t, err)
 	}
 	for _, target := range []string{d.TitleTarget, d.ImageTarget} {
-		items, err := s.CandidatesForTarget(ctx, p, target)
+		items, err := s.CandidatesForTarget(ctx, p, target, nil)
 		require.NoError(t, err)
 		require.Len(t, items, 3)
 		for _, v := range items {
@@ -41,6 +41,9 @@ func TestImageMethodsRequireTheirOwnActivationTargetAndSharedOwner(t *testing.T)
 				require.NoError(t, err)
 				_, err = s.ResolveSelectionForTarget(ctx, p, old.Metadata.ID, 1, old.Package.Digest, d.ImageTarget)
 				require.ErrorIs(t, err, d.ErrInvalid)
+				unusable, err := s.CandidatesForTarget(ctx, p, target, &d.CandidateSelection{ID: old.Metadata.ID, Version: 1, Digest: old.Package.Digest})
+				require.NoError(t, err)
+				require.Empty(t, unusable, "an old image method without a visual brief is not a new plan candidate")
 				_, held, err := s.AcquireUseForTarget(ctx, p, old.Ref(), d.ImageTarget)
 				require.NoError(t, err)
 				held()
@@ -85,7 +88,7 @@ func TestImageMethodsRequireTheirOwnActivationTargetAndSharedOwner(t *testing.T)
 			require.Error(t, e)
 		}
 	}
-	_, err = s.CandidatesForTarget(ctx, p, "arbitrary-target")
+	_, err = s.CandidatesForTarget(ctx, p, "arbitrary-target", nil)
 	require.ErrorIs(t, err, d.ErrInvalid)
 }
 
@@ -102,7 +105,7 @@ func TestImageMethodBatchUsesOneConnectionAndReturnsItOnCancel(t *testing.T) {
 		AgentID: agentconfig.ImageAgentID, Operation: "enable", Absent: true,
 	})
 	require.NoError(t, err)
-	methods, err := s.CandidatesForTarget(ctx, p, d.ImageTarget)
+	methods, err := s.CandidatesForTarget(ctx, p, d.ImageTarget, nil)
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(methods), 2)
 	pool, err := db.DB()
@@ -133,7 +136,7 @@ func TestImageMethodSnapshotRechecksExactSkillWithOneConnection(t *testing.T) {
 		Input: agentconfig.TemplateInput{Name: "Test image template", TargetPlatform: "product", Image: &parameters},
 	})
 	require.NoError(t, err)
-	methods, err := skills.CandidatesForTarget(ctx, principal, d.ImageTarget)
+	methods, err := skills.CandidatesForTarget(ctx, principal, d.ImageTarget, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, methods)
 	ref := methods[0].Ref()
@@ -160,4 +163,71 @@ func TestImageMethodSnapshotRechecksExactSkillWithOneConnection(t *testing.T) {
 	_, err = cfg.PrepareImageConfiguration(ctx, start)
 	require.ErrorIs(t, err, d.ErrConflict)
 	require.Zero(t, pool.Stats().InUse)
+}
+
+func TestExactCandidateBeyondOrdinaryLimitStillRequiresCurrentAdmission(t *testing.T) {
+	ctx := context.Background()
+	db, store := fixture(t)
+	require.NoError(t, store.PrepareOfficial(ctx))
+	p := d.Principal{UserID: "alice", OrganizationID: "org-a", MemberID: "member-a", UseOrganization: true}
+	for _, target := range []string{d.TitleTarget, d.ImageTarget} {
+		t.Run(target, func(t *testing.T) {
+			items, err := store.CandidatesForTarget(ctx, p, target, nil)
+			require.NoError(t, err)
+			require.NotEmpty(t, items)
+			v := items[0]
+			selected := d.CandidateSelection{ID: v.Metadata.ID, Version: v.Number, Digest: v.Package.Digest}
+			// Keep the selected version enabled behind 50 newer versions of the very same skill.
+			require.NoError(t, db.Exec(`INSERT INTO skill_capability.versions
+				(skill_id,version,files,digest,state,visibility,allow_copy,allow_export,created_at)
+				SELECT skill_id,version+n,files,digest,state,visibility,allow_copy,allow_export,created_at
+				FROM skill_capability.versions CROSS JOIN generate_series(1,50) n
+				WHERE skill_id=? AND version=?`, selected.ID, selected.Version).Error)
+			require.NoError(t, db.Exec("UPDATE skill_capability.skills SET head_version=? WHERE id=?", selected.Version+50, selected.ID).Error)
+			items, err = store.CandidatesForTarget(ctx, p, target, nil)
+			require.NoError(t, err)
+			require.Len(t, items, 50)
+			for _, item := range items {
+				require.NotEqual(t, v.Ref(), item.Ref())
+			}
+			check := func(p d.Principal, target string, selection d.CandidateSelection, eligible bool) {
+				t.Helper()
+				items, err := store.CandidatesForTarget(ctx, p, target, &selection)
+				require.NoError(t, err)
+				if !eligible {
+					require.Empty(t, items)
+					return
+				}
+				require.Len(t, items, 1)
+				require.Equal(t, selected.ID, items[0].Metadata.ID)
+				require.Equal(t, selected.Version, items[0].Number)
+				require.Equal(t, selected.Digest, items[0].Package.Digest)
+				require.Nil(t, items[0].Package.Files)
+			}
+			check(p, target, selected, true)
+			otherTarget := d.ImageTarget
+			if target == otherTarget {
+				otherTarget = d.TitleTarget
+			}
+			check(p, otherTarget, selected, false)
+			wrong := selected
+			wrong.Digest = strings.Repeat("f", 64)
+			check(p, target, wrong, false)
+			wrong = selected
+			wrong.Version += 51
+			check(p, target, wrong, false)
+			require.NoError(t, db.Exec("UPDATE skill_capability.skills SET owner_kind='ORGANIZATION',owner_id=? WHERE id=?", p.OrganizationID, selected.ID).Error)
+			check(p, target, selected, true)
+			other := p
+			other.OrganizationID = "org-b"
+			check(other, target, selected, false)
+			require.NoError(t, db.Exec("UPDATE skill_capability.versions SET visibility='PRIVATE' WHERE skill_id=? AND version=?", selected.ID, selected.Version).Error)
+			check(p, target, selected, false)
+			require.NoError(t, db.Exec("UPDATE skill_capability.versions SET visibility='SHARED',state='DISABLED' WHERE skill_id=? AND version=?", selected.ID, selected.Version).Error)
+			check(p, target, selected, false)
+			require.NoError(t, db.Exec("UPDATE skill_capability.skills SET owner_kind='USER',owner_id=? WHERE id=?", p.UserID, selected.ID).Error)
+			require.NoError(t, db.Exec("UPDATE skill_capability.versions SET state='ENABLED' WHERE skill_id=?", selected.ID).Error)
+			check(p, target, selected, false)
+		})
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	strict "sigs.k8s.io/json"
 	"strconv"
 	"strings"
@@ -185,7 +186,7 @@ func (h *Handler) serve(c *gin.Context, s routeSpec) {
 		Failure(c, d.ErrInvalid)
 		return
 	}
-	if s.operation != "list" && s.operation != "candidates" && c.Request.URL.RawQuery != "" {
+	if s.operation != "list" && s.operation != "candidates" && s.operation != "image-candidates" && c.Request.URL.RawQuery != "" {
 		Failure(c, d.ErrInvalid)
 		return
 	}
@@ -284,23 +285,10 @@ func (h *Handler) serve(c *gin.Context, s routeSpec) {
 	case "shares", "share", "read-shared", "decide-share", "withdraw":
 		h.share(c, s)
 	case "candidates", "image-candidates":
-		query := c.Request.URL.Query()
-		for name, values := range query {
-			if name != "target" || len(values) != 1 {
-				Failure(c, d.ErrInvalid)
-				return
-			}
-		}
-		target := d.TitleTarget
-		if values, ok := query["target"]; ok {
-			target = values[0]
-		}
-		if s.operation == "image-candidates" {
-			if c.Request.URL.RawQuery != "" {
-				Failure(c, d.ErrInvalid)
-				return
-			}
-			target = d.ImageTarget
+		target, selected, err := candidateQuery(c.Request.URL.RawQuery, s.operation == "image-candidates")
+		if err != nil {
+			Failure(c, err)
+			return
 		}
 		service := h.Service
 		if target == d.ImageTarget {
@@ -310,7 +298,7 @@ func (h *Handler) serve(c *gin.Context, s routeSpec) {
 				return
 			}
 		}
-		items, e := service.CandidatesForTarget(ctx, target)
+		items, e := service.CandidatesForTarget(ctx, target, selected)
 		if e != nil {
 			Failure(c, e)
 			return
@@ -321,4 +309,29 @@ func (h *Handler) serve(c *gin.Context, s routeSpec) {
 	default:
 		Failure(c, d.ErrInvalid)
 	}
+}
+
+func candidateQuery(raw string, image bool) (string, *d.CandidateSelection, error) {
+	query, err := url.ParseQuery(raw)
+	if err != nil || raw != "" && len(query) == 0 {
+		return "", nil, d.ErrInvalid
+	}
+	target := d.TitleTarget
+	if image {
+		target = d.ImageTarget
+	} else if values, ok := query["target"]; ok && len(values) == 1 {
+		target = values[0]
+		query.Del("target")
+	}
+	if len(query) == 0 {
+		return target, nil, nil
+	}
+	if len(query) != 3 || len(query["skillId"]) != 1 || len(query["version"]) != 1 || len(query["digest"]) != 1 {
+		return "", nil, d.ErrInvalid
+	}
+	version, err := number(query.Get("version"), false)
+	if err != nil {
+		return "", nil, d.ErrInvalid
+	}
+	return target, &d.CandidateSelection{ID: query.Get("skillId"), Version: version, Digest: query.Get("digest")}, nil
 }

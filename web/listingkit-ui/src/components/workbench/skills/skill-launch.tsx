@@ -1,8 +1,9 @@
 "use client";
 import {useEffect,useState} from "react";
 import Link from "next/link";
-import {skillRequest,type SkillScope} from "@/lib/api/skill";
-import {skillCandidatesSchema,type SkillVersion} from "@/lib/contracts/skill";
+import type {SkillScope} from "@/lib/api/skill";
+import {readSkillCandidates} from "@/lib/api/skill-candidates";
+import type {SkillVersion} from "@/lib/contracts/skill";
 import {skillLaunchMatches,type SkillLaunchInput,type SkillLaunch} from "@/lib/contracts/skill-launch";
 import {Button} from "@/components/ui/button";
 import {ConsoleState} from "../console/console-page";
@@ -15,7 +16,7 @@ export function useLaunchVersion(launch:SkillLaunchInput,scope:SkillScope){
  useEffect(()=>{
   if(!launch||"invalid" in launch||!scope.organizationId||!skillLaunchMatches(launch,{userId:scope.userId,organizationId:scope.organizationId}))return;
   const controller=new AbortController();
-  void skillRequest(scope,launch.target==="product-image"?"organization/image-candidates":"organization/candidates",skillCandidatesSchema,{signal:controller.signal}).then(page=>{
+  void readSkillCandidates(scope,launch.target==="product-image"?"product-image":"product-title",controller.signal,launch.selection).then(page=>{
    if(controller.signal.aborted)return;const selected=page.items.find(v=>(v.skill.owner.kind==="PLATFORM"||!!launch.chatReturn)&&(v.package.target??"product-title")===launch.target&&v.skill.id===launch.selection.skillId&&v.version===launch.selection.version&&v.package.digest===launch.selection.digest);
    setRead({key,...(selected?{version:selected}:{error:"所选准确版本当前不可执行，请回技能库重新选择。原引用与任务保持。"})});
   }).catch(()=>{if(!controller.signal.aborted)setRead({key,error:"暂时无法核实所选准确版本，请重新打开入口。"})});return()=>controller.abort();

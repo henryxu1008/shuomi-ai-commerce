@@ -2,6 +2,8 @@ package skill
 
 import (
 	"context"
+	"encoding/hex"
+	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 )
 
@@ -180,12 +182,27 @@ func (s *Service) Candidates(ctx context.Context) ([]Version, error) {
 	return repo.Candidates(ctx, p)
 }
 
-type TargetCandidateLister interface {
-	CandidatesForTarget(context.Context, Principal, string) ([]Version, error)
+// CandidateSelection narrows the authorized candidate set. The caller cannot
+// supply an owner or an execution policy via a navigation hint.
+type CandidateSelection struct {
+	ID      string
+	Version uint64
+	Digest  string
 }
 
-func (s *Service) CandidatesForTarget(ctx context.Context, target string) ([]Version, error) {
-	if target != TitleTarget && target != ImageTarget {
+func (s CandidateSelection) Valid() bool {
+	id, err := uuid.Parse(s.ID)
+	digest, decodeErr := hex.DecodeString(s.Digest)
+	return err == nil && id != uuid.Nil && id.String() == s.ID && s.Version > 0 && s.Version < 1<<53 &&
+		decodeErr == nil && len(digest) == 32 && hex.EncodeToString(digest) == s.Digest
+}
+
+type TargetCandidateLister interface {
+	CandidatesForTarget(context.Context, Principal, string, *CandidateSelection) ([]Version, error)
+}
+
+func (s *Service) CandidatesForTarget(ctx context.Context, target string, selected *CandidateSelection) ([]Version, error) {
+	if target != TitleTarget && target != ImageTarget || selected != nil && !selected.Valid() {
 		return nil, ErrInvalid
 	}
 	p, err := s.Principal(ctx)
@@ -196,5 +213,5 @@ func (s *Service) CandidatesForTarget(ctx context.Context, target string) ([]Ver
 	if !ok {
 		return nil, ErrUnavailable
 	}
-	return repo.CandidatesForTarget(ctx, p, target)
+	return repo.CandidatesForTarget(ctx, p, target, selected)
 }
