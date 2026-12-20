@@ -685,14 +685,25 @@ it("reads unified title selections and validates the separate settings state onl
  expect((await read("/enterprise",{status:"READY",revision,preview:null})).status).toBe(200);
 });
 
-it.each(["product.content.combined","product.title"])("binds a %s model choice receipt to its purpose and reference",async purpose=>{
+it("allows verification of a prior combined receipt but never requests combined choices",async()=>{
+ const path="/enterprise/model-purposes",purpose="product.content.combined";
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference:null};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const get=(suffix:string)=>proxyModelRoutePricing(request(undefined,{},path+suffix,"GET"),"token","maintainer");
+ expect((await get("/options/"+purpose)).ok).toBe(false);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ expect(await (await get("/receipts/original")).json()).toEqual(receipt);
+});
+
+it.each(["product.content.default","product.title"])("binds a %s model choice receipt to its purpose and reference",async purpose=>{
  const path="/enterprise/model-purposes/select";
  const reference={id:"model",version:"v1"};
  const input={expectedMemberId:"member",expectedRevision:"r1",purpose,reference,quote:"quote"};
  const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const submit=(body:unknown)=>proxyModelRoutePricing(request(body,{},path),"token","maintainer");
- for(const bad of [{...input,purpose:"product.content.decision"},{...input,quote:undefined},{...input,reference:null}])
+ for(const bad of [{...input,purpose:"product.content.combined"},{...input,purpose:"product.content.decision"},{...input,quote:undefined},{...input,reference:null}])
   expect((await submit(bad)).status).toBe(400);
  expect(fetch).not.toHaveBeenCalled();
  for(const mismatch of [{purpose:"product.content.title"},{reference:null},{organizationId:"org-b"},{actorId:"another"}]){

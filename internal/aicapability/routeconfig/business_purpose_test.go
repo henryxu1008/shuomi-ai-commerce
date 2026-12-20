@@ -52,11 +52,26 @@ func TestModelPurposeSelection(t *testing.T) {
 		require.NoError(t, err)
 	}
 	chooseDefault(ref.ID, NoRevision)
-	view, err = s.ModelPurposes(ctx, org, ai.ContentCombined)
+	const group = "product.content.default"
+	for _, row := range view.Rows {
+		require.NotEqual(t, ai.ContentCombined, row.Purpose)
+	}
+	require.Contains(t, s.EnabledPurposes(org), ai.ContentCombined)
+	defaults, err := s.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Contains(t, defaults.Purposes, group)
+	require.NotContains(t, defaults.Purposes, ai.ContentCombined)
+	_, err = s.ModelPurposes(ctx, org, ai.ContentCombined)
+	require.ErrorIs(t, err, ErrNotFound)
+	view, err = s.ModelPurposes(ctx, org, group)
 	require.NoError(t, err)
 	require.Len(t, view.Options, 1)
-	input := ModelPurposeInput{Purpose: ai.ContentCombined, Reference: &ref, Quote: view.Options[0].Quote, ExpectedRevision: view.Revision}
+	input := ModelPurposeInput{Purpose: group, Reference: &ref, Quote: view.Options[0].Quote, ExpectedRevision: view.Revision}
 	wrong := input
+	wrong.Purpose = ai.ContentCombined
+	_, err = s.ChooseModelPurpose(ctx, org, "actor", "independent", wrong, authorize)
+	require.ErrorIs(t, err, ErrNotFound)
+	wrong = input
 	wrong.Purpose = ai.ContentTitle
 	_, err = s.ChooseModelPurpose(ctx, org, "actor", "wrong", wrong, authorize)
 	require.ErrorIs(t, err, ErrConflict)
@@ -70,7 +85,7 @@ func TestModelPurposeSelection(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 	rev, err := s.ChooseModelPurpose(ctx, org, "actor", "pin", input, authorize)
 	require.NoError(t, err)
-	require.Equal(t, ai.ContentCombined, rev.Payload.ModelPurposeCommand)
+	require.Equal(t, group, rev.Payload.ModelPurposeCommand)
 	_, err = s.Publish(ctx, org, "actor", "injected", SharedModelInput{ExpectedRevision: rev.ID, Selection: *rev.Payload.SharedModels})
 	require.ErrorIs(t, err, ErrInvalid)
 	current := func(p string) (string, string) {
@@ -84,6 +99,15 @@ func TestModelPurposeSelection(t *testing.T) {
 	chooseDefault("next", rev.ID)
 	title, _ := current(ai.ContentTitle)
 	require.Equal(t, "next", title)
+	selected, err := ReadEnterprisePurposeChoice(ctx, repo, catalog, org, ai.ContentCombined)
+	require.NoError(t, err)
+	require.Equal(t, ref, selected)
+	s.Catalog = &limitedCatalog{}
+	_, err = ReadEnterprisePurposeChoice(ctx, repo, s.Catalog, org, ai.ContentCombined)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentCombined)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	s.Catalog = catalog
 	combined, after := current(ai.ContentCombined)
 	require.Equal(t, ref.ID, combined)
 	require.Equal(t, before, after)
@@ -92,12 +116,12 @@ func TestModelPurposeSelection(t *testing.T) {
 	catalog.unready = ModelCategoryText
 	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentCombined)
 	require.ErrorIs(t, err, ErrNeedsConfiguration)
-	view, err = s.ModelPurposes(ctx, org, ai.ContentCombined)
+	view, err = s.ModelPurposes(ctx, org, group)
 	require.NoError(t, err)
 	require.Empty(t, view.Options)
 	require.True(t, view.Rows[0].Specified)
 	require.False(t, view.Rows[0].Current.Ready)
-	_, err = s.ChooseModelPurpose(ctx, org, "actor", "clear", ModelPurposeInput{Purpose: ai.ContentCombined, Clear: true, ExpectedRevision: view.Revision}, authorize)
+	_, err = s.ChooseModelPurpose(ctx, org, "actor", "clear", ModelPurposeInput{Purpose: group, Clear: true, ExpectedRevision: view.Revision}, authorize)
 	require.NoError(t, err)
 	catalog.unready = ""
 	combined, _ = current(ai.ContentCombined)
@@ -254,4 +278,48 @@ func TestExplicitTitleIndependentModel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, base, restored)
 	require.Equal(t, before, after)
+}
+
+func TestExistingCombinedChoiceNeedsExplicitResolution(t *testing.T) {
+	ctx := t.Context()
+	const org, group = "org-a", "product.content.default"
+	for _, pinned := range []bool{false, true} {
+		old := sharedChoiceFixture()
+		old.ModelPurposes = map[string]PurposeSelection{
+			ai.ContentCombined: {Reference: ModelBindingReference{ID: "original", Version: "v1"}, Model: "original"},
+			ai.ContentSEO:      {Reference: old.Text, Model: old.Text.ID},
+		}
+		if pinned {
+			old.ModelPurposes[group] = old.ModelPurposes[ai.ContentSEO]
+		}
+		repo := &sharedRepositoryFixture{current: Revision{ID: "prior", Scope: Scope{OrganizationID: org, Capability: SharedModelCapability}, SchemaVersion: 1, Payload: Payload{SharedModels: &old}}}
+		s := SharedModelService{Repository: repo, Catalog: &purposeCatalogFixture{}}
+		_, _, e := s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentCombined)
+		require.ErrorIs(t, e, ErrNeedsConfiguration)
+		_, e = ReadEnterprisePurposeChoice(ctx, repo, s.Catalog, org, ai.ContentCombined)
+		require.ErrorIs(t, e, ErrNeedsConfiguration)
+		v, e := s.ModelPurposes(ctx, org, group)
+		require.NoError(t, e)
+		require.True(t, v.Rows[0].CombinedNeedsConfirmation)
+		require.Equal(t, pinned, v.Rows[0].Specified)
+		in := ModelPurposeInput{Purpose: group, ExpectedRevision: v.Revision, Clear: true}
+		if pinned {
+			in = ModelPurposeInput{Purpose: group, ExpectedRevision: v.Revision, Reference: &v.Options[0].Reference, Quote: v.Options[0].Quote}
+		}
+		_, e = s.ChooseModelPurpose(ctx, org, "actor", "outdated-form", in, func(context.Context) error { return nil })
+		require.ErrorIs(t, e, ErrConflict)
+		require.Contains(t, repo.current.Payload.SharedModels.ModelPurposes, ai.ContentCombined)
+		in.ConfirmCombined = true
+		_, e = s.ChooseModelPurpose(ctx, org, "actor", "denied", in, func(context.Context) error { return ErrUnavailable })
+		require.ErrorIs(t, e, ErrUnavailable)
+		require.Contains(t, repo.current.Payload.SharedModels.ModelPurposes, ai.ContentCombined)
+		rev, e := s.ChooseModelPurpose(ctx, org, "actor", "resolve", in, func(context.Context) error { return nil })
+		require.NoError(t, e)
+		require.NotContains(t, rev.Payload.SharedModels.ModelPurposes, ai.ContentCombined)
+		require.Contains(t, rev.Payload.SharedModels.ModelPurposes, ai.ContentSEO)
+		require.Contains(t, old.ModelPurposes, ai.ContentCombined)
+		q, _, e := s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentCombined)
+		require.NoError(t, e)
+		require.Equal(t, old.Text, q.Reference)
+	}
 }

@@ -12,7 +12,34 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
+// ContentAgentDefault is a configuration key only. Inference still uses ContentCombined.
+const ContentAgentDefault = "product.content.default"
+
+func choiceOperation(p string) ai.Operation {
+	if p == ContentAgentDefault {
+		return ai.OperationProductContentDecision
+	}
+	return ai.PurposeOperation(p)
+}
+
+func (s SharedModelSelection) hasContentSettings() bool {
+	_, group := s.ModelPurposes[ContentAgentDefault]
+	_, separate := s.ModelPurposes[ai.ContentCombined]
+	return group || separate
+}
+
+// Do not change the payer of an existing independent choice on upgrade.
+func (s *SharedModelService) combinedBlocked(org, p string, saved SharedModelSelection) bool {
+	if p != ai.ContentCombined {
+		return false
+	}
+	_, separate := saved.ModelPurposes[ai.ContentCombined]
+	_, group := saved.ModelPurposes[ContentAgentDefault]
+	return separate || group && !s.fullContent(org)
+}
+
 type ModelPurposeInput struct {
+	ConfirmCombined  bool                   `json:"confirmCombined,omitempty"`
 	ExpectedRevision string                 `json:"expectedRevision"`
 	Purpose          string                 `json:"purpose"`
 	Reference        *ModelBindingReference `json:"reference"`
@@ -20,12 +47,13 @@ type ModelPurposeInput struct {
 	Clear            bool                   `json:"clear,omitempty"`
 }
 type ModelPurposeRow struct {
-	SeparateTitleSettings bool          `json:"separateTitleSettings,omitempty"`
-	Purpose               string        `json:"purpose"`
-	Category              ModelCategory `json:"category"`
-	Specified             bool          `json:"specified"`
-	Current               *ModelOption  `json:"current,omitempty"`
-	Default               *ModelOption  `json:"default,omitempty"`
+	CombinedNeedsConfirmation bool          `json:"combinedNeedsConfirmation,omitempty"`
+	SeparateTitleSettings     bool          `json:"separateTitleSettings,omitempty"`
+	Purpose                   string        `json:"purpose"`
+	Category                  ModelCategory `json:"category"`
+	Specified                 bool          `json:"specified"`
+	Current                   *ModelOption  `json:"current,omitempty"`
+	Default                   *ModelOption  `json:"default,omitempty"`
 }
 type ModelPurposeView struct {
 	Revision string            `json:"revision"`
@@ -47,7 +75,21 @@ func (s *SharedModelService) EnabledPurposes(org string) []string {
 			}
 		}
 	}
+	if contentFieldsOpen(result) {
+		result = append(result, ContentAgentDefault)
+	}
 	return result
+}
+func contentFieldsOpen(purposes []string) bool {
+	for _, p := range ai.OperationPurposes(ai.OperationProductContentDecision) {
+		if !slices.Contains(purposes, p) {
+			return false
+		}
+	}
+	return true
+}
+func (s *SharedModelService) fullContent(org string) bool {
+	return slices.Contains(s.EnabledPurposes(org), ContentAgentDefault)
 }
 
 func purposeCategory(op ai.Operation) ModelCategory {
@@ -130,7 +172,7 @@ func (s *SharedModelService) purposeBase(ctx context.Context, org string, catego
 }
 
 func (s *SharedModelService) qualifyPurpose(ctx context.Context, org, p string, ref ModelBindingReference) (ModelQualification, error) {
-	op := ai.PurposeOperation(p)
+	op := choiceOperation(p)
 	q, err := s.purposeBase(ctx, org, purposeCategory(op), ref, true, s.usesTitleScope(org, p))
 	if err != nil {
 		return q, err
@@ -194,7 +236,7 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 	if !q.Ready {
 		return "", ErrNeedsConfiguration
 	}
-	op := string(ai.PurposeOperation(p))
+	op := string(choiceOperation(p))
 	return sharedDigest(struct {
 		Org, Purpose   string
 		Ref            ModelBindingReference
@@ -217,7 +259,13 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		return result, err
 	}
 	result.Revision = version
-	purposes, bothTitles := choice.choicePurposes(s.EnabledPurposes(org))
+	enabled := s.EnabledPurposes(org)
+	fullContent := contentFieldsOpen(enabled)
+	purposes, bothTitles := choice.choicePurposes(enabled)
+	if !fullContent && choice.hasContentSettings() {
+		// A narrowed deployment can only release an existing choice.
+		purposes = append(purposes, ContentAgentDefault)
+	}
 	if p != "" {
 		if !slices.Contains(purposes, p) {
 			return result, ErrNotFound
@@ -240,9 +288,12 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			result.Rows = append(result.Rows, row)
 			continue
 		}
-		cat := purposeCategory(ai.PurposeOperation(key))
+		cat := purposeCategory(choiceOperation(key))
 		item, specified := choice.ModelPurposes[key]
 		row := ModelPurposeRow{Purpose: key, Category: cat, Specified: specified}
+		if key == ContentAgentDefault {
+			_, row.CombinedNeedsConfirmation = choice.ModelPurposes[ai.ContentCombined]
+		}
 		project := func(ref ModelBindingReference, name, model string, explicit bool) (*ModelOption, error) {
 			if ref.ID == "" {
 				return nil, nil
@@ -257,7 +308,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 				}
 				qualified[k] = base
 			}
-			q, e := s.forPurpose(ctx, org, ai.PurposeOperation(key), base)
+			q, e := s.forPurpose(ctx, org, choiceOperation(key), base)
 			if e != nil {
 				return nil, e
 			}
@@ -286,9 +337,16 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 				return result, err
 			}
 		}
+		if key == ContentAgentDefault && !fullContent {
+			for _, option := range []*ModelOption{row.Current, row.Default} {
+				if option != nil {
+					option.Ready, option.Reason = false, "OPEN_CONSUMER_MISSING"
+				}
+			}
+		}
 		result.Rows = append(result.Rows, row)
 	}
-	if p == "" || p == ProductTitlePurpose && !bothTitles {
+	if p == "" || p == ProductTitlePurpose && !bothTitles || p == ContentAgentDefault && !fullContent {
 		return result, nil
 	}
 	cat := result.Rows[0].Category
@@ -391,8 +449,13 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 			return Payload{}, ErrConflict
 		}
 		purposes, bothTitles := old.choicePurposes(s.EnabledPurposes(org))
-		if !slices.Contains(purposes, input.Purpose) {
+		if !slices.Contains(purposes, input.Purpose) && !(input.Clear && input.Purpose == ContentAgentDefault && old.hasContentSettings()) {
 			return Payload{}, ErrNotFound
+		}
+		// An older form could change the content agent without ever showing the old override.
+		_, separate := old.ModelPurposes[ai.ContentCombined]
+		if input.ConfirmCombined != (input.Purpose == ContentAgentDefault && separate) {
+			return Payload{}, ErrConflict
 		}
 		old.ModelPurposes = maps.Clone(old.ModelPurposes)
 		if input.Purpose == ProductTitlePurpose {
@@ -400,7 +463,7 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 				return Payload{}, err
 			}
 		} else if input.Clear {
-			if _, ok := old.ModelPurposes[input.Purpose]; !ok {
+			if _, ok := old.ModelPurposes[input.Purpose]; !ok && !input.ConfirmCombined {
 				return Payload{}, ErrNotFound
 			}
 			delete(old.ModelPurposes, input.Purpose)
@@ -423,6 +486,9 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 				old.ModelPurposes = make(map[string]PurposeSelection)
 			}
 			old.ModelPurposes[input.Purpose] = PurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
+		}
+		if input.ConfirmCombined {
+			delete(old.ModelPurposes, ai.ContentCombined)
 		}
 		if err := old.Validate(); err != nil {
 			return Payload{}, err

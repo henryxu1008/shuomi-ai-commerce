@@ -37,7 +37,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  const purposes=()=>[
   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current,default:current},
   {purpose:"product.title",category:"text",specified:!!purposeChoice,current:purposeChoice??current,default:current},
-  {purpose:"product.content.combined",category:"text",specified:true,current:own,default:current},
+  {purpose:"product.content.default",category:"text",specified:true,current:own,default:current},
  ];
  const readContext={organizationId:"org",actorId:"user",memberId:"member",requestKey:""};
  await page.route("**/*",async route=>{
@@ -186,7 +186,8 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await dialog.getByRole("button",{name:"确认指定"}).click();
  await expect(dialog).toHaveCount(0);
  await expect(product).toContainText("单独指定");
- await expect(page.getByRole("region",{name:"组合生成商品文案"})).toContainText("团队 OpenAI");
+ await expect(page.getByRole("region",{name:"组合生成商品文案"})).toHaveCount(0);
+ await expect(page.getByRole("region",{name:"商品内容智能体默认模型"})).toContainText("团队 OpenAI");
  await page.goto(path);
  await expect(text).toContainText("企业自有");
  expect(purposeChoice).toBe(platform);

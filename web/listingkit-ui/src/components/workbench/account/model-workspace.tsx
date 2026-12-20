@@ -64,8 +64,8 @@ export function countableImageChoice(choice:{selected?:unknown;option?:unknown})
  return !!(choice.selected||choice.option);
 }
 
-export function purposeNeedsAttention(row:{purpose:string;current?:Pick<ModelOption,"ready"|"plainChatReady">},sharedChat:boolean) {
- return !row.current?.ready || (sharedChat && row.purpose==="aiworkbench_chat_plan" && !row.current.plainChatReady);
+export function purposeNeedsAttention(row:{purpose:string;combinedNeedsConfirmation?:boolean;current?:Pick<ModelOption,"ready"|"plainChatReady">},sharedChat:boolean) {
+ return !!row.combinedNeedsConfirmation || !row.current?.ready || (sharedChat && row.purpose==="aiworkbench_chat_plan" && !row.current.plainChatReady);
 }
 
 type PurposeScope = {

@@ -26,6 +26,9 @@ func (s SharedModelSelection) modelChoice(p string) (PurposeSelection, bool) {
 			return item, true
 		}
 	}
+	if p == ai.ContentCombined {
+		p = ContentAgentDefault
+	}
 	item, ok := s.ModelPurposes[p]
 	return item, ok
 }
@@ -33,7 +36,7 @@ func (s SharedModelSelection) modelChoice(p string) (PurposeSelection, bool) {
 // A saved title choice can still be removed after the last consumer closes.
 func (s *SharedModelService) HasModelPurposeSettings(org string, selection *SharedModelSelection) bool {
 	if selection != nil {
-		if _, pinned := selection.ModelPurposes[ProductTitlePurpose]; pinned {
+		if _, pinned := selection.ModelPurposes[ProductTitlePurpose]; pinned || selection.hasContentSettings() {
 			return true
 		}
 	}
@@ -49,6 +52,8 @@ func (s *SharedModelService) titleConsumerClosed(org, p string, saved SharedMode
 // Keep the individual consumers in the execution catalog. Narrowing a
 // deployment must not allow an existing joint pin to be edited from one side.
 func (s SharedModelSelection) choicePurposes(enabled []string) ([]string, bool) {
+	// Keep the combined invocation in the execution catalog, never as a choice.
+	enabled = slices.DeleteFunc(enabled, func(p string) bool { return p == ai.ContentCombined })
 	both := slices.Contains(enabled, titleOptimization) && slices.Contains(enabled, ai.ContentTitle)
 	_, pinned := s.ModelPurposes[ProductTitlePurpose]
 	if !both && !pinned {

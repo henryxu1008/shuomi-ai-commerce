@@ -343,10 +343,13 @@ export const currentBailianSellingPointsGenerationVerification=z.strictObject({.
 export const bailianSellingPointsGenerationVerificationReceipt=z.strictObject({...receipt,result:sellingPointsGenerationVerification});
 const sellingPointsVerificationInput=bailianVerificationInput.extend({verificationReference:sellingPointsVerificationReference});
 
+// Combined copy remains a business purpose and may occur in historical receipts.
+const selectablePurpose=modelPurpose.exclude(["product.content.combined"]);
 const purposeRow=z.strictObject({
- purpose:modelPurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
- separateTitleSettings:z.literal(true).optional(),
-}).refine(row=>(row.purpose!=="product.title"||row.category==="text")&&
+ purpose:selectablePurpose,category:z.enum(["text","multimodal"]),specified:z.boolean(),current:modelOption.optional(),default:modelOption.optional(),
+ separateTitleSettings:z.literal(true).optional(),combinedNeedsConfirmation:z.literal(true).optional(),
+}).refine(row=>(!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
+ (!["product.title","product.content.default"].includes(row.purpose)||row.category==="text")&&
  (row.separateTitleSettings?row.purpose==="product.title"&&row.specified&&!row.current:!row.specified||!!row.current)&&
  (!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category));
 export const currentModelPurposes=z.strictObject({...context,view:z.strictObject({
@@ -354,8 +357,10 @@ export const currentModelPurposes=z.strictObject({...context,view:z.strictObject
 })}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&
  view.rows.filter(row=>["product.title","product_agent_decision","product.content.title"].includes(row.purpose)).length<=1&&
  view.options.every(item=>view.rows.length===1&&item.ready&&!!item.quote&&view.rows[0].category===item.category));
-const selectModelPurpose=z.strictObject({purpose:modelPurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
+const selectModelPurpose=z.strictObject({purpose:selectablePurpose,expectedRevision:routeFact,reference:modelReference.nullable(),
+ confirmCombined:z.literal(true).optional(),
  quote:routeFact.optional(),clear:z.literal(true).optional(),expectedMemberId:routeFact})
+ .refine(input=>!input.confirmCombined||input.purpose==="product.content.default")
  .refine(input=>input.reference===null?input.clear===true&&!input.quote:!input.clear&&!!input.quote);
 export const modelPurposeConfirmation=z.object({purpose:modelPurpose,reference:modelReference.nullable()});
 export const modelPurposeReceipt=z.strictObject({...receipt,revision:routeFact,...modelPurposeConfirmation.shape});
@@ -376,7 +381,7 @@ export function selectionEndpoint(parts: string[], method: string) {
  const length = parts.length;
  if (family === "enterprise" && first === "model-purposes") {
   if (get && length === 2) return {output:currentModelPurposes.refine(r=>!r.view.options.length)};
-  if (get && length === 4 && second === "options" && modelPurpose.safeParse(third).success)
+  if (get && length === 4 && second === "options" && selectablePurpose.safeParse(third).success)
    return {output:currentModelPurposes.refine(r=>r.view.rows.length===1&&r.view.rows[0].purpose===third)};
   if (post && length === 3 && second === "select") return {input:selectModelPurpose,output:modelPurposeReceipt};
   if (get && length === 4 && second === "receipts" && routeFact.safeParse(third).success) return {output:modelPurposeReceipt,receiptKey:third};
