@@ -42,13 +42,13 @@ function MarketList({scope,channel}:{scope:MarketScope;channel:"official"|"selec
  const prefix=["supply-market",scope.userId,scope.organizationId,"releases"];
  const q=useQuery({queryKey:[...prefix,channel,criteria,after],queryFn:({signal})=>listMarket(scope,{kind:channel,...criteria,after},signal),retry:false});
  async function add(product:MarketView){
-  if(commands.locked||product.added!==false)return;
+  if(!commands.canSelect||commands.locked||product.added!==false)return;
   setAdding(product.id);
   try{const receipt=await commands.execute({action:"select_release",id:product.id,expectedRevision:product.revision});if(receipt?.releaseId===product.id&&receipt.collection){client.setQueriesData<Awaited<ReturnType<typeof listMarket>>>({queryKey:prefix},page=>page?{...page,items:page.items.map(item=>item.id===product.id&&item.added===false?{...item,added:true,savedItemId:receipt.collection?.itemId}:item)}:page)}}finally{setAdding(undefined)}
  }
  return <ConsolePage layout="overview" title={channels[channel].title} breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:channels[channel].title}]} description="挑选合适的货源，加入我的数据后继续准备商品上架。" actions={<><MyDataLink/>{channel==="official"?<OfficialMarketActions/>:null}</>}><ChannelNavigation channel={channel}/><ConsoleToolbar><MarketFiltersForm scope={scope} channel={channel} initial={applied} onApply={applyFilters}/></ConsoleToolbar>
   {commands.notice}
-  {q.isPending?<ConsoleState kind="loading" title="正在加载商品"/>:q.error?<MarketReadError error={q.error} retry={()=>void q.refetch()}/>:q.data.items.length===0?<ConsoleState kind="empty" title={filter?"没有找到匹配商品":"暂无商品"}>{filter?"试试其他关键词，或清除筛选查看全部商品。":"这里暂时还没有商品，请稍后再来看看。"}</ConsoleState>:<div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">{q.data.items.map(p=><MarketCard key={p.id} product={p} locked={!!commands.locked} adding={adding===p.id} onAdd={()=>void add(p)}/>)}</div>}
+  {q.isPending?<ConsoleState kind="loading" title="正在加载商品"/>:q.error?<MarketReadError error={q.error} retry={()=>void q.refetch()}/>:q.data.items.length===0?<ConsoleState kind="empty" title={filter?"没有找到匹配商品":"暂无商品"}>{filter?"试试其他关键词，或清除筛选查看全部商品。":"这里暂时还没有商品，请稍后再来看看。"}</ConsoleState>:<div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">{q.data.items.map(p=><MarketCard key={p.id} product={p} locked={!commands.canSelect||!!commands.locked} adding={adding===p.id} onAdd={()=>void add(p)}/>)}</div>}
   {q.data?<CursorButtons after={after} next={q.data.nextCursor} total={q.data.total} onAfter={setAfter}/>:null}
  </ConsolePage>;
 }
@@ -83,7 +83,7 @@ function MarketProduct({scope,id}:{scope:MarketScope;id:string}){
      <p className={styles.note}>库存由供货方提供，实际供货以确认结果为准</p>
      <div className={styles.selection}>
       <ProductPrice variants={p.product.variants} note={p.supply.priceNote}/>
-      <Button className={styles.selectButton} disabled={!!commands.locked||joined||p.added!==false} onClick={()=>void commands.execute({action:"select_release",id:p.id,expectedRevision:p.revision})}>加入我的数据</Button>
+      <Button className={styles.selectButton} disabled={!commands.canSelect||!!commands.locked||joined||p.added!==false} onClick={()=>void commands.execute({action:"select_release",id:p.id,expectedRevision:p.revision})}>加入我的数据</Button>
       <p className={`${styles.note} ${styles.selectionNote}`}>你可以先保存商品、准备上架资料，暂不支持在线下单</p>
      </div>
     </Card>

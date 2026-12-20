@@ -4,12 +4,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MarketAPIError } from "@/lib/api/supply-market";
 import { useMarketCommands } from "./shared";
 
-const api = vi.hoisted(() => ({ write: vi.fn(), resolve: vi.fn(), read: vi.fn() }));
+const api = vi.hoisted(() => ({ permissions: [] as string[], write: vi.fn(), resolve: vi.fn(), read: vi.fn() }));
 vi.mock("@/lib/api/supply-market", async original => ({
   ...await original<object>(), writeMarket: api.write, resolveMarket: api.resolve, readMarket: api.read,
 }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
-  useWorkbenchContext: () => ({ user: { id: "u" }, effectiveOrganization: { id: "o" }, registerOrganizationSwitchGuard: () => () => {} }),
+  useWorkbenchContext: () => ({ permissions: api.permissions, user: { id: "u" }, effectiveOrganization: { id: "o" }, registerOrganizationSwitchGuard: () => () => {} }),
 }));
 const scope = { userId: "u", organizationId: "o" };
 const storageKey = 'resource.pending:["u","o","supply-market","member"]';
@@ -33,6 +33,7 @@ beforeEach(() => {
   vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: {
     request: async (_key: string, _options: unknown, fn: (lock: object) => unknown) => fn({}),
   } } }));
+  api.permissions = ["workbench.supply-market.read", "workbench.supply-market.select", "workbench.collection.manage", "workbench.supply-market.apply"];
   api.read.mockResolvedValue(release);
   api.resolve.mockRejectedValue(new MarketAPIError("NOT_FOUND", 404));
   api.write.mockResolvedValue(receipt);
@@ -146,4 +147,40 @@ it("rejects a successful write response for another release without dropping the
   await screen.findByText(/已保留原操作/);
   expect(api.write).toHaveBeenCalledTimes(1);
   expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual(intent);
+});
+
+it.each(["workbench.supply-market.select", "workbench.collection.manage"])(
+  "offers only the original receipt when still readable but missing %s", async permission => {
+    api.permissions = api.permissions.filter(p => p !== permission);
+    open();
+    await screen.findByText(/仅可核实/);
+    expect(screen.queryByRole("button", {name: "重试原操作"})).toBeNull();
+    api.resolve.mockResolvedValue(receipt);
+    fireEvent.click(screen.getByRole("button", {name: "核实原操作"}));
+    await waitFor(() => expect(localStorage.getItem(storageKey)).toBeNull());
+    expect(api.write).not.toHaveBeenCalled();
+  },
+);
+
+it("rechecks write permission under the browser lock after the release read", async () => {
+  open();
+  const retry = await screen.findByRole("button", {name: "重试原操作"});
+  api.read.mockImplementationOnce(async () => {
+    api.permissions.splice(api.permissions.indexOf("workbench.collection.manage"), 1);
+    return release;
+  });
+  fireEvent.click(retry);
+  await screen.findByText(/仅可核实/);
+  expect(api.write).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual(intent);
+});
+
+it("blocks a fresh selection after access was withdrawn without creating a pending write", async () => {
+  api.permissions = ["workbench.supply-market.read"];
+  localStorage.clear();
+  open();
+  fireEvent.click(screen.getByRole("button", {name: "提交选用"}));
+  await screen.findByText(/没有这项权限/);
+  expect(api.write).not.toHaveBeenCalled();
+  expect(localStorage.getItem(storageKey)).toBeNull();
 });

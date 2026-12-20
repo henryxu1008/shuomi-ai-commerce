@@ -56,16 +56,16 @@ export function CommandRecovery({ scope, intent, verifyOnly, busy, verify, retry
 }) {
   const details = useId();
   const c = intent.command;
-  if (c.action === "select_release") return <SelectionRecovery scope={scope} requestKey={intent.key}
+  if (c.action === "select_release" && !verifyOnly) return <SelectionRecovery scope={scope} requestKey={intent.key}
     target={c} busy={busy} verify={verify} retry={retry}/>;
   return <>
     <div id={details} className="space-y-1 break-all">
       <p>{actionNames[c.action]}{"id" in c && <> · {c.id} · 版本 {c.expectedRevision}</>}</p>
       {"selection" in c && <p>原商品 {c.selection.itemId} · 版本 {c.selection.expectedRevision} · 资料版本 {c.selection.effectiveVersion}</p>}
-      {"connection" in c && <p>原申请 {c.connection.name}</p>}
+      {!verifyOnly && "connection" in c && <p>原申请 {c.connection.name}</p>}
       {"categoryName" in c && <p>类目名称 {c.categoryName}{c.action === "category_create" && c.parentCategoryId && <> · 上级类目 {c.parentCategoryId}</>}</p>}
       {"category" in c && <p>类目 {c.category.id} · 版本 {c.category.revision} · 上级版本 {c.category.parentRevision}</p>}
-      <p>核实只查询原操作的结果。{!verifyOnly && "重试会再次提交原请求，如果此前未完成，本次可能生效。"}</p>
+      <p>核实只查询原操作的结果。{verifyOnly ? "当前仅可核实原结果。" : "重试会再次提交原请求，如果此前未完成，本次可能生效。"}</p>
     </div>
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" aria-describedby={details} disabled={busy} onClick={verify}>核实原操作</Button>

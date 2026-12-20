@@ -27,6 +27,15 @@ function PlatformMarketBoundary({children,expectedUserId}:{children:(scope:Marke
  if(!expectedUserId || [c.error,c.blockingError].some(e=>e?.code==="AUTHENTICATION_REQUIRED") || c.user && c.user.id!==expectedUserId)return <ConsoleState kind="unavailable" title="请重新登录平台专员身份"/>;
  const scope={userId:expectedUserId,organizationId:""};return <div key={JSON.stringify(scope)}>{children(scope)}</div>;
 }
+function canSelect(permissions?:readonly string[]) {
+ return !!permissions?.includes("workbench.supply-market.select") && permissions.includes("workbench.collection.manage");
+}
+function maySubmit(intent:MarketIntent|PriorMarketIntent, permissions?:readonly string[]) {
+ if(intent.admin)return true; // The platform boundary uses a separate session.
+ if(intent.command.action==="select_release")return canSelect(permissions);
+ return !!permissions?.includes("workbench.supply-market.apply") &&
+   (!("selection" in intent.command)||permissions.includes("workbench.collection.manage"));
+}
 export function useMarketCommands(scope:MarketScope,admin=false){
  const context=useWorkbenchContext(),client=useQueryClient();const live=useRef(context),active=useRef(false),controller=useRef<AbortController|null>(null),alive=useRef(true);
  useEffect(()=>{live.current=context},[context]);useEffect(()=>{alive.current=true;return()=>{alive.current=false;controller.current?.abort()}},[]);
@@ -47,6 +56,7 @@ export function useMarketCommands(scope:MarketScope,admin=false){
      if(JSON.stringify(pending.read())!==JSON.stringify(i))throw new MarketAPIError("ORIGINAL_REPLACED",409);
      if(!eligible)return;
     }
+    if(!maySubmit(i,live.current.permissions))throw new MarketAPIError("PERMISSION_DENIED",403);
     pending.persist(i);
    }
    const result=await(verify?resolveMarket(scope,i,abort.signal):writeMarket(scope,writable.data!,abort.signal));
@@ -76,12 +86,12 @@ export function useMarketCommands(scope:MarketScope,admin=false){
    {error?<p>{marketError(error)}</p>:null}
    {intent&&("kind" in intent?<><p>多商品申请结果待确认，请返回原申请页核实。</p>
     <Link href="/workbench/supply/applications/new" prefetch={false}>返回多商品申请</Link></>
-    :intent.admin===admin?<CommandRecovery scope={scope} intent={intent} busy={busy} verifyOnly={!marketIntentSchema.safeParse(intent).success}
+    :intent.admin===admin?<CommandRecovery scope={scope} intent={intent} busy={busy} verifyOnly={!marketIntentSchema.safeParse(intent).success||!maySubmit(intent,context.permissions)}
       verify={()=>void verify()} retry={recheck=>void original(false,recheck)}/>
     :<p>原操作与当前身份不一致，请返回原入口核实。</p>)}
   </>}
  </Card>:null;
- return {execute,verify,busy,error,saved,savedAction,notice,locked:!pending.ready||!!pending.command||busy||pending.error};
+ return {execute,verify,busy,error,saved,savedAction,notice,canSelect:canSelect(context.permissions),locked:!pending.ready||!!pending.command||busy||pending.error};
 }
 export function MarketReadError({error,retry}:{error:unknown;retry:()=>void}){return <ConsoleState kind="error" title={marketError(error)}><Button variant="outline" onClick={retry}>重新读取</Button></ConsoleState>}
 export function MarketLinks(){return <nav className="flex flex-wrap gap-4" aria-label="供应市场"><Link href="/workbench/supply/official" prefetch={false}>硕米自营</Link><Link href="/workbench/supply/selected" prefetch={false}>硕米优选</Link><Link href="/workbench/supply/catalogs" prefetch={false}>货盘集成</Link><Link href="/workbench/supply/applications" prefetch={false}>优选申请</Link></nav>}
