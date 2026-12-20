@@ -90,7 +90,11 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(page.getByRole("button",{name:"设置图片编辑"})).toBeVisible();
  await expect(page.getByRole("button",{name:"设置POD 原创图案"})).toHaveCount(0);
  await search.fill("POD");
- await expect(page.getByRole("region",{name:"图片生成",exact:true})).toBeVisible();
+ const generation=page.getByRole("region",{name:"图片生成",exact:true});
+ await expect(generation).toBeVisible();
+ await expect.poll(()=>generation.evaluate(row=>Array.from(row.children).every(cell=>cell.scrollWidth<=cell.clientWidth+1))).toBe(true);
+ await generation.scrollIntoViewIfNeeded();
+ await page.screenshot({path:info.outputPath("generation.png"),animations:"disabled"});
  await expect(page.getByRole("region",{name:"图片编辑",exact:true})).toHaveCount(0);
  await search.clear();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
