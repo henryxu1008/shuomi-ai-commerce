@@ -11,6 +11,13 @@ import {ResourceDialog} from "../resources/resource-dialog";
 import {hasPendingCreate, retainCreate, type SkillIntent as Intent} from "./pending-create";
 import styles from "./skills.module.css";
 const example="---\nname: product-title-normalization\ndescription: Normalize and translate product titles using saved product facts.\n---\n# Product title normalization\nUse only saved product facts. Keep supported brand, model, material and measurements.\nTranslate to the selected language and remove repeated promotional words.\nDo not invent brands, certifications, sales, profit or missing specifications.\nWhen required facts are missing, return unresolved questions instead of a usable title.\nReturn the original required structured candidate; change only the selected title.\n";
+type Share=z.infer<typeof s.skillShareSchema>;
+const shareStates={SUBMITTED:"待审批",WITHDRAWN:"已撤回",APPROVED:"已批准",REJECTED:"已拒绝"};
+function matchesSource(share:Share,version:s.SkillVersion){
+ const source=share.source,ref=s.skillRef(version);
+ return version.state!=="REVOKED"&&ref.id===source.id&&ref.ownerKind===source.ownerKind&&ref.ownerId===source.ownerId&&
+  ref.version===source.version&&ref.digest===source.digest&&ref.policyVersion===source.policyVersion;
+}
 const states:Record<string,string>={DRAFT:"草稿",READY:"已发布",ENABLED:"已启用",DISABLED:"已停用",REVOKED:"已撤销"};
 const skillName=(v:s.SkillVersion)=>v.package.displayName||v.package.name;
 const imageBriefMissing=(v:s.SkillVersion)=>v.package.target==="product-image"&&!(v.package.files??[]).some(f=>f.path==="references/visual-brief.md"&&f.text.trim()&&new TextEncoder().encode(f.text).length<=4096);
@@ -36,7 +43,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  const [space,setSpace]=useState<s.SkillSpace>(initialSpace),[items,setItems]=useState<s.SkillProjection[]>([]),[next,setNext]=useState(""),[info,setInfo]=useState<z.infer<typeof s.skillInfoSchema>|null>(null),[selected,setSelected]=useState<s.SkillProjection|null>(null),[versions,setVersions]=useState<s.SkillVersion[]>([]);
  const [purpose,setPurpose]=useState<"all"|"product-title"|"product-image"|"chat-text">("all"),[search,setSearch]=useState("");
  const [editing,setEditing]=useState(false),[files,setFiles]=useState<z.infer<typeof s.skillFileSchema>[]>([]),[allowCopy,setCopy]=useState(false),[allowExport,setExport]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState(""),[message,setMessage]=useState(""),[pending,setPending]=useState<Intent|null>(null),[consent,setConsent]=useState(false);
- const [shares,setShares]=useState<z.infer<typeof s.skillShareSchema>[]>([]),[preview,setPreview]=useState<{share:z.infer<typeof s.skillShareSchema>;version:s.SkillVersion}|null>(null),[policy,setPolicy]=useState<z.infer<typeof s.skillAdmissionSchema>|null>(null);
+ const [shares,setShares]=useState<Share[]>([]),[preview,setPreview]=useState<{share:Share;version:s.SkillVersion}|null>(null),[policy,setPolicy]=useState<z.infer<typeof s.skillAdmissionSchema>|null>(null);
  const [organizationCanCreate,setOrganizationCanCreate]=useState(false);
  const [retainedCreate,setRetainedCreate]=useState(false);
  const headingRef=useRef<HTMLHeadingElement>(null), editorTitleRef=useRef<HTMLHeadingElement>(null), errorRef=useRef<HTMLParagraphElement>(null), versionReadFailed=useRef(false), skillTrigger=useRef<HTMLButtonElement>(null), detailWasOpen=useRef(false), closeDetailRequested=useRef(false), recoveryRef=useRef<HTMLButtonElement>(null);
@@ -67,7 +74,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  async function mutate(intent:Intent,schema:z.ZodType=s.skillReceiptSchema){
   if(busy||pending&&intent!==pending)return;
   const c=new AbortController();
-  request.current=c;setBusy(true);setFailure("");setMessage("");
+  request.current?.abort();request.current=c;setBusy(true);setFailure("");setMessage("");setPreview(null);
   let marker:Awaited<ReturnType<typeof retainCreate>>;
   try{
    try{marker=await retainCreate(scope,intent,!!pending,c.signal)}
@@ -85,37 +92,74 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
   }catch(e){
    if(c.signal.aborted||!active.current)return;
    setFailure(skillError(e));
+   // Permission checks can fail before the owner looks up a previous share receipt.
+   if(pending&&intent.path.includes("/shares")&&e instanceof SkillError&&
+    ["AUTHENTICATION_REQUIRED","FORBIDDEN","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","SKILL_FORBIDDEN","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(e.code))return;
    if(!marker?.replay&&e instanceof SkillError&&!e.unknown){
     try{marker?.clear()}catch{setFailure("暂时无法核对原请求编号，请检查浏览器存储后再试。");return}
     setPending(null);
    }
   }finally{if(active.current&&request.current===c)setBusy(false)}
  }
- const command=(path:string,payload:unknown,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema)=>void mutate({path,payload,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
+ const command=(path:string,payload:unknown,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema,summary?:string)=>void mutate({path,payload,summary,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
  async function importFiles(input:FileList|null,reference:boolean){
   if(!input)return;try{const out:z.infer<typeof s.skillFileSchema>[]=[];for(const f of Array.from(input)){if(f.size>(!reference&&f.name.endsWith(".json")&&f.name!=="execution.json"?98304:16384))throw Error();const text=await f.text();if(!reference&&f.name.endsWith(".json")&&f.name!=="execution.json"){const pack=s.skillPackageSchema.parse(JSON.parse(text));if(!pack.files)throw Error();out.push(...pack.files)}else out.push({path:reference?`${f.name.endsWith(".json")?"assets":"references"}/${f.name}`:f.name.endsWith(".py")?`scripts/${f.name}`:f.name,text})}const replaceBrief=reference&&maintenance&&guided&&out.some(f=>f.path==="references/visual-brief.md");const candidate=reference?[...files.filter(f=>!replaceBrief||f.path!=="references/visual-brief.md"),...out]:out;s.skillFilesSchema.parse(candidate);if(new Set(candidate.map(f=>f.path)).size!==candidate.length)throw Error();if(active.current){setFiles(candidate);if(!reference)setGuided(false);else if(maintenance&&guided){const brief=out.find(f=>f.path==="references/visual-brief.md");if(brief){importedBrief.current=true;setGuide({...guide,visualBrief:brief.text})}}setMessage("")}}catch{if(active.current)setFailure("导入失败。请检查 SKILL.md、execution.json、Python 文件或完整 JSON 包的大小与路径。")}
  }
- async function readShares(){setBusy(true);setFailure("");try{const r=await skillRequest(scope,`${home}/shares`,s.skillSharesSchema);if(active.current){setShares(r.items);setSelected(null);setEditing(false)}}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
- async function readShare(share:z.infer<typeof s.skillShareSchema>){setBusy(true);try{const v=await skillRequest(scope,`organization/shares/${share.id}`,s.skillVersionSchema);if(active.current){setPreview({share,version:v});setSelected(null);setEditing(false)}}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
+ const canReview=canConfigure&&home==="organization"&&space===home&&!!scope.organizationId&&policy?.canConfigure===true;
+ async function readShares(share?:Share){
+  if(share&&(!canReview||share.organizationId!==scope.organizationId||share.state!=="SUBMITTED"||!shares.includes(share)))return;
+  request.current?.abort();
+  const c=new AbortController();
+  request.current=c;
+  setBusy(true);setPreview(null);setSelected(null);setEditing(false);setFailure("");setMessage("");
+  if(!share)setShares([]);
+  try{
+   if(share){
+    // A review is valid only for this foreground read. Never abort a subsequent write.
+    const leave=()=>{
+     if(request.current!==c)return;
+     c.abort();setPreview(null);setBusy(false);
+    };
+    window.addEventListener("pagehide",leave,{signal:c.signal});
+    document.addEventListener("visibilitychange",()=>{if(document.hidden)leave()},{signal:c.signal});
+    const version=await skillRequest(scope,`organization/shares/${share.id}`,s.skillVersionSchema,{signal:c.signal});
+    if(!matchesSource(share,version))throw new SkillError("SKILL_REVISION_MISMATCH");
+    if(!c.signal.aborted&&active.current)setPreview({share,version});
+   }else{
+    const {items}=await skillRequest(scope,`${home}/shares`,s.skillSharesSchema,{signal:c.signal});
+    if(items.some(r=>home==="organization"?r.organizationId!==scope.organizationId:r.submittedBy!==scope.userId))throw new SkillError("SKILL_FORBIDDEN");
+    if(!c.signal.aborted&&active.current)setShares(items);
+   }
+  }catch(e){if(!c.signal.aborted&&active.current)setFailure(skillError(e))}
+  finally{if(!c.signal.aborted&&active.current)setBusy(false)}
+ }
  async function exportPackage(v:s.SkillVersion){setBusy(true);try{const p=await skillRequest(scope,`${space}/${v.skill.id}/versions/${v.version}/export`,s.skillPackageSchema);if(!active.current)return;const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=`${p.name}-v${v.version}.json`;a.click();URL.revokeObjectURL(url)}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
  const disabled=busy||!!pending;
+ function closeManager(){setPreview(null);setShares([]);onClose?.()}
  const showDetail=!!selected&&!editing;
  useEffect(()=>{if(detailWasOpen.current&&!showDetail){if(closeDetailRequested.current){(pending?recoveryRef.current:skillTrigger.current)?.focus();closeDetailRequested.current=false;}else if(editing)editorTitleRef.current?.focus();else headingRef.current?.focus();}detailWasOpen.current=showDetail;},[showDetail,busy,editing,pending]);
  useEffect(()=>{if(versionReadFailed.current&&!busy&&failure){errorRef.current?.focus();versionReadFailed.current=false;}},[busy,failure]);
  useEffect(()=>{if(maintenance&&editing)editorTitleRef.current?.focus()},[maintenance,editing]);
  const refreshAction=<Button variant="outline" disabled={disabled||(maintenance&&editing)} onClick={()=>void readPage()}>刷新列表</Button>;
  const createAction=info?.canCreate&&(space!=="official"||maintenance)&&!editing&&<Button disabled={disabled} onClick={()=>edit()}>{space==="official"?"新建或导入官方技能":"新建技能"}</Button>;
- const sharesAction=space===home&&<Button variant="outline" disabled={disabled||home==="organization"&&!(policy?.canConfigure??canConfigure)} onClick={()=>void readShares()}>{home==="personal"?"我的共享申请":"待审批的个人提交"}</Button>;
+ const sharesAction=space===home&&<Button variant="outline" disabled={disabled||home==="organization"&&!canReview} onClick={()=>void readShares()}>{home==="personal"?"我的共享申请":"待审批的个人提交"}</Button>;
  const emptyDescription=space==="official"?"暂无可用的官方模板。":info?.canCreate?"可以自建或复制允许复制的官方模板。":"仅显示当前权限可读取的技能。";
  const availablePurposes=(["product-title","product-image","chat-text"] as const).filter(target=>items.some(item=>(item.version.package.target??"product-title")===target));
  const effectivePurpose=purpose!=="all"&&!availablePurposes.includes(purpose)?"all":purpose;
  const shown=items.filter(item=>(effectivePurpose==="all"||(item.version.package.target??"product-title")===effectivePurpose)&&skillName(item.version).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+ function decide(share:Share,action:"withdraw"|"approve"|"reject"){
+  const target=action==="withdraw"?"personal":"organization";
+  const result={withdraw:"撤回共享申请",approve:"批准并生成组织私有副本",reject:"拒绝申请"}[action];
+  const summary=`${result} · 企业 ${share.organizationId} · 提交人 ${share.submittedBy} · 技能 ${share.source.id} v${share.source.version} · 申请 ${share.id}`;
+  command(`${target}/shares/${share.id}/${action}`,{},undefined,"POST",s.skillShareSchema,summary);
+ }
+ const reviewUnavailable=pending?.path.startsWith("organization/shares/")&&!canReview;
  const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}
   {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在本标签页用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
-  {pending&&!busy&&<div className={styles.notice}><p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p><Button ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
+  {pending&&!busy&&<div className={styles.notice}>{pending.summary&&<p>{pending.summary}</p>}<p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p>{reviewUnavailable&&<p>当前无法确认审批权限。请恢复权限后再核实。</p>}<Button disabled={reviewUnavailable} ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
  const content=<>
   {presentation==="page"?<header className={styles.pageToolbar}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?(maintenance?"官方模板列表":"模板目录"):home==="personal"?"个人技能列表":"团队技能列表"}</h2></div><div className={styles.toolbarActions}>{refreshAction}{createAction}{sharesAction}</div></header>:<>
-   <header className={styles.actions}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?"官方模板":home==="personal"?"我的技能":"团队技能"}</h2><p>保存可复用的方法；执行使用现有智能体的权限、预算与审核。</p></div><Button variant="outline" onClick={onClose}>关闭</Button></header>
+   <header className={styles.actions}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?"官方模板":home==="personal"?"我的技能":"团队技能"}</h2><p>保存可复用的方法；执行使用现有智能体的权限、预算与审核。</p></div><Button variant="outline" onClick={closeManager}>关闭</Button></header>
    <div className={styles.actions}><nav className={styles.actions} aria-label="技能范围"><Button variant={space===home?"default":"outline"} disabled={disabled} onClick={()=>switchSpace(home)}>{home==="personal"?"本人技能":"当前企业技能"}</Button><Button variant={space==="official"?"default":"outline"} disabled={disabled} onClick={()=>switchSpace("official")}>官方模板</Button></nav>{refreshAction}</div>
   </>}
   {!showDetail&&operationStatus}
@@ -136,7 +180,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
    <div className={styles.actions}>{selected.canEdit&&(space!=="official"||maintenance)&&<Button disabled={disabled} onClick={()=>edit(selected)}>保存为新版本</Button>}{selected.canExport&&(space!=="official"||maintenance)&&<Button variant="outline" disabled={disabled} onClick={()=>void exportPackage(selected.version)}>导出准确版本</Button>}{selected.canCopy&&space==="official"&&<>{(home==="personal"||organizationCanCreate)&&<Button disabled={disabled} onClick={()=>command(`${home}/copy`,{source:s.skillRef(selected.version),allowCopy:false,allowExport:false})}>复制到{home==="personal"?"本人":"当前企业"}</Button>}{presentation==="page"&&home==="personal"&&organizationCanCreate&&<Button variant="outline" disabled={disabled} onClick={()=>command("organization/copy",{source:s.skillRef(selected.version),allowCopy:false,allowExport:false})}>复制到当前企业</Button>}</>}
    {selected.canPublish&&(space!=="official"||maintenance)&&selected.version.state!=="REVOKED"&&<>{maintenance&&selected.version.state!=="ENABLED"&&imageBriefMissing(selected.version)&&<p>请先补充图片生成说明，再发布或启用。</p>}<Button disabled={disabled||(maintenance&&selected.version.state!=="ENABLED"&&imageBriefMissing(selected.version))} onClick={()=>command(`${space}/${selected.version.skill.id}/versions/${selected.version.version}/${selected.version.state==="DRAFT"?"publish":selected.version.state==="ENABLED"?"disable":"enable"}`,{},selected.version.skill.revision)}>{selected.version.state==="DRAFT"?"发布该版本":selected.version.state==="ENABLED"?"停用该版本":"启用该版本"}</Button><Button variant="outline" disabled={disabled} onClick={()=>command(`${space}/${selected.version.skill.id}/versions/${selected.version.version}/revoke`,{},selected.version.skill.revision)}>撤销该版本</Button></>}
    </div>
-   {space==="personal"&&selected.canCopy&&<div className={styles.notice}><label><input type="checkbox" checked={consent} disabled={disabled} onChange={e=>setConsent(e.target.checked)}/>同意将此准确版本交给当前企业维护者审核并生成独立副本；获批后个人修改或撤销不会改变组织副本。</label><p>目标企业：{scope.organizationId??"尚未选择"}</p><Button disabled={disabled||!consent||!scope.organizationId} onClick={()=>command("organization/shares",{skillId:selected.version.skill.id,version:selected.version.version,digest:selected.version.package.digest,consent:true},undefined,"POST",s.skillShareSchema)}>提交指定版本给当前企业</Button></div>}
+   {space==="personal"&&selected.canCopy&&<div className={styles.notice}><label><input type="checkbox" checked={consent} disabled={disabled} onChange={e=>setConsent(e.target.checked)}/>同意将此准确版本交给当前企业维护者审核并生成独立副本；获批后个人修改或撤销不会改变组织副本。</label><p>目标企业：{scope.organizationId??"尚未选择"}</p><Button disabled={disabled||!consent||!scope.organizationId} onClick={()=>command("organization/shares",{skillId:selected.version.skill.id,version:selected.version.version,digest:selected.version.package.digest,consent:true},undefined,"POST",s.skillShareSchema,`共享 ${skillName(selected.version)} v${selected.version.version}（${selected.version.skill.id}）。你已同意交给企业 ${scope.organizationId} 的维护者审核并生成独立副本。获批后个人修改或撤销不会改变组织副本。`)}>提交指定版本给当前企业</Button></div>}
   </section></ResourceDialog>}
   {editing&&<form className={styles.form} onSubmit={e=>{e.preventDefault();try{const payload=s.skillInputSchema.parse({files,allowCopy,allowExport});command(selected?`${space}/${selected.version.skill.id}/versions`:space,payload,selected?.version.skill.revision)}catch{setFailure("文件超出格式或大小限制。")}}}>
    <h3 ref={editorTitleRef} tabIndex={-1}>{selected?"创建新版本（已保存正文不覆盖）":maintenance?"新建或导入官方技能":"新建技能"}</h3><p>{maintenance?"填写技能资料或导入已有技能文件。保存为草稿后，再发布并启用。":"编辑 SKILL.md 或导入完整 JSON 包。脚本包还须含 execution.json 和 scripts 下的 Python 入口。每个文件最多 16 KiB，最多 16 个文件；检查和保存不执行脚本或访问外部链接。"}</p>
@@ -146,8 +190,8 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
    <fieldset className={styles.permissionOptions}><legend>使用权限</legend><label className={styles.permissionOption}><span><strong>允许复制</strong><small id={`${id}-copy-help`}>用户可将此版本复制到自己的技能库</small></span><Checkbox aria-label="允许复制" aria-describedby={`${id}-copy-help`} checked={allowCopy} disabled={disabled} onChange={e=>setCopy(e.target.checked)}/></label><label className={styles.permissionOption}><span><strong>允许导出</strong><small id={`${id}-export-help`}>允许下载技能内容；复制和提交到团队也需要此权限</small></span><Checkbox aria-label="允许导出" aria-describedby={`${id}-export-help`} checked={allowExport} disabled={disabled} onChange={e=>setExport(e.target.checked)}/></label></fieldset>
    <div className={styles.actions}><Button type="button" variant="outline" disabled={disabled} onClick={()=>void validate()}>检查格式</Button><Button type="submit" disabled={disabled}>{maintenance?"保存草稿":"保存技能版本"}</Button><Button type="button" variant="outline" disabled={disabled} onClick={()=>{setEditing(false);setFailure("");setMessage("")}}>取消编辑</Button></div>
   </form>}
-  {shares.length>0&&<section><h3>共享申请</h3><ul className={styles.list}>{shares.map(r=><li key={r.id}><p>{r.source.id} · v{r.source.version} · {r.state} · 企业 {r.organizationId}</p>{home==="organization"&&r.state==="SUBMITTED"&&<Button disabled={disabled} onClick={()=>void readShare(r)}>读取提交版本</Button>}{home==="personal"&&r.state==="SUBMITTED"&&<Button variant="outline" disabled={disabled} onClick={()=>command(`personal/shares/${r.id}/withdraw`,{},undefined,"POST",s.skillShareSchema)}>撤回申请</Button>}{r.resultSkillId&&<p>组织副本：{r.resultSkillId}</p>}</li>)}</ul></section>}
-  {preview&&<section className={styles.detail}><h3>仅查看用户明确提交的 v{preview.version.version}</h3>{preview.version.package.files?.map(f=><details key={f.path}><summary>{f.path==="SKILL.md"?"技能内容":f.path}</summary><pre>{f.text}</pre></details>)}<div className={styles.actions}><Button disabled={disabled} onClick={()=>command(`organization/shares/${preview.share.id}/approve`,{},undefined,"POST",s.skillShareSchema)}>批准并生成组织私有副本</Button><Button variant="outline" disabled={disabled} onClick={()=>command(`organization/shares/${preview.share.id}/reject`,{},undefined,"POST",s.skillShareSchema)}>拒绝申请</Button></div></section>}
+  {shares.length>0&&<section><h3>共享申请</h3><ul className={styles.list}>{shares.map(r=><li key={r.id}><p>{r.source.id} · v{r.source.version} · {shareStates[r.state]} · 提交人 {r.submittedBy} · 企业 {r.organizationId}</p>{canReview&&r.state==="SUBMITTED"&&<Button disabled={disabled} onClick={()=>void readShares(r)}>读取提交版本</Button>}{home==="personal"&&r.state==="SUBMITTED"&&<Button variant="outline" disabled={disabled} onClick={()=>decide(r,"withdraw")}>撤回申请</Button>}{r.resultSkillId&&<p>组织副本：{r.resultSkillId}</p>}</li>)}</ul></section>}
+  {open&&canReview&&preview&&<section className={styles.detail}><h3>仅查看用户明确提交的 v{preview.version.version}</h3><p>{skillName(preview.version)} · 提交人 {preview.share.submittedBy} · 企业 {preview.share.organizationId} · 申请 {preview.share.id}</p>{preview.version.package.files?.map(f=><details key={f.path}><summary>{f.path==="SKILL.md"?"技能内容":f.path}</summary><pre>{f.text}</pre></details>)}<div className={styles.actions}><Button disabled={disabled} onClick={()=>decide(preview.share,"approve")}>批准并生成组织私有副本</Button><Button variant="outline" disabled={disabled} onClick={()=>decide(preview.share,"reject")}>拒绝申请</Button></div></section>}
  </>;
  const canManageOfficial=space==="official"&&info?.available===true&&info.canInstallOfficial;
  if(maintenance&&!canManageOfficial){
@@ -158,5 +202,5 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
   const page=<section className={`${styles.manager} ${styles.pageManager}`} aria-labelledby={`${id}-title`}>{content}</section>;
   return renderPage?renderPage(page,canManageOfficial):page;
  }
- return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`} onCancel={e=>{if(e.target!==e.currentTarget)return;e.preventDefault();onClose?.()}}>{content}</dialog>;
+ return <dialog ref={dialog} className={styles.dialog} aria-labelledby={`${id}-title`} onCancel={e=>{if(e.target!==e.currentTarget)return;e.preventDefault();closeManager()}}>{content}</dialog>;
 }
