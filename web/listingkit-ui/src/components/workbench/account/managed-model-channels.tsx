@@ -278,6 +278,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
    return revision?{revision}:{failure:"未确认添加成功，请查看保存结果。"};
   }}
   refresh={async()=>{const latest=await query.refetch();await onSaved();return !latest.error}}/>;
+ const bindingInModelList=providerWorkspace&&!textProvider&&!inventory;
  const legacyDetails=selectedChannel&&(isBailian?<EnterpriseBailianDraftEditor
     key={JSON.stringify([scope.organizationId,scope.userId,memberId,testMemberId,selectedChannel.connectionId,selectedChannel.revision,bailianDirectory,bailianDraft?.revision,selectedChannel.readOnly])}
     scope={scope} connectionId={selectedChannel.connectionId} credentialRevision={selectedChannel.revision}
@@ -291,9 +292,9 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
       modelStatus={activeBinding?openAIQueryModel+" · 已关联，此处未做调用测试":"尚未关联型号 · "+openAIQueryModel}
       usageStatus={activeBinding?(selectable?(bindingStatus?.ready?"符合选用条件；是否已选用请查看模型配置。":"是否可选用或已选用，请查看模型配置。"):"型号已关联，暂不可选用。"):"此型号尚未选用。"}
       next={activeBinding
-       ?(onSelect&&selectable&&(!providerWorkspace||textProvider)?<Button disabled={locked} onClick={()=>onSelect(selectedChannel,{id:activeBinding.bindingId,version:"v1"})}>去选用模型</Button>:
+       ?(onSelect&&selectable&&!bindingInModelList?<Button disabled={locked} onClick={()=>onSelect(selectedChannel,{id:activeBinding.bindingId,version:"v1"})}>去选用模型</Button>:
          selectable?<Link href={modelServicesPath} prefetch={false}>查看模型配置</Link>:<p>{notReadyReason}</p>)
-       :canAttachText?(providerWorkspace&&!textProvider?"请从型号列表关联。":<Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>):<p>{attachUnavailable}</p>}/>
+       :canAttachText?(bindingInModelList?"请从型号列表关联。":<Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>):<p>{attachUnavailable}</p>}/>
      {activeBinding&&query.data?.canAttach&&<Button variant="outline" disabled={locked} onClick={()=>setConfirmDetach({connectionId:selectedChannel.connectionId,bindingId:activeBinding.bindingId,revision:selectedChannel.revision})}>取消关联</Button>}
     </div>:isProductImageChannel(selectedChannel.registration?.template)?<div className={styles.history}>
      <h3>商品主图</h3>

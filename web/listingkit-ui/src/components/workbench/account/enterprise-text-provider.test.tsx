@@ -68,6 +68,21 @@ it.each([[true,true],[false,true],[true,false],[false,false]])("lists owned capa
  expect(read).toHaveBeenCalledTimes(1);
 });
 
+it.each([false,true])("keeps independently allowed fixed Mini controls outside the read-only list (bound %s)",async bound=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),bindingId="um-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const bindings=bound?[{organizationId,connectionId,template:registration.template,bindingId,enabled:true}]:[];
+ const read=vi.fn(async()=>Response.json({...list,textProviders:undefined,bindings,bindingTemplates:[registration.template],
+  modelInventory:{[connectionId]:[{model:"new-image",abilities:["generation"]}]}}));
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} onSelect={vi.fn()} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await user.click(await screen.findByText(/固定 Mini 单独关联/));
+ expect(screen.getByRole("button",{name:bound?"去选用模型":"关联文本模型"})).toBeEnabled();
+ expect(screen.queryByRole("button",{name:/^测试/})).toBeNull();
+ expect(read).toHaveBeenCalledTimes(1);
+});
+
 it.each([false,true])("merges enabled fixed text evidence with the same unverified registration (vision %s)",async vision=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),mini="gpt-5.4-mini-2026-03-17";
