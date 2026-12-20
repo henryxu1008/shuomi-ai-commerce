@@ -11,7 +11,7 @@ import {requestAIWorkbench,AIWorkbenchError,type AIScope} from "@/lib/api/ai-wor
 import {aiScheduleInput,aiScheduleControl,aiScheduleEdit,aiWorkbenchPath,type AIScheduleInput,type AIScheduledPlan} from "@/lib/contracts/ai-workbench";
 import {ScheduleForm,schedulePoints,scheduleTime} from "./schedule-form";
 import {errorText} from "./task-presentation";
-import {occurrenceStates,reasons} from "./schedule-presentation";
+import {occurrenceLabel,reasons} from "./schedule-presentation";
 import {ScheduleRecentResult} from "./schedule-recent-result";
 import styles from "./schedules.module.css";
 
@@ -103,7 +103,7 @@ export function ScheduleManager({scope,authorizationKey,canUse,onBack}:{scope:AI
        {historyTimeZone
         ?<time className={styles.historyTime} dateTime={item.scheduledAt}>{scheduleTime(item.scheduledAt,historyTimeZone)}</time>
         :<span className={styles.historyTime}>{readingPlan?"正在读取执行时间…":"执行时间暂不可用"}</span>}
-       <div className={styles.historyResult}><strong className={styles.state} data-state={item.state}><span aria-hidden="true"/>{occurrenceStates[item.state]}</strong>{item.reason?<p>{reasons[item.reason]??"执行结果仍在确认"}</p>:null}<div className={styles.resultLinks}>{item.reportId?<Link href={`/workbench/ai/reports?reportId=${item.reportId}`} prefetch={false}>查看经营日报</Link>:null}{item.businessTaskId?<Link href={`/workbench/ai/tasks/${item.businessTaskId}`} prefetch={false}>查看原任务与人工审核</Link>:null}</div></div>
+       <div className={styles.historyResult}><strong className={styles.state} data-state={item.state}><span aria-hidden="true"/>{occurrenceLabel(item)}</strong>{item.reason?<p>{reasons[item.reason]??"执行结果仍在确认"}</p>:null}<div className={styles.resultLinks}>{item.reportId?<Link href={`/workbench/ai/reports?reportId=${item.reportId}`} prefetch={false}>查看经营日报</Link>:null}{item.businessTaskId?<Link href={`/workbench/ai/tasks/${item.businessTaskId}`} prefetch={false}>{item.reason==="RUN_QUIESCENT"?"查看原任务":"查看原任务与人工审核"}</Link>:null}</div></div>
       </li>)}
      </ol>
      {history.isSuccess&&!history.data.pages[0].occurrences.length?<div className={styles.emptyHistory}><p>尚无触发记录</p><p className={styles.hint}>计划开始处理后，记录会显示在这里</p></div>:null}
