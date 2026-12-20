@@ -2,7 +2,6 @@ import {beforeEach,describe,expect,it,vi} from "vitest";
 import {act,render,screen,within,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {PlatformSettingsOverview} from "./platform-settings-overview";
 import {PlatformServiceWorkspace,platformImageServiceEntry} from "./platform-service-types";
 import {accountImageServices} from "./platform-image-settings-entries";
 import {ModelSettingsNavigation} from "./model-settings-navigation";
@@ -47,7 +46,7 @@ describe("one platform settings sidebar",()=>{
   ["","",false],["section=providers&serviceType=editing","?serviceType=editing",true],
   ["section=multimodal","?serviceType=vision",false],["setup=product-images","?serviceType=generation",false],
   ["section=prices&serviceType=vision","?serviceType=vision",false],["section=search","?serviceType=search",false],
-  ["section=chat-features","?serviceType=text",false],["section=providers&serviceType=unknown","?serviceType=unknown",true],["serviceType=vision&serviceType=search","",false],
+  ["section=chat-features","",false],["section=providers&serviceType=unknown","?serviceType=unknown",true],["serviceType=vision&serviceType=search","",false],
  ])("keeps two platform sidebar entries on %s and preserves the contextual return", (query,homeQuery,providers)=>{
   state.query=query;
   render(<ModelSettingsNavigation platform permissions={["listingkit.platform_admin"]}/>);
@@ -60,11 +59,11 @@ describe("one platform settings sidebar",()=>{
   expect(nav.queryByText("服务设置")).not.toBeInTheDocument();
   expect(nav.queryByRole("link",{name:"业务用途授权"})).not.toBeInTheDocument();
  });
- it("keeps one discoverable historical approval link in the text workspace",()=>{
-  workspace("text");
-  const region=within(screen.getByRole("region",{name:"文本模型业务用途"}));
-  expect(region.getAllByRole("link")).toHaveLength(1);
-  expect(region.getByRole("link",{name:/店铺识别.*英文标题授权/})).toHaveAttribute("href",base+"?section=chat-features");
+ it.each(["all","text"])("keeps standalone approvals and the old usage panel out of %s",kind=>{
+  workspace(kind);
+  expect(screen.getByText("文本列表")).toBeVisible();
+  expect(screen.queryByRole("link",{name:/店铺识别.*英文标题授权/})).toBeNull();
+  expect(screen.queryByText("普通聊天与任务的用途记录")).toBeNull();
   expect(state.request).not.toHaveBeenCalled();
  });
  it("only exposes the enterprise sections allowed by the current role",()=>{
@@ -108,41 +107,6 @@ describe("one platform settings sidebar",()=>{
   expect(state.request.mock.calls.every(c=>c[3]?.method===undefined)).toBe(true);
   expect(state.request.mock.calls.some(c=>/platform-store-route-choice|platform-acquisition-title/.test(c[1]))).toBe(false);
   expect(state.request.mock.calls.some(c=>c[1].startsWith("/search/"))).toBe(kind==="search");
- });
- it("does not reuse a previous membership's results or equate a reference price with FX",async()=>{
-  const q=new QueryClient();
-  q.setQueryData(["model-services",scope,"platform-channels"],{organizationId:scope.organizationId,channels:[row]});
-  q.setQueryData(["model-services",scope,"platform-channels","prior-member"],{organizationId:scope.organizationId,channels:[row]});
-  state.request.mockImplementation((_scope,path)=>{
-   if(path==="/platform-prices")return Promise.resolve({revision:{payload:{platformPrices:{prices:[{...price,effectiveFrom:"2020-01-01T00:00:00Z",effectiveUntil:"2035-01-01T00:00:00Z"}],fx:[]}}}});
-   return Promise.reject(new ModelRouteError("FORBIDDEN",403));
-  });
-  render(<QueryClientProvider client={q}><PlatformSettingsOverview scope={scope} member="new-member"/></QueryClientProvider>);
-  const overview=within(screen.getByRole("region",{name:"平台文本用途记录"}));
-  const chat=within(overview.getByRole("heading",{name:"普通聊天"}).closest("li")!);
-  expect(await chat.findByText("状态待确认")).toBeVisible();
-  expect(overview.queryByRole("heading",{name:"参考价格与汇率"})).not.toBeInTheDocument();
-  expect(overview.queryByText("已发布配置")).not.toBeInTheDocument();
- });
- it("renders real approval slots without making their contents part of the settings link",async()=>{
-  const model="qwen-fixture";
-  const named={...row,registeredText:{revision:"1",models:[{model,priceId:"",organizations:[],version:"1",publicationVersion:"1"}]},
-   verifiedPurposes:[{model,purposes:["product.content.title"]}]};
-  const inactive={...named,connection:{...named.connection,enabled:false,registration:{...named.connection.registration,name:"停用账号"}}};
-  const withoutKey={...named,connection:{...named.connection,keyPresent:false,registration:{...named.connection.registration,name:"无 Key 账号"}}};
-  state.request.mockImplementation((_scope,path)=>path==="/platform-channels"?
-   Promise.resolve({organizationId:scope.organizationId,channels:[inactive,withoutKey,named]}):Promise.reject(new ModelRouteError("FORBIDDEN",403)));
-  render(<QueryClientProvider client={new QueryClient()}><PlatformSettingsOverview scope={scope} member="operator-member"
-   storeApproval={<button>店铺批准</button>} titleApproval={<button>标题批准</button>}/></QueryClientProvider>);
-  const chat=within(screen.getByRole("heading",{name:"普通聊天"}).closest("li")!);
-  const tasks=within(screen.getByRole("heading",{name:"任务与文案"}).closest("li")!);
-  expect(await chat.findByText("未能确认型号")).toBeVisible();
-  expect(chat.queryByText(/qwen-fixture/)).not.toBeInTheDocument();
-  expect(chat.getByRole("button",{name:"店铺批准"}).closest("a")).toBeNull();
-  expect(tasks.getByRole("button",{name:"标题批准"}).closest("a")).toBeNull();
-  expect(await tasks.findByText("已有用途核验")).toBeVisible();
-  expect(tasks.getByText("OpenAI · qwen-fixture")).toBeVisible();
-  expect(tasks.queryByText(/停用账号|无 Key 账号/)).not.toBeInTheDocument();
  });
  it("evaluates price periods at the latest price snapshot across refreshes",async()=>{
   const q=new QueryClient();

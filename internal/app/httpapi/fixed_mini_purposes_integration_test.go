@@ -25,11 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFixedMiniEnterprisePurposes(t *testing.T) {
-	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
-	f := newResponsesFixture(t)
-	const org = "B"
-	const price = "mini-account-price"
+func fixedMiniPurposeDefinitions(org string) []qualified.Definition {
 	chat, content, research, selection := ai.OperationAIWorkbenchChatPlan, ai.OperationProductContentDecision, ai.OperationProductResearchDecision, ai.OperationProductSelectionDecision
 	var defs []qualified.Definition
 	for _, spec := range []struct {
@@ -53,6 +49,22 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		}
 		defs = append(defs, qualified.Definition{Scope: d.Scope{OrganizationID: org, Capability: string(spec.op)}, Text: &governed.RoutePolicy{Profile: profile, AdmittedEndpointIdentityDigest: governed.EndpointIdentityDigest(cred.OfficialOpenAIBaseURL)}, MaximumCostMicros: 61440})
 	}
+	return defs
+}
+
+func fixedMiniPriceBook(now time.Time, price, conn string) d.PlatformPricesInput {
+	return d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: []d.PublishedModelPrice{{
+		ID: price, PlatformConnectionID: conn, Provider: "openai", Model: ai.SingleImageMiniModel, Channel: cred.OfficialOpenAIChannel, Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: "openai-text-v1", Rates: ai.OfficialModelRates{InputText: 750000, CachedInputText: 75000, OutputText: 4500000}, SourceURL: "https://developers.openai.com/api/docs/models/gpt-5.4-mini", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
+	}}, FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 6706000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
+}
+
+func TestFixedMiniEnterprisePurposes(t *testing.T) {
+	ctx, now := context.Background(), time.Now().UTC().Truncate(time.Second)
+	f := newResponsesFixture(t)
+	const org = "B"
+	const price = "mini-account-price"
+	chat, content, research, selection := ai.OperationAIWorkbenchChatPlan, ai.OperationProductContentDecision, ai.OperationProductResearchDecision, ai.OperationProductSelectionDecision
+	defs := fixedMiniPurposeDefinitions(org)
 	c, err := qualified.NewCatalog(defs)
 	require.NoError(t, err)
 	repo := f.platform.Writer.(*routestore.Store)
@@ -73,9 +85,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	reg, err := f.management.CreateRegistration(ctx, cred.PlatformOwner, "platform", uuid.NewString(), cred.RegistrationInput{Name: "Platform Mini", Template: cred.OfficialMiniTemplate, APIKey: "fixture-platform-key"})
 	require.NoError(t, err)
 	conn := reg.Connection.ConnectionID
-	book := d.PlatformPricesInput{ExpectedRevision: d.NoRevision, Prices: []d.PublishedModelPrice{{
-		ID: price, PlatformConnectionID: conn, Provider: "openai", Model: ai.SingleImageMiniModel, Channel: cred.OfficialOpenAIChannel, Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: "openai-text-v1", Rates: ai.OfficialModelRates{InputText: 750000, CachedInputText: 75000, OutputText: 4500000}, SourceURL: "https://developers.openai.com/api/docs/models/gpt-5.4-mini", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour),
-	}}, FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 6706000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
+	book := fixedMiniPriceBook(now, price, conn)
 	_, err = f.prices.Publish(ctx, "platform", uuid.NewString(), book)
 	require.NoError(t, err)
 	pub := d.PlatformChannel{ConnectionID: conn, PriceID: price, Organizations: []string{}}
@@ -174,6 +184,24 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	resolver, err := governed.NewManagedOrganizationRouteResolver(f.channels, qualified.SharedTextReader{Service: f.service})
 	require.NoError(t, err)
 	resolver = resolver.WithPlainReplyMetadata(f.channels)
+	storeResolver := resolver.WithChatStoreIntent(org)
+	storeInput := ai.TextInputIdentity{OrganizationID: org, Operation: ai.OperationAIWorkbenchStoreRoute}
+	checkStoreIntent := func(t *testing.T) {
+		t.Helper()
+		require.Equal(t, governed.RouteAvailable, storeResolver.Readiness(ctx, storeInput))
+		plain, e := resolver.Resolve(ctx, plainReplyRoute(org))
+		require.NoError(t, e)
+		route, e := storeResolver.Resolve(ctx, storeInput)
+		require.NoError(t, e)
+		require.Equal(t, plain.CredentialOwner, route.CredentialOwner)
+		require.Equal(t, plain.TextPurposeSpendLimits, route.TextPurposeSpendLimits)
+		if plain.CredentialOwner == cred.PlatformOwner {
+			require.Positive(t, route.TextPurposeSpendLimits.MaximumCostMicros)
+		}
+		plain.Profile.PromptVersion, plain.Profile.OutputSchemaVersion = ai.StoreIntentPrompt, ai.StoreIntentSchema
+		require.Equal(t, plain.Profile, route.Profile)
+	}
+	checkStoreIntent(t)
 	var selected []ai.ModelProfile
 	for _, op := range []ai.Operation{chat, content} {
 		input := ai.TextInputIdentity{OrganizationID: org, Operation: op}
@@ -326,6 +354,8 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = f.service.ReadModelPurpose(ctx, org, chat, "")
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	_, err = storeResolver.Resolve(ctx, storeInput)
+	require.ErrorIs(t, err, governed.ErrNotDispatched, "withdrawn Chat grant must not borrow the owned default")
 	// A revoked pin remains visible and blocks the Agent until an explicit reset.
 	_, err = resolver.Resolve(ctx, titleInput)
 	require.ErrorIs(t, err, governed.ErrNotDispatched)
@@ -435,6 +465,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			if row.Connection.ConnectionID == bid {
 				require.True(t, row.BailianEnterpriseText)
 				require.Contains(t, row.VerifiedTextModels, model)
+				require.Contains(t, row.VerifiedPurposes, qualified.VerifiedPlatformPurpose{Model: model, PlainChatReady: true, Purposes: []ai.Operation{chat, content}})
 			}
 		}
 		granted, e := grant(org)
@@ -444,6 +475,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Equal(t, 3, sends)
 		choose(string(chat))
 		choose(ai.ContentTitle)
+		checkStoreIntent(t)
 		var profiles []ai.ModelProfile
 		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
 			route, e := resolver.Resolve(ctx, key)
@@ -639,6 +671,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			if row.Connection.ConnectionID == conn {
 				found = true
 				require.Contains(t, row.VerifiedTextModels, model)
+				require.Contains(t, row.VerifiedPurposes, qualified.VerifiedPlatformPurpose{Model: model, PlainChatReady: true, Purposes: []ai.Operation{chat, content}})
 				require.NotNil(t, row.RegisteredText.EnterpriseOrganizations)
 				require.Equal(t, []string{org}, *row.RegisteredText.EnterpriseOrganizations)
 			}
@@ -649,6 +682,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		ref = m.Reference(conn)
 		choose(string(chat))
 		choose(ai.ContentTitle)
+		checkStoreIntent(t)
 		var profiles []ai.ModelProfile
 		for _, key := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org)} {
 			route, e := resolver.Resolve(ctx, key)
@@ -837,6 +871,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			_, e = f.service.ChooseModelPurpose(ctx, org, "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Reference: &candidate.Reference, Quote: candidate.Quote}, allow)
 			require.NoError(t, e)
 		}
+		checkStoreIntent(t)
 		for _, in := range []ai.TextInputIdentity{{OrganizationID: org, Operation: chat}, {OrganizationID: org, Operation: content, ModelPurpose: ai.ContentTitle}, plainReplyRoute(org), titleInput} {
 			rt, e := resolver.Resolve(ctx, in)
 			require.NoError(t, e, "op %s", in.Operation)

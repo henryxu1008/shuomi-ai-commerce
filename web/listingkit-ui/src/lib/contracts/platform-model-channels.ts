@@ -127,7 +127,7 @@ export const platformChannelList = z.strictObject({...context, providerOperation
   text:z.literal("organizations").optional(), vision:z.literal("platform-default").optional(),
   images:z.enum(["platform-default","platform-option"]).optional(),
  }).optional(), publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),
- verifiedPurposes:z.array(z.strictObject({model:routeFact,purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
+ verifiedPurposes:z.array(z.strictObject({model:routeFact,plainChatReady:z.literal(true).optional(),purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
  plainChatVerificationAvailable:z.boolean().optional(),
  modelAbilities:z.array(z.strictObject({model:routeFact,abilities:modelAbilities})).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
  verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),modelDraft:platformModelDraftView.optional(),registeredText:registeredTextView.optional(),

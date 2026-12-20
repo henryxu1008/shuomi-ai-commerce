@@ -18,6 +18,7 @@ import (
 // governed invocation and resource owners. It never receives model-selected
 // identities or resource parameters.
 type workbenchStoreRouter struct {
+	managedStoreIntent  bool
 	app                 *aiWorkbenchApplication
 	routes              *governed.OrganizationRouteResolver
 	executor            *governed.Executor
@@ -29,6 +30,27 @@ type workbenchStoreRouter struct {
 	invocationLedger    ProductAgentInvocationLedger
 	points              *resourceadapter.GormModelInvocationRepository
 	pointAccountingDB   *gorm.DB
+}
+
+// The existing standalone /intent command shares the Chat policy reader.
+// A concurrent dedicated sender blocks new intent only. The ordinary Chat
+// planner, old receipts and other organizations retain their own paths.
+func (p *workbenchStoreRouter) configureStoreRoute(cfg AIWorkbenchDependencies) error {
+	a := p.app.agent
+	org := cfg.PlainReplyOrganizationID
+	if !cfg.ContentTasks || cfg.ConversationOnly || len(cfg.AllowedOrganizationIDs) != 1 ||
+		!p.app.plainReplyEnabled(org) || !a.managedChatProductOrganization(org) {
+		return p.configureChoice(cfg, a.config.PlatformChannels, a.textAdmission)
+	}
+	p.managedStoreIntent = true
+	delete(p.allowed, org)
+	if cfg.StoreRouteChoice != nil || len(cfg.StoreRouteTextPolicies) != 0 {
+		return nil
+	}
+	p.allowed[org] = true
+	p.routes = p.routes.WithChatStoreIntent(org)
+	p.executor.Resolve = p.routes.Resolve
+	return nil
 }
 
 type gatedStoreRouteText struct {
@@ -44,7 +66,7 @@ func (g gatedStoreRouteText) Generate(ctx context.Context, input aicapability.Te
 	gate := func(gateCtx context.Context) error {
 		authorize := g.authorize
 		if authorize == nil {
-			authorize = g.router.Authorize
+			authorize = g.router.authorizeSend
 		}
 		if err := authorize(gateCtx, g.command.Scope, g.command.ConversationID, g.command.MemberID); err != nil {
 			return err
@@ -76,8 +98,28 @@ func (p *workbenchStoreRouter) Authorize(ctx context.Context, scope aiworkbench.
 	return nil
 }
 
+func (p *workbenchStoreRouter) authorizeSend(ctx context.Context, scope aiworkbench.Scope, conversation, member string) error {
+	if !p.managedStoreIntent {
+		return p.Authorize(ctx, scope, conversation, member)
+	}
+	if !p.allowed[scope.OrganizationID] || !p.app.plainReplyEnabled(scope.OrganizationID) {
+		return aiworkbench.ErrUnavailable
+	}
+	fresh, row, actual, err := p.app.checkPlainReplyConversation(ctx, scope, conversation)
+	if err != nil || actual != member || row.BusinessScope.TrialQuoteOnly {
+		return aiworkbench.ErrNotFound
+	}
+	if _, err = p.app.scopeIdentity(fresh, scope, authz.PermissionWorkbenchChatRead); err != nil {
+		return err
+	}
+	if trial, err := p.app.isContentVerificationSuccessor(fresh, scope, conversation); err != nil || trial {
+		return aiworkbench.ErrUnavailable
+	}
+	return nil
+}
+
 func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scope, conversation, member, content string) (aiworkbench.StoreRouteRequest, error) {
-	if err := p.Authorize(ctx, scope, conversation, member); err != nil {
+	if err := p.authorizeSend(ctx, scope, conversation, member); err != nil {
 		return aiworkbench.StoreRouteRequest{}, err
 	}
 	if p.choiceSelected(scope.OrganizationID) {
@@ -86,31 +128,16 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 	if p.routes == nil || !p.allowed[scope.OrganizationID] {
 		return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 	}
-	route, err := p.routes.Resolve(ctx, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchStoreRoute})
+	route, err := p.routes.StoreIntentAdmission(ctx, scope.OrganizationID)
 	if err != nil {
 		return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
 	}
-	profile := route.Profile
-	task := textTaskBudget(p.app.agent.config.Limits, profile)
-	snapshot := aicapability.TextProfileSnapshot{Profile: profile}
-	if profile.SupportsMiniTextAllocation() {
-		var points int64
-		if profile.BillingMode != aicapability.ModelUsageOnly {
-			points, err = p.app.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
-				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
-			})
-			if err != nil {
-				return aiworkbench.StoreRouteRequest{}, aiworkbench.ErrUnavailable
-			}
-			task.CostMicros = min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
-			if limit := route.TextPurposeSpendLimits.MaximumMicropoints; limit > 0 {
-				points = min(points, limit)
-			}
-		}
-		snapshot.AllocationVersion = aicapability.MiniTextAllocationV1
-		snapshot.TaskBudget = task
-		snapshot.Budget = aicapability.MiniTextBudget(profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
+	snapshot, err := p.storeBudget(ctx, scope, member, route)
+	if err != nil {
+		return aiworkbench.StoreRouteRequest{}, err
 	}
+	profile := snapshot.Profile
+	task := textTaskBudget(p.app.agent.config.Limits, profile)
 	// Reject before T0. The owner-assigned invocation then freezes the same budget.
 	preflight, err := einorouter.Prepare(scope, member, "preflight", content, snapshot)
 	if err != nil || !task.Covers(preflight.Quote) {
@@ -129,6 +156,38 @@ func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scop
 	}}, nil
 }
 
+func (p *workbenchStoreRouter) storeBudget(ctx context.Context, scope aiworkbench.Scope, member string, route governed.QualifiedRoute) (aicapability.TextProfileSnapshot, error) {
+	profile := route.Profile
+	task := textTaskBudget(p.app.agent.config.Limits, profile)
+	snapshot := aicapability.TextProfileSnapshot{Profile: profile}
+	if p.managedStoreIntent {
+		if !profile.StoreIntentContract() || !profile.SupportsBoundedTextAllocation() {
+			return aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
+		}
+		task.ModelCalls = min(task.ModelCalls, 1)
+	}
+	if profile.SupportsBoundedTextAllocation() {
+		var points int64
+		if profile.BillingMode != aicapability.ModelUsageOnly {
+			var err error
+			points, err = p.app.agent.availableAgentModelPoints(ctx, agent.ExecutionIdentity{
+				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+			})
+			if err != nil {
+				return aicapability.TextProfileSnapshot{}, aiworkbench.ErrUnavailable
+			}
+			task.CostMicros = min(task.CostMicros, route.TextPurposeSpendLimits.MaximumCostMicros)
+			if limit := route.TextPurposeSpendLimits.MaximumMicropoints; limit > 0 {
+				points = min(points, limit)
+			}
+		}
+		snapshot.AllocationVersion = aicapability.MiniTextAllocationV1
+		snapshot.TaskBudget = task
+		snapshot.Budget = aicapability.MiniTextBudget(profile, task.Tokens, task.CostMicros, task.ModelCalls, points)
+	}
+	return snapshot, nil
+}
+
 func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.StoreRouteCommand) (aiworkbench.StoreRoute, error) {
 	if err := p.Authorize(ctx, command.Scope, command.ConversationID, command.MemberID); err != nil {
 		return aiworkbench.StoreRoute{}, err
@@ -143,7 +202,7 @@ func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.S
 	if err != nil {
 		return aiworkbench.StoreRoute{}, aiworkbench.ErrUnavailable
 	}
-	if snapshot.Profile.SupportsMiniTextAllocation() {
+	if snapshot.Profile.SupportsBoundedTextAllocation() {
 		// An old pending command keeps its original identity for recovery.
 		if snapshot.AllocationVersion != aicapability.MiniTextAllocationV1 || snapshot.TaskBudget == (aicapability.TextTaskBudget{}) {
 			return aiworkbench.StoreRoute{}, governed.ErrNotDispatched

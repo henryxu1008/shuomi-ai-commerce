@@ -10,14 +10,13 @@ import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {formatCurrencyMicros,routeCurrent} from "@/lib/contracts/model-route-pricing";
 import {currentPlatformProductImageDefault,platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {platformBusinessApprovalsHref,platformModelPricesPath,platformMultimodalModelsPath,platformProductImagesPath,platformSearchServicesPath,platformServiceTypeFromQuery,withPlatformServiceType,type PlatformServiceType} from "@/lib/contracts/model-services-navigation";
+import {platformModelPricesPath,platformMultimodalModelsPath,platformProductImagesPath,platformSearchServicesPath,platformServiceTypeFromQuery,withPlatformServiceType,type PlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
 import {searchKeyResponse,searchPlatformResponse} from "@/lib/contracts/web-search";
 import {ProviderMark} from "./common-model-providers";
 import {compactReferenceRates,currentExchangeRate} from "./model-price-period";
 import {readWorkspace} from "./model-workspace-data";
 import {platformImageSettingsEntries,type PlatformImageService} from "./platform-image-settings-entries";
-import {PlatformSettingsOverview} from "./platform-settings-overview";
 import styles from "./platform-model-workspace.module.css";
 import {categoryLabel,changePlatformCategory,ModelCategoryFilter} from "./model-category";
 import ui from "./platform-service-types.module.css";
@@ -37,19 +36,9 @@ const readOptions={retry:false,gcTime:0,refetchOnWindowFocus:false} as const;
 
 export function PlatformServiceWorkspace({scope,member,disabled,children}:ScopeProps&{children:ReactNode}){
  const kind=platformServiceTypeFromQuery(useSearchParams())??"all";
- const [purposes,setPurposes]=useState(false);
- const showText=kind==="text"||kind==="all";
  return <>
   <ModelCategoryFilter value={kind} includeSearch onChange={changePlatformCategory}/>
   <div hidden={kind==="search"}>{children}</div>
-  {showText&&
-   <section id="platform-text-purposes" className={ui.purposes} aria-label="文本模型业务用途">
-    <Button asChild variant="link" size="sm"><Link href={platformBusinessApprovalsHref} prefetch={false}>查看店铺识别与采集商品英文标题授权</Link></Button>
-    <details open={purposes} onToggle={e=>setPurposes(e.currentTarget.open)}>
-     <summary>普通聊天与任务的用途记录</summary>
-     {purposes&&<PlatformSettingsOverview scope={scope} member={member} disabled={disabled}/>}
-    </details>
-   </section>}
   {kind==="search"?<SearchWorkspace scope={scope} member={member} disabled={disabled}/>:
    kind==="vision"||kind==="generation"||kind==="editing"?<section className={ui.purposes} aria-label="业务默认连接设置">
     <h2>业务默认连接设置</h2>

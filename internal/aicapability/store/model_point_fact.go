@@ -114,6 +114,21 @@ func (r *GormInvocationRecorder) ReadProductContentRunInvocations(ctx context.Co
 // dispatches bind the Run directly, unlike native content calls which also
 // require a business task ID. The caller must verify the frozen task and Run.
 func (r *GormInvocationRecorder) ReadProductDecisionRunInvocations(ctx context.Context, org, actor, member, run string, op aicapability.Operation) ([]aicapability.InvocationRecord, error) {
+	return r.productDecisionFacts(ctx, org, actor, member, run, op, 50, aicapability.ModelPlatformPoints)
+}
+
+// ReadAcquisitionTitleRunInvocation returns the only decision of a managed
+// acquisition title. The original Run and member remain authoritative even
+// when the final checkpoint did not commit. Ambiguous reads fail closed.
+func (r *GormInvocationRecorder) ReadAcquisitionTitleRunInvocation(ctx context.Context, org, actor, member, run string) (aicapability.InvocationRecord, bool, error) {
+	facts, err := r.productDecisionFacts(ctx, org, actor, member, run, aicapability.OperationProductAgentDecision, 1, aicapability.ModelPlatformPoints, aicapability.ModelUsageOnly)
+	if err != nil || len(facts) == 0 {
+		return aicapability.InvocationRecord{}, false, err
+	}
+	return facts[0], true, nil
+}
+
+func (r *GormInvocationRecorder) productDecisionFacts(ctx context.Context, org, actor, member, run string, op aicapability.Operation, maxCalls int, modes ...aicapability.ModelBillingMode) ([]aicapability.InvocationRecord, error) {
 	if r == nil || r.db == nil || ctx == nil || (op != aicapability.OperationProductContentDecision && op != aicapability.OperationProductAgentDecision) {
 		return nil, fmt.Errorf("product decision lookup unavailable")
 	}
@@ -122,7 +137,6 @@ func (r *GormInvocationRecorder) ReadProductDecisionRunInvocations(ctx context.C
 			return nil, fmt.Errorf("invalid product decision identity")
 		}
 	}
-	const maxCalls = 50
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var rows []invocationRow
@@ -131,7 +145,7 @@ func (r *GormInvocationRecorder) ReadProductDecisionRunInvocations(ctx context.C
 			return err
 		}
 		return tx.Where("agent_run_id = ? AND tenant_id = ? AND user_id = ? AND member_id = ?", run, org, actor, member).
-			Where("operation = ? AND business_task_id = '' AND billing_mode = ?", op, aicapability.ModelPlatformPoints).
+			Where("operation = ? AND business_task_id = '' AND billing_mode IN ?", op, modes).
 			Order("started_at, invocation_id").Limit(maxCalls + 1).Find(&rows).Error
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted, ReadOnly: true})
 	if err != nil {

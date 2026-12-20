@@ -206,7 +206,7 @@ func NativeContentWorkbenchConfiguration(r agent.Request, p aicapability.ModelPr
 }
 
 func NativeTitleProfile(profile aicapability.ModelProfile) bool {
-	if BailianNativeTitleProfile(profile) {
+	if profile.IsSharedProductTitle() || BailianNativeTitleProfile(profile) {
 		return true
 	}
 	return profile.PromptVersion == ScopedContentPromptVersion && profile.OutputSchemaVersion == ContentActionVersion &&

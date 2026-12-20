@@ -25,7 +25,7 @@ import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countabl
 import purposeStyles from "./enterprise-model-purposes.module.css";
 import panel from "./model-workspace.module.css";
 import {BusinessServiceRow,SourceChoiceGroups,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
-import {Activity,ArrowLeft,Building2,ChevronDown,ChevronRight,Coins,RotateCcw,Search,Settings2,Plus,X} from "lucide-react";
+import {Activity,ArrowLeft,Building2,ChevronDown,ChevronRight,Coins,RotateCcw,Search,Settings2,ShieldCheck,Plus,X} from "lucide-react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
@@ -1128,6 +1128,20 @@ function accountDisplayTextModels(row:PlatformChannelRow):DisplayedTextModel[]{
  return displayedTextModels(row);
 }
 
+function ModelPurposeEvidence({channel,model}:{channel:PlatformChannelRow;model:string}){
+ const active=channel.connection.enabled&&channel.connection.keyPresent;
+ const proof=active?channel.verifiedPurposes?.find(item=>item.model===model):undefined;
+ const labels=new Set<string>();
+ if(proof?.plainChatReady)labels.add("普通聊天");
+ for(const purpose of proof?.purposes??[])labels.add(operationLabels[purpose]??"其他文本用途");
+ if(active&&channel.planningAvailable?.includes(model))labels.add("商品规划");
+ if(active&&channel.sellingPointsAvailable?.includes(model))labels.add("项目卖点");
+ return <section className={styles.modelCard} aria-label="用途核验">
+  <h3 className={styles.detailTitle}><ShieldCheck size={18} aria-hidden/>用途核验</h3>
+  {labels.size?<><p>{[...labels].join(" · ")}</p><p className="text-xs text-muted-foreground">实际使用的型号以企业选用为准。</p></>:
+   <p>{active?"暂无单独的用途核验记录。":"账号停用或缺少密钥，暂时无法确认用途。"}</p>}
+ </section>;
+}
 function platformAbilities(channel:PlatformChannelRow,model:string){
  return channel.modelAbilities?.find(row=>row.model===model)?.abilities;
 }
@@ -1770,7 +1784,8 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const capabilities=row&&platformAbilities(row,model);
   const mediaOnly=category==="vision"||category==="generation"||category==="editing"||
    !!capabilities?.length&&!capabilities.includes("text");
-  const unavailable=mediaOnly?<>{heading}<p className={styles.modelCard}>当前无法查看此型号的能力详情，请核对账号状态和权限。</p></>:<Fragment key="body">{body}</Fragment>;
+  const textDetail=<>{body}{row&&<ModelPurposeEvidence channel={row} model={model}/>}</>;
+  const unavailable=mediaOnly?<>{heading}<p className={styles.modelCard}>当前无法查看此型号的能力详情，请核对账号状态和权限。</p></>:<Fragment key="body">{textDetail}</Fragment>;
   if(!row?.textProvider||!textTests||!member||!connection?.enabled||!connection.keyPresent||
    !list.data?.canWrite||!id)return unavailable;
   const origin=selectedModelOrigin(row,model);
@@ -1779,7 +1794,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
    scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision} category={category}
    currency={row.textProvider.currency} provider={connection.provider} model={model} modelVersion={origin.testVersion} heading={heading}
    disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
-   renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{body}</ModelAbilities>;
+   renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{textDetail}</ModelAbilities>;
  }
  const overviewTest=workspace&&detailModel&&directTextTest(detailModel.model,!!detailModel.priceId);
  const usageProbeAvailable=!!detailModel&&!!(openAIProbeModel(detailModel.model)||detailModel.model===bailianVerifiedTarget?.model&&list.data.bailianVerificationAvailable);
@@ -2054,7 +2069,6 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
     models={imageOnly?[]:accountDisplayTextModels(row).map(item=>({name:item.model,abilities:platformAbilities(row,item.model),bailianDraft:item.bailianDraft,
      status:textTests?listStatus(row,item):undefined,byAbility:textTests&&separateAbilitySummary(row),
      accountVersionChanged:item.bailianDraft&&item.credentialRevision!==connection.revision,
-     purposes:row.verifiedPurposes?.find(proof=>proof.model===item.model)?.purposes.map(purpose=>operationLabels[purpose]??"其他文本用途"),
      verified:!!row.verifiedTextModels?.includes(item.model),textProbeVerified:!!row.verifiedOpenAITextProbes?.includes(item.model),
      hasPrice:!!item.priceId,count:item.organizations.length,draftOnly:item.draftOnly,verify:isResponsesModel(row,item.model)}))}
     canVerify={responsesText} canConfigure={bailianText&&!!list.data.bailianVerificationAvailable} renderTextProbe={name=>renderOpenAITextProbe(name,true)} renderOrdinaryChatProbe={renderOrdinaryChatProbe}

@@ -66,7 +66,7 @@ func validPlatformOpenAIConfig(c GuardConfig) bool {
 	if c.plainMessages != nil {
 		return c.operation == ai.OperationAIWorkbenchChatPlan && c.responsesInput == nil && validOfficialPlainMessages(c.plainMessages)
 	}
-	return (c.operation == ai.OperationAIWorkbenchChatPlan || c.operation == ai.OperationProductContentDecision || c.operation == ai.OperationProductAgentDecision) &&
+	return (c.operation == ai.OperationAIWorkbenchChatPlan || c.operation == ai.OperationProductContentDecision || c.operation == ai.OperationProductAgentDecision || c.operation == ai.OperationAIWorkbenchStoreRoute) &&
 		c.responsesInput != nil && c.responsesInput.Prompt != "" && strings.HasSuffix(c.responsesInput.System, ai.PlatformTextJSONInstruction)
 }
 
