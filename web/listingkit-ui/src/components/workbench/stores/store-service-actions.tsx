@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ResourceDialog } from "../resources/resource-dialog";
@@ -44,6 +44,7 @@ export function StoreServiceActions({
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [periods, setPeriods] = useState("1");
+  const verificationId = useId();
   const pending = useResourcePending(
     scope,
     ["service", store.id],
@@ -117,10 +118,11 @@ export function StoreServiceActions({
       : store.serviceStatus === "expired" || store.serviceStatus === "suspended"
         ? "reactivate"
         : "activate";
+  const displayedAction = operation?.command.action ?? action;
   const label =
-    action === "activate"
+    displayedAction === "activate"
       ? "开通服务"
-      : action === "renew"
+      : displayedAction === "renew"
         ? "续费服务"
         : "恢复服务";
   const canStart = action !== "activate" || connected;
@@ -280,7 +282,7 @@ export function StoreServiceActions({
           <label className={styles.dialogField}>
             本次续费期数
             <input
-              value={action === "activate" ? "1" : periods}
+              value={operation?.command.periods ?? (action === "activate" ? "1" : periods)}
               disabled={action === "activate" || operation !== null}
               inputMode="numeric"
               maxLength={2}
@@ -291,6 +293,12 @@ export function StoreServiceActions({
           <p>
             已有效的服务从当前到期时间延长；到期后从本次开通时间计算。续费不会自动授权平台发布。
           </p>
+          {operation ? (
+            <p id={verificationId}>
+              待核实的原操作是为 {store.name} {label} {operation.command.periods} 期。
+              核验会沿用原请求。若此前未完成，可能继续提交并扣减期数。
+            </p>
+          ) : null}
           {message ? <p role="alert">{message}</p> : null}
           {pending.error ? (
             <p role="alert">
@@ -306,7 +314,7 @@ export function StoreServiceActions({
               取消
             </Button>
             {operation?.unknown ? (
-              <Button onClick={() => void write(operation.command)}>
+              <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
                 核验原操作
               </Button>
             ) : (

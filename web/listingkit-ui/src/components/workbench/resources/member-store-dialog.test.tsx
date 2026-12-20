@@ -36,7 +36,7 @@ const availableStores = {
   items: [{ id: store.id, name: "可选店铺" }],
   pagination: { page: 1, pageSize: 20, total: 1 },
 };
-function tree(org = "org-1", currentMember = member) {
+function tree(org = "org-1", currentMember = member, canManage = true) {
   return (
     <QueryClientProvider
       client={
@@ -46,7 +46,7 @@ function tree(org = "org-1", currentMember = member) {
       <MemberStores
         member={currentMember}
         scope={{ expectedUserId: "actor", expectedOrganizationId: org }}
-        canManage
+        canManage={canManage}
         onClose={vi.fn()}
         onChanged={vi.fn().mockResolvedValue(undefined)}
       />
@@ -111,6 +111,32 @@ it("does not restore a pending grant into another organization", async () => {
     screen.queryByRole("button", { name: "核验原操作" }),
   ).not.toBeInTheDocument();
   expect(state.write).toHaveBeenCalledTimes(1);
+});
+
+it("identifies the original revoked store even when the current list only shows another store", async () => {
+  state.write.mockRejectedValue(new MemberResourceError(502, "RESULT_UNVERIFIED", "unknown"));
+  const first = render(tree());
+  await userEvent.click(await screen.findByRole("button", { name: "撤销 原授权店铺 授权" }));
+  await screen.findByText(/操作结果未确认/);
+  first.unmount();
+  state.read.mockResolvedValue({
+    items: [{ ...store, id: "22222222-1111-4111-8111-11111111111a", name: "另一家店铺" }],
+    total: "1",
+  });
+  const readOnly = render(tree("org-1", member, false));
+  await screen.findByRole("link", { name: "另一家店铺" });
+  expect(screen.queryByRole("button", { name: "核验原操作" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "关闭授权窗口" })).toBeEnabled();
+  readOnly.unmount();
+  render(tree());
+  await screen.findByRole("link", { name: "另一家店铺" });
+  const verify = screen.getByRole("button", { name: "核验原操作" });
+  expect(verify).toHaveAccessibleDescription(/撤销.*保留成员.*店铺授权.*可能继续提交/);
+  expect(verify).toHaveAccessibleDescription(new RegExp(store.id));
+  expect(verify).not.toHaveAccessibleDescription(/另一家店铺/);
+  expect(state.write).toHaveBeenCalledOnce();
+  await userEvent.click(verify);
+  expect(state.write.mock.calls[1]).toEqual(state.write.mock.calls[0]);
 });
 
 it("explains available-store read failure and recovers with the existing read-only refresh", async () => {
@@ -214,6 +240,9 @@ it("preserves an UNKNOWN grant command through read failures and read-only refre
   state.grant.mockRejectedValue(new Error("unavailable"));
   await userEvent.click(confirm);
   await screen.findByText(/操作结果未确认/);
+  expect(screen.getByRole("button", { name: "核验原操作" })).toHaveAccessibleDescription(
+    /授予.*保留成员.*店铺授权.*原授权店铺.*可能继续提交/,
+  );
   const original = state.write.mock.calls[0];
   expect(original).toEqual([
     { expectedUserId: "actor", expectedOrganizationId: "org-1" },
