@@ -14,6 +14,56 @@ import (
 const routerImageURL = "https://openrouter.ai/api/v1/images/models"
 const siliconImageDoc = "https://docs.siliconflow.cn/docs/api/images-generations-post"
 
+// Called under fetching after reading an official document and before
+// parsing it. A change invalidates *all* dependent snapshots, even when the
+// new document is unusable. Unrelated text and image URLs are independent.
+func (b *book) observeSchedule(provider, source string, digest [32]byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rows == nil {
+		b.rows = make(map[string]Observation)
+	}
+	text, ids := source == providerpreset.OfficialTextPriceURL(provider), source == publicIDSource(provider)
+	if text && b.digest != digest || ids && b.publicDetail != digest {
+		b.public, b.hints, b.candidates, b.freshUntil = nil, nil, nil, time.Time{}
+	}
+	if text {
+		b.digest = digest
+	}
+	if ids {
+		b.publicDetail = digest
+	}
+	image := source == imageSource(provider)
+	extra := source == imageDetailSource(provider)
+	if image && b.images.doc != digest || extra && b.images.detail != digest {
+		b.images = imageDirectory{}
+	}
+	for key, r := range b.rows {
+		primary, detail := text, ids
+		if r.Preset.Provider != "" {
+			primary, detail = image, extra
+		}
+		if primary && r.Document != digest || detail && r.Detail != digest {
+			delete(b.rows, key)
+		}
+	}
+}
+func imageSource(provider string) string {
+	if provider == "openrouter" {
+		return routerImageURL
+	}
+	return providerpreset.OfficialTextPriceURL(provider)
+}
+func imageDetailSource(provider string) string {
+	switch provider {
+	case "volcengine":
+		return publicIDSource(provider)
+	case "siliconflow":
+		return siliconImageDoc
+	}
+	return ""
+}
+
 type imageDirectory struct {
 	until       time.Time
 	source      string
@@ -47,29 +97,22 @@ func (c *Catalog) loadImages(ctx context.Context, b *book, provider string, allo
 	if b.images.until.Sub(now) >= 20*time.Second {
 		return b.images, ""
 	}
-	source := providerpreset.OfficialTextPriceURL(provider)
-	if provider == "openrouter" {
-		source = routerImageURL
-	}
+	source := imageSource(provider)
 	doc, why := c.fetch(ctx, source, 5<<20, allow)
 	if why != "" {
 		return imageDirectory{}, why
 	}
 	d := imageDirectory{source: source, until: now.Add(time.Minute), doc: sha256.Sum256(doc), rows: map[string]ai.PresetImage{}}
 	var aux []byte
-	location := ""
-	switch provider {
-	case "volcengine":
-		location = publicIDSource(provider)
-	case "siliconflow":
-		location = siliconImageDoc
-	}
+	b.observeSchedule(provider, source, d.doc)
+	location := imageDetailSource(provider)
 	if location != "" {
 		aux, why = c.fetch(ctx, location, 2<<20, allow)
 		if why != "" {
 			return imageDirectory{}, why
 		}
 		d.detail = sha256.Sum256(aux)
+		b.observeSchedule(provider, location, d.detail)
 	}
 	switch provider {
 	case "openrouter":
@@ -125,6 +168,14 @@ func (c *Catalog) ImageListings(ctx context.Context, provider string, allow func
 	}
 	return out
 }
+func (d imageDirectory) permits(provider, model, kind string) bool {
+	if provider != "openrouter" {
+		return true
+	}
+	h := d.hints[model]
+	return kind == "editing" && h.Editing || kind == "generation" && h.Generation
+}
+
 func (c *Catalog) resolveImage(ctx context.Context, b *book, provider, model, kind string, allow func(context.Context) bool) (Observation, string) {
 	var empty Observation
 	d, why := c.loadImages(ctx, b, provider, allow)
@@ -135,8 +186,7 @@ func (c *Catalog) resolveImage(ctx context.Context, b *book, provider, model, ki
 		return empty, "unsupported-protocol"
 	}
 	if provider == "openrouter" {
-		h := d.hints[model]
-		if kind == "editing" && !h.Editing || kind == "generation" && !h.Generation {
+		if !d.permits(provider, model, kind) {
 			return empty, "unsupported-protocol"
 		}
 		if !routerSlug.MatchString(model) || len(model) > 128 {
@@ -170,7 +220,7 @@ func (c *Catalog) resolveImage(ctx context.Context, b *book, provider, model, ki
 	for _, a := range []string{"generation", "editing"} {
 		key := rateKey(model, a)
 		p := d.rows[key]
-		if !p.Valid() || p.Model != model || p.Provider != provider || p.Ability != a {
+		if !d.permits(provider, model, a) || !p.Matches(provider, model, a) {
 			delete(b.rows, key)
 			continue
 		}

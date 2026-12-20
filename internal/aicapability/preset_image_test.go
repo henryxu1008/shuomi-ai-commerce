@@ -10,6 +10,9 @@ func TestPresetImageCharge(t *testing.T) {
 	if x, ok := p.Cost(p.Bound); !ok || x != 42000 {
 		t.Fatal(x)
 	}
+	if p.Deliverable(p.Bound) {
+		t.Fatal("a quote is not proof of a direct charge")
+	}
 	u := p.Bound
 	u.ImageCostMicros = 123000
 	if x, ok := p.Cost(u); !ok || x != 123000 {

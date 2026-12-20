@@ -189,7 +189,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		return zero, err
 	}
 	m := t.meta
-	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: true}
+	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: !m.OwnedGRSaiImageAccount()}
 	var publication d.ModelAbilityPublication
 	if !owned {
 		publication, v.Revision, err = currentAbilities(ctx, s.Reader, conn)

@@ -76,7 +76,7 @@ func (c presetAbilityClient) run(ctx context.Context, route ai.ImageRouteSelecti
 	if !r.Sent {
 		return nil, c.owner.refusal()
 	}
-	if _, ok := p.Cost(r.Usage); !ok || r.Digest == "" {
+	if _, ok := p.ObservedCost(r.Usage); !ok || r.Digest == "" {
 		return nil, imageagent.ErrProviderContractViolation
 	}
 

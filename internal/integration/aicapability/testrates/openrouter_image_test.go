@@ -1,8 +1,12 @@
 package testrates
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/stretchr/testify/require"
@@ -22,6 +26,27 @@ func TestRouterImageSingleEndpointAndReferencePrice(t *testing.T) {
 	ep := `{"provider_name":"Seed","provider_tag":"seed","supported_parameters":{"resolution":{"type":"enum","values":["1K","2K"]},"aspect_ratio":{"type":"enum","values":["1:1"]},"n":{"type":"range","min":1,"max":4},"input_references":{"type":"range","min":0,"max":3}},"input_image_role":"edit","pricing":[{"billable":"output_image","unit":"image","cost_usd":0.04,"variant":"1k"},{"billable":"output_image","unit":"image","cost_usd":0.07,"variant":"2k"},{"billable":"input_image","unit":"image","cost_usd":0.005}],"input_modalities":[{"type":"text"},{"type":"image","supported_inputs":{"references":{"type":"integer","min":0,"max":3}}}],"output_modalities":[{"type":"image"}]}`
 	doc := func(ends ...string) []byte {
 		return []byte(`{"id":"seller/new-image","endpoints":[` + strings.Join(ends, ",") + `]}`)
+	}
+	for _, first := range []string{"generation", "editing"} {
+		other, minRef := "editing", "0"
+		if first == "editing" {
+			other, minRef = "generation", "1"
+		}
+		h := imageRoundTrip(func(r *http.Request) (*http.Response, error) {
+			body := string(doc(ep))
+			if r.URL.String() == routerImageURL {
+				body = `{"data":[{"id":"seller/new-image","architecture":{"input_modalities":["text","image"],"output_modalities":["image"]},"supported_parameters":{"input_references":{"type":"range","min":` + minRef + `,"max":` + minRef + `}},"endpoints":"/api/v1/images/models/seller/new-image/endpoints"}]}`
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		c := New(h)
+		allow := func(context.Context) bool { return true }
+		_, why := c.ResolveAbility(t.Context(), "openrouter", "seller/new-image", first, allow)
+		require.Empty(t, why)
+		_, ok := c.CurrentAbility("openrouter", "seller/new-image", other, time.Now())
+		require.False(t, ok)
+		_, why = c.ResolveAbility(t.Context(), "openrouter", "seller/new-image", other, allow)
+		require.Equal(t, "unsupported-protocol", why)
 	}
 	rows := routerImages("seller/new-image", doc(ep))
 	require.Len(t, rows, 2)

@@ -63,6 +63,7 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 	q := textTestQuote{price: r.Price, currency: "USD"}
 	if cfg.UnifiedText && t.presetImage() {
 		plan := r.Preset
+		q.currency = plan.Currency()
 		profile, ok := providerpreset.PlatformTextService(m.Provider)
 		if !ok || !t.preset && !(owned && m.Provider == "grsai") || t.version == "" || base != profile.BaseURL() ||
 			!plan.Matches(m.Provider, t.model, t.ability) || r.ImageCandidate || r.Input != 0 || r.Output != 0 || r.ImageMicros != 0 {
@@ -77,7 +78,7 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 		if !ok || cost > q.worst {
 			return q, "over-limit"
 		}
-		q.wire, q.currency = wire, plan.Currency()
+		q.wire = wire
 		raw, _ := json.Marshal([]any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, t.ability, r, q.currency, q.worst, wire.Digest()})
 		q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 		return q, ""

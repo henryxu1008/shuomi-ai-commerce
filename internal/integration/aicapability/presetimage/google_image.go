@@ -83,8 +83,9 @@ func googleCounts(total *int64, details []googleModalityCount) (text, image int6
 	return text, image, text+image == *total
 }
 
-func googleImageUsage(raw []byte) ai.BillableModelUsage {
+func googleImageUsage(model string, raw []byte) ai.BillableModelUsage {
 	var envelope struct {
+		Model string `json:"modelVersion"`
 		Usage struct {
 			In           *int64                `json:"promptTokenCount"`
 			Inputs       []googleModalityCount `json:"promptTokensDetails"`
@@ -100,7 +101,8 @@ func googleImageUsage(raw []byte) ai.BillableModelUsage {
 		} `json:"usageMetadata"`
 	}
 	var none ai.BillableModelUsage
-	if strict.UnmarshalCaseSensitivePreserveInts(raw, &envelope) != nil {
+	// A conflicting model cannot be priced by the selected tariff, even on HTTP errors.
+	if strict.UnmarshalCaseSensitivePreserveInts(raw, &envelope) != nil || envelope.Model != "" && envelope.Model != model {
 		return none
 	}
 	u := envelope.Usage
@@ -124,7 +126,7 @@ func googleImageUsage(raw []byte) ai.BillableModelUsage {
 }
 
 func observeGoogle(p ai.PresetImage, raw []byte, _ http.Header, success bool) Result {
-	out := Result{Usage: googleImageUsage(raw)}
+	out := Result{Usage: googleImageUsage(p.Model, raw)}
 	if !success || out.Usage.OutputImage <= 0 || out.Usage.InputText <= 0 || (p.Ability == "editing") != (out.Usage.InputImage > 0) {
 		return out
 	}

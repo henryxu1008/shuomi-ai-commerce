@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"image"
 	"io"
 	"mime"
 	"net/http"
@@ -18,7 +17,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/internal/netpolicy"
 	strict "sigs.k8s.io/json"
 )
 
@@ -76,12 +75,7 @@ func referenceOK(kind, reference string) bool {
 	if err != nil || len(src) > 10<<20 {
 		return false
 	}
-	content, w, h, err := httpimage.InspectGeneratedArtifact(src)
-	if err != nil || content != media || w > 8192 || h > 8192 || w*h > 16<<20 {
-		return false
-	}
-	_, _, err = image.Decode(bytes.NewReader(src))
-	return err == nil
+	return netpolicy.ValidImage(src, media)
 }
 
 func Send(ctx context.Context, wire Request, key string, gate func(context.Context) bool, tr http.RoundTripper) Result {
@@ -160,7 +154,7 @@ func Send(ctx context.Context, wire Request, key string, gate func(context.Conte
 	default:
 		obs = observeDomestic(p, raw, resp.Header, status == 200)
 	}
-	if _, ok := p.Cost(obs.Usage); !ok {
+	if _, ok := p.ObservedCost(obs.Usage); !ok {
 		return out
 	}
 	digest := sha256.Sum256(raw)
@@ -177,10 +171,7 @@ func Send(ctx context.Context, wire Request, key string, gate func(context.Conte
 		if len(data) > 0 || !resultURL(p.Provider, obs.URL) || strings.Contains(obs.URL, key) {
 			return out
 		}
-		client := httpimage.NewPublicImageHTTPClient()
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		client.Timeout = 25 * time.Second
-		data, err = httpimage.Download(ctx, client, obs.URL, 16<<20)
+		data, err = netpolicy.DownloadResult(ctx, obs.URL)
 		if err != nil {
 			return out
 		}
@@ -188,11 +179,7 @@ func Send(ctx context.Context, wire Request, key string, gate func(context.Conte
 	if len(data) == 0 || len(data) > 16<<20 {
 		return out
 	}
-	mt, w, h, err := httpimage.InspectGeneratedArtifact(data)
-	if err != nil || mt != "image/png" && mt != "image/jpeg" || w != 1024 || h != 1024 {
-		return out
-	}
-	if _, _, err = image.Decode(bytes.NewReader(data)); err != nil {
+	if !netpolicy.ValidImage(data, "") {
 		return out
 	}
 	out.Image, out.Valid, out.Status = data, true, ""

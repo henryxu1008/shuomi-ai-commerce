@@ -46,6 +46,10 @@ func TestPresetImageRetainsFailedUsageAndCeiling(t *testing.T) {
 	require.EqualValues(t, 27300000, debit)
 	u.ImageCostMicros = 160000
 	proof := GenerationSuccess{ResponseID: "request", RequestID: "request", ResultDigest: strings.Repeat("e", 64), UsageKnown: true, BillableUsage: u, ResultUnavailable: "invalid_result"}
+	missing := proof
+	missing.BillableUsage.ImageCostMicros = 0
+	_, err = f.RecordSuccess(missing)
+	require.ErrorIs(t, err, ErrValidation)
 	f, err = f.RecordSuccess(proof)
 	require.NoError(t, err)
 	require.True(t, f.OpenAIImageOverage)

@@ -112,7 +112,9 @@ export function ModelAbilities({children,heading,...target}:Props){
     </div>
     {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:
      row.publicationBlocked&&row.reason!=="image-spend-stopped"&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}
-    {(row.imageTokens||row.presetPrice)&&!unavailable&&!fxUnavailable&&!row.publicationBlocked&&<p>{owned?"业务使用由企业直接付费，不扣点。":"企业使用时按实际用量结算，每张最多扣 70 点。"}超额由{owned?"企业":"平台"}承担，并暂停该账号的图片调用。</p>}
+    {(row.imageTokens||row.presetPrice)&&!unavailable&&!fxUnavailable&&!row.publicationBlocked&&<p>{owned?
+     "业务使用由企业直接付费，不扣点。单张实际费用如"+(row.imageTokens?"超出估算":"超过 "+(row.currency==="USD"?"US$0.10":"¥0.70"))+"，超额由企业承担":
+     "企业使用时按实际用量结算，每张最多扣 70 点。超额由平台承担"}，并暂停该账号的图片调用。</p>}
     {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
      <span>{inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}

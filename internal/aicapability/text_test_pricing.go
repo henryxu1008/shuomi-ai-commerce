@@ -127,7 +127,7 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 				int64(f.PromptTokens) != in || int64(f.CompletionTokens) != out || f.TotalTokens != f.PromptTokens+f.CompletionTokens {
 				return 0, false
 			}
-			return p.Cost(u)
+			return p.ObservedCost(u)
 		}
 		if f.ProviderID == "openai" && f.Currency == "USD" && q.ImageMicros == 0 && q.InputMicros == 0 && q.OutputMicros == 0 &&
 			q.CachedMicros == 0 && q.CachedTokens == 0 && q.WorstMicros == TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&

@@ -33,7 +33,10 @@ export function imageProviderName(provider:string){
  return Object.hasOwn(providerLabels,provider)?providerLabels[provider as keyof typeof providerLabels]:"企业图片服务商";
 }
 export function imageAbilityCharge(unit:z.infer<typeof imageUnits>,points:string,provider:string){
- if(unit===providerImageUsageUnit)return "企业直接向 "+imageProviderName(provider)+" 付费，硕米不扣点。费用如超出估算，由企业承担，并暂停该账号的图片调用。";
+ if(unit===providerImageUsageUnit){
+  const trigger=provider==="openai"?"超出估算":"超过 "+(provider==="google"||provider==="openrouter"?"US$0.10":"¥0.70");
+  return "企业直接向 "+imageProviderName(provider)+" 付费，硕米不扣点。单张实际费用如"+trigger+"，超额由企业承担，并暂停该账号的图片调用。";
+ }
  const cap=formatMicropoints(points);
  return "每张预留 "+cap+" 点，按实际用量结算，最多扣 "+cap+" 点。超额由平台承担，并暂停该账号的图片调用。";
 }

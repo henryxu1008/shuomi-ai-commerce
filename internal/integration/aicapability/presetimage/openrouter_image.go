@@ -52,6 +52,7 @@ func observeRouter(p ai.PresetImage, raw []byte, h http.Header, success bool) Re
 		Usage struct {
 			Cost json.RawMessage `json:"cost"`
 		} `json:"usage"`
+		Model json.RawMessage `json:"model"`
 		Data  json.RawMessage `json:"data"`
 		Error json.RawMessage `json:"error"`
 	}
@@ -69,6 +70,10 @@ func observeRouter(p ai.PresetImage, raw []byte, h http.Header, success bool) Re
 	}
 	out.Usage.OutputImageItems = int64(len(items))
 	_, name, ok := strings.Cut(p.Route, "|")
+	var model string
+	if len(envelope.Model) > 0 && (json.Unmarshal(envelope.Model, &model) != nil || model != p.Model) {
+		return out
+	}
 	if !ok || !success || len(envelope.Error) != 0 || len(items) != 1 || cost != p.Rates.OutputImagePerItem ||
 		len(h.Values("X-Provider-Name")) != 1 || h.Get("X-Provider-Name") != name || len(h.Values("X-Generation-Id")) != 1 || h.Get("X-Generation-Id") == "" {
 		return out

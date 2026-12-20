@@ -759,20 +759,27 @@ it("accepts only the selected operation's preset and tariff dimensions",()=>{
  }
 });
 
-it.each(["siliconflow-cn-chat-v1","grsai-product-image-v1"] as const)("tests the selected enterprise %s picture without offering a text test",async template=>{
+it.each([["siliconflow-cn-chat-v1",true],["grsai-product-image-v1",true],["grsai-product-image-v1",false]] as const)("tests the selected enterprise %s picture without offering a text test (rated=%s)",async(template,rated)=>{
  const t=setup("account","provider-image");
  const client=new QueryClient();clients.push(client);
  const old=t.fetch.getMockImplementation()!;
  const presetPrice={ability:"editing",currency:"CNY",imageMicros:180000};
  t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")?
-  Response.json({...imageScope,...t.target,revision:"NONE",text:false,abilities:[{ability:"editing",verified:false,organizations:[],currency:"CNY",presetPrice}]}):old(url,init));
+  Response.json({...imageScope,...t.target,revision:"NONE",text:false,abilities:rated?[{ability:"editing",verified:false,organizations:[],currency:"CNY",presetPrice}]:[]}):old(url,init));
  const connection={...t.row.connection,organizationId:scope.organizationId,channel:template==="grsai-product-image-v1"?"grsai-product-image":template,
   provider:template==="grsai-product-image-v1"?"grsai":"siliconflow",registration:{...t.row.connection.registration,template,organizationId:scope.organizationId}};
  render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
   provider={{currency:"CNY",maxCostMicros:70000,revision:"v1",canRegister:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+ if(!rated){
+  expect(await screen.findByText(/暂未确认可测试的能力/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:/^测试/})).toBeNull();
+  expect(t.calls).toHaveLength(0);
+  return;
+ }
  const button=await screen.findByRole("button",{name:"测试图片编辑"});
+ expect(screen.getByText(/业务使用.*超过 ¥0\.70/)).toBeVisible();
  expect(button).toHaveAccessibleDescription(/企业.*不扣点.*¥0\.70.*超.*企业/);
  expect(screen.getByText(/¥0\.18.*张/)).toBeVisible();
  if(template==="grsai-product-image-v1")expect(screen.getByText(/2 万积分.*1 元/)).toBeVisible();

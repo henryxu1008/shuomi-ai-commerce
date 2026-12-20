@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"reflect"
@@ -60,8 +59,11 @@ func NewSourceImageAdapter(config SourceImageAdapterConfig) (*SourceImageAdapter
 	if config.OwnedBailianEdit && !config.BailianEdit || config.BailianEdit && (config.Provider != "bailian" || config.OwnedFlare || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 || config.OwnedBailianEdit != (config.PricingVersion == "")) {
 		return nil, fmt.Errorf("invalid Bailian editing authorization")
 	}
+	bound, preset := config.ImageClient.(interface {
+		BindsPresetEdit(provider, model string) bool
+	})
 	if config.OpenAILowEdit && config.Provider != "openai" ||
-		config.PresetImageEdit && (!aicapability.PresetImageProvider(config.Provider) || config.Provider == "zhipu") ||
+		config.PresetImageEdit && (!preset || !bound.BindsPresetEdit(config.Provider, config.ImageModel)) ||
 		config.singleImageEdit() && (config.OwnedFlare || config.BailianEdit || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 || config.PricingVersion != "" && config.PricingVersion != config.ConfigurationVersion) {
 		return nil, fmt.Errorf("invalid single-image editing authorization")
 	}

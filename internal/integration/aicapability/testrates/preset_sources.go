@@ -270,7 +270,7 @@ func (b *book) observeDetail(model string, digest [32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, old := range b.rows {
-		if (model == "" || model == id) && old.Detail != digest {
+		if old.Preset.Provider == "" && (model == "" || model == id) && old.Detail != digest {
 			delete(b.rows, id)
 		}
 	}
@@ -292,7 +292,7 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 		return nil, why
 	}
 	digest := sha256.Sum256(doc)
-	b.reset(digest)
+	b.observeSchedule(provider, source, digest)
 	s := parseSchedule(provider, doc, start)
 	var detail [32]byte
 	if aux := publicIDSource(provider); aux != "" && len(s.rows) != 0 {
@@ -301,7 +301,7 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 			return nil, why
 		}
 		detail = sha256.Sum256(raw)
-		b.observeDetail("", detail)
+		b.observeSchedule(provider, aux, detail)
 		s.bindPublicIDs(provider, raw)
 	}
 	if len(s.hints) > 4096 {

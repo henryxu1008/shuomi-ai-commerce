@@ -1441,7 +1441,7 @@ it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalo
  expect(picker.getByText(restriction)).toBeVisible();
  expect(picker.queryByText(/添加后点击「测试模型」/)).toBeNull();
  await user.click(await picker.findByRole("button",{name:"选择型号 "+model}));
- expect(picker.getByText(/公开目录/)).toBeVisible();
+ expect(picker.getByText(/含公开目录型号，能否使用以测试为准/)).toBeVisible();
  if(silicon)expect(picker.getByText(/CNY.*0\.75.*4\.5/)).toBeVisible();
  expect(picker.getAllByText(/暂无公开参考价/)).toHaveLength(silicon?1:2);
  expect(directory.mock.calls).toEqual([["1"]]);

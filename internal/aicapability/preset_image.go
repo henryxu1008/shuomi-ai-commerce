@@ -37,8 +37,18 @@ func (p OfficialModelTariff) IsPresetImage() bool {
 func (b OfficialModelBilling) ImageTerms(provider, ability string) PresetImage {
 	return PresetImage{Provider: provider, Model: b.OfficialTariff.Model, Ability: ability, Variant: b.ImageVariant, Route: b.ImageRoute, Rates: b.OfficialTariff.Rates, Bound: b.UsageBound}
 }
+
+// ObservedCost requires the provider's actual charge for direct-cost
+// protocols. Output counts alone are only usable to estimate their price.
+func (p PresetImage) ObservedCost(u BillableModelUsage) (int64, bool) {
+	if (p.Provider == "openrouter" || p.Provider == "grsai") && u.ImageCostMicros <= 0 {
+		return 0, false
+	}
+	return p.Cost(u)
+}
+
 func (p PresetImage) Deliverable(u BillableModelUsage) bool {
-	if _, ok := p.Cost(u); !ok {
+	if _, ok := p.ObservedCost(u); !ok {
 		return false
 	}
 	if u.MappingVersion == PresetImageItemsV1 {

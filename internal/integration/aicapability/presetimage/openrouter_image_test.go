@@ -44,7 +44,7 @@ func TestRouterImageUsageAndUpstreamIdentity(t *testing.T) {
 	require.Equal(t, []byte("ABC"), got.Image)
 	require.Equal(t, "gen-1", got.ID)
 	require.Equal(t, ai.BillableModelUsage{MappingVersion: ai.PresetImageItemsV1, Complete: true, OutputImageItems: 1, ImageCostMicros: 40000}, got.Usage)
-	for _, raw := range []string{strings.Replace(good, item, item+","+item, 1), strings.Replace(good, "QUJD", "!bad", 1), strings.Replace(good, item, "12", 1), strings.Replace(good, "image/png", "image/svg+xml", 1), strings.Replace(good, "b64_json", "url", 1)} {
+	for _, raw := range []string{strings.Replace(good, "{", `{"model":"another",`, 1), strings.Replace(good, item, item+","+item, 1), strings.Replace(good, "QUJD", "!bad", 1), strings.Replace(good, item, "12", 1), strings.Replace(good, "image/png", "image/svg+xml", 1), strings.Replace(good, "b64_json", "url", 1)} {
 		out := read(raw, true)
 		require.False(t, out.Valid)
 		require.Equal(t, int64(40000), out.Usage.ImageCostMicros)

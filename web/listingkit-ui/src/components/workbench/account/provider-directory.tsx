@@ -109,7 +109,7 @@ export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,
   }
  }
  const failed=!!catalog&&!catalog.models.length&&catalog.status!=="empty";
- const message=!catalog?"正在读取型号与公开参考价…":(catalog.public?"来自公开目录，能否使用以测试为准。":"")+
+ const message=!catalog?"正在读取型号与公开参考价…":(catalog.public?"含公开目录型号，能否使用以测试为准。":"")+
   (catalog.status==="empty"&&paged?"本页没有可添加的型号。":directoryStatus[catalog.status])+(catalog.truncated?"仅显示部分型号。":"");
  const page=catalog?.page??1;
  return <>

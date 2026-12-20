@@ -48,17 +48,18 @@ type priceScope struct {
 }
 
 type book struct {
-	images     imageDirectory
-	fetching   sync.Mutex
-	mediaSheet []byte // Public price document only. Protected by fetching.
-	mediaAt    time.Time
-	mu         sync.RWMutex
-	rows       map[string]Observation
-	digest     [sha256.Size]byte
-	public     map[string]Observation
-	hints      map[string]DirectoryHint
-	freshUntil time.Time
-	candidates []string
+	images       imageDirectory
+	fetching     sync.Mutex
+	mediaSheet   []byte // Public price document only. Protected by fetching.
+	mediaAt      time.Time
+	mu           sync.RWMutex
+	rows         map[string]Observation
+	digest       [sha256.Size]byte
+	publicDetail [sha256.Size]byte
+	public       map[string]Observation
+	hints        map[string]DirectoryHint
+	freshUntil   time.Time
+	candidates   []string
 }
 type Catalog struct {
 	client *http.Client

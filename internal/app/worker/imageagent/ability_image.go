@@ -154,6 +154,11 @@ type abilityClient interface {
 	GenerateImageWithRoute(context.Context, *ai.ImageGenerateRequest, ai.ImageRouteSelection) (*ai.ImageResponse, error)
 }
 
+func (a abilityImageClient) BindsPresetEdit(provider, model string) bool {
+	return a.meta.Protocol == d.PresetImageProtocol && a.meta.Provider == provider && a.meta.Model == model && d.ImageBindingAbility(a.selection.BindingID) == "editing" &&
+		a.meta.Billing.ImageTerms(provider, "editing").Matches(provider, model, "editing")
+}
+
 func (a abilityImageClient) refusal() error {
 	if a.meta.Protocol == d.PresetImageProtocol {
 		return errPresetImagePreflight

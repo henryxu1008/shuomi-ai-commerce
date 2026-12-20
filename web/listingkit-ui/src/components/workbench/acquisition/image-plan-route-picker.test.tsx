@@ -79,7 +79,7 @@ it.each(["openai","openrouter","grsai"])("omits manual %s editing for a non-owne
  expect(screen.queryByRole("option",{name:/current-image/})).toBeNull();
 });
 it.each([
- ["openai","OpenAI",true],["openai","OpenAI",false],["grsai","GRSai",true],["google","Gemini",true],["openrouter","OpenRouter",false],
+ ["openai","OpenAI",true],["openai","OpenAI",false],["grsai","GRSai",true],["google","Gemini",true],["openrouter","OpenRouter",true],["openrouter","OpenRouter",false],
  ["minimax","MiniMax",true],["siliconflow","硅基流动",true],["volcengine","火山",true],
 ] as const)("shows the actual single-source %s recipient and payer for editing (%s, owned=%s)",async(provider,label,owned)=>{
  const option=owned?{...editing,provider,unitVersion:"provider-image-count-v1",points:"0"}:{...editing,provider};
@@ -95,6 +95,11 @@ it.each([
  expect(await screen.findByText(new RegExp("1 张原图.*发给 .*"+label))).toBeVisible();
  expect(screen.queryByText(/百炼|预留上界/)).toBeNull();
  expect(screen.getByText(owned?/low.*企业.*不扣.*超.*企业/:/low.*预留 70 点.*最多扣 70 点.*超.*平台/)).toBeVisible();
+ if(owned){
+  const trigger=provider==="openai"?/超出估算/:provider==="google"||provider==="openrouter"?/超过 US\$0\.10/:/超过 ¥0\.70/;
+  expect(screen.getByText(trigger)).toBeVisible();
+  if(provider!=="openai")expect(screen.queryByText(/超出估算/)).toBeNull();
+ }
  expect(selection).toHaveBeenLastCalledWith(owned,owned?(provider==="openai"?provider:"image"):undefined,!owned,1);
 });
 it("requires explicit selection and identifies enterprise OpenAI, never falling back to platform",async()=>{

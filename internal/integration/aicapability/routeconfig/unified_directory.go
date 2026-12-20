@@ -213,9 +213,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 					continue
 				}
 				ids = append(ids, entry.Model)
-				if globalImage || result.Status == "unsupported" {
-					result.Public = true
-				}
+				result.Public = true
 				if result.Status == "empty" || result.Status == "unsupported" {
 					result.Status = "listed"
 				}

@@ -42,7 +42,10 @@ func TestGoogleImageUsageRemainsWhenResultRejected(t *testing.T) {
 	require.Equal(t, []byte("ABC"), got.Image)
 	require.Equal(t, "r", got.ID)
 	require.Equal(t, ai.BillableModelUsage{MappingVersion: ai.PresetImageTokensV1, Complete: true, InputText: 2, InputImage: 98, OutputText: 31, OutputImage: 1120}, got.Usage)
-	for _, raw := range []string{strings.Replace(good, part, part+","+part, 1), strings.Replace(good, "QUJD", "!bad", 1), strings.Replace(good, part, "12", 1), strings.Replace(good, "example-image", "wrong", 1), strings.Replace(good, "STOP", "OTHER", 1), strings.Replace(good, "image/png", "image/svg+xml", 1)} {
+	for _, status := range []bool{true, false} {
+		require.Empty(t, read(strings.Replace(good, "example-image", "wrong", 1), status))
+	}
+	for _, raw := range []string{strings.Replace(good, part, part+","+part, 1), strings.Replace(good, "QUJD", "!bad", 1), strings.Replace(good, part, "12", 1), strings.Replace(good, "STOP", "OTHER", 1), strings.Replace(good, "image/png", "image/svg+xml", 1)} {
 		out := read(raw, true)
 		require.False(t, out.Valid)
 		require.Equal(t, got.Usage, out.Usage)

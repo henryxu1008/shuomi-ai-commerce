@@ -68,7 +68,7 @@ func (f GenerationFact) openAIImageOverage() (bool, error) {
 	}
 	if i.Protocol == d.PresetImageProtocol {
 		plan := i.Billing.ImageTerms(i.Provider, d.ImageBindingAbility(i.RouteReference))
-		actual, ok := plan.Cost(f.Success.BillableUsage)
+		actual, ok := plan.ObservedCost(f.Success.BillableUsage)
 		if !ok {
 			return false, ErrValidation
 		}
@@ -121,7 +121,7 @@ func (i GenerationIntent) validAbilityImageSuccess(s GenerationSuccess) bool {
 	if i.Protocol == d.PresetImageProtocol {
 		p := i.Billing.ImageTerms(i.Provider, d.ImageBindingAbility(i.RouteReference))
 		u := s.BillableUsage
-		_, ok := p.Cost(u)
+		_, ok := p.ObservedCost(u)
 		in, out := u.TokenTotals()
 		return ok && s.ProviderImageCount == 0 && s.ResultURL == "" && s.UsageKnown && s.InputTokens == in && s.OutputTokens == out &&
 			(s.ResultUnavailable != "" || p.Deliverable(u)) && (s.RequestID != "" && s.RequestID == s.ResponseID || s.RequestID == "" && s.ResponseID == "sha256:"+s.ResultDigest) && validGenerationSuccess(s)
