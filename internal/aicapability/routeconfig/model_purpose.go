@@ -20,11 +20,12 @@ type ModelPurposeInput struct {
 	Clear            bool                   `json:"clear,omitempty"`
 }
 type ModelPurposeRow struct {
-	Purpose   string        `json:"purpose"`
-	Category  ModelCategory `json:"category"`
-	Specified bool          `json:"specified"`
-	Current   *ModelOption  `json:"current,omitempty"`
-	Default   *ModelOption  `json:"default,omitempty"`
+	SeparateTitleSettings bool          `json:"separateTitleSettings,omitempty"`
+	Purpose               string        `json:"purpose"`
+	Category              ModelCategory `json:"category"`
+	Specified             bool          `json:"specified"`
+	Current               *ModelOption  `json:"current,omitempty"`
+	Default               *ModelOption  `json:"default,omitempty"`
 }
 type ModelPurposeView struct {
 	Revision string            `json:"revision"`
@@ -59,7 +60,7 @@ func purposeCategory(op ai.Operation) ModelCategory {
 // Substitute only the effective reference in a private copy. Unrelated
 // overrides never participate in a route's frozen category digest.
 func (s SharedModelSelection) effective(p string, category ModelCategory) SharedModelSelection {
-	if choice, ok := s.ModelPurposes[p]; ok {
+	if choice, ok := s.modelChoice(p); ok {
 		if category == ModelCategoryText {
 			s.Text = choice.Reference
 			s.TextModel = choice.Model
@@ -211,18 +212,18 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	if s == nil || s.Repository == nil || !ValidFact(org, 128) {
 		return result, ErrUnavailable
 	}
-	purposes := s.EnabledPurposes(org)
+	choice, version, err := readSharedSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
+	if err != nil {
+		return result, err
+	}
+	result.Revision = version
+	purposes, bothTitles := choice.choicePurposes(s.EnabledPurposes(org))
 	if p != "" {
 		if !slices.Contains(purposes, p) {
 			return result, ErrNotFound
 		}
 		purposes = []string{p}
 	}
-	choice, version, err := readSharedSnapshot(ctx, s.Repository, Scope{OrganizationID: org, Capability: SharedModelCapability})
-	if err != nil {
-		return result, err
-	}
-	result.Revision = version
 	type cacheKey struct {
 		category       ModelCategory
 		ref            ModelBindingReference
@@ -231,6 +232,14 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	}
 	qualified := make(map[cacheKey]ModelQualification)
 	for _, key := range purposes {
+		if key == ProductTitlePurpose {
+			row, e := s.titleRow(ctx, org, choice, bothTitles)
+			if e != nil {
+				return result, e
+			}
+			result.Rows = append(result.Rows, row)
+			continue
+		}
 		cat := purposeCategory(ai.PurposeOperation(key))
 		item, specified := choice.ModelPurposes[key]
 		row := ModelPurposeRow{Purpose: key, Category: cat, Specified: specified}
@@ -279,7 +288,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		}
 		result.Rows = append(result.Rows, row)
 	}
-	if p == "" {
+	if p == "" || p == ProductTitlePurpose && !bothTitles {
 		return result, nil
 	}
 	cat := result.Rows[0].Category
@@ -319,6 +328,18 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		if candidate.Category != cat {
 			continue
 		}
+		if p == ProductTitlePurpose {
+			q, token, e := s.titleCandidate(ctx, org, candidate.Reference, true)
+			if e != nil {
+				return result, e
+			}
+			if q.Ready {
+				option := textOption(q)
+				option.Quote = token
+				result.Options = append(result.Options, option)
+			}
+			continue
+		}
 		q, e := s.qualifyPurpose(ctx, org, p, candidate.Reference)
 		if e != nil {
 			return result, e
@@ -339,7 +360,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 
 func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor, key string, input ModelPurposeInput, authorize func(context.Context) error) (Revision, error) {
 	if s == nil || s.Repository == nil || authorize == nil || !ValidFact(org, 128) || !ValidFact(actor, 128) || !ValidFact(key, 128) ||
-		!ValidFact(input.ExpectedRevision, 128) || ai.PurposeOperation(input.Purpose) == "" || input.Clear != (input.Reference == nil) ||
+		!ValidFact(input.ExpectedRevision, 128) || !ValidModelChoicePurpose(input.Purpose) || input.Clear != (input.Reference == nil) ||
 		input.Clear && input.Quote != "" || input.Reference != nil && (!validReference(*input.Reference) || !ValidFact(input.Quote, 128)) {
 		return Revision{}, ErrInvalid
 	}
@@ -369,11 +390,16 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 		if input.ExpectedRevision != version {
 			return Payload{}, ErrConflict
 		}
-		if !slices.Contains(s.EnabledPurposes(org), input.Purpose) {
+		purposes, bothTitles := old.choicePurposes(s.EnabledPurposes(org))
+		if !slices.Contains(purposes, input.Purpose) {
 			return Payload{}, ErrNotFound
 		}
 		old.ModelPurposes = maps.Clone(old.ModelPurposes)
-		if input.Clear {
+		if input.Purpose == ProductTitlePurpose {
+			if err := s.chooseTitle(ctx, tx, org, &old, input, bothTitles); err != nil {
+				return Payload{}, err
+			}
+		} else if input.Clear {
 			if _, ok := old.ModelPurposes[input.Purpose]; !ok {
 				return Payload{}, ErrNotFound
 			}

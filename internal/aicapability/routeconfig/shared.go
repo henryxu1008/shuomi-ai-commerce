@@ -40,7 +40,13 @@ type SharedModelSelection struct {
 	ImagePurposes   map[ImageModelPurpose]PurposeSelection `json:"imagePurposes,omitempty"`
 }
 
+func ValidModelChoicePurpose(p string) bool {
+	return p == ProductTitlePurpose || aicapability.PurposeOperation(p) != ""
+}
 func (s SharedModelSelection) Validate() error {
+	if _, unified := s.ModelPurposes[ProductTitlePurpose]; unified && s.hasTitleOverrides() {
+		return ErrInvalid
+	}
 	if (s.SchemaVersion != 1 && s.SchemaVersion != 2) || s.UnitVersion != aicapability.AIPointMicrounitV1 || (s.SchemaVersion == 1 || s.DefaultChannel != "") && !ValidFact(s.DefaultChannel, 128) || len(s.TextChannelName) > 512 || len(s.TextModel) > 128 {
 		return ErrInvalid
 	}
@@ -50,7 +56,7 @@ func (s SharedModelSelection) Validate() error {
 		}
 	}
 	for purpose, choice := range s.ModelPurposes {
-		if aicapability.PurposeOperation(purpose) == "" || !validReference(choice.Reference) || !ValidFact(choice.Model, 128) || len(choice.ChannelName) > 512 {
+		if !ValidModelChoicePurpose(purpose) || !validReference(choice.Reference) || !ValidFact(choice.Model, 128) || len(choice.ChannelName) > 512 {
 			return ErrInvalid
 		}
 	}
@@ -436,7 +442,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if ref == (ModelBindingReference{}) {
 		return ModelQualification{}, "", ErrNotFound
 	}
-	_, explicit := p.SharedModels.ModelPurposes[purpose]
+	_, explicit := p.SharedModels.modelChoice(purpose)
 	q, err := s.purposeBase(ctx, org, category, ref, purpose != "" && explicit, s.usesTitleScope(org, purpose))
 	if err == nil && purpose != "" {
 		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)

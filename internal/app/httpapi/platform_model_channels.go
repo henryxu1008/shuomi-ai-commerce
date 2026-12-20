@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -296,7 +295,7 @@ func (m modelRoutePricingModule) servePurposeChoice(c *gin.Context, action, acto
 	purpose := payload.ModelPurposeCommand
 	var ref *d.ModelBindingReference
 	if strings.HasPrefix(action, "model-purpose-") {
-		if aicapability.PurposeOperation(purpose) == "" || payload.ImagePurposeCommand != "" {
+		if !d.ValidModelChoicePurpose(purpose) || payload.ImagePurposeCommand != "" {
 			modelRouteFailure(c, d.ErrNotFound)
 			return
 		}
