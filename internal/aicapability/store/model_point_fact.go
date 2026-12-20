@@ -55,7 +55,8 @@ func (r *GormInvocationRecorder) ReadModelInvocation(ctx context.Context, org, i
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid model fact identity")
 	}
 	var row invocationRow
-	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND invocation_id = ? AND operation IN ?", org, id,
+	db := r.InvocationTerminalDB(ctx, org, id, r.db)
+	if err := db.WithContext(ctx).Where("tenant_id = ? AND invocation_id = ? AND operation IN ?", org, id,
 		[]aicapability.Operation{aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationAIWorkbenchChatImages}).Take(&row).Error; err != nil {
 		return aicapability.InvocationRecord{}, err
 	}

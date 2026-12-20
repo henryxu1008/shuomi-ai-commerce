@@ -93,7 +93,7 @@ func TestVersionPersistenceAndExactCommandReplay(t *testing.T) {
 }
 
 func TestPrivateChatTextSaveUseAndRevocation(t *testing.T) {
-	_, store := fixture(t)
+	db, store := fixture(t)
 	ctx := context.Background()
 	principal := d.Principal{UserID: "alice"}
 	resolve := func(context.Context) (d.Principal, error) { return principal, nil }
@@ -114,10 +114,36 @@ func TestPrivateChatTextSaveUseAndRevocation(t *testing.T) {
 	require.False(t, version.Package.Supports(d.TitleTarget))
 	_, _, err = store.AcquireChatText(ctx, "bob", receipt.ID, receipt.Version, pkg.Digest)
 	require.ErrorIs(t, err, d.ErrNotFound)
+	require.NoError(t, store.PrepareOfficial(ctx))
+	official, err := readVersion(db, d.OfficialReleaseID(d.AuthoringReleaseKey), d.GeneralAuthoringVersion, false)
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(2)
+	permit, err := store.AcquireChatTextWithAuthoring(ctx, official.Ref(), principal.UserID, receipt.ID, receipt.Version, pkg.Digest)
+	require.NoError(t, err)
+	defer permit()
+	require.Equal(t, 1, pool.Stats().InUse)
+	for _, id := range []string{official.Metadata.ID, receipt.ID} {
+		var locked string
+		require.ErrorContains(t, db.Raw("SELECT id FROM skill_capability.skills WHERE id=? FOR UPDATE NOWAIT", id).Scan(&locked).Error, "55P03")
+	}
+	permit()
+	permit()
+	bad := official.Ref()
+	bad.Digest = strings.Repeat("0", 64)
+	_, err = store.AcquireChatTextWithAuthoring(ctx, bad, principal.UserID, receipt.ID, receipt.Version, pkg.Digest)
+	require.ErrorIs(t, err, d.ErrNotEnabled)
+	_, err = store.AcquireChatTextWithAuthoring(ctx, official.Ref(), "bob", receipt.ID, receipt.Version, pkg.Digest)
+	require.ErrorIs(t, err, d.ErrNotFound)
+	require.Zero(t, pool.Stats().InUse)
 	_, err = store.Execute(ctx, d.Command{Principal: principal, Owner: owner, Operation: "revoke", Key: uuid.NewString(), ID: receipt.ID, Version: receipt.Version, Expected: receipt.Revision}, resolve)
 	require.NoError(t, err)
 	_, _, err = store.AcquireChatText(ctx, principal.UserID, receipt.ID, receipt.Version, pkg.Digest)
 	require.ErrorIs(t, err, d.ErrNotEnabled)
+	_, err = store.AcquireChatTextWithAuthoring(ctx, official.Ref(), principal.UserID, receipt.ID, receipt.Version, pkg.Digest)
+	require.ErrorIs(t, err, d.ErrNotEnabled)
+	require.Zero(t, pool.Stats().InUse)
 }
 
 func TestVerifySchemaRejectsConstraintDrift(t *testing.T) {

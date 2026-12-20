@@ -41,6 +41,18 @@ type InvocationLedger interface {
 	aicapability.InvocationUsageReservation
 }
 
+type InvocationTerminalReserver interface {
+	ReserveInvocationTerminal(context.Context, string, string) (context.Context, func(), error)
+}
+
+type skillFenceKey struct{}
+
+// WithSkillFence identifies a final gate that keeps a Skill transaction
+// open across the provider call. Other permits need no ledger connection.
+func WithSkillFence(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skillFenceKey{}, true)
+}
+
 // StrictProductPlanningProfile selects current strict bounds without changing the base route.
 func (r QualifiedRoute) StrictProductPlanningProfile() (aicapability.ModelProfile, bool) {
 	bounds, p := r.strictProductPlanningBounds, r.Profile
@@ -464,7 +476,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 	}
 	var cleanup func()
+	terminalCtx := ctx
+	var releaseTerminal func()
+	skillFence, _ := ctx.Value(skillFenceKey{}).(bool)
 	defer func() {
+		if releaseTerminal != nil {
+			releaseTerminal()
+		}
 		if cleanup != nil {
 			cleanup()
 		}
@@ -548,6 +566,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return policy, nil
 	}
 	guard, err := NewGuardedClient(guardCfg, baseTransport, func(gateCtx context.Context) error {
+		ctx := ctx
 		// The SDK may construct its own request context. The frozen caller bound
 		// remains authoritative at the actual guarded network handoff.
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
@@ -579,6 +598,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			cleanup, permitErr = beforeSend(ctx)
 			if permitErr != nil {
 				return permitErr
+			}
+			if skillFence {
+				// Concurrent Skill readers may occupy all remaining slots.
+				// Bound the final reads, not the transaction or the model call.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
 			}
 			// Chat images use the original enterprise deployment binding, whose
 			// implicit credential owner must also be rechecked after this gate.
@@ -626,6 +652,20 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			authorizer, ok := e.Ledger.(aicapability.EstimatedTextSendAuthorizer)
 			if !ok || authorizer.AuthorizeEstimatedTextSend(ctx, record) != nil {
 				diagnostic.emit(ctx, "estimated_risk", "send_refused")
+				return ErrNotDispatched
+			}
+		}
+		if skillFence {
+			ledger, ok := e.Ledger.(InvocationTerminalReserver)
+			if !ok || cleanup == nil {
+				return ErrNotDispatched
+			}
+			reserved, release, err := ledger.ReserveInvocationTerminal(ctx, record.TenantID, record.InvocationID)
+			if err != nil {
+				return ErrNotDispatched
+			}
+			terminalCtx, releaseTerminal = reserved, release
+			if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 				return ErrNotDispatched
 			}
 		}
@@ -719,6 +759,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
 	}
 	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedBeforeDial() {
+		if skillFence && releaseTerminal == nil && cleanup != nil {
+			// No dispatch and no writer. Return the unused permit before
+			// recording the refusal so concurrent refusals cannot deadlock.
+			cleanup()
+			cleanup = nil
+		}
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()
@@ -730,7 +776,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				record.ErrorCategory = category
 			}
 		}
-		if e.terminal(ctx, record) != nil {
+		if e.terminal(terminalCtx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		if direct {
@@ -752,7 +798,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.FinishedAt = time.Now().UTC()
 		record.LatencyMilliseconds = record.FinishedAt.Sub(now).Milliseconds()
 		record.EstimatedCostKnown = true
-		if e.terminal(ctx, record) != nil {
+		if e.terminal(terminalCtx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		return TextOutput{}, errOpenAIParameterRejected
@@ -829,7 +875,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	sum := sha256.Sum256([]byte(output.Content))
 	record.OutputHash = hex.EncodeToString(sum[:])
-	if e.terminal(ctx, record) != nil {
+	if e.terminal(terminalCtx, record) != nil {
 		return TextOutput{}, ErrOutcomeUnknown
 	}
 	if validErr != nil {

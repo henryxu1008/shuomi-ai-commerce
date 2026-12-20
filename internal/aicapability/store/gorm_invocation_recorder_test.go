@@ -18,6 +18,30 @@ import (
 
 var sqliteSequence atomic.Uint64
 
+func TestTerminalConnectionIsScopedToOriginalInvocationAndPool(t *testing.T) {
+	db, separate := newInvocationLedgerDB(t), newInvocationLedgerDB(t)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	recorder := NewGormInvocationRecorder(db)
+	request, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reserved, release, err := recorder.ReserveInvocationTerminal(request, "org", "call")
+	require.NoError(t, err)
+	defer release()
+	cancel()
+	ctx, done := context.WithTimeout(context.WithoutCancel(reserved), time.Second)
+	defer done()
+	require.Same(t, db, recorder.InvocationTerminalDB(ctx, "different", "call", db))
+	require.Same(t, db, recorder.InvocationTerminalDB(ctx, "org", "different", db))
+	require.Same(t, db, NewGormInvocationRecorder(db).InvocationTerminalDB(ctx, "org", "call", db))
+	require.Same(t, separate, recorder.InvocationTerminalDB(ctx, "org", "call", separate))
+	require.NoError(t, recorder.InvocationTerminalDB(ctx, "org", "call", db).Exec("SELECT 1").Error)
+	require.Equal(t, 1, pool.Stats().InUse)
+	release()
+	require.Zero(t, pool.Stats().InUse)
+}
+
 func TestInvocationClaimGrantsOnlyOneDispatch(t *testing.T) {
 	db := newInvocationLedgerDB(t)
 	recorder := NewGormInvocationRecorder(db)

@@ -106,6 +106,8 @@ type isolatedNativeContentConfig struct {
 
 type ProductAgentInvocationLedger interface {
 	governed.InvocationLedger
+	governed.InvocationTerminalReserver
+	InvocationTerminalDB(context.Context, string, string, *gorm.DB) *gorm.DB
 	orgresourceadapter.ModelInvocationFactReader
 	SetUsageSettler(aicapability.InvocationUsageSettler)
 }

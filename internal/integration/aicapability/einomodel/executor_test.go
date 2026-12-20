@@ -389,6 +389,48 @@ func testExecutorSettlesOneObservedInvocation(t *testing.T, operation aicapabili
 	require.Equal(t, aicapability.InvocationUsageObservedFailed, ledger.records[len(ledger.records)-1].Outcome)
 }
 
+type unavailableTerminalLedger struct {
+	recordingLedger
+	permitHeld, attempted, heldAtWrite bool
+}
+
+func (l *unavailableTerminalLedger) ReserveInvocationTerminal(context.Context, string, string) (context.Context, func(), error) {
+	l.attempted = l.permitHeld
+	return nil, nil, context.DeadlineExceeded
+}
+
+func (l *unavailableTerminalLedger) RecordInvocation(ctx context.Context, r aicapability.InvocationRecord) error {
+	l.heldAtWrite = l.permitHeld
+	return l.recordingLedger.RecordInvocation(ctx, r)
+}
+
+func TestSkillFenceWithoutTerminalCapacityRefusesBeforeSend(t *testing.T) {
+	var sends atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sends.Add(1) }))
+	defer server.Close()
+	profile := testTextProfile(server.URL)
+	input := aicapability.TextInputIdentity{OrganizationID: "org-1", ActorID: "user-1", MemberID: "member-1",
+		Operation: aicapability.OperationAIWorkbenchChatPlan, InvocationID: "no-writer", System: "system", Prompt: "prompt", Profile: profile}
+	quote, err := aicapability.QuoteText(input)
+	require.NoError(t, err)
+	ledger := &unavailableTerminalLedger{}
+	executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(),
+		Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+			return QualifiedRoute{Profile: profile, Endpoint: server.URL, APIKey: "synthetic-only"}, nil
+		},
+		Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil }}
+	_, err = executor.GenerateWithGate(WithSkillFence(context.Background()), input, quote, nil, func(context.Context) (func(), error) {
+		ledger.permitHeld = true
+		return func() { ledger.permitHeld = false }, nil
+	})
+	require.ErrorIs(t, err, ErrNoDispatchReleased)
+	require.True(t, ledger.attempted)
+	require.False(t, ledger.heldAtWrite)
+	require.Zero(t, sends.Load())
+	require.Len(t, ledger.records, 2)
+	require.Equal(t, aicapability.InvocationFailed, ledger.records[1].Outcome)
+}
+
 func TestExecutorFinalGateDenialHasNoNetworkSend(t *testing.T) {
 	sends := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { sends++ }))

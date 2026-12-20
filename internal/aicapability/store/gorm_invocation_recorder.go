@@ -264,6 +264,11 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 	if r == nil || r.db == nil {
 		return fmt.Errorf("ai invocation recorder database is nil")
 	}
+	if db := r.InvocationTerminalDB(ctx, record.TenantID, record.InvocationID, r.db); db != r.db {
+		bound := *r
+		bound.db = db
+		r = &bound
+	}
 	if record.SettlementVersion != "" && !r.directSettlement {
 		return fmt.Errorf("direct model settlement is unavailable")
 	}
