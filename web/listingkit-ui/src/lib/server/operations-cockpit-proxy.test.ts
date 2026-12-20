@@ -34,6 +34,23 @@ it("keeps an ambiguous mutation unknown when its receipt is mismatched",async()=
  const response=await proxyCockpit(new Request("https://app.test/api/operations-cockpit/facts",{method:"POST",headers,body:JSON.stringify(body)}),"private-fixture-token","actor-a");
  expect(await response.json()).toEqual({code:"OUTCOME_UNKNOWN"});
 });
+it.each([
+ ["goal_update","9007199254740993",502],
+ ["goal_restore","9007199254740992",502],
+ ["goal_restore","9007199254740994",502],
+ ["goal_restore","9007199254740993",200],
+] as const)("requires the exact action and successor revision on a restore receipt: %s V%s",async(operation,revision,status)=>{
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
+ const receipt={commandId:id,operation,id,revision,committedAt:"2026-10-10T01:00:00Z"};
+ const fetcher=vi.fn(async()=>Response.json(receipt));
+ vi.stubGlobal("fetch",fetcher);
+ const body={id,expectedRevision:"9007199254740992",sourceRevision:"2"};
+ const request=new Request("https://app.test/api/operations-cockpit/goals/restore",{method:"POST",headers,body:JSON.stringify(body)});
+ const result=await proxyCockpit(request,"fixture-token","actor-a");
+ expect(result.status).toBe(status);
+ expect(await result.json()).toEqual(status===200?receipt:{code:"OUTCOME_UNKNOWN"});
+ expect(fetcher).toHaveBeenCalledTimes(1);
+});
 it("rejects a different fact returned for a detail URL",async()=>{
  vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
  const wrong="123e4567-e89b-42d3-a456-426614174001";
