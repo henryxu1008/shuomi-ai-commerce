@@ -4,6 +4,7 @@ package storecenter
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"net/url"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	observations "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storeobservations"
 	current "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 	pg "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"gorm.io/driver/postgres"
@@ -83,10 +85,56 @@ func observationCheckIdentity(t *testing.T, db *gorm.DB) string {
 	return s
 }
 
+type countingCatalog struct {
+	*sql.Tx
+	reads int
+}
+
+func (q *countingCatalog) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.reads++
+	return q.Tx.QueryContext(ctx, query, args...)
+}
+
+func (q *countingCatalog) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	q.reads++
+	return q.Tx.QueryRowContext(ctx, query, args...)
+}
+
 func TestEmptyObservationAlignmentPostgres(t *testing.T) {
 	ctx, owner, admin := emptyObservationFixture(t)
 	require.NoError(t, admin.Exec(`CREATE ROLE unexpected_reader NOLOGIN`).Error)
 	pool, _ := owner.DB()
+	t.Run("bounded-catalog-round-trips", func(t *testing.T) {
+		tx, err := pool.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		defer tx.Rollback()
+		q := &countingCatalog{Tx: tx}
+		require.NoError(t, current.VerifyEmptyObservationsMaintenanceBoundary(ctx, q, "store_center"))
+		t.Logf("catalog reads: %d", q.reads)
+		// Each installer runs this boundary twice under the lock. Leave room
+		// for other checks but catch a return to per-object catalog reads.
+		require.LessOrEqual(t, q.reads, 32)
+	})
+	for name, ddl := range map[string]string{
+		"changed-nullability": "ALTER TABLE workbench_stores ALTER COLUMN name DROP NOT NULL",
+		"extra-column":        "ALTER TABLE workbench_stores ADD COLUMN unexpected_store_field text",
+		"missing-status":      "ALTER TABLE workbench_stores DROP CONSTRAINT store_record_status",
+		"wrong-unique-order":  "DROP INDEX ux_workbench_stores_org_create_key; CREATE UNIQUE INDEX ux_workbench_stores_org_create_key ON workbench_stores(create_idempotency_key,organization_id)",
+		"unvalidated-check":   "ALTER TABLE workbench_store_member_grants DROP CONSTRAINT store_member_grant_version, ADD CONSTRAINT store_member_grant_version CHECK (version > 0) NOT VALID",
+		"no-inherit-check":    "ALTER TABLE workbench_store_member_grants DROP CONSTRAINT store_member_grant_version, ADD CONSTRAINT store_member_grant_version CHECK (version > 0) NO INHERIT",
+		"weakened-check":      "ALTER TABLE workbench_store_member_grants DROP CONSTRAINT store_member_grant_version, ADD CONSTRAINT store_member_grant_version CHECK (version >= 0)",
+		"missing-index":       "DROP INDEX idx_workbench_stores_org_platform_region",
+		"unexpected-index":    "CREATE INDEX unexpected_store_idx ON workbench_stores (region)",
+	} {
+		t.Run("drift-"+name, func(t *testing.T) {
+			tx, err := pool.BeginTx(ctx, nil)
+			require.NoError(t, err)
+			defer tx.Rollback()
+			_, err = tx.ExecContext(ctx, ddl)
+			require.NoError(t, err)
+			require.Error(t, current.VerifyEmptyObservationsMaintenanceBoundary(ctx, tx, "store_center"))
+		})
+	}
 	t.Run("IT1-old-chain-refuses-A-new-chain-preserves", func(t *testing.T) {
 		tx, e := pool.BeginTx(ctx, nil)
 		require.NoError(t, e)
@@ -106,15 +154,51 @@ func TestEmptyObservationAlignmentPostgres(t *testing.T) {
 		require.NoError(t, AlignEmptyObservationsContract(ctx, owner, "store_center"))
 		require.Equal(t, identity, observationCheckIdentity(t, owner), "zero DDL reentry, also after lost acknowledgement")
 	})
+	holdMaintenance := func(t *testing.T) *gorm.DB {
+		t.Helper()
+		lock := admin.Begin()
+		require.NoError(t, lock.Error)
+		t.Cleanup(func() { lock.Rollback() })
+		require.NoError(t, lock.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':store-observations-install',0))").Error)
+		return lock
+	}
+	t.Run("maintenance-lock-timeout-does-not-install", func(t *testing.T) {
+		resetEmptyObservationBaseline(t, owner)
+		before := observationCheckIdentity(t, owner)
+		holdMaintenance(t)
+		start := time.Now()
+		err := AlignEmptyObservationsContract(ctx, owner, "store_center")
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr)
+		require.Equal(t, "55P03", pgErr.Code)
+		require.GreaterOrEqual(t, time.Since(start), 5*time.Second)
+		require.Equal(t, before, observationCheckIdentity(t, owner))
+	})
 	t.Run("simultaneous-maintainers", func(t *testing.T) {
 		resetEmptyObservationBaseline(t, owner)
+		lock := holdMaintenance(t)
 		var wg sync.WaitGroup
 		errs := make(chan error, 6)
 		for range 6 {
 			wg.Add(1)
 			go func() { defer wg.Done(); errs <- AlignEmptyObservationsContract(ctx, owner, "store_center") }()
 		}
+		// Observe six distinct database waiters before letting them contend.
+		var waiting int
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			err := lock.Raw(`SELECT count(*) FROM pg_locks WHERE locktype='advisory'
+				AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`).Row().Scan(&waiting)
+			if err != nil || waiting == 6 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		released := time.Now()
+		require.NoError(t, lock.Rollback().Error)
 		wg.Wait()
+		t.Logf("database waiters: %d, six completions after release: %s", waiting, time.Since(released))
+		require.Equal(t, 6, waiting)
 		close(errs)
 		for e := range errs {
 			require.NoError(t, e)

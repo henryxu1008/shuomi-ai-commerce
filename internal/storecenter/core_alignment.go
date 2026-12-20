@@ -153,71 +153,81 @@ func verifyUnchangedCoreContract(ctx context.Context, q coreSchemaQueryer) error
 	coreTable := func(table string) bool {
 		return table == "goose_store_center_version" || currentColumnNames[table] != nil && !isTikTokSchemaTable(table) && !strings.HasPrefix(table, "workbench_store_walmart_")
 	}
-	constraints, err := q.QueryContext(ctx, `SELECT c.relname,k.conname FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid WHERE c.relnamespace='public'::regnamespace`)
-	if err != nil {
-		return err
-	}
-	for constraints.Next() {
-		var table, name string
-		if err := constraints.Scan(&table, &name); err != nil {
-			constraints.Close()
-			return err
-		}
-		if !coreTable(table) {
-			continue
-		}
-		if table == "workbench_stores" && (name == "store_platform" || name == "store_tiktok_identity" || name == "store_walmart_market") || table == "workbench_store_merchant_bindings" && name == "store_merchant_binding_shape" {
-			continue
-		}
-		if table == "workbench_stores" && currentConstraintDefinitions[name] != "" {
-			continue
-		}
-		if _, ok := unchangedCoreConstraints[table+"."+name]; !ok {
-			constraints.Close()
-			return errors.New("unexpected Store core constraint")
-		}
-	}
-	err = constraints.Err()
-	constraints.Close()
-	if err != nil {
-		return err
-	}
-	indexes, err := q.QueryContext(ctx, `SELECT c.relname,i.relname FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid WHERE c.relnamespace='public'::regnamespace`)
-	if err != nil {
-		return err
-	}
-	for indexes.Next() {
-		var table, name string
-		if err := indexes.Scan(&table, &name); err != nil {
-			indexes.Close()
-			return err
-		}
+	tables := []string{"goose_store_center_version"}
+	for table := range currentColumnNames {
 		if coreTable(table) {
-			if _, ok := unchangedCoreIndexes[name]; !ok {
-				indexes.Close()
-				return errors.New("unexpected Store core index")
-			}
+			tables = append(tables, table)
 		}
 	}
-	err = indexes.Err()
-	indexes.Close()
+	// Inspect definitions and flags during enumeration. A second query per
+	// object holds the maintenance lock across dozens of extra round trips.
+	// Do not filter out invalid objects: extras and missing objects both fail.
+	pendingConstraints := maps.Clone(unchangedCoreConstraints)
+	constraints, err := q.QueryContext(ctx, `SELECT c.relname,k.conname,pg_get_constraintdef(k.oid),
+		k.convalidated AND NOT k.condeferrable AND NOT k.condeferred AND (k.contype<>'c' OR NOT k.connoinherit)
+		FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY($1::text[])`, tables)
 	if err != nil {
 		return err
 	}
-	for key, want := range unchangedCoreConstraints {
-		table, name, _ := strings.Cut(key, ".")
-		var definition string
-		err := q.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=('public.'||$1)::regclass AND conname=$2 AND convalidated AND NOT condeferrable AND NOT condeferred AND (contype<>'c' OR NOT connoinherit)`, table, name).Scan(&definition)
-		if err != nil || !pgschema.SchemaConstraintEqual(definition, want) {
-			return fmt.Errorf("unchanged Store constraint mismatch: %s", key)
+	defer constraints.Close()
+	for constraints.Next() {
+		var table, name, definition string
+		var valid bool
+		if err := constraints.Scan(&table, &name, &definition, &valid); err != nil {
+			return err
 		}
+		key := table + "." + name
+		if want, ok := pendingConstraints[key]; ok {
+			if !valid || !pgschema.SchemaConstraintEqual(definition, want) {
+				return fmt.Errorf("unchanged Store constraint mismatch: %s", key)
+			}
+			delete(pendingConstraints, key)
+			continue
+		}
+		if table == "workbench_stores" && (name == "store_platform" || name == "store_tiktok_identity" || name == "store_walmart_market" || currentConstraintDefinitions[name] != "") {
+			continue
+		}
+		if table == "workbench_store_merchant_bindings" && name == "store_merchant_binding_shape" {
+			continue
+		}
+		return errors.New("unexpected Store core constraint")
 	}
-	for name, want := range unchangedCoreIndexes {
-		var definition string
-		err := q.QueryRowContext(ctx, `SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indexrelid=to_regclass('public.'||$1) AND indisvalid AND indisready AND indislive`, name).Scan(&definition)
-		if err != nil || !pgschema.SchemaIndexEqual(definition, want) {
+	if err := constraints.Err(); err != nil {
+		return err
+	}
+	for key := range pendingConstraints {
+		return fmt.Errorf("unchanged Store constraint mismatch: %s", key)
+	}
+
+	pendingIndexes := maps.Clone(unchangedCoreIndexes)
+	indexes, err := q.QueryContext(ctx, `SELECT c.relname,i.relname,pg_get_indexdef(x.indexrelid),
+		i.relnamespace='public'::regnamespace AND x.indisvalid AND x.indisready AND x.indislive
+		FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid
+		WHERE c.relnamespace='public'::regnamespace AND c.relname=ANY($1::text[])`, tables)
+	if err != nil {
+		return err
+	}
+	defer indexes.Close()
+	for indexes.Next() {
+		var table, name, definition string
+		var valid bool
+		if err := indexes.Scan(&table, &name, &definition, &valid); err != nil {
+			return err
+		}
+		want, ok := pendingIndexes[name]
+		if !ok {
+			return errors.New("unexpected Store core index")
+		}
+		if !valid || !pgschema.SchemaIndexEqual(definition, want) {
 			return fmt.Errorf("unchanged Store index mismatch: %s", name)
 		}
+		delete(pendingIndexes, name)
+	}
+	if err := indexes.Err(); err != nil {
+		return err
+	}
+	for name := range pendingIndexes {
+		return fmt.Errorf("unchanged Store index mismatch: %s", name)
 	}
 	rows, err := q.QueryContext(ctx, `SELECT c.relname,a.attname,coalesce(pg_get_expr(d.adbin,d.adrelid),''),a.attidentity::text,a.attgenerated::text FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum WHERE c.relnamespace='public'::regnamespace AND c.relkind='r' AND a.attnum>0 AND NOT a.attisdropped`)
 	if err != nil {
