@@ -329,7 +329,10 @@ type DecisionRequest = {key:string; body:z.infer<typeof start>} & ({contextId:st
 type DecisionRecord = Pick<z.infer<typeof selectionRunSchema>,
   "contextId" | "requestKey" | "configurationSnapshotRef" | "phase" | "revision" | "usageStatus" | "canResume">;
 
-export function matchesDecisionRequest(intent: DecisionRequest, run: DecisionRecord) {
+export function matchesDecisionRequest(
+  intent: DecisionRequest,
+  run: Pick<DecisionRecord, "contextId" | "requestKey" | "configurationSnapshotRef">,
+) {
   const ref = intent.body.configurationSnapshotRef;
   const actual = run.configurationSnapshotRef;
   return run.requestKey === intent.key &&
@@ -350,7 +353,8 @@ export function canLeaveResumeVerification(
   run: DecisionRecord,
 ) {
   return matchesDecisionRequest(intent, run) && run.revision === intent.body.revision &&
-    run.phase === "interrupted" && run.canResume === false && run.usageStatus === "observed";
+    run.phase === "interrupted" && run.canResume === false &&
+    (run.usageStatus === "observed" || run.usageStatus === "not_sent");
 }
 
 export function ownedDecisionUsage(run:{tokens?:number;usageStatus:"pending"|"not_sent"|"observed"}){

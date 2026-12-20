@@ -47,9 +47,13 @@ const entry: CatalogEntry = {
 let writes: Array<{ path: string; key: string; body: unknown }>;
 let preparedDigest: string, inspectedDigest: string;
 let currentModeRevision = "0";
+let shopAvailable = true;
+const pendingKey = "resource.pending:" + JSON.stringify([scope.userId, scope.organizationId, "shop-diagnosis"]);
+const preparationKey = "shop.operations-diagnosis.prepared:" + JSON.stringify([scope.userId, scope.organizationId]);
 beforeEach(() => {
   localStorage.clear();
   writes = [];
+  shopAvailable = true;
   currentModeRevision = "0";
   preparedDigest = inspectedDigest = "c".repeat(64);
   vi.stubGlobal(
@@ -68,7 +72,7 @@ beforeEach(() => {
             adviceRead: true,
           },
           today: "2026-10-14",
-          stores: [
+          stores: shopAvailable ? [
             {
               id,
               name: "测试店铺",
@@ -76,7 +80,7 @@ beforeEach(() => {
               region: "US",
               status: "active",
             },
-          ],
+          ] : [],
         });
       if (path.includes("execution-modes"))
         return Response.json({
@@ -228,11 +232,21 @@ it("recovers an uncertain diagnosis prepare through its original receipt owner a
   show(); await choose(); await viewFacts();
   await waitFor(() => expect(screen.getByRole("button", {name:"准备分析"})).toBeEnabled());
   fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
-  fireEvent.click(await screen.findByRole("button", {name:"核实原请求"}));
+  await screen.findByRole("button", { name: "重试原准备" });
+  cleanup();
+  show();
+  const retry = await screen.findByRole("button", {name:"重试原准备"});
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(screen.queryByRole("button", {name:"核实原请求"})).toBeNull();
+  expect(attempts).toHaveLength(1);
+  expect(document.body).toHaveTextContent("测试店铺");
+  expect(document.body).toHaveTextContent("2026-10-01 至 2026-10-07");
+  expect(document.body).toHaveTextContent(JSON.parse(attempts[0].body).goalSummary);
+  fireEvent.click(retry);
   await waitFor(() => expect(attempts).toHaveLength(2));
   expect(attempts[1]).toEqual(attempts[0]);
-  await waitFor(() => expect(screen.getByRole("button", {name:"核实原请求"})).toBeEnabled());
-  fireEvent.click(screen.getByRole("button", {name:"核实原请求"}));
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
   await screen.findByRole("heading", {name:"确认本次分析"});
   expect(attempts[2]).toEqual(attempts[0]);
   expect(writes.every(write => !write.path.endsWith("/runs"))).toBe(true);
@@ -294,7 +308,7 @@ it("allows factual comparison without model configuration and never starts analy
   expect(writes[0].path).toMatch(/inspect$/);
   expect(screen.getByRole("button", { name: "准备分析" })).toBeDisabled();
 });
-it("prepares an exact original key and retains it through uncertain paid start", async () => {
+async function loseStart() {
   show();
   await choose();
   await viewFacts();
@@ -314,16 +328,192 @@ it("prepares an exact original key and retains it through uncertain paid start",
   expect(writes).toHaveLength(3);
   expect(writes[2].key).toBe(writes[1].key);
   cleanup();
+}
+
+it("rechecks the exact shop, period, facts and budget after reopening before retrying a lost paid start", async () => {
+  await loseStart();
   show();
-  await screen.findByRole("button", {name: "核实原请求"});
-  fireEvent.click(screen.getByRole("button", { name: "核实原请求" }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled(),
-  );
+  const verify = await screen.findByRole("button", { name: "核实原请求" });
+  fireEvent.click(verify);
+  await waitFor(() => expect(verify).toBeEnabled());
+  const retry = screen.getByRole("button", { name: /重试原/ });
+  expect(retry).toBeDisabled();
   expect(writes).toHaveLength(3);
-  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-  await waitFor(() => expect(writes).toHaveLength(4));
-  expect(writes[3].key).toBe(writes[1].key);
+  expect(document.body).toHaveTextContent("测试店铺");
+  expect(document.body).toHaveTextContent("2026-10-01 至 2026-10-07");
+  expect(document.body).toHaveTextContent("本次总预算最多 0.010000 CNY");
+  expect(document.body).toHaveTextContent("可能产生费用");
+  const {contextId, storeId, startDate, endDate, goalSummary} = JSON.parse(localStorage.getItem(preparationKey)!).input;
+  expect(document.body).toHaveTextContent(goalSummary);
+  inspectedDigest = "d".repeat(64);
+  const inspect = screen.getByRole("button", { name: "核对确认依据" });
+  fireEvent.click(inspect);
+  await waitFor(() => expect(inspect).toBeEnabled());
+  expect(writes[3].body).toEqual({contextId, storeId, startDate, endDate});
+  expect(retry).toBeDisabled();
+  inspectedDigest = preparedDigest;
+  fireEvent.click(inspect);
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(writes[4].body).toEqual(writes[3].body);
+  fireEvent.click(retry);
+  await waitFor(() => expect(writes).toHaveLength(6));
+  expect(writes[5]).toEqual(writes[2]);
+});
+
+it("retries a lost resume only against the same resumable run, goal and revision", async () => {
+  const base = fetch;
+  const configurationSnapshotRef = {Kind:"agent-configuration-v1",ID:id,Digest:"a".repeat(64)};
+  const goalSummary = "核实原店铺经营成本";
+  const interrupted = {
+    runId:id, contextId:id, requestKey:other, phase:"interrupted", canResume:true, revision:"1",
+    configurationSnapshotRef, modeSnapshotRef:{Kind:"agent-execution-mode-v1",ID:other,Digest:"b".repeat(64)},
+    executionMode:"read_only", modeRevision:"0", goalSummary, validated:false, unresolved:[],
+    tokens:10, costMicros:10, currency:"CNY", usageStatus:"observed",
+    inspection:{ref:{StoreID:id, StartDate:"2026-10-01", EndDate:"2026-10-07", EvidenceDigest:inspectedDigest}, facts:[], missing:[]},
+  };
+  const body = {configurationSnapshotRef, revision:"1", feedback:goalSummary};
+  localStorage.setItem(pendingKey, JSON.stringify({kind:"resume", contextId:id, key:other, body}));
+  let result: Omit<typeof interrupted, "inspection"> & {inspection?: typeof interrupted.inspection} = {...interrupted};
+  vi.stubGlobal("fetch", vi.fn((url, init) => init?.method === "GET" && String(url).includes("/runs/") ?
+    Promise.resolve(Response.json(result)) : base(url, init)));
+  show();
+  const retry = await screen.findByRole("button", {name:/重试原/});
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(document.body).toHaveTextContent("测试店铺");
+  expect(document.body).toHaveTextContent("2026-10-01 至 2026-10-07");
+  expect(document.body).toHaveTextContent(goalSummary);
+  expect(document.body).toHaveTextContent("可能产生费用");
+  expect(writes).toHaveLength(0);
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(writes).toEqual([{path:expect.stringContaining("/runs/" + other + "/resume"), key:other, body}]);
+  const verify = screen.getByRole("button", {name:"核实原请求"});
+  for (const changed of [
+    {canResume:false}, {usageStatus:"unknown_reserved"}, {modeRevision:"2"}, {goalSummary:"其他目标"},
+    {inspection:undefined},
+    {revision:"2", configurationSnapshotRef:{...configurationSnapshotRef, ID:other}},
+  ]) {
+    result = {...interrupted, ...changed};
+    fireEvent.click(verify);
+    await waitFor(() => expect(verify).toBeEnabled());
+    expect(retry).toBeDisabled();
+    expect(localStorage.getItem(pendingKey)).toContain(other);
+  }
+  result = {...interrupted, revision:"2"};
+  fireEvent.click(verify);
+  await waitFor(() => expect(localStorage.getItem(pendingKey)).toBeNull());
+  expect(writes).toHaveLength(1);
+});
+
+it.each(["mode", "shop", "agent", "snapshot", "missing"])("keeps the pending paid diagnosis when %s no longer matches", async reason => {
+  await loseStart();
+  const original = localStorage.getItem(pendingKey);
+  if (reason === "mode") currentModeRevision = "1";
+  if (reason === "shop") shopAvailable = false;
+  if (reason === "missing") localStorage.removeItem(preparationKey);
+  if (reason === "snapshot") {
+    const saved = JSON.parse(localStorage.getItem(preparationKey)!);
+    saved.prepared.configurationSnapshotRef.Digest = "e".repeat(64);
+    localStorage.setItem(preparationKey, JSON.stringify(saved));
+  }
+  show({...entry, canUse: reason !== "agent"});
+  const verify = await screen.findByRole("button", { name: "核实原请求" });
+  fireEvent.click(verify);
+  await waitFor(() => expect(verify).toBeEnabled());
+  const retry = screen.getByRole("button", { name: /重试原/ });
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(writes).toHaveLength(3);
+  expect(localStorage.getItem(pendingKey)).toEqual(original);
+  if (reason === "shop" || reason === "snapshot") expect(document.body).not.toHaveTextContent("请根据本店");
+});
+
+it("does not use a previous absence after the run lookup loses authorization", async () => {
+  await loseStart();
+  show();
+  const inspect = await screen.findByRole("button", {name:"核对确认依据"});
+  await waitFor(() => expect(inspect).toBeEnabled());
+  fireEvent.click(inspect);
+  const retry = screen.getByRole("button", {name:/重试原/});
+  await waitFor(() => expect(retry).toBeEnabled());
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((url, init) => String(url).includes("/runs/") ?
+    Promise.resolve(Response.json({code:"PERMISSION_DENIED"}, {status:403})) : base(url, init)));
+  const verify = screen.getByRole("button", {name:"核实原请求"});
+  fireEvent.click(verify);
+  await waitFor(() => expect(verify).toBeEnabled());
+  expect(retry).toBeDisabled();
+  expect(writes).toHaveLength(4);
+  expect(localStorage.getItem(pendingKey)).toContain(writes[2].key);
+});
+
+it("never recreates an original request resolved in another tab before the storage event", async () => {
+  await loseStart();
+  show();
+  const inspect = await screen.findByRole("button", {name:"核对确认依据"});
+  await waitFor(() => expect(inspect).toBeEnabled());
+  fireEvent.click(inspect);
+  const retry = screen.getByRole("button", {name:/重试原/});
+  await waitFor(() => expect(retry).toBeEnabled());
+  localStorage.removeItem(pendingKey);
+  fireEvent.click(retry);
+  expect(writes).toHaveLength(4);
+  expect(localStorage.getItem(pendingKey)).toBeNull();
+});
+
+it.each(["released", "cache", "replaced"])("ignores a late prepare after another tab changed the %s slot", async change => {
+  const base = fetch;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let next = "";
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const response = await base(url, init);
+    if (String(url).endsWith("/prepare")) {
+      const prepared = await response.clone().json();
+      const input = JSON.parse(String(init?.body));
+      next = JSON.stringify({
+        input:{...input, requestKey:other, goalSummary:"另一个标签页的诊断"},
+        prepared:{...prepared, requestKey:other},
+      });
+      await held;
+    }
+    return response;
+  }));
+  show();
+  await choose();
+  await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await waitFor(() => expect(next).not.toBe(""));
+  if (change === "released") localStorage.removeItem(pendingKey);
+  if (change !== "released") localStorage.setItem(preparationKey, next);
+  if (change === "replaced") {
+    const {prepared} = JSON.parse(next);
+    localStorage.setItem(pendingKey, JSON.stringify({kind:"start",key:other,contextId:prepared.contextId,
+      body:{configurationSnapshotRef:prepared.configurationSnapshotRef}}));
+  }
+  const before = localStorage.getItem(pendingKey);
+  await act(async () => { release(); await held; });
+  await waitFor(() => expect(screen.queryByText("正在处理原请求…")).toBeNull());
+  expect(localStorage.getItem(preparationKey)).toBe(change === "released" ? null : next);
+  expect(localStorage.getItem(pendingKey)).toBe(before);
+  expect(writes).toHaveLength(2);
+});
+
+it("can discard only an inactive shop preparation without revealing its details", async () => {
+  show();
+  await choose();
+  await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await screen.findByRole("heading", {name:"确认本次分析"});
+  cleanup();
+  shopAvailable = false;
+  show();
+  const clear = await screen.findByRole("button", {name:"准备另一项诊断"});
+  await waitFor(() => expect(clear).toBeEnabled());
+  expect(document.body).not.toHaveTextContent("请根据本店");
+  fireEvent.click(clear);
+  expect(localStorage.getItem(preparationKey)).toBeNull();
+  expect(writes).toHaveLength(2);
 });
 
 it("requires viewed facts before preparing an analysis", async () => {

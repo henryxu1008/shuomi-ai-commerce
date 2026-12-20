@@ -203,6 +203,32 @@ func testDiagnosisHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	require.NotEmpty(t, result.Inspection.Facts)
 	stored, frozen, err := a.readRun(actor, in.ContextID, key)
 	require.NoError(t, err)
+	t.Run("resume_requires_remaining_frozen_budget_and_an_active_checkpoint", func(t *testing.T) {
+		paused := stored
+		paused.State.Phase = agent.Interrupted
+		paused.State.Deadline = time.Now().Add(time.Minute)
+		paused.State.Usage = agent.Usage{}
+		paused.Checkpoint = []byte("saved")
+		projected, err := a.projectRun(actor, paused, frozen)
+		require.NoError(t, err)
+		require.True(t, projected.CanResume)
+		for name, change := range map[string]func(*agent.Record){
+			"expired":       func(r *agent.Record) { r.State.Deadline = time.Now().Add(-time.Minute) },
+			"no_checkpoint": func(r *agent.Record) { r.Checkpoint = nil },
+			"pending":       func(r *agent.Record) { r.State.PendingInvocationID = "pending" },
+			"spent":         func(r *agent.Record) { r.State.Usage.ModelCalls = r.State.Request.Limits.ModelCalls },
+		} {
+			t.Run(name, func(t *testing.T) {
+				record := paused
+				change(&record)
+				view, err := a.projectRun(actor, record, frozen)
+				require.NoError(t, err)
+				require.False(t, view.CanResume)
+				require.Equal(t, agent.Interrupted, view.Phase)
+				require.NotNil(t, view.Inspection)
+			})
+		}
+	})
 	for _, invalid := range []string{"audit_failed", "missing_call", "model_invocation", "wrong_tool"} {
 		t.Run("history_evidence_"+invalid, func(t *testing.T) {
 			copy := stored

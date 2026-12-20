@@ -169,28 +169,23 @@ export function ProductSelectionFlow({
     staleTime: Infinity,
     gcTime:0,
   });
-  const saved = cached && restored.data && !restored.error &&
-    matchesSelectionInput(cached.input,restored.data.input)
+  const waiting = entry && pending.command?.kind === "prepare" ? pending.command : null;
+  const decision = entry && pending.command?.kind !== "prepare" ? pending.command : null;
+  const saved = cached && restored.data && !restored.error && !waiting &&
+    matchesSelectionInput(cached.input, restored.data.input) &&
+    (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, restored.data)))
     ? {input:cached.input, prepared:restored.data} : undefined;
-  const currentPointer =
-    chosenRun ??
-    (pending.command && pending.command.kind !== "prepare"
-      ? { contextId: pending.command.contextId, key: pending.command.key }
-      : saved
-        ? {
-            contextId: saved.prepared.contextId,
-            key: saved.prepared.requestKey,
-          }
-        : null);
+  const currentPointer = waiting ? null : decision ?? chosenRun ?? (saved
+    ? {contextId:saved.prepared.contextId, key:saved.prepared.requestKey}
+    : null);
   const run = useQuery({
     queryKey: [...keys, "run", currentPointer?.contextId, currentPointer?.key],
-    queryFn: ({ signal }) =>
-      readSelectionRun(
-        scope,
-        currentPointer!.contextId,
-        currentPointer!.key,
-        signal,
-      ),
+    queryFn: async ({ signal }) => {
+      const result = await readSelectionRun(scope, currentPointer!.contextId, currentPointer!.key, signal);
+      if (decision && !matchesDecisionRequest(decision, result))
+        throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
+      return result;
+    },
     enabled: !!currentPointer,
     staleTime: 0,
     retry:false,
@@ -198,8 +193,8 @@ export function ProductSelectionFlow({
     refetchIntervalInBackground: false,
   });
   const actions = preparedRunActions(saved?.prepared, currentPointer, run);
-  const locked =
-    busy || !pending.ready || pending.error || cacheFailed || !!pending.command || (!!cached && !saved);
+  const unavailable = busy || !pending.ready || pending.error || cacheFailed;
+  const locked = unavailable || !!pending.command || (!!cached && !saved);
   const textReady = !!entry && entry.capabilities.some(
     (c) => c.id === "text.generate" && c.readiness === "AVAILABLE",
   );
@@ -208,7 +203,29 @@ export function ProductSelectionFlow({
   const input = () => selectionInput(selected);
   const selectedFactsMatch = selected.length >= 2 && matchesFacts(facts, selected.map(candidate));
   const preparedFactsMatch = !!saved && matchesFacts(facts, saved.input.candidates);
-  const preparedModeMatch = !!saved && !!mode.data && saved.prepared.modeRevision === mode.data.revision;
+  const currentMode = !mode.error && !mode.isFetching ? mode.data : undefined;
+  const preparedModeMatch = !!saved && saved.prepared.modeRevision === currentMode?.revision;
+  const canAnalyze = !!entry?.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
+  const canStart = canAnalyze && !restored.isFetching && actions.canStart && preparedFactsMatch && preparedModeMatch;
+  const originalRun = run.data && !run.error && (!decision || matchesDecisionRequest(decision, run.data))
+    ? run.data : undefined;
+  const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
+    originalRun.canResume === true && (originalRun.usageStatus === "observed" || originalRun.usageStatus === "not_sent") &&
+    originalRun.modeRevision === currentMode?.revision && originalRun.executionMode === currentMode?.mode;
+  // A run may pause before its first provider call. Only the owner's frozen
+  // input can identify the candidates when no inspection has been recorded.
+  const earlyResume = decision?.kind === "resume" && originalRun?.usageStatus === "not_sent" &&
+    !originalRun.inspection && canRetryResume(decision, originalRun) ? decision : null;
+  const prior = useQuery({
+    queryKey: [...keys, "receipt", earlyResume?.contextId, earlyResume?.key],
+    queryFn: ({signal}) => readSelectionPreparation(scope, earlyResume!.contextId, earlyResume!.key, signal),
+    enabled: !!earlyResume, retry: false, gcTime: 0,
+  });
+  const resumeInput = earlyResume && prior.data && !prior.error && !prior.isFetching &&
+    matchesDecisionRequest(earlyResume, prior.data) && prior.data.billingMode === "usage_only" &&
+    prior.data.modeRevision === originalRun?.modeRevision && prior.data.input.goalSummary === originalRun.goalSummary
+    ? prior.data.input : undefined;
+  const runFacts = originalRun?.inspection ?? (resumeInput && matchesFacts(facts, resumeInput.candidates) ? facts : undefined);
   function savePreparation(value: SelectionPreparation) {
     selectionSavedPreparationSchema.parse(value);
     const raw = JSON.stringify(selectionPointerSchema.parse(value));
@@ -218,34 +235,49 @@ export function ProductSelectionFlow({
       throw new Error("无法保留原准备结果");
     window.dispatchEvent(new Event("resource-pending"));
   }
-  const waiting = pending.command?.kind==="prepare" ? pending.command : null;
+  const conflictingPreparation = cacheFailed || (!!waiting && !!cached && !matchesSelectionInput(cached.input, waiting.body));
   const receipt = useQuery({
     queryKey:[...keys,"preparation",waiting?.body.contextId,waiting?.key],
     queryFn:async ({signal})=>{
       if(!waiting) throw new Error("当前没有待核实的准备。");
       const data=await readSelectionPreparation(scope,waiting.body.contextId,waiting.key,signal);
       signal.throwIfAborted();
-      const original=pending.read();
-      if(!active.current || flight.current || original?.kind!=="prepare" || !matchesSelectionInput(original.body,waiting.body)) return data;
+      if(!active.current || flight.current || conflictingPreparation || !currentIntent(waiting)) return data;
       if(!matchesSelectionInput(waiting.body,data.input)) throw new Error("原准备与当前商品或目标不一致，请保留原请求并核实。");
       savePreparation({input:waiting.body,prepared:data});
       pending.clear(waiting);
       return data;
     },
-    enabled:!!waiting && !busy,
+    enabled:!!waiting && !busy && !conflictingPreparation,
     retry:false,
     gcTime:0,
     refetchOnWindowFocus:false,
   });
+  const missingReceipt = !cached && !receipt.data && receipt.fetchStatus === "idle" &&
+    receipt.error instanceof MarketAPIError && receipt.error.status === 404 && receipt.error.code === "NOT_FOUND";
+  const waitingFactsMatch = !!waiting && factsReady && missingReceipt && matchesFacts(facts, waiting.body.candidates);
+  const canRetry = !unavailable && (waiting
+    ? waitingFactsMatch && canAnalyze && waiting.body.expectedModeRevision === currentMode?.revision
+    : decision?.kind === "resume"
+      ? canResume && !!originalRun && !!runFacts && canRetryResume(decision, originalRun) &&
+        decision.body.feedback === originalRun.goalSummary
+      : decision?.kind === "start" && canStart);
+
   async function inspect() {
-    if (flight.current || !factsReady) return;
+    if (flight.current || !factsReady || !currentIntent()) return;
     flight.current = true;
     setBusy(true);
     setFailure(undefined);
     const abort = new AbortController();
     controller.current = abort;
     try {
-      const result = await inspectSelection(scope, saved ? {contextId:saved.input.contextId,candidates:saved.input.candidates} : input(), abort.signal);
+      // A project can open the same viewer with a completely different group of items.
+      const original = waiting?.body ?? resumeInput ?? saved?.input;
+      const request = original ? {contextId:original.contextId,candidates:original.candidates} : input();
+      setFacts(undefined);
+      const result = await inspectSelection(scope, request, abort.signal);
+      if (!matchesFacts(result, request.candidates))
+        throw new Error("商品或版本与原请求不一致，请核实原资料。");
       if (active.current) {
         setChosenRun(null);
         setFacts(result);
@@ -259,18 +291,20 @@ export function ProductSelectionFlow({
   }
   async function send(intent: SelectionIntent) {
     if (!entry || flight.current || !active.current || !pending.ready) return;
-    if (intent.kind === "start" && !pending.command && (!actions.canStart || !preparedFactsMatch || !preparedModeMatch || !isCurrentPreparation())) {
-      setFailure(new Error("请核对本次准备的事实和权限版本；权限变化后须重新准备。"));
+    const verifying = !!pending.command;
+    const allowed = verifying ? canRetry :
+      intent.kind === "start" ? canStart : intent.kind === "resume" ? canResume : prepareAllowed;
+    if (!allowed || !currentIntent()) {
+      setFailure(new Error("请核对原商品、比较目标和当前权限。"));
       return;
     }
-    const verifying = !!pending.command;
     flight.current = true;
     setBusy(true);
     setFailure(undefined);
     const abort = new AbortController();
     controller.current = abort;
     try {
-      pending.persist(intent);
+      if (!verifying) pending.persist(intent);
       if (intent.kind === "prepare") {
         const prepared = await prepareSelection(scope, intent, abort.signal);
         if (
@@ -278,7 +312,8 @@ export function ProductSelectionFlow({
           prepared.requestKey !== intent.key
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
-        if (active.current) {
+        // Another tab can abandon this free preparation while its POST is in flight.
+        if (active.current && currentIntent(intent)) {
           savePreparation({ input: intent.body, prepared });
           setChosenRun({
             contextId: prepared.contextId,
@@ -290,11 +325,11 @@ export function ProductSelectionFlow({
         setChosenRun({ contextId: intent.contextId, key: intent.key });
         const result = await executeSelection(scope, intent, abort.signal);
         if (
-          result.contextId !== intent.contextId ||
-          result.requestKey !== intent.key
+          !matchesDecisionRequest(intent, result) ||
+          (intent.kind === "resume" && BigInt(result.revision) <= BigInt(intent.body.revision))
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
-        if (active.current) {
+        if (active.current && currentIntent(intent)) {
           queries.setQueryData(
             [...keys, "run", intent.contextId, intent.key],
             result,
@@ -311,10 +346,14 @@ export function ProductSelectionFlow({
           e instanceof MarketAPIError &&
           e.code !== "OUTCOME_UNKNOWN" &&
           (intent.kind !== "prepare" || ["REVISION_MISMATCH","CONFIGURATION_CHANGED","INVALID_REQUEST"].includes(e.code)) &&
-          !verifying &&
+          !verifying && currentIntent(intent) &&
           [400, 403, 404, 409, 412, 422].includes(e.status)
         )
           pending.clear(intent);
+        else if (intent.kind !== "prepare") {
+          // A 404 observed before the POST cannot authorize another dispatch.
+          await run.refetch();
+        }
       }
     } finally {
       flight.current = false;
@@ -323,8 +362,9 @@ export function ProductSelectionFlow({
   }
   async function verify(leave = false) {
     const intent = pending.command;
-    if (!intent || flight.current) return;
+    if (!intent || flight.current || !currentIntent()) return;
     if (intent.kind === "prepare") {
+      if (conflictingPreparation) return;
       await receipt.refetch();
       return;
     }
@@ -333,9 +373,9 @@ export function ProductSelectionFlow({
     setFailure(undefined);
     try {
       const contextId = intent.contextId;
-      const result = await readSelectionRun(scope, contextId, intent.key);
-      if (!active.current) return;
-      if (!matchesDecisionRequest(intent, result)) throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
+      const {data: result} = await run.refetch({throwOnError:true});
+      if (!active.current || !currentIntent()) return;
+      if (!result || !matchesDecisionRequest(intent, result)) throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
       setChosenRun({ contextId, key: intent.key });
       if (
         intent.kind === "start" ||
@@ -343,9 +383,10 @@ export function ProductSelectionFlow({
         (leave && canLeaveResumeVerification(intent, result))
       )
         pending.clear(intent);
-      else if (!canLeaveResumeVerification(intent, result))
-        setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
-      queries.setQueryData([...keys, "run", contextId, intent.key], result);
+      else if (!canLeaveResumeVerification(intent, result)) {
+        if (earlyResume && !resumeInput) await prior.refetch();
+        if (active.current) setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
+      }
     } catch (e) {
       if (active.current) setFailure(e);
     } finally {
@@ -353,26 +394,27 @@ export function ProductSelectionFlow({
       if (active.current) setBusy(false);
     }
   }
-  function isCurrentPreparation() {
+  function currentIntent(expected: SelectionIntent | null = pending.command) {
     try {
-      return !!saved && !pending.read() && localStorage.getItem(cacheKey) === cacheRaw;
+      return JSON.stringify(pending.read()) === JSON.stringify(expected && selectionIntentSchema.parse(expected)) &&
+        (localStorage.getItem(cacheKey) ?? "") === cacheRaw;
     } catch {
       return false;
     }
   }
   function clearPreparation() {
-    if (locked || !actions.canClear || !isCurrentPreparation()) return;
+    if (locked || !actions.canClear || !currentIntent()) return;
     localStorage.removeItem(cacheKey);
     window.dispatchEvent(new Event("resource-pending"));
     setChosenRun(null);
     setFacts(undefined);
   }
-  const display = (!!cached && !saved) || !!run.error && (!!run.data || !(run.error instanceof MarketAPIError && run.error.status===404)) ? undefined : run.data ? run.data.inspection : chosenRun && !actions.current ? undefined : facts;
+  const display = run.data ? runFacts :
+    waiting ? (waitingFactsMatch ? facts : undefined) :
+    (decision && (!actions.canStart || !preparedFactsMatch)) || (cached && !saved) || (run.error && !actions.canStart) ||
+      (chosenRun && !actions.current) ? undefined : facts;
   const prepareAllowed =
-    !!entry && entry.canUse &&
-    entry.agent.activation === "ENABLED" &&
-    textReady &&
-    !!mode.data &&
+    canAnalyze &&
     !locked &&
     !saved &&
     selectedFactsMatch && goalCheck.success;
@@ -394,7 +436,7 @@ export function ProductSelectionFlow({
         <p role="alert">原请求记录无法读取，请恢复浏览器存储后再继续。</p>
       ) : null}
       {abandonedPreparation ? <p role="status">已放弃本页准备 {abandonedPreparation}。不会启动分析，也不会删除已形成的原回执。</p> : null}
-      {cached && !saved ? <p role="status">{restored.isFetching ? "正在核实原准备…" : "暂时无法核实原准备，已保留请求编号。"}<Button disabled={restored.isFetching} onClick={()=>void restored.refetch()}>核实原准备</Button></p> : null}
+      {cached && !saved && !waiting && decision?.kind !== "resume" ? <p role="status">{restored.isFetching ? "正在核实原准备…" : "暂时无法核实原准备，已保留请求编号。"}<Button disabled={restored.isFetching} onClick={()=>void restored.refetch()}>核实原准备</Button></p> : null}
       {entry && !cached && !pending.command && !cacheFailed ? (
         <>
           <SelectionPicker scope={scope} productLayout={productLayout} selected={selected}
@@ -441,7 +483,7 @@ export function ProductSelectionFlow({
           <p>{saved.input.goalSummary}</p>
           <p>
             候选 {saved.input.candidates.length} 个 · 准备权限版本 {saved.prepared.modeRevision} · 当前模式{" "}
-            {mode.data ? executionModeLabels[mode.data.mode] : "待核对"} ·
+            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"} ·
             {saved.prepared.billingMode==="usage_only" ? <>最多调用 2 次，处理上限 {saved.prepared.maximumTokens} tokens。企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</> : <>单次调用费用估算最多{" "}
             {(saved.prepared.maximumCallCostMicros / 1000000).toFixed(6)}{" "}
             {saved.prepared.currency} · 本次费用估算上限{" "}
@@ -451,20 +493,14 @@ export function ProductSelectionFlow({
           {saved.prepared.billingMode==="platform_points" && saved.prepared.referencePriceVersion ? <p>参考价版本：{saved.prepared.referencePriceVersion}。估算不代表厂商最终账单。</p> : null}
           <p>建议保存在原运行历史，所有模式均只分析，不采购或修改商品。</p>
           {!preparedModeMatch ? <p role="alert">权限模式已变化或待核对，请重新准备；原请求编号和运行保留。</p> : null}
-          {!run.data && !preparedFactsMatch ? <><p>请先核对本次准备对应的商品事实。</p><Button variant="outline" disabled={locked || !factsReady} onClick={()=>void inspect()}>核对确认依据</Button></> : null}
+          {!run.data && !preparedFactsMatch ? <><p>请先核对本次准备对应的商品事实。</p><Button variant="outline" disabled={unavailable || !factsReady || (!!decision && !actions.canStart)} onClick={()=>void inspect()}>核对确认依据</Button></> : null}
           {!actions.current ? (
             <Button variant="outline" disabled={locked} onClick={() => setChosenRun({contextId:saved!.prepared.contextId,key:saved!.prepared.requestKey})}>
               返回待确认的对比
             </Button>
           ) : null}
           <Button
-            disabled={
-              locked ||
-              !actions.canStart ||
-              entry.agent.activation !== "ENABLED" ||
-              !entry.canUse ||
-              !textReady || !preparedFactsMatch || !preparedModeMatch
-            }
+            disabled={locked || !canStart}
             onClick={() =>
               void send({
                 kind: "start",
@@ -496,23 +532,45 @@ export function ProductSelectionFlow({
       ) : null}
       {entry && pending.command ? (
         <section className="space-y-3 rounded-xl border p-4">
-          <p>
-            保留原请求 {pending.command.key}
-            。先核实原结果，不会自动发起另一笔分析。
-          </p>
-          {waiting && receipt.error ? <p role="status">{receipt.error instanceof MarketAPIError && receipt.error.status===404 ? "暂未查到准备回执，原请求可能仍在处理。请稍后核实，或用相同输入重试原准备。" : "暂时无法核实原准备，已保留请求编号。"}</p>:null}
-          <Button disabled={busy} onClick={() => void verify()}>
+          <p className="break-all">保留原请求 {pending.command.key}。核实只查询原结果，不会自动发起另一笔分析。</p>
+          {waiting ? <>
+            {conflictingPreparation && <p>当前还保留着另一份准备，不能覆盖。请先核对其他页面的记录。</p>}
+            {receipt.error ? <p role="status">{missingReceipt
+              ? "暂未查到准备回执，原请求可能仍在处理。重试只提交原准备，不会启动分析或产生模型费用。"
+              : "暂时无法核实原准备，已保留请求编号。"}</p> : null}
+            {missingReceipt && <>
+              {waitingFactsMatch ? <>
+                <p className="break-all">原比较目标 {waiting.body.goalSummary}</p>
+                <p>原候选 {waiting.body.candidates.length} 个，详见已保存原始事实。准备权限版本 {waiting.body.expectedModeRevision}。</p>
+                {currentMode && waiting.body.expectedModeRevision !== currentMode.revision &&
+                  <p>权限模式已变化，请放弃本页准备后重新选择。</p>}
+              </> : <>
+                <p>请先按原请求核对 {waiting.body.candidates.length} 个商品及其版本。</p>
+                <Button variant="outline" disabled={unavailable || !factsReady} onClick={() => void inspect()}>核对原商品</Button>
+              </>}
+            </>}
+          </> : <>
+            {decision?.kind === "start" && !saved && <p>未核实原准备和预算，只能查询原运行。</p>}
+            {decision?.kind === "resume" && originalRun && (runFacts
+              ? <p className="break-all">继续原运行的第 {decision.body.revision} 版，原目标 {decision.body.feedback}</p>
+              : resumeInput ? <Button variant="outline" disabled={unavailable || !factsReady} onClick={() => void inspect()}>核对原商品</Button>
+                : <p>暂时无法核实原商品，只能查询原运行。</p>)}
+            <p>重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>
+          </>}
+          {display && <ul aria-label="原请求商品" className="space-y-1">
+            {display.products.map(({ref, facts}) => (
+              <li key={ref.ItemID} className="break-all">
+                <Link className="underline" prefetch={false} href={"/workbench/data/mine?item=" + ref.ItemID}>
+                  {String(facts.find(f => f.path === "title")?.value ?? ref.ItemID)}
+                </Link>{" "}· 商品修订 {ref.ItemRevision} · 原资料版本 {ref.CatalogVersion}
+              </li>
+            ))}
+          </ul>}
+          <Button disabled={busy || (!!waiting && conflictingPreparation)} onClick={() => void verify()}>
             核实原请求
           </Button>
-          <Button
-            variant="outline"
-            disabled={busy || !!waiting && (receipt.isFetching || !!receipt.data || !(receipt.error instanceof MarketAPIError && receipt.error.status===404)) ||
-              (pending.command.kind === "resume"
-                ? !run.data || run.isFetching || !!run.error || !canRetryResume(pending.command, run.data)
-                : !!run.data)}
-            onClick={() => void send(pending.command!)}
-          >
-            {pending.command.kind === "prepare" ? "重试原准备" : "重试原请求"}
+          <Button variant="outline" disabled={!canRetry} onClick={() => void send(pending.command!)}>
+            {waiting ? "重试原准备" : "重试原请求"}
           </Button>
           {pending.command.kind === "resume" && run.data && !run.error && !run.isFetching &&
             canLeaveResumeVerification(pending.command, run.data) ? <>
@@ -535,7 +593,7 @@ export function ProductSelectionFlow({
       ) : null}
       {busy ? <p role="status">正在处理原请求…</p> : null}
       {display ? <FactTable inspection={display} productLayout={productLayout} /> : null}
-      {run.data && !run.error ? (
+      {run.data && originalRun ? (
         <section className="space-y-3">
           <h3>
             {run.data.validated
@@ -615,7 +673,7 @@ export function ProductSelectionFlow({
           ) : null}
           {entry && run.data.canResume === true && run.data.phase === "interrupted" ? (
             <Button
-              disabled={locked || !entry.canUse || !textReady}
+              disabled={locked || !canResume}
               onClick={() =>
                 void send({
                   kind: "resume",

@@ -8,6 +8,7 @@ import {
   act,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ResearchComparison } from "../project-center/research-comparison";
 import { ProductSelectionFlow, SavedProductComparison } from "./product-selection-flow";
 import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 const id = "11111111-1111-4111-8111-111111111111",
@@ -85,6 +86,7 @@ const entry: CatalogEntry = {
 };
 let writes: Array<{ path: string; key: string; body: unknown }>;
 let currentModeRevision="0";
+const pendingKey = "resource.pending:" + JSON.stringify([scope.userId, scope.organizationId, "product-selection"]);
 beforeEach(() => {
   localStorage.clear();
   writes = [];
@@ -328,7 +330,7 @@ it("allows factual comparison without model configuration and never starts analy
   expect(writes[0].path).toMatch(/inspect$/);
   expect(screen.getByRole("button", { name: "准备分析" })).toBeDisabled();
 });
-it("prepares an exact original key and retains it through uncertain paid start", async () => {
+async function loseSelectionStart() {
   show();
   choose();
   await viewFacts();
@@ -346,6 +348,10 @@ it("prepares an exact original key and retains it through uncertain paid start",
   await screen.findByRole("button", { name: "核实原请求" });
   expect(writes).toHaveLength(3);
   expect(writes[2].key).toBe(writes[1].key);
+}
+
+it("prepares an exact original key and retains it through uncertain paid start", async () => {
+  await loseSelectionStart();
   fireEvent.click(screen.getByRole("button", { name: "核实原请求" }));
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled(),
@@ -354,6 +360,57 @@ it("prepares an exact original key and retains it through uncertain paid start",
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await waitFor(() => expect(writes).toHaveLength(4));
   expect(writes[3].key).toBe(writes[1].key);
+});
+
+it.each(["original", "changedMode"])("rechecks a lost paid selection after reopening with %s", async scenario => {
+  await loseSelectionStart();
+  cleanup();
+  if (scenario === "changedMode") currentModeRevision = "1";
+  show();
+  const verify = await screen.findByRole("button", {name:"核实原请求"});
+  await screen.findByRole("heading", {name:"确认本次分析"});
+  fireEvent.click(verify);
+  await waitFor(() => expect(verify).toBeEnabled());
+  const retry = screen.getByRole("button", {name:"重试原请求"});
+  expect(screen.getByRole("button", {name:"确认生成建议"})).toBeDisabled();
+  expect(retry).toBeDisabled();
+  expect(writes).toHaveLength(3);
+  const inspect = screen.getByRole("button", {name:"核对确认依据"});
+  await waitFor(() => expect(inspect).toBeEnabled());
+  fireEvent.click(inspect);
+  await screen.findByRole("heading", {name:"已保存原始事实"});
+  const original = writes[1].body as {contextId:string; candidates:unknown; goalSummary:string};
+  expect(writes[3].body).toEqual({contextId:original.contextId, candidates:original.candidates});
+  expect(document.body).toHaveTextContent(original.goalSummary);
+  expect(document.body).toHaveTextContent("可能产生费用");
+  if (scenario === "changedMode") {
+    expect(retry).toBeDisabled();
+    fireEvent.click(retry);
+    expect(writes).toHaveLength(4);
+    expect(localStorage.getItem(pendingKey)).toContain(writes[2].key);
+    return;
+  }
+  await waitFor(() => expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+  await waitFor(() => expect(writes).toHaveLength(5));
+  expect(writes[4]).toEqual(writes[2]);
+});
+
+it("withdraws a paid retry when the run can no longer be read and preserves the original intent", async () => {
+  await loseSelectionStart();
+  const original = localStorage.getItem(pendingKey);
+  const retry = screen.getByRole("button", {name:"重试原请求"});
+  await waitFor(() => expect(retry).toBeEnabled());
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((url, init) => String(url).includes("/runs/") ?
+    Promise.resolve(Response.json({code:"PERMISSION_DENIED"}, {status:403})) : base(url, init)));
+  const verify = screen.getByRole("button", {name:"核实原请求"});
+  fireEvent.click(verify);
+  await waitFor(() => expect(verify).toBeEnabled());
+  expect(retry).toBeDisabled();
+  expect(screen.queryByRole("heading", {name:"已保存原始事实"})).toBeNull();
+  expect(writes).toHaveLength(3);
+  expect(localStorage.getItem(pendingKey)).toBe(original);
 });
 
 it("keeps a changed mode out of the frozen preparation and requires a new intent",async()=>{const mounted=show();choose();await viewFacts();fireEvent.click(screen.getByRole("button",{name:"准备分析"}));await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成建议"})).toBeEnabled());const original=writes[1].key;currentModeRevision="1";mounted.refresh(1);await screen.findByText(/权限模式已变化或待核对/);expect(screen.getByRole("button",{name:"确认生成建议"})).toBeDisabled();expect(writes).toHaveLength(2);expect(localStorage.getItem("product.selection.prepared:"+JSON.stringify([scope.userId,scope.organizationId]))).toContain(original)});
@@ -450,13 +507,20 @@ it("switches from viewed history to the newly prepared exact comparison", async 
   expect(writes[2].key).toBe(preparedKey);
 });
 
-it.each([true, false])("uses the recorded resume permission for an interrupted run (%s)", async (canResume) => {
+it.each([
+  {canResume: true, status: "observed"},
+  {canResume: false, status: "observed"},
+  {canResume: true, status: "not_sent"},
+])("uses the recorded resume permission for an interrupted run ($canResume, $status)", async ({canResume, status}) => {
+  const usage = status === "not_sent"
+    ? {billingMode: "usage_only", usageStatus: "not_sent"}
+    : {tokens: 0, costMicros: 0, currency: "CNY", billingMode: "platform_points", usageStatus: "observed"};
   const contextId = "33333333-3333-4333-8333-333333333333";
   const baseFetch = fetch;
   vi.stubGlobal("fetch", vi.fn((url, init) => {
     const path = String(url);
     if (path.includes("/recent-runs")) return Promise.resolve(Response.json({items: [{runId: id, operationId: contextId, requestKey: other, contextKind: "product-selection-v1", productKey: "", targetPlatform: "product", phase: "interrupted", revision: "3", startedAt: "2026-10-14T00:00:00Z"}], nextCursor: ""}));
-    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume: canResume && writes.length === 0, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", billingMode:"platform_points", usageStatus: "observed"}));
+    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume: canResume && writes.length === 0, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], ...usage}));
     return baseFetch(url, init);
   }));
   show({...entry, canReadRuns: true});
@@ -468,7 +532,10 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
     expect(writes).toHaveLength(0);
     return;
   }
-  fireEvent.click(await screen.findByRole("button", {name: "按原请求继续分析"}));
+  if (status === "not_sent") expect(document.body).toHaveTextContent("未向厂商发送请求");
+  const resume = await screen.findByRole("button", {name: "按原请求继续分析"});
+  await waitFor(() => expect(resume).toBeEnabled());
+  fireEvent.click(resume);
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].path).toMatch(/resume$/);
   expect(writes[0].key).toBe(other);
@@ -479,6 +546,89 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   fireEvent.click(await screen.findByRole("button", {name:"保留记录并退出核实"}));
   await waitFor(() => expect(screen.queryByRole("button", {name:"核实原请求"})).toBeNull());
   expect(screen.getByRole("status", {name:"分析已暂停"})).toBeVisible();
+  expect(writes).toHaveLength(1);
+});
+
+it("rechecks a frozen comparison before resending an early owned resume with no inspection", async () => {
+  const base = fetch;
+  const configurationSnapshotRef = {Kind:"agent-configuration-v1", ID:id, Digest:"a".repeat(64)};
+  const modeSnapshotRef = {Kind:"agent-execution-mode-v1", ID:other, Digest:"b".repeat(64)};
+  const feedback = "比较首次中断前勾选的商品";
+  const body = {configurationSnapshotRef, revision:"3", feedback};
+  const candidates = [id,other].map((itemId,index) => ({
+    itemId, expectedRevision:"1", originalVersion:"1", originalPublicationId:index ? "source-b" : "source-a",
+  }));
+  const frozen = {contextId:id, requestKey:other, configurationSnapshotRef, modeSnapshotRef,
+    modeRevision:"0", billingMode:"usage_only"};
+  const input = {contextId:id, requestKey:other, candidates, expectedModeRevision:"0", goalSummary:feedback};
+  localStorage.setItem(pendingKey, JSON.stringify({kind:"resume", key:other, contextId:id, body}));
+  let matching = false;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    if (String(url).endsWith("/contexts/"+id+"/runs/"+other))
+      return Response.json({...frozen, runId:id, phase:"interrupted", revision:"3", canResume:true,
+        executionMode:"read_only", goalSummary:feedback, validated:false, unresolved:[], usageStatus:"not_sent"});
+    if (String(url).endsWith("/contexts/"+id+"/preparations/"+other))
+      return Response.json({...frozen, input, maximumTokens:100, configurationSnapshotRef:matching ?
+        configurationSnapshotRef : {...configurationSnapshotRef,ID:other}});
+    return base(url, init);
+  }));
+  show();
+  await screen.findByText(/未向厂商发送请求/);
+  expect(screen.getByRole("button", {name:"重试原请求"})).toBeDisabled();
+  expect(screen.queryByRole("button", {name:"核对原商品"})).toBeNull();
+  cleanup();
+  matching = true;
+  show();
+  const inspect = await screen.findByRole("button", {name:"核对原商品"});
+  expect(writes).toHaveLength(0);
+  fireEvent.click(inspect);
+  const retry = screen.getByRole("button", {name:"重试原请求"});
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(writes[0].body).toEqual({contextId:id,candidates});
+  expect(screen.getByRole("list", {name:"原请求商品"})).toHaveTextContent("商品B");
+  fireEvent.click(retry);
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual({path:expect.stringContaining("/runs/"+other+"/resume"),key:other,body});
+});
+
+it("only resends a lost comparison resume for the original inspected products, goal, mode and version", async () => {
+  const configurationSnapshotRef = {Kind:"agent-configuration-v1", ID:id, Digest:"a".repeat(64)};
+  const feedback = "核对原选品候选";
+  const body = {configurationSnapshotRef, revision:"3", feedback};
+  localStorage.setItem(pendingKey, JSON.stringify({kind:"resume", key:other, contextId:id, body}));
+  const interrupted = {
+    runId:id, contextId:id, requestKey:other, phase:"interrupted", revision:"3", canResume:true,
+    configurationSnapshotRef, modeSnapshotRef:{Kind:"agent-execution-mode-v1", ID:other, Digest:"b".repeat(64)},
+    modeRevision:"0", executionMode:"read_only", goalSummary:feedback, validated:false, unresolved:[],
+    billingMode:"usage_only", usageStatus:"observed", tokens:20,
+    inspection:{products:[id, other].map((itemId,i) => ({
+      ref:{ItemID:itemId, ItemRevision:"1", ProductKey:"product-"+i, CatalogVersion:"1", PublicationID:"source-"+i},
+      facts:[], missing:[], sourceKind:"own",
+    }))},
+  };
+  let result: Record<string,unknown> = interrupted;
+  const base = fetch;
+  vi.stubGlobal("fetch", vi.fn((url, init) => String(url).includes("/runs/") && init?.method === "GET" ?
+    Promise.resolve(Response.json(result)) : base(url, init)));
+  show();
+  const retry = await screen.findByRole("button", {name:"重试原请求"});
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(document.body).toHaveTextContent("可能产生费用");
+  fireEvent.click(retry);
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(writes).toEqual([{path:expect.stringContaining("/runs/"+other+"/resume"),key:other,body}]);
+  const verify = screen.getByRole("button", {name:"核实原请求"});
+  for (const changed of [{inspection:undefined}, {goalSummary:"其他分析目标"}, {usageStatus:"pending"},
+    {canResume:false, usageStatus:"pending"},
+    {canResume:false, usageStatus:"unknown_reserved", billingMode:"platform_points", costMicros:0, currency:"CNY"},
+    {modeRevision:"1"}, {revision:"4",configurationSnapshotRef:{...configurationSnapshotRef,ID:other}}]) {
+    result = {...interrupted, ...changed};
+    fireEvent.click(verify);
+    await waitFor(() => expect(verify).toBeEnabled());
+    expect(retry).toBeDisabled();
+    expect(screen.queryByRole("button", {name:"保留记录并退出核实"})).toBeNull();
+    expect(localStorage.getItem(pendingKey)).toContain(other);
+  }
   expect(writes).toHaveLength(1);
 });
 
@@ -531,10 +681,17 @@ it("rejects an inspection for a different version and clears the selection on cl
   expect(screen.getByRole("button",{name:"读取事实对比"})).toBeDisabled();
 });
 
-it("uses the original key and inputs for an explicit retry after an empty lookup",async()=>{
+it("reopens an uncertain preparation inside a different research comparison and retries only the verified original products", async () => {
  const original=fetch;
  const inputs:string[]=[];
+ let changed = true;
  vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+  if(String(url).endsWith("/agents/product.selection.agent")) return Response.json(entry);
+  if(String(url).endsWith("/inspect") && inputs.length && changed) {
+    const data = await (await original(url, init)).json();
+    data.products[1].ref.CatalogVersion = "2";
+    return Response.json(data);
+  }
   if(init?.method==="POST"&&String(url).endsWith("/prepare")){
    inputs.push(String(init.body));
    if(inputs.length===1)return Response.json({code:"OUTCOME_UNKNOWN"},{status:502});
@@ -545,10 +702,100 @@ it("uses the original key and inputs for an explicit retry after an empty lookup
  fireEvent.click(screen.getByRole("button",{name:"准备分析"}));
  await screen.findByText(/原请求可能仍在处理/);
  expect(inputs).toHaveLength(1);
- fireEvent.click(screen.getByRole("button",{name:"重试原准备"}));
+ cleanup();
+ const items = [id, other].map(itemId => ({
+   id:itemId, batchId:id, revision:2, title:"当前项目不同版本", createdAt:"2026-10-14T00:00:00Z",
+   source:{kind:"own" as const, productKey:"new-"+itemId, publicationId:"new", version:"2"},
+ }));
+ render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
+   <ResearchComparison scope={scope} items={items}/>
+ </QueryClientProvider>);
+ await screen.findByText(/原请求可能仍在处理/);
+ const retry = screen.getByRole("button", {name:"重试原准备"});
+ expect(retry).toBeDisabled();
+ expect(writes).toHaveLength(1);
+ const inspect = screen.getByRole("button", {name:"核对原商品"});
+ fireEvent.click(inspect);
+ await waitFor(() => expect(writes).toHaveLength(2));
+ await screen.findByText(/商品或版本与原请求不一致/);
+ await waitFor(() => expect(screen.getByRole("button", {name:"核对原商品"})).toBeEnabled());
+ expect(retry).toBeDisabled();
+ expect(screen.queryByRole("heading",{name:"已保存原始事实"})).toBeNull();
+ changed = false;
+ fireEvent.click(screen.getByRole("button", {name:"核对原商品"}));
+ await waitFor(() => expect(retry).toBeEnabled());
+ const {contextId, candidates, goalSummary} = JSON.parse(inputs[0]);
+ expect(writes[2].body).toEqual({contextId, candidates});
+ expect(document.body).toHaveTextContent(goalSummary);
+ const originals = screen.getByRole("list", {name:"原请求商品"});
+ expect(originals).toHaveTextContent("商品A");
+ expect(originals).toHaveTextContent("商品B");
+ expect(originals).toHaveTextContent("商品修订 1 · 原资料版本 1");
+ expect(document.body).not.toHaveTextContent("当前项目不同版本");
+ fireEvent.click(retry);
  await screen.findByRole("heading",{name:"确认本次分析"});
  expect(inputs).toEqual([inputs[0],inputs[0]]);
  expect(writes.every(w=>!w.path.endsWith("/runs"))).toBe(true);
+});
+
+it.each(["POST", "GET"])("keeps another tab's saved selection when the original %s returns late", async method => {
+  const base = fetch;
+  const cacheKey = "product.selection.prepared:" + JSON.stringify([scope.userId, scope.organizationId]);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let intercepted = false;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const response = await base(url, init);
+    if (method === "GET" && String(url).endsWith("/prepare"))
+      return Response.json({code:"OUTCOME_UNKNOWN"}, {status:502});
+    if (method === "GET" ? String(url).includes("/preparations/") : String(url).endsWith("/prepare")) {
+      intercepted = true;
+      await held;
+    }
+    return response;
+  }));
+  show();
+  choose();
+  await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await waitFor(() => expect(intercepted).toBe(true));
+  const before = localStorage.getItem(pendingKey)!;
+  const next = JSON.stringify({input:{...JSON.parse(before).body, requestKey:other, goalSummary:"另一个标签页的选品"}});
+  localStorage.setItem(cacheKey, next);
+  await act(async () => { release(); await held; });
+  await waitFor(() => expect(screen.queryByText("正在处理原请求…")).toBeNull());
+  expect(localStorage.getItem(cacheKey)).toBe(next);
+  expect(localStorage.getItem(pendingKey)).toBe(before);
+  expect(writes).toHaveLength(2);
+});
+
+it("a manual receipt lookup cannot replace a different tab's saved selection", async () => {
+  const base = fetch;
+  const cacheKey = "product.selection.prepared:" + JSON.stringify([scope.userId, scope.organizationId]);
+  let found = false;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const response = await base(url, init);
+    if (String(url).endsWith("/prepare"))
+      return Response.json({code:"OUTCOME_UNKNOWN"}, {status:502});
+    if (String(url).includes("/preparations/") && !found)
+      return Response.json({code:"NOT_FOUND"}, {status:404});
+    return response;
+  }));
+  show(); choose(); await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await screen.findByText(/原请求可能仍在处理/);
+  const before = localStorage.getItem(pendingKey)!;
+  const next = JSON.stringify({input:{...JSON.parse(before).body, requestKey:other}});
+  localStorage.setItem(cacheKey, next);
+  cleanup();
+  found = true;
+  show();
+  const verify = await screen.findByRole("button", {name:"核实原请求"});
+  expect(verify).toBeDisabled();
+  expect(document.body).toHaveTextContent("不能覆盖");
+  await act(async () => {fireEvent.click(verify);});
+  expect(localStorage.getItem(cacheKey)).toBe(next);
+  expect(localStorage.getItem(pendingKey)).toBe(before);
 });
 
 it("uses only the original intent from a cached preparation and requires current permission",async()=>{
