@@ -212,6 +212,131 @@ it("keeps a near-limit file from exceeding the whole multipart request budget",a
  expect(requests.every(init=>init.method!=="POST")).toBe(true);unmount();
 });
 const pickerSource={id:sourceId,knowledgeBaseId:baseId,name:"产品资料",state:"ACTIVE",version:1,latestRevision:old,currentReadableRevision:old,createdBy:"reader",updatedBy:"reader",createdAt:timestamp,updatedAt:timestamp};
+const replacedRevision = {...old,id:latestId,number:2,filename:"new.txt"};
+const replacedSource = {...pickerSource,version:2,name:"新版资料",latestRevision:replacedRevision,currentReadableRevision:replacedRevision};
+const disabledSource = {...pickerSource,state:"DISABLED",version:2,name:"",latestRevision:{...old,filename:""},currentReadableRevision:null};
+
+async function openReplacement() {
+ vi.useFakeTimers();
+ const requests:{url:string,init:RequestInit}[]=[];
+ const server={
+  sources:()=>Response.json({items:[pickerSource]}),
+  base:()=>Response.json(base),
+  submit:()=>Response.json({source:replacedSource,revision:replacedRevision},{status:201}),
+ };
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(init?.method==="POST"){requests.push({url,init});return server.submit();}
+  if(url.endsWith("/sources"))return server.sources();
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  return server.base();
+ }));
+ const advance=async(ms=20)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
+ const unmount=mount(baseId);
+ await advance();
+ const choose=(name:string,filename:string)=>{
+  fireEvent.click(screen.getByRole("button",{name:"重新上传"}));
+  const input=screen.getByLabelText("替换："+name);
+  fireEvent.change(input,{target:{files:[new File(["hello"],filename,{type:"text/plain"})]}});
+ };
+ choose("产品资料","brand.txt");
+ const submit=screen.getByRole("button",{name:"提交新版本"});
+ expect(submit).toBeEnabled();
+ return {server,requests,submit,advance,unmount};
+}
+
+it.each([
+ ["disabling",()=>Response.json({items:[{...disabledSource,state:"DISABLING"}]})],
+ ["disabled",()=>Response.json({items:[disabledSource]})],
+ ["missing",()=>Response.json({items:[]})],
+ ["read error",()=>Response.json({},{status:503})],
+ ["source version change",()=>Response.json({items:[{...pickerSource,version:2,name:"新版资料"}]})],
+ ["latest revision change",()=>Response.json({items:[{...replacedSource,version:1}]})],
+ ["processing",()=>Response.json({items:[{...pickerSource,latestRevision:{...old,state:"PROCESSING"}}]})],
+ ["base error",()=>Response.json({items:[pickerSource]})],
+] as const)("blocks a stale replacement without turning it into a new upload after %s",async(mode,sources)=>{
+ const {server,requests,advance,unmount}=await openReplacement();
+ server.sources=sources;
+ if(mode==="base error")server.base=()=>Response.json({},{status:503});
+ await advance(5020);
+ const submit=screen.getByRole("button",{name:"提交新版本"});
+ fireEvent.click(submit);
+ await advance();
+ expect(requests).toHaveLength(0);
+ expect(submit).toBeDisabled();
+ expect(screen.queryByLabelText("替换：产品资料")).not.toBeInTheDocument();
+ if(mode!=="processing")expect(screen.queryByText("产品资料")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"上传并处理"})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"取消替换"}));
+ expect(screen.getByRole("button",{name:"上传并处理"})).toBeDisabled();
+ unmount();
+});
+
+it("keeps the file through a failed read and allows replacement when the same target is verified again",async()=>{
+ const {server,requests,submit,advance,unmount}=await openReplacement();
+ const current=server.sources;
+ server.sources=()=>Response.json({},{status:503});
+ await advance(5020);
+ expect(submit).toBeDisabled();
+ server.sources=current;
+ fireEvent.click(screen.getByRole("button",{name:"重新读取"}));
+ await advance();
+ expect(screen.getByLabelText("替换：产品资料")).toBeEnabled();
+ expect(submit).toBeEnabled();
+ fireEvent.click(submit);
+ await advance();
+ expect(requests).toHaveLength(1);
+ expect(((requests[0].init.body as FormData).get("file") as File).name).toBe("brand.txt");
+ unmount();
+});
+
+it("requires a fresh file and targets the current version after reselecting a replacement",async()=>{
+ const {server,requests,submit,advance,unmount}=await openReplacement();
+ server.sources=()=>Response.json({items:[replacedSource]});
+ await advance(5020);
+ expect(submit).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"重新上传"}));
+ expect(submit).toBeDisabled();
+ fireEvent.change(screen.getByLabelText("替换：新版资料"),{target:{files:[new File(["next"],"next.txt",{type:"text/plain"})]}});
+ fireEvent.click(submit);
+ await advance();
+ expect(requests).toHaveLength(1);
+ const {url,init}=requests[0];
+ expect(url).toBe("/api/workbench/knowledge-sources/"+sourceId+"/revisions");
+ expect(new Headers(init.headers).get("If-Match")).toBe('"2"');
+ expect((init.body as FormData).get("name")).toBe("新版资料");
+ expect(((init.body as FormData).get("file") as File).name).toBe("next.txt");
+ unmount();
+});
+
+it("hides a disabled replacement name but retries only the original unknown request",async()=>{
+ const {server,requests,submit,advance,unmount}=await openReplacement();
+ server.sources=()=>Response.json({items:[disabledSource]});
+ server.submit=()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+ fireEvent.click(submit);
+ await advance();
+ expect(screen.getByRole("heading",{name:"已停用资料"})).toBeVisible();
+ expect(screen.queryByLabelText("替换：产品资料")).not.toBeInTheDocument();
+ expect(submit).toBeDisabled();
+ expect(screen.getByRole("button",{name:"取消替换"})).toBeDisabled();
+ server.submit=()=>Response.json({source:pickerSource,revision:old},{status:201});
+ fireEvent.click(screen.getByRole("button",{name:"重试同一次操作"}));
+ await advance();
+ expect(screen.getByText("操作已保存。")).toBeVisible();
+ expect(requests).toHaveLength(2);
+ const [first,retry]=requests;
+ expect(retry.url).toBe("/api/workbench/knowledge-sources/"+sourceId+"/revisions");
+ expect(retry.url).toBe(first.url);
+ const headers=new Headers(retry.init.headers);
+ expect(headers.get("If-Match")).toBe('"1"');
+ expect(headers.get("Idempotency-Key")).toBeTruthy();
+ expect(headers.get("Idempotency-Key")).toBe(new Headers(first.init.headers).get("Idempotency-Key"));
+ expect(retry.init.body).toBe(first.init.body);
+ expect((retry.init.body as FormData).get("name")).toBe("产品资料");
+ expect(((retry.init.body as FormData).get("file") as File).name).toBe("brand.txt");
+ unmount();
+});
+
 it.each(["new upload","replacement"])("clears the native file picker after a successful %s",async(mode)=>{
  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
  if(url==="/api/workbench/context")return Response.json(context);
