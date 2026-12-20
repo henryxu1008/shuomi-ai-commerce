@@ -69,6 +69,7 @@ export function purposeNeedsAttention(row:{purpose:string;combinedNeedsConfirmat
 }
 
 type PurposeScope = {
+ imageDefaults?:boolean;
  plainChat?:boolean;
  scope:ModelRouteScope;
  text?:boolean;
@@ -76,7 +77,7 @@ type PurposeScope = {
  category?:Exclude<ModelServiceCategory,"search">;
 };
 
-export function PurposeShortcut({scope,text,image,category,plainChat}:PurposeScope) {
+export function PurposeShortcut({scope,text,image,category,plainChat,imageDefaults}:PurposeScope) {
  // Reuse the verified read models and cache keys of the two editors. No count
  // is inferred from the catalogue, or shown while either response is missing.
  // Manual reference-image editing is published with the general business purposes.
@@ -92,7 +93,7 @@ export function PurposeShortcut({scope,text,image,category,plainChat}:PurposeSco
   queryFn:({signal})=>readWorkspace(scope,"/enterprise/registered-chat",currentRegisteredChat,{signal}),
   enabled:!!plainChat,retry:false,gcTime:0,refetchOnWindowFocus:false});
  if(!usePurposes&&!useImages&&!plainChat)return null;
- const rows=usePurposes?normal.data?.view.rows.filter(row=>!category||category===row.category)??[]:[];
+ const rows=usePurposes?normal.data?.view.rows.filter(row=>(!category||category===row.category)&&(!imageDefaults||row.category!=="image-generation"))??[]:[];
  const selections=useImages?images.data?.view.choices.filter(row=>
   (!category||(row.purpose==="product.image.planning"?"multimodal":"image-generation")===category)
   &&countableImageChoice(row))??[]:[];

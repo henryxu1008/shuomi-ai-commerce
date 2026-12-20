@@ -41,7 +41,7 @@ export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:
    ...(configure?[
     {id:"purposes",label:"按业务选模型",href:enterprise("purposes"),Icon:SlidersHorizontal},
     {id:"text",label:"企业文本模型",href:enterprise("text"),Icon:MessageSquareText},
-    {id:"images",label:"商品图片模型",href:enterprise("images"),Icon:ImageIcon},
+    {id:"images",label:"图片模型",href:enterprise("images"),Icon:ImageIcon},
    ]:[]),
    ...(configure||credentials&&channels?[{id:"search",label:"联网搜索",href:enterprise("search"),Icon:Globe}]:[]),
   ]},

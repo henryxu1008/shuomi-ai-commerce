@@ -109,7 +109,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
   destination.category==="text"?"text":destination.category==="search"?"search":"images":undefined);
  const sectionAllowed=!enterpriseSection||(enterpriseSection==="providers"?permissions.credentials||permissions.channels:
   enterpriseSection==="provider-models"?permissions.channels:enterpriseSection==="search"?permissions.configure||permissions.credentials&&permissions.channels:permissions.configure);
- const title=platform?(platformSection==="providers"?"提供方模型":platformSection==="multimodal"?"看图分析":platformSection==="images"?"生图与图片编辑":platformSection==="prices"?"参考价格与汇率":platformSection==="search"?"联网搜索":workspaceNavigation?"平台模型与服务":"平台设置"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"服务提供方":enterpriseSection==="provider-models"?"提供方模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"商品图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
+ const title=platform?(platformSection==="providers"?"提供方模型":platformSection==="multimodal"?"看图分析":platformSection==="images"?"生图与图片编辑":platformSection==="prices"?"参考价格与汇率":platformSection==="search"?"联网搜索":workspaceNavigation?"平台模型与服务":"平台设置"):enterpriseSection==="purposes"?"按业务选模型":enterpriseSection==="providers"?"服务提供方":enterpriseSection==="provider-models"?"提供方模型":enterpriseSection==="history"?"变更记录":enterpriseSection==="text"?"企业文本模型":enterpriseSection==="images"?"图片模型":enterpriseSection==="search"?"联网搜索":"企业模型与服务";
  const overviewWorkspace=workspaceNavigation&&!platform&&!enterpriseSection;
  const instructions=platform?platformSection==="providers"?"按服务账号添加和管理型号。保存账号不等于向企业开放。":
   platformSection==="prices"?"管理平台提供的型号价格与结算汇率。":
@@ -119,7 +119,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
   enterpriseSection==="purposes"?"单独指定的用途不会随默认模型切换。更改只影响新任务。":
   enterpriseSection==="provider-models"?"按企业自有渠道管理型号。关联型号不会改变企业默认设置。":
   enterpriseSection==="text"?"调整企业默认文本模型。仅影响跟随企业设置的用途。":
-  enterpriseSection==="images"?"设置商品图片与图片理解的默认模型。文生图请在「按业务选模型」中设置「图片生成」。":
+  enterpriseSection==="images"?"按能力设置企业默认模型。更改只影响新任务。":
   enterpriseSection==="search"?"管理 Chat 查询公开资料时使用的搜索服务。":
   enterpriseSection==="history"?"查看企业模型配置的发布记录，最新版本排在前面。":
   "查看企业正在使用的模型、服务和费用来源。";
@@ -252,18 +252,21 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  </div>;
  const member=context.effectiveMemberId??"";
  const allowChatSelection=configure&&published.data?.registeredChatEnabled===true;
+ const imageDefaults=configure&&published.data?.imageDefaultsEnabled===true;
+ const imageSettings=imageDefaults&&<EnterpriseModelPurposes scope={scope} member={member} presentation="images" imageDefaults
+   choicesAvailable={!!published.data?.modelPurposesEnabled} disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>;
  const registeredChat=allowChatSelection&&<EnterpriseRegisteredChat scope={scope} sharedEnabled={published.data?.modelPurposesEnabled}
    member={member} disabled={blocked||published.isError} onSaved={()=>refresh(true)}/>;
  if(enterpriseSection==="history"&&configure)return <EnterpriseHistory scope={scope} current={published.data?.revision?.id} unconfirmed={!!context.error}/>;
  if(overviewWorkspace&&(configure||channels))return <div className={styles.stack}>
   {context.error&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
-  {configure&&<ModelServicesOverview workspace={{scope,member,
+  {configure&&<ModelServicesOverview imageDefaults={imageDefaults} workspace={{scope,member,
     textChoice:textChoiceEnabled&&<EnterpriseTextChoice inline workspace scope={scope} member={member}
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>,
     plainChat:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
     more:!blocked&&!published.isError&&!published.isFetching&&<PurposeShortcut scope={scope}
-     text={published.data?.modelPurposesEnabled} image={published.data?.imagePurposeChoiceEnabled} plainChat={allowChatSelection}/>,
+     text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled} plainChat={allowChatSelection}/>,
     imageChoice:textChoiceEnabled&&!published.isError?category=><EnterpriseImageDefaultAction scope={scope} category={category}
      disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
    }}
@@ -272,6 +275,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
    credentials={channels} disabled={blocked}
    onSelectModel={()=>{}} onCredentials={()=>{}} onRefresh={()=>void refresh()}/>}
+  {imageSettings}
    {channels&&<ProviderOverviewDirectory scope={scope} blocked={blocked}/>}
  </div>;
 
@@ -289,7 +293,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {refreshState==="failed"&&<p role="status">本次已保存，当前状态暂时无法确认。</p>}
    {context.error&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
    {configure&&(!enterpriseSection||dedicatedPurposes)&&<div ref={overview} tabIndex={-1} aria-label={dedicatedPurposes?undefined:"使用概览"}>
-     <ModelServicesOverview compact={dedicatedPurposes} linkDefaults={workspace}
+     <ModelServicesOverview imageDefaults={imageDefaults} compact={dedicatedPurposes} linkDefaults={workspace}
        defaultEditor={dedicatedPurposes&&workspace&&textChoiceEnabled&&!published.isError?{scope,render:(category,card)=>
         category==="text"?<EnterpriseTextChoice inline workspace card={card} scope={scope} member={member}
          disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:
@@ -313,6 +317,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      {context.error&&!configure&&<Button variant="outline" disabled={checking} onClick={()=>void refresh()}>重新读取状态</Button>}
    </div>}
    {(providerRoute||enterpriseSection==="provider-models")&&area==="enterprise"&&<div><Button type="button" variant="ghost" onClick={()=>openSettings({area:"credentials"})}>{providerRoute?"返回渠道详情":"返回提供方模型"}</Button></div>}
+   {area==="enterprise"&&enterpriseSection==="images"&&imageSettings}
    {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ChannelCredentialsManager scope={scope} testMemberId={context.permissions.includes("workbench.ai.connection.test")?context.effectiveMemberId??undefined:undefined} focusModel={model} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)}
        directoryOrganization={enterpriseSection==="providers"&&channels?name:undefined} providerRoute={providerRoute}
@@ -343,10 +348,10 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {area==="enterprise"&&(!enterpriseSection||enterpriseSection==="text")&&registeredChat}
    {dedicatedPurposes&&(published.isError?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
-    <EnterpriseModelPurposes scope={scope} member={member} disabled={blocked||published.isFetching} presentation="workspace"
+    <EnterpriseModelPurposes scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||published.isFetching} presentation="workspace"
      choicesAvailable={!!published.data.modelPurposesEnabled} plainChat={allowChatSelection} onSaved={()=>refresh(true)}
      pictures={published.data.imagePurposeChoiceEnabled}/>)}
-   {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope}
+   {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} imageDefaults={imageDefaults}
      member={member} disabled={blocked} plainChat={allowChatSelection} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&!enterpriseSection&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
      member={member} disabled={blocked} onSaved={()=>refresh(true)}/>}
@@ -430,7 +435,8 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
  });
  const current=published.data?.revision,id=current?.id??"NONE",publishedChoice=current?.payload.sharedModels&&categorySelection(current.payload.sharedModels);
  const choice=draft?.selection??(imageOnly?{unitVersion:"ai-micropoint-v1" as const,...publishedChoice,schemaVersion:2 as const}:publishedChoice??defaults);
- const editableCategories=imageOnly?categories.filter(category=>category!=="text"):categories;
+ const imageDefaults=published.data?.imageDefaultsEnabled===true;
+ const editableCategories=categories.filter(category=>(!imageOnly||category!=="text")&&(!imageDefaults||category!=="image-generation"));
  const loading=published.isPending||options.isPending;
  const readFailed=published.isError||options.isError;
  const draftStale=!!draft&&draft.expectedRevision!==id;
@@ -520,7 +526,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
        <ModelName model={active}> · {serviceSourceLabel(active.source)} · {active.ready?businessFeeLabel(active):"费用待确认"}</ModelName>
        {!active.ready&&<p>{reasonLabels[active.reason??""]??"当前型号不可用，请重新选择。"}</p>}
       </div>:<p>{ref?"原型号暂时不可用。":"尚未选择模型。"}</p>}
-     {!compactImage&&<PurposeShortcut scope={scope} category={category} text={published.data?.modelPurposesEnabled} image={published.data?.imagePurposeChoiceEnabled}/>}
+     {!compactImage&&<PurposeShortcut scope={scope} category={category} text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled}/>}
      {editing&&<div className={panel.subpanel}>{control}
       {selected&&<p>{serviceSourceLabel(selected.source)} · {businessFeeLabel(selected)}</p>}
       {selected?.price&&<ModelReadiness model={selected} showModel={false}/>}
@@ -548,7 +554,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
    {imageWorkspace&&!loading&&!readFailed&&optionsData&&published.data?<div className={panel.stack}>
     {draftStale&&<div role="alert"><p>企业模型已更新，请核对当前版本后重新选择。</p><Button variant="outline" disabled={disabled||state.locked} onClick={()=>choose(null)}>放弃草稿并载入当前版本</Button></div>}
     {(!compactImage||compactImage==="multimodal")&&renderModel("multimodal")}
-    {(!compactImage||compactImage==="image-generation")&&renderModel("image-generation")}
+    {!imageDefaults&&(!compactImage||compactImage==="image-generation")&&renderModel("image-generation")}
     {compactImage&&<p>仅调整这一类企业默认模型。跟随该默认的业务会改变，已单独指定的用途不变。</p>}
     {draft&&<div className={panel.tools}>
      <Button disabled={!validSelection||editingBlocked} onClick={()=>void validate()}>检查并预览</Button>
@@ -564,7 +570,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
      <div className={styles.sectionHeader}>
        <div>
          <h2 ref={sectionHeading} tabIndex={-1}>{imageOnly?"图片模型配置":"企业共用模型"}</h2>
-         <p>{imageOnly?"管理当前的商品图片和图片理解模型。":"为企业成员选择文本、商品图片和图片理解模型。"}</p>
+         <p>{imageDefaults?"在这里管理图片理解模型。":imageOnly?"管理当前的商品图片和图片理解模型。":"为企业成员选择文本、商品图片和图片理解模型。"}</p>
        </div>
        <Button variant="outline" disabled={disabled||state.busy} onClick={reload}>重新读取当前配置</Button>
      </div>
@@ -592,7 +598,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
    {currentPreview && <Card className={styles.panel}>
      <h2 ref={previewHeading} tabIndex={-1}>确认企业模型配置</h2>
      <div className={styles.modelGrid}>
-       {currentPreview.value.preview.models.filter(model=>compactImage?model.category===compactImage:!imageOnly||model.category!=="text").map(model =>
+       {currentPreview.value.preview.models.filter(model=>editableCategories.includes(model.category)&&(!compactImage||model.category===compactImage)).map(model =>
         <div className={styles.modelCard} key={model.category}><ModelReadiness model={model} />
          {compactImage&&<p>{serviceSourceLabel(model.source)} · {businessFeeLabel(model)}</p>}
         </div>)}

@@ -115,7 +115,7 @@ it("uses the published qualification per image model and the workbench projectio
   : original(url,init));
  mount(true);
  const analysis=screen.getByRole("region",{name:"图片分析模型"});
- const generation=screen.getByRole("region",{name:"商品图片模型"});
+ const generation=await screen.findByRole("region",{name:"商品图片模型"});
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
  const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
@@ -176,7 +176,7 @@ it("shows the image generation reason and returns focus to that status after ins
   : original(url,init));
  mount(true);
  const user=userEvent.setup();
- const generation=within(screen.getByRole("region",{name:"商品图片模型"}));
+ const generation=within(await screen.findByRole("region",{name:"商品图片模型"}));
  expect(await generation.findByText("还不能生成图片，请先设置图片服务")).toBeVisible();
  const view=await generation.findByRole("button",{name:"查看模型"});
  const field=await screen.findByRole("combobox",{name:"商品图片模型"});
@@ -1249,4 +1249,86 @@ it("distinguishes search that was not enabled from a failed read, with no unusab
  rerender(<QueryClientProvider client={client}><SearchServiceSettings scope={scope} member="other-member" configure={false} owned={false} platform canWrite/></QueryClientProvider>);
  expect(await screen.findByRole("alert")).toHaveTextContent(/暂时无法读取/);
  expect(screen.getByRole("button",{name:"重新读取"})).toBeEnabled();
+});
+
+function imageDefaultsFixture(view:"purposes"|"overview"|"images",fails=false,stale=false,hasOriginal=true){
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ const requests=fixture(true),base=requests.getMockImplementation()!;
+ const own={...models(true)[1],source:"enterprise",billingMode:"usage_only",channelName:"企业账号"};
+ const old={...own,model:"original-editor",reference:{id:"edit",version:"v1"}};
+ const edit={...own,ready:!stale,...(stale?{reason:"CREDENTIAL_NOT_ADMITTED"}:{}),model:"chosen-editor",reference:{id:"edit",version:"v2"}};
+ const next={...own,model:"new-editor",reference:{id:"new",version:"v1"},quote:"locked-quote"};
+ const generate={...own,model:"chosen-generator",reference:{id:"gen",version:"v2"}};
+ const rows=[{purpose:"image.generation.default",category:"image-generation",specified:true,current:generate},
+  {purpose:"product.image.manual",category:"image-generation",specified:true,current:edit,...(hasOriginal?{default:old}:{})}];
+ requests.mockImplementation(async(url,init={})=>{
+  if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,textChoiceEnabled:true,imageDefaultsEnabled:true,preview:{ready:true,models:models(true)}});
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId:"org-a",view:{revision:"current",options:[]}});
+  if(url.endsWith("/enterprise/model-purposes"))return fails?Response.json({},{status:503}):Response.json({organizationId:"org-a",view:{revision:"current",rows,options:[]}});
+  if(url.endsWith("/enterprise/model-purposes/options/product.image.manual"))return Response.json({organizationId:"org-a",view:{revision:"current",rows:[rows[1]],options:[next]}});
+  if(url.endsWith("/enterprise/model-purposes/select"))return Response.json({code:"CONFLICT"},{status:409});
+  return base(url,init);
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection={view==="overview"?undefined:view}/></QueryClientProvider>);
+ return requests;
+}
+it.each(["purposes","overview","images"] as const)("uses the effective enterprise image defaults in %s",async view=>{
+ const requests=imageDefaultsFixture(view),user=userEvent.setup();
+ const edit=await screen.findByRole("region",{name:"图片编辑"});
+ expect(edit).toHaveTextContent("chosen-editor");
+ expect(edit).not.toHaveTextContent("跟随企业设置");
+ expect(screen.getByRole("region",{name:"图片生成"})).toHaveTextContent("chosen-generator");
+ expect(screen.queryByText("企业默认 · 商品图片")).toBeNull();
+ expect(screen.queryByRole("button",{name:/修改商品图片模型|更换默认商品图片模型/})).toBeNull();
+ expect(screen.queryByRole("region",{name:"商品图片模型"})).toBeNull();
+ await user.click(within(edit).getByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/original-editor/})).toHaveAccessibleName(/不扣/);
+ expect(dialog.queryByText("跟随企业设置")).toBeNull();
+ await user.click(dialog.getByRole("radio",{name:/new-editor/}));
+ await user.click(dialog.getByRole("button",{name:"保存图片编辑默认模型"}));
+ await waitFor(()=>expect(requests.mock.calls.some(([url])=>url.endsWith("/model-purposes/select"))).toBe(true));
+ const calls=requests.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(calls).toHaveLength(1);
+ expect(JSON.parse(String(calls[0][1]?.body))).toEqual({expectedMemberId:"member-a",expectedRevision:"current",purpose:"product.image.manual",reference:{id:"new",version:"v1"},quote:"locked-quote"});
+});
+it("does not fall back to editing the shared image when its defaults cannot load",async()=>{
+ imageDefaultsFixture("images",true);
+ await screen.findByRole("alert");
+ expect(screen.queryByRole("region",{name:"商品图片模型"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"设置图片编辑"})).toBeNull();
+});
+
+it("keeps an unavailable editing selection separate until explicitly restored, preserving the previous payer",async()=>{
+ const requests=imageDefaultsFixture("images",false,true),user=userEvent.setup();
+ const edit=await screen.findByRole("region",{name:"图片编辑"});
+ expect(edit).toHaveTextContent("原型号暂不可用");
+ expect(edit).not.toHaveTextContent("original-editor");
+ await user.click(within(edit).getByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ const previous=await dialog.findByRole("radio",{name:/original-editor/});
+ expect(previous).not.toBeChecked();
+ const save=dialog.getByRole("button",{name:"保存图片编辑默认模型"});
+ expect(save).toBeDisabled();
+ await user.click(previous);
+ expect(dialog.getByText(/保存后将沿用 original-editor/)).toHaveTextContent("不扣");
+ expect(requests.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+ await user.click(save);
+ await waitFor(()=>expect(requests.mock.calls.some(([url])=>url.endsWith("/model-purposes/select"))).toBe(true));
+ const calls=requests.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(calls).toHaveLength(1);
+ expect(JSON.parse(String(calls[0][1]?.body))).toEqual({expectedMemberId:"member-a",expectedRevision:"current",purpose:"product.image.manual",reference:null,clear:true});
+});
+
+it("shows the absence of a preselection when clearing an edit choice with no original",async()=>{
+ const requests=imageDefaultsFixture("images",false,false,false),user=userEvent.setup();
+ await user.click(await screen.findByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/不预选图片编辑模型/}));
+ expect(dialog.getByText(/保存后将不再为新计划预选图片编辑模型/)).toBeVisible();
+ expect(dialog.queryByText(/默认使用此模型/)).toBeNull();
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ expect(requests.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
 });
