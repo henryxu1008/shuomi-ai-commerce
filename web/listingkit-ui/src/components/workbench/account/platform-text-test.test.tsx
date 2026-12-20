@@ -68,13 +68,72 @@ function setup(entry:"overview"|"account",model:string,bailian=false,canWrite=tr
 const sol="gpt-6.2-sol";
 const after=new Date(Date.now()-60000).toISOString();
 
-it("limits a new test time to a receipt for unverified text usage without charges",()=>{
+it("limits a new test time to original receipts with a confirmed refusal or an unpriced response",()=>{
  const receipt={connectionId,credentialRevision,model:sol,modelVersion:"v1",status:"unknown",reason:"probe_usage_unverified",newTestAfter:after};
  const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
  expect(accepts({})).toBe(true);
  expect(textTestReply.safeParse({...imageScope,result:receipt}).success).toBe(false);
- for(const invalid of [{ability:"vision"},{ability:"generation"},{reason:"probe_unknown"},{status:"failed"},{currency:"USD",costMicros:3},
+ for(const ability of [undefined,"vision","generation","editing"]){
+  expect(accepts({ability})).toBe(true);
+  expect(accepts({ability,reason:"probe_provider_error"})).toBe(true);
+  for(const reason of ["probe_authentication","probe_permission","probe_model_not_accessible","probe_invalid_request","probe_rate_limit","probe_quota"]){
+   expect(accepts({ability,status:"failed",reason})).toBe(true);
+   expect(accepts({ability,status:"unknown",reason})).toBe(false);
+  }
+ }
+ for(const invalid of [{ability:"generation",images:1},{reason:"probe_unknown"},{reason:"probe_usage_bound_exceeded"},{status:"failed"},{currency:"USD",costMicros:3},
+  {status:"failed",reason:"probe_usage_bound_exceeded"},{status:"failed",reason:"probe_image_budget_exceeded",ability:"editing"},
+  {status:"failed",reason:"probe_reply_unverified"},{status:"failed",reason:"probe_provider_error"},
   {usage:{input:2,output:1,total:3}},{newTestAfter:"soon"}])expect(accepts(invalid)).toBe(false);
+});
+
+it.each([
+ ["platform","vision","看图理解","probe_rate_limit",/限制了请求频率/],
+ ["enterprise","editing","图片编辑","probe_permission",/无权使用/],
+ ["platform","generation","图片生成","probe_provider_error",/暂时无法响应/],
+ ["enterprise",undefined,"","probe_model_not_accessible",/无法使用这个型号/],
+] as const)("keeps the %s %s receipt read-only through a priced manual retry",async(owner,ability,label,reason,cause)=>{
+ const t=setup("account","future-model",true),old=crypto.randomUUID();
+ const slots=[owner+"-"+(ability??"text")+"-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,t.target.model];
+ const original=JSON.stringify([...slots,"earlier"]),current=JSON.stringify([...slots,t.target.modelVersion]);
+ localStorage.setItem(original,old);
+ const status=reason==="probe_provider_error"?"unknown":"failed";
+ const target={...t.target,ability};
+ t.read.mockImplementation(async key=>t.reply({...target,modelVersion:"earlier",status,reason,newTestAfter:after},key));
+ t.quote.mockImplementation(async()=>t.reply({...target,status:"ready",offer:t.offer}));
+ t.post.mockImplementation(async key=>t.reply({...target,status:"verified",costMicros:100,currency:"CNY",
+  ...(ability==="editing"||ability==="generation"?{images:1}:{usage:t.result.usage})},key));
+ const component=(unavailable?:string)=><PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision}
+  model={t.target.model} modelVersion={t.target.modelVersion} ability={ability} disabled={false} terms="本次费用上限" unavailable={unavailable} onVerified={async()=>true}/>;
+ const {rerender}=render(component(ability?"该账号已暂停测试。":undefined));
+ const read=screen.getByRole("button",{name:"查看"+label+"测试结果"});
+ await t.user.click(read);
+ const retry=await screen.findByRole("button",{name:"重新测试"+label});
+ expect(retry).toHaveAccessibleDescription(cause);
+ expect(retry).toHaveAccessibleDescription(/本次费用上限/);
+ if(status==="failed"){
+  expect(retry).toHaveAccessibleDescription(/测试失败.*预留/);
+  expect(retry).not.toHaveAccessibleDescription(/已计费/);
+ }else expect(retry).toHaveAccessibleDescription(/用量.*可能已计费/);
+ if(ability){
+  expect(retry).toBeDisabled();
+  await t.user.click(retry);
+  expect(screen.getByText(/该账号已暂停测试/)).toBeVisible();
+  rerender(component());
+ }
+ expect(localStorage.getItem(original)).toBe(old);
+ expect(t.calls.map(c=>c.key)).toEqual([old]);
+ await t.user.click(read);
+ await t.user.click(screen.getByRole("button",{name:"重新测试"+label}));
+ await screen.findByText(/测试成功/);
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","GET","GET","POST"]);
+ expect(t.calls[0].key).toBe(old);
+ expect(t.calls[1].key).toBe(old);
+ expect(t.calls[2].key).not.toBe(old);
+ expect(t.calls[3].key).toBe(t.calls[2].key);
+ expect(t.calls[3].body).toEqual(expect.objectContaining({modelVersion:t.target.modelVersion,...ability?{ability}:{}}));
+ expect(localStorage.getItem(original)).toBeNull();
+ expect(localStorage.getItem(current)).toBeNull();
 });
 
 it.each(["platform","enterprise"] as const)("only starts a fresh %s test on a separate click after reading an unverified receipt",async owner=>{

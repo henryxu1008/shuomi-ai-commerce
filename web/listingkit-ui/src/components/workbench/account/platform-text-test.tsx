@@ -33,6 +33,8 @@ const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
  "image-spend-stopped":imageSpendStopped,
  probe_image_budget_exceeded:"实际费用超出预留，已暂停该账号的图片调用。",
  "not-recorded":"暂未查到原请求的记录。",
+ "test-budget-exhausted":"一分钟内的测试额度已用完，请稍后再试。",
+ "prior-test-awaits-verification":"同一服务商仍有测试待核实，暂时无法发起新测试。",
 };
 const pending="结果待核实，请查看原测试结果，不会重复发送。";
 const changed="账号或型号已变化，未发送。请刷新页面。";
@@ -57,7 +59,6 @@ const priceNotice={
 function describe(result:TextTestResult){
  const mediaCauses={
   "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
-  "test-budget-exhausted":"一分钟内的测试额度已用完，请稍后再试。",
   probe_reply_unverified:result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
  };
  const cause=result.reason&&({...causes,...(result.ability?mediaCauses:{})})[result.reason];
@@ -71,7 +72,7 @@ function describe(result:TextTestResult){
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
 }
-function NewTextTest({after,terms,disabled,start}:{after:string;terms:string;disabled:boolean;start:()=>void}){
+function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notice:string;ability?:MediaAbility;terms:string;disabled:boolean;start:()=>void}){
  const details=useId(),until=Date.parse(after);
  const [ready,setReady]=useState(()=>Date.now()>=until);
  useEffect(()=>{
@@ -81,11 +82,11 @@ function NewTextTest({after,terms,disabled,start}:{after:string;terms:string;dis
   return ()=>window.clearTimeout(timer);
  },[ready,until]);
  return <>
-  <span id={details} role="status">上次测试的用量未核实，可能已计费。
+  <span id={details} role="status">{notice}
    {!ready&&new Date(Math.ceil(until/1000)*1000).toLocaleTimeString("zh-CN",{hour12:false})+" 后可重新测试。"}
-   重新测试可能再次产生费用。{terms}</span>
+   重新测试可能产生费用。{terms}</span>
   <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-describedby={details}
-   disabled={disabled||!ready} onClick={event=>{if(event.detail<2)start()}}>重新测试</Button>
+   disabled={disabled||!ready} onClick={event=>{if(event.detail<2)start()}}>重新测试{ability&&abilityLabels[ability]}</Button>
  </>;
 }
 type Props={
@@ -102,8 +103,8 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
  const original=useStoredTestKey(identity,pendingVersion);
  const slot=JSON.stringify([...target,original??modelVersion]);
  const stored=useStoredTestKey(slot);
- const [previous,setPrevious]=useState<{key:string;slot:string;after:string}|null>(null);
- const retryAfter=!ability&&previous?.slot===slot&&previous.key===stored?previous.after:undefined;
+ const [previous,setPrevious]=useState<{key:string;slot:string;after:string;notice:string}|null>(null);
+ const retry=previous?.slot===slot&&previous.key===stored?previous:undefined;
  // A pending image test is a receipt lookup only. A missing quote prevents
  // a fresh dispatch but must not strand an existing, possibly billed request.
  const blocked=ability&&stored?undefined:unavailable;
@@ -111,7 +112,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
  useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,identity,modelVersion]);
  async function test(fresh=false){
   if(active.current||blocked||disabled||original===""||stored==="")return;
-  if(fresh&&(!retryAfter||Date.parse(retryAfter)>Date.now()))return;
+  if(fresh&&(unavailable||!retry||Date.parse(retry.after)>Date.now()))return;
   const querying=stored!==null&&!fresh;
   const expectedVersion=querying?(original??modelVersion):modelVersion;
   const requestSlot=JSON.stringify([...target,expectedVersion]);
@@ -145,9 +146,11 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     const key=querying?miniKey.parse(stored):crypto.randomUUID();
     if(!querying&&key===stored)throw new DOMException();
     async function finish(result:TextTestResult){
-     if((result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(requestSlot)===key)
+     if(!result.newTestAfter&&(result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(requestSlot)===key)
       localStorage.removeItem(requestSlot);
-     setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter}:null);
+     setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter,
+      notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
+       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实，可能已计费。"}:null);
      setMessage(result.newTestAfter?"":describe(result));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
@@ -205,7 +208,11 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
    <span>{blocked||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
    <span role="status">{message||(busy?"请稍候…":"")}</span>
    {priceMessage&&<span>{priceMessage}</span>}
-   {retryAfter&&<NewTextTest key={retryAfter} after={retryAfter} terms={terms} disabled={!!blocked||disabled||busy} start={()=>void test(true)}/>}
+   {retry&&<>
+    {ability&&unavailable&&<span>{unavailable}</span>}
+    <NewTest key={retry.after} after={retry.after} notice={retry.notice} ability={ability} terms={terms}
+     disabled={!!unavailable||disabled||busy} start={()=>void test(true)}/>
+   </>}
   </div>
  </>;
 }

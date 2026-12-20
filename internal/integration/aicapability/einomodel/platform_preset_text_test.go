@@ -86,6 +86,9 @@ func TestPresetTextTestWire(t *testing.T) {
 				require.Equal(t, mode == "ok", out.Passed)
 				require.Equal(t, mode == "ok", out.ReplyOK)
 				require.Equal(t, mode == "ok" || mode == "wrong-reply", out.Usage.Known)
+				if mode == "missing-usage" {
+					require.Equal(t, 200, out.ResponseStatus)
+				}
 				if out.Usage.Known {
 					require.EqualValues(t, 38, out.Usage.TotalTokens)
 					require.EqualValues(t, 6, out.Usage.CompletionTokens)

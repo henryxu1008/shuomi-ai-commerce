@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+func TestIncompleteOpenAIResponseCannotUseHistoricalRelease(t *testing.T) {
+	f := ai.InvocationRecord{Outcome: ai.InvocationDispatched, PlatformVerification: &ai.PlatformVerificationEvidence{TextTest: &ai.TextTestEvidence{InputCount: 33}}}
+	o := governed.OpenAITextProbeObservation{Sent: true, Status: "probe_usage_unverified", RequestHash: "synthetic"}
+	require.True(t, recordTextTestObservation(textTestTarget{}, textTestQuote{}, &f, o, ""))
+	require.Equal(t, "probe_unknown", f.ErrorCode)
+	require.True(t, f.PlatformVerification.TextTest.ReturnedAt.IsZero())
+	require.False(t, f.UsageKnown)
+}
+
 func TestOpenAIUnpricedCacheCannotHideUsageOverrun(t *testing.T) {
 	for _, tc := range []struct {
 		input, output int

@@ -130,14 +130,15 @@ func NewBailianPlainChatVerificationWire(endpoint, model string, output int) (Op
 func (w OpenAITextProbeWire) Digest() string { return w.digest }
 
 type OpenAITextProbeObservation struct {
-	ResponseModel string
-	ReplyOK       bool
-	CachedTokens  int64
-	Sent          bool
-	Passed        bool
-	Status        string
-	RequestHash   string
-	Usage         ObservedUsage
+	ResponseStatus int // Non-zero only for a complete, synchronous manual probe response.
+	ResponseModel  string
+	ReplyOK        bool
+	CachedTokens   int64
+	Sent           bool
+	Passed         bool
+	Status         string
+	RequestHash    string
+	Usage          ObservedUsage
 }
 
 func openAITextProbeContext(ctx context.Context, now, quoteExpires time.Time) (context.Context, context.CancelFunc) {
@@ -260,16 +261,8 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		hash := sha256.Sum256([]byte(v))
 		out.RequestHash = hex.EncodeToString(hash[:])
 	}
-	// An error response can carry complete, billable usage. Preserve it
-	// without treating a failed request as a successful capability test.
-	if openAIImage && resp.StatusCode >= 400 && fixedMiniResponseJSON(resp.Header) {
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (48<<20)+1))
-		if readErr == nil && len(raw) <= 48<<20 {
-			if failed := observeOpenAIImageProbe(w, raw, out, false); failed.Usage.Known {
-				return failed
-			}
-			resp.Body = io.NopCloser(bytes.NewReader(raw))
-		}
+	if test {
+		return observeManualProbe(w, resp, out)
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
@@ -283,7 +276,7 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		return out
 	case http.StatusTooManyRequests:
 		out.Status = "probe_rate_limit"
-		if (test || w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion) && fixedMiniResponseJSON(resp.Header) {
+		if w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion && fixedMiniResponseJSON(resp.Header) {
 			raw, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
 			var refusal struct {
 				Error struct {
@@ -297,7 +290,7 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		return out
 	case http.StatusOK:
 	default:
-		if test || w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion {
+		if w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion {
 			switch {
 			case resp.StatusCode == 400 || resp.StatusCode == 422:
 				out.Status = "probe_invalid_request"
@@ -307,32 +300,18 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		}
 		return out
 	}
-	if (test || w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion) && !fixedMiniResponseJSON(resp.Header) {
+	if w.fixedVersion == aicapability.OpenAIFixedMiniResponsesVersion && !fixedMiniResponseJSON(resp.Header) {
 		out.Status = "probe_usage_unverified"
 		return out
 	}
-	maxReply := 64 << 10
-	if openAIImage {
-		maxReply = 48 << 20 // one bounded inline base64 result, same as the Images client
-	}
+	const maxReply = 64 << 10
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxReply)+1))
 	if err != nil || len(raw) > maxReply {
 		return out
 	}
 	var u ObservedUsage
 	var valid bool
-	if w.preset != "" {
-		return observePresetTest(w, raw, out)
-	}
-	if openAIImage {
-		return observeOpenAIImageProbe(w, raw, out, true)
-	}
-	if test && image {
-		return observeSingleImageProbe(raw, out)
-	}
-	if test {
-		return observePlatformTest(w, raw, out)
-	} else if w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {
+	if w.fixedVersion == aicapability.OpenAIFixedMiniDiagnosticVersion {
 		var identity struct {
 			Model string `json:"model"`
 			Tier  string `json:"service_tier"`

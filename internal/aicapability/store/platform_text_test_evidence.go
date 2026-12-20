@@ -111,7 +111,7 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 
 func validateTextTestUsage(f ai.InvocationRecord) error {
 	bad := ai.ErrInvalidInvocationUsage
-	if !validTextTestIdentity(f) {
+	if !validTextTestIdentity(f) || !validProbeResponse(f) {
 		return bad
 	}
 	p := f.PlatformVerification

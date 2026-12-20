@@ -440,10 +440,18 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 			return false
 		}
 		observed.Probe.Sent, observed.Probe.Passed = initial.Probe.Sent, initial.Probe.Passed
-		// InputCount can only change through CommitTextTestCount. Only the
-		// reply and observed cache usage arrive with the generation result.
+		// InputCount can only change through CommitTextTestCount. A sent
+		// receipt cannot be rewritten into a different refusal or window.
 		if a, b := initial.Probe.TextTest, observed.Probe.TextTest; a != nil && b != nil {
 			if original.Outcome == string(aicapability.InvocationDispatched) {
+				if initial.Probe.Sent && !validSentProbeUpdate(a, original, proposed) {
+					return false
+				}
+				// Only the first observation can attach response evidence.
+				// A later priced observation replaces the pending receipt.
+				if !initial.Probe.Sent || proposed.UsageKnown {
+					b.ReturnedAt, b.ResponseStatus = a.ReturnedAt, a.ResponseStatus
+				}
 				b.ReplyOK, b.CachedTokens = a.ReplyOK, a.CachedTokens
 			}
 		}

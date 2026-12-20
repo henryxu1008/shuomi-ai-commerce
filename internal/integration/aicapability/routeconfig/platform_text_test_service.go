@@ -382,6 +382,11 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 	}
 	v = TextTestView{Ability: ability, ConnectionID: conn, Model: model, ModelVersion: f.ConfigurationVersion, CredentialRevision: e.CredentialRevision, Status: "unknown", Reason: f.ErrorCode, NewTestAfter: store.NewTextTestAfter(f)}
 	switch f.Outcome {
+	case ai.InvocationDispatched:
+		// A complete rejection establishes failure, not a zero bill.
+		if v.NewTestAfter != nil && e.RejectedResponse() {
+			v.Status = "failed"
+		}
 	case ai.InvocationFailed:
 		v.Status = "failed"
 	case ai.InvocationSucceeded, ai.InvocationUsageObservedFailed:
@@ -708,15 +713,24 @@ func recordTextTestObservation(t textTestTarget, q textTestQuote, f *ai.Invocati
 	f.ErrorCode = observed.Status
 	u := observed.Usage
 	over := u.Known && (int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output)
-	if t.enterpriseOpenAI && observed.CachedTokens > 0 && q.price.Cached == 0 {
-		// Missing prices prevent settlement, not detection of an overrun.
-		f.ErrorCode = "probe_usage_unverified"
-		if over && e.Ability == "" {
-			f.ErrorCode = "probe_usage_bound_exceeded"
+	unpriced := t.enterpriseOpenAI && observed.CachedTokens > 0 && q.price.Cached == 0
+	if !u.Known || unpriced {
+		if unpriced {
+			// Missing prices prevent settlement, not detection of an overrun.
+			if over && e.Ability == "" {
+				f.ErrorCode = "probe_usage_bound_exceeded"
+				return true
+			}
+			f.ErrorCode = "probe_usage_unverified"
 		}
-		return true
-	}
-	if !u.Known {
+		if observed.ResponseStatus != 0 {
+			e.ResponseStatus = observed.ResponseStatus
+			e.ReturnedAt = time.Now().UTC()
+		} else if f.ErrorCode == "probe_usage_unverified" && f.ProviderRequestID != "" {
+			// Never fall through to the historical OpenAI receipt rule on
+			// incomplete or asynchronous responses with just a request id.
+			f.ErrorCode = "probe_unknown"
+		}
 		return true
 	}
 	f.Outcome, f.UsageKnown, f.FinishedAt = ai.InvocationUsageObservedFailed, true, time.Now().UTC()
