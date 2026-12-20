@@ -275,52 +275,66 @@ func verifyCoreSchema(ctx context.Context, sqlDB coreSchemaQueryer, capabilities
 		columnNames = maps.Clone(columnNames)
 		maps.Copy(columnNames, amazonAuthorizationColumnNames)
 	}
-	for table, want := range columnNames {
+	// Batch catalog reads by object type. Startup and maintenance both
+	// verify the physical column order of every required table.
+	tables := make([]string, 0, len(columnNames))
+	for table := range columnNames {
 		if !capabilities.TikTokShop && isTikTokSchemaTable(table) {
 			continue
 		}
 		if !capabilities.WalmartUS && strings.HasPrefix(table, "workbench_store_walmart_") {
 			continue
 		}
-		rows, err := sqlDB.QueryContext(ctx, `SELECT a.attname,CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END,format_type(a.atttypid,NULL),CASE WHEN a.atttypid IN ('varchar'::regtype,'bpchar'::regtype) THEN greatest(a.atttypmod-4,0) ELSE 0 END FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid AND t.typnamespace='pg_catalog'::regnamespace AND t.typtype='b' JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=$1 AND a.attnum>0 AND NOT a.attisdropped ORDER BY a.attnum`, table)
-		if err != nil {
+		tables = append(tables, table)
+	}
+	rows, err := sqlDB.QueryContext(ctx, `SELECT c.relname,a.attname,CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END,format_type(a.atttypid,NULL),CASE WHEN a.atttypid IN ('varchar'::regtype,'bpchar'::regtype) THEN greatest(a.atttypmod-4,0) ELSE 0 END FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_type t ON t.oid=a.atttypid AND t.typnamespace='pg_catalog'::regnamespace AND t.typtype='b' JOIN pg_catalog.pg_class c ON c.oid=a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.attnum>0 AND NOT a.attisdropped ORDER BY c.relname,a.attnum`, tables)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	columns := make(map[string][]string, len(tables))
+	for rows.Next() {
+		var table, name, nullable, dataType string
+		var length int
+		if err := rows.Scan(&table, &name, &nullable, &dataType, &length); err != nil {
 			return err
 		}
-		var got []string
-		for rows.Next() {
-			var name, nullable, dataType string
-			var length int
-			if err := rows.Scan(&name, &nullable, &dataType, &length); err != nil {
-				rows.Close()
-				return err
-			}
 
-			expected := currentColumnType(table, name)
-			if dataType != expected.kind || length != expected.length {
-				rows.Close()
-				return fmt.Errorf("store schema type mismatch: %s.%s", table, name)
-			}
-			got = append(got, name)
-			optional := (table == "workbench_stores" && slices.Contains([]string{"service_status", "service_started_at", "service_expires_at", "deleted_at"}, name)) || (table == "workbench_store_connections" && name == "observed_at") || (table == "workbench_store_groups" && name == "deleted_at") || (table == "workbench_store_profiles" && slices.Contains([]string{"group_id", "responsible_member_id", "low_stock_threshold"}, name))
-			optional = optional || table == "workbench_store_tiktok_oauth_attempts" && name == "grant_id" || table == "workbench_store_tiktok_oauth_grants" && (name == "refresh_operation_id" || name == "claim_expires_at")
-			if (nullable == "YES") != optional {
-				rows.Close()
-				return fmt.Errorf("store schema nullability mismatch: %s.%s", table, name)
-			}
+		expected := currentColumnType(table, name)
+		if dataType != expected.kind || length != expected.length {
+			return fmt.Errorf("store schema type mismatch: %s.%s", table, name)
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
+		columns[table] = append(columns[table], name)
+		optional := (table == "workbench_stores" && slices.Contains([]string{"service_status", "service_started_at", "service_expires_at", "deleted_at"}, name)) || (table == "workbench_store_connections" && name == "observed_at") || (table == "workbench_store_groups" && name == "deleted_at") || (table == "workbench_store_profiles" && slices.Contains([]string{"group_id", "responsible_member_id", "low_stock_threshold"}, name))
+		optional = optional || table == "workbench_store_tiktok_oauth_attempts" && name == "grant_id" || table == "workbench_store_tiktok_oauth_grants" && (name == "refresh_operation_id" || name == "claim_expires_at")
+		if (nullable == "YES") != optional {
+			return fmt.Errorf("store schema nullability mismatch: %s.%s", table, name)
 		}
-		if !slices.Equal(got, want) {
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, table := range tables {
+		if !slices.Equal(columns[table], columnNames[table]) {
 			return fmt.Errorf("store schema columns mismatch: %s", table)
 		}
 	}
-	for name, want := range definitions {
-		var definition string
-		if err := sqlDB.QueryRowContext(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conrelid='public.workbench_stores'::regclass AND contype='c' AND conname=$1 AND convalidated`, name).Scan(&definition); err != nil {
-			return errors.New("store schema state constraints unavailable")
+
+	checks, err := sqlDB.QueryContext(ctx, `SELECT conname,pg_get_constraintdef(oid)
+		FROM pg_catalog.pg_constraint WHERE conrelid='public.workbench_stores'::regclass AND contype='c' AND convalidated`)
+	if err != nil {
+		return err
+	}
+	defer checks.Close()
+	pending := maps.Clone(definitions)
+	for checks.Next() {
+		var name, definition string
+		if err := checks.Scan(&name, &definition); err != nil {
+			return err
+		}
+		want, ok := pending[name]
+		if !ok {
+			continue
 		}
 		matches := pgschema.SchemaConstraintEqual(definition, want)
 		if name == "store_platform" && !matches && want == currentConstraintDefinitions["store_platform"] {
@@ -329,63 +343,77 @@ func verifyCoreSchema(ctx context.Context, sqlDB coreSchemaQueryer, capabilities
 		if !matches {
 			return fmt.Errorf("store schema state constraint mismatch: %s", name)
 		}
+		delete(pending, name)
 	}
+	if err := checks.Err(); err != nil {
+		return err
+	}
+	if len(pending) != 0 {
+		return errors.New("store schema state constraints unavailable")
+	}
+
 	var valid bool
-	for _, target := range []struct {
-		table, name, columns string
-		primary              bool
-	}{
-		{"workbench_stores", "ux_workbench_stores_org_create_key", "organization_id,create_idempotency_key", false},
-		{"workbench_stores", "ux_workbench_stores_org_identity_key", "organization_id,identity_key", false},
-		{"workbench_store_audit_logs", "ux_workbench_store_audit_org_request_action", "organization_id,request_key,action", false},
-		{"workbench_store_groups", "workbench_store_groups_pkey", "organization_id,id", true},
-		{"workbench_store_profiles", "workbench_store_profiles_pkey", "organization_id,store_id", true},
-		{"workbench_store_metadata_operations", "workbench_store_metadata_operations_pkey", "organization_id,operation_id", true},
-		{"workbench_stores", "workbench_stores_pkey", "id", true},
-		{"workbench_store_audit_logs", "workbench_store_audit_logs_pkey", "event_id", true},
-		{"workbench_store_member_grants", "workbench_store_member_grants_pkey", "organization_id,store_id,member_id", true},
-		{"workbench_store_member_grant_operations", "workbench_store_member_grant_operations_pkey", "organization_id,operation_id", true},
-		{"workbench_store_service_operations", "workbench_store_service_operations_pkey", "organization_id,operation_id", true},
-		{"workbench_store_connections", "workbench_store_connections_pkey", "organization_id,store_id", true},
-		{"workbench_store_connection_attempts", "workbench_store_connection_attempts_pkey", "organization_id,attempt_id", true},
-		{"workbench_store_merchant_bindings", "workbench_store_merchant_bindings_pkey", "identity_hash", true},
-	} {
-		if err := sqlDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid WHERE i.indrelid=('public.'||$1)::regclass AND c.relname=$2 AND i.indisunique AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND (NOT $4 OR i.indisprimary) AND (SELECT string_agg(a.attname,',' ORDER BY k.n) FROM unnest(i.indkey) WITH ORDINALITY k(attnum,n) JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum)=$3)`, target.table, target.name, target.columns, target.primary).Scan(&valid); err != nil {
-			return err
-		}
-		if !valid {
-			return errors.New("store schema uniqueness boundary unavailable")
-		}
+	err = sqlDB.QueryRowContext(ctx, `WITH expected(tbl,idx,cols,pk) AS (VALUES
+		('workbench_stores', 'ux_workbench_stores_org_create_key', 'organization_id,create_idempotency_key', false),
+		('workbench_stores', 'ux_workbench_stores_org_identity_key', 'organization_id,identity_key', false),
+		('workbench_store_audit_logs', 'ux_workbench_store_audit_org_request_action', 'organization_id,request_key,action', false),
+		('workbench_store_groups', 'workbench_store_groups_pkey', 'organization_id,id', true),
+		('workbench_store_profiles', 'workbench_store_profiles_pkey', 'organization_id,store_id', true),
+		('workbench_store_metadata_operations', 'workbench_store_metadata_operations_pkey', 'organization_id,operation_id', true),
+		('workbench_stores', 'workbench_stores_pkey', 'id', true),
+		('workbench_store_audit_logs', 'workbench_store_audit_logs_pkey', 'event_id', true),
+		('workbench_store_member_grants', 'workbench_store_member_grants_pkey', 'organization_id,store_id,member_id', true),
+		('workbench_store_member_grant_operations', 'workbench_store_member_grant_operations_pkey', 'organization_id,operation_id', true),
+		('workbench_store_service_operations', 'workbench_store_service_operations_pkey', 'organization_id,operation_id', true),
+		('workbench_store_connections', 'workbench_store_connections_pkey', 'organization_id,store_id', true),
+		('workbench_store_connection_attempts', 'workbench_store_connection_attempts_pkey', 'organization_id,attempt_id', true),
+		('workbench_store_merchant_bindings', 'workbench_store_merchant_bindings_pkey', 'identity_hash', true)
+	)
+	SELECT NOT EXISTS (SELECT FROM expected e WHERE NOT EXISTS (
+		SELECT FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid=i.indexrelid
+		WHERE i.indrelid=('public.'||e.tbl)::regclass AND c.relname=e.idx AND i.indisunique
+		AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND (NOT e.pk OR i.indisprimary)
+		AND (SELECT string_agg(a.attname,',' ORDER BY k.n) FROM unnest(i.indkey) WITH ORDINALITY k(attnum,n)
+			JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum)=e.cols
+	))`).Scan(&valid)
+	if err != nil {
+		return err
 	}
-	for _, boundary := range []struct{ table, name, kind string }{
-		{"workbench_store_groups", "store_group_version", "c"},
-		{"workbench_store_groups", "store_group_name", "c"},
-		{"workbench_store_groups", "store_group_times", "c"},
-		{"workbench_store_profiles", "store_profile_store", "f"},
-		{"workbench_store_profiles", "store_profile_group", "f"},
-		{"workbench_store_profiles", "store_profile_version", "c"},
-		{"workbench_store_profiles", "store_profile_threshold", "c"},
-		{"workbench_store_metadata_operations", "store_metadata_action", "c"},
-		{"workbench_store_metadata_operations", "store_metadata_bound", "c"},
-		{"workbench_store_member_grants", "store_member_grant_store", "f"},
-		{"workbench_store_member_grants", "store_member_grant_version", "c"},
-		{"workbench_store_member_grant_operations", "store_member_operation_grant", "f"},
-		{"workbench_store_member_grant_operations", "store_member_operation_version", "c"},
-		{"workbench_store_service_operations", "store_service_operation_store", "f"},
-		{"workbench_store_service_operations", "store_service_operation_bound", "c"},
-		{"workbench_store_service_operations", "store_service_operation_shape", "c"},
-		{"workbench_store_connections", "store_connection_store", "f"},
-		{"workbench_store_connections", "store_connection_shape", "c"},
-		{"workbench_store_connection_attempts", "store_connection_attempt_store", "f"},
-		{"workbench_store_connection_attempts", "store_connection_attempt_bounds", "c"},
-		{"workbench_store_connection_attempts", "store_connection_attempt_shape", "c"},
-		{"workbench_store_connection_attempts", "store_connection_attempt_platform", "c"},
-		{"workbench_store_merchant_bindings", "store_merchant_binding_store", "f"},
-		{"workbench_store_merchant_bindings", "store_merchant_binding_shape", "c"},
-	} {
-		if err := sqlDB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint WHERE conrelid=('public.'||$1)::regclass AND conname=$2 AND contype::text=$3 AND convalidated)`, boundary.table, boundary.name, boundary.kind).Scan(&valid); err != nil || !valid {
-			return errors.New("store member schema boundary unavailable")
-		}
+	if !valid {
+		return errors.New("store schema uniqueness boundary unavailable")
+	}
+	err = sqlDB.QueryRowContext(ctx, `WITH expected(tbl,con,kind) AS (VALUES
+		('workbench_store_groups', 'store_group_version', 'c'),
+		('workbench_store_groups', 'store_group_name', 'c'),
+		('workbench_store_groups', 'store_group_times', 'c'),
+		('workbench_store_profiles', 'store_profile_store', 'f'),
+		('workbench_store_profiles', 'store_profile_group', 'f'),
+		('workbench_store_profiles', 'store_profile_version', 'c'),
+		('workbench_store_profiles', 'store_profile_threshold', 'c'),
+		('workbench_store_metadata_operations', 'store_metadata_action', 'c'),
+		('workbench_store_metadata_operations', 'store_metadata_bound', 'c'),
+		('workbench_store_member_grants', 'store_member_grant_store', 'f'),
+		('workbench_store_member_grants', 'store_member_grant_version', 'c'),
+		('workbench_store_member_grant_operations', 'store_member_operation_grant', 'f'),
+		('workbench_store_member_grant_operations', 'store_member_operation_version', 'c'),
+		('workbench_store_service_operations', 'store_service_operation_store', 'f'),
+		('workbench_store_service_operations', 'store_service_operation_bound', 'c'),
+		('workbench_store_service_operations', 'store_service_operation_shape', 'c'),
+		('workbench_store_connections', 'store_connection_store', 'f'),
+		('workbench_store_connections', 'store_connection_shape', 'c'),
+		('workbench_store_connection_attempts', 'store_connection_attempt_store', 'f'),
+		('workbench_store_connection_attempts', 'store_connection_attempt_bounds', 'c'),
+		('workbench_store_connection_attempts', 'store_connection_attempt_shape', 'c'),
+		('workbench_store_connection_attempts', 'store_connection_attempt_platform', 'c'),
+		('workbench_store_merchant_bindings', 'store_merchant_binding_store', 'f'),
+		('workbench_store_merchant_bindings', 'store_merchant_binding_shape', 'c')
+	)
+	SELECT NOT EXISTS (SELECT FROM expected e WHERE NOT EXISTS (
+		SELECT FROM pg_catalog.pg_constraint WHERE conrelid=('public.'||e.tbl)::regclass
+		AND conname=e.con AND contype::text=e.kind AND convalidated
+	))`).Scan(&valid)
+	if err != nil || !valid {
+		return errors.New("store member schema boundary unavailable")
 	}
 	return nil
 }

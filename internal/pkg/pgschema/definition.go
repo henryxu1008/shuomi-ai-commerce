@@ -6,9 +6,22 @@ import (
 	"encoding/json"
 	"reflect"
 	"strings"
+	"sync"
 
 	pgquery "github.com/wasilibs/go-pgquery/parser"
 )
+
+// PrepareDefinitionParser initializes go-pgquery's pooled WASM runtime before
+// entering a bounded maintenance lock. The input is local and never executed.
+// No database state or comparison result is cached.
+func PrepareDefinitionParser() error {
+	return prepareParser()
+}
+
+var prepareParser = sync.OnceValue(func() error {
+	_, err := pgquery.ParseToJSON("SELECT 1")
+	return err
+})
 
 // SchemaConstraintEqual compares complete constraint definitions, retaining
 // constants, operators and types. Only PostgreSQL's logical-restore rewrite of
