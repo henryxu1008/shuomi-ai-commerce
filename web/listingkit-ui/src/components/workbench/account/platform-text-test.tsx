@@ -1,6 +1,6 @@
 "use client";
 
-import {useId,useLayoutEffect,useRef,useState} from "react";
+import {useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {TestTube2} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
@@ -71,6 +71,23 @@ function describe(result:TextTestResult){
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
 }
+function NewTextTest({after,terms,disabled,start}:{after:string;terms:string;disabled:boolean;start:()=>void}){
+ const details=useId(),until=Date.parse(after);
+ const [ready,setReady]=useState(()=>Date.now()>=until);
+ useEffect(()=>{
+  if(ready)return;
+  // Reaching the deadline can only enable the button. The server checks the budget again.
+  const timer=window.setTimeout(()=>setReady(true),Math.max(0,until-Date.now()+1));
+  return ()=>window.clearTimeout(timer);
+ },[ready,until]);
+ return <>
+  <span id={details} role="status">上次测试的用量未核实，可能已计费。
+   {!ready&&new Date(Math.ceil(until/1000)*1000).toLocaleTimeString("zh-CN",{hour12:false})+" 后可重新测试。"}
+   重新测试可能再次产生费用。{terms}</span>
+  <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-describedby={details}
+   disabled={disabled||!ready} onClick={event=>{if(event.detail<2)start()}}>重新测试</Button>
+ </>;
+}
 type Props={
  owner?:"enterprise"|"platform";ability?:MediaAbility;
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
@@ -85,13 +102,19 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
  const original=useStoredTestKey(identity,pendingVersion);
  const slot=JSON.stringify([...target,original??modelVersion]);
  const stored=useStoredTestKey(slot);
+ const [previous,setPrevious]=useState<{key:string;slot:string;after:string}|null>(null);
+ const retryAfter=!ability&&previous?.slot===slot&&previous.key===stored?previous.after:undefined;
  // A pending image test is a receipt lookup only. A missing quote prevents
  // a fresh dispatch but must not strand an existing, possibly billed request.
  const blocked=ability&&stored?undefined:unavailable;
  const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-test";
- useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,slot]);
- async function test(){
-  if(active.current||blocked||disabled||original==="")return;
+ useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,identity,modelVersion]);
+ async function test(fresh=false){
+  if(active.current||blocked||disabled||original===""||stored==="")return;
+  if(fresh&&(!retryAfter||Date.parse(retryAfter)>Date.now()))return;
+  const querying=stored!==null&&!fresh;
+  const expectedVersion=querying?(original??modelVersion):modelVersion;
+  const requestSlot=JSON.stringify([...target,expectedVersion]);
   if(!navigator.locks){setMessage("请在支持安全连接的浏览器中使用测试。");return}
   const controller=new AbortController(),signal=controller.signal,location=window.location.href;
   active.current=controller;
@@ -103,23 +126,29 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
    signal.throwIfAborted();
    if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||
       r.ability!==ability||reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||owner==="enterprise"&&r.enterprisePrice||
-      r.status!=="unavailable"&&r.modelVersion!==(original??modelVersion)||(key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable"))
+      r.status!=="unavailable"&&r.modelVersion!==expectedVersion||(key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable"))
     throw new ModelRouteError("CONFLICT");
    return r;
   }
-  let attempted=stored!==null;
+  function unchanged(){
+   return pendingVersion(identity)===original&&localStorage.getItem(slot)===stored&&
+    (original===null||stored!==null)&&(requestSlot===slot||localStorage.getItem(requestSlot)===null);
+  }
+  let attempted=querying;
   try{
    await navigator.locks.request(identity,{ifAvailable:true},async lock=>{
     if(signal.aborted)return;
     if(!lock){setMessage("另一页面正在测试，请稍后查看。");return}
-    if(pendingVersion(identity)!==original||localStorage.getItem(slot)!==stored||original!==null&&stored===null){
+    if(!unchanged()){
      setMessage("另一页面已更新测试，请查看最新结果。");return
     }
-    const key=stored===null?crypto.randomUUID():miniKey.parse(stored);
+    const key=querying?miniKey.parse(stored):crypto.randomUUID();
+    if(!querying&&key===stored)throw new DOMException();
     async function finish(result:TextTestResult){
-     if((result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(slot)===key)
-      localStorage.removeItem(slot);
-     setMessage(describe(result));
+     if((result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(requestSlot)===key)
+      localStorage.removeItem(requestSlot);
+     setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter}:null);
+     setMessage(result.newTestAfter?"":describe(result));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
       // keeping a refresh failure out of the POST recovery path.
@@ -130,7 +159,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
      }
     }
     const recover=async()=>finish(validate(await read({requestKey:key}),key));
-    if(stored!==null)return recover();
+    if(querying)return recover();
     const quote=validate(await read({offerKey:key}));
     if(!quote.offer){
      if(quote.reason==="image-spend-stopped")await finish(quote);
@@ -142,8 +171,10 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     if(location!==window.location.href){setMessage("页面已切换，未发送。");return}
     if(Date.parse(quoteExpires)<=Date.now()){setMessage("报价已过期，未发送。请重新测试。");return}
     // Persist only the id before dispatch. A reload, tab switch or lost response can only look up this id.
-    localStorage.setItem(slot,key);
-    if(localStorage.getItem(slot)!==key)throw new DOMException();
+    if(!unchanged()){setMessage("另一页面已更新测试，请查看最新结果。");return}
+    localStorage.setItem(requestSlot,key);
+    if(localStorage.getItem(requestSlot)!==key)throw new DOMException();
+    if(requestSlot!==slot)localStorage.removeItem(slot);
     attempted=true;
     try{
      const reply=await modelRouteRequest(scope,path,textTestReply,{method:"POST",signal,
@@ -174,6 +205,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
    <span>{blocked||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
    <span role="status">{message||(busy?"请稍候…":"")}</span>
    {priceMessage&&<span>{priceMessage}</span>}
+   {retryAfter&&<NewTextTest key={retryAfter} after={retryAfter} terms={terms} disabled={!!blocked||disabled||busy} start={()=>void test(true)}/>}
   </div>
  </>;
 }

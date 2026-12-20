@@ -381,6 +381,46 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		request.Background != nil && !*request.Background
 }
 
+func responseCachedInput(raw json.RawMessage, platform bool) (*int64, bool) {
+	if !platform {
+		var reads struct {
+			Cached *int64 `json:"cached_tokens"`
+		}
+		if !decodeOfficialUsage(raw, &reads) {
+			return nil, false
+		}
+		return reads.Cached, true
+	}
+
+	// The platform tariff prices reads only. Some Responses receipts also
+	// report zero writes. Explicit null is not evidence of zero writes.
+	var details struct {
+		Cached    *int64          `json:"cached_tokens"`
+		Writes    json.RawMessage `json:"cache_write_tokens"`
+		Retention json.RawMessage `json:"cache_write_tokens_details"`
+	}
+	if !decodeClosedSingleImageJSON(raw, &details) {
+		return nil, false
+	}
+	if details.Writes == nil {
+		return details.Cached, details.Retention == nil
+	}
+	zero := []byte("0")
+	if !bytes.Equal(details.Writes, zero) {
+		return nil, false
+	}
+	if details.Retention != nil {
+		var ttl struct {
+			ThirtyMinutes json.RawMessage `json:"ttl_30m_tokens"`
+			TwelveHours   json.RawMessage `json:"ttl_12h_tokens"`
+		}
+		if !decodeClosedSingleImageJSON(details.Retention, &ttl) || !bytes.Equal(ttl.ThirtyMinutes, zero) || !bytes.Equal(ttl.TwelveHours, zero) {
+			return nil, false
+		}
+	}
+	return details.Cached, true
+}
+
 func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
 	var response struct {
 		ID                 string          `json:"id"`
@@ -397,13 +437,11 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		Usage json.RawMessage `json:"usage"`
 	}
 	var u *struct {
-		Input        *int64 `json:"input_tokens"`
-		Output       *int64 `json:"output_tokens"`
-		Total        *int64 `json:"total_tokens"`
-		InputDetails *struct {
-			Cached *int64 `json:"cached_tokens"`
-		} `json:"input_tokens_details"`
-		Details *struct {
+		Input        *int64          `json:"input_tokens"`
+		Output       *int64          `json:"output_tokens"`
+		Total        *int64          `json:"total_tokens"`
+		InputDetails json.RawMessage `json:"input_tokens_details"`
+		Details      *struct {
 			Reasoning *int64 `json:"reasoning_tokens"`
 		} `json:"output_tokens_details"`
 	}
@@ -416,6 +454,14 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	if platform && !decodeClosedSingleImageJSON(response.Usage, &u) ||
 		!platform && response.Usage != nil && !decodeOfficialUsage(response.Usage, &u) {
 		return ObservedUsage{}, ""
+	}
+	var cached *int64
+	if u != nil && u.InputDetails != nil {
+		var ok bool
+		cached, ok = responseCachedInput(u.InputDetails, platform)
+		if !ok {
+			return ObservedUsage{}, ""
+		}
 	}
 	nativeContent := cfg.nativeBailianContentDigest != nil
 	if nativeContent && !agent.ValidID(response.ID) {
@@ -446,8 +492,8 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 			}
 		}
 	}
-	if platform && (!fixedMiniResponseEnvelope(raw) || u == nil || u.Input == nil || *u.Input <= 0 || u.InputDetails == nil ||
-		!observedCounter(u.InputDetails.Cached, *u.Input) || !cfg.platformProbeMetering && !cfg.ownedText && *u.InputDetails.Cached > 0 && !cfg.platformCachedPrice) {
+	if platform && (!fixedMiniResponseEnvelope(raw) || u == nil || u.Input == nil || *u.Input <= 0 ||
+		!observedCounter(cached, *u.Input) || !cfg.platformProbeMetering && !cfg.ownedText && *cached > 0 && !cfg.platformCachedPrice) {
 		return ObservedUsage{}, response.ID
 	}
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
@@ -459,13 +505,13 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, outputLimit) ||
 		!observedCounter(u.Total, totalLimit) || *u.Input+*u.Output != *u.Total ||
 		u.Details != nil && u.Details.Reasoning != nil && !observedCounter(u.Details.Reasoning, *u.Output) ||
-		nativeContent && u.InputDetails != nil && u.InputDetails.Cached != nil && !observedCounter(u.InputDetails.Cached, *u.Input) {
+		nativeContent && cached != nil && !observedCounter(cached, *u.Input) {
 		return ObservedUsage{}, response.ID
 	}
 	billable := &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: *u.Input, OutputText: *u.Output}
 	if platform && !cfg.platformProbeMetering {
 		billable.MappingVersion = "openai-text-v1"
-		billable.CachedInputText = *u.InputDetails.Cached
+		billable.CachedInputText = *cached
 	}
 	return ObservedUsage{PromptTokens: int(*u.Input), CompletionTokens: int(*u.Output), TotalTokens: int(*u.Total), Known: true,
 		BillableUsage: billable}, response.ID

@@ -121,6 +121,7 @@ type TextTestOffer struct {
 	QuoteExpires time.Time `json:"quoteExpires"`
 }
 type TextTestView struct {
+	NewTestAfter       *time.Time                    `json:"newTestAfter,omitempty"`
 	Ability            string                        `json:"ability,omitempty"`
 	Images             int64                         `json:"images,omitempty"`
 	EnterprisePrice    string                        `json:"enterprisePrice,omitempty"`
@@ -379,7 +380,7 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 	if in != nil && (in.ModelVersion != f.ConfigurationVersion || in.CredentialRevision != e.CredentialRevision || in.OfferID != e.OfferID) {
 		return v, false, d.ErrConflict
 	}
-	v = TextTestView{Ability: ability, ConnectionID: conn, Model: model, ModelVersion: f.ConfigurationVersion, CredentialRevision: e.CredentialRevision, Status: "unknown", Reason: f.ErrorCode}
+	v = TextTestView{Ability: ability, ConnectionID: conn, Model: model, ModelVersion: f.ConfigurationVersion, CredentialRevision: e.CredentialRevision, Status: "unknown", Reason: f.ErrorCode, NewTestAfter: store.NewTextTestAfter(f)}
 	switch f.Outcome {
 	case ai.InvocationFailed:
 		v.Status = "failed"

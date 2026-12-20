@@ -13,10 +13,12 @@ const result=z.strictObject({
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
  status:z.enum(["ready","verified","failed","unknown","unavailable"]),
  reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded","probe_image_budget_exceeded","image-spend-stopped"])).optional(),
+ newTestAfter:z.iso.datetime({offset:true}).optional(),
  offer:offer.optional(),response,usage,latencyMs:z.number().int().nonnegative().optional(),
  currency:z.enum(["USD","CNY"]).optional(),costMicros:z.number().int().nonnegative().optional(),
  enterprisePrice:z.enum(["automatic","manual","draft","pending"]).optional(),
 }).refine(v=>(v.status==="ready")===!!v.offer&&(!v.offer||!v.reason&&v.offer.modelVersion===v.modelVersion)&&
+ (!v.newTestAfter||v.status==="unknown"&&v.reason==="probe_usage_unverified"&&!v.ability&&!v.usage&&!v.currency&&v.costMicros===undefined)&&
  (!(v.response||v.enterprisePrice)||v.status==="verified")&&
  (!v.ability||!v.enterprisePrice&&!v.response)&&
  (v.ability==="generation"||v.ability==="editing"?
@@ -28,7 +30,7 @@ const result=z.strictObject({
   !v.images&&v.reason!=="probe_image_budget_exceeded"&&v.reason!=="image-spend-stopped")&&
  (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
   (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));
-export const textTestReply=miniReply.extend({result});
+export const textTestReply=miniReply.extend({result}).refine(v=>!v.result.newTestAfter||!!v.requestKey);
 export type TextTestResult=z.infer<typeof result>;
 
 export function textTestSearch(params:URLSearchParams){
