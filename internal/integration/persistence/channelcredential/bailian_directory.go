@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
@@ -13,7 +14,7 @@ import (
 // the worker has requalified the per-tenant image binding. Never accept an
 // arbitrary endpoint or fall back to a different credential owner.
 func (s *Store) ResolveAbilityImage(ctx context.Context, at credential.Metadata) (credential.Secret, error) {
-	if at != at.WithIdentity() {
+	if s == nil || s.protection == nil || ctx == nil || ctx.Err() != nil || at != at.WithIdentity() {
 		return credential.Secret{}, credential.ErrChanged
 	}
 	if at.Provider == "openai" && at.Channel == credential.OfficialOpenAIChannel && at.Region == "global" && at.BaseURL == credential.OfficialOpenAIBaseURL && credential.IsRegisteredConnection(at.ConnectionID) && at.Enabled && at.KeyPresent && at.Revision > 0 {
@@ -25,6 +26,22 @@ func (s *Store) ResolveAbilityImage(ctx context.Context, at credential.Metadata)
 			return credential.Secret{}, credential.ErrChanged
 		}
 		return secret, nil
+	}
+	if ai.PresetImageProvider(at.Provider) {
+		if at.OrganizationID == credential.PlatformOwner {
+			secret, err := s.ResolvePlatformPresetText(ctx, at.ConnectionID, at.Reference)
+			if err != nil || secret.Metadata != at {
+				return credential.Secret{}, credential.ErrChanged
+			}
+			return secret, nil
+		}
+		if at.Provider == "grsai" {
+			return s.ResolveOwnedGRSaiImage(ctx, at)
+		}
+		if !at.OwnedTextAccount() {
+			return credential.Secret{}, credential.ErrChanged
+		}
+		return s.resolveRegisteredOwnedImage(ctx, at, at.Channel)
 	}
 	if validPlatformBailianMetadata(at) {
 		return s.resolvePlatformBailian(ctx, at)

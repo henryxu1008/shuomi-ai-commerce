@@ -36,10 +36,17 @@ const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).r
 const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 const tokenRate=z.number().int().positive();
 export const imageTokenRates=z.strictObject({textInput:tokenRate,imageInput:tokenRate,imageOutput:tokenRate});
+export const presetImagePrice=z.strictObject({
+ ability:z.enum(["generation","editing"]),currency:textCurrency,
+ imageMicros:tokenRate.optional(),inputText:tokenRate.optional(),inputImage:tokenRate.optional(),
+ outputText:tokenRate.optional(),outputImage:tokenRate.optional(),
+}).refine(r=>r.imageMicros?!r.inputText&&!r.outputText&&!r.outputImage:!!r.inputText&&!!r.outputImage);
 const catalogModel=z.strictObject({
  model:platformTextModelId,rate:catalogRate.optional(),abilities:modelAbilities.optional(),
- imageMicros:tokenRate.optional(),imageTokens:imageTokenRates.optional(),
-}).refine(m=>!m.imageTokens||!m.imageMicros&&m.abilities?.some(a=>a==="generation"||a==="editing"));
+ imageMicros:tokenRate.optional(),imageTokens:imageTokenRates.optional(),imagePrices:z.array(presetImagePrice).min(1).max(2).optional(),
+}).refine(m=>!m.imageTokens||!m.imageMicros&&m.abilities?.some(a=>a==="generation"||a==="editing"))
+ .refine(m=>!m.imagePrices||!m.imageTokens&&!m.imageMicros&&new Set(m.imagePrices.map(r=>r.ability)).size===m.imagePrices.length&&
+   m.imagePrices.every(r=>m.abilities?.includes(r.ability)&&r.currency===m.imagePrices?.[0].currency));
 export const platformTextDirectoryReply=z.strictObject({...context,actorId:routeFact,memberId:routeFact,connectionId:uc,
  expectedRevision:platformTextDirectoryInput.shape.expectedRevision,
  result:z.strictObject({

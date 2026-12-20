@@ -132,6 +132,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			c.OwnedBailianEdit = metadata.ImageQuote().UsesProviderUsage()
 		}
 		c.OpenAILowEdit = metadata.Protocol == d.OpenAIAbilityImageProtocol
+		c.PresetImageEdit = metadata.Protocol == d.PresetImageProtocol
 		if metadata.ImageQuote().UsesEstimatedImageCost() {
 			c.ReferenceEstimate = openai.SourceImageReferenceQuote{PriceVersion: metadata.PriceVersion, ProfileDigest: generationConfigDigest(metadata.Billing), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(metadata.Points)}
 		}
@@ -140,7 +141,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	var provider synchronousImageProvider
 	var generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
 	if metadata.ImageQuote().UsesAbilityImage() {
-		if metadata.Protocol == d.OpenAIAbilityImageProtocol && (f.facts == nil || f.artifacts == nil) {
+		if d.SynchronousImage(metadata.Protocol) && (f.facts == nil || f.artifacts == nil) {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 		}
 		client := abilityImageClient{factory: f, selection: *selection, meta: metadata, input: input, observe: observe}
@@ -219,6 +220,9 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 }
 func providerRejection(metadata imageagent.GenerationProviderMetadata) func(error) (imageagent.GenerationRejection, bool) {
 	return func(err error) (imageagent.GenerationRejection, bool) {
+		if metadata.Protocol == d.PresetImageProtocol && errors.Is(err, errPresetImagePreflight) {
+			return imageagent.GenerationRejection{Kind: "preset_image_preflight", Digest: generationConfigDigest(metadata)}, true
+		}
 		if metadata.Protocol == d.AbilityImageProtocol && errors.Is(err, bailian.ErrAbilityChanged) {
 			return imageagent.GenerationRejection{Kind: "bailian_ability_preflight", Digest: generationConfigDigest(metadata)}, true
 		}

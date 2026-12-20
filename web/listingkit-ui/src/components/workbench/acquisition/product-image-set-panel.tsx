@@ -23,7 +23,7 @@ import {imageTemplatesPageSchema,imageTemplateSchema,carouselTasks,detailTasks,t
 import {genericImagePresetForSkill,matchesGenericImagePreset} from "@/lib/image-template-presets";
 import {ImageSetError,imageSetRequest,type ImageSetScope} from "@/lib/api/product-image-set";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
-import {imageMemberDefaultTemplateSchema,imageMemberSettingsSchema,imageMemberTemplatesSchema,imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,openAIImageCharge,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageSetRoute,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
+import {imageMemberDefaultTemplateSchema,imageMemberSettingsSchema,imageMemberTemplatesSchema,imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,imageAbilityCharge,imageProviderName,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageSetRoute,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
 
 import {ImagePlanRoutePicker} from "./image-plan-route-picker";
 import {ImageTextCopy,imageTextLanguageNames} from "./image-text-copy";
@@ -88,9 +88,9 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   setRouteDraft(route);
  },[run?.plan.Route,invalidateReferencePreview]);
  const [separatePlanFrom,setSeparatePlanFrom]=useState("");
- const [selectedOwnedRoute,setSelectedOwnedRoute]=useState(false),[managedRoute,setManagedRoute]=useState<"grsai"|"openai"|"bailian">(),[selectedPlatformDefault,setSelectedPlatformDefault]=useState(false);
+ const [selectedOwnedRoute,setSelectedOwnedRoute]=useState(false),[managedRoute,setManagedRoute]=useState<"grsai"|"openai"|"bailian"|"image">(),[selectedPlatformDefault,setSelectedPlatformDefault]=useState(false);
  const [maximumReferences,setMaximumReferences]=useState(1);
- const onOwnedSelection=useCallback((owned:boolean,provider:"grsai"|"openai"|"bailian"|undefined,platformDefault:boolean,maximum:number)=>{setSelectedOwnedRoute(owned);setManagedRoute(provider);setSelectedPlatformDefault(platformDefault);setMaximumReferences(maximum)},[]);
+ const onOwnedSelection=useCallback((owned:boolean,provider:"grsai"|"openai"|"bailian"|"image"|undefined,platformDefault:boolean,maximum:number)=>{setSelectedOwnedRoute(owned);setManagedRoute(provider);setSelectedPlatformDefault(platformDefault);setMaximumReferences(maximum)},[]);
  const [originalOverrides,setOriginalOverrides]=useState<Record<string,string[]>>({});
  const [reworkOriginals,setReworkOriginals]=useState<Record<string,string[]>>({});
  const routeRun=useRef("");
@@ -601,8 +601,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const planConfirmation=!executionDisabled&&run?.status==="awaiting_plan_approval"?(
   <div className="space-y-3 rounded-xl bg-success p-4">
    <p className="wrap-anywhere">图片模型：{run.slots[0]?.recipe.Quote.Model??"原计划冻结模型"} · {run.slots[0]?.recipe.Quote.Quality??"原计划质量"} · {run.slots[0]?.recipe.Quote.Resolution??"1024x1024"}{run.plan.Route?` · 可选版本 ${run.plan.Route.RevisionID}`:" · 企业默认版本"}。修改模型需重新准备计划。</p>
-   {quote?.Provider==="openai"&&quote.Quality==="low"?(
-    <p>本次计划生成 {run.images} 张。确认后，每次将 1 张原图和生成要求发给 OpenAI。{openAIImageCharge(run.unitVersion,quote.Points)}
+   {quote?.Provider&&quote.Quality==="low"?(
+    <p>本次计划生成 {run.images} 张。确认后，每次将 1 张原图和生成要求发给 {imageProviderName(quote.Provider)}。{imageAbilityCharge(run.unitVersion,quote.Points,quote.Provider)}
      {run.unitVersion!==providerImageUsageUnit&&<>本次最多扣 {formatMicropoints(run.points)} 点。</>}</p>
    ):run.unitVersion===providerImageUsageUnit?(
     <p>本次计划生成 {run.images} 张，最多向 {imageRunProvider(run)} 提交 {run.images} 次。{imageRunProvider(run)==="ToAPIs"?"确认后会发送各项选用的 1688 公共原图链接。" :imageRunProvider(run)==="OpenAI"?"确认生成后，将按顺序向 OpenAI 发送所选原图和生成要求，每张候选图只提交一次。":"确认后会发送各项选用的原图。"}费用由企业向 {imageRunProvider(run)} 支付，硕米不扣点。</p>
@@ -944,7 +944,7 @@ function ImageSetPhoto({photo,alt,className,onPreview}:{photo:PhotoView;alt:stri
 
 type ImageResultState = Pick<ImageSetRun, "status" | "releaseSummary" | "outputRecoverySummary" | "modeUnavailableReason"> & Partial<Pick<ImageSetRun, "recoverableEffects">>;
 
-function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}){const provider=run.slots[0]?.recipe.Quote.Provider;return provider==="bailian"?"阿里云百炼":provider==="openai"?"OpenAI":provider==="toapis"?"ToAPIs":provider==="grsai"||!provider?"GRSai":"企业图片服务商";}
+function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}){const provider=run.slots[0]?.recipe.Quote.Provider;return imageProviderName(provider||"grsai");}
 
 function providerImageUsageLabel(run:ImageSetRun){
  if(!run.providerImageCount&&run.slots.some(slot=>slot.openAIUsage?.known&&!slot.openAIUsage.imageReturned))return "已收到 OpenAI 用量，图片不可用";

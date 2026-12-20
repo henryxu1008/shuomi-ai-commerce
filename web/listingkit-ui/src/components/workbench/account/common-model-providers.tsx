@@ -17,7 +17,7 @@ import platformUI from "./platform-provider-directory.module.css";
 type Template = NonNullable<ManagedConnection["registration"]>["template"];
 type Provider = {brand:string;name:string;description:string;tags:string[];models?:string[];template?:Template;capabilityTemplate?:Template;href?:string;registrationBaseUrl?:string;defaultName?:string};
 type Capabilities = {presets?:PresetRegistrationDescriptor[]} & (
- | {platform?:false;organization?:string;grsai?:boolean;toapis?:boolean;bailian?:boolean;searchHref?:string}
+ | {platform?:false;organization?:string;grsai?:boolean;grsaiGlobal?:boolean;toapis?:boolean;bailian?:boolean;searchHref?:string}
  | {platform:true;openAIText?:boolean;grsaiText?:boolean;grsaiImage?:boolean;bailian?:boolean;setup?:PlatformTextSetupTemplate[];searchHref?:string});
 type ProviderInput = {template:Template;name:string;baseUrl?:string;account?:string;workspace?:string;apiKey:string};
 
@@ -70,10 +70,10 @@ function catalog(options:Capabilities):Provider[] {
   if(options.grsaiText||!setup)rows.push({brand:"grsai",name:"GRSai 文本",description:"使用平台的 GRSai 账号管理文本型号",
    tags:options.grsaiText?["文本模型","看图分析"]:["文本模型"],capabilityTemplate:"grsai-responses-v1",template:options.grsaiText?"grsai-responses-v1":undefined});
   if(setup)rows.push({brand:"grsai",name:options.grsaiText?"GRSai 文本 · 平台账号":"GRSai 文本",defaultName:"GRSai 文本",
-   description:"保存平台账号密钥，不启用型号",tags:["文本模型"],template:"platform-grsai-text-setup-v1",registrationBaseUrl:platformSetupGRSaiBase});
+   description:"全球节点 · 可添加图片型号，按能力测试和开放。文本型号仅可登记。",tags:["文本模型","商品生图"],template:"platform-grsai-text-setup-v1",registrationBaseUrl:platformSetupGRSaiBase});
  }else{
   rows.push(
-   {brand:"grsai",name:"GRSai",description:"在商品图片流程中选择生图型号",tags:["商品生图"],models:["gpt-image-2.6","gpt-image-2.5-flare"],capabilityTemplate:"grsai-product-image-v1",template:options.grsai?"grsai-product-image-v1":undefined},
+   {brand:"grsai",name:"GRSai",description:options.grsaiGlobal?"全球节点支持按型号测试图片生成和图片编辑":"在商品图片流程中选择生图型号",tags:["商品生图"],models:["gpt-image-2.6","gpt-image-2.5-flare"],capabilityTemplate:"grsai-product-image-v1",template:options.grsai||options.grsaiGlobal?"grsai-product-image-v1":undefined},
    {brand:"toapis",name:"ToAPIs",description:"在商品图片流程中选择生图型号",tags:["商品生图"],models:["gpt-image-2.6-flare"],capabilityTemplate:"toapis-product-image-v1",template:options.toapis?"toapis-product-image-v1":undefined},
    {brand:"brave",name:"Brave Search",description:"供硕米 Chat 查询公开网页",tags:["联网搜索"],href:options.searchHref},
   );
@@ -136,10 +136,10 @@ export function ProviderAccountSummary({channel:c,textProvider}:{channel:Managed
  const {name,image,preset}=directoryProvider(c);
  return <>
   <span className={styles.heading}><ProviderMark template={c.registration?.template} size={30}/>
-    <span><strong>{c.registration?.name??"未命名渠道"}</strong><small>{name} · {image?"商品生图":"文本模型"}</small></span>
+    <span><strong>{c.registration?.name??"未命名渠道"}</strong><small>{name} · {textProvider?"型号与能力":image?"商品生图":"文本模型"}</small></span>
     <ChevronRight size={18} aria-hidden/></span>
   <span className={styles.status}><span><KeyRound size={14} aria-hidden/>{!c.enabled?"已停用":c.keyPresent?"密钥已保存":"尚未保存密钥"}</span>
-    <span>{textProvider?"已添加 "+textProvider.models.length+" 个 · 测试通过 "+textProvider.models.filter(item=>item.ready).length+" 个":
+    <span>{textProvider?"已添加 "+textProvider.models.length+" 个型号 · 按能力查看测试结果":
      image?"在商品图片中选用":preset?"模型尚未核验":c.models.length?"已关联文本模型":"待关联文本模型"}</span></span>
  </>;
 }
@@ -169,7 +169,7 @@ export function ProviderDirectory({organization,channels,disabled,add,select,que
  </section>;
 }
 
-function Address({template,presetBaseUrl,error,onChange}:{template:Template;presetBaseUrl?:string;error?:string;onChange?:()=>void}){
+function Address({template,presetBaseUrl,error,onChange,globalOnly}:{globalOnly?:boolean;template:Template;presetBaseUrl?:string;error?:string;onChange?:()=>void}){
  const fieldId=useId(),helpId=fieldId+"-help",errorId=fieldId+"-error";
  if(presetBaseUrl)return <label>服务地址<input value={presetBaseUrl} readOnly/></label>;
  if(template===enterpriseBailianCatalogTemplate||template==="bailian-responses-v1"||template==="platform-bailian-text-setup-v1"){
@@ -188,7 +188,7 @@ function Address({template,presetBaseUrl,error,onChange}:{template:Template;pres
  }
  if(template==="openai-compatible-mini-v1")return <label>服务基础地址<input name="baseUrl" type="url" required maxLength={2048} placeholder="https://models.example.com/v1"/></label>;
  if(template==="grsai-product-image-v1")return <label>服务节点<select name="baseUrl" defaultValue="">
-  <option value="">全球 · grsaiapi.com</option><option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option>
+  <option value="">全球 · grsaiapi.com</option>{!globalOnly&&<option value={grsaiChinaImageURL}>中国大陆 · grsai.dakka.com.cn</option>}
  </select></label>;
  const address=template==="toapis-product-image-v1"?"https://api.toapis.cn":template==="grsai-responses-v1"?"https://grsaiapi.com/v1":"https://api.openai.com/v1";
  return <label>服务地址<input value={address} readOnly/></label>;
@@ -278,11 +278,11 @@ export function AddProvider({options,disabled,busy,feedback,onCancel,onSave,onRe
      <label>渠道名称<input name="name" defaultValue={name} required maxLength={128}/></label>
      {!options.platform&&selected!==enterpriseBailianCatalogTemplate&&<label>账号备注（选填）<input name="account" maxLength={128} placeholder="如运营团队"/></label>}
     </div>
-    <Address template={selected} presetBaseUrl={chosen.registrationBaseUrl} error={selected==="platform-bailian-text-setup-v1"||selected===enterpriseBailianCatalogTemplate?addressError:undefined} onChange={()=>setAddressError(undefined)}/>
+    <Address template={selected} globalOnly={!options.platform&&!options.grsai} presetBaseUrl={chosen.registrationBaseUrl} error={selected==="platform-bailian-text-setup-v1"||selected===enterpriseBailianCatalogTemplate?addressError:undefined} onChange={()=>setAddressError(undefined)}/>
     <div>
      <label>服务密钥<input type="password" name="apiKey" autoComplete="new-password" spellCheck={false} required maxLength={4096} disabled={disabled} placeholder="填写服务商提供的 API Key"/></label>
      <small>{options.platform&&(storageOnly||selected==="openai-mini-v1")?"支持目录查询的账号保存后会自动读取型号和公开参考价，不会自动测试或向企业开放。":
-      !options.platform&&(storageOnly||selected==="openai-mini-v1"||selected===enterpriseBailianCatalogTemplate)?
+      !options.platform&&(storageOnly||selected==="openai-mini-v1"||selected===enterpriseBailianCatalogTemplate||selected==="grsai-product-image-v1"&&options.grsaiGlobal)?
        "支持目录查询且有权限时，保存后会自动读取型号和公开参考价，不会自动测试或选用。":
        "保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
     </div>

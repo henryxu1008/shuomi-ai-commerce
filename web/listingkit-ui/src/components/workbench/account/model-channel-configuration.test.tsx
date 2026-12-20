@@ -1419,6 +1419,7 @@ it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalo
    Object.assign(row.registeredText,{models:[item],revision:"v1"});
    return Response.json({...context,requestKey,registeredText:true,credentialRevision:"1",revision:"v1",result:{connectionId,priceId:"",organizations:[],textModels:[item]}});
   }
+  if(url.includes("/abilities?"))return Response.json({...context,connectionId,memberId:"member",credentialRevision:connection.revision,model,modelVersion:"v1",text:true,abilities:[],revision:"NONE"});
   if(mode==="drift"&&submitted)connection.revision="2";
   return Response.json({organizationId:scope.organizationId,canWrite:true,textTestAvailable:true,
    ...silicon?{presetRegistrationTemplates:[{template,baseUrl:connection.baseUrl}]}:{platformTextSetupTemplates:[template]},
@@ -1436,7 +1437,7 @@ it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalo
  if(mode==="drift"||mode==="recovered"){
   expect(screen.queryByRole("dialog")).toBeNull();expect(directory).not.toHaveBeenCalled();client.clear();return;
  }
- const picker=within(await screen.findByRole("dialog",{name:"添加文本型号"}));
+ const picker=within(await screen.findByRole("dialog",{name:"添加型号"}));
  expect(picker.getByText(restriction)).toBeVisible();
  expect(picker.queryByText(/添加后点击「测试模型」/)).toBeNull();
  await user.click(await picker.findByRole("button",{name:"选择型号 "+model}));
@@ -1450,14 +1451,16 @@ it.each(["saved","drift","recovered","full","siliconflow"])("auto-loads a catalo
  const publish=fetch.mock.calls.find(([url])=>url.endsWith("/publish"));
  expect(JSON.parse(String(publish?.[1]?.body))).toMatchObject({modelAction:"register",registeredText:true,capabilityProfile:"platform-text-preset-v1",
   expectedConnectionRevision:"1",textModel:{model,priceId:"",organizations:[]}});
- const test=screen.getByRole("button",{name:"测试模型"});
+ const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toBeDisabled();
  expect(test).toHaveAccessibleDescription(restriction);
+ expect(screen.getByText("各项能力分别设置开放企业")).toBeVisible();
+ expect(screen.queryByText(/当前仅可查看和登记文本型号|暂不可测试/)).toBeNull();
  await user.click(screen.getByRole("button",{name:"管理账号"}));
  await user.click(screen.getByRole("button",{name:"更换服务密钥"}));
  await user.type(screen.getByLabelText("服务密钥"),"new-isolated-key");
  await user.click(screen.getByRole("button",{name:"保存"}));
- const second=within(await screen.findByRole("dialog",{name:mode==="full"?"型号与参考价":"添加文本型号"}));
+ const second=within(await screen.findByRole("dialog",{name:mode==="full"?"型号与参考价":"添加型号"}));
  if(mode==="full"){
   await second.findByText("NewCandidate");
   expect(second.queryByRole("button",{name:/添加型号|选择型号/})).toBeNull();

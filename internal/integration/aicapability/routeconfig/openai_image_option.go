@@ -26,12 +26,12 @@ func (c *SharedCatalog) ReadImageDispatch(ctx context.Context, org, binding stri
 	if a.Owner == cred.PlatformOwner {
 		fx = c.Platform.publishedImageFX(ctx)
 	}
-	row, ok := a.openAIOption(c.Platform.AbilityMaximumMicropoints, fx)
+	row, ok := a.controlledOption(c.Platform.AbilityMaximumMicropoints, fx)
 	if !ok || row.BindingID != binding || c.Platform.openAIImageStopped(ctx, a.Target.meta) {
 		return empty, d.ErrUnavailable
 	}
 	now := time.Now()
-	current, ok := c.Platform.TextTests.rates.CurrentAbility("openai", a.Target.model, kind, now)
+	current, ok := c.Platform.TextTests.rates.CurrentAbility(a.Target.meta.Provider, a.Target.model, kind, now)
 	if !ok || current != a.Rate || !now.Before(c.Platform.TextTests.cfg.Until) {
 		return empty, d.ErrUnavailable
 	}
@@ -39,7 +39,7 @@ func (c *SharedCatalog) ReadImageDispatch(ctx context.Context, org, binding stri
 }
 
 func (s *PlatformChannels) openAIImageStopped(ctx context.Context, m cred.Metadata) bool {
-	if s == nil || s.OpenAIImageStop == nil || m.Provider != "openai" || ctx.Err() != nil {
+	if s == nil || s.OpenAIImageStop == nil || m.Provider != "openai" && !ai.PresetImageProvider(m.Provider) || ctx.Err() != nil {
 		return true
 	}
 	stopped, err := s.OpenAIImageStop(ctx, m.OrganizationID, m.ConnectionID)

@@ -321,3 +321,19 @@ it.each([
  expect(register).not.toHaveBeenCalled();
  expect(read.mock.calls.map(([,options])=>JSON.parse(options.body).page)).toEqual([1,2]);
 });
+
+it.each(["platform","enterprise"] as const)("shows per-operation image prices on the %s directory",async owner=>{
+ const user=userEvent.setup(),register=vi.fn().mockResolvedValue({revision:"r2"});
+ const imagePrices=[{currency:"CNY",ability:"generation",imageMicros:100000},{currency:"CNY",ability:"editing",imageMicros:130000,inputImage:20000}];
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(reply("listed",[],{result:{status:"listed",checkedAt:new Date().toISOString(),
+  models:[{model:"new-image-model",abilities:["generation","editing"],imagePrices}]}})));
+ render(<DraftRegistration dynamic disabled={false} connection={owner==="platform"?platformConnection:connection}
+  revision="NONE" existing={[]} textDirectory={{...inline,owner}} register={register} refresh={vi.fn()} close={vi.fn()}/>);
+ await user.click(screen.getByRole("button",{name:"从提供方加载"}));
+ const row=await screen.findByRole("listitem");
+ expect(row).toHaveTextContent(/图片生成.*¥0\.1.*图片编辑.*¥0\.13.*原图.*¥0\.02/);
+ expect(row).not.toHaveTextContent("暂无公开参考价");
+ await user.click(screen.getByRole("button",{name:"选择型号 new-image-model"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ expect(register).toHaveBeenCalledExactlyOnceWith("new-image-model","NONE");
+});

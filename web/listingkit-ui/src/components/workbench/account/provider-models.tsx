@@ -174,7 +174,7 @@ export type RegistrationOutcome={revision:string}|{failure:string};
 
 export function textRegistrationOnlyNotice(template?:string,owner?:"enterprise"|"platform"){
  if(template==="platform-grsai-text-setup-v1")return "GRSai 文本型号仅可登记。尚未核实人民币费率和固定上游服务商，暂时不能测试或向企业开放。";
- if(template==="siliconflow-cn-chat-v1")return "硅基流动可查看人民币参考价并登记型号。服务商返回的信息无法确认唯一的上游服务商，暂时不能测试或"+(owner==="enterprise"?"选用。":"向企业开放。");
+ if(template==="siliconflow-cn-chat-v1")return "硅基流动文本可查看人民币参考价并登记型号。服务商返回的信息无法确认唯一的上游服务商，暂时不能测试或"+(owner==="enterprise"?"选用。":"向企业开放。");
 }
 
 export function DraftRegistration({connection,revision:publicationRevision,existing,disabled,register,refresh,close,availableModel,dynamic=false,initialModel="",reservedModel,directory,bailianDraft=false,bailianDirectory,textDirectory,consumeDirectoryRequest}:{
@@ -186,6 +186,7 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
  bailianDirectory?:Pick<Props,"scope"|"member">;consumeDirectoryRequest?:()=>void;
 }){
  const fixed=dynamic?undefined:availableModel??fixedProviderModel(connection.registration?.template);
+ const textNotice=textRegistrationOnlyNotice(connection.registration?.template,textDirectory?.owner);
  const [selection,setSelection]=useState<string[]>(initialModel?[initialModel]:[]);
  const [loading,setLoading]=useState(false);
  const selected=new Set(selection);
@@ -241,7 +242,8 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
    {selection.map(name=><li key={name}>{name} <Button type="button" size="sm" variant="ghost"
     disabled={busy||loading||disabled} aria-label={"移除型号 "+name} onClick={()=>setSelection(current=>current.filter(id=>id!==name))}>移除</Button></li>)}
   </ul>}
-  <p>{textDirectory?textRegistrationOnlyNotice(connection.registration?.template,textDirectory.owner)??
+  <p>{textDirectory?
+   textNotice?<>{textNotice} 可按型号分别测试图片生成和编辑。</>:
    (textDirectory.owner==="enterprise"?"从目录选择型号，再点击「添加型号」。添加不会调用模型。测试通过后，可按业务选用。":"添加后点击「测试模型」。测试通过并关联有效参考价后，可设置开放企业。"):
    bailianDraft?(bailianDirectory?"从目录选择型号。添加只保存草稿，不会调用或启用型号。":"当前账号尚未开放百炼目录，暂时无法添加型号。"):
    availableModel?"使用当前 OpenAI 账号。添加只保存型号，不请求 OpenAI，也不会定价或向企业开放。":

@@ -14,6 +14,9 @@ func validGenerationRoute(provider, model, protocol string) bool {
 // The existing quote and intent fields freeze this value without changing
 // historical metadata serialization or allowing a client-selected quality.
 func GenerationRouteQuality(provider, model, protocol string) string {
+	if aicapability.PresetImageProvider(provider) && protocol == d.PresetImageProtocol && aicapability.ValidRegisteredPlatformTextModel(model) {
+		return "low"
+	}
 	if provider == "openai" && protocol == d.OpenAIAbilityImageProtocol && aicapability.ValidRegisteredPlatformTextModel(model) {
 		return "low"
 	}
@@ -72,7 +75,7 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 		}
 		return nil
 	}
-	if m.Provider != "bailian" && m.Protocol != d.OpenAIAbilityImageProtocol {
+	if m.Provider != "bailian" && !d.SynchronousImage(m.Protocol) {
 		return nil
 	}
 	var prompt string
@@ -88,7 +91,7 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 			}
 		}
 		refs := input.Slot.Recipe.References
-		if m.Protocol == d.OpenAIAbilityImageProtocol {
+		if d.SynchronousImage(m.Protocol) {
 			return validateOpenAIAbilityEdit(prompt, refs)
 		}
 		if len(refs) < 1 || len(refs) > 3 {
@@ -102,7 +105,7 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 			}
 		}
 	}
-	if len(prompt) > 16<<10 || m.Protocol == d.OpenAIAbilityImageProtocol && (len(prompt) == 0 || len(prompt) > 4096) {
+	if len(prompt) > 16<<10 || d.SynchronousImage(m.Protocol) && (len(prompt) == 0 || len(prompt) > 4096) {
 		return ErrValidation
 	}
 	return nil

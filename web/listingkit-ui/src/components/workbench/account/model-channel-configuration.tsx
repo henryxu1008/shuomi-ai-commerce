@@ -13,6 +13,7 @@ import {PlatformModelPreferencesEditor} from "./platform-model-preferences-edito
 import {PreferencesForm} from "./platform-model-preferences-form";
 import {PlatformFixedMiniTest} from "./platform-fixed-mini-test";
 import {ModelAbilities} from "./model-abilities";
+import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {PlatformTextTest} from "./platform-text-test";
 import {PlatformSelectedModelCheck,selectedModelOrigin} from "./platform-selected-model-check";
 import {PlatformAccountWorkspace} from "./platform-account-workspace";
@@ -1105,6 +1106,12 @@ function isTextPreset(row:PlatformChannelRow){
  return !!(row.textProvider||row.registeredText)&&(isPresetRegistrationTemplate(template)||template==="platform-grsai-text-setup-v1");
 }
 
+// Presentation only. Ability checks and grants always use the selected model response.
+function separateAbilitySummary(row:PlatformChannelRow){
+ const profile=documentedProviderServices(row.connection.registration?.template);
+ return !!row.textProvider&&(!isTextPreset(row)||!!profile?.types.some(type=>type==="图片生成"||type==="图片生成与编辑"||type==="图片编辑"));
+}
+
 type DisplayedTextModel={model:string;priceId:string;organizations:string[];draftOnly?:true;bailianDraft?:true;credentialRevision?:string};
 function displayedTextModels(row:PlatformChannelRow):DisplayedTextModel[]{
  const draft=row.modelDraft?.saved;
@@ -1496,7 +1503,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(!available)return;
   const c=channel.connection;
   if(!c.enabled||!c.keyPresent)return "请先启用账号并保存密钥。";
-  if(textRegistrationOnlyNotice(c.registration?.template))return "此渠道仅可登记型号，暂不能新增企业授权。";
+  if(textRegistrationOnlyNotice(c.registration?.template))return "文本型号仅可登记，暂不能新增文本授权。";
   if(isTextPreset(channel)&&!channel.textProvider)return "当前账号暂不支持测试和新增开放，可撤回已开放的企业。";
   const origin=selectedModelOrigin(channel,name);
   if(!origin)return "账号或型号已变化，请核对登记。";
@@ -1530,7 +1537,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  }
  function listStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
   const status=modelStatus(channel,model);
-  if(!channel.textProvider||isTextPreset(channel)||!channel.connection.enabled||!channel.connection.keyPresent)return status;
+  if(!separateAbilitySummary(channel)||!channel.connection.enabled||!channel.connection.keyPresent)return status;
   // This list has only text receipts. Media eligibility is intentionally
   // fetched for one selected model, never inferred from a missing text price.
   return model.priceId?"文本 · "+status:"查看能力和开放范围";
@@ -1736,12 +1743,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  };
  function renderAbilities(model:string,body:ReactNode,heading?:ReactNode){
   if(!row?.textProvider||!textTests||!member||!connection?.enabled||!connection.keyPresent||
-   !list.data?.canWrite||!id||textRegistrationOnlyNotice(connection.registration?.template))return <Fragment key="body">{body}</Fragment>;
+   !list.data?.canWrite||!id)return <Fragment key="body">{body}</Fragment>;
   const origin=selectedModelOrigin(row,model);
   if(!origin)return <Fragment key="body">{body}</Fragment>;
   return <ModelAbilities key={JSON.stringify([scope,member,id,connection.revision,connection.registration?.revision,model])}
    scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision}
-   currency={row.textProvider.currency} model={model} modelVersion={origin.testVersion} heading={heading}
+   currency={row.textProvider.currency} provider={connection.provider} model={model} modelVersion={origin.testVersion} heading={heading}
    disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
    renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{body}</ModelAbilities>;
  }
@@ -2015,7 +2022,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     onSelectModel={model=>{setAddingPrice(false);setAccountSelection({connectionId:id,credentialRevision:connection.revision,model})}}
     onSwitch={selectProviderAccount}
     models={imageOnly?[]:accountDisplayTextModels(row).map(item=>({name:item.model,bailianDraft:item.bailianDraft,
-     status:textTests?listStatus(row,item):undefined,byAbility:!!(textTests&&row.textProvider&&!isTextPreset(row)),
+     status:textTests?listStatus(row,item):undefined,byAbility:textTests&&separateAbilitySummary(row),
      accountVersionChanged:item.bailianDraft&&item.credentialRevision!==connection.revision,
      purposes:row.verifiedPurposes?.find(proof=>proof.model===item.model)?.purposes.map(purpose=>operationLabels[purpose]??"其他文本用途"),
      verified:!!row.verifiedTextModels?.includes(item.model),textProbeVerified:!!row.verifiedOpenAITextProbes?.includes(item.model),
@@ -2139,7 +2146,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <Button disabled={imageSubmitBlocked} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title={opened?.directoryOnly?"型号与参考价":opened?.bailianDraft?"添加百炼型号":opened?.draftOption?"添加 OpenAI 型号":row.textProvider&&!textRegistrationOnlyNotice(connection.registration?.template)?"添加型号":"添加文本型号"} onClose={closeModelRegistration}>
+  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title={opened?.directoryOnly?"型号与参考价":opened?.bailianDraft?"添加百炼型号":opened?.draftOption?"添加 OpenAI 型号":row.textProvider?"添加型号":"添加文本型号"} onClose={closeModelRegistration}>
    {commandFeedback}
    {drifted&&<p role="status">渠道已更新，请在型号列表中查看最新配置。</p>}
    {opened?.directoryOnly?<><p>当前账号只能查看目录，暂不能新增型号。</p>

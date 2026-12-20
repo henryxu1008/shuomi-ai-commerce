@@ -58,7 +58,7 @@ func (s *PlatformChannels) textProvider(row credential.ManagedConnection) *Platf
 }
 func describeTextAccount(m credential.Metadata) *PlatformTextProvider {
 	currency := "USD"
-	if m.Provider == "bailian" {
+	if m.Provider == "bailian" || m.OwnedGRSaiImageAccount() {
 		currency = "CNY"
 	} else if p, ok := providerpreset.PlatformTextProfile(m.Channel); ok {
 		currency = p.Currency

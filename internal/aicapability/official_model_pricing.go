@@ -123,6 +123,7 @@ func (p OfficialModelTariff) cnyTextRates() (input, output int64, err error) {
 // means explicit basic totals, not all supplier billing subdivisions. It must
 // never be inferred from Go zero values or establish a terminal outcome alone.
 type BillableModelUsage struct {
+	ImageCostMicros      int64                `json:"imageCostMicros,omitempty"`
 	ReferenceImageTotals ReferenceImageTotals `json:"referenceImageTotals,omitzero"`
 	OutputImageItems     int64                `json:",omitempty"`
 	MappingVersion       string
@@ -137,6 +138,15 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
+	if u.MappingVersion == PresetImageItemsV1 {
+		if u.Complete && u.InputImage >= 0 && u.InputImage <= 1 && u.OutputImageItems >= 0 && u.OutputImageItems <= 1<<30 && u.ImageCostMicros >= 0 && (u.InputImage > 0 || u.OutputImageItems > 0 || u.ImageCostMicros > 0) && u == (BillableModelUsage{Complete: true, MappingVersion: PresetImageItemsV1, InputImage: u.InputImage, OutputImageItems: u.OutputImageItems, ImageCostMicros: u.ImageCostMicros}) {
+			return nil
+		}
+		return ErrOfficialModelPrice
+	}
+	if u.ImageCostMicros != 0 || u.MappingVersion == PresetImageTokensV1 && (u.CachedInputText != 0 || u.CachedInputImage != 0 || u.OutputImageItems != 0 || u.ReferenceImageTotals != (ReferenceImageTotals{}) || u.InputText == 0 && u.InputImage == 0 && u.OutputText == 0 && u.OutputImage == 0) {
+		return ErrOfficialModelPrice
+	}
 	if u.MappingVersion == OpenAIImageTokensV1 && (u.InputText == 0 && u.InputImage == 0 && u.OutputImage == 0 || u.CachedInputImage != 0 || u.CachedInputText != 0 || u.OutputText != 0 || u.OutputImageItems != 0) {
 		return ErrOfficialModelPrice
 	}
@@ -226,7 +236,11 @@ func (p OfficialModelTariff) Validate() error {
 	if p.UsageVersion == GRSaiImageCountV1 && (p.Channel != GRSaiPlatformImageChannel || p.Model != GRSaiFlareProductImageModel || p.Currency != "CNY" || p.WireModel != "") {
 		return ErrOfficialModelPrice
 	}
-	if p.UsageVersion == "qwen-image-count-v1" || p.UsageVersion == GRSaiImageCountV1 {
+	if p.UsageVersion == PresetImageItemsV1 {
+		if p.Rates.OutputImagePerItem <= 0 || p.Rates != (OfficialModelRates{OutputImagePerItem: p.Rates.OutputImagePerItem, InputImage: p.Rates.InputImage}) {
+			return ErrOfficialModelPrice
+		}
+	} else if p.UsageVersion == "qwen-image-count-v1" || p.UsageVersion == GRSaiImageCountV1 {
 		for _, rate := range rates {
 			if rate != 0 {
 				return ErrOfficialModelPrice
@@ -282,6 +296,17 @@ func (p OfficialModelTariff) micropoints(u BillableModelUsage, ceiling bool) (in
 	if p.Validate() != nil || u.Validate() != nil || u.MappingVersion != p.UsageVersion {
 		return 0, ErrOfficialModelPrice
 	}
+	if u.ImageCostMicros != 0 {
+		if ceiling || p.UsageVersion != PresetImageItemsV1 {
+			return 0, ErrOfficialModelPrice
+		}
+		amount := new(big.Int).Mul(big.NewInt(u.ImageCostMicros), big.NewInt(p.CNYMicrosPerCurrencyUnit))
+		amount.Quo(amount, big.NewInt(10_000))
+		if !amount.IsInt64() {
+			return 0, ErrOfficialModelPrice
+		}
+		return amount.Int64(), nil
+	}
 	ordinaryInputText := u.InputText - u.CachedInputText - u.CacheWriteInputText
 	pricedOutputText := u.OutputText
 	if p.UsageVersion == DecisionChoiceUsageV1 {
@@ -314,7 +339,7 @@ func (p OfficialModelTariff) micropoints(u BillableModelUsage, ceiling bool) (in
 	sum := new(big.Int)
 	for i, quantity := range quantities {
 		term := new(big.Int).Mul(big.NewInt(quantity), big.NewInt(rates[i]))
-		if i == 6 {
+		if i == 6 || i == 2 && p.UsageVersion == PresetImageItemsV1 {
 			term.Mul(term, big.NewInt(1_000_000))
 		} // per-image micros, not micros per million tokens
 		sum.Add(sum, term)
@@ -336,6 +361,8 @@ func (p OfficialModelTariff) micropoints(u BillableModelUsage, ceiling bool) (in
 // OfficialModelBilling binds a conservative admitted usage bound to the same
 // frozen official tariff. It is neither a second tariff nor a charge owner.
 type OfficialModelBilling struct {
+	ImageVariant         string                 `json:"imageVariant,omitempty"`
+	ImageRoute           string                 `json:"imageRoute,omitempty"`
 	ReferenceEstimate    ReferenceImageEstimate `json:"referenceEstimate,omitzero"`
 	OfficialTariff       OfficialModelTariff
 	UsageBound           BillableModelUsage
@@ -357,6 +384,13 @@ func (b OfficialModelBilling) ReservationMicropoints(model string) (int64, error
 	if b.OfficialTariff.Model != model || !validTextFact(b.BoundEvidenceVersion, 128) {
 		return 0, ErrOfficialModelPrice
 	}
+	if b.OfficialTariff.IsPresetImage() {
+		estimate, err := b.OfficialTariff.ReservationMicropoints(b.UsageBound)
+		if err != nil || estimate > OpenAIImageMaxMicropoints {
+			return 0, ErrOfficialModelPrice
+		}
+		return OpenAIImageMaxMicropoints, nil
+	}
 	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 {
 		if b.UsageBound != OpenAIImageEstimate(b.UsageBound.InputImage > 0) {
 			return 0, ErrOfficialModelPrice
@@ -374,7 +408,7 @@ func (b OfficialModelBilling) ActualMicropoints(model string, u BillableModelUsa
 	if err != nil || u.Validate() != nil {
 		return 0, ErrOfficialModelPrice
 	}
-	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 {
+	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 || b.OfficialTariff.IsPresetImage() {
 		// Supplier partitions determine cost. The frozen operation comes
 		// from the verified request, never from nonzero token counters.
 		actual, err := b.OfficialTariff.SettlementMicropoints(u)

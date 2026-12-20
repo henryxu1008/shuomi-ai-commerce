@@ -10,6 +10,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 )
 
 func (s *PlatformChannels) OwnedTextOrganization() string {
@@ -26,6 +27,11 @@ func (s *PlatformChannels) OwnedPresetTransport() http.RoundTripper {
 }
 func (p *TextTests) ownedTransport() http.RoundTripper { return p.ownedPresetTransport }
 func ownedInferenceBase(m credential.Metadata) string {
+	if m.OwnedGRSaiImageAccount() {
+		// The registered image identity has a fixed bare origin, while
+		// the shared image adapter binds the canonical /v1 base.
+		return credential.GRSaiResponsesBaseURL
+	}
 	if !m.OwnedTextAccount() {
 		return ""
 	}
@@ -44,7 +50,35 @@ func (p *TextTests) resolveOwned(ctx context.Context, m credential.Metadata) (cr
 	return reader.ResolveOwnedText(ctx, m)
 }
 
+func (p *TextTests) ownedGRSaiWindow(now time.Time) bool {
+	return p != nil && p.cfg.OwnedText && p.cfg.UnifiedText && !now.Before(p.cfg.From) && now.Before(p.cfg.Until) &&
+		p.cfg.ModelPins["grsaiapi.com"] != "" && governed.ValidPlatformPresetPins(p.cfg.ModelPins)
+}
+
+// CanRegisterOwnedGRSaiImage does not activate the original, separately
+// approved asynchronous product image workflow or the China endpoint.
+func (s *PlatformChannels) CanRegisterOwnedGRSaiImage(org string) bool {
+	return s != nil && org != "" && s.OwnedGRSaiImageRegistration && org == s.OwnedTextOrganization() &&
+		s.Management.CanRegister() && s.TextTests.ownedGRSaiWindow(time.Now())
+}
+
+func (p *TextTests) resolveOwnedGRSaiImage(ctx context.Context, m credential.Metadata) (credential.Secret, error) {
+	if !p.ownedGRSaiWindow(time.Now()) || !m.OwnedGRSaiImageAccount() {
+		return credential.Secret{}, credential.ErrUnavailable
+	}
+	reader, ok := p.secrets.(interface {
+		ResolveOwnedGRSaiImage(context.Context, credential.Metadata) (credential.Secret, error)
+	})
+	if !ok {
+		return credential.Secret{}, credential.ErrUnavailable
+	}
+	return reader.ResolveOwnedGRSaiImage(ctx, m)
+}
+
 func (s *PlatformChannels) ownedAccount(reg credential.Registration, m credential.Metadata, now time.Time) bool {
+	if reg.Template == credential.GRSaiImageTemplate {
+		return reg.Revision > 0 && m.OwnedGRSaiImageAccount() && reg.Matches(m) && s.CanRegisterOwnedGRSaiImage(m.OrganizationID)
+	}
 	if !m.OwnedTextAccount() || m.OrganizationID != s.OwnedTextOrganization() || reg.Revision < 1 || !reg.Matches(m) || s.Management == nil {
 		return false
 	}

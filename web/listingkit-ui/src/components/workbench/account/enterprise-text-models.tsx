@@ -55,13 +55,13 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
       selected={new Set()} disabled={disabled} consumeDirectoryRequest={consumeDirectoryRequest}/>
      <Button variant="outline" onClick={close}>关闭目录</Button>
     </>)}
-  {notice&&!picker&&<p>{notice}</p>}
+  {notice&&!picker&&!models.length&&<p>{notice}</p>}
   {models.map(item=>{
    const mini=openAI&&(item.model.toLowerCase()==="gpt-5.4-mini"||item.model.toLowerCase().startsWith("gpt-5.4-mini-"));
    const cap=mini?"US$0.000240":(currency==="USD"?"US$":"¥")+formatCurrencyMicros(maxCostMicros);
    const terms="测试会请模型回复 OK。自动查价后"+(openAI?"核对输入、生成回复各一次":"生成一次")+"，单次最多支付 "+cap+"。";
    const controls=<div className={styles.sectionHeader}>
-     <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice?"仅登记":"待测试"}</p>
+     <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??"待测试"}</p>
      <div className={styles.actions}>
       {item.ready&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild>
        <Link prefetch={false} href={modelServicesPath+"?view=purposes"}>按业务选用</Link>
@@ -73,9 +73,9 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
    return <article className={styles.history} key={item.model} aria-label={item.model}>
     {models.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
      aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
-    {current===item&&(unavailable||notice?controls:
-     <ModelAbilities owner="enterprise" scope={scope} member={member} connectionId={connectionId} revision={revision}
-      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{controls}</ModelAbilities>)}
+    {current===item&&(unavailable?controls:
+     <ModelAbilities owner="enterprise" provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
+      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
   })}
  </section>;

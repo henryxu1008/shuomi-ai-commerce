@@ -8,16 +8,22 @@ import (
 )
 
 func (q ImageGenerationQuote) UsesAbilityImage() bool {
-	return q.Protocol == d.AbilityImageProtocol || q.Protocol == d.OpenAIAbilityImageProtocol
+	return q.Protocol == d.AbilityImageProtocol || d.SynchronousImage(q.Protocol)
 }
 
 func (q ImageGenerationQuote) UsesEstimatedImageCost() bool {
-	return q.Billing.OfficialTariff.IsReferenceImageEstimate() || q.Protocol == d.OpenAIAbilityImageProtocol && q.BillingMode == ai.ModelPlatformPoints
+	return q.Billing.OfficialTariff.IsReferenceImageEstimate() || d.SynchronousImage(q.Protocol) && q.BillingMode == ai.ModelPlatformPoints
 }
 
 func (q ImageGenerationQuote) validAbilityQuote() bool {
 	if !ai.ValidRegisteredPlatformTextModel(q.Model) || !ai.IsScopedCommandID("media-", q.ConfigurationVersion) ||
 		!cred.IsRegisteredConnection(q.ConnectionID) || q.ConfiguredMaximumReferences != 0 || d.ImageBindingAbility(q.RouteReference) == "" {
+		return false
+	}
+	if q.Protocol == d.PresetImageProtocol {
+		return q.validPresetImage()
+	}
+	if q.Billing.ImageVariant != "" || q.Billing.ImageRoute != "" {
 		return false
 	}
 	if q.Protocol == d.OpenAIAbilityImageProtocol {
@@ -52,13 +58,21 @@ func singleImageUsage() ai.BillableModelUsage {
 
 func (f GenerationFact) openAIImageOverage() (bool, error) {
 	i := f.Intent
-	if i.Protocol != d.OpenAIAbilityImageProtocol || f.State != GenerationSucceeded {
+	if !d.SynchronousImage(i.Protocol) || f.State != GenerationSucceeded {
 		return false, nil
 	}
 	t := i.Billing.OfficialTariff
 	if !i.UsesProviderUsage() {
 		actual, err := t.SettlementMicropoints(f.Success.BillableUsage)
 		return actual > i.Points, err
+	}
+	if i.Protocol == d.PresetImageProtocol {
+		plan := i.Billing.ImageTerms(i.Provider, d.ImageBindingAbility(i.RouteReference))
+		actual, ok := plan.Cost(f.Success.BillableUsage)
+		if !ok {
+			return false, ErrValidation
+		}
+		return actual > ai.TestAbilityLimit(i.Provider, i.Model, plan.Ability), nil
 	}
 	actual, ok := ai.OpenAIImageCost(t.Rates, f.Success.BillableUsage)
 	bound, valid := ai.OpenAIImageCost(t.Rates, i.Billing.UsageBound)
@@ -69,7 +83,7 @@ func (f GenerationFact) openAIImageOverage() (bool, error) {
 }
 
 func (i GenerationIntent) OpenAIImageOwner() string {
-	if i.Protocol != d.OpenAIAbilityImageProtocol {
+	if !d.SynchronousImage(i.Protocol) {
 		return ""
 	}
 	if i.UsesProviderUsage() {
@@ -104,6 +118,14 @@ func (i GenerationIntent) validAbilityIntent() bool {
 }
 
 func (i GenerationIntent) validAbilityImageSuccess(s GenerationSuccess) bool {
+	if i.Protocol == d.PresetImageProtocol {
+		p := i.Billing.ImageTerms(i.Provider, d.ImageBindingAbility(i.RouteReference))
+		u := s.BillableUsage
+		_, ok := p.Cost(u)
+		in, out := u.TokenTotals()
+		return ok && s.ProviderImageCount == 0 && s.ResultURL == "" && s.UsageKnown && s.InputTokens == in && s.OutputTokens == out &&
+			(s.ResultUnavailable != "" || p.Deliverable(u)) && (s.RequestID != "" && s.RequestID == s.ResponseID || s.RequestID == "" && s.ResponseID == "sha256:"+s.ResultDigest) && validGenerationSuccess(s)
+	}
 	if i.Protocol == d.OpenAIAbilityImageProtocol {
 		u := s.BillableUsage
 		return s.ProviderImageCount == 0 && s.ResultURL == "" && s.UsageKnown && u.MappingVersion == ai.OpenAIImageTokensV1 &&

@@ -468,7 +468,7 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 				return PreparedImageSet{}, err
 			}
 		}
-		if quote.Protocol == d.OpenAIAbilityImageProtocol && validateOpenAIAbilityEdit(prompt, slot.Recipe.References) != nil {
+		if d.SynchronousImage(quote.Protocol) && validateOpenAIAbilityEdit(prompt, slot.Recipe.References) != nil {
 			return PreparedImageSet{}, ErrValidation
 		}
 		if quote.UsesPlatformProductImageDefault() && len(slot.Recipe.References) > 1 && len(prompt) > quote.Billing.ReferenceEstimate.MaximumPromptBytes {

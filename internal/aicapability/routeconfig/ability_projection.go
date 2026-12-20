@@ -1,6 +1,22 @@
 package routeconfig
 
-import "context"
+import (
+	"context"
+	"net/http"
+)
+
+type ImageTransportReader interface {
+	PresetImageTransport(bool, string) http.RoundTripper
+}
+
+func (s *SharedModelService) PresetImageTransport(owned bool, provider string) http.RoundTripper {
+	if s != nil {
+		if c, ok := s.Catalog.(ImageTransportReader); ok {
+			return c.PresetImageTransport(owned, provider)
+		}
+	}
+	return nil
+}
 
 // An immediate pre-send check must never start another directory scan or
 // refresh remote prices after qualifying the selected binding.

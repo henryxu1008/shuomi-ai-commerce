@@ -7,6 +7,12 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
+const PresetImageProtocol = "provider-image-single-v1"
+
+func SynchronousImage(protocol string) bool {
+	return protocol == OpenAIAbilityImageProtocol || protocol == PresetImageProtocol
+}
+
 const OpenAIAbilityImageProtocol = "openai-ability-image-low-v1"
 const AbilityImageProtocol = "dashscope-image-count-v1"
 

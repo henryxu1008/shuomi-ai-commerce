@@ -163,7 +163,7 @@ func (q ImageGenerationQuote) Valid() bool {
 	if q.UsesAbilityImage() {
 		return q.validAbilityQuote()
 	}
-	if q.Billing.OfficialTariff.UsageVersion == aicapability.OpenAIImageTokensV1 {
+	if q.Billing.OfficialTariff.UsageVersion == aicapability.OpenAIImageTokensV1 || q.Billing.OfficialTariff.IsPresetImage() {
 		return false
 	}
 	if q.UsesProviderUsage() {
@@ -428,7 +428,7 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 				return fmt.Errorf("%w: source image aggregate is too large", ErrValidation)
 			}
 		}
-		if r.Quote.Protocol == d.OpenAIAbilityImageProtocol && (s.Route == nil || !s.Source.OwnProduct || s.Source.ContextKind != ImageSourceListing ||
+		if d.SynchronousImage(r.Quote.Protocol) && (s.Route == nil || !s.Source.OwnProduct || s.Source.ContextKind != ImageSourceListing ||
 			s.Target.Platform != "product" || validateOpenAIAbilityEdit(r.Prompt, r.References) != nil) {
 			return ErrValidation
 		}

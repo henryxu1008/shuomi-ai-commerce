@@ -30,8 +30,6 @@ func readUnifiedDirectory(ctx context.Context, tr http.RoundTripper, provider, k
 		endpoint = profile.Origin + "/v1/models?limit=100"
 	case "google":
 		endpoint = profile.Origin + "/v1beta/models?pageSize=256"
-	case "siliconflow":
-		endpoint += "?type=text"
 	case "minimax":
 		return nil, "unsupported" // Public tariff is the directory for this service.
 	default:

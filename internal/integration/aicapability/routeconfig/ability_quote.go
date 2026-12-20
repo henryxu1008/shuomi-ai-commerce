@@ -33,6 +33,10 @@ func (t textTestTarget) openAIImageTest() bool {
 	return t.meta.Provider == "openai" && (t.ability == "generation" || t.ability == "editing")
 }
 
+func (t textTestTarget) presetImage() bool {
+	return ai.PresetImageProvider(t.meta.Provider) && (t.ability == "generation" || t.ability == "editing")
+}
+func (t textTestTarget) controlledImage() bool { return t.presetImage() || t.openAIImageTest() }
 func (s *PlatformChannels) abilityTarget(ctx context.Context, org, conn, model, ability string, owned bool) (textTestTarget, error) {
 	var t textTestTarget
 	var err error
@@ -57,6 +61,27 @@ func (s *PlatformChannels) withAbility(t textTestTarget, ability string) textTes
 func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Observation, op PlatformOpenAITextProbeOperator, owned bool, version, base string) (textTestQuote, string) {
 	cfg, m := p.cfg, t.meta
 	q := textTestQuote{price: r.Price, currency: "USD"}
+	if cfg.UnifiedText && t.presetImage() {
+		plan := r.Preset
+		profile, ok := providerpreset.PlatformTextService(m.Provider)
+		if !ok || !t.preset && !(owned && m.Provider == "grsai") || t.version == "" || base != profile.BaseURL() ||
+			!plan.Matches(m.Provider, t.model, t.ability) || r.ImageCandidate || r.Input != 0 || r.Output != 0 || r.ImageMicros != 0 {
+			return q, "unsupported-protocol"
+		}
+		wire, ok := governed.NewPresetImageProbe(plan, base)
+		if !ok {
+			return q, "unsupported-protocol"
+		}
+		cost, ok := plan.Cost(plan.Bound)
+		q.worst = ai.TestAbilityLimit(m.Provider, t.model, t.ability)
+		if !ok || cost > q.worst {
+			return q, "over-limit"
+		}
+		q.wire, q.currency = wire, plan.Currency()
+		raw, _ := json.Marshal([]any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, t.ability, r, q.currency, q.worst, wire.Digest()})
+		q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
+		return q, ""
+	}
 	if !cfg.UnifiedText || t.preset || !ValidMediaAbility(t.ability) {
 		return q, "unsupported-protocol"
 	}

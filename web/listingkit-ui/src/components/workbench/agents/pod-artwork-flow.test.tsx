@@ -23,10 +23,10 @@ it("blocks a new artwork command when model lookup fails",async()=>{
  expect(post).not.toHaveBeenCalled();
 });
 
-it.each([true,false])("explains the low OpenAI generation charge before submitting the exact route, owned=%s",async owned=>{
+it.each([["openai","OpenAI",true],["openai","OpenAI",false],["google","Gemini",true],["zhipu","智谱",false]] as const)("explains the %s generation charge before submitting the exact route",async(provider,label,owned)=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
  const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
- const option={ability:"generation",route,model:"new-image-model",channelName:"官方账号",provider:"openai",quality:"low",
+ const option={ability:"generation",route,model:"new-image-model",channelName:"官方账号",provider,quality:"low",
   resolution:"1024x1024",unitVersion:owned?"provider-image-count-v1":"ai-micropoint-v1",points:owned?"0":"70000000"};
  vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?Promise.resolve(Response.json({defaultAvailable:false,options:[option]})):base(url,init));
  Object.assign(current,{unitVersion:option.unitVersion,points:option.points});
@@ -34,7 +34,7 @@ it.each([true,false])("explains the low OpenAI generation charge before submitti
  const selector=await screen.findByRole("combobox",{name:"生图模型"});
  expect(selector).toHaveValue("");
  fireEvent.change(selector,{target:{value:route.BindingID+"/"+route.RevisionID}});
- expect(screen.getByText(owned?/OpenAI.*low.*企业.*不扣.*超.*企业/:/OpenAI.*low.*预留 70 点.*最多扣 70 点.*超.*平台/)).toBeVisible();
+ expect(screen.getByText(new RegExp(label+(owned?".*low.*企业.*不扣.*超.*企业":".*low.*预留 70 点.*最多扣 70 点.*超.*平台")))).toBeVisible();
  expect(post).not.toHaveBeenCalled();
  fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"森林狐狸"}});
  fireEvent.click(screen.getByRole("button",{name:"生成一张图案"}));

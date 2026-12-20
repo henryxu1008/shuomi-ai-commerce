@@ -29,15 +29,19 @@ func (f generationProviderFactory) observeFlare(ctx context.Context, input image
 		return imageagent.ErrProviderContractViolation
 	}
 	proof := imageagent.GenerationSuccess{BillableUsage: u, UsageKnown: true, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens, TotalTokens: t.TotalTokens, ResponseID: o.ResponseID, RequestID: o.RequestID, ResultDigest: o.ResultDigest, ResultUnavailable: o.ResultUnavailable}
+	return f.observeSingleImage(ctx, input, proof, o.ImageBytes, observe)
+}
+
+func (f generationProviderFactory) observeSingleImage(ctx context.Context, input imageagent.SlotExecutionInput, proof imageagent.GenerationSuccess, data []byte, observe func(context.Context, imageagent.GenerationSuccess) error) error {
 	var preserveErr error
-	if o.ResultUnavailable == "" {
-		mime, w, h, err := httpimage.InspectGeneratedArtifact(o.ImageBytes)
-		if err != nil || len(o.ImageBytes) == 0 || len(o.ImageBytes) > productimage.MaxInlineArtifactBytes || (mime != "image/png" && mime != "image/jpeg") || (input.Artwork != nil || input.ImageSet != nil) && (w != 1024 || h != 1024) || input.Artwork != nil && len(o.ImageBytes) > 3<<20 {
+	if proof.ResultUnavailable == "" {
+		mime, w, h, err := httpimage.InspectGeneratedArtifact(data)
+		if err != nil || len(data) == 0 || len(data) > productimage.MaxInlineArtifactBytes || (mime != "image/png" && mime != "image/jpeg") || (input.Artwork != nil || input.ImageSet != nil) && (w != 1024 || h != 1024) || input.Artwork != nil && len(data) > 3<<20 {
 			proof.ResultUnavailable = "invalid_result"
 		} else {
 			proof.ResultLocatorKind = "artifact_bundle"
 			id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.RunScope{TenantID: input.TenantID, OwnerUserID: input.UserID, RunID: input.RunID}, PlanRevision: input.PlanRevision, SlotID: input.Slot.ID, Attempt: input.Attempt}
-			asset := objectstore.ArtifactInput{Bytes: o.ImageBytes, ContentType: mime, Width: w, Height: h, ProviderReceiptID: o.ResultDigest, Operations: []string{productimage.SourceWhiteBackgroundOperation}}
+			asset := objectstore.ArtifactInput{Bytes: data, ContentType: mime, Width: w, Height: h, ProviderReceiptID: proof.ResultDigest, Operations: []string{productimage.SourceWhiteBackgroundOperation}}
 			if input.Artwork != nil {
 				var fact imageagent.GenerationFact
 				fact, preserveErr = f.facts.ReadGenerationFact(ctx, id)

@@ -13,7 +13,10 @@ import (
 
 // PlatformTestWire only exposes a digest. The endpoint, fixed prompt and
 // count projection cannot be supplied by a browser or a model settings draft.
-type PlatformTestWire struct{ wire OpenAITextProbeWire }
+type PlatformTestWire struct {
+	wire  OpenAITextProbeWire
+	image *presetImageWire
+}
 
 func (w PlatformTestWire) Digest() string { return w.wire.Digest() }
 
@@ -37,7 +40,7 @@ func NewPlatformTestWire(provider, base, model, responseModel string, output int
 		return PlatformTestWire{}, false
 	}
 	wire.responseModel = responseModel
-	return PlatformTestWire{wire}, true
+	return PlatformTestWire{wire: wire}, true
 }
 
 func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string, gate func(context.Context) bool, transport http.RoundTripper) (int64, string) {
@@ -65,6 +68,9 @@ func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string,
 func SendPlatformTest(ctx context.Context, w PlatformTestWire, id, key string, expires time.Time, gate func(context.Context) bool, transport http.RoundTripper) OpenAITextProbeObservation {
 	if w.wire.fixedVersion != aicapability.TextTestVersion || expires.IsZero() {
 		return OpenAITextProbeObservation{}
+	}
+	if w.image != nil {
+		return w.image.send(ctx, key, expires, gate, transport)
 	}
 	return sendPlatformTextProbe(ctx, w.wire, id, key, expires, gate, transport)
 }

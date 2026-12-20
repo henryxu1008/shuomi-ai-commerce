@@ -172,7 +172,7 @@ func (r *GormInvocationRecorder) OpenAIImageTestStopped(ctx context.Context, own
 }
 
 func imageTestStopped(db *gorm.DB, owner, connection string) (bool, error) {
-	query := db.Model(&invocationRow{}).Where("provider_id=? AND error_code=?", "openai", ai.OpenAIImageTestOverrun)
+	query := db.Model(&invocationRow{}).Where("error_code=?", ai.OpenAIImageTestOverrun)
 	if owner == credential.PlatformOwner {
 		query = query.Where("billing_mode=? AND operation=?", ai.ModelPlatformVerification, ai.OperationPlatformModelVerification)
 	} else {
@@ -190,7 +190,7 @@ func imageTestStopped(db *gorm.DB, owner, connection string) (bool, error) {
 
 func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) error {
 	p := fact.PlatformVerification
-	if fact.ProviderID == "openai" && p.TextTest.ImageTest() {
+	if (fact.ProviderID == "openai" || ai.PresetImageProvider(fact.ProviderID)) && p.TextTest.ImageTest() {
 		owner := credential.PlatformOwner
 		if p.TextTest.Owned != nil {
 			owner = fact.TenantID

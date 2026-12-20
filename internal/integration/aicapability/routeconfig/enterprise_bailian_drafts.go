@@ -123,7 +123,7 @@ func writeTextDraft(ctx context.Context, db d.Repository, org, actor, member, co
 			return d.Payload{}, err
 		}
 		if meta.OrganizationID != org || meta.ConnectionID != connection || meta.Revision != in.ExpectedCredentialRevision ||
-			template == "" && !meta.EnterpriseBailianCatalogAccount() || template != "" && (reg.Template != template || !meta.OwnedTextAccount()) || !reg.Matches(meta) {
+			template == "" && !meta.EnterpriseBailianCatalogAccount() || template != "" && (reg.Template != template || !meta.OwnedTextAccount() && !meta.OwnedGRSaiImageAccount()) || !reg.Matches(meta) {
 			return d.Payload{}, d.ErrConflict
 		}
 		out := &d.EnterpriseBailianModelDrafts{ConnectionID: connection}

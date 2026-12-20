@@ -20,7 +20,7 @@ type ProviderUsageImageTasks interface {
 
 func (m GenerationProviderMetadata) ImageQuote() ImageGenerationQuote {
 	quality := GenerationRouteQuality(m.Provider, m.Model, m.Protocol)
-	if m.BillingMode != "" && m.Protocol != d.AbilityImageProtocol && m.Protocol != d.OpenAIAbilityImageProtocol {
+	if m.BillingMode != "" && m.Protocol != d.AbilityImageProtocol && !d.SynchronousImage(m.Protocol) {
 		quality = aicapability.OwnedProductImageQuality(m.Provider, m.Model, m.Protocol, m.ConfiguredMaximumReferences)
 	}
 	return ImageGenerationQuote{Billing: m.Billing, Provider: m.Provider, Model: m.Model, Protocol: m.Protocol,
