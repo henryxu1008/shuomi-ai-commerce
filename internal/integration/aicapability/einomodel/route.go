@@ -61,10 +61,11 @@ func (p RoutePolicy) ShapeProfile() aicapability.ModelProfile {
 }
 
 type OrganizationRouteResolver struct {
-	credentials        credential.SecretReader
-	plainReplyMetadata credential.MetadataReader
-	policies           map[RouteKey]RoutePolicy
-	current            RoutePolicyReader
+	chatStoreOrganization string
+	credentials           credential.SecretReader
+	plainReplyMetadata    credential.MetadataReader
+	policies              map[RouteKey]RoutePolicy
+	current               RoutePolicyReader
 }
 
 type RoutePolicyReader interface {
@@ -91,6 +92,14 @@ func (r *OrganizationRouteResolver) WithPlainReplyMetadata(reader credential.Met
 	return &copy
 }
 
+// WithChatStoreIntent binds the standalone classifier to the same managed
+// Chat selection on every read. It does not change ordinary message dispatch.
+func (r *OrganizationRouteResolver) WithChatStoreIntent(org string) *OrganizationRouteResolver {
+	copy := *r
+	copy.chatStoreOrganization = org
+	return &copy
+}
+
 // PlainReplyProfile returns the same ordinary Chat profile as dispatch, but
 // cannot fetch an API key. The caller must first authorize the current owner.
 func (r *OrganizationRouteResolver) PlainReplyProfile(ctx context.Context, input aicapability.TextInputIdentity) (aicapability.ModelProfile, error) {
@@ -98,6 +107,21 @@ func (r *OrganizationRouteResolver) PlainReplyProfile(ctx context.Context, input
 		return aicapability.ModelProfile{}, ErrNotDispatched
 	}
 	route, _, err := r.resolve(ctx, input, true)
+	return route.Profile, err
+}
+
+// StoreIntentAdmission freezes only the current Chat profile and spending
+// limits. The executor resolves the credential again under the original gates.
+func (r *OrganizationRouteResolver) StoreIntentAdmission(ctx context.Context, org string) (QualifiedRoute, error) {
+	in := aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationAIWorkbenchStoreRoute}
+	route, _, err := r.resolve(ctx, in, r != nil && r.chatStoreOrganization != "")
+	return route, err
+}
+
+// ProductTitleProfile lets the Chat proposal bind the exact title model
+// without taking a provider secret. The executor resolves it again at send.
+func (r *OrganizationRouteResolver) ProductTitleProfile(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+	route, _, err := r.resolve(ctx, aicapability.TextInputIdentity{OrganizationID: org, Operation: aicapability.OperationProductAgentDecision}, true)
 	return route.Profile, err
 }
 
@@ -134,7 +158,8 @@ func (r *OrganizationRouteResolver) Resolve(ctx context.Context, input aicapabil
 // Readiness reads the same scoped policy and credential as Resolve. It is a
 // current configuration hint, never execution authorization or provider health.
 func (r *OrganizationRouteResolver) Readiness(ctx context.Context, input aicapability.TextInputIdentity) RouteReadiness {
-	route, status, err := r.resolve(ctx, input, false)
+	metadataOnly := r != nil && input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization != ""
+	route, status, err := r.resolve(ctx, input, metadataOnly)
 	if err == nil && input.Operation == aicapability.OperationAIWorkbenchChatIntent && route.Profile.RequiresWorkbenchSkillBudget() &&
 		!route.WorkbenchSkillEstimateReady(input.Operation, time.Now()) {
 		return RouteNeedsConfiguration
@@ -149,14 +174,34 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if input.ModelPurpose != "" && aicapability.PurposeOperation(input.ModelPurpose) != input.Operation {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
+	follow := input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization != ""
+	if follow && (r.current == nil || input.OrganizationID != r.chatStoreOrganization || input.ModelPurpose != "" || input.ChatPlainReply) {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
 	policy, ok := r.policies[RouteKey{OrganizationID: input.OrganizationID, Operation: input.Operation}]
 	if r.current != nil {
 		var err error
-		policy, err = r.current.ReadPolicy(ctx, RouteKey{ChatPlainReply: input.ChatPlainReply, ModelPurpose: input.ModelPurpose, OrganizationID: input.OrganizationID, Operation: input.Operation})
+		key := RouteKey{ChatPlainReply: input.ChatPlainReply, ModelPurpose: input.ModelPurpose, OrganizationID: input.OrganizationID, Operation: input.Operation}
+		if follow {
+			key.Operation, key.ChatPlainReply = aicapability.OperationAIWorkbenchChatPlan, true
+		}
+		policy, err = r.current.ReadPolicy(ctx, key)
 		if err != nil {
 			return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 		}
+		if follow {
+			if !allowsChatStoreIntent(policy) {
+				return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+			}
+			policy.Profile.PromptVersion, policy.Profile.OutputSchemaVersion = aicapability.StoreIntentPrompt, aicapability.StoreIntentSchema
+			policy.Profile.MaximumInputBytes = min(policy.Profile.MaximumInputBytes, 128<<10)
+			policy.Profile.MaximumOutputBytes = min(policy.Profile.MaximumOutputBytes, 16<<10)
+		}
 		ok = true
+	}
+	if input.Operation == aicapability.OperationAIWorkbenchStoreRoute && r.chatStoreOrganization == "" &&
+		(policy.Profile.PlatformTextPolicy() || platformMiniUSD(policy.Profile)) {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	if !ok {
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
@@ -339,7 +384,8 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		policy.Profile.AdapterKind != aicapability.GRSaiProductVisionAdapter && endpointDigest(m.BaseURL) != policy.AdmittedEndpointIdentityDigest {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
-	if input.Operation == aicapability.OperationProductAgentDecision && policy.Profile.UsesSharedMiniPolicy() && policy.Profile.BillingMode == aicapability.ModelUsageOnly {
+	if (input.Operation == aicapability.OperationProductAgentDecision || follow) &&
+		policy.Profile.UsesSharedMiniPolicy() && policy.Profile.BillingMode == aicapability.ModelUsageOnly {
 		template := credential.OfficialMiniTemplate
 		if policy.Profile.AdapterPolicyVersion == RegisteredCompatibleMiniPolicy {
 			template = credential.CompatibleMiniTemplate
@@ -496,6 +542,8 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 				p.PromptVersion == aicapability.PlainReplyPrompt && p.OutputSchemaVersion == aicapability.PlainReplyOutput
 		case aicapability.OperationProductContentDecision:
 			return p.PromptVersion == agentconfig.ContentPromptVersion && p.OutputSchemaVersion == agentconfig.ContentActionVersion
+		case aicapability.OperationAIWorkbenchStoreRoute:
+			return p.StoreIntentContract()
 		case aicapability.OperationProductAgentDecision:
 			return p.SharedProductTitleShape()
 		default:
@@ -646,6 +694,22 @@ var _ interface {
 	Resolve(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error)
 } = (*OrganizationRouteResolver)(nil)
 
+// The plain-only registration is authoritative but has no structured output
+// qualification. Never fall through to the planning/default account in that case.
+func allowsChatStoreIntent(policy RoutePolicy) bool {
+	p := policy.Profile
+	if p != policy.ShapeProfile() || p.OutputSchemaVersion != "ai-workbench-plan-decision-v1" ||
+		!ValidRouteProfile(p, aicapability.OperationAIWorkbenchChatPlan) {
+		return false
+	}
+	if p.BillingMode == aicapability.ModelUsageOnly {
+		return policy.CredentialOwner == "" && policy.TextPurposeSpendLimits == (aicapability.TextPurposeSpendLimits{}) &&
+			(p.OwnedPlainMini() || p.OwnedEnterpriseText())
+	}
+	return policy.CredentialOwner == credential.PlatformOwner && (p.PlatformMiniUSD() || p.PlatformEnterpriseText()) &&
+		policy.TextPurposeSpendLimits.MaximumCostMicros > 0 && policy.TextPurposeSpendLimits.MaximumMicropoints >= 0
+}
+
 func platformMiniUSD(p aicapability.ModelProfile) bool {
 	return p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && p.Currency == "USD"
 }
@@ -694,7 +758,8 @@ func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Opera
 		return false
 	}
 	if platformMiniUSD(p) {
-		if (operation != aicapability.OperationAIWorkbenchChatPlan && operation != aicapability.OperationProductContentDecision) || !p.PlatformMiniUSD() {
+		if (operation != aicapability.OperationAIWorkbenchChatPlan && operation != aicapability.OperationProductContentDecision &&
+			!(operation == aicapability.OperationAIWorkbenchStoreRoute && p.StoreIntentContract())) || !p.PlatformMiniUSD() {
 			return false
 		}
 	} else if p.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && (p.OfficialTariff.Channel != "openai-direct" || !p.CNYRatesCoverUSDTariff()) {

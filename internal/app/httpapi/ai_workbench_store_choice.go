@@ -39,7 +39,7 @@ func (p *workbenchStoreRouter) ReadOnlyStoreRouteReplay(command aiworkbench.Stor
 		return false
 	}
 	_, choice := storeRouteChoiceProfile(command)
-	return choice || p.choiceSelected(command.Scope.OrganizationID)
+	return choice || p.managedStoreIntent || p.choiceSelected(command.Scope.OrganizationID)
 }
 
 func (p *workbenchStoreRouter) choiceSelected(org string) bool {

@@ -61,6 +61,12 @@ func (a *productAgentApplication) authorizePlatformTextRound(ctx context.Context
 		round.input.Profile != input.Profile {
 		return review.ErrForbidden
 	}
+	return a.authorizeNativeWorkbenchRound(ctx, input, round, qualifiedRequest)
+}
+
+func (a *productAgentApplication) authorizeNativeWorkbenchRound(ctx context.Context, input aicapability.TextInputIdentity,
+	round platformTextTitleRound, qualifiedRequest func(agent.Request) bool,
+) error {
 	r := round.request
 	if !qualifiedRequest(r) || r.RuntimeVersion != agent.RuntimeADKNativeContentV1 {
 		return review.ErrForbidden

@@ -319,6 +319,15 @@ func (input TextInputIdentity) PlainMessages() []PlainReplyMessage {
 	return append(messages, PlainReplyMessage{"user", input.Prompt})
 }
 
+const (
+	StoreIntentPrompt = "ai-workbench-store-route-v1"
+	StoreIntentSchema = "ai-workbench-store-route-decision-v1"
+)
+
+func (p ModelProfile) StoreIntentContract() bool {
+	return p.PromptVersion == StoreIntentPrompt && p.OutputSchemaVersion == StoreIntentSchema
+}
+
 const PlainReplyHistoryLimit = 6
 const PlainReplyPrompt = "chat-plain-roles-v6"
 const PlainReplyOutput = "chat-plain-answer-v4"
@@ -377,7 +386,9 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	}
 	if input.Profile.PlatformTextPolicy() && (!input.Profile.UnifiedEnterpriseText() ||
 		input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 || input.ChatTextSkill ||
-		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision) {
+		input.Operation != OperationAIWorkbenchChatPlan && input.Operation != OperationProductContentDecision && input.Operation != OperationProductAgentDecision &&
+			!(input.Operation == OperationAIWorkbenchStoreRoute && input.Profile.StoreIntentContract() &&
+				input.Budget.AllocationVersion == MiniTextAllocationV1 && input.TaskBudget.ModelCalls == 1 && input.Budget.ModelCallsRemaining == 1)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	if input.Profile.AdapterPolicyVersion == OwnedDecisionPolicy {

@@ -453,6 +453,26 @@ it("hides old store counts when the same user rejoins with a new membership",asy
  await act(async()=>resolveNext({conversation,messages:[{...ref,currentStoreOverview:undefined,storeOverviewUnavailable:true}],proposals:[],before:""}));expect(await screen.findByText(/当前无权查看或店铺数据暂不可用/)).toBeInTheDocument();
 });
 
+it("keeps ordinary replies on one request when store classification is also ready", async () => {
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ fixture.context.aiWorkbenchStoreRouteReadiness="AVAILABLE";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async ({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true};
+  if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",userMessageId:operationId,assistantMessageId:"22222222-2222-4222-8222-222222222222",sourceSequence:1};
+  throw new Error("unexpected route");
+ });
+ render(tree());
+ const input=await screen.findByLabelText("需求");
+ await waitFor(()=>expect(input).toBeEnabled());
+ fireEvent.change(input,{target:{value:"介绍一下店铺管理"}});
+ fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+ await waitFor(()=>expect(input).toHaveValue(""));
+ const requests=fixture.request.mock.calls.map(([request])=>request).filter(r=>r.method==="POST");
+ expect(requests).toHaveLength(1);
+ expect(requests[0]).toMatchObject({route:"message",body:{plainReply:"chat-plain-reply-v2",content:"介绍一下店铺管理"}});
+});
+
 it("routes a general question only on send and retries the original key", async () => {
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};

@@ -47,7 +47,7 @@ func paidOpenAIFixture(t *testing.T) (*OrganizationRouteResolver, *changingPolic
 }
 
 func TestPlatformOpenAITextExecution(t *testing.T) {
-	for _, kind := range []string{"plan", "content", "scoped", "title", "plain", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
+	for _, kind := range []string{"plan", "content", "scoped", "title", "plain", "store", "fixed", "alias", "invalid", "retry", "wrong", "overflow", "missing", "reasoning", "audio", "tier", "limit", "unpriced", "zero", "revoked", "cap"} {
 		t.Run(kind, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", InvocationID: "invoke", Operation: ai.OperationAIWorkbenchChatPlan, System: "task", Prompt: "question"}
@@ -76,6 +76,11 @@ func TestPlatformOpenAITextExecution(t *testing.T) {
 			_, err = resolver.Resolve(t.Context(), bad)
 			require.Error(t, err)
 			require.Zero(t, reader.reads)
+			if kind == "store" {
+				resolver = resolver.WithChatStoreIntent("tenant")
+				in.Operation = ai.OperationAIWorkbenchStoreRoute
+				in.TaskBudget = ai.TextTaskBudget{Tokens: 20000, ModelCalls: 1, CostMicros: 61440, Currency: "USD"}
+			}
 			route, err := resolver.Resolve(t.Context(), in)
 			require.NoError(t, err)
 			in.Profile = route.Profile

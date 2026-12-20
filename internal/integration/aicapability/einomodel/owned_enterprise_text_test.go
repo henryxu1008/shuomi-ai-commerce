@@ -142,7 +142,7 @@ func TestSharedContentScopeDerivedOnly(t *testing.T) {
 
 func TestOwnedEnterpriseTextExecution(t *testing.T) {
 	for _, template := range []string{"openai", "mini", "bailian", "deepseek-official-chat-v1", "anthropic-official-messages-v1", "google-gemini-content-v1", "openrouter-chat-v1"} {
-		modes := []string{"plain", "plan", "content", "scoped", "title", "revoked", "drift"}
+		modes := []string{"plain", "plan", "content", "scoped", "title", "store", "revoked", "drift"}
 		if template == "openai" {
 			modes = append(modes, "alias")
 		}
@@ -165,6 +165,11 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 					in.Operation, in.AgentRunID = ai.OperationProductAgentDecision, "title"
 					live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = ai.ProductTitleProfilePrompt, ai.ProductTitleProfileOutput
 				}
+				if mode == "store" {
+					resolver = resolver.WithChatStoreIntent("tenant")
+					in.Operation = ai.OperationAIWorkbenchStoreRoute
+					in.TaskBudget = ai.TextTaskBudget{Tokens: 20000, ModelCalls: 1}
+				}
 				route, err := resolver.Resolve(t.Context(), in)
 				require.NoError(t, err)
 				require.Empty(t, route.CredentialOwner)
@@ -172,7 +177,7 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 				if mode == "scoped" {
 					in.Profile = agentconfig.ScopedContentProfile(in.Profile)
 				}
-				if mode == "plain" || mode == "content" || mode == "scoped" {
+				if mode == "plain" || mode == "content" || mode == "scoped" || mode == "store" {
 					in.Budget = ai.MiniTextBudget(in.Profile, 20000, 0, 1, 0)
 				}
 				quote, err := ai.QuoteText(in)

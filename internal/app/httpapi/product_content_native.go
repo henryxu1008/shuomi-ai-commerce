@@ -26,12 +26,13 @@ import (
 
 // A configured enterprise leaves the old title entry even while qualification is unavailable.
 func (a *productAgentApplication) formalTitleSelected(org string) bool {
-	return a.platformTextTitleSelected(org) ||
+	return a.managedAcquisitionTitle(org) || a.platformTextTitleSelected(org) ||
 		a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
 }
 
 func (a *productAgentApplication) hasFormalTitleAssembly() bool {
-	return a.config.BailianAcquisitionTitle != nil ||
+	return len(a.config.AllowedOrganizationIDs) == 1 && a.managedChatProductOrganization(a.config.AllowedOrganizationIDs[0]) ||
+		a.config.BailianAcquisitionTitle != nil ||
 		a.config.PlatformChannels != nil && a.config.PlatformChannels.IsolatedPlatformTextTitle != nil
 }
 
@@ -112,6 +113,10 @@ func (a *productAgentApplication) qualifiesFormalTitle(ctx context.Context, org 
 }
 
 func (a *productAgentApplication) currentFormalTitle(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
+	if a.managedAcquisitionTitle(org) {
+		p, err := a.currentManagedAcquisitionTitle(ctx, org)
+		return p, aicapability.SharedPlatformSendPolicy{}, err
+	}
 	if a.platformTextTitleSelected(org) {
 		profile, policy, err := a.config.PlatformChannels.ReadPlatformTextTitle(ctx, org)
 		if err != nil {
@@ -159,7 +164,7 @@ func (a *productAgentApplication) nativeContentAvailable(org string, selection r
 	if selection.DescriptionOnly() {
 		return a.platformTextDescriptionSelected(org) || a.isolatedNativeDescriptionAvailable()
 	}
-	return a.hasFormalTitleAssembly() || a.isolatedNativeTitleAvailable()
+	return a.formalTitleSelected(org) || a.isolatedNativeTitleAvailable()
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -241,6 +246,12 @@ func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context
 		current, policy, err := a.currentFormalNativeContent(ctx, p.Scope.OrganizationID, p.ContentSelection)
 		if err != nil || current != profile {
 			return aiworkbench.ErrUnavailable
+		}
+		if current.IsSharedProductTitle() {
+			if current.BillingMode == aicapability.ModelUsageOnly {
+				return nil
+			}
+			return a.checkNativeTitleBalance(ctx, agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID})
 		}
 		payer, ok := a.config.Ledger.(interface {
 			CheckSharedPlatformDispatch(context.Context, aicapability.SharedPlatformSendPolicy) error
@@ -443,6 +454,9 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 		_, err = a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true)
 		return err
 	}
+	if snap.ExecutionModelProfile.IsSharedProductTitle() {
+		return a.generateManagedAcquisitionTitle(ctx, executor, in, member, snap, task, messages, validateTerminal, beforeSend)
+	}
 	admitSpend := func(sendCtx context.Context) error { return a.checkNativeTitleBalance(sendCtx, member) }
 	admission := governed.NativeProductContentAdmission{AdmitSpend: admitSpend, BeforeSend: beforeSend, ValidateTerminal: validateTerminal}
 	if a.formalNativeContentSelected(member.OrganizationID, snap.Request.ContentSelection) {
@@ -499,6 +513,7 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 }
 
 type workbenchContentUsageReceipt struct {
+	singleRound         bool
 	InvocationID        string `json:"invocationId"`
 	UsageKnown          bool   `json:"usageKnown"`
 	SettlementConfirmed bool   `json:"settlementConfirmed"`
@@ -534,6 +549,9 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 	frozen.ConfigurationSnapshotRef = request.ConfigurationSnapshotRef
 	if frozen != request {
 		return nil, aiworkbench.ErrUnavailable
+	}
+	if agentconfig.NativeTitleWorkbenchRequest(request) && snapshot.ExecutionModelProfile.IsSharedProductTitle() {
+		return a.readManagedTitleReceipt(ctx, identity, run.State.RunID, snapshot.ExecutionModelProfile)
 	}
 	if !request.RuntimeVersion.UsesNativeContentADK() {
 		return a.readUncertainDecisionUsage(ctx, identity, task, run.State)
@@ -624,7 +642,7 @@ func canResumeWorkbenchContent(run agent.State, receipts []workbenchContentUsage
 	}
 	for _, receipt := range receipts {
 		notSent, found := original[receipt.InvocationID]
-		if !found || notSent != receipt.NotSent || (!receipt.NotSent && !receipt.SettlementConfirmed) {
+		if receipt.singleRound || !found || notSent != receipt.NotSent || (!receipt.NotSent && !receipt.SettlementConfirmed) {
 			return false
 		}
 		delete(original, receipt.InvocationID)

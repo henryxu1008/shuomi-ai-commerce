@@ -223,7 +223,7 @@ func TestPresetGuardRejectsAmbiguousUsageAndChangedRequests(t *testing.T) {
 
 func TestPresetTextPlanChatAndContent(t *testing.T) {
 	for _, template := range []string{"deepseek-official-chat-v1", "anthropic-official-messages-v1", "google-gemini-content-v1", "minimax-cn-chat-v1", "openrouter-chat-v1"} {
-		for _, mode := range []string{"plan", "content", "title", "chat", "wrong-model", "missing", "wrong-reply", "revoked", "cap"} {
+		for _, mode := range []string{"plan", "content", "title", "chat", "store", "wrong-model", "missing", "wrong-reply", "revoked", "cap"} {
 			t.Run(template+"/"+mode, func(t *testing.T) {
 				resolver, live, reader := presetFixture(t, template)
 				in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", InvocationID: "invoke", Operation: ai.OperationAIWorkbenchChatPlan, System: "task", Prompt: "question"}
@@ -249,12 +249,17 @@ func TestPresetTextPlanChatAndContent(t *testing.T) {
 					in.Operation, in.AgentRunID = ai.OperationProductAgentDecision, "title-run"
 					live.policy.Profile.PromptVersion, live.policy.Profile.OutputSchemaVersion = "product-title-agent-v1", "product-title-action-v1"
 				}
+				if mode == "store" {
+					resolver = resolver.WithChatStoreIntent("tenant")
+					in.Operation = ai.OperationAIWorkbenchStoreRoute
+					in.TaskBudget = ai.TextTaskBudget{Tokens: 20000, ModelCalls: 1, CostMicros: 61440, Currency: "USD"}
+				}
 				route, err := resolver.Resolve(t.Context(), in)
 				require.NoError(t, err)
 				require.Equal(t, 1, reader.special)
 				require.Zero(t, reader.reads)
 				in.Profile = route.Profile
-				if mode == "chat" {
+				if mode == "chat" || mode == "store" {
 					in.Budget = ai.MiniTextBudget(in.Profile, 20000, 61440, 1, 10000000)
 				}
 				q, err := ai.QuoteText(in)

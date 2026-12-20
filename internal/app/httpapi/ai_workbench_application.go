@@ -334,7 +334,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		app: app, routes: resolver, executor: executor, allowed: storeRouteAllowed,
 		invocationLedger: a.config.Ledger, points: a.points, pointAccountingDB: a.config.PointAccountingDB,
 	}
-	if err := router.configureChoice(cfg, a.config.PlatformChannels, a.textAdmission); err != nil {
+	if err := router.configureStoreRoute(cfg); err != nil {
 		return nil, err
 	}
 	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}
