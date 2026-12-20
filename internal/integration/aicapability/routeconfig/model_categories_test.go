@@ -67,6 +67,20 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []ModelAbilities{{Model: "shared-model", Abilities: []string{"editing"}}}, platform[0].ModelAbilities)
 
+	// Classification survives loss of test eligibility. Neither of these
+	// states may produce an actionable provider or a new test receipt.
+	s.TextTests.cfg.Until = time.Now().Add(-time.Minute)
+	expired, err := s.List(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, expired[0].TextProvider)
+	require.Equal(t, platform[0].ModelAbilities, expired[0].ModelAbilities)
+	s.TextTests.cfg = cfg
+	disabled := platform[0]
+	disabled.Connection.Enabled = false
+	disabled.TextProvider = s.textProvider(disabled.Connection)
+	require.Nil(t, disabled.TextProvider)
+	require.Equal(t, platform[0].ModelAbilities, s.platformModelAbilities(t.Context(), disabled))
+
 	input := &EnterpriseBailianDraftInput{ExpectedRevision: d.NoRevision, ExpectedCredentialRevision: 5, Model: "shared-model"}
 	writer := &ownedGRSaiVersions{reader, f.scopedDirectoryStore[org]}
 	s.Writer = writer

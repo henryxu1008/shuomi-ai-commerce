@@ -6,6 +6,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
@@ -70,13 +71,17 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 		add(draft.Saved.Model, draft.Saved.Version, "model-draft", false)
 	}
 	var categories map[string][]string
-	if v.TextProvider != nil {
+	// Test eligibility can expire, but the same registered account still
+	// has a public catalog and previously published model capabilities.
+	template := c.Registration.Template
+	_, preset := providerpreset.PlatformTextProfile(template)
+	if (template == cred.OfficialMiniTemplate || template == providerpreset.PlatformBailianTextSetup || preset) && c.Registration.Matches(m) {
 		categories = s.modelCategories(ctx, models)
 	}
 	var out []ModelAbilities
 	for _, row := range models {
 		a := categories[row.target.model]
-		if v.TextProvider == nil && row.text {
+		if len(a) == 0 && row.text {
 			a = []string{"text"}
 		}
 		if len(a) > 0 {
@@ -90,19 +95,22 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 // credential-free source documents can be shared across accounts.
 func (s *PlatformChannels) modelCategories(ctx context.Context, models []categoryModel) map[string][]string {
 	out := map[string][]string{}
-	if len(models) == 0 || s.TextTests == nil {
+	if len(models) == 0 {
 		return out
 	}
 	m := models[0].target.meta
 	var publication d.ModelAbilityPublication
-	if m.OrganizationID == cred.PlatformOwner {
+	if m.OrganizationID == cred.PlatformOwner && s.Reader != nil {
 		publication, _, _ = currentAbilities(ctx, s.Reader, m.ConnectionID)
 	}
 	ids := make([]string, 0, len(models))
 	for _, row := range models {
 		ids = append(ids, row.target.model)
 	}
-	hints := s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
+	var hints map[string]DirectoryHint
+	if s.TextTests != nil {
+		hints = s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
+	}
 	for _, row := range models {
 		t := row.target
 		if t.meta != m || ctx.Err() != nil {
@@ -123,7 +131,7 @@ func (s *PlatformChannels) modelCategories(ctx context.Context, models []categor
 		// This preliminary evidence does not prove that current pricing or
 		// publication still allows use. The detail operation checks both.
 		proof := func(kind string) bool {
-			if s.TextTests.ledger == nil {
+			if s.TextTests == nil || s.TextTests.ledger == nil || !m.Enabled || !m.KeyPresent {
 				return false
 			}
 			p, e := s.TextTests.abilityProof(ctx, s.withAbility(t, kind), nil)
