@@ -10,6 +10,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { baseSchema,basesSchema,sourcesSchema,previewSchema,resultSchema,knowledgeRequest,KnowledgeError,type KnowledgeScope,type KnowledgeSource } from "@/lib/api/knowledge";
+import { notifyKnowledgeDisabled } from "../task-center/knowledge-citations";
 import { OriginalFileRemoval } from "./original-file-removal";
 import {workbenchViewPage} from "../console/workbench-view-nav";
 import { KnowledgeNavigation } from "./knowledge-navigation";
@@ -88,7 +89,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const result=await read("knowledge-sources/"+currentPreview!.id+"/revisions/"+revision+"/preview",previewSchema,signal);
  if(result.revisionId!==revision)throw new KnowledgeError("INVALID_UPSTREAM_RESPONSE");return result;
  },enabled:readable && !!currentPreview && base.data?.state==="ACTIVE",retry:false,gcTime:0,staleTime:0,refetchInterval:5000});
- const mutation=useMutation({mutationKey:[...key,"mutation"],retry:false,mutationFn:(command:Intent)=>knowledgeRequest(scope,command.path,resultSchema,command.init),onSuccess:async(result)=>{
+ const mutation=useMutation({mutationKey:[...key,"mutation"],retry:false,mutationFn:(command:Intent)=>knowledgeRequest(scope,command.path,resultSchema,command.init),onSuccess:async(result,command)=>{
+ if(command.path.endsWith("/disable"))notifyKnowledgeDisabled();
  setIntent(null);setMessage("操作已保存。");setEditing(false);setName("");clearFile();setSourceName("");setReplacement(null);setPreview(null);
  if(result.knowledgeBase && baseId)client.setQueryData([...readKey,"base",baseId],result.knowledgeBase);
  await client.invalidateQueries({queryKey:key});

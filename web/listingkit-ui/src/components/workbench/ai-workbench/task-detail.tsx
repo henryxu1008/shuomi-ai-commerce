@@ -100,7 +100,10 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
           {item.taskSelection?<><div><dt>任务对象</dt><dd>{item.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 {item.taskSelection.subject.catalogVersion}</dd></div><div><dt>处理内容</dt><dd>{contentSelectionLabel(item.taskSelection.parameters)}</dd></div></>:<div><dt>目标平台</dt><dd>{item.productDetailsAvailable ? item.targetPlatform : "不可用"}</dd></div>}
           <div><dt>创建时间</dt><dd><time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString("zh-CN")}</time></dd></div>
         </dl>
-        <KnowledgeCitations knowledge={item.knowledge} />
+        {!task.isFetching && <KnowledgeCitations key={taskId} knowledge={item.knowledge} read={async signal => {
+          const fresh = await requestAIWorkbench({ route:"task-read", method:"GET", path:`tasks/${taskId}`, scope, signal });
+          return fresh.task.id === taskId && !fresh.task.historyUnavailable ? fresh.task.knowledge : undefined;
+        }} />}
       </details>
       <details className={styles.disclosure}><summary>更多信息</summary><dl className={styles.records}>
         <dt>企业</dt><dd>当前企业</dd><dt>商品标识</dt><dd>{item.productDetailsAvailable ? item.productKey || "暂无商品标识" : "当前无权查看"}</dd>

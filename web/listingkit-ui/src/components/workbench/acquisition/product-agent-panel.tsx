@@ -90,7 +90,7 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     // Public normalized command only; protected Knowledge payload and authority
     // stay with the server. Explicit replay never replaces an uncertain key.
     const [intent,setIntent]=useState<StartIntent|null>(initialStart);
-    const authorizationKey=JSON.stringify([[...context.roles].sort(),[...context.permissions].sort()]);
+    const authorizationKey=JSON.stringify([context.effectiveMemberId,[...context.roles].sort(),[...context.permissions].sort()]);
     const [authority,setAuthority]=useState({authorizationKey,generation:0});
     const generation=authority.authorizationKey===authorizationKey?authority.generation:authority.generation+1;
     if(authority.authorizationKey!==authorizationKey)setAuthority({authorizationKey,generation});
@@ -115,6 +115,14 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     const active = useRef(true), inFlight = useRef(false), abort = useRef<AbortController | null>(null);
     useEffect(() => { active.current = true; return () => { active.current = false; abort.current?.abort(); }; }, []);
     useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
+    async function requestRun(action: "start" | "read" | "resume" | "review", requestKey: string, signal: AbortSignal, start?: StartIntent | null) {
+        const next = await requestProductAgent(action, operationId, requestKey, { userId, organizationId }, signal, result?.revision, feedback, start?.targetPlatform??platform,start?.knowledgeSelection?.knowledgeBaseId,start?.templateSelection,start?.expectedModeRevision,start&&"contentSelection" in start?start.contentSelection:content?selection:undefined,kind,start&&"skillSelection" in start?start.skillSelection:undefined,ownSource?{source:(start as StartIntent|null)?.ownSource}:undefined,!!imageTranslation);
+        // All result reads, including knowledge rechecks, stay bound to this run.
+        if (!("proposalId" in next) && (next.productKey !== productKey || platform && next.targetPlatform !== platform ||
+            result && (next.runId !== result.runId || next.catalogVersion !== result.catalogVersion || next.publicationId !== result.publicationId)))
+            throw new ProductAgentError("AGENT_CONFLICT");
+        return next;
+    }
     async function execute(action: "start" | "read" | "resume" | "review",knowledgeBaseId?:string,method?:SkillSelection) {
         const start:StartIntent|null|undefined=action==="start"?intent??(ownSource?ownContentStartRequestSchema:content?contentAgentStartRequestSchema:agentStartRequestSchema).safeParse({expectedModeRevision:executionMode.data?.revision,targetPlatform:platform,...(imageTranslation?{manualReviewOnly:true}:{}),...(ownSource?{ownSource}:{}),...(template?{templateSelection:{templateId:template.templateId,revision:template.version}}:{}),...(knowledgeBaseId?{knowledgeSelection:{knowledgeBaseId}}:{}),...(content?{contentSelection:selection}:{}),...(method?{skillSelection:method}:{})}).data:null;
         if (inFlight.current || !active.current || action === "start" && !start)
@@ -152,7 +160,7 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
         setFailure("");
         setReconfirmable(false);
         try {
-            const next = await requestProductAgent(action, operationId, requestKey, { userId, organizationId }, controller.signal, result?.revision, feedback, start?.targetPlatform??platform,start?.knowledgeSelection?.knowledgeBaseId,start?.templateSelection,start?.expectedModeRevision,start&&"contentSelection" in start?start.contentSelection:content?selection:undefined,kind,start&&"skillSelection" in start?start.skillSelection:undefined,ownSource?{source:(start as StartIntent|null)?.ownSource}:undefined,!!imageTranslation);
+            const next = await requestRun(action,requestKey,controller.signal,start);
             if (!active.current)
                 return;
             if ("proposalId" in next) {
@@ -160,12 +168,6 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
                 imageTranslation?.onReview(next.proposalId);
                 return;
             }
-            // The immutable acquisition receipt may precede an adopted Catalog
-            // head. The API verifies operation/request identity; retain a known
-            // run's exact base as well as the page's product and selected platform.
-            if (next.productKey !== productKey || platform && next.targetPlatform !== platform ||
-                result && (next.runId !== result.runId || next.catalogVersion !== result.catalogVersion || next.publicationId !== result.publicationId))
-                throw new ProductAgentError("AGENT_CONFLICT");
             setPlatform(next.targetPlatform);
             if(next.reviewId){setProposal(next.reviewId);imageTranslation?.onReview(next.reviewId)}
             setResult({...next,knowledgeGeneration:generation});
@@ -198,7 +200,11 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
         <Input id="agent-feedback" value={feedback} onChange={e => setFeedback(e.target.value)} disabled={busy}/>
         <Button disabled={busy || !feedback.trim()} onClick={() => void execute("resume")}>继续本次诊断</Button>
     </>;
-    const knowledgeCitations = result && <KnowledgeCitations knowledge={result.knowledge&&(!knowledgeReadable||result.knowledgeGeneration!==generation)?{status:"unavailable",originAgentRunId:result.knowledge.originAgentRunId,citations:[]}:result.knowledge}/>;
+    const knowledgeCitations = result && !busy && <KnowledgeCitations key={JSON.stringify([key,generation,result.revision])} read={async signal => {
+        const fresh = await requestRun("read",key,signal);
+        if ("proposalId" in fresh || fresh.revision !== result.revision) return;
+        return fresh.knowledge;
+    }} knowledge={result.knowledge&&(!knowledgeReadable||result.knowledgeGeneration!==generation)?{status:"unavailable",originAgentRunId:result.knowledge.originAgentRunId,citations:[]}:result.knowledge}/>;
     const stopReason = result?.stopReason ? reasons[result.stopReason] ?? "本次运行已停止" : undefined;
     const unresolved = result?.unresolved?.length ? <ul>{result.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul> : null;
     const steps = result && <ol>{result.steps.map(step => <li key={step.step}>{step.step}：{step.tool || "文本模型"} · {step.callId}</li>)}</ol>;
