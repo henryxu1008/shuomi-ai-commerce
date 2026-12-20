@@ -28,6 +28,108 @@ it("refreshes an externally renamed and disabled base alongside its sources",asy
  expect(screen.getByText("知识库已停用")).toBeVisible();expect(screen.queryByText("已保存正文")).not.toBeInTheDocument();
  for(const name of ["编辑名称","停用知识库","上传资料","重新上传","预览"])expect(screen.queryByRole("button",{name})).not.toBeInTheDocument();unmount();
 });
+async function editKnowledgeName() {
+ vi.useFakeTimers();
+ const state = { current: base, scope: context, readStatus: 200, responses: [] as number[] };
+ const writes: {key:string|null;cas:string|null;body:string}[] = [];
+ const flush = async (ms=30) => act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(state.scope);
+  if(url.endsWith("/sources"))return Response.json({items:[]});
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(init?.method==="PUT"){
+   const headers=new Headers(init.headers);
+   const write={key:headers.get("Idempotency-Key"),cas:headers.get("If-Match"),body:String(init.body)};
+   writes.push(write);
+   const status=state.responses.shift();
+   if(status===503)return Response.json({code:"OUTCOME_UNKNOWN"},{status});
+   if(status===403)return Response.json({code:"PERMISSION_DENIED"},{status});
+   if(status!==200 && write.cas!=='"'+state.current.version+'"')return Response.json({code:"KNOWLEDGE_CONFLICT"},{status:409});
+   return Response.json({knowledgeBase:{...state.current,name:JSON.parse(write.body).name}});
+  }
+  if(state.readStatus!==200)return Response.json({code:"KNOWLEDGE_UNAVAILABLE"},{status:state.readStatus});
+  return Response.json(state.current);
+ }));
+ const unmount=mount(baseId,true); await flush();
+ const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
+ click("编辑名称");
+ const input=screen.getByLabelText("知识库名称") as HTMLInputElement;
+ fireEvent.change(input,{target:{value:"甲的草稿"}});
+ return {state, writes, input, click, flush, unmount};
+}
+
+it.each(["poll","conflict"])("protects an open rename against a competing update discovered by %s", async scenario=>{
+ const {state,writes,input,click,flush,unmount}=await editKnowledgeName();
+ state.current={...base,name:"乙的新名称",version:2};
+ if(scenario==="poll")await flush(5010);
+ else {click("保存");await flush();expect(writes[0].cas).toBe('"1"');}
+ expect(screen.getByRole("heading",{name:"乙的新名称"})).toBeVisible();
+ expect(input).toHaveValue("甲的草稿");
+ fireEvent.submit(input.form!);await flush();
+ expect(writes).toHaveLength(scenario==="poll"?0:1);
+ expect(screen.getByRole("button",{name:"保存"})).toBeDisabled();
+ click("按最新版本继续编辑");
+ expect(input).toHaveValue("甲的草稿");
+ const before=writes.length;
+ click("保存");await flush();
+ expect(writes).toHaveLength(before+1);
+ expect(writes[before].cas).toBe('"2"');
+ expect(JSON.parse(writes[before].body)).toEqual({name:"甲的草稿"});
+ if(before)expect(writes[before].key).not.toBe(writes[0].key);
+ expect(screen.getByText("操作已保存。")).toBeVisible();
+ unmount();
+});
+
+it.each(["disabled","read error","different base"])("blocks a new rename after %s without discarding the draft",async scenario=>{
+ const {state,writes,input,flush,unmount}=await editKnowledgeName();
+ if(scenario==="disabled")state.current={...base,state:"DISABLED",version:2};
+ if(scenario==="read error")state.readStatus=503;
+ if(scenario==="different base")state.current={...base,id:sourceId};
+ await flush(5010);
+ expect(input).toHaveValue("甲的草稿");
+ fireEvent.submit(input.form!);await flush();
+ expect(writes).toHaveLength(0);
+ expect(screen.getByRole("button",{name:"保存"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"按最新版本继续编辑"})).toBeNull();
+ unmount();
+});
+
+it("retains an unconfirmed rename with the exact input and version after a poll and denied check",async()=>{
+ const {state,writes,input,click,flush,unmount}=await editKnowledgeName();
+ state.responses=[503,403,200];
+ click("保存");await flush();
+ expect(writes[0].cas).toBe('"1"');
+ expect(writes[0].key).toBeTruthy();
+ state.current={...base,version:2,name:"甲的草稿"};
+ await flush(5010);
+ expect(input).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"按最新版本继续编辑"})).toBeNull();
+ click("重试同一次操作");await flush();
+ click("重试同一次操作");await flush();
+ expect(writes).toEqual([writes[0],writes[0],writes[0]]);
+ expect(screen.getByText("操作已保存。")).toBeVisible();
+ unmount();
+});
+
+it("saves the rename at the opened version after an unchanged poll",async()=>{
+ const {writes,click,flush,unmount}=await editKnowledgeName();
+ await flush(5010);
+ click("保存");await flush();
+ expect(writes).toHaveLength(1);
+ expect(writes[0].cas).toBe('"1"');
+ expect(screen.getByText("操作已保存。")).toBeVisible();
+ unmount();
+});
+
+it("clears a rename draft on a change of organization",async()=>{
+ const {state,writes,click,flush,unmount}=await editKnowledgeName();
+ state.scope={...context,effectiveOrganizationId:"org-b"};
+ click("更新企业授权");await flush();
+ expect(screen.queryByDisplayValue("甲的草稿")).toBeNull();
+ expect(writes).toHaveLength(0);
+ unmount();
+});
+
 function RefreshContext(){const context=useWorkbenchContext();return <button onClick={()=>void context.retry()}>更新企业授权</button>;}
 function mount(baseId?:string,refresh=false,client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}})){const view=render(<QueryClientProvider client={client}><WorkbenchContextProvider><OrganizationSwitcher/>{refresh?<RefreshContext/>:null}<KnowledgePage baseId={baseId}/></WorkbenchContextProvider></QueryClientProvider>);return ()=>{view.unmount();client.clear();};}
 it.each(["listingkit_operator","listingkit_viewer","admin",""])("hides creation for current organization role %s even with admin in another organization",async(role)=>{
