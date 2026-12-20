@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { baseSchema,basesSchema,sourcesSchema,previewSchema,resultSchema,knowledgeRequest,KnowledgeError,type KnowledgeScope,type KnowledgeSource } from "@/lib/api/knowledge";
 import { OriginalFileRemoval } from "./original-file-removal";
 import {workbenchViewPage} from "../console/workbench-view-nav";
+import { originalFilesSchema, type OriginalFileSummary } from "@/lib/api/knowledge";
 import { KnowledgeNavigation } from "./knowledge-navigation";
 import { KnowledgeListLayout, enterpriseKnowledgeDescription as description } from "./knowledge-list-layout";
 import "./knowledge.css";
@@ -131,6 +132,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  </>:<>
  {base.isPending?<ConsoleState kind="loading" title="正在读取知识库" />:null}
  {base.data && !active?<ConsoleState kind="unavailable" title="知识库已停用">资料正文已停止读取。</ConsoleState>:null}
+ {base.data && canManage?<OriginalFileHistory baseId={baseId} active={active} scope={scope} readKey={readKey}
+ onAuthorityError={error=>{if(isAuthorityFailure(error))setAuthorityError(error);}} />:null}
  {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">有效资料 {selectedCount}/4 · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用知识库后将无法读取资料正文，且无法恢复。是否继续？"))run("knowledge-bases/"+baseId+"/disable","POST",undefined,base.data!.version);}}>停用知识库</Button><Button disabled={busy || selectedCount>=4 || sources.isPending || !!sources.error} onClick={()=>{setReplacement(null);clearFile();setEditing(false);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
  {canManage?<div className="knowledge-upload"><label htmlFor="knowledge-upload">{replacement?"替换："+replacement.name:"上传新资料"}</label><input id="knowledge-upload" ref={fileInput} type="file" accept=".txt,.md,.markdown,.pdf,.docx" disabled={busy || (!replacement && selectedCount>=4)} onChange={e=>{const selected=e.target.files?.[0]??null;setFile(selected);if(!replacement)setSourceName([...selected?.name??""].slice(0,120).join(""));}} />
  {!replacement?<><label htmlFor="knowledge-source-name">资料名称</label><Input id="knowledge-source-name" disabled={busy} value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="最多 120 个字符" /></>:null}
@@ -138,9 +141,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  {sources.isPending?<ConsoleState kind="loading" title="正在读取资料" />:sources.error?<ConsoleState kind="error" title={errorMessage(sources.error)}><Button onClick={()=>void sources.refetch()}>重新读取</Button></ConsoleState>:sources.data?.items.length===0?<ConsoleState kind="empty" title="尚未上传资料" />:null}
  <div className="knowledge-source-list">{sources.data?.items.map(source=>{
  const latest=source.latestRevision,readable=source.currentReadableRevision,isActive=source.state==="ACTIVE",processing=latest && ["ADMITTED","OBJECT_STORED","PROCESSING"].includes(latest.state);
- // Source polling observes the revision finishing even when the disabled source version stays the same.
- const canCheckOriginal=canManage && source.state==="DISABLED" && !processing;
- return <article className="knowledge-source" key={source.id}><div className="knowledge-source-row"><div className="knowledge-source-copy"><h3>{isActive?source.name:"已停用资料"}</h3>{isActive && latest?<><p className="console-description">最新版本 v{latest.number} · {latest.filename} · {date(latest.updatedAt)}</p>{readable && readable.id!==latest.id?<p className="console-description">当前仍可读取 v{readable.number}，新版本尚未替换旧正文。</p>:null}<span className="knowledge-status" data-state={latest.state}>{stateLabels[latest.state]}</span>{latest.failure || latest.warning?<p className="knowledge-reason">{reasons[latest.failure??latest.warning??""]??"文件处理未完成，请检查资料后重试。"}</p>:null}</>:null}</div><div className="knowledge-actions">{isActive?<><Button variant="outline" disabled={!readable} onClick={()=>setPreview(source)}>预览{readable && latest && readable.id!==latest.id?"旧版本":""}</Button>{canManage?<><Button variant="outline" disabled={busy || !!processing} onClick={()=>{setReplacement(source);clearFile();document.getElementById("knowledge-upload")?.focus();}}>重新上传</Button><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用后将无法读取此资料正文，且无法恢复。是否继续？"))run("knowledge-sources/"+source.id+"/disable","POST",undefined,source.version);}}>停用</Button></>:null}</>:<span className="knowledge-status">已停用</span>}</div></div>{canCheckOriginal ? <OriginalFileRemoval key={source.version} scope={scope} sourceId={source.id} onAuthorityError={error=>{if(isAuthorityFailure(error))setAuthorityError(error);}} /> : null}</article>;
+ return <article className="knowledge-source" key={source.id}><div className="knowledge-source-row"><div className="knowledge-source-copy"><h3>{isActive?source.name:"已停用资料"}</h3>{isActive && latest?<><p className="console-description">最新版本 v{latest.number} · {latest.filename} · {date(latest.updatedAt)}</p>{readable && readable.id!==latest.id?<p className="console-description">当前仍可读取 v{readable.number}，新版本尚未替换旧正文。</p>:null}<span className="knowledge-status" data-state={latest.state}>{stateLabels[latest.state]}</span>{latest.failure || latest.warning?<p className="knowledge-reason">{reasons[latest.failure??latest.warning??""]??"文件处理未完成，请检查资料后重试。"}</p>:null}</>:null}</div><div className="knowledge-actions">{isActive?<><Button variant="outline" disabled={!readable} onClick={()=>setPreview(source)}>预览{readable && latest && readable.id!==latest.id?"旧版本":""}</Button>{canManage?<><Button variant="outline" disabled={busy || !!processing} onClick={()=>{setReplacement(source);clearFile();document.getElementById("knowledge-upload")?.focus();}}>重新上传</Button><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用后将无法读取此资料正文，且无法恢复。是否继续？"))run("knowledge-sources/"+source.id+"/disable","POST",undefined,source.version);}}>停用</Button></>:null}</>:<span className="knowledge-status">已停用</span>}</div></div></article>;
  })}</div></Card>:null}
  {active && currentPreview?<Card className="knowledge-preview" role="region" aria-label="资料正文预览"><div className="knowledge-panel-header"><h2>{currentPreview.name} · v{currentPreview.currentReadableRevision!.number}</h2><Button variant="outline" onClick={()=>setPreview(null)}>关闭预览</Button></div>{text.isPending?<p role="status">正在读取正文</p>:text.error?<p role="alert">{errorMessage(text.error)}</p>:text.data?<>{text.data.warning?<p className="knowledge-reason">{reasons[text.data.warning]??"正文部分提取，请检查内容。"}</p>:null}<pre>{text.data.text}</pre></>:null}</Card>:null}
  </>}
@@ -149,4 +150,49 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  return <ConsolePage className={workbenchViewPage} title={base.data?.name??"知识库"} description={description} breadcrumbs={[...mineBreadcrumbs,{label:base.data?.name??"资料"}]} actions={actions}>
    <KnowledgeNavigation current="mine" enterpriseAvailable/>{content}
  </ConsolePage>;
+}
+
+
+function OriginalFileHistory({baseId,active,scope,readKey,onAuthorityError}:{
+ baseId:string; active:boolean; scope:KnowledgeScope; readKey:readonly unknown[]; onAuthorityError:(error:unknown)=>void;
+}) {
+ const [page,setPage]=useState(1);
+ const [selected,setSelected]=useState<OriginalFileSummary|null>(null);
+ const size=20;
+ const history=useQuery({
+  queryKey:[...readKey,"original-files",baseId,page],
+  queryFn:async({signal})=>{
+   try {
+    const result=await knowledgeRequest(scope,"knowledge-bases/"+baseId+"/original-files?page="+page+"&pageSize="+size,originalFilesSchema,{signal});
+    if(result.knowledgeBaseId!==baseId || result.pagination.page!==page || result.pagination.pageSize!==size)throw new KnowledgeError("INVALID_UPSTREAM_RESPONSE");
+    return result;
+   }catch(error){if(!signal.aborted)onAuthorityError(error);throw error;}
+  },
+  retry:false,gcTime:0,
+  refetchInterval:query=>query.state.error instanceof KnowledgeError && query.state.error.status===404?false:5000,
+ });
+ if(history.error instanceof KnowledgeError && history.error.status===404)return null;
+ if(!history.data && !history.error)return null;
+ const items=history.data?.items.filter(item=>active || item.operationId)??[];
+ // Keep the current operation visible if its receipt moves it off this page.
+ const pinned=selected && (active || selected.operationId) && !items.some(item=>item.sourceId===selected.sourceId)?selected:null;
+ if(!history.error && !items.length && !pinned && page===1)return null;
+ const changePage=(next:number)=>{setSelected(null);setPage(next);};
+ return <Card className="knowledge-sources">
+  <div className="knowledge-panel-header"><h2>已停用资料的原文件</h2>
+    <Button variant="outline" disabled={history.isFetching} onClick={()=>void history.refetch()}>刷新原文件状态</Button>
+  </div>
+  {history.error?<p role="alert">暂时无法更新原文件状态，请稍后刷新。</p>:null}
+  <div className="knowledge-source-list">
+   {(pinned?[pinned,...items]:items).map(item=><OriginalFileRemoval key={item.sourceId}
+     scope={scope} sourceId={item.sourceId} summary={item===pinned?undefined:item}
+     selected={item.sourceId===selected?.sourceId} select={()=>setSelected(item)}
+     onAuthorityError={onAuthorityError} refresh={()=>void history.refetch()} />)}
+  </div>
+  {history.data && (page>1 || history.data.pagination.total>size)?<div className="knowledge-pagination">
+   <Button variant="outline" disabled={page===1} onClick={()=>changePage(page-1)}>上一页</Button>
+   <span>第 {page} 页 · 共 {history.data.pagination.total} 份</span>
+   <Button variant="outline" disabled={page*size>=history.data.pagination.total} onClick={()=>changePage(page+1)}>下一页</Button>
+  </div>:null}
+ </Card>;
 }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { KnowledgeError, knowledgeRequest, originalFileSchema, type KnowledgeScope, type OriginalFile } from "@/lib/api/knowledge";
+import { KnowledgeError, knowledgeRequest, originalFileSchema, type KnowledgeScope, type OriginalFile, type OriginalFileSummary } from "@/lib/api/knowledge";
 
 type Intent = { key: string; file: OriginalFile };
 
@@ -54,7 +54,15 @@ const copy = {
   released: ["已释放", "", "该资料保持停用，操作记录可核对。"],
 };
 
-export function OriginalFileRemoval({ scope, sourceId, onAuthorityError }: {
+// A concurrent administrator may have advanced this operation while a POST
+// response was in flight. Never replace a newer persisted stage with an older one.
+const progress = { FENCED: 1, DELETE_DISPATCHED: 2, OBJECT_ABSENCE_PROVEN: 3, RELEASED: 4 };
+
+export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary, selected, select, refresh }: {
+  summary?: OriginalFileSummary;
+  selected?: boolean;
+  select?: () => void;
+  refresh?: () => void;
   scope: KnowledgeScope;
   sourceId: string;
   onAuthorityError: (error: unknown) => void;
@@ -74,19 +82,23 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError }: {
   const read = (signal: AbortSignal) => knowledgeRequest(scope, path, originalFileSchema, { signal });
   const current = useQuery({
     queryKey,
+    enabled: !summary || (!!selected && !summary.operationId),
     queryFn: async ({ signal }) => {
       try { return await read(signal); }
       catch (error) { if (!signal.aborted) onAuthorityError(error); throw error; }
     },
     retry: false, gcTime: 0, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
-  const file = current.data;
+  const direct = current.data;
+  const file = summary?.state && (!direct?.state || progress[summary.state] >= progress[direct.state])
+    ? { ...summary, canDelete: false } : direct;
 
   async function advance(confirmed: Intent | null, reconcile: boolean) {
     if (request.current) return;
     const controller = new AbortController();
     const { signal } = controller;
     request.current = controller;
+    select?.();
     setBusy(true);
     setNotice("");
     if (!reconcile) setIntent(confirmed);
@@ -120,10 +132,20 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError }: {
       }
     } finally {
       request.current = null;
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) {
+        setBusy(false);
+        refresh?.();
+      }
     }
   }
 
+  if (summary && !summary.operationId && !selected && !intent && !file?.operationId) {
+    return <section className="knowledge-original-panel" aria-labelledby={title}>
+      <h4 id={title}>已停用资料</h4>
+      <Facts file={{...summary,canDelete:false}} />
+      <Button variant="outline" onClick={select}>核对原文件</Button>
+    </section>;
+  }
   const readUnavailable = current.error instanceof KnowledgeError &&
     current.error.status >= 500 && current.error.code !== "REQUEST_CANCELLED";
   if (!intent && !file?.operationId && (readUnavailable || readingAgain)) {
@@ -139,7 +161,10 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError }: {
     </section>;
   }
 
-  if (!file || (!file.canDelete && !file.operationId && !intent)) return null;
+  if (!file || (!file.canDelete && !file.operationId && !intent)) {
+    if (!summary) return null;
+    return <p role="status">{current.isFetching ? "正在核对原文件…" : "这份资料当前无法删除原文件。"}</p>;
+  }
   const state = file.state === "RELEASED" ? "released" : file.state === "OBJECT_ABSENCE_PROVEN" ? "capacity"
     : intent || file.operationId ? "pending" : "ready";
   const [label, description, note] = copy[state];
@@ -159,7 +184,7 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError }: {
           : <Button variant="outline" disabled={busy} onClick={() => void advance(intent, true)}>{busy ? "正在核实…" : "继续核实"}</Button>}
     </div>
     {notice && <p role="status" className="knowledge-reason">{notice}</p>}
-    {confirmation && <Confirmation file={confirmation} close={() => setConfirmation(null)} submit={() => {
+    {confirmation && state === "ready" && <Confirmation file={confirmation} close={() => setConfirmation(null)} submit={() => {
       setConfirmation(null);
       void advance({ key: crypto.randomUUID(), file: confirmation }, false);
     }} />}

@@ -110,6 +110,9 @@ it("shows original deletion when a disabled source finishes processing without a
  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
   if (url === "/api/workbench/context") return Response.json(context);
   if (url.endsWith("/sources")) return Response.json({ items: [{ ...source, latestRevision: { ...old, filename: "", state } }] });
+  if (url.includes("/original-files?")) return Response.json(originalPage(state==="PROCESSING"?[]:[
+    {sourceId,sourceVersion:source.version,revisionId:oldId,revisionNumber:1,bytes:old.sizeBytes}
+  ]));
   if (url.endsWith("/original-file")) {
    if (state === "PROCESSING") return Response.json({ code: "KNOWLEDGE_NOT_FOUND" }, { status: 404 });
    return Response.json({ sourceId, sourceVersion: source.version, revisionId: oldId, revisionNumber: 1, bytes: old.sizeBytes, canDelete: true });
@@ -123,6 +126,9 @@ it("shows original deletion when a disabled source finishes processing without a
 
  state = "AVAILABLE";
  await act(async () => { await vi.advanceTimersByTimeAsync(5010); });
+ expect(screen.queryByRole("button", { name: "永久删除原文件" })).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button", {name:"核对原文件"}));
+ await act(async()=>{await vi.advanceTimersByTimeAsync(20);});
  expect(screen.getByRole("button", { name: "永久删除原文件" })).toBeEnabled();
  expect(screen.queryByRole("button", { name: "预览" })).not.toBeInTheDocument();
  unmount();
@@ -258,4 +264,111 @@ it("offers direct access back to official knowledge and the library home",async(
  expect(nav.querySelector('a[href="/workbench/ai/knowledge/official"]')).toBeVisible();
  expect(nav.querySelector('a[href="/workbench/ai/knowledge/mine"]')).toHaveAttribute("aria-current","page");
  expect(nav.querySelector('a[href="/workbench/ai/knowledge"]')).toBeVisible();unmount();
+});
+
+const waitingFile={sourceId,sourceVersion:2,revisionId:oldId,revisionNumber:1,bytes:35,operationId:latestId,state:"DELETE_DISPATCHED"};
+function originalPage(items: unknown[],page=1,total=items.length){
+ return {knowledgeBaseId:baseId,items,pagination:{page,pageSize:20,total}};
+}
+it("finds prior operations in a disabled knowledge base and reflects another manager's receipt without a write",async()=>{
+ vi.useFakeTimers();
+ let released=false;
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.includes("/original-files?"))return Response.json(originalPage([{...waitingFile,state:released?"RELEASED":"DELETE_DISPATCHED"}]));
+  if(url.endsWith("/original-file"))return Response.json({...waitingFile,canDelete:false});
+  if(url.endsWith("/continue")){
+   expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(latestId);
+   return Response.json({...waitingFile,canDelete:false},{status:202});
+  }
+  return Response.json({...base,state:"DISABLED"});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const unmount=mount(baseId);
+ await act(async()=>{await vi.advanceTimersByTimeAsync(50);});
+ expect(screen.getByText("知识库已停用")).toBeVisible();
+ expect(screen.getByText("操作单号 "+latestId)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"永久删除原文件"})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"继续核实"}));
+ await act(async()=>{await vi.advanceTimersByTimeAsync(50);});
+ released=true;
+ await act(async()=>{await vi.advanceTimersByTimeAsync(5100);});
+ expect(screen.getByRole("heading",{name:"已释放"})).toBeVisible();
+ expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST").map(([url])=>url)).toEqual(["/api/workbench/knowledge-sources/"+sourceId+"/original-file/"+latestId+"/continue"]);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith("/sources")||url.endsWith("/preview"))).toBe(false);
+ unmount();
+});
+it("paginates original history without a per-row preflight for 100 disabled sources",async()=>{
+ const sources=Array.from({length:100},(_,i)=>({id:sourceId.slice(0,-4)+String(i).padStart(4,"0"),knowledgeBaseId:baseId,name:"",state:"DISABLED",version:2,
+  latestRevision:{...old,filename:""},currentReadableRevision:null,createdBy:"reader",updatedBy:"reader",createdAt:timestamp,updatedAt:timestamp}));
+ const fetch=vi.fn(async(url:string)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.endsWith("/sources"))return Response.json({items:sources});
+  if(url.includes("/original-files?")) {
+   const page=Number(new URL(url,"http://local").searchParams.get("page"));
+   return Response.json(originalPage(page===6?[waitingFile]:sources.slice((page-1)*20,page*20).map(s=>({...waitingFile,sourceId:s.id,operationId:s.id})),page,101));
+  }
+  if(url.endsWith("/original-file"))return Response.json({code:"KNOWLEDGE_NOT_FOUND"},{status:404});
+  return Response.json(base);
+ });
+ vi.stubGlobal("fetch",fetch);
+ const unmount=mount(baseId);
+ await screen.findByText("品牌指南",{selector:"h1"});
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>url.includes("/original-files?"))).toBe(true));
+ for(let page=2;page<=6;page++)await userEvent.click(await screen.findByRole("button",{name:"下一页"}));
+ expect(await screen.findByText("操作单号 "+latestId)).toBeVisible();
+ expect(fetch.mock.calls.filter(([url])=>url.endsWith("/original-file"))).toHaveLength(0);
+ unmount();
+});
+it("never loads manager history for a reader in a disabled knowledge base",async()=>{
+ const fetch=vi.fn(async(url:string)=>url==="/api/workbench/context"?Response.json({...context,organizations:[{...context.organizations[0],roles:["listingkit_operator"],permissions:["workbench.knowledge.read"]}]}):Response.json({...base,state:"DISABLED"}));
+ vi.stubGlobal("fetch",fetch);
+ const unmount=mount(baseId);
+ expect(await screen.findByText("知识库已停用")).toBeVisible();
+ expect(fetch.mock.calls.some(([url])=>url.includes("/original-file"))).toBe(false);
+ unmount();
+});
+
+it("stops offering a new deletion after the base is disabled with a preflight open",async()=>{
+ vi.useFakeTimers();
+ let disabled=false;
+ const candidate={sourceId,sourceVersion:2,revisionId:oldId,revisionNumber:1,bytes:35};
+ const fetch=vi.fn(async(url:string)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.endsWith("/sources"))return Response.json({items:[]});
+  if(url.includes("/original-files?"))return Response.json(originalPage(disabled?[]:[candidate]));
+  if(url.endsWith("/original-file"))return Response.json({...candidate,canDelete:true});
+  return Response.json(disabled?{...base,state:"DISABLED"}:base);
+ });
+ vi.stubGlobal("fetch",fetch);
+ const unmount=mount(baseId);
+ await act(async()=>{await vi.advanceTimersByTimeAsync(30);});
+ fireEvent.click(screen.getByRole("button",{name:"核对原文件"}));
+ await act(async()=>{await vi.advanceTimersByTimeAsync(30);});
+ expect(screen.getByRole("button",{name:"永久删除原文件"})).toBeEnabled();
+ disabled=true;
+ await act(async()=>{await vi.advanceTimersByTimeAsync(5200);});
+ expect(screen.getByText("知识库已停用")).toBeVisible();
+ expect(screen.queryByRole("button",{name:"永久删除原文件"})).not.toBeInTheDocument();
+ unmount();
+});
+it("keeps the current receipt visible when it moves past the page boundary",async()=>{
+ let complete=false;
+ const fetch=vi.fn(async(url:string)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.includes("/original-files?"))return Response.json(originalPage(complete?[]:[waitingFile]));
+  if(url.endsWith("/original-file"))return Response.json({...waitingFile,canDelete:false,state:complete?"RELEASED":"DELETE_DISPATCHED"});
+  if(url.endsWith("/continue")){
+   complete=true;
+   return Response.json({...waitingFile,canDelete:false,state:"RELEASED"});
+  }
+  return Response.json({...base,state:"DISABLED"});
+ });
+ vi.stubGlobal("fetch",fetch);
+ const unmount=mount(baseId);
+ await userEvent.click(await screen.findByRole("button",{name:"继续核实"}));
+ await waitFor(()=>expect(fetch.mock.calls.filter(([url])=>url.includes("/original-files?")).length).toBeGreaterThan(1));
+ expect(await screen.findByRole("heading",{name:"已释放"})).toBeVisible();
+ expect(screen.getByText("操作单号 "+latestId)).toBeVisible();
+ unmount();
 });
