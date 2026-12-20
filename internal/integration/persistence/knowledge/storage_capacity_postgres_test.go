@@ -225,3 +225,115 @@ func TestKnowledgeUploadRejectionUnknownAndExistingOutcomeRetainCapacityPostgres
 	require.ErrorIs(t, err, k.ErrInvalid)
 	require.False(t, errors.As(err, &proof))
 }
+
+// Exercise commands created before receipt lookup existed. The only durable
+// recovery inputs are the existing operation result and revision. No client
+// cache or capacity repair is involved.
+func TestKnowledgeOriginalUploadReceiptAndCapacity(t *testing.T) {
+	f := newContextFixture(t)
+	ctx := context.Background()
+	require.NoError(t, capacitystore.AutoMigrate(f.db))
+	capacity, err := capacitystore.New(f.db)
+	require.NoError(t, err)
+	objects := &ambiguousKnowledgeObjects{data: map[string]k.Object{}}
+	service, err := k.NewService(f.repo, objects)
+	require.NoError(t, err)
+	processor, err := k.NewProcessor(f.repo, objects, unusedKnowledgeParser{})
+	require.NoError(t, err)
+	meter := &storagecapacity.Meter{Writer: capacity, Namespace: "knowledge-test"}
+	service.ConfigureStorageCapacity(meter)
+	processor.ConfigureStorageCapacity(meter)
+	upload := func(c k.Command) (k.Result, error) { return service.Upload(ctx, c, "brand.txt", []byte("hello")) }
+	checkCapacity := func(reserved, occupied string, puts int) {
+		t.Helper()
+		s, err := capacity.ReadSummary(ctx, f.scope.OrganizationID)
+		require.NoError(t, err)
+		require.Equal(t, reserved, s.ReservedBytes)
+		require.Equal(t, occupied, s.OccupiedBytes)
+		require.Equal(t, puts, objects.puts)
+	}
+	incomplete := func(cmd k.Command) k.Result {
+		t.Helper()
+		objects.inspectUnavailable = true
+		admitted, err := upload(cmd)
+		require.NoError(t, err)
+		require.Equal(t, k.Admitted, admitted.Revision.State)
+		expire := func() {
+			require.NoError(t, f.db.Exec("UPDATE knowledge_revisions SET lease_until=clock_timestamp()-interval '1 second',next_attempt_at=clock_timestamp()-interval '1 second' WHERE id=?", admitted.Revision.ID).Error)
+			require.NoError(t, processor.Sweep(ctx))
+		}
+		expire()
+		s, err := f.repo.GetSource(ctx, f.scope.OrganizationID, admitted.Source.ID)
+		require.NoError(t, err)
+		require.Equal(t, k.Admitted, s.LatestRevision.State)
+		objects.inspectUnavailable = false
+		expire()
+		s, err = f.repo.GetSource(ctx, f.scope.OrganizationID, admitted.Source.ID)
+		require.NoError(t, err)
+		require.Equal(t, "UPLOAD_INCOMPLETE", s.LatestRevision.Failure)
+		return admitted
+	}
+	first := k.Command{Scope: f.scope, Key: uuid.NewString(), BaseID: f.base.ID, Kind: "source_create", Name: "Guide"}
+	admitted := incomplete(first)
+	checkCapacity("5", "0", 0)
+	for _, scope := range []k.Scope{{OrganizationID: "other", ActorID: f.scope.ActorID}, {OrganizationID: f.scope.OrganizationID, ActorID: "other"}} {
+		_, err = service.UploadReceipt(ctx, scope, f.base.ID, "revision", admitted.Revision.ID)
+		require.ErrorIs(t, err, k.ErrNotFound)
+	}
+	_, err = service.UploadReceipt(ctx, f.scope, uuid.NewString(), "revision", admitted.Revision.ID)
+	require.ErrorIs(t, err, k.ErrNotFound)
+	restore := func(c k.Command, original k.Result) {
+		t.Helper()
+		r, err := service.UploadReceipt(ctx, f.scope, f.base.ID, "revision", original.Revision.ID)
+		require.NoError(t, err)
+		require.True(t, r.CanRestore)
+		require.Equal(t, c.Name, r.Name)
+		require.Equal(t, c.Version, r.ExpectedVersion)
+		require.Equal(t, c.Key, r.Key)
+		byKey, err := service.UploadReceipt(ctx, f.scope, f.base.ID, c.Kind, c.Key)
+		require.NoError(t, err)
+		require.Equal(t, r, byKey)
+		retry := k.Command{Scope: f.scope, Key: r.Key, Name: r.Name, Kind: "source_create", BaseID: r.BaseID}
+		if r.ExpectedVersion > 0 {
+			retry = k.Command{Scope: f.scope, Key: r.Key, Name: r.Name, Kind: "revision_create", SourceID: r.SourceID, Version: r.ExpectedVersion}
+		}
+		_, err = service.Upload(ctx, retry, "brand.txt", []byte("wrong"))
+		require.ErrorIs(t, err, k.ErrConflict)
+		for range 2 {
+			restored, err := upload(retry)
+			require.NoError(t, err)
+			require.Equal(t, original.Revision.ID, restored.Revision.ID)
+		}
+		done, err := service.UploadReceipt(ctx, f.scope, f.base.ID, c.Kind, c.Key)
+		require.NoError(t, err)
+		require.False(t, done.CanRestore)
+		require.Empty(t, done.Name)
+	}
+	restore(first, admitted)
+	checkCapacity("0", "5", 1)
+	require.NoError(t, processor.Sweep(ctx))
+	before, err := f.repo.GetSource(ctx, f.scope.OrganizationID, admitted.Source.ID)
+	require.NoError(t, err)
+	replacement := k.Command{Scope: f.scope, Key: uuid.NewString(), Kind: "revision_create", Name: first.Name, SourceID: before.ID, Version: before.Version}
+	second := incomplete(replacement)
+	checkCapacity("5", "5", 1)
+	restore(replacement, second)
+	checkCapacity("0", "10", 2)
+	var revisions int64
+	require.NoError(t, f.db.Table("knowledge_revisions").Where("source_id=?", before.ID).Count(&revisions).Error)
+	require.Equal(t, int64(2), revisions)
+	// A deliberate new version must never authorize a late original PUT or
+	// release the prior DISPATCHED bytes merely because the object was absent.
+	first.Key = uuid.NewString()
+	superseded := incomplete(first)
+	newer := k.Command{Scope: f.scope, Key: uuid.NewString(), Kind: "revision_create", Name: first.Name, SourceID: superseded.Source.ID, Version: superseded.Source.Version}
+	_, err = upload(newer)
+	require.NoError(t, err)
+	obsolete, err := service.UploadReceipt(ctx, f.scope, f.base.ID, "revision", superseded.Revision.ID)
+	require.NoError(t, err)
+	require.False(t, obsolete.CanRestore)
+	require.Empty(t, obsolete.Name)
+	_, err = upload(first)
+	require.ErrorIs(t, err, k.ErrConflict)
+	checkCapacity("5", "15", 3)
+}

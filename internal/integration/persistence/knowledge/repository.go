@@ -306,6 +306,49 @@ func readSource(tx *gorm.DB, org, id string) (s k.Source, err error) {
 	}
 	return
 }
+
+// Read the actual operation and its current head in one snapshot. A receipt
+// never grants dispatch: Apply and ClaimUpload still validate every retry.
+func (r *Repository) UploadReceipt(ctx context.Context, scope k.Scope, base, lookup, id string) (k.UploadReceipt, error) {
+	query := `SELECT o.key, o.kind, o.source_id, o.revision_id,
+   o.result->'source'->>'name' AS name, (o.result->'source'->>'version')::bigint AS admitted_version,
+   (s.state='ACTIVE' AND b.state='ACTIVE' AND s.latest_revision_id=r.id AND
+     (r.state='ADMITTED' OR (r.state='FAILED' AND r.failure='UPLOAD_INCOMPLETE'))) AS can_restore
+ FROM public.knowledge_ingest_operations o
+ JOIN public.knowledge_sources s ON s.organization_id=o.organization_id AND s.id=o.source_id
+ JOIN public.knowledge_bases b ON b.organization_id=s.organization_id AND b.id=s.base_id
+ JOIN public.knowledge_revisions r ON r.organization_id=o.organization_id AND r.source_id=s.id AND r.id=o.revision_id
+ WHERE o.organization_id=? AND o.actor_id=? AND b.id=? AND o.kind IN ('source_create','revision_create')`
+	args := []any{scope.OrganizationID, scope.ActorID, base}
+	if lookup == "revision" {
+		query += " AND o.revision_id=?"
+		args = append(args, id)
+	} else {
+		query += " AND o.kind=? AND o.key=?"
+		args = append(args, lookup, id)
+	}
+	var row struct {
+		Key, Kind, SourceID, RevisionID, Name string
+		AdmittedVersion                       int64
+		CanRestore                            bool
+	}
+	if err := one(r.db.WithContext(ctx), query, &row, args...); err != nil {
+		return k.UploadReceipt{}, safe(err)
+	}
+	result := k.UploadReceipt{BaseID: base, SourceID: row.SourceID, RevisionID: row.RevisionID, Key: row.Key, CanRestore: row.CanRestore}
+	if row.Kind == "revision_create" {
+		// Apply increments the source version exactly once on replacement.
+		if row.AdmittedVersion < 2 {
+			return k.UploadReceipt{}, k.ErrUnavailable
+		}
+		result.ExpectedVersion = row.AdmittedVersion - 1
+	}
+	if row.CanRestore {
+		result.Name = row.Name
+	}
+	return result, nil
+}
+
 func (r *Repository) GetSource(ctx context.Context, org, id string) (s k.Source, err error) {
 	err = r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		base, e := sourceBase(tx, org, id)

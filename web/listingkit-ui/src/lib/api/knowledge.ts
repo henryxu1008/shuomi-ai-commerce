@@ -16,6 +16,16 @@ export const baseSchema = z.object({ id: knowledgeId, name, state, version, crea
 export const sourceSchema = z.object({ id: knowledgeId, knowledgeBaseId: knowledgeId, name, state, version, latestRevision: revisionSchema.nullable(), currentReadableRevision: revisionSchema.nullable(), createdBy: actor, updatedBy: actor, createdAt: timestamp, updatedAt: timestamp }).strict().refine(s => !s.currentReadableRevision || ["AVAILABLE","PARTIAL"].includes(s.currentReadableRevision.state));
 export const basesSchema = z.object({ items: z.array(baseSchema).max(100), pagination: z.object({page: version, pageSize: version.max(100), total: z.number().int().nonnegative()}).strict() }).strict();
 export const sourcesSchema = z.object({items:z.array(sourceSchema).max(100)}).strict();
+export const uploadReceiptSchema=z.strictObject({
+ knowledgeBaseId:knowledgeId,sourceId:knowledgeId,revisionId:knowledgeId,key:knowledgeId,
+ expectedVersion:version.optional(),canRestore:z.boolean(),name:name.min(1).optional(),
+}).refine(value=>value.canRestore===(value.name!==undefined));
+export type UploadReceipt=z.infer<typeof uploadReceiptSchema>;
+export function matchesUpload(receipt:UploadReceipt,baseId:string,lookup:string,id:string) {
+ if(receipt.knowledgeBaseId!==baseId)return false;
+ if(lookup==="revision")return receipt.revisionId===id;
+ return receipt.key===id&&(receipt.expectedVersion===undefined?lookup==="source_create":lookup==="revision_create");
+}
 export const previewSchema = z.object({ revisionId: knowledgeId, text: z.string().min(1).max(2*1024*1024), warning: z.string().regex(/^[A-Z_]{1,64}$/).optional() }).strict();
 export const resultSchema = z.object({ knowledgeBase: baseSchema.optional(), source: sourceSchema.optional(), revision: revisionSchema.optional() }).strict().refine(result => !!result.knowledgeBase || !!result.source);
 const originalFacts = {
