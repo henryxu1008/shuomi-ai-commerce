@@ -2602,7 +2602,7 @@ it("keeps the original skill draft open for editing after collapsing and reopeni
  const job={key:operationId,generationKey:operationId,revision:operationId,state:"COMPLETE",requirement:"生成",billing:"committed",savePending:false,savedSkillId:null,draft:{name:"title",displayName:"原始技能",description:"处理标题",instructions:"原规则"}};
  fixture.request.mockImplementation(async({route})=>{
   if(route==="conversation-read")return {conversation,messages:[],proposals:[],before:""};
-  if(route==="skill-authoring-list")return {drafts:[job]};
+  if(route==="skill-authoring-list")return {drafts:[job],next:""};
   if(route==="skill-authoring-validate")return {valid:true};
   return {skill:null,ready:false};
  });
@@ -2620,6 +2620,26 @@ it("keeps the original skill draft open for editing after collapsing and reopeni
  }
 });
 
+it.each([false,true])("finds older text drafts without a general creator (title only=%s)",async titleOnly=>{
+ const old={key:operationId,generationKey:operationId,purpose:"chat-text",state:"UNKNOWN",requirement:"整理说明",billing:"pending",savePending:false,savedSkillId:null,draft:null};
+ const title={version:2,digest:"a".repeat(64),name:"标题技能",description:"只处理标题"};
+ fixture.request.mockImplementation(async({route})=>{
+  if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+  if(route==="skill-authoring-list")return {drafts:[old],next:""};
+  if(route==="skill-authoring-catalog")return {skill:titleOnly?title:null,ready:titleOnly};
+  if(route==="skill-authoring-recover-generation")return old;
+  return {items:[],nextCursor:""};
+ });
+ render(tree());
+ fireEvent.click(await screen.findByRole("button",{name:"选择技能"}));
+ fireEvent.click(await screen.findByRole("button",{name:"查看本会话的文字技能草稿"}));
+ expect(await screen.findByLabelText("技能需求")).toBeDisabled();
+ fireEvent.click(await screen.findByRole("button",{name:"查看待核实的生成"}));
+ fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+ await waitFor(()=>expect(fixture.request.mock.calls.some(([v])=>v.route==="skill-authoring-recover-generation"&&v.path.endsWith(operationId+"/recover-generation"))).toBe(true));
+ expect(fixture.request.mock.calls.some(([v])=>v.route==="skill-authoring-start")).toBe(false);
+});
+
 it("preserves the text skill requirement and draft edits after collapsing and reopening",async()=>{
  const skill={id:operationId,version:3,digest:"a".repeat(64),name:"创建技能",description:"创建文字技能"};
  const job={key:operationId,revision:operationId,purpose:"chat-text",state:"COMPLETE",billing:"usage_only",savePending:false,
@@ -2629,7 +2649,7 @@ it("preserves the text skill requirement and draft edits after collapsing and re
  fixture.search.set("skillDigest",skill.digest);
  fixture.request.mockImplementation(async({route})=>{
   if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
-  if(route==="skill-authoring-list")return {drafts:[job]};
+  if(route==="skill-authoring-list")return {drafts:[job],next:""};
   if(route==="skill-authoring-validate")return {valid:true};
   return {skill,ready:true};
  });

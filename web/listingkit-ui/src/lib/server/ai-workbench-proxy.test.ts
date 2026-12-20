@@ -197,6 +197,18 @@ describe("AI Workbench BFF boundary", () => {
     expect((await buildWorkbenchBrowserResponse(upstream(gap), "ai-conversation-create")).status).toBe(502);
   });
 
+  it("allows only a valid scoped Skill draft page query", async () => {
+    const parts = ["chat","conversations",id,"skill-authoring"];
+    const read = (query:string) => buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/")+"?"+query,
+      {headers:scope}),parts,"server-token","user-a");
+    const page = await read("purpose=chat-text&after="+id);
+    expect(page).not.toBeInstanceOf(Response);
+    if (!(page instanceof Response)) expect(page.url).toContain("?purpose=chat-text&after="+id);
+    for (const query of ["after=no","after="+id+"&after="+id,"purpose=private","purpose=chat-text&purpose=chat-text","member=other"]) {
+      expect(await read(query)).toMatchObject({status:400});
+    }
+  });
+
   it.each(["recover-save", "recover-generation"])("scopes skill authoring %s and rejects substituted input", async (action) => {
     const parts = ["chat", "conversations", id, "skill-authoring", id, action];
     const url = "http://localhost/api/workbench/" + parts.join("/");

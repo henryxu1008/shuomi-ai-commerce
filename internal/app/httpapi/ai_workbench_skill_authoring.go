@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"time"
 
@@ -643,7 +644,7 @@ func (a *aiWorkbenchApplication) authoringView(ctx context.Context, scope aiwork
 }
 
 func (a *aiWorkbenchApplication) skillAuthoring(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
-	if c.Request.URL.RawQuery != "" {
+	if c.Request.URL.RawQuery != "" && action != "skill-authoring-list" {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -695,7 +696,16 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 		workbenchReply(c, 200, view)
 		return nil
 	case "skill-authoring-list":
-		rows, err := a.store.AuthoringDrafts(ctx, scope, conversation, member)
+		query, err := url.ParseQuery(c.Request.URL.RawQuery)
+		if err != nil {
+			return aiworkbench.ErrInvalid
+		}
+		for name, values := range query {
+			if (name != "after" && name != "purpose") || len(values) != 1 || values[0] == "" {
+				return aiworkbench.ErrInvalid
+			}
+		}
+		rows, next, err := a.store.AuthoringDrafts(ctx, scope, conversation, member, query.Get("purpose"), query.Get("after"))
 		if err != nil {
 			return err
 		}
@@ -709,7 +719,7 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 				views = append(views, view)
 			}
 		}
-		workbenchReply(c, 200, gin.H{"drafts": views})
+		workbenchReply(c, 200, gin.H{"drafts": views, "next": next})
 		return nil
 	case "skill-authoring-validate":
 		var input struct {

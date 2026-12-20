@@ -4,6 +4,7 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,67 @@ func TestSkillAuthoringConcurrentSaveAndLostResponseReuseOneSkill(t *testing.T) 
 	require.Equal(t, skill.Private, items[0].Visibility)
 }
 
+func TestSkillAuthoringHistoryFindsOlderUnknownWithinScope(t *testing.T) {
+	store, err := New(workbenchDB(t))
+	require.NoError(t, err)
+	ctx := t.Context()
+	scope := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "user-a"}
+	conv, _, err := store.Create(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{})
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Second)
+	deadline := now.Add(time.Minute)
+	add := func(i int, version uint64, state string) string {
+		row, created, err := store.StartAuthoring(ctx, scope, AuthoringDraft{
+			ConversationID: conv.ID, Key: fmt.Sprintf("11111111-1111-4111-8111-%012d", i), MemberID: "member-a", Requirement: "Summarize comments",
+			SkillVersion: version, FormatVersion: 2, SkillDigest: strings.Repeat("a", 64), InputHash: strings.Repeat("b", 64), ProfileDigest: strings.Repeat("c", 64),
+			InvocationID: fmt.Sprintf("%064x", i), MaximumPoints: 1000, ExpiresAt: deadline, Deadline: &deadline, CreatedAt: now,
+		})
+		require.NoError(t, err)
+		require.True(t, created)
+		if state != "READY" {
+			_, err = store.FinishAuthoring(ctx, scope, row, state, "")
+			require.NoError(t, err)
+		}
+		return row.Key
+	}
+	old := add(1, skill.GeneralAuthoringVersion, "UNKNOWN")
+	for i := 2; i <= 8; i++ {
+		add(i, skill.GeneralAuthoringVersion, "FAILED")
+	}
+	const member = "member-a"
+	page, next, err := store.AuthoringDrafts(ctx, scope, conv.ID, member, skill.ChatTextTarget, "")
+	require.NoError(t, err)
+	require.Len(t, page, 8)
+	require.Empty(t, next)
+	require.Equal(t, old, page[7].Key)
+	add(9, skill.GeneralAuthoringVersion, "FAILED")
+	title := add(10, 2, "READY")
+	page, next, err = store.AuthoringDrafts(ctx, scope, conv.ID, member, skill.ChatTextTarget, "")
+	require.NoError(t, err)
+	require.Len(t, page, 8)
+	require.Equal(t, page[7].Key, next)
+	for _, item := range page {
+		require.EqualValues(t, skill.GeneralAuthoringVersion, item.SkillVersion)
+	}
+	// A newly created result must not move the page boundary.
+	add(11, skill.GeneralAuthoringVersion, "READY")
+	last, end, err := store.AuthoringDrafts(ctx, scope, conv.ID, member, skill.ChatTextTarget, next)
+	require.NoError(t, err)
+	require.Empty(t, end)
+	require.Len(t, last, 1)
+	require.Equal(t, old, last[0].Key)
+	require.Equal(t, "UNKNOWN", last[0].State)
+	titles, end, err := store.AuthoringDrafts(ctx, scope, conv.ID, member, skill.TitleTarget, "")
+	require.NoError(t, err)
+	require.Empty(t, end)
+	require.Len(t, titles, 1)
+	require.Equal(t, title, titles[0].Key)
+	for _, tc := range []struct{ conversation, member, cursor string }{{uuid.NewString(), member, next}, {conv.ID, "member-b", next}, {conv.ID, member, title}} {
+		_, _, err = store.AuthoringDrafts(ctx, scope, tc.conversation, tc.member, skill.ChatTextTarget, tc.cursor)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	}
+}
+
 func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	ctx := context.Background()
 	store, err := New(workbenchDB(t))
@@ -125,15 +187,19 @@ func TestSkillAuthoringRevisionCannotOverwriteConfirmedPackage(t *testing.T) {
 	require.NoError(t, err)
 	unconfirmed, err = store.FinishAuthoring(ctx, scope, unconfirmed, "UNKNOWN", "")
 	require.NoError(t, err)
-	list, err := store.AuthoringDrafts(ctx, scope, conversation.ID, unconfirmed.MemberID)
+	list, _, err := store.AuthoringDrafts(ctx, scope, conversation.ID, unconfirmed.MemberID, skill.TitleTarget, "")
 	require.NoError(t, err)
 	require.Contains(t, list, unconfirmed, "reopening Chat must show the original unknown revision")
-	list, err = store.AuthoringDrafts(ctx, scope, conversation.ID, "another-member")
+	list, _, err = store.AuthoringDrafts(ctx, scope, conversation.ID, "another-member", skill.TitleTarget, "")
 	require.NoError(t, err)
 	require.Empty(t, list)
 	rejected, err := store.FinishAuthoringRejected(ctx, scope, unconfirmed)
 	require.NoError(t, err)
 	require.Equal(t, "FAILED", rejected.State)
+	list, _, err = store.AuthoringDrafts(ctx, scope, conversation.ID, unconfirmed.MemberID, skill.TitleTarget, rejected.Key)
+	require.NoError(t, err, "a resolved revision can leave the list between page reads")
+	require.Len(t, list, 1)
+	require.Equal(t, root.Key, list[0].Key)
 	root, err = store.AuthoringDraft(ctx, scope, conversation.ID, root.Key)
 	require.NoError(t, err)
 	require.Equal(t, root.Key, root.AuthoringRevision())

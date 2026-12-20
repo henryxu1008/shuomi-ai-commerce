@@ -69,14 +69,39 @@ func (s *Store) AuthoringDraft(ctx context.Context, scope aiworkbench.Scope, con
 	return row, nil
 }
 
-func (s *Store) AuthoringDrafts(ctx context.Context, scope aiworkbench.Scope, conversation, member string) ([]AuthoringDraft, error) {
-	rows := []AuthoringDraft{}
-	err := s.authoringQuery(ctx, scope, conversation).Where("member_id = ? AND state <> 'QUOTED' AND (root_key IS NULL OR state IN ('READY', 'UNKNOWN'))", member).
-		Order("(save_key IS NOT NULL AND saved_skill_id IS NULL OR state = 'READY') DESC, created_at DESC, key").Limit(8).Find(&rows).Error
-	if err != nil {
-		return nil, aiworkbench.ErrUnavailable
+func (s *Store) AuthoringDrafts(ctx context.Context, scope aiworkbench.Scope, conversation, member, purpose, after string) ([]AuthoringDraft, string, error) {
+	const limit = 8
+	if !validScope(scope) || !validKey(conversation) || member == "" || after != "" && !validKey(after) {
+		return nil, "", aiworkbench.ErrInvalid
 	}
-	return rows, nil
+	query := s.authoringQuery(ctx, scope, conversation).Where("member_id = ?", member)
+	switch purpose {
+	case skill.ChatTextTarget:
+		query = query.Where("skill_version = ?", skill.GeneralAuthoringVersion)
+	case skill.TitleTarget:
+		query = query.Where("skill_version <> ?", skill.GeneralAuthoringVersion)
+	case "":
+	default:
+		return nil, "", aiworkbench.ErrInvalid
+	}
+	// A save or generation may finish between reads. Use only immutable
+	// creation order for the cursor, even if the revision is no longer listed.
+	if after != "" {
+		var cursor AuthoringDraft
+		if err := query.Session(&gorm.Session{}).Select("created_at").Where("key = ?", after).Take(&cursor).Error; err != nil {
+			return nil, "", missing(err)
+		}
+		query = query.Where("(created_at, key) < (?, ?)", cursor.CreatedAt, after)
+	}
+	rows := []AuthoringDraft{}
+	if err := query.Where("state <> 'QUOTED' AND (root_key IS NULL OR state IN ('READY', 'UNKNOWN'))").
+		Order("created_at DESC, key DESC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		return nil, "", unavailable(err)
+	}
+	if len(rows) > limit {
+		return rows[:limit], rows[limit-1].Key, nil
+	}
+	return rows, "", nil
 }
 
 func (s *Store) FinishAuthoring(ctx context.Context, scope aiworkbench.Scope, row AuthoringDraft, state, generated string) (AuthoringDraft, error) {

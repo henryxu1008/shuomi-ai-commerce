@@ -732,7 +732,7 @@ export async function buildWorkbenchUpstreamRequest(
       if (!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER) !== authenticatedActorSubject)
         return protocolError(409, "IDENTITY_CONTEXT_CHANGED", "Identity context changed");
       const scopeOptions = action === "scope-options" || action === "task-scope-options";
-      const listed = action === "conversation-list" || action === "conversation-read" || action === "project-plan-list" || action === "task-list" || scopeOptions || action==="schedule-list"||action==="schedule-history";
+      const listed = action === "conversation-list" || action === "conversation-read" || action === "project-plan-list" || action === "skill-authoring-list" || action === "task-list" || scopeOptions || action==="schedule-list"||action==="schedule-history";
       const titleRead=action==="shop-title-receipts" || action==="shop-title-receipt";
       if (action.startsWith("chat-gallery-") || titleRead) {
         const member=request.headers.get("X-Expected-Member-ID")??"";
@@ -800,12 +800,14 @@ export async function buildWorkbenchUpstreamRequest(
         if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         const url = new URL(request.url);
         const allowed = action === "project-plan-list" ? new Set(["after"])
+          : action === "skill-authoring-list" ? new Set(["purpose", "after"])
           : action === "conversation-read" ? new Set(["limit", "before"])
           : action === "conversation-list" ? new Set(["limit", "after", "saved", "archived"])
           : scopeOptions ? new Set(["kind", "projectId", "storeId", "after"]) : action.startsWith("schedule-")?new Set(["limit","after",...(action==="schedule-list"?["kind"]:[])]):new Set(["limit", "after", "scopeKind", "projectId", "storeId"]);
         const selected = new URLSearchParams();
         for (const [name, value] of url.searchParams) {
           if (!allowed.has(name) || selected.has(name) || !value ||
+            (name === "purpose" && value !== "chat-text" && value !== "product-title") ||
             (name === "limit" && (!/^[1-9][0-9]?$/.test(value) || Number(value) > 50)) ||
             (name === "after" && !(action === "conversation-list" ? /^[A-Za-z0-9_-]{32}$/.test(value) : scopeOptions || url.searchParams.has("scopeKind") ? /^[A-Za-z0-9_-]{1,512}$/.test(value) : isAcquisitionUUID(value))) ||
             ((name === "kind" || name === "scopeKind") && !(action==="schedule-list"&&name==="kind"?["product.content.localize","store.operating-daily-report"]:["all","general","project","store","unrecorded"]).includes(value)) ||

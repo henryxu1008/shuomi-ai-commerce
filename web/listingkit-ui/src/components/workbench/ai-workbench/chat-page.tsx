@@ -985,7 +985,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   function closeTitleAuthoring() {
     setShowAuthoring(shown => shown === undefined ? undefined : false);
   }
-  function openTextAuthoring(choice:AISkillAuthoringChoice, requirement?:string) {
+  function openTextAuthoring(choice?:AISkillAuthoringChoice, requirement?:string) {
     if (pending || pendingMessage || current?.Archived || !canUse || !canStartSkillAuthoring) return;
     if (!selectSkillRevision(undefined)) return;
     library.choose();

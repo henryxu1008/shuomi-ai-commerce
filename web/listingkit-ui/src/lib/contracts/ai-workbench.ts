@@ -515,7 +515,7 @@ export const aiResponseSchemas = {
  "project-plan-generate": projectPlanJob,
  "chat-turn-submit":chatTurnResult,"chat-turn-read":chatTurnResult,"chat-turn-recover":chatTurnResult,
  "skill-authoring-catalog": authoringCatalog,
- "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8)}),
+ "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8), next:z.string().refine(value => value === "" || isAcquisitionUUID(value))}),
  "skill-authoring-start": authoringJob,
  "skill-authoring-recover-generation": authoringJob,
  "skill-authoring-validate": z.strictObject({valid: z.literal(true)}),
