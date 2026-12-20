@@ -37,6 +37,7 @@ const projectViews = [
 const messages:Record<string,string>={OUTCOME_UNKNOWN:"操作结果暂无法确认，请重试原操作。",REVISION_MISMATCH:"项目已更新，请刷新后重新操作。",PROJECT_ARCHIVED:"项目已归档，请先恢复。",NOT_FOUND:"内容不存在或当前不可访问。",FORBIDDEN:"当前权限不可用，请重新确认企业。",IDENTITY_CONTEXT_CHANGED:"登录身份已变化，请刷新。",ORGANIZATION_CONTEXT_CHANGED:"企业已变化，请重新确认。",IDEMPOTENCY_CONFLICT:"操作内容与原请求不一致，请刷新。",INVALID_REQUEST:"请检查项目名称、目标、类型和截止日期。"};
 function errorText(e:unknown){return e instanceof ProjectError?messages[e.code]??"服务暂不可用，请稍后重试。":"服务暂不可用，请稍后重试。";}
 const terminalRejections=new Set(["REVISION_MISMATCH","PROJECT_ARCHIVED","NOT_FOUND","INVALID_REQUEST","IDEMPOTENCY_CONFLICT"]);
+const accessRejections=new Set(["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_ACCESS_REVOKED"]);
 messages.PROJECT_EXECUTION_ORDER="项目步骤或状态已变化，请刷新项目后查看下一步。";
 terminalRejections.add("PROJECT_EXECUTION_ORDER");
 type Center="research"|"selection";
@@ -144,8 +145,12 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
   setBusy(true);setError("");
   const projectExecution=intent.path.endsWith("/execution");
   try{const r=await projectRequest(scope,intent.path,projectExecution?executionReceipt:receipt,controller.signal,intent);if(controller.signal.aborted)return;
-   // A copy or a saved template receives a new entity ID. Other receipts belong to the original project.
-   if(operation && intent.path!=="/templates" && !intent.path.endsWith("/copy") && r.id!==operation.id)throw new ProjectError("OUTCOME_UNKNOWN");
+   if(operation){
+    // Copies and templates are new records. Metadata writes advance the original revision once.
+    const newRecord=intent.path==="/templates" || intent.path.endsWith("/copy");
+    if(newRecord ? r.revision!==1 || r.id===operation.id :
+     r.id!==operation.id || (!projectExecution && r.revision!==intent.revision!+1))throw new ProjectError("OUTCOME_UNKNOWN");
+   }
    sessionStorage.removeItem(storageKey);setPending(null);setForm(null);setLink("");setTemplateName("");setSources([]);
    if("href" in r && typeof r.href==="string")router.push(r.href);
    else if(intent.method==="POST" && (intent.path==="" || intent.path.endsWith("/copy")))router.push(root+"/"+r.id+(center?"?"+centerQuery():""));
@@ -155,6 +160,11 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
    if(e instanceof ProjectError && e.code!=="OUTCOME_UNKNOWN" && ((!projectExecution && !recovering) || terminalRejections.has(e.code))){
     sessionStorage.removeItem(storageKey);setPending(null);
    }else setForm(null);
+   if(operation && e instanceof ProjectError && accessRejections.has(e.code)){
+    setDetail(null);setForm(null);
+    await context.retry();
+    if(controller.signal.aborted)return;
+   }
    if(!(e instanceof ProjectError && e.code==="OUTCOME_UNKNOWN"))setError(errorText(e));
   }
   finally{if(!controller.signal.aborted)setBusy(false);}

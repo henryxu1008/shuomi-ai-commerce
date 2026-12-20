@@ -358,11 +358,13 @@ it("never offers archive replay under read-only permissions or with a mismatched
  expect(sessionStorage.getItem(storageKey)).toBe(intent);
 });
 
-it("keeps the original archive intent when the write returns a different project's receipt",async()=>{
+it.each([
+ {id:"61616161-6161-4161-8161-616161616161",revision:2,replayed:true},
+ {id,revision:3,replayed:true},
+])("keeps the original archive intent after a mismatched receipt for $id at revision $revision",async receipt=>{
  const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
  sessionStorage.setItem(storageKey,original);
- f.request.mockImplementation(async(_scope,path)=>path.endsWith("/archive")
-   ? {id:"61616161-6161-4161-8161-616161616161",revision:2,replayed:true}:p);
+ f.request.mockImplementation(async(_scope,path)=>path.endsWith("/archive")?receipt:p);
  render(<ProjectPage projectId={id}/>);
  fireEvent.click(await screen.findByRole("button",{name:"重新提交归档请求"}));
  await act(async()=>{});
@@ -373,6 +375,29 @@ it("keeps the original archive intent when the write returns a different project
  await screen.findByText("当前权限不可用，请重新确认企业。");
  expect(screen.queryByRole("button",{name:"重新提交归档请求"})).toBeNull();
  expect(screen.queryByRole("heading",{name:p.title})).toBeNull();
+ expect(f.request.mock.calls.filter(c=>c[1].endsWith("/archive"))).toHaveLength(1);
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+});
+
+it("requires fresh access and project reads after a denied archive verification",async()=>{
+ const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
+ sessionStorage.setItem(storageKey,original);
+ const retry=vi.fn().mockResolvedValue({user:f.context.user,effectiveOrganizationId:"org-a"});
+ Object.assign(f.context,{retry});
+ f.request.mockImplementation(async(_scope,path)=>{
+   if(path.endsWith("/archive"))throw new ProjectError("FORBIDDEN");
+   return p;
+ });
+ render(<ProjectPage projectId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"重新提交归档请求"}));
+ await screen.findByText("当前权限不可用，请重新确认企业。");
+ expect(screen.queryByRole("button",{name:"重新提交归档请求"})).toBeNull();
+ expect(screen.queryByRole("heading",{name:p.title})).toBeNull();
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+ fireEvent.click(screen.getByRole("button",{name:"刷新"}));
+ expect(await screen.findByRole("button",{name:"重新提交归档请求"})).toBeEnabled();
+ expect(retry).toHaveBeenCalledTimes(1);
+ expect(f.request.mock.calls.filter(c=>c[1]==="/"+id)).toHaveLength(2);
  expect(f.request.mock.calls.filter(c=>c[1].endsWith("/archive"))).toHaveLength(1);
  expect(sessionStorage.getItem(storageKey)).toBe(original);
 });
