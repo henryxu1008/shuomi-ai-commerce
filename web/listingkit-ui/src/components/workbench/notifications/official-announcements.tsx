@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -43,6 +43,7 @@ function useAnnouncementHistory(scope: PlatformAnnouncementScope, after = "", ac
     queryKey: [...historyKey(scope), after],
     queryFn: ({ signal }) => onReadRejection(notificationRequest(scope, after ? "?after=" + after : "", announcementPage, { signal }), signal, access?.onRejected),
     enabled: !access?.rejected,
+    refetchOnMount: access ? "always" : true,
     retry: false,
     gcTime: 0,
   });
@@ -58,7 +59,7 @@ export function OfficialAnnouncementsPage({ scope }: { scope: PlatformAnnounceme
   const unavailable = context.user && context.user.id !== scope.userId ||
     [context.error, context.blockingError].some(error => error?.code === "AUTHENTICATION_REQUIRED");
   return <ConsolePage title="官方公告管理" description="发布平台公告，查看发布记录或撤回已发布的公告。" breadcrumbs={breadcrumbs}>
-    {unavailable ? <ConsoleState kind="error" title="登录身份已变化" /> : <AnnouncementManager scope={scope} />}
+    {unavailable ? <ConsoleState kind="error" title="登录身份已变化" /> : <AnnouncementManager key={JSON.stringify(historyKey(scope))} scope={scope} />}
   </ConsolePage>;
 }
 
@@ -68,7 +69,7 @@ function AnnouncementManager({ scope }: { scope: PlatformAnnouncementScope }) {
   const [pages, setPages] = useState([""]);
   const [composing, setComposing] = useState(false);
   const [detail, setDetail] = useState<AnnouncementSummary>();
-  const [review, setReview] = useState<Review>();
+  const [review, setReview] = useState<Review | { operation: "recover"; command: AnnouncementIntent }>();
   const [busy, setBusy] = useState(false);
   const [accessFailure, setAccessFailure] = useState<NotificationError>();
   const [notice, setNotice] = useState<{ error: boolean; text: string }>();
@@ -110,8 +111,17 @@ function AnnouncementManager({ scope }: { scope: PlatformAnnouncementScope }) {
     setBusy(true);
     setNotice(undefined);
     try {
-      pending.persist(intent);
-      setReview(undefined);
+      if (replay) {
+        // A removed or replaced command must not be recreated from an open dialog.
+        setReview(undefined);
+        if (JSON.stringify(pending.read()) !== JSON.stringify(intent)) {
+          setNotice({ error: true, text: "原操作记录已变化，本次未提交。请重新核对。" });
+          return;
+        }
+      } else {
+        pending.persist(intent);
+        setReview(undefined);
+      }
       try {
         const path = intent.operation === "publish" ? "" : "/" + intent.id + "/withdraw";
         const result = await notificationRequest(scope, path, notificationCommandSchema, {
@@ -143,7 +153,8 @@ function AnnouncementManager({ scope }: { scope: PlatformAnnouncementScope }) {
       }
       void client.invalidateQueries({ queryKey: historyKey(scope) });
       void client.invalidateQueries({ queryKey: ["notifications"] });
-      setNotice({ error: false, text: intent.operation === "publish" ? "官方公告已发布。" : "官方公告已撤回。" });
+      const published = replay ? "已核实原公告的发布记录。当前状态请查看已发公告列表。" : "官方公告已发布。";
+      setNotice({ error: false, text: intent.operation === "publish" ? published : "官方公告已撤回。" });
     } catch {
       setNotice({ error: true, text: "无法保存或清除本次操作记录。请核实当前公告状态。" });
     } finally {
@@ -177,8 +188,10 @@ function AnnouncementManager({ scope }: { scope: PlatformAnnouncementScope }) {
     {busy ? <p role="status">正在提交公告操作…</p> : null}
     {pending.error ? <p role="alert">无法读取此浏览器中的操作记录，公告操作暂不可用。</p> : null}
     {pending.command && !busy ? <Card className="grid gap-3 p-4">
-      <p>上一笔{pending.command.operation === "publish" ? "发布" : "撤回"}的结果待确认。核实会沿用原提交内容和操作编号。</p>
-      <div><Button variant="outline" disabled={history.isError} onClick={() => { if (pending.command) void send(pending.command, true); }}>核实原操作</Button></div>
+      <p>上一笔{pending.command.operation === "publish" ? "发布" : "撤回"}的结果待确认。请先查看原公告，确认后才会提交。</p>
+      <div><Button variant="outline" disabled={history.isError || history.fetchStatus !== "idle"} onClick={() => {
+        if (pending.command) setReview({ operation: "recover", command: pending.command });
+      }}>核实原操作</Button></div>
     </Card> : null}
     {composing ? <AnnouncementForm disabled={locked} onBack={() => setComposing(false)} onReview={body => setReview({ operation: "publish", body })} /> : <>
       <div><Button ref={newButton} disabled={locked} onClick={() => { returnFocus.current = true; setNotice(undefined); setComposing(true); }}>新建公告</Button></div>
@@ -204,7 +217,10 @@ function AnnouncementManager({ scope }: { scope: PlatformAnnouncementScope }) {
       </div> : null}
     </>}
     {detail ? <AccountDialog title="公告正文" onClose={() => setDetail(undefined)}><AnnouncementDetail scope={scope} id={detail.id} onAccessRejected={rejectAccess} /></AccountDialog> : null}
-    {review ? <AccountDialog title={review.operation === "publish" ? "确认发布官方公告" : "确认撤回官方公告"} onClose={() => setReview(undefined)}>
+    {review?.operation === "recover" ? review.command === pending.command && !busy && !history.isError &&
+      <RecoveryReview scope={scope} command={review.command} onAccessRejected={rejectAccess}
+        disabled={history.fetchStatus !== "idle"} onClose={() => setReview(undefined)} onConfirm={() => void send(review.command, true)} />
+    : review ? <AccountDialog title={review.operation === "publish" ? "确认发布官方公告" : "确认撤回官方公告"} onClose={() => setReview(undefined)}>
       {review.operation === "publish" ? <>
         <p className="mb-4">发送范围为<strong>{audience}</strong>。发布后内容即对收件人可见。</p>
         <AnnouncementText content={review.body} />
@@ -256,25 +272,63 @@ function AnnouncementForm({ disabled, onBack, onReview }: { disabled: boolean; o
   </Card>;
 }
 
-function AnnouncementDetail({ scope, id, onAccessRejected }: { scope: PlatformAnnouncementScope; id: string; onAccessRejected: AccessRejected }) {
-  const detail = useQuery({
+function useAnnouncementDetail(scope: PlatformAnnouncementScope, id: string | undefined, onAccessRejected: AccessRejected) {
+  return useQuery({
     queryKey: [...historyKey(scope), "detail", id],
-    queryFn: ({ signal }) => onReadRejection(notificationRequest(scope, "/" + id, announcementContent, { signal }), signal, onAccessRejected),
-    gcTime: 0, retry: false,
+    queryFn: id ? ({ signal }) => onReadRejection(notificationRequest(scope, "/" + id, announcementContent, { signal }), signal, onAccessRejected) : skipToken,
+    gcTime: 0, retry: false, refetchOnMount: "always",
   });
+}
+
+function RecoveryReview({ scope, command, disabled, onAccessRejected, onClose, onConfirm }: {
+  scope: PlatformAnnouncementScope;
+  command: AnnouncementIntent;
+  disabled: boolean;
+  onAccessRejected: AccessRejected;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const publish = command.operation === "publish";
+  const detail = useAnnouncementDetail(scope, publish ? undefined : command.id, onAccessRejected);
+  const content = publish ? command.body : detail.isSuccess && detail.fetchStatus === "idle" ? detail.data : undefined;
+  return <AccountDialog title={publish ? "核对原发布内容" : "核对原撤回公告"} onClose={onClose}>
+    <div className="grid min-w-0 gap-4">
+      <p>发送范围为<strong>{audience}</strong>。</p>
+      {!publish && <p className="break-all text-sm text-muted-foreground">公告编号 {command.id} · 版本 {command.body.revision}</p>}
+      {content ? <AnnouncementText content={content} showTarget /> : detail.isError ? <>
+        <p role="alert">{errorMessage(detail.error)}</p>
+        <Button variant="outline" disabled={detail.isFetching} onClick={() => void detail.refetch()}>重新读取公告</Button>
+      </> : <p role="status">正在读取原公告…</p>}
+      <p>确认后会沿用原内容和操作编号。{publish
+        ? "如果原请求尚未生效，本次将发布这条公告。已发布过的公告不会重复发布。"
+        : "如果原请求尚未生效，本次将撤回这条公告，收件人将无法再查看。"}
+      </p>
+    </div>
+    <footer className="flex-wrap">
+      <Button variant="outline" onClick={onClose}>取消</Button>
+      <Button disabled={disabled || !content} variant={publish ? "default" : "destructive"} onClick={onConfirm}>
+        {publish ? "确认核实或发布" : "确认核实或撤回"}
+      </Button>
+    </footer>
+  </AccountDialog>;
+}
+
+function AnnouncementDetail({ scope, id, onAccessRejected }: { scope: PlatformAnnouncementScope; id: string; onAccessRejected: AccessRejected }) {
+  const detail = useAnnouncementDetail(scope, id, onAccessRejected);
   if (detail.isPending) return <p role="status">正在读取正文…</p>;
   if (detail.isError) return <p role="alert">{errorMessage(detail.error)}</p>;
   return <AnnouncementText content={detail.data} />;
 }
 
-function AnnouncementText({ content }: { content: Announcement }) {
+function AnnouncementText({ content, showTarget = false }: { content: Announcement; showTarget?: boolean }) {
   const href = notificationHref(content.target);
   return <div className="grid gap-2 break-words">
     <p className="text-sm text-muted-foreground">{categories[content.category]}</p>
     <p className="font-semibold">{content.title}</p>
     <p className="text-sm text-muted-foreground">{content.summary}</p>
     {content.paragraphs.map((paragraph, index) => <p className="whitespace-pre-wrap" key={index}>{paragraph}</p>)}
-    {href ? <Link className="underline" href={href} prefetch={false}>公告关联入口</Link> : null}
+    {href ? <Link className="underline" href={href} prefetch={false}>公告关联入口</Link>
+      : showTarget ? <p className="text-sm text-muted-foreground">未关联其他页面</p> : null}
   </div>;
 }
 
