@@ -68,7 +68,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
  const [manualRoute,setManualRoute]=useState<string | null>(null);
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
-  enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,retry:false,refetchOnWindowFocus:false});
+  enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,staleTime:0,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
  const selected=models.isSuccess?models.data.selected:undefined;
  const source=models.isSuccess?models.data.selectionSource:undefined;
@@ -128,7 +128,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    {!current.generationAllowed&&!current.saved?<p>只读模式或当前授权、配置已变化；新生成和保存操作不可执行，原结果保留。</p>:null}
    {current.recoverableEffects?.map(effect=>typeof effect.SlotID==="string"&&effect.SlotID==="artwork"&&typeof effect.Attempt==="number"?<Button key={effect.Attempt} variant="outline" disabled={locked} onClick={()=>void send({kind:"recover",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,slotId:"artwork",attempt:effect.Attempt as number}})}>恢复原图案结果（不重新生成）</Button>:null)}
    {current.pendingCommand?.Kind==="approve_results"&&current.pendingCommand.PlanRevision===current.planRevision?<Button disabled={locked} variant="outline" onClick={()=>void send({kind:"resume",key:current.pendingCommand!.ActionID,runId:current.runId,body:{planRevision:current.planRevision}})}>继续核实原保存操作</Button>:null}
-   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
+   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setManualRoute(null);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
    <p className={styles.reference}>原运行编号：{current.runId} · 请求编号：{current.requestKey}</p>
   </>:null}
   {entry.canReadRuns?<section><h3>图案运行历史</h3>{recent.error?<p role="alert">{configurationError(recent.error)}</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={locked} onClick={()=>{localStorage.setItem(pointer,r.runId);setRunId(r.runId)}}>{statusNames[r.status]} · {new Date(r.createdAt).toLocaleString("zh-CN")} · {r.runId}</Button></li>)}</ul>:recent.data?.unavailableCount?null:<p>暂无当前企业及本人的图案运行。</p>}{recent.data?.unavailableCount?<p role="status">本页有 {recent.data.unavailableCount} 个原任务无法读取，记录已保留。</p>:null}{recent.data?.nextCursor?<Button variant="outline" onClick={()=>setAfter(recent.data!.nextCursor)}>下一页历史</Button>:null}{after?<Button variant="outline" onClick={()=>setAfter("")}>返回第一页</Button>:null}</section>:null}

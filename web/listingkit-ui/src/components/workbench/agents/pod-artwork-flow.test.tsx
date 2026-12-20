@@ -93,6 +93,32 @@ it.each([false,true])("follows the precise generation default until a deliberate
  expect(post.mock.calls[0][1]).toMatchObject({route:manual?first:selected});
 });
 
+it.each([true,false])("drops a one-task platform choice for the next artwork, default present=%s",async hasDefault=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const selected={BindingID:"generation-22222222-2222-8222-8222-222222222222",RevisionID:"version-b"};
+ const first={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"version-a"};
+ const option={ability:"generation",provider:"bailian",quality:"auto",resolution:"1024x1024",channelName:"百炼北京",unitVersion:"ai-micropoint-v1",points:"10000000"};
+ const options=[{...option,model:"other",route:first},{...option,model:"chosen",route:selected,unitVersion:"provider-image-count-v1",points:"0"}];
+ let reads=0;
+ const saved=hasDefault?{selectionSource:"enterprise",selected}:{};
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?Promise.resolve(Response.json({defaultAvailable:false,...(++reads>1?saved:{}),options})):base(url,init));
+ mount(false,entry,30000);
+ const selector=await screen.findByRole("combobox",{name:"生图模型"});
+ fireEvent.change(selector,{target:{value:first.BindingID+"/"+first.RevisionID}});
+ fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"林间小屋"}});
+ const submit=screen.getByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(submit).toBeEnabled());
+ fireEvent.click(submit);
+ fireEvent.click(await screen.findByRole("button",{name:"确认并保存作品"}));
+ fireEvent.click(await screen.findByRole("button",{name:"创作另一个图案"}));
+ const next=await screen.findByRole("combobox",{name:"生图模型"});
+ await waitFor(()=>expect(next).toBeEnabled());
+ expect(reads).toBe(2);
+ expect(next).toHaveValue(hasDefault?selected.BindingID+"/"+selected.RevisionID:"");
+ expect(post).toHaveBeenCalledTimes(2);
+ if(!hasDefault)expect(screen.getByRole("button",{name:"生成一张图案"})).toBeDisabled();
+});
+
 it.each(["unavailable","changed"])("requires an explicit choice for %s defaults",async reason=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
  const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"current"};
@@ -109,7 +135,7 @@ it.each(["unavailable","changed"])("requires an explicit choice for %s defaults"
  await waitFor(()=>expect(submit).toBeEnabled());
  expect(post).not.toHaveBeenCalled();
 });
-function mount(podAvailable=true,value=entry){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
+function mount(podAvailable=true,value=entry,staleTime=0){const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
 
 it("keeps unavailable-only artwork history distinct from empty history",async()=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
