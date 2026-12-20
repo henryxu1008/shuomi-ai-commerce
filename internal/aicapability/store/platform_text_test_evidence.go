@@ -55,6 +55,18 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		return false
 	}
 	limit := ai.TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability)
+	if q.PresetImage != (ai.PresetImage{}) || q.ImageTest() && ai.PresetImageProvider(f.ProviderID) {
+		plan := q.PresetImage
+		cost, ok := plan.Cost(plan.Bound)
+		profile, known := providerpreset.PlatformTextService(f.ProviderID)
+		base := profile.BaseURL()
+		if f.ProviderID == "grsai" && q.Owned != nil {
+			base = ai.GRSaiProductImageBaseURL
+		}
+		return q.ImageTest() && known && plan.Matches(f.ProviderID, f.ModelID, q.Ability) && ok && cost <= limit && q.WorstMicros == limit &&
+			f.Currency == profile.Currency && p.EndpointSHA == verificationSchemaDigest(base) && q.ImageRates == (ai.OfficialModelRates{}) && q.ImageSnapshot == "" &&
+			f.MaximumPromptTokens == 0 && f.MaximumCompletionTokens == 0 && q.InputCount == 0 && q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 && q.ImageMicros == 0 && !q.ReplyOK
+	}
 	if q.ImageTest() && f.ProviderID == "openai" {
 		estimate, ok := ai.OpenAIImageCost(q.ImageRates, ai.OpenAIImageEstimate(q.Ability == "editing"))
 		return ok && estimate <= limit && q.WorstMicros == limit && f.Currency == "USD" &&
@@ -149,11 +161,14 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 			return bad
 		}
 		if q.ImageTest() {
+			if q.PresetImage.Valid() && p.Passed && !q.PresetImage.Deliverable(*f.BillableUsage) {
+				return bad
+			}
 			if f.ProviderID == "openai" && p.Passed && (f.BillableUsage.InputText == 0 || f.BillableUsage.OutputImage == 0) {
 				return bad
 			}
 			if cost > q.WorstMicros {
-				if f.ProviderID == "openai" && !p.Passed && f.ErrorCode == ai.OpenAIImageTestOverrun {
+				if (f.ProviderID == "openai" || q.PresetImage.Valid()) && !p.Passed && f.ErrorCode == ai.OpenAIImageTestOverrun {
 					return nil
 				}
 				return bad

@@ -20,6 +20,9 @@ var routerSlug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[a-zA-Z0-9][a-zA-Z0
 var publicModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_/-]*(\.[a-zA-Z0-9_/-]+)*$`)
 
 func allowedDocumentHost(host string) bool {
+	if host == "docs.siliconflow.cn" {
+		return true
+	}
 	if host == "developers.openai.com" || host == "help.aliyun.com" {
 		return true
 	}
@@ -32,6 +35,13 @@ func allowedDocumentHost(host string) bool {
 	return false
 }
 func allowedPresetSource(target string) bool {
+	if target == siliconImageDoc || target == routerImageURL {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(target, routerImageURL+"/"); ok {
+		id, valid := strings.CutSuffix(rest, "/endpoints")
+		return valid && len(id) <= 128 && routerSlug.MatchString(id)
+	}
 	for _, p := range presetVendors {
 		if target != "" && (providerpreset.OfficialTextPriceURL(p) == target || publicIDSource(p) == target) {
 			return true
@@ -45,6 +55,12 @@ func allowedPresetSource(target string) bool {
 	return ok && len(id) <= 128 && routerSlug.MatchString(id)
 }
 func documentType(target string) string {
+	if target == siliconImageDoc {
+		return "text/html"
+	}
+	if target == routerImageURL || strings.HasPrefix(target, routerImageURL+"/") {
+		return "application/json"
+	}
 	switch target {
 	case providerpreset.OfficialTextPriceURL("moonshot"), providerpreset.OfficialTextPriceURL("siliconflow"), providerpreset.OfficialTextPriceURL("deepseek"), providerpreset.OfficialTextPriceURL("grsai"):
 		return "text/html"
@@ -254,7 +270,7 @@ func (b *book) observeDetail(model string, digest [32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for id, old := range b.rows {
-		if (model == "" || model == id) && old.Detail != digest {
+		if old.Preset.Provider == "" && (model == "" || model == id) && old.Detail != digest {
 			delete(b.rows, id)
 		}
 	}
@@ -276,7 +292,7 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 		return nil, why
 	}
 	digest := sha256.Sum256(doc)
-	b.reset(digest)
+	b.observeSchedule(provider, source, digest)
 	s := parseSchedule(provider, doc, start)
 	var detail [32]byte
 	if aux := publicIDSource(provider); aux != "" && len(s.rows) != 0 {
@@ -285,7 +301,7 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 			return nil, why
 		}
 		detail = sha256.Sum256(raw)
-		b.observeDetail("", detail)
+		b.observeSchedule(provider, aux, detail)
 		s.bindPublicIDs(provider, raw)
 	}
 	if len(s.hints) > 4096 {

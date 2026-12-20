@@ -94,6 +94,14 @@ func (p productImagePolicies) ReadPlatformGRSaiAutoFill(ctx context.Context, org
 	return p.autoFill.ReadPlatformGRSaiAutoFill(ctx, org)
 }
 
+func (p productImagePolicies) PresetImageTransport(owned bool, provider string) http.RoundTripper {
+	reader, ok := p.SharedCategoryReader.(d.ImageTransportReader)
+	if !ok {
+		return nil
+	}
+	return reader.PresetImageTransport(owned, provider)
+}
+
 func (p productImagePolicies) ReadImageDispatch(ctx context.Context, org, binding string) (d.AbilityImageOption, error) {
 	reader, ok := p.SharedCategoryReader.(d.ImageDispatchReader)
 	if !ok {

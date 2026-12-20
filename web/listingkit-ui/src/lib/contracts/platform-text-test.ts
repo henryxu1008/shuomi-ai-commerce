@@ -22,8 +22,9 @@ const result=z.strictObject({
  (v.ability==="generation"||v.ability==="editing"?
   !v.usage&&(v.currency==="CNY"||!v.images||v.status==="verified")&&
   (v.reason!=="image-spend-stopped"||v.status==="unavailable")&&
-  (v.reason==="probe_image_budget_exceeded"?v.status==="failed"&&v.currency==="USD"&&!!v.costMicros&&v.costMicros>100000:
-   v.currency!=="USD"||v.costMicros===undefined||v.costMicros>0&&v.costMicros<=100000):
+  (v.reason==="probe_image_budget_exceeded"?v.status==="failed"&&!!v.costMicros&&
+   (v.currency==="USD"&&v.costMicros>100000||v.currency==="CNY"&&v.costMicros>700000):
+   v.costMicros===undefined||!!v.currency&&v.costMicros>0&&v.costMicros<=(v.currency==="USD"?100000:700000)):
   !v.images&&v.reason!=="probe_image_budget_exceeded"&&v.reason!=="image-spend-stopped")&&
  (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
   (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));

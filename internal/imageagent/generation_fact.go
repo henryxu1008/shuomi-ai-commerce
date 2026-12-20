@@ -156,7 +156,7 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 		}
 		return GenerationFact{Version: 7, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
 	}
-	if intent.Billing.OfficialTariff.UsageVersion == aicapability.OpenAIImageTokensV1 {
+	if intent.Billing.OfficialTariff.UsageVersion == aicapability.OpenAIImageTokensV1 || intent.Billing.OfficialTariff.IsPresetImage() {
 		return GenerationFact{}, ErrValidation
 	}
 	if intent.UsesProviderUsage() {
@@ -279,6 +279,16 @@ func (f GenerationFact) MarkUnknown() (GenerationFact, error) {
 	f.State = GenerationUnknown
 	return f, nil
 }
+
+// Restricted usage mappings are admitted only by their own frozen tariff.
+func (i GenerationIntent) acceptsImageMapping(version string) bool {
+	switch version {
+	case aicapability.OpenAIImageTokensV1, aicapability.PresetImageTokensV1, aicapability.PresetImageItemsV1:
+		return i.Billing.OfficialTariff.UsageVersion == version
+	}
+	return true
+}
+
 func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact, error) {
 	if err := f.Validate(); err != nil {
 		return f, err
@@ -287,7 +297,7 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 		return f.recordProviderSuccess(success)
 	}
 	if f.Intent.imageQuote().UsesAbilityImage() && !f.Intent.validAbilityImageSuccess(success) ||
-		success.BillableUsage.MappingVersion == aicapability.OpenAIImageTokensV1 && f.Intent.Billing.OfficialTariff.UsageVersion != aicapability.OpenAIImageTokensV1 {
+		!f.Intent.acceptsImageMapping(success.BillableUsage.MappingVersion) {
 		return f, ErrValidation
 	}
 	if f.Intent.UsesOwnedFlare() {
@@ -348,7 +358,7 @@ func (f GenerationFact) Validate() error {
 	}
 	ability := f.Intent.imageQuote().UsesAbilityImage()
 	if ability && f.State == GenerationSucceeded && !f.Intent.validAbilityImageSuccess(f.Success) ||
-		f.Success.BillableUsage.MappingVersion == aicapability.OpenAIImageTokensV1 && f.Intent.Billing.OfficialTariff.UsageVersion != aicapability.OpenAIImageTokensV1 {
+		!f.Intent.acceptsImageMapping(f.Success.BillableUsage.MappingVersion) {
 		return ErrValidation
 	}
 	if f.Intent.UsesOwnedFlare() || ability && f.Intent.UsesProviderUsage() {
@@ -501,11 +511,11 @@ func validGenerationSuccess(s GenerationSuccess) bool {
 			return false
 		}
 	}
-	if !reference && s.BillableUsage.Complete && (s.BillableUsage.Validate() != nil || s.BillableUsage.OutputImageItems == 0 && (!s.UsageKnown || s.BillableUsage.InputText+s.BillableUsage.InputImage != s.InputTokens || s.BillableUsage.OutputText+s.BillableUsage.OutputImage != s.OutputTokens)) {
+	if !reference && s.BillableUsage.Complete && (s.BillableUsage.Validate() != nil || s.BillableUsage.MappingVersion != aicapability.PresetImageItemsV1 && s.BillableUsage.OutputImageItems == 0 && (!s.UsageKnown || s.BillableUsage.InputText+s.BillableUsage.InputImage != s.InputTokens || s.BillableUsage.OutputText+s.BillableUsage.OutputImage != s.OutputTokens)) {
 		return false
 	}
 	if s.ResultLocatorKind != "" {
-		if !reference && s.BillableUsage.MappingVersion != aicapability.OpenAIImageTokensV1 || s.ResultLocatorKind != "artifact_bundle" || s.ResultURL != "" || s.ResultUnavailable != "" {
+		if !reference && s.BillableUsage.MappingVersion != aicapability.OpenAIImageTokensV1 && s.BillableUsage.MappingVersion != aicapability.PresetImageTokensV1 && s.BillableUsage.MappingVersion != aicapability.PresetImageItemsV1 || s.ResultLocatorKind != "artifact_bundle" || s.ResultURL != "" || s.ResultUnavailable != "" {
 			return false
 		}
 	} else if s.ResultURL != "" {
@@ -521,7 +531,7 @@ func validGenerationSuccess(s GenerationSuccess) bool {
 	if !s.UsageKnown {
 		return s.InputTokens == 0 && s.OutputTokens == 0 && s.TotalTokens == 0
 	}
-	return s.InputTokens >= 0 && s.OutputTokens >= 0 && (s.TotalTokens > 0 || reference) && s.InputTokens <= s.TotalTokens && s.OutputTokens == s.TotalTokens-s.InputTokens
+	return s.InputTokens >= 0 && s.OutputTokens >= 0 && (s.TotalTokens > 0 || reference || s.BillableUsage.MappingVersion == aicapability.PresetImageItemsV1) && s.InputTokens <= s.TotalTokens && s.OutputTokens == s.TotalTokens-s.InputTokens
 }
 
 // Bound the original signed URL without rewriting its query. All actual GETs

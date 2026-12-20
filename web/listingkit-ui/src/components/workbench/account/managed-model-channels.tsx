@@ -234,7 +234,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  </>;
  if((dialog?.action==="create"||inSetup)&&query.data&&canSave&&!query.isError)return <AddProvider
   selectedProvider={providerRoute?{template:route?.step==="setup"?route.template:undefined,set:template=>providerRoute.go(template?{step:"setup",template}:{step:"add"})}:undefined}
-  options={{organization:directoryOrganization,grsai:query.data.grsaiImageRegistration,toapis:query.data.toapisImageRegistration,bailian:query.data.bailianAccountAvailable,searchHref,presets:query.data.presetRegistrationTemplates}}
+  options={{organization:directoryOrganization,grsai:query.data.grsaiImageRegistration,grsaiGlobal:query.data.grsaiGlobalImageRegistration,toapis:query.data.toapisImageRegistration,bailian:query.data.bailianAccountAvailable,searchHref,presets:query.data.presetRegistrationTemplates}}
   busy={busy} disabled={locked} feedback={<>{formError&&<p role="alert">{formError}</p>}{feedback}</>}
   onSave={input=>save("create",input)} onCancel={backToDirectory}
   onReselect={()=>{setFormError("");if(!intent)setFailure("")}}/>;

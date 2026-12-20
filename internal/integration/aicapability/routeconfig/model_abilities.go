@@ -49,6 +49,7 @@ func (v *AccountAbilities) projectHints(h DirectoryHint) {
 }
 
 type AccountAbility struct {
+	PresetPrice        *ImagePrice               `json:"presetPrice,omitempty"`
 	ImageTokens        *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
 	Ability            string                    `json:"ability"`
 	Verified           bool                      `json:"verified"`
@@ -112,6 +113,22 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *te
 	// Only a current, successful receipt reaches this point. Retesting the
 	// same wire does not silently withdraw the enterprise's existing grant.
 	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
+	if t.presetImage() {
+		plan := f.PlatformVerification.TextTest.PresetImage
+		if !plan.Matches(m.Provider, t.model, t.ability) || rate != nil && rate.Preset != plan {
+			return "", nil
+		}
+		base := m.BaseURL
+		if m.OrganizationID != cred.PlatformOwner {
+			base = ownedInferenceBase(m)
+		}
+		wire, ok := governed.NewPresetImageProbe(plan, base)
+		if !ok || f.InputHash != wire.Digest() {
+			return "", nil
+		}
+		frozen, _ := json.Marshal([]any{plan, d.PresetImageProtocol})
+		return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), nil
+	}
 	if t.openAIImageTest() {
 		e := f.PlatformVerification.TextTest
 		if e.ImageSnapshot == "" || rate != nil && (!rate.ImageCandidate || e.ImageSnapshot != rate.Snapshot || e.ImageRates != openAIImageRates(*rate)) {
@@ -127,6 +144,16 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *te
 	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)), nil
 }
 func (s *PlatformChannels) permitsAbilityPublication(ctx context.Context, kind string, rate testrates.Observation) bool {
+	if rate.Preset.Provider != "" {
+		p := rate.Preset
+		tariff, ok := presetTariff(p, s.publishedImageFX(ctx), true)
+		if !ok || !p.Matches(rate.Provider, rate.Model, kind) || s.AbilityMaximumMicropoints < ai.OpenAIImageMaxMicropoints {
+			return false
+		}
+		tariff.PriceVersion = "eligibility"
+		cost, err := tariff.ReservationMicropoints(p.Bound)
+		return err == nil && cost <= ai.OpenAIImageMaxMicropoints
+	}
 	if rate.ImageCandidate {
 		p, ok := lowImageTariff(rate, s.publishedImageFX(ctx), true)
 		if !ok || s.AbilityMaximumMicropoints < ai.OpenAIImageMaxMicropoints {
@@ -162,7 +189,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		return zero, err
 	}
 	m := t.meta
-	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: true}
+	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: !m.OwnedGRSaiImageAccount()}
 	var publication d.ModelAbilityPublication
 	if !owned {
 		publication, v.Revision, err = currentAbilities(ctx, s.Reader, conn)
@@ -191,7 +218,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	if hint != (DirectoryHint{}) && !hint.Text {
 		v.Text = false
 	}
-	if m.Provider == "bailian" || m.Provider == "openai" {
+	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
 		for _, kind := range []string{"generation", "editing", "vision"} {
 			candidate := t
 			candidate = s.withAbility(candidate, kind)
@@ -231,12 +258,17 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				}
 				q, reason := p.quoteFor(candidate, "preview", rate, op, owned)
 				a.Input, a.Output, a.Image, a.Currency = rate.Input, rate.Output, rate.ImageMicros, q.currency
-				if candidate.openAIImageTest() && s.openAIImageStopped(ctx, m) {
+				if rate.Preset.Valid() {
+					pr := imagePrice(rate.Preset)
+					a.PresetPrice = &pr
+					v.Text = false
+				}
+				if candidate.controlledImage() && s.openAIImageStopped(ctx, m) {
 					reason = "image-spend-stopped"
 				}
 				a.Reason = reason
 				a.PublicationBlocked = !owned && !s.permitsAbilityPublication(ctx, kind, rate)
-				if reason == "" && rate.ImageCandidate && a.PublicationBlocked {
+				if reason == "" && (rate.ImageCandidate || rate.Preset.Valid()) && a.PublicationBlocked {
 					a.Reason = "image-fx-unavailable"
 				}
 				if reason == "" {
@@ -339,7 +371,7 @@ func (s *PlatformChannels) PublishAbility(ctx context.Context, op PlatformOpenAI
 			if !valid || current != rate || proof != in.ExpectedProof {
 				return z, d.ErrConflict
 			}
-			if _, why := p.quoteFor(t, key, rate, op, false); why != "" || !s.permitsAbilityPublication(ctx, t.ability, rate) || t.openAIImageTest() && s.openAIImageStopped(ctx, m) {
+			if _, why := p.quoteFor(t, key, rate, op, false); why != "" || !s.permitsAbilityPublication(ctx, t.ability, rate) || t.controlledImage() && s.openAIImageStopped(ctx, m) {
 				return z, d.ErrNeedsConfiguration
 			}
 			next.Grants = append(next.Grants, d.ModelAbilityGrant{Model: t.model, Ability: t.ability, Organization: org, Version: id, Proof: proof})

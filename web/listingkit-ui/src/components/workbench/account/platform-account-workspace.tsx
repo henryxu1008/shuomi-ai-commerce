@@ -87,6 +87,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   canComplete?<Button type="button" disabled={busy||!canUse} onClick={()=>onCompleteRegistration?.(selection!.name)}>补全型号设置</Button>:
   canSetPrice?<Button type="button" disabled={busy||!canUse} onClick={()=>onConfigure?.(selection!.name)}>设置参考价</Button>:
   bailianDrafts?.unavailable?"暂时无法读取型号，请刷新后再试。":
+  selection?.byAbility?"在型号详情查看测试、参考价和开放范围。测试不会自动开放。":
   selection&&textTests&&textRegistrationOnlyNotice(current.template)?"当前仅可查看和登记文本型号。":
   selection&&textTests&&enterpriseAccess?"在型号详情查看测试、参考价和开放范围。测试不会自动开放。":
   selection&&textTests?"在型号详情测试文字回复。测试不会向企业开放。":

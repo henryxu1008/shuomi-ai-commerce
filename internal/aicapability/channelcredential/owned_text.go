@@ -1,8 +1,10 @@
 package channelcredential
 
 import (
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"strings"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 )
 
 // EnterpriseBailianInferenceBase derives the fixed compatible path from
@@ -14,10 +16,20 @@ func EnterpriseBailianInferenceBase(base string) string {
 	return BailianResponsesBaseURL(strings.TrimSuffix(base, enterpriseBailianDirectoryBasePath))
 }
 
+func (m Metadata) currentOwnedCredential() bool {
+	return ValidID(m.OrganizationID) && m.OrganizationID != PlatformOwner && IsRegisteredConnection(m.ConnectionID) && m.Enabled && m.KeyPresent && m.Revision > 0 && m.Revision < 1<<62 && m == m.WithIdentity()
+}
+
+// OwnedGRSaiImageAccount is the global image identity only. Neither the
+// China product-image template nor a platform preset may borrow this path.
+func (m Metadata) OwnedGRSaiImageAccount() bool {
+	return m.Provider == "grsai" && m.Channel == GRSaiImageChannel && m.Region == "global" && m.BaseURL == ai.GRSaiProductImageBaseURL && m.currentOwnedCredential()
+}
+
 // OwnedTextAccount checks the identity only. Registration, organization
 // admission and the operation-specific grant are checked separately.
 func (m Metadata) OwnedTextAccount() bool {
-	if !ValidID(m.OrganizationID) || m.OrganizationID == PlatformOwner || !IsRegisteredConnection(m.ConnectionID) || !m.Enabled || !m.KeyPresent || m.Revision <= 0 || m.Revision >= 1<<62 || m != m.WithIdentity() {
+	if !m.currentOwnedCredential() {
 		return false
 	}
 	switch m.Channel {

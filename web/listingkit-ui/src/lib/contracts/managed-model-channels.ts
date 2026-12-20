@@ -28,7 +28,7 @@ const registeredConnection=managedConnection.refine(c=>connectionID.safeParse(c.
 export const managedChannels=z.strictObject({
  organizationId:routeFact,channels:z.array(registeredConnection).max(128),bindings:z.array(binding).max(128),
  bindingTemplates:z.array(legacyChannelTemplate).max(2),presetRegistrationTemplates,canSave:z.boolean(),canRename:z.boolean(),canAttach:z.boolean(),
- grsaiImageRegistration:z.boolean().optional(),
+ grsaiImageRegistration:z.boolean().optional(),grsaiGlobalImageRegistration:z.literal(true).optional(),
  toapisImageRegistration:z.boolean().optional(),
  bailianAccountAvailable:z.literal(true).optional(),
  bailianDirectoryTargets:z.array(z.strictObject({connectionId:enterpriseBailianConnection,revision})).max(128).optional(),
@@ -39,7 +39,8 @@ export const managedChannels=z.strictObject({
 }).refine(v=>v.channels.every(c=>c.organizationId===v.organizationId)&&v.bindings.every(b=>b.organizationId===v.organizationId)&&
  (!v.bailianAccountAvailable||v.canSave)&&
  Object.entries(v.textProviders??{}).every(([id,p])=>v.channels.some(c=>c.connectionId===id&&
-  (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template))&&
+  (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template)||
+   c.registration?.template==="grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-product-image"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com"&&p.currency==="CNY")&&
   // credentialRevision belongs to registration. A new test can verify the same draft after rotation.
   c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
  new Set(v.bailianDirectoryTargets?.map(t=>t.connectionId)).size===(v.bailianDirectoryTargets?.length??0)&&

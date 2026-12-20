@@ -38,6 +38,10 @@ func (s *Store) ResolveOwnedText(ctx context.Context, expected credential.Metada
 	if s == nil || s.protection == nil || ctx == nil || ctx.Err() != nil || !expected.OwnedTextAccount() {
 		return credential.Secret{}, credential.ErrChanged
 	}
+	return s.openCurrentOwnedCredential(ctx, expected)
+}
+
+func (s *Store) openCurrentOwnedCredential(ctx context.Context, expected credential.Metadata) (credential.Secret, error) {
 	var row ConnectionRow
 	r := s.db.WithContext(ctx).Where("organization_id=? AND connection_id=? AND enabled=TRUE", expected.OrganizationID, expected.ConnectionID).Limit(1).Find(&row)
 	if r.Error != nil {

@@ -7,7 +7,7 @@ import type {ProviderResult} from "@/lib/contracts/channel-credentials";
 import {bailianDirectoryMaxPage,platformTextDirectoryReply,type PlatformTextDirectory} from "@/lib/contracts/platform-model-channels";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilityLabels,formatImageTokenRates} from "@/lib/contracts/model-abilities";
+import {abilityLabels,formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
 import {officialOpenAIModelServices,publicOpenAIServiceLabels} from "@/lib/contracts/official-openai-services";
 import type {ProviderServices} from "@/lib/contracts/provider-services";
 import {AccountDialog} from "./account-dialog";
@@ -109,7 +109,7 @@ export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,
   }
  }
  const failed=!!catalog&&!catalog.models.length&&catalog.status!=="empty";
- const message=!catalog?"正在读取型号与公开参考价…":(catalog.public?"来自公开目录，能否使用以测试为准。":"")+
+ const message=!catalog?"正在读取型号与公开参考价…":(catalog.public?"含公开目录型号，能否使用以测试为准。":"")+
   (catalog.status==="empty"&&paged?"本页没有可添加的型号。":directoryStatus[catalog.status])+(catalog.truncated?"仅显示部分型号。":"");
  const page=catalog?.page??1;
  return <>
@@ -161,7 +161,7 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
   const item=indexed.get(name);
   const types:readonly Service[]=item?.abilities??(showServices&&(!catalog||catalog.openAI)?officialOpenAIModelServices(name):[]);
   const supported=item?.abilities?item.abilities.length>0:!types.length||types.includes("text");
-  return {name,types,record:enrolled.get(name),rate:item?.rate,imageMicros:item?.imageMicros,imageTokens:item?.imageTokens,supported};
+  return {name,types,record:enrolled.get(name),rate:item?.rate,imageMicros:item?.imageMicros,imageTokens:item?.imageTokens,imagePrices:item?.imagePrices,supported};
  })
   .sort((a,b)=>priority(a.name)-priority(b.name));
  const count=rows.filter(row=>row.record).length;
@@ -193,12 +193,13 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
    </button>:<span>本次目录中暂无已登记型号</span>}
   </div>
   {matches.length?<ul className={styles.rows} aria-label="账号可见的公开型号" tabIndex={0} key={JSON.stringify([filter,search,enrolledOnly,page])}>
-   {shown.map(({name,types,record,rate,imageMicros,imageTokens,supported})=><li key={name}>
+   {shown.map(({name,types,record,rate,imageMicros,imageTokens,imagePrices,supported})=><li key={name}>
     <div><strong>{name}</strong><div className={styles.types}>
      {showServices&&(types.length?types.map(type=><span key={type}>{serviceLabels[type]}</span>):<span>类型未确认</span>)}
      {imageMicros&&<small>¥{formatCurrencyMicros(imageMicros)} / 张</small>}
      {imageTokens&&<small>{formatImageTokenRates(imageTokens)}</small>}
-     {catalog&&(rate||!imageMicros&&!imageTokens)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
+     {imagePrices?.map(price=><small key={price.ability}>{abilityLabels[price.ability]} · {formatPresetImagePrice(price)}</small>)}
+     {catalog&&(rate||!imageMicros&&!imageTokens&&!imagePrices)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
       (rate.cachedInputText!==undefined?" · 缓存输入 "+formatCurrencyMicros(rate.cachedInputText):""):"暂无公开参考价，测试前会重新查价"}</small>}
     </div></div>
     <span className={styles.state} data-ready={!!record?.ready} data-enrolled={!!record}>

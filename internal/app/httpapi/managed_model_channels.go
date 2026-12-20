@@ -84,6 +84,9 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 	}
 	canSave := slices.Contains(permissions, authz.PermissionWorkbenchCredentialsManage)
 	ownedImageRegistration := slices.Contains(m.ownedImageTenants, org)
+	globalImageRegistration := func() bool {
+		return canSave && m.organizationResolver != nil && m.ownedTextAllowed(ctx, id) && m.services.PlatformChannels.Service.CanRegisterOwnedGRSaiImage(org)
+	}
 	toapisRegistration := slices.Contains(m.ownedToAPIsTenants, org)
 	if (action == "create" || action == "create-receipt") && !canSave {
 		forbidden()
@@ -187,6 +190,9 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		if ownedImageRegistration {
 			response["grsaiImageRegistration"] = true
 		}
+		if globalImageRegistration() {
+			response["grsaiGlobalImageRegistration"] = true
+		}
 		if toapisRegistration {
 			response["toapisImageRegistration"] = true
 		}
@@ -218,12 +224,13 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 				credentialHTTPFailure(c, credential.ErrInvalid)
 				return
 			}
-			if body.Input.Template == credential.GRSaiImageTemplate && !ownedImageRegistration ||
+			globalOnly := body.Input.Template == credential.GRSaiImageTemplate && !ownedImageRegistration
+			if globalOnly && (body.Input.BaseURL != "" || !globalImageRegistration()) ||
 				body.Input.Template == credential.ToAPIsImageTemplate && !toapisRegistration {
 				forbidden()
 				return
 			}
-			if body.Input.Template == credential.EnterpriseBailianCatalog && !m.liveMember(c, id, func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
+			if (body.Input.Template == credential.EnterpriseBailianCatalog || globalOnly) && !m.liveMember(c, id, func(ctx context.Context, current authidentity.AuthenticatedIdentity) bool {
 				return authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchChannelsManage) &&
 					authz.AllowedOrganization(ctx, m.authorizer, current.UserID, current.EffectiveOrganizationID, current.Roles, authz.PermissionWorkbenchCredentialsManage)
 			})(ctx) {

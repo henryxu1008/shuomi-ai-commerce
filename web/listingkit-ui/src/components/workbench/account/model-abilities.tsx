@@ -4,7 +4,7 @@ import {useRef,useState,type ReactNode} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilitiesReply,abilityLabels,formatImageTokenRates,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
+import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {PlatformTextTest} from "./platform-text-test";
@@ -16,7 +16,7 @@ type AccessSelection={
 };
 type Target={
  owner:"enterprise"|"platform";scope:ModelRouteScope;member:string;connectionId:string;revision:string;
- model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";
+ model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";provider?:string;
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
 type Props=Target&{children:ReactNode;heading?:ReactNode};
@@ -27,6 +27,7 @@ const reasons={
  "image-spend-stopped":imageSpendStopped,
 };
 function price(row:AbilityItem){
+ if(row.presetPrice)return formatPresetImagePrice(row.presetPrice);
  if(row.imageTokens)return formatImageTokenRates(row.imageTokens);
  const unit=row.currency==="CNY"?"¥":"US$";
  if(row.currency&&row.imageMicros)return unit+formatCurrencyMicros(row.imageMicros)+" / 张";
@@ -41,9 +42,9 @@ function terms(owned:boolean,row:AbilityItem,currency:string){
  const vision=row.ability==="vision",cny=(row.currency??currency)==="CNY";
  const cap=vision?(cny?"¥0.07":"US$0.01"):(cny?"¥0.70":"US$0.10");
  const operation=vision?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
- if(row.imageTokens){
+ if(row.imageTokens||row.presetPrice){
   const payer=owned?"企业":"平台";
-  return operation+"1024×1024，low 画质。"+payer+"付费，不扣点。生成与编辑共用测试额度，同一付款方单次及每分钟合计预留 US$0.10。实际按用量计费，超额由"+payer+"承担，并暂停该账号的图片调用。";
+  return operation+(row.imageTokens?"1024×1024，low 画质。":"使用最低可用档。")+payer+"付费，不扣点。生成与编辑共用测试额度，同一付款方单次及每分钟合计预留 "+cap+"。实际按用量计费，超额由"+payer+"承担，并暂停该账号的图片调用。";
  }
  return operation+(owned?"企业直接付费":"平台付费")+"，不扣点。"+(vision?"与文本测试":"生图与编辑")+"共用额度，单次及每分钟合计最多 "+cap+"。";
 }
@@ -89,6 +90,7 @@ export function ModelAbilities({children,heading,...target}:Props){
    <div className={css.title}>文本生成</div>
    {children}
   </section>:heading}
+  {target.provider==="grsai"&&data.abilities.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
   {!data.text&&!data.abilities.length&&<p className={css.block}>暂未确认可测试的能力。</p>}
   {query.isPlaceholderData?<p role="status" className={css.block}>正在读取型号能力…</p>:data.abilities.map(row=>{
    const label=abilityLabels[row.ability],fee=price(row);
@@ -108,16 +110,18 @@ export function ModelAbilities({children,heading,...target}:Props){
       model={model} modelVersion={modelVersion} ability={row.ability} terms={terms(owned,row,currency)}
       disabled={busy} unavailable={unavailable} onVerified={refresh}/>
     </div>
-    {fxUnavailable?<p>缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。</p>:
+    {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:
      row.publicationBlocked&&row.reason!=="image-spend-stopped"&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}
-    {row.imageTokens&&!unavailable&&!fxUnavailable&&<p>{owned?"业务使用由企业直接付费，不扣点。":"企业使用时按实际用量结算，每张最多扣 70 点。"}超额由{owned?"企业":"平台"}承担，并暂停该账号的图片调用。</p>}
+    {(row.imageTokens||row.presetPrice)&&!unavailable&&!fxUnavailable&&!row.publicationBlocked&&<p>{owned?
+     "业务使用由企业直接付费，不扣点。单张实际费用如"+(row.imageTokens?"超出估算":"超过 "+(row.currency==="USD"?"US$0.10":"¥0.70"))+"，超额由企业承担":
+     "企业使用时按实际用量结算，每张最多扣 70 点。超额由平台承担"}，并暂停该账号的图片调用。</p>}
     {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
      <span>{inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}
       onClick={()=>{setNotice("");setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
-    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{row.imageTokens&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
+    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
    </section>;
   })}
   {notice&&<p className={css.block} role="status">{notice}</p>}

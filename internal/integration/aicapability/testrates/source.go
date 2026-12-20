@@ -3,6 +3,7 @@ package testrates
 import (
 	"context"
 	"crypto/sha256"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"io"
 	"mime"
 	"net/http"
@@ -23,6 +24,7 @@ const (
 // applicability for enterprise publication. Zero max input means test only.
 // The price limit is not a model capacity or permission to send.
 type Observation struct {
+	Preset ai.PresetImage `json:"presetImage,omitzero"`
 	Price
 	ImageMicros          int64          `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
 	ImageTokens          ImageTokenRate `json:"-"`
@@ -46,16 +48,18 @@ type priceScope struct {
 }
 
 type book struct {
-	fetching   sync.Mutex
-	mediaSheet []byte // Public price document only. Protected by fetching.
-	mediaAt    time.Time
-	mu         sync.RWMutex
-	rows       map[string]Observation
-	digest     [sha256.Size]byte
-	public     map[string]Observation
-	hints      map[string]DirectoryHint
-	freshUntil time.Time
-	candidates []string
+	images       imageDirectory
+	fetching     sync.Mutex
+	mediaSheet   []byte // Public price document only. Protected by fetching.
+	mediaAt      time.Time
+	mu           sync.RWMutex
+	rows         map[string]Observation
+	digest       [sha256.Size]byte
+	publicDetail [sha256.Size]byte
+	public       map[string]Observation
+	hints        map[string]DirectoryHint
+	freshUntil   time.Time
+	candidates   []string
 }
 type Catalog struct {
 	client *http.Client
@@ -148,7 +152,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 	b := c.books[provider]
 	image := ability == "generation" || ability == "editing"
 	vision := ability == "vision"
-	if b == nil || (image || vision) && provider != "openai" && provider != "bailian" ||
+	if b == nil || (image || vision) && provider != "openai" && provider != "bailian" && !(image && ai.PresetImageProvider(provider)) ||
 		!image && !vision && ability != "" && ability != "text" {
 		return r, "unsupported-protocol"
 	}
@@ -165,6 +169,9 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	if provider != "openai" && provider != "bailian" {
+		if image {
+			return c.resolveImage(ctx, b, provider, model, ability, allow)
+		}
 		return c.resolvePreset(ctx, b, provider, model, allow)
 	}
 	limit := int64(256 << 10)

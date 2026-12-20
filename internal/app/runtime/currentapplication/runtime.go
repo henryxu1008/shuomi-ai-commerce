@@ -1292,6 +1292,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				ProjectPlanPilot:                   cfg.ModelRoutePricing.BailianProjectPlanPilot,
 				OpenAIResponsesRegistration:        channelstore.OpenAIResponsesRegistrationEnabled(startupContext, agentDB),
 				OfficialOpenAIModelDraftConnection: cfg.ModelRoutePricing.OfficialOpenAIModelDraftConnection,
+				OwnedGRSaiImageRegistration:        channelstore.GRSaiImageRegistrationEnabled(startupContext, agentDB),
 				GRSaiResponsesRegistration:         channelstore.GRSaiResponsesRegistrationEnabled(startupContext, agentDB),
 				PlatformGRSaiImageRegistration:     channelstore.PlatformGRSaiImageRegistrationEnabled(startupContext, agentDB),
 				BailianResponsesRegistration:       channelstore.BailianResponsesRegistrationEnabled(startupContext, agentDB),

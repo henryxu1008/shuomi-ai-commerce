@@ -79,6 +79,7 @@ func TestAbilityLimit(provider, model, ability string) int64 {
 // TextTestEvidence freezes one explicit request. It never contains a prompt,
 // response body, endpoint URL, credential, or an enterprise price publication.
 type TextTestEvidence struct {
+	PresetImage          PresetImage            `json:"presetImage,omitzero"`
 	RequestKey           string                 `json:"requestKey"`
 	Project              string                 `json:"project"`
 	OfferID              string                 `json:"offerId"`
@@ -119,6 +120,15 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 		}
 		return TextTestCost(int64(f.PromptTokens), int64(f.CompletionTokens), q.CachedTokens, q.InputMicros, q.OutputMicros, q.CachedMicros)
 	case "generation", "editing":
+		if PresetImageProvider(f.ProviderID) {
+			p, u := q.PresetImage, *f.BillableUsage
+			in, out := u.TokenTotals()
+			if !p.Matches(f.ProviderID, f.ModelID, q.Ability) || p.Currency() != f.Currency ||
+				int64(f.PromptTokens) != in || int64(f.CompletionTokens) != out || f.TotalTokens != f.PromptTokens+f.CompletionTokens {
+				return 0, false
+			}
+			return p.ObservedCost(u)
+		}
 		if f.ProviderID == "openai" && f.Currency == "USD" && q.ImageMicros == 0 && q.InputMicros == 0 && q.OutputMicros == 0 &&
 			q.CachedMicros == 0 && q.CachedTokens == 0 && q.WorstMicros == TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&
 			ValidRegisteredPlatformTextModel(q.ImageSnapshot) {

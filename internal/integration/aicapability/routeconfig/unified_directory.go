@@ -17,7 +17,23 @@ type DirectoryRate struct {
 	Output   int64  `json:"outputText"`
 	Cached   int64  `json:"cachedInputText,omitempty"`
 }
+type ImagePrice struct {
+	Ability     string `json:"ability"`
+	Currency    string `json:"currency"`
+	InputText   int64  `json:"inputText,omitempty"`
+	InputImage  int64  `json:"inputImage,omitempty"`
+	OutputText  int64  `json:"outputText,omitempty"`
+	OutputImage int64  `json:"outputImage,omitempty"`
+	ImageMicros int64  `json:"imageMicros,omitempty"`
+}
+
+func imagePrice(p ai.PresetImage) ImagePrice {
+	r := p.Rates
+	return ImagePrice{p.Ability, p.Currency(), r.InputText, r.InputImage, r.OutputText, r.OutputImage, r.OutputImagePerItem}
+}
+
 type DirectoryEntry struct {
+	ImagePrices []ImagePrice              `json:"imagePrices,omitempty"`
 	ImageTokens *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
 	Model       string                    `json:"model"`
 	Rate        *DirectoryRate            `json:"rate,omitempty"`
@@ -81,7 +97,8 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		return result, credential.ErrConflict
 	}
 	bailian := reg.Template == providerpreset.PlatformBailianTextSetup || owned && reg.Template == credential.EnterpriseBailianCatalog
-	if bailian != (page > 0) || !bailian && reg.Template != credential.OfficialMiniTemplate && !s.presetEnabled(reg.Template) {
+	globalImage := owned && m.OwnedGRSaiImageAccount()
+	if bailian != (page > 0) || !bailian && reg.Template != credential.OfficialMiniTemplate && !s.presetEnabled(reg.Template) && !globalImage {
 		return result, credential.ErrInvalid
 	}
 	live := func(c context.Context) bool {
@@ -112,7 +129,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	}
 	var ids []string
 	abilities := map[string][]string{}
-	if m.Provider == "minimax" {
+	if m.Provider == "minimax" || globalImage {
 		result.Status = "unsupported"
 	} else {
 		var secret credential.Secret
@@ -170,7 +187,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	if !live(ctx) {
 		return result, ErrModelQueryForbidden
 	}
-	if result.Status == "unsupported" && s.presetEnabled(reg.Template) {
+	if result.Status == "unsupported" && !globalImage && s.presetEnabled(reg.Template) {
 		sent = true
 		ids = p.rates.PublicModels(ctx, m.Provider, live)
 		if len(ids) > 0 {
@@ -179,7 +196,42 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		}
 	}
 	result.Truncated = result.Status == "partial"
-	rates := p.rates.Preview(ctx, m.Provider, ids, live)
+	var rates map[string]testrates.Observation
+	if !globalImage {
+		rates = p.rates.Preview(ctx, m.Provider, ids, live)
+	}
+	images := map[string][]ImagePrice{}
+	if ai.PresetImageProvider(m.Provider) && (result.Status == "listed" || result.Status == "partial" || result.Status == "empty" || result.Status == "unsupported") {
+		for _, entry := range p.rates.ImageListings(ctx, m.Provider, live) {
+			exists := slices.Contains(ids, entry.Model)
+			if !exists {
+				if !globalImage && !result.Public && m.Provider != "openrouter" && m.Provider != "grsai" && m.Provider != "minimax" && m.Provider != "volcengine" && m.Provider != "zhipu" {
+					continue
+				}
+				if len(ids) >= 4096 {
+					result.Truncated = true
+					continue
+				}
+				ids = append(ids, entry.Model)
+				result.Public = true
+				if result.Status == "empty" || result.Status == "unsupported" {
+					result.Status = "listed"
+				}
+			}
+			if m.Provider == "openrouter" {
+				prev := abilities[entry.Model]
+				abilities[entry.Model] = directoryAbilities(slices.Contains(prev, "text"), slices.Contains(prev, "vision"), entry.Hint.Generation, entry.Hint.Editing)
+			}
+			for _, plan := range []ai.PresetImage{entry.Generation, entry.Editing} {
+				if plan.Valid() {
+					images[entry.Model] = append(images[entry.Model], imagePrice(plan))
+					if !slices.Contains(abilities[entry.Model], plan.Ability) {
+						abilities[entry.Model] = append(abilities[entry.Model], plan.Ability)
+					}
+				}
+			}
+		}
+	}
 	if !live(ctx) {
 		return result, ErrModelQueryForbidden
 	}
@@ -193,7 +245,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		if !ai.ValidRegisteredPlatformTextModel(model) {
 			continue
 		}
-		row := DirectoryEntry{Model: model, Abilities: abilities[model]}
+		row := DirectoryEntry{Model: model, Abilities: abilities[model], ImagePrices: images[model]}
 		if r, found := rates[model]; found && r.Provider == m.Provider && r.Model == model {
 			if m.Provider == "openai" && r.ImageCandidate {
 				row.ImageTokens = &r.ImageTokens
@@ -220,6 +272,12 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "empty"
 	}
 	slices.SortStableFunc(result.Models, func(a, b DirectoryEntry) int {
+		if len(a.ImagePrices) > 0 && len(b.ImagePrices) == 0 {
+			return -1
+		}
+		if len(b.ImagePrices) > 0 && len(a.ImagePrices) == 0 {
+			return 1
+		}
 		if (a.Rate != nil || a.ImageMicros > 0 || a.ImageTokens != nil) && b.Rate == nil && b.ImageMicros == 0 && b.ImageTokens == nil {
 			return -1
 		}

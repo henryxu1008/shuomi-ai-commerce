@@ -100,6 +100,37 @@ func TestOpenAILowEditRequiresOneInlinePNGOrJPEGAndBoundPricing(t *testing.T) {
 	}
 }
 
+func TestPresetImageRequiresSingleEditWithoutMixedAuthorization(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		request := validSourceEditRequest()
+		q := request.Authorization
+		q.PresetImageEdit, q.Provider, q.Model = true, "volcengine", "ark-test"
+		q.PricingVersion = ""
+		if !owned {
+			q.ReferencePriceVersion, q.PricingVersion, q.MaximumCostMicros = q.ConfigurationVersion, q.ConfigurationVersion, 700000
+		}
+		_, err := CloneSourceEditRequest(request)
+		require.ErrorIs(t, err, ErrInputInvalid)
+		request.Sources, request.ReferenceBytes = request.Sources[:1], request.ReferenceBytes[:1]
+		source := &request.Sources[0]
+		source.URL, source.SourceURL, source.ManagedSourceDigest = "", "", strings.Repeat("b", 64)
+		_, err = CloneSourceEditRequest(request)
+		require.NoError(t, err)
+		for _, mutate := range []func(*UsageQuote){
+			func(a *UsageQuote) { a.OpenAILowEdit = true },
+			func(a *UsageQuote) { a.Provider = "openai" },
+			func(a *UsageQuote) { a.Provider = "bailian" },
+			func(a *UsageQuote) { a.MaximumModelCalls = 2 },
+			func(a *UsageQuote) { a.ReferencePriceVersion = "stale" },
+		} {
+			invalid := *q
+			mutate(&invalid)
+			_, err = NormalizeUsageAuthorization(invalid, SourceEditOperation)
+			require.ErrorIs(t, err, ErrInputInvalid)
+		}
+	}
+}
+
 func TestSourceEditAcceptsAConfirmedPrivateOriginalWithoutURL(t *testing.T) {
 	request := validSourceEditRequest()
 	source := &request.Sources[0]

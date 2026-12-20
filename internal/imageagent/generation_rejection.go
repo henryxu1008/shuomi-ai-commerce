@@ -28,6 +28,10 @@ func (p GenerationRejection) ValidateFor(f GenerationFact) error {
 		if f.Intent.Protocol != d.AbilityImageProtocol || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
 			return ErrValidation
 		}
+	case "preset_image_preflight":
+		if f.Intent.Protocol != d.PresetImageProtocol || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
+			return ErrValidation
+		}
 	case "openai_ability_preflight":
 		if f.Intent.Protocol != d.OpenAIAbilityImageProtocol || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
 			return ErrValidation

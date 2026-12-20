@@ -28,24 +28,32 @@ export const generationRouteSchema=imageRouteSelectionSchema.refine(r=>/^generat
 export type ImageRouteSelection=z.infer<typeof imageRouteSelectionSchema>;
 export const providerImageUsageUnit="provider-image-count-v1";
 const imageUnits=z.union([aiPointUnit,z.literal(providerImageUsageUnit)]);
-export function openAIImageCharge(unit:z.infer<typeof imageUnits>,points:string){
- if(unit===providerImageUsageUnit)return "企业直接向 OpenAI 付费，硕米不扣点。费用如超出估算，由企业承担，并暂停该账号的图片调用。";
+const providerLabels={google:"Google Gemini",openrouter:"OpenRouter",minimax:"MiniMax",siliconflow:"硅基流动",volcengine:"火山引擎",zhipu:"智谱",grsai:"GRSai",openai:"OpenAI",bailian:"阿里云百炼",toapis:"ToAPIs"} as const;
+export function imageProviderName(provider:string){
+ return Object.hasOwn(providerLabels,provider)?providerLabels[provider as keyof typeof providerLabels]:"企业图片服务商";
+}
+export function imageAbilityCharge(unit:z.infer<typeof imageUnits>,points:string,provider:string){
+ if(unit===providerImageUsageUnit){
+  const trigger=provider==="openai"?"超出估算":"超过 "+(provider==="google"||provider==="openrouter"?"US$0.10":"¥0.70");
+  return "企业直接向 "+imageProviderName(provider)+" 付费，硕米不扣点。单张实际费用如"+trigger+"，超额由企业承担，并暂停该账号的图片调用。";
+ }
  const cap=formatMicropoints(points);
  return "每张预留 "+cap+" 点，按实际用量结算，最多扣 "+cap+" 点。超额由平台承担，并暂停该账号的图片调用。";
 }
 export const imageGenerationOptionSchema=z.strictObject({
  ability:z.enum(["editing","generation"]).optional(),
  referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,
- provider:z.enum(["grsai","toapis","openai","bailian"]).optional(),quality:z.enum(["auto","medium","high","low"]),
+ provider:z.enum(Object.keys(providerLabels) as (keyof typeof providerLabels)[]).optional(),quality:z.enum(["auto","medium","high","low"]),
  resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),
  maximumReferences:positive.min(2).max(8).optional(),
 }).refine(option=>{
  if(option.ability){
   const route=option.route;
   if(!route||option.maximumReferences!==undefined||!option.channelName)return false;
-  if(option.provider==="openai"){
+  if(!option.provider||option.provider==="toapis"||option.provider==="zhipu"&&option.ability==="editing")return false;
+  if(option.provider!=="bailian"){
    if(option.quality!=="low"||option.referencePriceVersion||BigInt(option.points)>BigInt(70000000))return false;
-  }else if(option.provider!=="bailian"||option.quality!=="auto")return false;
+  }else if(option.quality!=="auto")return false;
   if(option.ability==="generation"?!generationRouteSchema.safeParse(route).success:
    !/^editing-[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(route.BindingID))return false;
   return option.unitVersion===providerImageUsageUnit?option.points==="0":option.points!=="0";

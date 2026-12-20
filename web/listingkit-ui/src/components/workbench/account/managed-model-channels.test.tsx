@@ -1,7 +1,9 @@
+import {managedChannels} from "@/lib/contracts/managed-model-channels";
 import {afterEach,expect,it,vi} from "vitest";
 import {cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+import {ProviderAccountSummary} from "./common-model-providers";
 import {ManagedModelChannels} from "./managed-model-channels";
 import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 
@@ -209,5 +211,30 @@ it("explains when text-model association is not provided by the environment",asy
  expect(status.getByText("当前环境未提供文本模型关联。")).toBeVisible();
  expect(status.queryByRole("button",{name:"关联文本模型"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.every(([,init])=>init?.method!=="POST")).toBe(true);
+ client.clear();
+});
+
+it("offers only the enabled GRSai region and accepts global image candidates separately from the domestic channel",async()=>{
+ const organizationId="org-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const global={connectionId,organizationId,provider:"grsai",channel:"grsai-product-image",region:"global",baseUrl:"https://grsaiapi.com",
+  account:"default",revision:"1",keyPresent:true,enabled:true,models:[],
+  registration:{organizationId,connectionId,template:"grsai-product-image-v1",name:"GRSai 全球",revision:"1"}};
+ const list={organizationId,channels:[],bindings:[],bindingTemplates:[],canSave:true,canRename:true,canAttach:false,
+  modelQueryTargets:null,grsaiGlobalImageRegistration:true};
+ const textProviders={[connectionId]:{currency:"CNY",maxCostMicros:70000,revision:"NONE",canRegister:true,models:[]}};
+ const parsed=managedChannels.parse({...list,channels:[global],textProviders});
+ const summary=render(<ProviderAccountSummary channel={parsed.channels[0]} textProvider={parsed.textProviders?.[connectionId]}/>);
+ expect(screen.getByText(/已添加.*按能力/)).toBeVisible();
+ expect(screen.queryByText(/测试通过 0/)).toBeNull();
+ summary.unmount();
+ expect(managedChannels.safeParse({...list,channels:[{...global,region:"cn",baseUrl:"https://grsai.dakka.com.cn"}],textProviders}).success).toBe(false);
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(list)));
+ const client=new QueryClient(),user=userEvent.setup();
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={{organizationId,userId:"operator"}} memberId="member-a"
+  blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"添加提供方"}));
+ await user.click(screen.getByRole("button",{name:/GRSai/}));
+ expect(screen.getByText(/全球 · grsaiapi\.com/)).toBeVisible();
+ expect(screen.queryByText(/中国大陆 · grsai/)).toBeNull();
  client.clear();
 });

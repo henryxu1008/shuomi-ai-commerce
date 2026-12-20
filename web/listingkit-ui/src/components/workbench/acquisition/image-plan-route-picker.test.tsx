@@ -66,20 +66,23 @@ const editing={ability:"editing",provider:"openai",channelName:"官方账号",mo
 it("rejects mixed image protocols and out-of-budget low image quotes",()=>{
  const accepts=(option:object)=>imageGenerationOptionsSchema.safeParse({...response,options:[option]}).success;
  expect(accepts(editing)).toBe(true);
- for(const invalid of [{quality:"auto"},{provider:"bailian"},{provider:"grsai"},{maximumReferences:2},{points:"70000001"},
+ for(const invalid of [{quality:"auto"},{provider:"bailian"},{provider:"toapis"},{provider:"zhipu"},{maximumReferences:2},{points:"70000001"},
   {referencePriceVersion:"flare-price"},{ability:"generation"},{unitVersion:"provider-image-count-v1"}]){
   expect(accepts({...editing,...invalid})).toBe(false);
  }
  expect(accepts({...response.options[0],quality:"low"})).toBe(false);
 });
-it("omits manual OpenAI editing for a non-owned supply product",async()=>{
- vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[...response.options,editing]})));
+it.each(["openai","openrouter","grsai"])("omits manual %s editing for a non-owned supply product",async provider=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[...response.options,{...editing,provider}]})));
  render(<ImagePlanRoutePicker scope={{...scope,kind:"supply"}} value={null} disabled={false} allowOwned onValidity={vi.fn()} onChange={vi.fn()}/>);
  await screen.findByText(/每张预留上界 1.25 点/);
  expect(screen.queryByRole("option",{name:/current-image/})).toBeNull();
 });
-it.each([true,false])("shows the actual single-source OpenAI recipient and payer for editing, owned=%s",async owned=>{
- const option=owned?{...editing,unitVersion:"provider-image-count-v1",points:"0"}:editing;
+it.each([
+ ["openai","OpenAI",true],["openai","OpenAI",false],["grsai","GRSai",true],["google","Gemini",true],["openrouter","OpenRouter",true],["openrouter","OpenRouter",false],
+ ["minimax","MiniMax",true],["siliconflow","硅基流动",true],["volcengine","火山",true],
+] as const)("shows the actual single-source %s recipient and payer for editing (%s, owned=%s)",async(provider,label,owned)=>{
+ const option=owned?{...editing,provider,unitVersion:"provider-image-count-v1",points:"0"}:{...editing,provider};
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[option]})));
  const change=vi.fn(),selection=vi.fn();
  const props={scope:{...scope,kind:"supply" as const},value:null,disabled:false,onChange:change,onValidity:vi.fn(),onOwnedSelection:selection,allowOwned:true,ownProduct:true};
@@ -89,10 +92,15 @@ it.each([true,false])("shows the actual single-source OpenAI recipient and payer
  fireEvent.change(picker,{target:{value:editing.route.BindingID+"/"+editing.route.RevisionID}});
  expect(change).toHaveBeenCalledExactlyOnceWith(editing.route);
  view.rerender(<ImagePlanRoutePicker {...props} value={editing.route}/>);
- expect(await screen.findByText(/1 张原图.*发给 OpenAI/)).toBeVisible();
+ expect(await screen.findByText(new RegExp("1 张原图.*发给 .*"+label))).toBeVisible();
  expect(screen.queryByText(/百炼|预留上界/)).toBeNull();
  expect(screen.getByText(owned?/low.*企业.*不扣.*超.*企业/:/low.*预留 70 点.*最多扣 70 点.*超.*平台/)).toBeVisible();
- expect(selection).toHaveBeenLastCalledWith(owned,owned?"openai":undefined,!owned,1);
+ if(owned){
+  const trigger=provider==="openai"?/超出估算/:provider==="google"||provider==="openrouter"?/超过 US\$0\.10/:/超过 ¥0\.70/;
+  expect(screen.getByText(trigger)).toBeVisible();
+  if(provider!=="openai")expect(screen.queryByText(/超出估算/)).toBeNull();
+ }
+ expect(selection).toHaveBeenLastCalledWith(owned,owned?(provider==="openai"?provider:"image"):undefined,!owned,1);
 });
 it("requires explicit selection and identifies enterprise OpenAI, never falling back to platform",async()=>{
  const selected={BindingID:"b".repeat(64),RevisionID:"c".repeat(64)};

@@ -292,7 +292,7 @@ func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observ
 	if owned {
 		version = ai.OwnedTextTestVersion
 		base = ownedInferenceBase(m)
-		if base == "" || !cfg.OwnedText || m.OrganizationID != op.Organization || op.Organization == credential.PlatformOwner || op.Project != cfg.Operator.Project || m.Provider == "siliconflow" {
+		if base == "" || !cfg.OwnedText || m.OrganizationID != op.Organization || op.Organization == credential.PlatformOwner || op.Project != cfg.Operator.Project || (m.Provider == "siliconflow" || m.Provider == "grsai") && !t.presetImage() {
 			return textTestQuote{}, "unsupported-protocol"
 		}
 	}
@@ -392,7 +392,10 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 		v.LatencyMs = f.FinishedAt.Sub(f.StartedAt).Milliseconds()
 		if e.ImageTest() {
 			v.Images = f.BillableUsage.OutputImageItems
-			if f.ProviderID == "openai" && ev.Passed {
+			if e.PresetImage.Provider != "" && !ev.Passed {
+				v.Images = 0
+			}
+			if (f.ProviderID == "openai" || e.PresetImage.Valid()) && ev.Passed {
 				v.Images = 1
 			}
 		} else {
@@ -471,7 +474,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return v, nil
 	}
 	stopped := func(c context.Context) bool {
-		return t.openAIImageTest() && s.openAIImageStopped(c, t.meta)
+		return t.controlledImage() && s.openAIImageStopped(c, t.meta)
 	}
 	if stopped(ctx) {
 		v.Reason = "image-spend-stopped"
@@ -554,6 +557,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return ok && currentRate == rate && at.Before(expiry)
 	}
 	e := &ai.TextTestEvidence{VisionSnapshot: t.visionSnapshot(rate), Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
+	if t.presetImage() {
+		e.PresetImage = rate.Preset
+	}
 	if t.openAIImageTest() {
 		e.ImageSnapshot, e.ImageRates = rate.Snapshot, openAIImageRates(rate)
 	}
@@ -647,7 +653,9 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 	if pass(ctx) {
 		var secret credential.Secret
 		var err error
-		if e.Owned != nil {
+		if e.Owned != nil && t.presetImage() && t.meta.Provider == "grsai" {
+			secret, err = p.resolveOwnedGRSaiImage(ctx, t.meta)
+		} else if e.Owned != nil {
 			secret, err = p.resolveOwned(ctx, t.meta)
 		} else {
 			secret, err = p.resolve(ctx, t.meta)
@@ -672,9 +680,11 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 					}
 				}
 			}
-			if t.preset || t.meta.Provider == "bailian" || t.openAIImageTest() || e.InputCount > 0 {
+			if t.preset || t.meta.Provider == "bailian" || t.controlledImage() || e.InputCount > 0 {
 				tr := p.transport
-				if t.preset && e.Owned != nil {
+				if e.Owned != nil && t.presetImage() && t.meta.Provider == "grsai" {
+					tr = governed.NewOwnedImageTransport(p.cfg.ModelPins)
+				} else if t.preset && e.Owned != nil {
 					tr = p.ownedTransport()
 				} else if t.preset {
 					tr = p.presetTransport
@@ -701,14 +711,14 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 	f.Outcome, f.UsageKnown, f.FinishedAt = ai.InvocationUsageObservedFailed, true, time.Now().UTC()
 	f.PromptTokens, f.CompletionTokens, f.TotalTokens, f.BillableUsage = u.PromptTokens, u.CompletionTokens, u.TotalTokens, u.BillableUsage
 	e.CachedTokens = observed.CachedTokens
-	if t.openAIImageTest() {
+	if t.controlledImage() {
 		cost, ok := ai.TestReceiptCost(*f)
 		if !ok {
 			return false
 		}
 		if cost > e.WorstMicros {
 			f.ErrorCode = ai.OpenAIImageTestOverrun
-		} else if observed.Passed && observed.ResponseModel == e.ImageSnapshot {
+		} else if observed.Passed && (t.openAIImageTest() && observed.ResponseModel == e.ImageSnapshot || t.presetImage() && observed.ResponseModel == t.model) {
 			f.Outcome, f.PlatformVerification.Passed = ai.InvocationSucceeded, true
 		} else {
 			f.ErrorCode = "probe_reply_unverified"

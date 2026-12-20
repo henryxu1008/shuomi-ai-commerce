@@ -35,8 +35,11 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 	if f.ProviderID == "bailian" {
 		return e.Template == credential.EnterpriseBailianCatalog && e.InferenceSHA != p.EndpointSHA
 	}
+	if q.ImageTest() && f.ProviderID == "grsai" {
+		return e.Template == credential.GRSaiImageTemplate && e.InferenceSHA == verificationSchemaDigest(credential.GRSaiResponsesBaseURL)
+	}
 	profile, ok := providerpreset.Lookup(e.Template)
-	return ok && profile.BillingService == f.ProviderID && e.InferenceSHA == p.EndpointSHA && f.ProviderID != "siliconflow"
+	return ok && profile.BillingService == f.ProviderID && e.InferenceSHA == p.EndpointSHA && (f.ProviderID != "siliconflow" || q.ImageTest())
 }
 
 // Receipts are personal. Other members can only use a current binding proof,

@@ -32,7 +32,7 @@ func NormalizeUsageAuthorization(quote UsageQuote, operation string) (UsageQuote
 		!isCanonicalToken(quote.Operation) || !isCanonicalRequired(quote.Provider) ||
 		!isCanonicalRequired(quote.RouteReference) || !isCanonicalRequired(quote.Model) ||
 		!isCanonicalRequired(quote.CredentialReference) || !isCanonicalRequired(quote.ConfigurationVersion) ||
-		!quote.OwnedFlare && !quote.OwnedBailianEdit && !quote.OpenAILowEdit && !isCanonicalRequired(quote.PricingVersion) || !isCanonicalRequired(quote.Fingerprint) ||
+		!quote.OwnedFlare && !quote.OwnedBailianEdit && !quote.SingleImageEdit() && !isCanonicalRequired(quote.PricingVersion) || !isCanonicalRequired(quote.Fingerprint) ||
 		quote.MaximumOutputs < 1 || quote.MaximumOutputs > maxSceneCandidates ||
 		quote.MaximumModelCalls < 0 || quote.MaximumCostMicros < 0 ||
 		!quote.CostUpperBoundKnown && quote.ReferencePriceVersion == "" && quote.MaximumCostMicros != 0 {
@@ -44,8 +44,10 @@ func NormalizeUsageAuthorization(quote UsageQuote, operation string) (UsageQuote
 	if quote.OwnedFlare && (operation != SourceEditOperation || quote.Provider != "openai" || quote.Model != "gpt-image-2.5-flare-2026-09-08" || quote.MaximumOutputs != 1 || quote.MaximumModelCalls != 1 || quote.PricingVersion != "" || quote.ReferencePriceVersion != "" || quote.MaximumCostMicros != 0 || quote.CostUpperBoundKnown) {
 		return UsageQuote{}, ErrInputInvalid
 	}
-	if quote.OpenAILowEdit {
-		if operation != SourceEditOperation || quote.Provider != "openai" || quote.OwnedFlare || quote.MaximumOutputs != 1 || quote.MaximumModelCalls != 1 ||
+	if quote.SingleImageEdit() {
+		if quote.OpenAILowEdit && quote.Provider != "openai" ||
+			quote.PresetImageEdit && (quote.Provider == "openai" || quote.Provider == "bailian") ||
+			operation != SourceEditOperation || quote.OwnedFlare || quote.BailianEdit || quote.MaximumOutputs != 1 || quote.MaximumModelCalls != 1 ||
 			quote.CostUpperBoundKnown || quote.PricingVersion != quote.ReferencePriceVersion ||
 			quote.PricingVersion != "" && (quote.PricingVersion != quote.ConfigurationVersion || quote.MaximumCostMicros <= 0) {
 			return UsageQuote{}, ErrInputInvalid
@@ -55,6 +57,10 @@ func NormalizeUsageAuthorization(quote UsageQuote, operation string) (UsageQuote
 	}
 	return quote, nil
 }
+
+// SingleImageEdit is limited to one supplied source, one attempt and one result.
+// Provider eligibility and the frozen tariff are checked by the bound adapter.
+func (q UsageQuote) SingleImageEdit() bool { return q.OpenAILowEdit || q.PresetImageEdit }
 
 func cloneUsageAuthorization(authorization *UsageQuote, operation string) (*UsageQuote, error) {
 	if authorization == nil {

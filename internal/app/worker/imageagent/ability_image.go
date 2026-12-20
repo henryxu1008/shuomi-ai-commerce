@@ -63,6 +63,10 @@ func (f generationProviderFactory) abilityMetadata(org string, row d.AbilityImag
 			m.BaseURL != cred.OfficialOpenAIBaseURL || m.BaseURL != row.BaseURL || !platform && !m.OwnedTextAccount() {
 			return empty, false
 		}
+	case d.PresetImageProtocol:
+		if f.price.OwnedOpenAIOrganization != org || !validPresetImageAccount(row) {
+			return empty, false
+		}
 	case d.AbilityImageProtocol:
 		if m.Provider != "bailian" || m.Region != "cn-beijing" || cred.BailianResponsesBaseURL(row.BaseURL) != row.BaseURL ||
 			platform && (m.Channel != providerpreset.PlatformBailianTextSetup || m.BaseURL != row.BaseURL) ||
@@ -118,8 +122,8 @@ func (f generationProviderFactory) resolveAbilityImage(ctx context.Context, sele
 		return invalid()
 	}
 	cfg := &openai.ClientConfig{Model: meta.Model, APIStyle: "dashscope", BaseURL: strings.TrimSuffix(selected.BaseURL, "/compatible-mode/v1"), Timeout: time.Duration(selected.Profile.DeadlineSeconds) * time.Second}
-	if meta.Protocol == d.OpenAIAbilityImageProtocol {
-		cfg.APIStyle, cfg.BaseURL = "openai", selected.BaseURL
+	if d.SynchronousImage(meta.Protocol) {
+		cfg.APIStyle, cfg.BaseURL = meta.Provider, selected.BaseURL
 	}
 	if send {
 		reader, ok := f.credentials.(abilitySecretReader)
@@ -150,7 +154,15 @@ type abilityClient interface {
 	GenerateImageWithRoute(context.Context, *ai.ImageGenerateRequest, ai.ImageRouteSelection) (*ai.ImageResponse, error)
 }
 
+func (a abilityImageClient) BindsPresetEdit(provider, model string) bool {
+	return a.meta.Protocol == d.PresetImageProtocol && a.meta.Provider == provider && a.meta.Model == model && d.ImageBindingAbility(a.selection.BindingID) == "editing" &&
+		a.meta.Billing.ImageTerms(provider, "editing").Matches(provider, model, "editing")
+}
+
 func (a abilityImageClient) refusal() error {
+	if a.meta.Protocol == d.PresetImageProtocol {
+		return errPresetImagePreflight
+	}
 	if a.meta.Protocol == d.OpenAIAbilityImageProtocol {
 		return &openai.FlareImagePreflightError{Digest: generationConfigDigest(a.meta)}
 	}
@@ -170,7 +182,7 @@ func (a abilityImageClient) client(ctx context.Context, ability string) (ability
 		transport = &http.Client{Transport: governed.NewRegisteredChannelTransport()}
 	}
 	gate := func(c context.Context) bool {
-		if meta.Protocol == d.OpenAIAbilityImageProtocol {
+		if d.SynchronousImage(meta.Protocol) {
 			identity, ok := authidentity.AuthenticatedIdentityFromContext(c)
 			if !ok || identity.TenantID == "" || identity.EffectiveOrganizationID != identity.TenantID || identity.UserID == "" || identity.EffectiveMemberID == "" {
 				return false
@@ -188,6 +200,19 @@ func (a abilityImageClient) client(ctx context.Context, ability string) (ability
 		}
 		_, current, err := a.factory.resolve(c, &a.selection)
 		return err == nil && current == meta && c.Err() == nil
+	}
+	if meta.Protocol == d.PresetImageProtocol {
+		reader, ok := a.factory.current.(interface {
+			PresetImageTransport(bool, string) http.RoundTripper
+		})
+		if !ok {
+			return nil, a.refusal()
+		}
+		tr := reader.PresetImageTransport(meta.ImageQuote().UsesProviderUsage(), meta.Provider)
+		if tr == nil {
+			return nil, a.refusal()
+		}
+		return presetAbilityClient{owner: a, cfg: cfg, gate: gate, tr: tr}, nil
 	}
 	if meta.Protocol == d.OpenAIAbilityImageProtocol {
 		client, err := openai.NewLowImageClient(openai.FlareImageConfig{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: meta.Model, CredentialReference: meta.CredentialReference,

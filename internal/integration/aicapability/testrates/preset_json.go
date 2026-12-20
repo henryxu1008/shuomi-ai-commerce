@@ -31,11 +31,10 @@ func (s *schedule) kimi(doc string) {
 
 // Decode only the first-party console's literal RSC data. No script execution,
 // calls to its private APIs, browser state or client credentials.
-func (s *schedule) console(provider string, doc []byte) {
-
+func consoleData(doc []byte) string {
 	root, e := html.Parse(bytes.NewReader(doc))
 	if e != nil {
-		return
+		return ""
 	}
 	var data strings.Builder
 	for n := range root.Descendants() {
@@ -49,21 +48,37 @@ func (s *schedule) console(provider string, doc []byte) {
 		val, ok = strings.CutSuffix(val, "])")
 		var chunk string
 		if !ok || json.Unmarshal([]byte(val), &chunk) != nil {
-			return
+			return ""
 		}
 		data.WriteString(chunk)
 	}
+	return data.String()
+}
+
+func consoleModels(provider string, doc []byte) json.RawMessage {
+	return consoleModelsPart(provider, consoleData(doc))
+}
+
+func consoleModelsPart(provider, raw string) json.RawMessage {
 	p := `"data":{"models":`
 	if provider == "grsai" {
 		p = `"models":`
 	}
-	raw := data.String()
+
 	if strings.Count(raw, p) != 1 {
-		return
+		return nil
 	}
 	_, tail, _ := strings.Cut(raw, p)
 	var models json.RawMessage
 	if json.NewDecoder(strings.NewReader(tail)).Decode(&models) != nil {
+		return nil
+	}
+	return models
+}
+
+func (s *schedule) console(provider string, doc []byte) {
+	models := consoleModels(provider, doc)
+	if models == nil {
 		return
 	}
 	if provider == "grsai" {

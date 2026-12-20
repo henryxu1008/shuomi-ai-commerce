@@ -56,7 +56,7 @@ func (p *TextTests) ownedProof(ctx context.Context, t textTestTarget) (ownedText
 	now := time.Now().UTC()
 	m := t.meta
 	if p == nil || p.ledger == nil || !p.cfg.OwnedText || now.Before(p.cfg.From) || !now.Before(p.cfg.Until) ||
-		m.OrganizationID == credential.PlatformOwner || !m.Enabled || !m.KeyPresent || m != m.WithIdentity() || ownedInferenceBase(m) == "" {
+		!m.OwnedTextAccount() || ownedInferenceBase(m) == "" {
 		return empty, d.ErrNotFound
 	}
 	proof, found, err := p.ledger.OwnedTextTestProof(ctx, m, t.model, t.version, p.cfg.Version, p.cfg.Operator.Project, t.source, ownedInferenceSHA(m), t.registration)

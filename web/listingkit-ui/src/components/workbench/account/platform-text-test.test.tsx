@@ -84,6 +84,8 @@ it("rejects incomplete or conflicting image rates and inconsistent overspend rec
  const receipt={...target,status:"failed",ability:"generation",currency:"USD",costMicros:100001,reason:"probe_image_budget_exceeded"};
  const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
  expect(accepts({})).toBe(true);
+ expect(accepts({currency:"CNY",costMicros:700001})).toBe(true);
+ expect(accepts({currency:"CNY",costMicros:700000})).toBe(false);
  // Existing per-image providers may report a billed output even when the picture was unusable.
  expect(accepts({currency:"CNY",images:1,costMicros:120000,reason:"probe_reply_unverified"})).toBe(true);
  for(const invalid of [{status:"verified",reason:undefined,images:1},{costMicros:100000},{images:1},{ability:"vision"},{currency:"CNY"}]){
@@ -741,5 +743,46 @@ it("rejects a quote when the user has left the text tab, before writing an inten
 it("does not offer test dispatch to a read-only operator",async()=>{
  const t=setup("overview",mini,false,false);t.mount();
  expect(await screen.findByRole("button",{name:"测试模型"})).toBeDisabled();
+ expect(t.calls).toHaveLength(0);
+});
+
+it("accepts only the selected operation's preset and tariff dimensions",()=>{
+ const base={...imageScope,model:"image-v1",modelVersion:"v1",connectionId,credentialRevision,revision:"NONE",text:false};
+ const presetPrice={ability:"editing",currency:"USD",inputText:500000,inputImage:500000,outputText:3000000,outputImage:60000000};
+ const valid={ability:"editing",verified:false,organizations:[],currency:"USD",presetPrice};
+ const accepts=(extra:object)=>abilitiesReply.safeParse({...base,abilities:[{...valid,...extra}]}).success;
+ expect(accepts({})).toBe(true);
+ expect(accepts({presetPrice:{ability:"editing",currency:"USD",imageMicros:14000,inputImage:4000}})).toBe(true);
+ for(const invalid of [{ability:"generation"},{ability:"vision"},{currency:"CNY"},{imageMicros:1},{imageTokens},
+  {presetPrice:{...presetPrice,outputImage:undefined}},{presetPrice:{...presetPrice,imageMicros:1}}]){
+  expect(accepts(invalid)).toBe(false);
+ }
+});
+
+it.each([["siliconflow-cn-chat-v1",true],["grsai-product-image-v1",true],["grsai-product-image-v1",false]] as const)("tests the selected enterprise %s picture without offering a text test (rated=%s)",async(template,rated)=>{
+ const t=setup("account","provider-image");
+ const client=new QueryClient();clients.push(client);
+ const old=t.fetch.getMockImplementation()!;
+ const presetPrice={ability:"editing",currency:"CNY",imageMicros:180000};
+ t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")?
+  Response.json({...imageScope,...t.target,revision:"NONE",text:false,abilities:rated?[{ability:"editing",verified:false,organizations:[],currency:"CNY",presetPrice}]:[]}):old(url,init));
+ const connection={...t.row.connection,organizationId:scope.organizationId,channel:template==="grsai-product-image-v1"?"grsai-product-image":template,
+  provider:template==="grsai-product-image-v1"?"grsai":"siliconflow",registration:{...t.row.connection.registration,template,organizationId:scope.organizationId}};
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
+  provider={{currency:"CNY",maxCostMicros:70000,revision:"v1",canRegister:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+ if(!rated){
+  expect(await screen.findByText(/暂未确认可测试的能力/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:/^测试/})).toBeNull();
+  expect(t.calls).toHaveLength(0);
+  return;
+ }
+ const button=await screen.findByRole("button",{name:"测试图片编辑"});
+ expect(screen.getByText(/业务使用.*超过 ¥0\.70/)).toBeVisible();
+ expect(button).toHaveAccessibleDescription(/企业.*不扣点.*¥0\.70.*超.*企业/);
+ expect(screen.getByText(/¥0\.18.*张/)).toBeVisible();
+ if(template==="grsai-product-image-v1")expect(screen.getByText(/2 万积分.*1 元/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  expect(t.calls).toHaveLength(0);
 });

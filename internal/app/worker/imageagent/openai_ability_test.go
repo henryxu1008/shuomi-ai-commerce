@@ -81,36 +81,7 @@ func TestOpenAIImageAbilitySingleSendAndBundle(t *testing.T) {
 				bad.BaseURL = "https://example.com/v1"
 				_, ok := factory.abilityMetadata("org-1", bad)
 				require.False(t, ok)
-				var input imageagent.SlotExecutionInput
-				if editing {
-					input = qwenProductEditInput(t, q, pixels.Bytes())
-					input.ImageSet.Source.OwnProduct = false
-					require.False(t, q.ValidAbilityInput(input))
-					input.ImageSet.Source.OwnProduct = true
-				} else {
-					_, input = admittedWorkerArtwork(t)
-					input.Artwork.Quote, input.Artwork.MaxPoints, input.Artwork.QuoteDigest = q, q.Points, imageagent.ArtworkQuoteDigest(q)
-				}
-				input.TenantID, input.UserID = "org-1", "actor"
-				input.OrganizationIdentity = imageagent.ExecutionIdentity{TenantID: input.TenantID, UserID: input.UserID, MemberID: "member", ScopeProtocol: imageagent.OrganizationScopeProtocol}
-				id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.RunScope{TenantID: input.TenantID, OwnerUserID: input.UserID, RunID: input.RunID}, PlanRevision: input.PlanRevision, SlotID: input.Slot.ID, Attempt: input.Attempt}
-				if !editing {
-					digest, err := imageagent.ArtworkGenerationInputDigest(input)
-					require.NoError(t, err)
-					i := imageagent.GenerationIntent{Billing: q.Billing, BillingMode: q.BillingMode, ConnectionID: q.ConnectionID, Identity: id, MemberID: "member", CatalogHash: input.AssetCatalog.Manifest.Hash, SourceDigest: digest, PromptVersion: imageagent.ArtworkSchema, RouteReference: q.RouteReference, CredentialReference: q.CredentialReference, ConfigurationVersion: q.ConfigurationVersion, Provider: q.Provider, Model: q.Model, Protocol: q.Protocol, Resolution: q.Resolution, Quality: q.Quality, PriceVersion: q.PriceVersion, Points: q.Points, InputProtocol: imageagent.ArtworkSchema, InputDigest: digest}
-					if owner == cred.PlatformOwner {
-						i.LimitVersion, i.MonthStart = 1, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-					}
-					f, err := imageagent.NewGenerationFact(i)
-					require.NoError(t, err)
-					if owner == cred.PlatformOwner {
-						f, err = f.BindReservation(imageagent.GenerationReservationReceipt{UnitVersion: ac.AIPointMicrounitV1, IntentID: f.IntentID, Fingerprint: f.Fingerprint, OrganizationID: i.Identity.TenantID, MemberID: i.MemberID, OperationID: "image-reserve:" + f.IntentID, ReservationID: "synthetic", ResourceType: "ai_point", Points: i.Points, PriceVersion: i.PriceVersion, LimitVersion: i.LimitVersion, MonthStart: i.MonthStart})
-						require.NoError(t, err)
-					}
-					f, _, err = f.BeginDispatch()
-					require.NoError(t, err)
-					factory.facts = flareReadFact{fact: f}
-				}
+				input, id := bundleAbilityInput(t, &factory, q, pixels.Bytes(), editing, owner)
 				var proof imageagent.GenerationSuccess
 				provider, err := factory.prepare(ctx, input, func(_ context.Context, p imageagent.GenerationSuccess) error { observed++; proof = p; return nil })
 				require.NoError(t, err)
@@ -154,4 +125,39 @@ func TestOpenAIImageAbilitySingleSendAndBundle(t *testing.T) {
 			})
 		}
 	}
+}
+
+func bundleAbilityInput(t *testing.T, factory *generationProviderFactory, q imageagent.ImageGenerationQuote, pixels []byte, editing bool, owner string) (imageagent.SlotExecutionInput, imageagent.SlotExternalEffectIdentity) {
+	t.Helper()
+	var input imageagent.SlotExecutionInput
+	if editing {
+		input = qwenProductEditInput(t, q, pixels)
+		input.ImageSet.Source.OwnProduct = false
+		require.False(t, q.ValidAbilityInput(input))
+		input.ImageSet.Source.OwnProduct = true
+	} else {
+		_, input = admittedWorkerArtwork(t)
+		input.Artwork.Quote, input.Artwork.MaxPoints, input.Artwork.QuoteDigest = q, q.Points, imageagent.ArtworkQuoteDigest(q)
+	}
+	input.TenantID, input.UserID = "org-1", "actor"
+	input.OrganizationIdentity = imageagent.ExecutionIdentity{TenantID: input.TenantID, UserID: input.UserID, MemberID: "member", ScopeProtocol: imageagent.OrganizationScopeProtocol}
+	id := imageagent.SlotExternalEffectIdentity{RunScope: imageagent.RunScope{TenantID: input.TenantID, OwnerUserID: input.UserID, RunID: input.RunID}, PlanRevision: input.PlanRevision, SlotID: input.Slot.ID, Attempt: input.Attempt}
+	if !editing {
+		digest, err := imageagent.ArtworkGenerationInputDigest(input)
+		require.NoError(t, err)
+		i := imageagent.GenerationIntent{Billing: q.Billing, BillingMode: q.BillingMode, ConnectionID: q.ConnectionID, Identity: id, MemberID: "member", CatalogHash: input.AssetCatalog.Manifest.Hash, SourceDigest: digest, PromptVersion: imageagent.ArtworkSchema, RouteReference: q.RouteReference, CredentialReference: q.CredentialReference, ConfigurationVersion: q.ConfigurationVersion, Provider: q.Provider, Model: q.Model, Protocol: q.Protocol, Resolution: q.Resolution, Quality: q.Quality, PriceVersion: q.PriceVersion, Points: q.Points, InputProtocol: imageagent.ArtworkSchema, InputDigest: digest}
+		if owner == cred.PlatformOwner {
+			i.LimitVersion, i.MonthStart = 1, time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+		}
+		f, err := imageagent.NewGenerationFact(i)
+		require.NoError(t, err)
+		if owner == cred.PlatformOwner {
+			f, err = f.BindReservation(imageagent.GenerationReservationReceipt{UnitVersion: ac.AIPointMicrounitV1, IntentID: f.IntentID, Fingerprint: f.Fingerprint, OrganizationID: i.Identity.TenantID, MemberID: i.MemberID, OperationID: "image-reserve:" + f.IntentID, ReservationID: "synthetic", ResourceType: "ai_point", Points: i.Points, PriceVersion: i.PriceVersion, LimitVersion: i.LimitVersion, MonthStart: i.MonthStart})
+			require.NoError(t, err)
+		}
+		f, _, err = f.BeginDispatch()
+		require.NoError(t, err)
+		factory.facts = flareReadFact{fact: f}
+	}
+	return input, id
 }
