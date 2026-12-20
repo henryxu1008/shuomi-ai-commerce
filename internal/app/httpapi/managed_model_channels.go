@@ -154,13 +154,17 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		}
 		projectPresetRegistrationTemplates(response, manager, org, canSave)
 		if m.ownedTextAllowed(ctx, id) && m.organizationResolver != nil {
-			accounts, e := m.services.PlatformChannels.Service.OwnedTextProviders(ctx, org, channels)
+			scoped := m.channelDirectoryHints(m.services.PlatformChannels.Service, id, enterpriseUnified)
+			accounts, e := scoped.OwnedTextProviders(ctx, org, channels)
 			if e != nil {
 				modelRouteFailure(c, e)
 				return
 			}
 			if len(accounts) > 0 {
 				response["textProviders"] = accounts
+			}
+			if inventory := scoped.OwnedModelInventory(ctx, org, channels, accounts); len(inventory) > 0 {
+				response["modelInventory"] = inventory
 			}
 		}
 		catalogWritable := canSave && manager.CanRegisterEnterpriseBailian(org)

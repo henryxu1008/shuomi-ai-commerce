@@ -4,7 +4,7 @@ import {useId,useRef,useState,type ReactNode} from "react";
 import {useSearchParams} from "next/navigation";
 import Link from "next/link";
 import {useQuery} from "@tanstack/react-query";
-import {Activity,Coins,Globe,ImageIcon,Link2,MessageSquare,Paintbrush,ScanEye,Search,ShieldCheck,type LucideIcon} from "lucide-react";
+import {Activity,Coins,Globe,ImageIcon,Link2,Paintbrush,ScanEye,Search,ShieldCheck,type LucideIcon} from "lucide-react";
 import type {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
@@ -19,15 +19,12 @@ import {readWorkspace} from "./model-workspace-data";
 import {platformImageSettingsEntries,type PlatformImageService} from "./platform-image-settings-entries";
 import {PlatformSettingsOverview} from "./platform-settings-overview";
 import styles from "./platform-model-workspace.module.css";
+import {categoryLabel,changePlatformCategory,ModelCategoryFilter} from "./model-category";
 import ui from "./platform-service-types.module.css";
 
-const types=[
- {id:"text",label:"文本模型",icon:MessageSquare},{id:"vision",label:"看图理解",icon:ScanEye},
- {id:"generation",label:"图片生成",icon:ImageIcon},{id:"editing",label:"图片编辑",icon:Paintbrush},
- {id:"search",label:"联网搜索",icon:Globe},
-] as const;
-type Kind=PlatformServiceType;
-type ImageKind=Exclude<Kind,"text"|"search">;
+type Kind=Exclude<PlatformServiceType,"all"|"unknown"|"text">;
+type ImageKind=Exclude<Kind,"search">;
+const icons={vision:ScanEye,generation:ImageIcon,editing:Paintbrush,search:Globe};
 type ScopeProps={scope:ModelRouteScope;member:string;disabled:boolean};
 type Line={title:string;icon:LucideIcon;status:string;good?:boolean;text:string;action?:{label:string;href:string}};
 type Entry={id:string;title:string;subtitle:string;brand?:string;status:string;lines:Line[]};
@@ -35,49 +32,45 @@ const conditions="业务状态";
 const waiting="正在读取",unknown="状态待确认";
 const providerList=providerWorkspaceHref("platform",{step:"list"});
 const setupPath=(kind:ImageKind)=>kind==="vision"?platformMultimodalModelsPath:platformProductImagesPath;
-const serviceLabel=(kind:Kind)=>types.find(t=>t.id===kind)!.label;
+const serviceLabel=categoryLabel;
 const readOptions={retry:false,gcTime:0,refetchOnWindowFocus:false} as const;
 
 export function PlatformServiceWorkspace({scope,member,disabled,children}:ScopeProps&{children:ReactNode}){
- const kind=platformServiceTypeFromQuery(useSearchParams())??"text";
+ const kind=platformServiceTypeFromQuery(useSearchParams())??"all";
  const [purposes,setPurposes]=useState(false);
- function select(next:Kind){
-  if(next===kind)return;
-  const url=new URL(window.location.href);
-  if(next==="text")url.searchParams.delete("serviceType");else url.searchParams.set("serviceType",next);
-  window.history.pushState(null,"",url.pathname+url.search+url.hash);
- }
+ const showText=kind==="text"||kind==="all";
  return <>
-  <div className={ui.tabs} role="group" aria-label="平台服务类型">{types.map(({id,label,icon:Icon})=>
-   <button key={id} type="button" aria-pressed={id===kind} onClick={()=>select(id)}><Icon size={16} aria-hidden/>{label}</button>
-  )}</div>
-  <div hidden={kind!=="text"}>{children}
+  <ModelCategoryFilter value={kind} includeSearch onChange={changePlatformCategory}/>
+  <div hidden={kind==="search"}>{children}</div>
+  {showText&&
    <section id="platform-text-purposes" className={ui.purposes} aria-label="文本模型业务用途">
     <Button asChild variant="link" size="sm"><Link href={platformBusinessApprovalsHref} prefetch={false}>查看店铺识别与采集商品英文标题授权</Link></Button>
     <details open={purposes} onToggle={e=>setPurposes(e.currentTarget.open)}>
      <summary>普通聊天与任务的用途记录</summary>
-     {purposes&&kind==="text"&&<PlatformSettingsOverview scope={scope} member={member} disabled={disabled}/>}
+     {purposes&&<PlatformSettingsOverview scope={scope} member={member} disabled={disabled}/>}
     </details>
-   </section>
-  </div>
+   </section>}
   {kind==="search"?<SearchWorkspace scope={scope} member={member} disabled={disabled}/>:
-   kind!=="text"?<ImageWorkspace key={kind} kind={kind} scope={scope} member={member} disabled={disabled}/>:null}
+   kind==="vision"||kind==="generation"||kind==="editing"?<section className={ui.purposes} aria-label="业务默认连接设置">
+    <h2>业务默认连接设置</h2>
+    <ImageWorkspace key={kind} kind={kind} scope={scope} member={member} disabled={disabled}/>
+   </section>:null}
  </>;
 }
 
-function ServiceLayout({kind,entries,empty,notice}:{kind:Exclude<Kind,"text">;entries:Entry[];empty:Entry;notice?:string}){
+function ServiceLayout({kind,entries,empty,notice}:{kind:Kind;entries:Entry[];empty:Entry;notice?:string}){
  const [id,setId]=useState(""),[filter,setFilter]=useState("");
  const title=useRef<HTMLHeadingElement>(null);
  const field=useId();
  const hits=entries.filter(x=>(x.title+" "+x.subtitle).toLowerCase().includes(filter.trim().toLowerCase()));
  const selected=hits.find(x=>x.id===id)??hits[0]??empty;
- const KindIcon=types.find(t=>t.id===kind)!.icon;
+ const KindIcon=icons[kind];
  function mark(entry:Entry,size:number){return entry.brand?<ProviderMark template={entry.brand} size={size}/>:<KindIcon size={size} aria-hidden/>;}
  const label=serviceLabel(kind);
  return <section className={styles.page} aria-label={label+"工作台"}>
   <div className={styles.grid}>
    <div className={styles.catalog} aria-label={label+"列表"}>
-    <div className={styles.line}><h2>{label} <span className={styles.count}>{entries.length?entries.length:empty.status===waiting||empty.status===unknown?"…":0}</span></h2></div>
+    <div className={styles.line}><h2>{label}{kind!=="search"&&"连接"} <span className={styles.count}>{entries.length?entries.length:empty.status===waiting||empty.status===unknown?"…":0}</span></h2></div>
     <label htmlFor={field} className={ui.search}><Search size={16} aria-hidden/><input id={field} type="search" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="查找提供方或服务" aria-label="查找当前服务"/></label>
     <div role="group" aria-label={label+"服务"}>{hits.map(entry=><button className={styles.option} key={entry.id} type="button" aria-pressed={entry.id===selected.id} onClick={()=>{setId(entry.id);requestAnimationFrame(()=>title.current?.focus());}}>
      {mark(entry,26)}<span><strong>{entry.title}</strong><small>{entry.subtitle}</small></span><span className={styles.status}>{entry.status}</span>

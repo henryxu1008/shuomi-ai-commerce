@@ -11,6 +11,7 @@ import {abilityLabels,formatImageTokenRates,formatPresetImagePrice} from "@/lib/
 import {officialOpenAIModelServices,publicOpenAIServiceLabels} from "@/lib/contracts/official-openai-services";
 import type {ProviderServices} from "@/lib/contracts/provider-services";
 import {AccountDialog} from "./account-dialog";
+import {categoryLabel,matchesCategory,modelCategories} from "./model-category";
 import styles from "./provider-directory.module.css";
 
 const serviceLabels={...publicOpenAIServiceLabels,...abilityLabels};
@@ -156,19 +157,28 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
  const enrolled=new Map(registered.map(entry=>[entry.name,entry]));
  const priority=(name:string)=>enrolled.has(name)?0:name===supported?1:2;
  const indexed=new Map(catalog?.models.map(m=>[m.model,m]));
- const showServices=!catalog||catalog.openAI||catalog.models.some(m=>m.abilities!==undefined);
+ const unknownLabel=catalog?categoryLabel("unknown"):"类型未确认";
+ const label=(type:Service)=>catalog&&type==="text"?categoryLabel(type):serviceLabels[type];
+ const selectedAbility=modelCategories([filter])[0];
+ const showTextRate=!selectedAbility||selectedAbility==="text"||selectedAbility==="vision";
+ const showImageRate=!selectedAbility||selectedAbility==="generation"||selectedAbility==="editing";
  const rows=models.map(name=>{
   const item=indexed.get(name);
-  const types:readonly Service[]=item?.abilities??(showServices&&(!catalog||catalog.openAI)?officialOpenAIModelServices(name):[]);
-  const supported=item?.abilities?item.abilities.length>0:!types.length||types.includes("text");
-  return {name,types,record:enrolled.get(name),rate:item?.rate,imageMicros:item?.imageMicros,imageTokens:item?.imageTokens,imagePrices:item?.imagePrices,supported};
+  // The older public directory also describes audio and other non-model services.
+  // Only a structured ability list classifies a registered directory entry.
+  const documented=!catalog||catalog.openAI&&!item?.abilities?officialOpenAIModelServices(name):[];
+  const types:readonly Service[]=catalog?modelCategories(item?.abilities):documented;
+  const supported=item?.abilities?item.abilities.length>0:!documented.length||documented.includes("text");
+  return {name,types,record:enrolled.get(name),supported,rate:showTextRate?item?.rate:undefined,
+   imageMicros:showImageRate?item?.imageMicros:undefined,imageTokens:showImageRate?item?.imageTokens:undefined,
+   imagePrices:item?.imagePrices?.filter(price=>!selectedAbility||price.ability===selectedAbility)};
  })
   .sort((a,b)=>priority(a.name)-priority(b.name));
  const count=rows.filter(row=>row.record).length;
  const needle=search.trim().toLowerCase();
  const matches=rows.filter(({name,types,record})=>
   (!enrolledOnly||record)&&name.toLowerCase().includes(needle)&&
-  (!filter||(filter==="unknown"?!types.length:types.some(type=>type===filter))));
+  (!filter||(selectedAbility?matchesCategory(types,selectedAbility):filter==="unknown"?!types.length:types.some(type=>type===filter))));
  const pageSize=catalog?100:models.length||1;
  const page=Math.min(pageIndex,Math.max(0,Math.ceil(matches.length/pageSize)-1));
  const shown=matches.slice(page*pageSize,(page+1)*pageSize);
@@ -179,12 +189,12 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
     <Search size={16} aria-hidden/>
     <input type="search" placeholder="搜索型号" aria-label="搜索型号" maxLength={128} value={search} onChange={e=>{setSearch(e.currentTarget.value);setPageIndex(0)}}/>
    </label>
-   {showServices&&<select aria-label="筛选服务类型" value={filter} onChange={e=>{setFilter(e.currentTarget.value);setPageIndex(0)}}>
+   <select aria-label="筛选服务类型" value={filter} onChange={e=>{setFilter(e.currentTarget.value);setPageIndex(0)}}>
     <option value="">全部服务类型</option>
     {(Object.keys(serviceLabels) as Service[]).filter(type=>rows.some(row=>row.types.includes(type))).map(type=>
-     <option key={type} value={type}>{serviceLabels[type]}</option>)}
-    {rows.some(row=>row.types.length===0)&&<option value="unknown">类型未确认</option>}
-   </select>}
+     <option key={type} value={type}>{label(type)}</option>)}
+    {rows.some(row=>row.types.length===0)&&<option value="unknown">{unknownLabel}</option>}
+   </select>
   </div>
   <div className={styles.summary}>
    <span aria-live="polite">{matches.length===models.length?"匹配 "+models.length+" 个公开型号":"显示 "+matches.length+" / "+models.length+" 个型号"}</span>
@@ -195,11 +205,11 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
   {matches.length?<ul className={styles.rows} aria-label="账号可见的公开型号" tabIndex={0} key={JSON.stringify([filter,search,enrolledOnly,page])}>
    {shown.map(({name,types,record,rate,imageMicros,imageTokens,imagePrices,supported})=><li key={name}>
     <div><strong>{name}</strong><div className={styles.types}>
-     {showServices&&(types.length?types.map(type=><span key={type}>{serviceLabels[type]}</span>):<span>类型未确认</span>)}
+     {types.length?types.map(type=><span key={type}>{label(type)}</span>):<span>{unknownLabel}</span>}
      {imageMicros&&<small>¥{formatCurrencyMicros(imageMicros)} / 张</small>}
      {imageTokens&&<small>{formatImageTokenRates(imageTokens)}</small>}
      {imagePrices?.map(price=><small key={price.ability}>{abilityLabels[price.ability]} · {formatPresetImagePrice(price)}</small>)}
-     {catalog&&(rate||!imageMicros&&!imageTokens&&!imagePrices)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
+     {catalog&&(rate||!imageMicros&&!imageTokens&&!imagePrices?.length)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
       (rate.cachedInputText!==undefined?" · 缓存输入 "+formatCurrencyMicros(rate.cachedInputText):""):"暂无公开参考价，测试前会重新查价"}</small>}
     </div></div>
     <span className={styles.state} data-ready={!!record?.ready} data-enrolled={!!record}>

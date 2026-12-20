@@ -73,6 +73,7 @@ type VerifiedPlatformPurpose struct {
 }
 
 type PlatformChannelView struct {
+	ModelAbilities                 []ModelAbilities             `json:"modelAbilities,omitempty"`
 	TextProvider                   *PlatformTextProvider        `json:"textProvider,omitempty"`
 	BailianEnterpriseText          bool                         `json:"bailianEnterpriseText,omitempty"`
 	VerifiedPurposes               []VerifiedPlatformPurpose    `json:"verifiedPurposes,omitempty"`
@@ -251,6 +252,9 @@ func (s *PlatformChannels) List(ctx context.Context) ([]PlatformChannelView, err
 			v.ModelDraft = &PlatformModelDraftView{Unavailable: true}
 		}
 		out = append(out, v)
+	}
+	for i := range out {
+		out[i].ModelAbilities = s.platformModelAbilities(ctx, out[i])
 	}
 	return out, nil
 }

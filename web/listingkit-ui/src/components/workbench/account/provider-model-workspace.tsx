@@ -15,7 +15,7 @@ import panel from "./model-workspace.module.css";
 import styles from "./provider-model-workspace.module.css";
 
 type Props={
- textProvider?:EnterpriseTextProvider;
+ textProvider?:EnterpriseTextProvider;inventoryCount?:number;
  channels:ManagedConnection[];
  channel?:ManagedConnection;
  model?:string;
@@ -31,7 +31,7 @@ type Props={
  children:ReactNode;
 };
 
-export function ProviderModelWorkspace({channels,channel,model,tools,blocked,canAdd,ready,missing,onChange,children,register,useModel,canConfigure,textProvider}:Props) {
+export function ProviderModelWorkspace({channels,channel,model,tools,blocked,canAdd,ready,missing,onChange,children,register,useModel,canConfigure,textProvider,inventoryCount}:Props) {
  const template=channel?.registration?.template;
  const image=template==="grsai-product-image-v1"||template==="toapis-product-image-v1";
  const preset=isPresetRegistrationTemplate(template);
@@ -57,7 +57,7 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
       </select>
       <ChevronDown size={15} aria-hidden/>
      </label>
-     {channel&&<p>{image?"商品生图":textProvider?"型号与能力":"文本模型"} · {channel.baseUrl}</p>}
+     {channel&&<p>{inventoryCount||textProvider?"型号与能力":image?"商品生图":"文本模型"} · {channel.baseUrl}</p>}
     </div>
    </div>
    {channel&&<StatePill ready={channel.enabled&&channel.keyPresent} attention={!channel.enabled||!channel.keyPresent}>
@@ -67,9 +67,9 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
   </Card>
   {channel&&<div className={styles.split}>
    <div className={styles.left}>
-    {textProvider?<Card className={styles.list}>
+    {textProvider||inventoryCount?<Card className={styles.list}>
      <div className={styles.listHeader}><h2>自有型号</h2></div>
-     <p>已添加 {textProvider.models.length} 个型号，测试结果按能力分别显示。</p>
+     <p>已添加 {textProvider?.models.length??inventoryCount} 个型号，{inventoryCount?"当前仅可查看。":"测试结果按能力分别显示。"}</p>
     </Card>:<Card className={styles.list}>
      <div className={styles.listHeader}><h2>已添加<span className={panel.count}>{model?1:0}</span></h2>{register}</div>
      {model?<div className={styles.current}>
@@ -80,7 +80,7 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
     <Link className={panel.link} prefetch={false} href={manage}><KeyRound size={15} aria-hidden/>管理渠道与密钥</Link>
    </div>
    <Card className={styles.detail}>
-    {model&&!textProvider?<><header className={styles.modelHeader}><div><h2>{model}</h2><p>{channel.registration?.name} · 企业自付</p></div>
+    {model&&!textProvider&&!inventoryCount?<><header className={styles.modelHeader}><div><h2>{model}</h2><p>{channel.registration?.name} · 企业自付</p></div>
       <StatePill ready={ready} attention={ready===false}>{ready===undefined?"已关联":ready?"可以选用":"待处理"}</StatePill>
      </header>
      <section aria-label="模型能力" className={styles.capability}>

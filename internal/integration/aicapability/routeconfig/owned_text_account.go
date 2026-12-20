@@ -157,7 +157,8 @@ func (s *PlatformChannels) ownedTextTarget(ctx context.Context, org, conn, model
 
 type OwnedTextModel struct {
 	d.EnterpriseBailianModelDraft
-	Ready bool `json:"ready"`
+	Ready     bool     `json:"ready"`
+	Abilities []string `json:"abilities,omitempty"`
 }
 type OwnedTextProvider struct {
 	*PlatformTextProvider
@@ -186,12 +187,19 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 			return nil, d.ErrConflict
 		}
 		v := OwnedTextProvider{PlatformTextProvider: describeTextAccount(a.meta), Revision: a.revision, CanRegister: len(a.drafts.Models) < d.EnterpriseBailianModelDraftLimit, Models: []OwnedTextModel{}}
+		models := make([]categoryModel, 0, len(a.drafts.Models))
 		for _, m := range a.drafts.Models {
-			_, err := s.TextTests.ownedProof(ctx, a.target(m))
+			target := a.target(m)
+			_, err := s.TextTests.ownedProof(ctx, target)
 			if err != nil && !errors.Is(err, d.ErrNotFound) {
 				return nil, err
 			}
-			v.Models = append(v.Models, OwnedTextModel{m, err == nil})
+			models = append(models, categoryModel{target: target, text: err == nil})
+			v.Models = append(v.Models, OwnedTextModel{EnterpriseBailianModelDraft: m, Ready: err == nil})
+		}
+		categories := s.modelCategories(ctx, models)
+		for i := range v.Models {
+			v.Models[i].Abilities = categories[v.Models[i].Model]
 		}
 		providers[row.ConnectionID] = v
 	}

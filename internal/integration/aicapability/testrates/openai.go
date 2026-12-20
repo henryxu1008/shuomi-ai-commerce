@@ -144,6 +144,8 @@ func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, 
 	if !ok || (model != p.Model && model != snapshot) || !md.responses() || !md.sameRates(p, r) {
 		return Price{}, false
 	}
+	r.inputs.snapshot = snapshot
+	_, r.inputs.vision = md.textModel(p.Model, true)
 	p.Model = model
 	p.Snapshot = ""
 	if snapshot != model {

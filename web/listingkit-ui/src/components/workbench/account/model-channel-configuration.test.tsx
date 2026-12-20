@@ -246,7 +246,7 @@ it("shows only prices effective when the platform publication opens",async()=>{
   await user.click(await screen.findByRole("button",{name:a.model+" · 主渠道"}));
   expect(await screen.findByText(/USD.*缺少有效汇率/)).toBeVisible();
   expect(screen.getByRole("button",{name:"选择开放企业"})).toBeDisabled();
-  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+  await user.click(screen.getByRole("button",{name:"返回型号列表"}));
   await user.click(await screen.findByRole("button",{name:"管理渠道"}));
   await user.click(await screen.findByRole("button",{name:"主渠道"}));
   await user.click(screen.getByRole("button",{name:"设置开放企业与价目"}));
@@ -814,6 +814,38 @@ function prepareLikeNamedModels(firstEmpty=false) {
  return {client,user,result};
 }
 
+it("filters multi-capability models by account and clears unrelated details without network probes",async()=>{
+ const {client,result,user}=prepareLikeNamedModels();
+ const [first,second]=result.channels,model=first.publication.textModels[0];
+ const data={...result,channels:[
+  {...first,publication:{...first.publication,textModels:[model,{...model,model:"new-unclassified"}]},
+   modelAbilities:[{model:model.model,abilities:["generation","editing"]}]},
+  {...second,modelAbilities:[{model:model.model,abilities:["text","vision"]}]},
+ ]};
+ const fetch=vi.fn(async(url:string)=>url.endsWith("/platform-prices")?Response.json({status:"UNCONFIGURED",preview:null,revision:null}):Response.json(data));
+ vi.stubGlobal("fetch",fetch);
+ const page=(category:"all"|"text"|"generation"|"editing"|"vision"|"unknown")=><QueryClientProvider client={client}>
+  <PlatformChannelConfiguration category={category} workspace scope={scope} member="member" onSaved={async()=>{}}/>
+ </QueryClientProvider>;
+ const {rerender}=render(page("all"));
+ const one=model.model+" · 渠道甲",two=model.model+" · 渠道乙";
+ await user.click(await screen.findByRole("button",{name:two}));
+ for(const [kind,visible,hidden] of [["generation",one,two],["editing",one,two],["text",two,one],["vision",two,one]] as const){
+  rerender(page(kind));
+  expect(screen.getByRole("button",{name:visible})).toHaveAttribute("aria-pressed","true");
+  expect(screen.queryByRole("button",{name:hidden})).toBeNull();
+  expect(screen.queryByRole("button",{name:/new-unclassified/})).toBeNull();
+  if(kind!=="text")expect(screen.queryByRole("region",{name:"型号参考价"})).toBeNull();
+ }
+ rerender(page("unknown"));
+ expect(screen.getByRole("heading",{name:"new-unclassified"})).toBeVisible();
+ expect(screen.queryByRole("heading",{name:model.model})).toBeNull();
+ await user.type(screen.getByRole("searchbox"),"missing");
+ expect(screen.queryByRole("heading",{name:"new-unclassified"})).toBeNull();
+ expect(fetch.mock.calls.every(([url])=>/\/(platform-prices|platform-channels)$/.test(url))).toBe(true);
+ client.clear();
+});
+
 it.each([true,false])("keeps the implicit model's account across a provider refresh (original remains: %s)",async remains=>{
  const {client,user,result}=prepareLikeNamedModels(true);
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration workspace scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
@@ -824,7 +856,7 @@ it.each([true,false])("keeps the implicit model's account across a provider refr
  await act(async()=>{client.setQueryData(["model-services",scope,"platform-channels"],{
   ...result,channels:[first,remains?second:{...second,publication:undefined}],
  })});
- await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+ await user.click(screen.getByRole("button",{name:"返回型号列表"}));
  expect(model("甲")).toHaveAttribute("aria-pressed","false");
  if(remains){
   expect(model("乙")).toHaveAttribute("aria-pressed","true");
@@ -847,7 +879,7 @@ it("returns from either embedded provider entry to the filtered model and select
  for(const name of ["配置与测试","查看平台服务账号"]) {
   await user.click(screen.getByRole("button",{name}));
   expect(screen.getByRole("heading",{name:name==="配置与测试"?"渠道乙":"渠道甲"})).toBeVisible();
-  await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+  await user.click(screen.getByRole("button",{name:"返回型号列表"}));
   expect(filter()).toHaveValue("渠道乙");
   expect(model()).toHaveAttribute("aria-pressed","true");
   expect(screen.getByRole("region",{name:"型号开放企业"})).toHaveTextContent("企业编号 org-a");
@@ -1627,7 +1659,7 @@ it("returns from the overview's model picker without making another account setu
   await user.click(await screen.findByRole("button",{name:/^原 OpenAI 账号$/}));
   const dialog=await screen.findByRole("dialog",{name:"添加文本型号"});
   await user.click(within(dialog).getByRole("button",{name:button}));
-  expect(await screen.findByRole("heading",{name:/文本模型/})).toBeVisible();
+  expect(await screen.findByRole("heading",{name:/全部模型/})).toBeVisible();
   expect(screen.queryByRole("button",{name:"添加平台渠道"})).not.toBeInTheDocument();
   expect(screen.queryByRole("button",{name:"更换服务密钥"})).not.toBeInTheDocument();
   expect(screen.queryByLabelText("服务密钥")).not.toBeInTheDocument();

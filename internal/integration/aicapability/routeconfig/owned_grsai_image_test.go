@@ -62,6 +62,25 @@ func TestOwnedGRSaiImageDraft(t *testing.T) {
 	t1, err := s.ownedTextTarget(ctx, org, conn, model)
 	require.NoError(t, err)
 	require.Equal(t, m, t1.meta)
+	t.Run("read-only inventory only for global registration", func(t *testing.T) {
+		defer func() { account.meta = m; s.DirectoryHint = nil }()
+		account.meta.Enabled = false
+		rows := func() []cred.ManagedConnection {
+			return []cred.ManagedConnection{cred.NewRegistrationResult(reg, account.meta).Connection}
+		}
+		s.DirectoryHint = func(string, int64, string) DirectoryHint {
+			return DirectoryHint{Text: true, Vision: true, Generation: true, Editing: true}
+		}
+		require.Equal(t, []ModelAbilities{{Model: model, Abilities: []string{"generation", "editing"}}}, s.OwnedModelInventory(ctx, org, rows(), nil)[conn])
+		s.OwnedGRSaiImageRegistration = false
+		require.Empty(t, s.OwnedModelInventory(ctx, org, rows(), nil))
+		s.OwnedGRSaiImageRegistration = true
+		account.meta.BaseURL = ai.GRSaiProductImageChinaBaseURL
+		account.meta.Region = ai.GRSaiProductImageRegion(account.meta.BaseURL)
+		account.meta = account.meta.WithIdentity()
+		require.True(t, reg.Matches(account.meta))
+		require.Empty(t, s.OwnedModelInventory(ctx, org, rows(), nil))
+	})
 	require.Equal(t, "CNY", describeTextAccount(m).Currency)
 	_, err = s.TextTests.resolveOwned(ctx, m)
 	require.ErrorIs(t, err, cred.ErrUnavailable)

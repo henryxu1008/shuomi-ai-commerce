@@ -19,6 +19,14 @@ func channelRequestTimeout(action string) time.Duration {
 	return 30 * time.Second
 }
 
+func (m modelRoutePricingModule) channelDirectoryHints(svc *qualified.PlatformChannels, id authidentity.AuthenticatedIdentity, kind directoryKind) *qualified.PlatformChannels {
+	scoped := *svc
+	scoped.DirectoryHint = func(connection string, revision int64, name string) qualified.DirectoryHint {
+		return m.choices.hint(id, kind, connection, revision, name)
+	}
+	return &scoped
+}
+
 func (m modelRoutePricingModule) serveAccountAbilities(c *gin.Context, id authidentity.AuthenticatedIdentity, op qualified.PlatformOpenAITextProbeOperator, live func(context.Context) bool, owned bool) {
 	ctx, conn := c.Request.Context(), c.Param("id")
 	if len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID || !live(ctx) {
@@ -66,10 +74,7 @@ func (m modelRoutePricingModule) serveAccountAbilities(c *gin.Context, id authid
 	if owned {
 		kind = enterpriseUnified
 	}
-	scoped := *svc
-	scoped.DirectoryHint = func(connection string, revision int64, name string) qualified.DirectoryHint {
-		return m.choices.hint(id, kind, connection, revision, name)
-	}
+	scoped := m.channelDirectoryHints(svc, id, kind)
 	v, e := scoped.AccountAbilities(ctx, op, conn, model, owned, live)
 	if e != nil {
 		if c.Request.Method == http.MethodPost {

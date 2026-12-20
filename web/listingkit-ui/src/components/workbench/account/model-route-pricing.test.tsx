@@ -522,7 +522,7 @@ it("publishes and links a text price, then keeps the enterprise selection throug
   fx:snapshot.fx.map(withoutPublicationVersion)});
  expect(await screen.findByRole("button",{name:"关联参考价"})).toBeVisible();
  expect(screen.getByRole("heading",{name:"qwen4-max"})).toBeVisible();
- await user.click(screen.getByRole("button",{name:"返回文本型号"}));
+ await user.click(screen.getByRole("button",{name:"返回型号列表"}));
  await user.click(screen.getByRole("button",{name:"qwen4-max · 百炼试用"}));
  await user.click(screen.getByRole("button",{name:"关联参考价"}));
  expect(screen.getByRole("dialog")).toHaveTextContent("qwen4-max · 百炼试用");

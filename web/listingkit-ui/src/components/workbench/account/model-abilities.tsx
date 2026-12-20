@@ -8,6 +8,7 @@ import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePric
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {PlatformTextTest} from "./platform-text-test";
+import {matchesCategory,type ModelCategory} from "./model-category";
 import styles from "./model-route-pricing.module.css";
 import css from "./model-abilities.module.css";
 
@@ -19,7 +20,7 @@ type Target={
  model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";provider?:string;
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
-type Props=Target&{children:ReactNode;heading?:ReactNode};
+type Props=Target&{children:ReactNode;heading?:ReactNode;category?:ModelCategory};
 const reasons={
  "price-missing":"缺少适用的官方参考价，暂时无法测试。",
  "over-limit":"预计费用超过单次测试上限。",
@@ -51,7 +52,7 @@ function terms(owned:boolean,row:AbilityItem,currency:string){
 
 // The owner is determined by the endpoint. Only read the selected model,
 // never run a test or change an enterprise selection on a query refresh.
-export function ModelAbilities({children,heading,...target}:Props){
+export function ModelAbilities({children,heading,category="all",...target}:Props){
  const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,currency,renderAccess}=target;
  const owned=owner==="enterprise";
  const path=(owned?"/managed-channels/":"/platform-channels/")+connectionId+"/abilities";
@@ -75,7 +76,7 @@ export function ModelAbilities({children,heading,...target}:Props){
  const refresh=async()=>!(await query.refetch({cancelRefetch:false})).error;
  const data=query.isError?undefined:query.data;
  const [editing,setEditing]=useState<AbilityItem>();
- const [notice,setNotice]=useState("");
+ const [notice,setNotice]=useState<{ability:AbilityItem["ability"];message:string}>();
  const busy=disabled||query.isFetching||query.isPlaceholderData;
  if(!data)return <>
   {heading}
@@ -84,15 +85,19 @@ export function ModelAbilities({children,heading,...target}:Props){
     <Button size="sm" variant="outline" disabled={busy} onClick={()=>void refresh()}>重新读取能力</Button></>:<p role="status">正在读取型号能力…</p>}
   </div>
  </>;
- if(data.text&&!data.abilities.length)return children;
+ // An unclassified registration can still be checked against the authorized detail.
+ const selected=category==="unknown"?"all":category;
+ const showText=data.text&&matchesCategory(["text"],selected);
+ const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
+ if(showText&&!data.abilities.length)return children;
  return <>
-  {data.text?<section aria-label="文本生成">
+  {showText?<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>
    {children}
   </section>:heading}
-  {target.provider==="grsai"&&data.abilities.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
-  {!data.text&&!data.abilities.length&&<p className={css.block}>暂未确认可测试的能力。</p>}
-  {query.isPlaceholderData?<p role="status" className={css.block}>正在读取型号能力…</p>:data.abilities.map(row=>{
+  {target.provider==="grsai"&&rows.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
+  {!query.isPlaceholderData&&!showText&&!rows.length&&<p className={css.block}>{data.text||data.abilities.length?"暂未确认此分类的能力，请切换到「全部模型」核对。":"暂未确认可测试的能力。"}</p>}
+  {query.isPlaceholderData?<p role="status" className={css.block}>正在读取型号能力…</p>:rows.map(row=>{
    const label=abilityLabels[row.ability],fee=price(row);
    const canGrant=mayPublish(row,data);
    const count=row.organizations.length;
@@ -118,16 +123,16 @@ export function ModelAbilities({children,heading,...target}:Props){
     {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
      <span>{inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}
-      onClick={()=>{setNotice("");setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
+      onClick={()=>{setNotice(undefined);setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
     {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
    </section>;
   })}
-  {notice&&<p className={css.block} role="status">{notice}</p>}
-  {data.abilities.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row))&&
+  {notice&&matchesCategory([notice.ability],selected)&&<p className={css.block} role="status">{notice.message}</p>}
+  {rows.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row))&&
    <Button size="sm" variant="link" disabled={busy} onClick={()=>void refresh()}>重新读取参考价</Button>}
-  {!owned&&editing&&renderAccess&&<AccessDialog data={data} row={editing} disabled={busy||!data.abilities.includes(editing)}
+  {!owned&&editing&&renderAccess&&<AccessDialog data={data} row={editing} disabled={busy||!rows.includes(editing)}
    renderAccess={renderAccess} close={()=>setEditing(undefined)}
    save={async command=>{
     let message="";
@@ -145,7 +150,7 @@ export function ModelAbilities({children,heading,...target}:Props){
       "保存结果待核实，请查看最新开放范围。";
     }
     setEditing(undefined);
-    setNotice(message);
+    setNotice({ability:command.ability,message});
     await refresh();
    }}/>}
  </>;

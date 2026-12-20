@@ -280,7 +280,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {channels&&<ProviderOverviewDirectory scope={scope} blocked={blocked}/>}
  </div>;
 
- const platformTextControls=(<PlatformChannelConfiguration workspace key="platform-channels" activeChannelId={activeChannelId} providerRoute={providerRoute} initialTextView={providerRoute||platformSection==="providers"?"channels":"models"} scope={scope} member={context.effectiveMemberId??""}
+ const platformTextControls=(<PlatformChannelConfiguration workspace key="platform-channels" category={platformType==="search"?undefined:platformType} activeChannelId={activeChannelId} providerRoute={providerRoute} initialTextView={providerRoute||platformSection==="providers"?"channels":"models"} scope={scope} member={context.effectiveMemberId??""}
           organizations={context.organizations} disabled={blocked} onSaved={()=>refresh(true)}
           renderTextPrice={(target,onSaved,onClose,channelName)=><OfficialPriceEditor channelName={channelName} key={target?`${target.platformConnectionId}:${target.model}`:"price-status"}
             scope={scope} target={target} canPublish={canMaintain}

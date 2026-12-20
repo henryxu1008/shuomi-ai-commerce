@@ -3,6 +3,7 @@ import {cleanup,render,screen,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type {ComponentProps} from "react";
 import {PlatformAccountWorkspace} from "./platform-account-workspace";
+import {PlatformProviderAccounts} from "./platform-provider-accounts";
 
 afterEach(cleanup);
 beforeEach(()=>{
@@ -46,6 +47,52 @@ it("keeps the selected model and its controls when filtering or clearing the add
  expect(search).toHaveFocus();
  expect(screen.getByRole("button",{name:/beta/})).toHaveAttribute("aria-pressed","true");
  expect(choose).not.toHaveBeenCalled();
+});
+
+it("keeps a multi-ability model in both platform categories and selects only a matching detail",()=>{
+ const account={verified:false,hasPrice:false,count:0};
+ const models=[{...account,name:"future-text",abilities:["text"]},{...account,name:"future-art",abilities:["generation","editing"]},
+  {...account,name:"future-other",abilities:[]}];
+ const configure=props({models,selectedModel:"future-text",onCategoryChange:vi.fn()});
+ const view=render(<PlatformAccountWorkspace {...configure} category="editing"/>);
+ const list=within(screen.getByRole("group",{name:"已添加的型号"}));
+ expect(list.getAllByRole("button")).toHaveLength(1);
+ expect(list.getByRole("button",{name:/future-art/})).toHaveAttribute("aria-pressed","true");
+ expect(screen.getByRole("heading",{name:"future-art"})).toBeVisible();
+ view.rerender(<PlatformAccountWorkspace {...configure} category="generation"/>);
+ expect(list.getByRole("button",{name:/future-art/})).toBeVisible();
+ view.rerender(<PlatformAccountWorkspace {...configure} category="vision"/>);
+ expect(list.queryAllByRole("button")).toHaveLength(0);
+ expect(screen.queryByRole("heading",{name:/future-/})).toBeNull();
+ view.rerender(<PlatformAccountWorkspace {...configure} category="unknown"/>);
+ expect(list.getByRole("button",{name:/future-other/})).toBeVisible();
+});
+
+it("only defaults to a visible result when search and category change together",async()=>{
+ const user=userEvent.setup();
+ const models=["alpha","beta","gamma","delta","epsilon"].map(name=>({name,verified:false,hasPrice:false,count:0,abilities:["generation","editing"]}));
+ const configure=props({models,onCategoryChange:vi.fn()});
+ const view=render(<PlatformAccountWorkspace {...configure} category="generation"/>);
+ const input=screen.getByRole("searchbox",{name:"查找已添加模型"});
+ await user.type(input,"beta");
+ view.rerender(<PlatformAccountWorkspace {...configure} category="editing"/>);
+ expect(screen.getByRole("heading",{name:"beta"})).toBeVisible();
+ await user.type(input,"zzz");
+ expect(screen.queryByRole("heading",{name:/alpha|beta/})).toBeNull();
+ expect(screen.getByText("没有匹配的型号。")).toBeVisible();
+});
+
+it("combines category and model search on the same registered platform model",async()=>{
+ const user=userEvent.setup();
+ const account={id:"a",name:"甲",accessibleName:"甲",channel:"one",enabled:true,hasKey:true,imageService:false};
+ render(<PlatformProviderAccounts channels={[
+  {...account,models:[{name:"future-text",abilities:["text"]},{name:"future-art",abilities:["editing","generation"]}]},
+  {...account,id:"b",name:"乙",accessibleName:"乙",models:[{name:"future-text",abilities:["text"]}]},
+ ]} category="editing" onCategoryChange={vi.fn()} busy={false} addDisabled headingRef={()=>{}} onSelect={vi.fn()} searchAccount={{description:"未启用"}}/>);
+ expect(screen.getByRole("button",{name:"查看 甲"})).toHaveTextContent("future-art");
+ expect(screen.queryByRole("button",{name:"查看 乙"})).toBeNull();
+ await user.type(screen.getByRole("searchbox",{name:"搜索平台账号"}),"future-text");
+ expect(screen.queryByRole("button",{name:"查看 甲"})).toBeNull();
 });
 
 it("does not advertise registration for an unsupported or disabled account",()=>{

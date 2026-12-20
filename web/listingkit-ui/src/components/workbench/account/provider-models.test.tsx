@@ -333,7 +333,25 @@ it.each(["platform","enterprise"] as const)("shows per-operation image prices on
  const row=await screen.findByRole("listitem");
  expect(row).toHaveTextContent(/图片生成.*¥0\.1.*图片编辑.*¥0\.13.*原图.*¥0\.02/);
  expect(row).not.toHaveTextContent("暂无公开参考价");
+ await user.selectOptions(screen.getByRole("combobox",{name:"筛选服务类型"}),"editing");
+ const edited=screen.getByRole("listitem");
+ expect(edited).toHaveTextContent(/图片编辑.*¥0\.13/);
+ expect(edited).not.toHaveTextContent("¥0.1 / 张");
  await user.click(screen.getByRole("button",{name:"选择型号 new-image-model"}));
  await user.click(screen.getByRole("button",{name:"添加型号"}));
  expect(register).toHaveBeenCalledExactlyOnceWith("new-image-model","NONE");
+});
+
+it("shows a missing rate when the selected capability has no matching price in the directory",async()=>{
+ const user=userEvent.setup();
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(reply("listed",[],{result:{status:"listed",checkedAt:new Date().toISOString(),
+  models:[{model:"future-mixed",abilities:["text","generation","editing"],
+   rate:{currency:"CNY",inputText:1200000,outputText:7000000},imagePrices:[{currency:"CNY",ability:"generation",imageMicros:100000}]}]}})));
+ render(<DraftRegistration dynamic disabled={false} connection={platformConnection}
+  revision="NONE" existing={[]} textDirectory={inline} register={vi.fn()} refresh={vi.fn()} close={vi.fn()}/>);
+ await user.click(screen.getByRole("button",{name:"从提供方加载"}));
+ await user.selectOptions(await screen.findByRole("combobox",{name:"筛选服务类型"}),"editing");
+ const item=screen.getByRole("listitem");
+ expect(item).toHaveTextContent("暂无公开参考价");
+ expect(item).not.toHaveTextContent(/百万 token|¥0\.1/);
 });

@@ -46,6 +46,16 @@ func TestDirectoryAbilityHintsAreScopedAndExpireWithChoices(t *testing.T) {
 	d.beginEntries(id, platformUnified, "conn", 5, 1)("partial", rows)
 	rows[0].Abilities[0] = "text"
 	want := qualified.DirectoryHint{Generation: true, Editing: true}
+	module := modelRoutePricingModule{choices: d}
+	base := &qualified.PlatformChannels{}
+	platform := module.channelDirectoryHints(base, id, platformUnified)
+	enterprise := module.channelDirectoryHints(base, id, enterpriseUnified)
+	require.Nil(t, base.DirectoryHint)
+	require.Equal(t, want, platform.DirectoryHint("conn", 5, "future"))
+	require.Zero(t, enterprise.DirectoryHint("conn", 5, "future"))
+	otherMember := id
+	otherMember.EffectiveMemberID = "other"
+	require.Zero(t, module.channelDirectoryHints(base, otherMember, platformUnified).DirectoryHint("conn", 5, "future"))
 	require.Equal(t, want, d.hint(id, platformUnified, "conn", 5, "future"))
 	require.True(t, d.contains(id, platformUnified, "conn", 5, "future"))
 	require.Zero(t, d.hint(id, enterpriseUnified, "conn", 5, "future"))
@@ -61,7 +71,9 @@ func TestDirectoryAbilityHintsAreScopedAndExpireWithChoices(t *testing.T) {
 	require.Zero(t, d.hint(id, platformUnified, "conn", 5, "future"))
 	d.beginEntries(id, enterpriseUnified, "conn", 5, 1)("listed", rows)
 	require.True(t, d.hint(id, enterpriseUnified, "conn", 5, "future").Text)
+	require.True(t, enterprise.DirectoryHint("conn", 5, "future").Text)
 	now = now.Add(10 * time.Minute)
+	require.Zero(t, enterprise.DirectoryHint("conn", 5, "future"))
 	require.Zero(t, d.hint(id, enterpriseUnified, "conn", 5, "future"))
 }
 func TestCompatibleChoiceOnlyOnAuthoritativeAbsence(t *testing.T) {

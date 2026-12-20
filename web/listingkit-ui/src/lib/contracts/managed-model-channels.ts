@@ -1,6 +1,7 @@
 import {providerOperations,isPresetRegistrationTemplate,directoryConnectionID} from "./channel-credentials";
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
+import {modelAbilities} from "./platform-model-channels";
 import {channelAPIKey,channelBaseUrl,channelName,channelRegistration,channelTemplate,legacyChannelTemplate,managedConnection,modelQueryTargets,presetRegistrationTemplates,presetRegistrationIntent,hasPresetCreateIdentity,validPresetCreateRequest,isPlatformTextSetupTemplate} from "./channel-credentials";
 import {beijingWorkspace,enterpriseBailianCatalogTemplate,enterpriseBailianConnection,enterpriseBailianModelID} from "./enterprise-bailian-catalog";
 
@@ -18,10 +19,13 @@ export const enterpriseBailianDraftReceipt=z.strictObject({...receipt,result:bai
 export type EnterpriseBailianDraftView=z.infer<typeof bailianDraftView>;
 const textProvider=z.strictObject({
  currency:z.enum(["USD","CNY"]),maxCostMicros:z.number().int().positive(),revision:routeFact,canRegister:z.boolean(),
- models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional()})).max(32),
+ models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional(),abilities:modelAbilities.optional()})).max(32),
 }).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.at(-1)?.version===v.revision)&&
  (!v.canRegister||v.models.length<32)&&new Set(v.models.map(m=>m.model)).size===v.models.length);
 export type EnterpriseTextProvider=z.infer<typeof textProvider>;
+const inventoryModels=z.array(z.strictObject({model:enterpriseBailianModelID,abilities:modelAbilities})).min(1).max(32)
+ .refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length);
+export type InventoryModels=z.infer<typeof inventoryModels>;
 const binding=z.strictObject({organizationId:routeFact,bindingId:bindingID,connectionId:connectionID,template:legacyChannelTemplate,enabled:z.boolean()});
 const registeredConnection=managedConnection.refine(c=>connectionID.safeParse(c.connectionId).success&&c.baseUrl&&
  c.registration?.connectionId===c.connectionId&&c.registration.organizationId===c.organizationId);
@@ -34,10 +38,14 @@ export const managedChannels=z.strictObject({
  bailianDirectoryTargets:z.array(z.strictObject({connectionId:enterpriseBailianConnection,revision})).max(128).optional(),
  bailianDrafts:z.record(enterpriseBailianConnection,bailianDraftView).optional(),
  textProviders:z.record(directoryConnectionID,textProvider).optional(),
+ modelInventory:z.record(directoryConnectionID,inventoryModels).optional(),
  bindingReadiness:z.array(z.strictObject({bindingId:bindingID,ready:z.boolean(),reason:z.string().max(64)})).max(128).optional(),
  providerOperations,modelQueryTargets:modelQueryTargets.nullable(),
 }).refine(v=>v.channels.every(c=>c.organizationId===v.organizationId)&&v.bindings.every(b=>b.organizationId===v.organizationId)&&
  (!v.bailianAccountAvailable||v.canSave)&&
+ Object.keys(v.modelInventory??{}).every(id=>!v.textProviders?.[id]&&v.channels.some(c=>c.connectionId===id&&
+  (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template)||
+   c.registration?.template==="grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-product-image"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com")))&&
  Object.entries(v.textProviders??{}).every(([id,p])=>v.channels.some(c=>c.connectionId===id&&
   (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template)||
    c.registration?.template==="grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-product-image"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com"&&p.currency==="CNY")&&

@@ -9,6 +9,7 @@ import {AccountDialog} from "./account-dialog";
 import {PlatformAccountName,type PlatformAccountNameOptions} from "./platform-account-name";
 import {ProviderFirstUseStatus} from "./provider-first-use-status";
 import {ProviderMark} from "./common-model-providers";
+import {ModelCategoryFilter,abilityLabel,matchesCategory,type ModelCategory} from "./model-category";
 import {channelTemplate} from "@/lib/contracts/channel-credentials";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {ServiceSummary} from "./provider-directory";
@@ -16,14 +17,15 @@ import {textRegistrationOnlyNotice} from "./provider-models";
 import {StatePill} from "./model-workspace";
 import css from "./platform-provider-detail.module.css";
 import {PreferencesForm} from "./platform-model-preferences-form";
-import {platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
+import {platformModelServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import styles from "./provider-model-workspace.module.css";
 import platform from "./platform-model-workspace.module.css";
 
 type Channel={id:string;label:string;template?:string;endpoint?:string;enabled:boolean;hasKey:boolean};
-type AccountModel={name:string;status?:string;byAbility?:boolean;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
+type AccountModel={name:string;abilities?:readonly string[];status?:string;byAbility?:boolean;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
 type Props={
  channels:Channel[];current:Channel;models:AccountModel[];
+ category?:ModelCategory;onCategoryChange?:(value:ModelCategory)=>void;
  busy:boolean;directory:ReactNode;accountCheck:ReactNode;toolbarCheck?:ReactNode;canVerify:boolean;canConfigure:boolean;
  accountManagement:{canWrite:boolean;onRotate?:()=>void;onDisable?:()=>void;nameEditor?:PlatformAccountNameOptions};
  services?:ReactNode;imageOnly?:boolean;onAccountList?:()=>void;renderPreferences?:(model:string)=>ReactNode;
@@ -42,19 +44,21 @@ type Props={
 function state(channel:Channel){
  return !channel.enabled?"已停用":channel.hasKey?"密钥已保存":"尚未保存密钥";
 }
-export function PlatformAccountWorkspace({channels,current,models,busy,directory,accountCheck,toolbarCheck,accountManagement,canVerify,canConfigure,textTests,renderEnterpriseAccess,renderAbilities=(_model,body)=>body,
+export function PlatformAccountWorkspace({channels,current,models,category="all",onCategoryChange,busy,directory,accountCheck,toolbarCheck,accountManagement,canVerify,canConfigure,textTests,renderEnterpriseAccess,renderAbilities=(_model,body)=>body,
  onSwitch,onAdd,addLabel,addHint,listHeading,renderDirectTest,onConfigure,onCompleteRegistration,priceHref,verification,verificationModel,renderLocalModelCheck,renderTextProbe,renderOrdinaryChatProbe,renderTestStatus,storageOnly,setup,detail,services,imageOnly,headingRef,selectedModel,onSelectModel,renderPrice,bailianDrafts,firstUse,onAccountList,renderPreferences}:Props) {
  const Heading=detail?"h2":"h3";
+ const overviewHref=withPlatformServiceType(platformModelServicesPath,category);
  const [diagnostic,setDiagnostic]=useState<string>();const testTrigger=useRef<HTMLButtonElement>(null),testStatusID=useId();
  const [choose,setChoose]=useState(false);
  const [filter,setFilter]=useState("");
  const [modelQuery,setModelQuery]=useState("");
  const modelInput=useRef<HTMLInputElement>(null);
  const query=modelQuery.trim().toLowerCase();
- const visibleModels=models.filter(item=>item.name.toLowerCase().includes(query));
+ const matching=models.filter(item=>matchesCategory(item.abilities,category));
+ const visibleModels=matching.filter(item=>item.name.toLowerCase().includes(query));
  const [accountOpen,setAccountOpen]=useState(false);
  const accountTrigger=useRef<HTMLButtonElement>(null);
- const selection=models.find(item=>item.name===selectedModel)??models[0];
+ const selection=matching.find(item=>item.name===selectedModel)??visibleModels[0];
  const enterpriseAccess=selection&&renderEnterpriseAccess?.(selection.name);
  const textProbe=selection?renderTextProbe?.(selection.name):null;
  const ordinaryProbe=selection?renderOrdinaryChatProbe?.(selection.name):null;
@@ -69,16 +73,17 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   setFilter("");setChoose(true);
  }
  function status(model:AccountModel){
+  if(current.enabled&&current.hasKey&&category!=="all"&&category!=="text")return "查看能力和开放范围";
   if(model.status)return model.status;
   return model.bailianDraft&&!textTests?"已登记，未测试":!current.enabled?"渠道已停用":model.draftOnly?"已登记 · 未开放":!current.hasKey?"待补密钥":model.count?"已开放 "+model.count+" 家":
    model.textProbeVerified&&!model.verified?"文字已核验 · 未开放":model.verify===true&&!model.verified?"已登记 · 待核验":!model.hasPrice?"待关联参考价":(model.verify??canVerify)&&!model.verified?"用量待核对":"未开放";
  }
- const showFirstUse=!!firstUse&&current.enabled&&current.hasKey&&!imageOnly;
- const needsRegistration=showFirstUse&&!selection&&!!onAdd;
+ const showFirstUse=!!firstUse&&current.enabled&&current.hasKey&&!imageOnly&&category==="all";
+ const needsRegistration=showFirstUse&&!models.length&&!!onAdd;
  const canSetPrice=showFirstUse&&!!selection&&!enterpriseAccess&&!selection.draftOnly&&!selection.hasPrice&&!!onConfigure;
  const canComplete=showFirstUse&&!!selection?.draftOnly&&!selection.bailianDraft&&!!onCompleteRegistration;
  const modelStatus=bailianDrafts?.unavailable?"暂时无法读取型号":
-  !selection?"尚未添加型号":selection.status?selection.name+" · "+selection.status:selection.verified?selection.name+" · 已核验":
+  !selection?models.length?"请调整搜索条件":"尚未添加型号":selection.status?selection.name+" · "+selection.status:selection.verified?selection.name+" · 已核验":
   selection.textProbeVerified?selection.name+" · 文字已核验，业务用途待核验":selection.name+" · 已登记，未核验";
  const usageStatus=bailianDrafts?.unavailable?"暂时无法确认企业开放状态":selection?.byAbility?"各项能力分别设置开放企业":
   selection?.count?"已设置向 "+selection.count+" 家企业开放":"尚未向企业开放";
@@ -144,11 +149,12 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
   </AccountDialog>}
   {showFirstUse&&<ProviderFirstUseStatus modelStatus={modelStatus} usageStatus={usageStatus} next={next}/>}
   {imageOnly&&services}
+  {!imageOnly&&onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={models.map(m=>m.abilities??[])}/>}
   {!imageOnly&&<div className={styles.split}>
    <aside className={styles.left}>
     <Card className={styles.list}>
      <div className={platform.line}>
-      <h2 ref={listHeading} tabIndex={-1}>已添加 <small className={platform.count}>{models.length}</small></h2>
+      <h2 ref={listHeading} tabIndex={-1}>已添加 <small className={platform.count}>{matching.length}</small></h2>
       {onAdd&&!needsRegistration&&<Button size="sm" variant="ghost" disabled={busy} onClick={onAdd}>
        <Plus size={15} aria-hidden/>{addLabel??"添加型号"}</Button>}
      </div>
@@ -162,14 +168,16 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
        <X size={15} aria-hidden/>
       </button>}
      </div>}
-     {!!models.length&&!visibleModels.length&&<p role="status">没有匹配的型号。</p>}
+     {!!models.length&&!visibleModels.length&&<p role="status">{matching.length?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
      <div className={css.listScroller} role="group" aria-label="已添加的型号">{visibleModels.map(model=><button type="button" key={model.name} aria-pressed={selection===model}
       className={platform.option} onClick={()=>onSelectModel(model.name)}>
-      <Box size={17} aria-hidden/><span><strong>{model.name}</strong><small>{status(model)}</small></span>
+      <Box size={17} aria-hidden/><span><strong>{model.name}</strong>
+       {onCategoryChange&&status(model)!==abilityLabel(model.abilities)&&<small>{abilityLabel(model.abilities)}</small>}
+       <small>{status(model)}</small></span>
       {selection===model&&<Check aria-hidden size={15}/>}
      </button>)}</div>
     </Card>
-    <Link className={css.back} href={platformModelServicesPath} prefetch={false}><SlidersHorizontal size={15} aria-hidden/>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
+    <Link className={css.back} href={overviewHref} prefetch={false}><SlidersHorizontal size={15} aria-hidden/>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
    </aside>
    <div className={styles.left}>
     <Card className={styles.detail}>
@@ -206,8 +214,8 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
         reviewPrice:!selection.draftOnly&&!selection.hasPrice&&canUse&&onConfigure?()=>{setDiagnostic(undefined);onConfigure(selection.name);}:undefined,
        })}
        {!hasRealProbe&&!renderLocalModelCheck&&<p>当前型号没有可执行的调用测试。</p>}</AccountDialog>}
-     </>,<header className={css.detailHead}><h2>{selection.name}</h2></header>):<div className={platform.note}><h2>型号详情</h2><p>{bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":!models.length&&bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
-    </Card><Link className={css.mobileBack} href={platformModelServicesPath} prefetch={false}>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
+     </>,<header className={css.detailHead}><h2>{selection.name}</h2></header>):<div className={platform.note}><h2>型号详情</h2><p>{matching.length?"请调整搜索条件查看已添加型号。":models.length?"请切换分类查看其他已添加型号。":bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
+    </Card><Link className={css.mobileBack} href={overviewHref} prefetch={false}>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
    </div>
   </div>}
  </div>;

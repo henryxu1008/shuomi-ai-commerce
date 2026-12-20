@@ -10,7 +10,7 @@ export const platformSearchServicesPath = platformModelServicesPath + "?section=
 export const platformBusinessApprovalsHref = platformModelServicesPath + "?section=chat-features";
 export const platformTextPurposesAnchor = "#platform-text-purposes";
 
-const platformServiceTypes = ["text", "vision", "generation", "editing", "search"] as const;
+const platformServiceTypes = ["all", "text", "vision", "generation", "editing", "search", "unknown"] as const;
 export type PlatformServiceType = (typeof platformServiceTypes)[number];
 
 export function readPlatformServiceType(value: unknown) {
@@ -24,7 +24,7 @@ export function platformServiceTypeFromQuery(query: Pick<URLSearchParams, "getAl
 
 // A presentation-only hint across existing platform routes, never a URL supplied by the user.
 export function withPlatformServiceType(href: string, type?: PlatformServiceType) {
-  return !type || type === "text" ? href : href + (href.includes("?") ? "&" : "?") + "serviceType=" + type;
+  return !type || type === "all" ? href : href + (href.includes("?") ? "&" : "?") + "serviceType=" + type;
 }
 
 export function platformWorkspaceType(section: PlatformModelSection | undefined, type?: PlatformServiceType) {

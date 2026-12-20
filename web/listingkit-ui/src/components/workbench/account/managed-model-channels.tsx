@@ -17,12 +17,13 @@ import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,enterp
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {ProviderTools} from "./provider-models";
-import {AddProvider,ProviderDirectory,ProviderIdentity,ProviderSteps,presetProviderName} from "./common-model-providers";
+import {AddProvider,enterpriseCategoryView,ProviderDirectory,ProviderIdentity,ProviderSteps,presetProviderName} from "./common-model-providers";
 import type {ProviderWorkspaceRoute} from "./provider-workspace-route";
 import providerStyles from "./common-model-providers.module.css";
-import {beijingBailianBase,beijingWorkspace,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
+import {beijingBailianBase,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 import {EnterpriseTextModels} from "./enterprise-text-models";
+import {abilityLabel,matchesCategory,ModelCategoryFilter,type ModelCategory} from "./model-category";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -60,6 +61,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const [created,setCreated]=useState<string>();
  const [freshKey,setFreshKey]=useState<{connectionId:string;revision:string;member:string}>();
  const [directorySearch,setDirectorySearch]=useState("");
+ const [category,setCategory]=useState<ModelCategory>("all");
  const adding=useRef<HTMLButtonElement>(null);
  const detail=useRef<HTMLHeadingElement>(null);
  const controller=useRef<AbortController|null>(null);
@@ -76,6 +78,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const selectedChannel=channels.find(channel=>channel.connectionId===(route?(route.step==="detail"?route.connectionId:undefined):
   selected??focused?.connectionId??(providerWorkspace?activeChannelId??channels[0]?.connectionId:undefined)));
  function selectChannel(id:string,onboarding=false) {
+  if(onboarding)setCategory("all");
   setSelected(id);setCreated(onboarding?id:undefined);
   if(providerRoute)providerRoute.go({step:"detail",connectionId:id,...(onboarding?{onboarding:true}:{})},onboarding);
  }
@@ -194,7 +197,12 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const activeBinding=query.data?.bindings.find(binding=>binding.enabled&&binding.connectionId===selectedChannel?.connectionId);
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
- const textProvider=selectedChannel&&testMemberId===memberId&&canEditKeys?query.data?.textProviders?.[selectedChannel.connectionId]:undefined;
+ const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
+ const textProviders=canReadModels?query.data?.textProviders:undefined;
+ const modelInventory=canReadModels?query.data?.modelInventory:undefined;
+ const view=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId],modelInventory?.[selectedChannel.connectionId]);
+ const textProvider=view?.provider;
+ const inventory=view?.inventory;
  const bailianDirectory=!!testMemberId&&testMemberId===memberId&&!!query.data?.bailianDirectoryTargets?.some(target=>
   target.connectionId===selectedChannel?.connectionId&&target.revision===selectedChannel.revision);
  const bailianDraft=selectedChannel?query.data?.bailianDrafts?.[selectedChannel.connectionId]:undefined;
@@ -241,7 +249,8 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  if(directoryOrganization&&query.data&&!query.isError&&!selectedChannel)return <>
   {(route?.step==="unavailable"||route?.step==="detail")&&<p role="status">这个渠道不在当前企业，请从下方选择。</p>}
   {inSetup&&!canSave&&!blocked&&<p role="status">当前账号不能添加服务提供方。</p>}
-   <ProviderDirectory organization={directoryOrganization} channels={channels} disabled={locked} textProviders={query.data.textProviders}
+   <ProviderDirectory organization={directoryOrganization} channels={channels} disabled={locked} textProviders={textProviders} modelInventory={modelInventory}
+   category={category} onCategoryChange={setCategory} bindings={query.data.bindings}
    query={directorySearch} onQuery={setDirectorySearch} addRef={adding}
    overviewLink={!providerRoute} searchHref={searchHref} add={canSave?()=>open("create"):undefined} select={id=>selectChannel(id)}/>
   {feedback}
@@ -255,6 +264,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
        state:ready?(onSelect?"可选用":"已核验 · 由企业配置人选用"):status?"已登记 · 暂不可选":"已登记"};
      })}/>;
  const textModels=selectedChannel&&textProvider&&<EnterpriseTextModels
+  category={category} onCategoryChange={setCategory}
   key={JSON.stringify([scope,memberId,selectedChannel.connectionId,selectedChannel.revision])}
   scope={scope} member={memberId} connection={selectedChannel} provider={textProvider} canSelect={!!onSelect} disabled={locked}
   consumeFreshKey={freshKey?.connectionId===selectedChannel.connectionId&&freshKey.member===memberId&&freshKey.revision===selectedChannel.revision?
@@ -268,6 +278,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
    return revision?{revision}:{failure:"未确认添加成功，请查看保存结果。"};
   }}
   refresh={async()=>{const latest=await query.refetch();await onSaved();return !latest.error}}/>;
+ const bindingInModelList=providerWorkspace&&!textProvider&&!inventory;
  const legacyDetails=selectedChannel&&(isBailian?<EnterpriseBailianDraftEditor
     key={JSON.stringify([scope.organizationId,scope.userId,memberId,testMemberId,selectedChannel.connectionId,selectedChannel.revision,bailianDirectory,bailianDraft?.revision,selectedChannel.readOnly])}
     scope={scope} connectionId={selectedChannel.connectionId} credentialRevision={selectedChannel.revision}
@@ -281,9 +292,9 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
       modelStatus={activeBinding?openAIQueryModel+" · 已关联，此处未做调用测试":"尚未关联型号 · "+openAIQueryModel}
       usageStatus={activeBinding?(selectable?(bindingStatus?.ready?"符合选用条件；是否已选用请查看模型配置。":"是否可选用或已选用，请查看模型配置。"):"型号已关联，暂不可选用。"):"此型号尚未选用。"}
       next={activeBinding
-       ?(onSelect&&selectable&&(!providerWorkspace||textProvider)?<Button disabled={locked} onClick={()=>onSelect(selectedChannel,{id:activeBinding.bindingId,version:"v1"})}>去选用模型</Button>:
+       ?(onSelect&&selectable&&!bindingInModelList?<Button disabled={locked} onClick={()=>onSelect(selectedChannel,{id:activeBinding.bindingId,version:"v1"})}>去选用模型</Button>:
          selectable?<Link href={modelServicesPath} prefetch={false}>查看模型配置</Link>:<p>{notReadyReason}</p>)
-       :canAttachText?(providerWorkspace&&!textProvider?"请从型号列表关联。":<Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>):<p>{attachUnavailable}</p>}/>
+       :canAttachText?(bindingInModelList?"请从型号列表关联。":<Button disabled={locked} onClick={()=>save("models",{action:"attach",expectedRevision:selectedChannel.revision},selectedChannel.connectionId)}>关联文本模型</Button>):<p>{attachUnavailable}</p>}/>
      {activeBinding&&query.data?.canAttach&&<Button variant="outline" disabled={locked} onClick={()=>setConfirmDetach({connectionId:selectedChannel.connectionId,bindingId:activeBinding.bindingId,revision:selectedChannel.revision})}>取消关联</Button>}
     </div>:isProductImageChannel(selectedChannel.registration?.template)?<div className={styles.history}>
      <h3>商品主图</h3>
@@ -295,8 +306,18 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
       input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:!providerWorkspace&&!providerRoute&&<p>还没有检查这个模型的资料。</p>}
     </>}
  </>);
- const modelDetails=textModels?<>{textModels}
-  {textTemplate&&<details className={styles.help}>
+ const visible=inventory?.filter(row=>matchesCategory(row.abilities,category));
+ const readOnlyModels=inventory&&<section aria-label="已登记型号">
+  <ModelCategoryFilter value={category} onChange={setCategory} items={inventory.map(row=>row.abilities)}/>
+  <p>当前只能查看已登记型号，暂不可测试。</p>
+  {!visible?.length&&<p role="status">这个分类下还没有型号。</p>}
+  {visible?.map(row=><article key={row.model} aria-label={row.model} className={styles.history}>
+   <strong>{row.model}</strong><p>{abilityLabel(row.abilities)}</p>
+  </article>)}
+ </section>;
+ const modelDetails=textModels||readOnlyModels?<>{textModels??readOnlyModels}
+  {readOnlyModels&&isBailian&&<details className={styles.help}><summary>百炼账号设置</summary>{legacyDetails}</details>}
+  {textTemplate&&(category==="all"||category==="text")&&<details className={styles.help}>
    <summary>固定 Mini 单独关联{activeBinding?" · 已关联":""}</summary>
    <p>此关联与上方按业务选用的型号分别管理。测试型号不会替换原关联。</p>
    {legacyDetails}
@@ -306,7 +327,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
   <DetailFrame className={providerRoute||providerWorkspace?providerStyles.detailFrame:styles.panel}>
    {providerWorkspace?query.isPending?<p role="status">正在读取企业渠道…</p>:query.isError?
     <Card className={styles.panel}><p role="alert">暂时无法读取企业渠道。</p><Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button></Card>:
-    <ProviderModelWorkspace channels={channels} channel={selectedChannel} textProvider={textProvider} model={textTemplate&&activeBinding&&!preset?openAIQueryModel:undefined}
+    <ProviderModelWorkspace channels={channels} channel={selectedChannel} textProvider={textProvider} inventoryCount={inventory?.length} model={textTemplate&&activeBinding&&!preset?openAIQueryModel:undefined}
      missing={!!activeChannelId&&!selectedChannel} ready={query.data?.bindingReadiness?selectable:undefined} tools={tools} blocked={locked}
      onChange={switchModelChannel} canAdd={canSave}
      register={selectedChannel&&canAttachText&&!activeBinding?<Button type="button" variant="ghost" size="sm" disabled={locked}
@@ -332,11 +353,11 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
     {providerRoute?<div className={providerStyles.page}>
      <button className={providerStyles.back} type="button" onClick={backToDirectory}><ArrowLeft size={15} aria-hidden/>返回提供方</button>
      <div className={providerStyles.header}><div><h1 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h1>
-       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {isProductImageChannel(presetTemplate)?"商品生图":textProvider?"型号与能力":"文本模型"}</p></div>
+       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {textProvider||inventory?"型号与能力":isProductImageChannel(presetTemplate)?"商品生图":"文本模型"}</p></div>
       {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}><PencilLine size={15} aria-hidden/>修改名称</Button>}
      </div>
      <Card className={styles.panel}>
-     <h2>{textProvider?"型号与能力":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
+     <h2>{textProvider||inventory?"型号与能力":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
      {modelDetails}
      {tools}
      </Card>

@@ -179,7 +179,7 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 	}
 	digest := sha256.Sum256(doc)
 	b.reset(digest)
-	b.mediaSheet, b.mediaAt = doc, start
+	b.keepSheet(doc, start)
 	var md openAIDoc
 	var imageCandidates map[string]ImageTokenRate
 	var tabs []bailianTab
@@ -259,6 +259,7 @@ func (b *book) reset(digest [32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.digest != digest {
+		b.openAIInputs = nil
 		b.rows = make(map[string]Observation)
 		b.digest = digest
 	}
@@ -339,6 +340,8 @@ func (c *Catalog) loadPublic(ctx context.Context, b *book, provider string, allo
 	if until.Sub(c.now()) < 20*time.Second {
 		return nil, "price-unavailable"
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.candidates = s.candidates
 	b.public = s.rows
 	b.hints = s.hints
