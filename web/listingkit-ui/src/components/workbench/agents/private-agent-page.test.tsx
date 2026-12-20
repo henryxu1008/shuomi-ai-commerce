@@ -11,7 +11,7 @@ const delivery={id,requestId:id,organizationId:"org",definition:"product.quality
 const draft={recordId,revision:3,sourceId:id,preparationId:id,storeId:id,platform:"shein",site:"shein-us",productKey:"own:fixture",productVersion:"1",title:"盒子",recordHash:hash,productHash:hash,rulesHash:hash,inventoryHash:hash,savedAt:at,readyForUpload:false,issues:[{code:"missing",field:"category_id",message:"选择当前店铺可发布的末级类目"}]};
 const run={id,deliveryId:id,organizationId:"org",actorId:"actor",key:id,definition:"product.quality.check",version:"2.0.0",draft,createdAt:at};
 const summary={id,deliveryId:id,organizationId:"org",actorId:"actor",version:"2.0.0",title:"盒子",findingCount:1,createdAt:at,draft:Object.fromEntries(Object.entries(draft).filter(([key])=>!["issues","readyForUpload"].includes(key)))};
-vi.mock("@/lib/api/supply-chain",()=>({listSupplyPreparations:vi.fn(async()=>({items:[{id,name:"测试批次"}]})),listSupplyStages:vi.fn(async()=>({items:[{sourceId:id,stage:"missing"}]})),readSupplyTarget:vi.fn(async()=>({id:recordId,revision:3,createdAt:at,source:{source:{productKey:"own:fixture"}},result:{product:{multi_language_name_list:[{name:"盒子"}]}}}))}));
+vi.mock("@/lib/api/supply-chain",()=>({listSupplyPreparations:vi.fn(async()=>({items:[{id,name:"测试批次"}]})),listSupplyStages:vi.fn(async()=>({items:[{sourceId:id,stage:"missing"}]})),readSupplyRecord:vi.fn(async()=>({id:recordId,revision:3,result:{product:{multi_language_name_list:[{name:"盒子"}]}}})),readSupplyTarget:vi.fn(async()=>({id:recordId,revision:3,createdAt:at,source:{source:{productKey:"own:fixture"}},result:{product:{multi_language_name_list:[{name:"盒子"}]}}}))}));
 vi.mock("@/lib/api/workbench-stores",()=>({listWorkbenchStores:vi.fn(async()=>({items:[{id,name:"测试店铺"}],pagination:{total:1}}))}));
 beforeEach(()=>{sessionStorage.clear();vi.restoreAllMocks();state.permissions=[...permissions]});
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
@@ -58,8 +58,24 @@ it.each([400,404,412])("keeps the frozen UNKNOWN command after verification retu
   const first=render(<PrivateAgentPage id={id}/>);await choose();fireEvent.click(screen.getByRole("button",{name:"检查并保存报告"}));await screen.findByText("结果尚未确认，请核实同一次检查。");
   const original=fetch.mock.calls.find(v=>v[1]?.method==="POST")!;first.unmount();
   fetch.mockImplementation(async(url,init)=>init?.method==="POST"?Response.json({code:"CUSTOMIZATION_NOT_FOUND"},{status}):reads(url));
-  const second=render(<PrivateAgentPage id={id}/>);fireEvent.click(await screen.findByRole("button",{name:"核实同一次检查"}));await waitFor(()=>expect(fetch.mock.calls.filter(v=>v[1]?.method==="POST")).toHaveLength(2));
-  await screen.findByText("暂时无法核实原检查，请保留原草稿引用与请求编号，恢复来源访问后核实。");expect(screen.getByRole("button",{name:"核实同一次检查"})).toBeInTheDocument();expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeDisabled();second.unmount();
+  const second=render(<PrivateAgentPage id={id}/>);
+  const verify=await screen.findByRole("button",{name:"核实同一次检查"});
+  const {readSupplyRecord}=await import("@/lib/api/supply-chain");
+  const read=vi.mocked(readSupplyRecord).getMockImplementation()!;
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve});
+  vi.mocked(readSupplyRecord).mockImplementationOnce(async(...args)=>{await gate;return read(...args)});
+  fireEvent.click(verify);
+  await waitFor(()=>expect(fetch.mock.calls.filter(v=>v[1]?.method==="POST")).toHaveLength(2));
+  await screen.findByText("暂时无法核实原检查，请保留原草稿引用与请求编号，恢复来源访问后核实。");
+  expect(screen.getByText("正在核对原草稿…")).toBeVisible();
+  expect(screen.queryByRole("button",{name:"核实同一次检查"})).toBeNull();
+  expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeDisabled();
+  release();
+  expect(await screen.findByRole("button",{name:"核实同一次检查"})).toBeEnabled();
+  expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeDisabled();
+  expect(fetch.mock.calls.filter(v=>v[1]?.method==="POST")).toHaveLength(2);
+  second.unmount();
   fetch.mockImplementation(async(url,init)=>init?.method==="POST"?Response.json({...run,key:new Headers(init.headers).get("Idempotency-Key")}):reads(url));
   render(<PrivateAgentPage id={id}/>);fireEvent.click(await screen.findByRole("button",{name:"核实同一次检查"}));await screen.findByRole("heading",{name:"草稿质检报告 · 盒子"});
   const calls=fetch.mock.calls.filter(v=>v[1]?.method==="POST");expect(calls).toHaveLength(3);for(const call of calls){expect(call[1]?.body).toBe(original[1]?.body);expect(new Headers(call[1]?.headers).get("Idempotency-Key")).toBe(new Headers(original[1]?.headers).get("Idempotency-Key"))}
@@ -71,4 +87,33 @@ it("reads actor-private summaries and fetches complete details only on selection
 });
 it("keeps old 1.0.0 facts read-only without offering a manual executor",async()=>{
   const old={...delivery,version:"1.0.0"};vi.spyOn(globalThis,"fetch").mockImplementation(async url=>String(url).endsWith("/reports")?Response.json({items:[],nextCursor:""}):Response.json(old));render(<PrivateAgentPage id={id}/>);await screen.findByText("此版本为原手工输入试用的只读历史，不能执行新的检查。");expect(screen.queryByRole("button",{name:"检查并保存报告"})).not.toBeInTheDocument();
+});
+
+it("verifies the exact original draft when reopening a blank form",async()=>{
+ const fetch=vi.spyOn(globalThis,"fetch").mockImplementation(async(url,init)=>{if(init?.method==="POST")throw new Error("response lost");return reads(url)});
+ const view=render(<PrivateAgentPage id={id}/>);await choose();fireEvent.click(screen.getByRole("button",{name:"检查并保存报告"}));await screen.findByText("结果尚未确认，请核实同一次检查。");view.unmount();
+ render(<PrivateAgentPage id={id}/>);const b=await screen.findByRole("button",{name:"核实同一次检查"});
+ await waitFor(()=>expect(b.parentElement).toHaveTextContent("盒子"));
+ for (const text of [recordId,"v3","模式版本 0","保存报告"])expect(b.parentElement).toHaveTextContent(text);
+ expect(screen.getByRole("combobox",{name:"平台草稿"})).toHaveValue("");
+ fireEvent.click(b);await waitFor(()=>expect(fetch.mock.calls.filter(v=>v[1]?.method==="POST")).toHaveLength(2));
+ const writes=fetch.mock.calls.filter(v=>v[1]?.method==="POST");expect(writes[1][1]?.body).toBe(writes[0][1]?.body);
+ expect(JSON.parse(String(writes[1][1]?.body))).toMatchObject({recordId,expectedRevision:3});expect(new Headers(writes[1][1]?.headers).get("Idempotency-Key")).toBe(new Headers(writes[0][1]?.headers).get("Idempotency-Key"));
+});
+
+it.each(["denied","newer"])("keeps the unresolved inspection locked when its original draft is %s",async reason=>{
+ const fetch=vi.spyOn(globalThis,"fetch").mockImplementation(async(url,init)=>{if(init?.method==="POST")throw new Error("response lost");return reads(url)});
+ const view=render(<PrivateAgentPage id={id}/>);await choose();
+ fireEvent.click(screen.getByRole("button",{name:"检查并保存报告"}));
+ await screen.findByText("结果尚未确认，请核实同一次检查。");view.unmount();
+ const {readSupplyRecord}=await import("@/lib/api/supply-chain");
+ vi.mocked(readSupplyRecord).mockImplementationOnce(async()=>{if(reason==="denied")throw Error();return {id:recordId,revision:4,result:{product:{multi_language_name_list:[{name:"新版本名称"}]}}} as unknown as Awaited<ReturnType<typeof readSupplyRecord>>});
+ render(<PrivateAgentPage id={id}/>);
+ await screen.findByRole("button",{name:"重新读取原草稿"});
+ expect(screen.queryByText(/新版本名称/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"核实同一次检查"})).toBeNull();
+ expect(fetch.mock.calls.filter(c=>c[1]?.method==="POST")).toHaveLength(1);
+ fireEvent.click(screen.getByRole("button",{name:"重新读取原草稿"}));
+ await screen.findByRole("button",{name:"核实同一次检查"});
+ expect(fetch.mock.calls.filter(c=>c[1]?.method==="POST")).toHaveLength(1);
 });

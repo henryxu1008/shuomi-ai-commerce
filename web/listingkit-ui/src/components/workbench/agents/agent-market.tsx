@@ -8,7 +8,7 @@ import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { ConsoleState } from "../console/console-page";
 import styles from "./agent-market.module.css";
 
-import { agentCategories as categories, groupAgentEntries, type AgentCategory as Category } from "./agent-responsibilities";
+import { agentCategories as categories, contentOperationCopy, groupAgentEntries, type AgentCategory as Category } from "./agent-responsibilities";
 import { SelectionOperationLinks } from "./selection-operation-links";
 import { matchingResearchEntries, ResearchEntries } from "./research-entries";
 import { AgentCatalogSearch, matchesAgentKeyword } from "./agent-catalog-search";
@@ -24,12 +24,18 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
   const [category, setCategory] = useState<Category>("全部");
   const [keyword, setKeyword] = useState("");
   const prefix = useId();
-  const cards = groupAgentEntries(entries, pageScoped ? undefined : entries).filter(group =>
-    (!activationOnly || group.entries.some(entry => entry.agent.activation !== "ENABLED")) &&
-    (!research || group.id !== "product-selection") &&
-    (category === "全部" || category === group.category) &&
-    matchesAgentKeyword(keyword, group.name, group.description, group.summary),
-  );
+  const cards = groupAgentEntries(entries, pageScoped ? undefined : entries).flatMap(group => {
+    if ((research && group.id === "product-selection") || (category !== "全部" && category !== group.category)) return [];
+    const eligible = group.entries.filter(entry => !activationOnly || entry.agent.activation !== "ENABLED");
+    if (!eligible.length) return [];
+    const names = eligible.filter(entry => matchesAgentKeyword(keyword, entry.name));
+    const matches = names.length ? names : eligible.filter(entry => matchesAgentKeyword(keyword, entry.description));
+    const candidates = matches.length ? matches : eligible;
+    const {description, summary} = group.id === "product-content" && candidates.length === 1
+      ? contentOperationCopy(candidates[0]) : group;
+    if (!matches.length && !matchesAgentKeyword(keyword, group.name, description, summary)) return [];
+    return [{...group, description, summary, candidates}];
+  });
   const researchCards = research && (category === "全部" || category === "选品") ? matchingResearchEntries(keyword) : [];
   const emptyTitle = keyword ? "未找到匹配的智能体"
     : category !== "全部" ? "该分类暂无智能体"
@@ -53,7 +59,8 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
       {cards.length || researchCards.length ? <div className={styles.grid}>
         {research && researchCards.length ? <ResearchEntries enabled={research.enabled} permissions={research.permissions} entries={entries} visible={researchCards} /> : null}
         {cards.map(card => {
-          const candidates = activationOnly ? card.entries.filter(entry => entry.agent.activation !== "ENABLED") : card.entries;
+          const {candidates} = card;
+          const showOperations = card.id === "product-content" && (candidates.length > 1 || !!keyword);
           const target = candidates.find(entry => entry.canConfigure) ?? candidates[0];
           const manage = !activationOnly && card.status.active;
           const href = manage ? "/workbench/agents/mine" : "/workbench/agents/mine/" + target.agent.agentId;
@@ -67,7 +74,16 @@ export function AgentMarket({ entries, research, catalogNotice, pageScoped = fal
             </div>
             <div className={styles.actions}>
               <span className={styles.activation} data-enabled={card.status.active}>{card.status.label}</span>
-              {card.id === "product-selection" ? <SelectionOperationLinks className={styles.operationLinks} configuration={false} agentIds={candidates.map(entry=>entry.agent.agentId)}/> : <Link href={href} prefetch={false} className={styles.action}>{action}</Link>}
+              {card.id === "product-selection" ? <SelectionOperationLinks className={styles.operationLinks} configuration={false} agentIds={candidates.map(entry=>entry.agent.agentId)}/> : showOperations ? (
+                <div className={styles.operationLinks}>
+                  {candidates.map(({agent, name, canConfigure}) => (
+                    <Link key={agent.agentId} href={"/workbench/agents/mine/" + agent.agentId} prefetch={false}>
+                      {name} · {agent.activation === "ENABLED" || !canConfigure ? "查看智能体" : "前往启用"}
+                    </Link>
+                  ))}
+                  {manage && !keyword && <Link href={href} prefetch={false}>{action}</Link>}
+                </div>
+              ) : <Link href={href} prefetch={false} className={styles.action}>{action}</Link>}
             </div>
           </Card>;
         })}

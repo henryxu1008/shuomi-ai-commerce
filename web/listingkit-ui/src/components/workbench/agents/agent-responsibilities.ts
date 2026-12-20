@@ -37,6 +37,13 @@ export function needsGroupCatalog(entries: readonly CatalogEntry[]) {
   });
 }
 
+export function contentOperationCopy(entry: CatalogEntry) {
+  return {
+    description: entry.description,
+    summary: entry.agent.agentId === "product.content.agent" ? "内容完善与本地化" : "标题优化",
+  };
+}
+
 export function groupAgentEntries(entries: readonly CatalogEntry[], catalog?: readonly CatalogEntry[]) {
   return agentGroups.flatMap(group => {
     const operations = operationsFor(group.agentIds, entries);
@@ -54,8 +61,8 @@ export function groupAgentEntries(entries: readonly CatalogEntry[], catalog?: re
     });
     return [{
       ...group, name:group.name ?? operations[0].name, entries:operations, status,
-      description:singleContent ? operations[0].description : group.description ?? operations[0].description,
-      summary:singleContent ? (operations[0].agent.agentId === "product.content.agent" ? "内容完善与本地化" : "标题优化") : group.summary,
+      description:group.description ?? operations[0].description,
+      ...(singleContent ? contentOperationCopy(operations[0]) : {}),
     }];
   });
 }
