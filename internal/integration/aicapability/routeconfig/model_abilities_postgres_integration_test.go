@@ -64,13 +64,25 @@ func (v *mediaVersions) Publish(ctx context.Context, cmd d.Command, build func(d
 
 // Only ai_invocations is a real (disposable) PostgreSQL database. Both
 // credential owners and the provider transports are local test doubles.
+func (v *mediaVersions) LockRegisteredChatCredential(_ context.Context, org, conn string) (cred.Registration, cred.Metadata, error) {
+	r := v.accounts.scopedDirectoryStore[org]
+	if r == nil || r.meta.ConnectionID != conn {
+		return cred.Registration{}, cred.Metadata{}, d.ErrConflict
+	}
+	return r.reg, r.meta, nil
+}
 func TestAbilityAccountRoundTripPostgres(t *testing.T) {
+	testImageAbility(t, "editing", "generation", 1)
+}
+func TestArtworkModelChoiceRoundTripPostgres(t *testing.T) {
+	testImageAbility(t, "generation", "editing", 0)
+}
+func testImageAbility(t *testing.T, kind, otherKind string, pos int) {
 	for _, provider := range []string{"openai", "bailian"} {
-		t.Run(provider, func(t *testing.T) { roundTripAbility(t, provider) })
+		t.Run(provider, func(t *testing.T) { roundTripAbility(t, provider, kind, otherKind, pos) })
 	}
 }
-
-func roundTripAbility(t *testing.T, provider string) {
+func roundTripAbility(t *testing.T, provider, kind, otherKind string, pos int) {
 	ctx := t.Context()
 	_, ledger := ownedTestLedger(t)
 	const org, model, project = "enterprise", "future-output", "model-test"
@@ -147,7 +159,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			calls++
 			require.Equal(t, "Bearer provider-test", r.Header.Get("Authorization"))
 			if provider == "openai" {
-				require.Equal(t, "https://api.openai.com/v1/images/edits", r.URL.String())
+				require.Equal(t, map[string]string{"editing": "https://api.openai.com/v1/images/edits", "generation": "https://api.openai.com/v1/images/generations"}[kind], r.URL.String())
 				var out bytes.Buffer
 				require.NoError(t, png.Encode(&out, image.NewGray(image.Rect(0, 0, 1024, 1024))))
 				resp := ownedTestResponse("application/json", `{"usage":{"input_tokens":30,"input_tokens_details":{"text_tokens":10,"image_tokens":20},"output_tokens":196,"total_tokens":226},"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(out.Bytes())+`"}]}`)
@@ -164,28 +176,28 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		test := func(kind string, in *FixedMiniInput) (TextTestView, error) {
 			return s.TestAccountAbility(ctx, op, conn, model, key, kind, false, in, allow, owned)
 		}
-		v, e := test("editing", nil)
+		v, e := test(kind, nil)
 		require.NoError(t, e)
 		require.NotNil(t, v.Offer, "%+v", v)
 		in := &FixedMiniInput{PlatformOpenAITextProbeInput: PlatformOpenAITextProbeInput{Model: model, ModelVersion: v.ModelVersion, CredentialRevision: 1, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}
 		require.Zero(t, calls)
 		for i := 0; i < 2; i++ {
-			v, e = test("editing", in)
+			v, e = test(kind, in)
 			require.NoError(t, e)
 			require.Equal(t, "verified", v.Status, "%+v", v)
 			require.EqualValues(t, map[string]int64{"openai": 6090, "bailian": 320000}[provider], v.CostMicros)
 			require.EqualValues(t, 1, v.Images)
 		}
 		require.Equal(t, 1, calls)
-		_, e = test("generation", in)
+		_, e = test(otherKind, in)
 		require.ErrorIs(t, e, d.ErrConflict)
 		view, e := s.AccountAbilities(ctx, op, conn, model, owned, allow)
 		require.NoError(t, e)
 		require.False(t, view.Text)
 		require.Len(t, view.Abilities, 2)
-		require.False(t, view.Abilities[0].Verified)
-		require.True(t, view.Abilities[1].Verified)
-		change := AbilityChange{ExpectedRevision: d.NoRevision, ExpectedCredentialRevision: 1, ExpectedModelVersion: rev.ID, ExpectedProof: view.Abilities[1].Proof, Model: model, Ability: "editing", Organizations: []string{org}}
+		require.False(t, view.Abilities[1-pos].Verified)
+		require.True(t, view.Abilities[pos].Verified)
+		change := AbilityChange{ExpectedRevision: d.NoRevision, ExpectedCredentialRevision: 1, ExpectedModelVersion: rev.ID, ExpectedProof: view.Abilities[pos].Proof, Model: model, Ability: kind, Organizations: []string{org}}
 		if !owned {
 			rows, e := s.Catalog.ReadAbilityImages(ctx, org)
 			require.NoError(t, e)
@@ -194,19 +206,61 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.ErrorIs(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow), d.ErrNeedsConfiguration)
 			s.AbilityMaximumMicropoints = 70_000_000
 			wrong := change
-			wrong.Ability = "generation"
+			wrong.Ability = otherKind
 			require.Error(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), wrong, allow))
 			require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
 		}
 		rows, e := s.Catalog.ReadAbilityImages(ctx, org)
 		require.NoError(t, e)
 		require.Len(t, rows, 1)
-		require.Equal(t, "editing", rows[0].Ability)
+		require.Equal(t, kind, rows[0].Ability)
+		service := d.SharedModelService{Repository: repo, Catalog: s.Catalog, ArtworkOrganization: org}
+		purpose := func(p string) d.ModelPurposeView {
+			v, err := service.ModelPurposes(ctx, org, p)
+			require.NoError(t, err)
+			require.Len(t, v.Rows, 1)
+			return v
+		}
+		viewModel := purpose("image.generation.default")
+		if kind == "editing" {
+			require.Empty(t, viewModel.Options)
+			require.Nil(t, viewModel.Rows[0].Current)
+		} else {
+			require.Len(t, viewModel.Options, 1)
+			require.Equal(t, owned, viewModel.Rows[0].Current != nil)
+			_, err := service.ModelPurposes(ctx, "other", "pod.artwork.generate")
+			require.ErrorIs(t, err, d.ErrNotFound)
+			authorize := func(context.Context) error { return nil }
+			save := func(p string, clear bool) {
+				v := purpose(p)
+				option := v.Options[0]
+				input := d.ModelPurposeInput{ExpectedRevision: v.Revision, Purpose: p, Clear: clear}
+				if !clear {
+					input.Reference = &option.Reference
+					input.Quote = "wrong"
+					_, err := service.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), input, authorize)
+					require.ErrorIs(t, err, d.ErrConflict)
+					input.Quote = option.Quote
+				}
+				_, err := service.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), input, authorize)
+				require.NoError(t, err)
+			}
+			save("image.generation.default", false)
+			_, err = service.ModelPurposes(ctx, org, "pod.artwork.generate")
+			require.ErrorIs(t, err, d.ErrNotFound)
+			in := d.ModelPurposeInput{ExpectedRevision: purpose(d.GenerationDefault).Revision, Purpose: "pod.artwork.generate", Reference: &viewModel.Options[0].Reference, Quote: viewModel.Options[0].Quote}
+			_, err = service.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), in, authorize)
+			require.ErrorIs(t, err, d.ErrNotFound)
+			require.True(t, purpose(d.GenerationDefault).Rows[0].Specified)
+			save(d.GenerationDefault, true)
+			require.False(t, purpose(d.GenerationDefault).Rows[0].Specified)
+			save(d.GenerationDefault, false)
+		}
 		other, e := s.Catalog.ReadAbilityImages(ctx, "another")
 		require.NoError(t, e)
 		require.Empty(t, other)
 		if provider == "openai" {
-			require.NotNil(t, view.Abilities[1].ImageTokens)
+			require.NotNil(t, view.Abilities[pos].ImageTokens)
 			require.Equal(t, d.OpenAIAbilityImageProtocol, rows[0].Profile.Protocol)
 			dispatch, err := s.Catalog.ReadImageDispatch(ctx, org, rows[0].BindingID)
 			require.NoError(t, err)
@@ -215,7 +269,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.Error(t, err)
 			changed := *s
 			changed.OpenAIImageStop = func(context.Context, string, string) (bool, error) { return true, nil }
-			stopped, err := changed.admittedAbilities(ctx, org, "editing")
+			stopped, err := changed.admittedAbilities(ctx, org, kind)
 			require.NoError(t, err)
 			require.Empty(t, stopped)
 			stoppedCatalog := *s.Catalog
@@ -224,7 +278,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			require.Error(t, err)
 			blocked, err := changed.AccountAbilities(ctx, op, conn, model, owned, allow)
 			require.NoError(t, err)
-			require.Equal(t, "image-spend-stopped", blocked.Abilities[1].Reason)
+			require.Equal(t, "image-spend-stopped", blocked.Abilities[pos].Reason)
 		}
 		if owned {
 			require.Zero(t, rows[0].Profile.Points)
@@ -245,6 +299,12 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		require.NoError(t, e)
 		require.Empty(t, rows)
 		require.Equal(t, 1, calls)
+		if kind == "generation" {
+			invalid := purpose(d.GenerationDefault)
+			require.Empty(t, invalid.Options)
+			require.True(t, invalid.Rows[0].Specified)
+			require.False(t, invalid.Rows[0].Current.Ready)
+		}
 		require.Zero(t, f.charged.Load())
 	}
 }

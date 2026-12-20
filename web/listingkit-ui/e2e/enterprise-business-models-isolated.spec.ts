@@ -201,9 +201,9 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await expect(dialog).toHaveCount(0);
  await expect(search).toContainText("企业 Brave");
 
- await image.getByRole("button",{name:"更换默认生图模型"}).click();
- const imageDialog=page.getByRole("dialog",{name:"更换默认生图模型"});
- const imageSelector=imageDialog.getByRole("combobox",{name:"图片生成模型"});
+ await image.getByRole("button",{name:"更换默认商品图片模型"}).click();
+ const imageDialog=page.getByRole("dialog",{name:"更换默认商品图片模型"});
+ const imageSelector=imageDialog.getByRole("combobox",{name:"商品图片模型"});
  await expect(imageSelector.locator('optgroup[label="企业自有"]')).toHaveCount(1);
  await imageSelector.selectOption(secondImage.reference.id+"/"+secondImage.reference.version);
  await imageDialog.getByRole("button",{name:"检查并预览"}).click();
@@ -211,7 +211,7 @@ for(const mode of ["desktop","mobile"])test("separates enterprise model sources 
  await expect(imageDialog.getByText("企业自有 · 费用待确认",{exact:true}).last()).toBeVisible();
  await imageDialog.getByRole("button",{name:"取消更改"}).click();
  await expect(imageDialog.getByRole("heading",{name:"确认企业模型配置"})).toHaveCount(0);
- await imageDialog.getByRole("button",{name:"关闭更换默认生图模型"}).click();
+ await imageDialog.getByRole("button",{name:"关闭更换默认商品图片模型"}).click();
  expect(imagePreviews).toBe(1);
  await expect(image).toContainText("image-test-id");
  wrongSearch=true;

@@ -51,6 +51,7 @@ type fullImageApplication struct {
 	confirmContentImage      func(context.Context, collection.Scope, string, string, asset.SourceSelectionRequest, func(context.Context, asset.SourceSelectionRequest) (asset.ContentImageReuseSource, error)) (asset.ApprovalReceipt, error)
 	restrictedOrganization   string
 	artworkOrganization      string
+	artworkModels            *d.SharedModelService
 	autonomous               *autonomousImageRuntime
 	deliveryTaskStartEnabled bool
 	imageTasks               *aiWorkbenchApplication

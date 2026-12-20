@@ -18,7 +18,7 @@ import styles from "./model-route-pricing.module.css";
 const labels = {
   text: "企业默认文本模型",
   multimodal: "图片分析模型",
-  "image-generation": "图片生成模型",
+  "image-generation": "商品图片模型",
 };
 const categoryOrder = ["text", "multimodal", "image-generation"] as const;
 const priceReasons = new Set(["OFFICIAL_PRICE_MISSING", "PRICE_OR_FX_NOT_APPLICABLE", "PRICE_APPLICABILITY_MISSING"]);
@@ -82,7 +82,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
   });
   if(workspace)return <WorkspaceOverview {...{workspace, current, checking, chat, credentials, platformPricesHref, disabled, onRefresh, rows}}/>;
   if(compact)return <section className={styles.prototypeDefaults} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
-    const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"图片生成"}<PencilLine size={15} aria-hidden="true"/></span>
+    const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"商品图片"}<PencilLine size={15} aria-hidden="true"/></span>
      {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
       <small>{model.ready?businessFeeLabel(model):qualification+" · 费用待确认"}</small></>:<strong>{qualification}</strong>}</>;
     if(defaultEditor)return <Fragment key={category}>{defaultEditor.render(category,content)}</Fragment>;
@@ -133,7 +133,7 @@ type WorkspaceProps = Pick<Props,"current"|"checking"|"chat"|"credentials"|"plat
 const businessNames={
  text:{title:"任务与文案",description:"企业默认文本模型"},
  multimodal:{title:"看图分析",description:"企业默认图片理解模型"},
- "image-generation":{title:"生图与图片编辑",description:"企业默认图片生成模型"},
+ "image-generation":{title:"生图与图片编辑",description:"企业默认商品图片模型"},
 };
 function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,imageChoice},current,checking,chat,credentials,platformPricesHref,disabled,onRefresh,rows}:WorkspaceProps){
  const search=useEnterpriseSearch(scope,member,!disabled&&!!member);

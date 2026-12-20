@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
@@ -64,6 +65,45 @@ func (a *fullImageApplication) restrictedArtworkReady(allowed []string) bool {
 		a.artwork != nil && !a.executionDisabled && a.service != nil && a.quotes != nil
 }
 
+// Return only references already visible to this actor. Never send provider
+// configuration to the client, and never replace an unavailable override.
+func (a *fullImageApplication) artworkModelView(ctx context.Context, org string, rows []imageagent.ImageGenerationOption, defaultAvailable bool) (gin.H, error) {
+	out := gin.H{"options": rows, "defaultAvailable": defaultAvailable}
+	if a.artworkModels == nil {
+		return out, nil
+	}
+	var eligible []d.ModelOption
+	for _, o := range rows {
+		if o.Route == nil || !o.Route.Valid() || o.Ability != "generation" {
+			continue
+		}
+		source := "platform"
+		if o.UnitVersion == agentconfig.ProviderImageUsageUnit && o.Points == 0 {
+			source = "enterprise"
+		}
+		eligible = append(eligible, d.ModelOption{Reference: d.ModelBindingReference{ID: o.Route.BindingID, Version: o.Route.RevisionID}, Source: source, Model: o.Model, Ready: true})
+	}
+	row, err := a.artworkModels.GenerationChoice(ctx, org, eligible)
+	if err != nil {
+		return nil, err
+	}
+	out["defaultAvailable"] = false
+	if row.ArtworkNeedsConfirmation {
+		out["selectionSource"] = "unavailable"
+		return out, nil
+	}
+	if row.Current == nil {
+		return out, nil
+	}
+	if !row.Current.Ready {
+		out["selectionSource"] = "unavailable"
+	} else {
+		out["selected"] = imageagent.ImageRouteSelection{BindingID: row.Current.Reference.ID, RevisionID: row.Current.Reference.Version}
+		out["selectionSource"] = "enterprise"
+	}
+	return out, nil
+}
+
 func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 	a := m.application
 	id, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context())
@@ -118,7 +158,12 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 			}
 		}
 		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, gin.H{"options": rows, "defaultAvailable": defaultAvailable})
+		view, e := a.artworkModelView(ctx, id.TenantID, rows, defaultAvailable)
+		if e != nil {
+			writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+			return
+		}
+		c.JSON(http.StatusOK, view)
 		return
 	}
 	var p imageagent.RunProjection

@@ -68,6 +68,47 @@ it.each([true,false])("uses only a chosen generation binding and displays the pa
  expect(post).toHaveBeenCalledTimes(1);
  if(owned)expect(screen.getByText(/企业直接.*不扣点/)).toBeVisible();
 });
+it.each([false,true])("follows the precise generation default until a deliberate single task change (%s)",async manual=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const selected={BindingID:"generation-22222222-2222-8222-8222-222222222222",RevisionID:"version-b"};
+ const first={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"version-a"};
+ const option={ability:"generation",provider:"bailian",quality:"auto",resolution:"1024x1024",channelName:"百炼北京",unitVersion:"ai-micropoint-v1",points:"10000000"};
+ const options=[{...option,model:"other",route:first},{...option,model:"chosen",route:selected,unitVersion:"provider-image-count-v1",points:"0"}];
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?Promise.resolve(Response.json({defaultAvailable:false,selectionSource:"enterprise",selected,options})):base(url,init));
+ mount(false);
+ const selector=await screen.findByRole("combobox",{name:"生图模型"});
+ expect(selector).toHaveValue(selected.BindingID+"/"+selected.RevisionID);
+ expect(screen.getByText(/企业默认.*chosen/)).toBeVisible();
+ expect(screen.getByText(/企业直接.*不扣点/)).toBeVisible();
+ fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"林间小屋"}});
+ const submit=screen.getByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(submit).toBeEnabled());
+ if(manual){
+  fireEvent.change(selector,{target:{value:first.BindingID+"/"+first.RevisionID}});
+  expect(screen.getByText(/每张.*10.*点/)).toBeVisible();
+ }
+ expect(post).not.toHaveBeenCalled();
+ fireEvent.click(submit);
+ await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));
+ expect(post.mock.calls[0][1]).toMatchObject({route:manual?first:selected});
+});
+
+it.each(["unavailable","changed"])("requires an explicit choice for %s defaults",async reason=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"current"};
+ const option={ability:"generation",route,model:"other",channelName:"百炼北京",provider:"bailian",quality:"auto",resolution:"1024x1024",unitVersion:"ai-micropoint-v1",points:"10000000"};
+ const selection=reason==="unavailable"?{selectionSource:"unavailable"}:{selectionSource:"enterprise",selected:{...route,RevisionID:"old"}};
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?Promise.resolve(Response.json({defaultAvailable:false,...selection,options:[option]})):base(url,init));
+ mount(false);
+ const selector=await screen.findByRole("combobox",{name:"生图模型"});
+ expect(selector).toHaveValue("");
+ expect(screen.getByText(/已配置的生图模型当前不可用/)).toBeVisible();
+ const submit=screen.getByRole("button",{name:"生成一张图案"});
+ expect(submit).toBeDisabled();
+ fireEvent.change(selector,{target:{value:route.BindingID+"/"+route.RevisionID}});
+ await waitFor(()=>expect(submit).toBeEnabled());
+ expect(post).not.toHaveBeenCalled();
+});
 function mount(podAvailable=true,value=entry){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
 
 it("keeps unavailable-only artwork history distinct from empty history",async()=>{

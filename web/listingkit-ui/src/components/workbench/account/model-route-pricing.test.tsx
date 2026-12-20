@@ -29,8 +29,8 @@ it("shows three published enterprise defaults above the purpose list with actual
  const defaults=within(await screen.findByRole("region",{name:"企业默认模型"}));
  expect(await defaults.findByRole("link",{name:"修改企业默认文本模型"})).toHaveTextContent("企业向服务商付费，不扣硕米点数");
  expect(defaults.getByRole("link",{name:"修改图片分析模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-multimodal$/));
- expect(defaults.getByRole("link",{name:"修改图片生成模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-image-generation$/));
- expect(defaults.getByRole("link",{name:"修改图片生成模型"})).toHaveTextContent("费用待确认");
+ expect(defaults.getByRole("link",{name:"修改商品图片模型"})).toHaveAttribute("href",expect.stringMatching(/\?view=images#enterprise-default-image-generation$/));
+ expect(defaults.getByRole("link",{name:"修改商品图片模型"})).toHaveTextContent("费用待确认");
 });
 
 
@@ -76,8 +76,8 @@ it.each(["current","outdated"])("opens default editors in place and matches curr
  const dialog=await screen.findByRole("dialog",{name:"切换企业文本模型"});
  await user.click(within(dialog).getByRole("button",{name:"取消"}));
  await waitFor(()=>expect(text).toHaveFocus());
- await user.click(cards.getByRole("button",{name:"修改图片生成模型"}));
- expect(await screen.findByRole("dialog",{name:"更换默认生图模型"})).toBeVisible();
+ await user.click(cards.getByRole("button",{name:"修改商品图片模型"}));
+ expect(await screen.findByRole("dialog",{name:"更换默认商品图片模型"})).toBeVisible();
  expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
@@ -115,7 +115,7 @@ it("uses the published qualification per image model and the workbench projectio
   : original(url,init));
  mount(true);
  const analysis=screen.getByRole("region",{name:"图片分析模型"});
- const generation=screen.getByRole("region",{name:"图片生成模型"});
+ const generation=screen.getByRole("region",{name:"商品图片模型"});
  expect(await within(analysis).findByText("模型配置符合条件")).toBeVisible();
  expect(within(generation).getByText("缺少适用参考价")).toBeVisible();
  const chat=within(screen.getByRole("region",{name:/企业默认文本模型/}));
@@ -176,14 +176,14 @@ it("shows the image generation reason and returns focus to that status after ins
   : original(url,init));
  mount(true);
  const user=userEvent.setup();
- const generation=within(screen.getByRole("region",{name:"图片生成模型"}));
+ const generation=within(screen.getByRole("region",{name:"商品图片模型"}));
  expect(await generation.findByText("还不能生成图片，请先设置图片服务")).toBeVisible();
  const view=await generation.findByRole("button",{name:"查看模型"});
- const field=await screen.findByRole("combobox",{name:"图片生成模型"});
+ const field=await screen.findByRole("combobox",{name:"商品图片模型"});
  await user.click(view);
  expect(field).toHaveFocus();
  await user.click(screen.getByRole("button",{name:"返回模型配置"}));
- expect(generation.getByRole("heading",{name:"图片生成模型"})).toHaveFocus();
+ expect(generation.getByRole("heading",{name:"商品图片模型"})).toHaveFocus();
  const refresh=screen.getByRole("button",{name:"重新读取状态"});
  await user.click(refresh);
  await waitFor(()=>expect(refresh).toBeEnabled());
@@ -588,7 +588,7 @@ it("moves keyboard focus to the preview after checking the model selection", asy
  await userEvent.click(await screen.findByRole("button", { name: "检查并预览" }));
  expect(await screen.findByRole("heading", { name: "确认企业模型配置" })).toHaveFocus();
 });
-it("uses enterprise configure permission and removes all editable retail point prices",async()=>{fixture();mount(true);expect(await screen.findByLabelText("文本模型")).toBeVisible();expect(screen.getByRole("combobox",{name:"图片生成模型"})).toBeVisible();expect(screen.getByLabelText("多模态理解模型")).toBeVisible();expect(screen.queryByText("每张图片 AI 点数")).not.toBeInTheDocument();expect(screen.queryByText("输入 AI 点数")).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument()});
+it("uses enterprise configure permission and removes all editable retail point prices",async()=>{fixture();mount(true);expect(await screen.findByLabelText("文本模型")).toBeVisible();expect(screen.getByRole("combobox",{name:"商品图片模型"})).toBeVisible();expect(screen.getByLabelText("多模态理解模型")).toBeVisible();expect(screen.queryByText("每张图片 AI 点数")).not.toBeInTheDocument();expect(screen.queryByText("输入 AI 点数")).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"参考价格与汇率"})).not.toBeInTheDocument()});
 it("saves complete model choices without presenting an unready category as executable",async()=>{const user=userEvent.setup(),fetch=fixture();mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));const publish=await screen.findByRole("button",{name:"确认发布三类模型"});expect(publish).toBeEnabled();expect(screen.getAllByText(/图片生成服务尚未配置/).length).toBeGreaterThan(0);expect(fetch.mock.calls.some(([url])=>url.endsWith("/publish"))).toBe(false);await user.click(publish);expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1)});
 it("publishes all categories in one original-key command after a ready preview",async()=>{const user=userEvent.setup(),fetch=fixture(true,async init=>Response.json({receipt:{id:"r1",scope:{organizationId:"org-a",capability:"ai.models.enterprise"},parent:"NONE",schemaVersion:1,payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:selection},digest:"digest",actorId:"maintainer",publishedAt:"2026-11-03T00:00:00Z",key:new Headers(init.headers).get("Idempotency-Key")}}));mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));await user.click(await screen.findByRole("button",{name:"确认发布三类模型"}));await screen.findByRole("heading",{name:"发布回执"});const calls=fetch.mock.calls.filter(([url])=>url.endsWith("/publish"));expect(calls).toHaveLength(1);expect(JSON.parse(String(calls[0][1]?.body))).toEqual({expectedRevision:"NONE",selection});expect(new Headers(calls[0][1]?.headers).get("Idempotency-Key")).toBeTruthy()});
 it("preserves the original key after an uncertain publish and a missing receipt",async()=>{const user=userEvent.setup(),fetch=fixture(true,async()=>{throw new Error("ack lost")});mount();await user.click(await screen.findByRole("button",{name:"检查并预览"}));await user.click(await screen.findByRole("button",{name:"确认发布三类模型"}));await screen.findByRole("heading",{name:"发布结果待核实"});await user.click(screen.getByRole("button",{name:"查询本次发布结果"}));await screen.findByRole("heading",{name:"发布结果待核实"});expect(screen.getByRole("button",{name:"确认发布三类模型"})).toBeDisabled();expect(fetch.mock.calls.filter(([url])=>url.endsWith("/publish"))).toHaveLength(1)});

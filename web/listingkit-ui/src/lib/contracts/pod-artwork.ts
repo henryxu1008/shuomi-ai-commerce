@@ -9,9 +9,12 @@ const text=(n:number)=>z.string().refine(s=>new TextEncoder().encode(s).length<=
 
 export const artworkModelOptions=z.strictObject({
  defaultAvailable:z.boolean(),
+ selected:generationRouteSchema.optional(),
+ selectionSource:z.enum(["enterprise","unavailable"]).optional(),
  options:z.array(imageGenerationOptionSchema.refine(o=>o.ability==="generation")).max(275)
   .refine(options=>new Set(options.map(o=>o.route?.BindingID)).size===options.length),
-});
+}).refine(({selected,selectionSource,defaultAvailable})=>
+ !selectionSource ? !selected : !defaultAvailable && (selectionSource==="unavailable" ? !selected : !!selected));
 export const artworkStartSchema=z.strictObject({route:generationRouteSchema.optional(),theme:text(512).refine(s=>!!s.trim()),requirements:text(4096),contextId:knowledgeId,expectedModeRevision:modeRevisionSchema,template:templateRefSchema.optional()});
 const artworkCommandSchema=z.strictObject({planRevision:integer.positive(),resultDigest:hash.optional(),slotId:z.literal("artwork").optional(),attempt:integer.positive().optional()});
 const candidate=z.strictObject({assetId:z.string().min(1).max(256),url:z.url().refine(s=>{const u=new URL(s);return u.protocol==="https:"&&!u.username&&!u.password&&!u.hash}),hash,width:integer.positive(),height:integer.positive()});

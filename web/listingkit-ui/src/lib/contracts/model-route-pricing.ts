@@ -14,7 +14,33 @@ export const presetTextProtocol="platform-text-preset-v1";
 const officialPrice=z.strictObject({wireModel:routeFact.optional(),unitVersion:aiPointUnit,priceVersion:routeFact,fxVersion:routeFact,currency:z.string().regex(/^[A-Z]{3}$/),cnyMicrosPerCurrencyUnit:positive,model:routeFact,channel:routeFact,usageVersion:routeFact,rates:officialRates});
 export const modelReference=z.strictObject({id:routeFact.max(64),version:routeFact});
 const sharedSelection=z.strictObject({schemaVersion:z.literal(1),unitVersion:aiPointUnit,defaultChannel:routeFact,text:modelReference,image:modelReference,multimodal:modelReference});
-export const modelOption=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:z.enum(["platform_points","usage_only"]).optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),plainChatReady:z.boolean().optional(),reason:routeFact.optional(),price:officialPrice.optional()}).refine(v=>(!v.price||(v.price.wireModel??v.price.model)===v.model&&v.price.channel===v.channel)&&(v.billingMode!=="usage_only"||v.source==="enterprise"&&!v.price)&&(v.billingMode!=="platform_points"||v.source==="platform"&&!!v.price)&&
+export const openAIImageTokensVersion="openai-image-low-tokens-v1";
+export function isPresetImagePrice(version?:string){
+ return version==="preset-image-items-v1"||version==="preset-image-tokens-v1";
+}
+const modelOptionFields=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:z.enum(["platform_points","usage_only"]).optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),plainChatReady:z.boolean().optional(),reason:routeFact.optional(),price:officialPrice.optional()});
+// Generation choices pin the registered model. The token tariff also freezes
+// the exact provider snapshot, which can differ from that registered alias.
+function matchesOptionPrice(option:z.infer<typeof modelOptionFields>){
+ const {price,model,channel}=option;
+ if(!price)return true;
+ if(price.channel!==channel)return false;
+ if(isPresetImagePrice(price.usageVersion)){
+  const rates=price.rates;
+  return option.category==="image-generation"&&option.source==="platform"&&option.billingMode==="platform_points"&&
+   (price.currency==="USD"||price.currency==="CNY")&&price.model===model&&!price.wireModel&&
+   !rates.cachedInputImage&&!rates.cachedInputText&&(price.usageVersion==="preset-image-items-v1"?
+    !!rates.outputImagePerItem&&!rates.inputImage&&!rates.inputText&&!rates.outputImage&&!rates.outputText:
+    !!rates.inputText&&!!rates.outputImage&&!rates.outputImagePerItem);
+ }
+ if(price.usageVersion!==openAIImageTokensVersion)return (price.wireModel??price.model)===model;
+ const rates=price.rates;
+ return option.category==="image-generation"&&option.source==="platform"&&option.billingMode==="platform_points"&&
+  channel==="openai-direct"&&price.currency==="USD"&&price.model===model&&!!price.wireModel&&
+  rates.inputText>0&&rates.inputImage>0&&rates.outputImage>0&&!rates.cachedInputText&&!rates.cachedInputImage&&!rates.outputText&&!rates.outputImagePerItem;
+}
+export const modelOption=modelOptionFields.refine(v=>matchesOptionPrice(v)&&
+ (v.billingMode!=="usage_only"||v.source==="enterprise"&&!v.price)&&(v.billingMode!=="platform_points"||v.source==="platform"&&!!v.price)&&
  (!v.plainChatReady||v.category==="text"&&v.ready&&!!v.billingMode));
 const preview=z.strictObject({ready:z.boolean(),models:z.array(modelOption).max(3)}).refine(v=>v.ready===(v.models.length===3&&v.models.every(m=>m.ready))&&new Set(v.models.map(m=>m.category)).size===v.models.length);
 const date=z.iso.datetime({offset:true}).refine(value=>!/\.\d{10}/.test(value));
@@ -41,8 +67,9 @@ const choices=z.union([sharedSelection,partialSelection]);
 export const productContentPurpose=z.enum([
  "product.content.title","product.content.description","product.content.selling_points","product.content.seo_keywords","product.content.combined",
 ]);
+export const generationPurposes=["image.generation.default"] as const;
 // The shared title setting is never a Chat or content execution purpose.
-export const modelPurpose=z.enum([...productContentPurpose.options,"product.title","product.content.default",
+export const modelPurpose=z.enum([...productContentPurpose.options,"product.title","product.content.default","product.image.manual",...generationPurposes,"pod.artwork.generate",
  "product_agent_decision","listing.materials.decision","product.research.decision","product.selection.decision","shop.operations-diagnosis.decision",
  "product.image.analysis","product.own.intake.generate","aiworkbench_chat_plan","aiworkbench_store_route","aiworkbench_chat_intent",
  "aiworkbench_chat_image_question","aiworkbench_skill_authoring","aiworkbench_project_plan",
@@ -73,7 +100,7 @@ export type RouteRevision=z.infer<typeof routeRevision>;
 export type RouteInput=z.infer<typeof routeInput>;
 export type ModelOption=z.infer<typeof modelOption>;
 export type PriceInput=z.infer<typeof priceInput>;
-export const modelLabels={text:"文本模型","image-generation":"图片生成模型",multimodal:"多模态理解模型"} as const;
+export const modelLabels={text:"文本模型","image-generation":"商品图片模型",multimodal:"多模态理解模型"} as const;
 const channelLabels=new Map([
  ["openai-direct","OpenAI 官方"],
  ["openai-compatible","OpenAI 兼容渠道"],

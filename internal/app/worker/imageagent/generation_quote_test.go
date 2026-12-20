@@ -249,6 +249,82 @@ type ownedFlareSecret struct {
 	reads int
 }
 
+type manualImagePreferenceFixture struct {
+	ownedRouteQuoteFixture
+	preference d.ModelBindingReference
+	err        error
+	reads      []string
+}
+
+func (f *manualImagePreferenceFixture) ManualProductImagePreference(_ context.Context, org string) (d.ModelBindingReference, error) {
+	f.reads = append(f.reads, org)
+	return f.preference, f.err
+}
+
+func TestManualImagePreferenceOnlyMarksAnExactCurrentOpenAICandidate(t *testing.T) {
+	ctx := syntheticGenerationContext()
+	id := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: "org-1", UserID: "actor", MemberID: "member"}
+	first := d.OwnedProductImageOption{
+		BindingID: strings.Repeat("a", 64), RevisionID: strings.Repeat("b", 64), ChannelName: "original",
+		ConnectionID: aicapability.ScopedCommandID("uc-", "create-channel-v1", id.TenantID, "editor", "first"), CredentialVersion: "first-version",
+		Provider: "openai", Model: aicapability.FlareImageModel, Protocol: aicapability.FlareImageProtocol,
+		BaseURL: credential.OfficialOpenAIBaseURL, Channel: credential.OfficialOpenAIChannel, Region: "global", ConfiguredMaximumReferences: 3,
+	}
+	second := first
+	second.ConnectionID = aicapability.ScopedCommandID("uc-", "create-channel-v1", id.TenantID, "editor", "second")
+	second.BindingID, second.RevisionID, second.ChannelName = strings.Repeat("c", 64), strings.Repeat("d", 64), "preferred"
+	unapproved := first
+	unapproved.BindingID, unapproved.BaseURL = strings.Repeat("e", 64), "https://invalid.test"
+	source := &manualImagePreferenceFixture{ownedRouteQuoteFixture: ownedRouteQuoteFixture{options: []d.OwnedProductImageOption{first, second, unapproved}}}
+	reader := imageGenerationQuoteReader{factory: generationProviderFactory{current: source, price: config.ImageAgentGenerationConfig{
+		Enabled: true, UnitVersion: agentconfig.ProviderImageUsageUnit, OwnedOpenAIOrganization: id.TenantID,
+	}}}
+	exact := d.ModelBindingReference{ID: second.BindingID, Version: second.RevisionID}
+	for _, tc := range []struct {
+		name string
+		ref  d.ModelBindingReference
+		err  error
+		want bool
+	}{
+		{"selected", exact, nil, true},
+		{"empty", d.ModelBindingReference{}, nil, false},
+		{"changed", d.ModelBindingReference{ID: second.BindingID, Version: first.RevisionID}, nil, false},
+		{"unapproved", d.ModelBindingReference{ID: unapproved.BindingID, Version: unapproved.RevisionID}, nil, false},
+		{"unavailable", exact, d.ErrUnavailable, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source.preference, source.err, source.reads = tc.ref, tc.err, nil
+			rows, err := reader.ReadImageGenerationOptions(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			require.Equal(t, first.BindingID, rows[0].Route.BindingID)
+			require.Equal(t, second.BindingID, rows[1].Route.BindingID)
+			wire, err := json.Marshal(rows)
+			require.NoError(t, err)
+			var options []map[string]any
+			require.NoError(t, json.Unmarshal(wire, &options))
+			require.NotContains(t, options[0], "recommendedForPlan")
+			if tc.want {
+				require.Equal(t, true, options[1]["recommendedForPlan"])
+			} else {
+				require.NotContains(t, options[1], "recommendedForPlan")
+			}
+			_, err = reader.ReadImageGenerationQuote(ctx, id, rows[0].Route)
+			require.NoError(t, err)
+			require.Equal(t, []string{id.TenantID}, source.reads)
+		})
+	}
+	source.reads = nil
+	wrong := id
+	wrong.MemberID = "other"
+	_, err := reader.ReadImageGenerationOptions(ctx, wrong)
+	require.ErrorIs(t, err, imageagent.ErrIdentityRequired)
+	reader.factory.price.OwnedOpenAIOrganization = "other"
+	_, err = reader.ReadImageGenerationOptions(ctx, id)
+	require.Error(t, err)
+	require.Empty(t, source.reads)
+}
+
 func (r *ownedFlareSecret) Resolve(_ context.Context, org, id, ref string) (credential.Secret, error) {
 	r.reads++
 	if org != r.meta.OrganizationID || id != r.meta.ConnectionID || ref != r.meta.Reference {

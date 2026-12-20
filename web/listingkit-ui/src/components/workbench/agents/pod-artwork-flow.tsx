@@ -66,13 +66,19 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const options = templates.filter(t => t.agentId === "pod.design.agent" && t.lifecycle === "ACTIVE")
    .map(({templateId, version, name}) => ({templateId, version, name}));
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
- const [modelRoute,setModelRoute]=useState("");
+ const [manualRoute,setManualRoute]=useState<string | null>(null);
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
   enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
+ const selected=models.isSuccess?models.data.selected:undefined;
+ const source=models.isSuccess?models.data.selectionSource:undefined;
+ const savedChoice=selected&&choices.find(({route})=>route?.BindingID===selected.BindingID&&route.RevisionID===selected.RevisionID);
+ const savedValue=savedChoice&&selected?selected.BindingID+"/"+selected.RevisionID:"";
+ const modelRoute=manualRoute??savedValue;
  const modelChoice=choices.find(o=>o.route&&o.route.BindingID+"/"+o.route.RevisionID===modelRoute);
  const defaultAvailable=models.isSuccess&&models.data.defaultAvailable;
  const stale=!!modelRoute&&!modelChoice;
+ const unavailable=source==="unavailable"||!!selected&&!savedChoice;
  const newAllowed=template!=="archived"&&entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&models.isSuccess&&!models.isFetching&&(defaultAvailable||!!modelChoice);
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
@@ -94,17 +100,21 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
     {template === "archived" && <option value="archived" disabled>原模板已归档，请重新选择</option>}
     {options.map(t => <option key={templateKey(t)} value={templateKey(t)}>{t.name} · v{t.version}</option>)}
    </select></label>
-   {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setModelRoute(e.target.value)}>
+   {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setManualRoute(e.target.value)}>
     <option value="" disabled={!defaultAvailable}>{defaultAvailable?"使用企业默认模型":"请选择生图模型"}</option>
     {stale&&<option value={modelRoute} disabled>原选择已不可用，请重新选择</option>}
     {choices.map(option=><option key={option.route!.BindingID} value={option.route!.BindingID+"/"+option.route!.RevisionID}>
      {option.channelName} · {option.model} · {option.unitVersion===providerImageUsageUnit?"企业自有":"平台提供"}
     </option>)}
    </select></label>}
-   {models.isSuccess&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
+   {unavailable&&!modelChoice&&<p role="status">已配置的生图模型当前不可用。{choices.length?"请为本次创作另选模型。":"请在模型与服务中检查图片生成配置。"}</p>}
+   {models.isSuccess&&!unavailable&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
-   {modelChoice&&<p>{modelChoice.quality==="low"&&modelChoice.provider?"向 "+imageProviderName(modelChoice.provider)+" 发送主题和设计要求，使用 low 画质。"+imageAbilityCharge(modelChoice.unitVersion,modelChoice.points,modelChoice.provider):
-    modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>}
+   {modelChoice&&<div className={styles.modelCost}>
+    <strong>{modelRoute===savedValue?"企业默认":"本次选用"} · {modelChoice.model}</strong>
+    <p>{modelChoice.quality==="low"&&modelChoice.provider?"向 "+imageProviderName(modelChoice.provider)+" 发送主题和设计要求，使用 low 画质。"+imageAbilityCharge(modelChoice.unitVersion,modelChoice.points,modelChoice.provider):
+     modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>
+   </div>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>
    <Button type="submit" disabled={!newAllowed}>生成一张图案</Button>
    {!entry.canUse?<p>请先完成本企业启用、模板和图片模型配置。未配置时不会调用模型。</p>:null}

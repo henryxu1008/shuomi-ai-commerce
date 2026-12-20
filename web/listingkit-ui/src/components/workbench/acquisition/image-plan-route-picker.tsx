@@ -19,7 +19,7 @@ function optionKey(route?:ImageRouteSelection|null){
  return route?`${route.BindingID}/${route.RevisionID}`:"default";
 }
 
-export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,ownProduct=false,grsaiOnly=false,preferPlatformDefault=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean,provider:"grsai"|"openai"|"bailian"|"image"|undefined,platformDefault:boolean,maximumReferences:number)=>void;allowOwned?:boolean;ownProduct?:boolean;grsaiOnly?:boolean;preferPlatformDefault?:boolean;modelSettings?:ReactNode}){
+export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,onOwnedSelection,allowOwned=false,ownProduct=false,grsaiOnly=false,preferPlatformDefault=false,preferManualPlan=false,modelSettings}:{scope:ImageSetScope;value:ImageRouteSelection|null;disabled:boolean;onChange:(value:ImageRouteSelection|null)=>void;onValidity:(valid:boolean)=>void;onOwnedSelection?:(owned:boolean,provider:"grsai"|"openai"|"bailian"|"image"|undefined,platformDefault:boolean,maximumReferences:number)=>void;allowOwned?:boolean;ownProduct?:boolean;grsaiOnly?:boolean;preferPlatformDefault?:boolean;preferManualPlan?:boolean;modelSettings?:ReactNode}){
  const[data,setData]=useState<z.infer<typeof imageGenerationOptionsSchema>>(),[failure,setFailure]=useState<"unavailable"|"read-error">(),[nonce,setNonce]=useState(0);
  useEffect(()=>{const abort=new AbortController();void imageSetRequest(scope,"model-options",imageGenerationOptionsSchema,{signal:abort.signal}).then(result=>{if(!abort.signal.aborted){setData(result);setFailure(undefined)}}).catch(error=>{if(!abort.signal.aborted){setData(undefined);setFailure(error instanceof ImageSetError&&error.code==="IMAGE_ROUTE_CHANGED"?"unavailable":"read-error")}});return()=>abort.abort()},[scope,nonce]);
  const options=data?.options.filter(option=>grsaiOnly
@@ -45,7 +45,12 @@ export function ImagePlanRoutePicker({scope,value,disabled,onChange,onValidity,o
  },[valid,onValidity]);
  const maximumReferences=selected?.maximumReferences??1;
  useEffect(()=>onOwnedSelection?.(owned,openAI?"openai":editing&&owned?(selected.provider==="bailian"?"bailian":"image"):owned&&!toapis?"grsai":undefined,platformSelected,maximumReferences),[owned,toapis,openAI,editing,selected?.provider,platformSelected,maximumReferences,onOwnedSelection]);
- useEffect(()=>{if(preferPlatformDefault&&!value&&!hasEnterpriseOpenAI&&!disabled&&platformDefault?.route)onChange(platformDefault.route)},[preferPlatformDefault,value,hasEnterpriseOpenAI,disabled,platformDefault,onChange]);
+ const recommended=options.find(option=>option.recommendedForPlan);
+ useEffect(()=>{
+  if(value||disabled||defaultModel)return;
+  if(preferManualPlan&&recommended?.route)onChange(recommended.route);
+  else if(preferPlatformDefault&&!hasEnterpriseOpenAI&&platformDefault?.route)onChange(platformDefault.route);
+ },[preferManualPlan,recommended,preferPlatformDefault,value,defaultModel,hasEnterpriseOpenAI,disabled,platformDefault,onChange]);
  return <section aria-label={hasPlatform?"图片模型":"企业配置的图片模型"} className="space-y-2 rounded-lg border border-border p-4">
   <label className="flex flex-col gap-2 text-sm font-medium">{hasPlatform?"图片模型":"企业图片模型"}{showChoices?<select disabled={disabled} value={selected?optionKey(selected.route):""} onChange={event=>{
    const option=options.find(row=>optionKey(row.route)===event.target.value);

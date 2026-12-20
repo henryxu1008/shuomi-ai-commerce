@@ -21,6 +21,16 @@ type imagePurposeConsumerAccess interface {
 }
 
 func (m *modelRoutePricingModule) attachImagePurposeAccess(app *fullImageApplication, policies d.SharedCategoryReader) error {
+	// Only expose these choices for an explicitly mounted local artwork
+	// consumer. It does not require a production catalog, account or SDS worker.
+	if m != nil && m.services.Shared != nil && app != nil && app.restrictedArtworkReady([]string{app.artworkOrganization}) {
+		if cat, ok := m.services.Shared.Catalog.(*qualified.SharedCatalog); ok && cat != nil && cat.Platform != nil && cat.Platform.PresetEnterpriseOrganization() == app.artworkOrganization {
+			s := *m.services.Shared
+			s.ArtworkOrganization = app.artworkOrganization
+			m.services.Shared = &s
+			app.artworkModels = &s
+		}
+	}
 	consumer, ok := policies.(imagePurposeConsumerAccess)
 	if !ok {
 		if m != nil && app != nil && app.autonomous != nil {

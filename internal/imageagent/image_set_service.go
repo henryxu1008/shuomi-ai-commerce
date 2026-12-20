@@ -94,6 +94,7 @@ type ImageSetQuoteReader interface {
 type ImageGenerationOption struct {
 	Ability               string               `json:"ability,omitempty"`
 	ChannelName           string               `json:"channelName,omitempty"`
+	RecommendedForPlan    bool                 `json:"recommendedForPlan,omitempty"`
 	ReferencePriceVersion string               `json:"referencePriceVersion,omitempty"`
 	UnitVersion           string               `json:"unitVersion"`
 	Route                 *ImageRouteSelection `json:"route,omitempty"`

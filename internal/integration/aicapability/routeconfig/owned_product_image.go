@@ -145,12 +145,58 @@ func (c *SharedCatalog) approvedManualFlare(ctx context.Context, org string, row
 	if row.OrganizationID != org || row.Template != credential.OfficialMiniTemplate {
 		return none, false
 	}
+	m, err := c.Managed.Metadata.Metadata(ctx, org, row.ConnectionID)
+	if err != nil {
+		return none, false
+	}
+	return c.VerifiedManualProductImage(org, row, m)
+}
+
+func (c *SharedCatalog) ManualProductImagesEnabled(org string) bool {
+	return c != nil && org != "" && org == c.ManualImageOrganization && c.Managed != nil && c.Managed.Registrations != nil && c.Managed.Metadata != nil
+}
+
+// Only the built-in unbound default may follow deployment admission. Count
+// approvals before filtering stale accounts, so revocation never switches payers.
+func (c *SharedCatalog) ManualImagePlaceholder(org string, ref d.ModelBindingReference) bool {
+	if !c.ManualProductImagesEnabled(org) || c.Catalog == nil || ref.ID != "openai-flare" || ref.Version != "approved-default-v1" {
+		return false
+	}
+	for _, sc := range c.Catalog.sharedScopes(org) {
+		if _, ok := c.Catalog.definitions[sc][ref.ID]; ok {
+			return false
+		}
+	}
+	return true
+}
+func (c *SharedCatalog) FollowsManualImage(org string, base d.ModelQualification, o d.OwnedProductImageOption) bool {
+	if base.Ready || base.Reason != "PROTOCOL_AND_COST_BOUND_MISSING" || base.OrganizationID != org || base.Category != d.ModelCategoryImage || !c.ManualImagePlaceholder(org, base.Reference) {
+		return false
+	}
+	var match bool
+	for _, proof := range c.Managed.OwnedImageEvidence {
+		if proof.OrganizationID != org || proof.Purpose != aicapability.OwnedFlarePurpose {
+			continue
+		}
+		if match || proof.ConnectionID != o.ConnectionID || proof.CredentialReference != o.CredentialVersion || proof.EndpointDigest != o.EndpointDigest || proof.Model != o.Model {
+			return false
+		}
+		match = true
+	}
+	return match
+}
+
+// Reuse the same proof for option reads and for metadata locked by the selection transaction.
+func (c *SharedCatalog) VerifiedManualProductImage(org string, row credential.Registration, m credential.Metadata) (d.OwnedProductImageOption, bool) {
+	var none d.OwnedProductImageOption
+	if row.OrganizationID != org || row.Template != credential.OfficialMiniTemplate || !credential.IsRegisteredConnection(row.ConnectionID) || c.Managed == nil {
+		return none, false
+	}
 	for _, approval := range c.Managed.OwnedImageEvidence {
 		if approval.Purpose != aicapability.OwnedFlarePurpose || approval.OrganizationID != org || approval.ConnectionID != row.ConnectionID || ValidateOwnedImageEvidence([]OwnedImageEvidence{approval}) != nil {
 			continue
 		}
-		m, err := c.Managed.Metadata.Metadata(ctx, org, row.ConnectionID)
-		if err != nil || !m.Enabled || !m.KeyPresent || m.OrganizationID != org || m.ConnectionID != row.ConnectionID ||
+		if !m.Enabled || !m.KeyPresent || m.OrganizationID != org || m.ConnectionID != row.ConnectionID ||
 			m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel || m.Region != "global" || m.BaseURL != credential.OfficialOpenAIBaseURL ||
 			m.Reference != approval.CredentialReference || m.Reference != m.WithIdentity().Reference || m.EndpointDigest != approval.EndpointDigest {
 			return none, false
