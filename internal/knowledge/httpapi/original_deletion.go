@@ -14,6 +14,25 @@ func (h *Handler) ConfigureOriginalDeletionAuthority(authorize func(context.Cont
 	h.authorizeOriginalDelete = authorize
 }
 
+func (h *Handler) ListOriginalFiles(c *gin.Context) {
+	s, ok := scope(c)
+	if !ok {
+		return
+	}
+	page, size, ok := query(c)
+	if !ok {
+		invalid(c)
+		return
+	}
+	base := c.Param("knowledge_base_id")
+	items, total, err := h.service.ListOriginalFiles(c.Request.Context(), s, base, page, size)
+	if err != nil {
+		failure(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"knowledgeBaseId": base, "items": items, "pagination": gin.H{"page": page, "pageSize": size, "total": total}})
+}
+
 func (h *Handler) OriginalFile(c *gin.Context) {
 	s, ok := scope(c)
 	if !ok || !noQuery(c) {

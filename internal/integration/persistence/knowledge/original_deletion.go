@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -183,6 +184,40 @@ func (r *Repository) originalEligible(tx *gorm.DB, base k.Base, s k.Source, revi
 
 func originalView(op k.OriginalDeletion) k.OriginalFile {
 	return k.OriginalFile{SourceID: op.SourceID, SourceVersion: op.SourceVersion, RevisionID: op.RevisionID, RevisionNumber: op.RevisionNumber, Bytes: op.SizeBytes, OperationID: op.ID, State: op.State}
+}
+
+// ListOriginalFiles reads a single snapshot of the original operation history.
+// It neither takes deletion leases nor contacts object storage or the ledger.
+func (r *Repository) ListOriginalFiles(ctx context.Context, scope k.Scope, base string, page, size int, allowNew bool) ([]k.OriginalFileSummary, int64, error) {
+	items := []k.OriginalFileSummary{}
+	var total int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var b k.Base
+		if err := one(tx, "SELECT state FROM public.knowledge_bases WHERE organization_id=? AND id=?", &b, scope.OrganizationID, base); err != nil {
+			return err
+		}
+		files := tx.Table("public.knowledge_sources AS s").
+			Joins("JOIN public.knowledge_revisions AS v ON v.organization_id=s.organization_id AND v.source_id=s.id AND v.id=s.latest_revision_id").
+			Joins("LEFT JOIN public.knowledge_original_deletions AS d ON d.organization_id=s.organization_id AND d.source_id=s.id AND d.revision_id=v.id").
+			Where("s.organization_id=? AND s.base_id=? AND s.state='DISABLED'", scope.OrganizationID, base)
+		if allowNew && b.State == k.Active {
+			// Include candidates without claiming they are deletable. Eligibility and
+			// dispatch authority remain with the single-object commands.
+			files = files.Where(`(d.id IS NOT NULL OR (v.state IN ('AVAILABLE','PARTIAL') AND v.number=1 AND EXISTS (
+				SELECT 1 FROM public.knowledge_original_uploads u WHERE u.organization_id=v.organization_id
+				AND u.revision_id=v.id AND u.generation=? AND u.state='CONFIRMED')))`, r.originalGeneration)
+		} else {
+			files = files.Where("d.id IS NOT NULL")
+		}
+		if err := files.Count(&total).Error; err != nil {
+			return err
+		}
+		return files.Select(`s.id AS source_id, s.version AS source_version, v.id AS revision_id,
+			v.number AS revision_number, v.size_bytes AS bytes, d.id AS operation_id,d.state`).
+			Order("CASE WHEN d.state <> 'RELEASED' THEN 0 ELSE 1 END, s.created_at DESC, s.id").
+			Limit(size).Offset((page - 1) * size).Scan(&items).Error
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	return items, total, safe(err)
 }
 
 func (r *Repository) OriginalFile(ctx context.Context, scope k.Scope, source string) (view k.OriginalFile, err error) {

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { baseSchema,basesSchema,sourceSchema,sourcesSchema,previewSchema,resultSchema,knowledgeId,originalFileSchema } from "@/lib/api/knowledge";
+import { baseSchema,basesSchema,sourceSchema,sourcesSchema,previewSchema,resultSchema,knowledgeId,originalFileSchema,originalFilesSchema } from "@/lib/api/knowledge";
 import { readBoundedStrictJSON } from "@/lib/api/strict-json-response";
 import { officialListSchema, officialArticleSchema, officialArticleID, officialRevision } from "@/lib/api/official-knowledge";
 import { hasTrustedSameOriginWrite } from "./same-origin-write";
@@ -20,6 +20,7 @@ function endpoint(url:URL,method:string) {
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===2 && ["GET","PUT"].includes(method)) {schema=mutation?resultSchema:baseSchema; json=mutation; cas=mutation;}
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="sources" && ["GET","POST"].includes(method)) {schema=mutation?resultSchema:sourcesSchema; upload=mutation;}
  else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="disable" && method==="POST") {schema=resultSchema;cas=true;}
+ else if(root==="knowledge-bases" && knowledgeId.safeParse(id).success && parts.length===3 && action==="original-files" && method==="GET") schema=originalFilesSchema;
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===2 && method==="GET") schema=sourceSchema;
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===3 && ["disable","revisions"].includes(action) && method==="POST") {schema=resultSchema;upload=action==="revisions";cas=true;}
  else if(root==="knowledge-sources" && knowledgeId.safeParse(id).success && parts.length===5 && action==="revisions" && knowledgeId.safeParse(revision).success && preview==="preview" && method==="GET") schema=previewSchema;
@@ -29,7 +30,7 @@ function endpoint(url:URL,method:string) {
    else return null;
  }
  else return null;
- if(url.search && !(root==="knowledge-bases" && parts.length===1 && method==="GET")) return null;
+ if(url.search && schema!==basesSchema && schema!==originalFilesSchema) return null;
  if(url.search.length>256) return null;
  for(const [key,value] of url.searchParams) {if(!["page","pageSize"].includes(key) || url.searchParams.getAll(key).length!==1 || !/^[1-9][0-9]*$/.test(value) || Number(value)>(key==="page"?100000:100)) return null;}
  return {path:parts.join("/"),schema,upload,json,cas,mutation,official,id,revision,action:preview};
@@ -84,6 +85,11 @@ export async function proxyKnowledge(request:Request,token:string,userId:string)
  }
  const parsed=route.schema.safeParse(payload);if(!parsed.success)throw new Error("invalid response");
  if(route.schema===officialArticleSchema) {const article=officialArticleSchema.parse(parsed.data);if(article.id!==route.id || article.revision!==route.revision)throw new Error("wrong official version");}
+ if(route.schema===originalFilesSchema) {
+   const page=originalFilesSchema.parse(parsed.data);
+   if(page.knowledgeBaseId!==route.id || page.pagination.page!==Number(url.searchParams.get("page")??1) ||
+      page.pagination.pageSize!==Number(url.searchParams.get("pageSize")??20)) throw new Error("wrong original-file page");
+ }
  if(route.schema===originalFileSchema) {
    const file=originalFileSchema.parse(parsed.data);
    if(file.sourceId!==route.id || route.mutation && !file.operationId || route.action==="delete" && file.revisionId!==route.revision || route.action==="continue" && file.operationId!==route.revision) throw new Error("wrong original file");

@@ -31,6 +31,18 @@ type OriginalFile struct {
 	Target         storagecapacity.StoredObjectTarget `json:"-"`
 }
 
+// OriginalFileSummary is metadata only. Only an individual OriginalFile
+// preflight checks eligibility against the capacity ledger.
+type OriginalFileSummary struct {
+	SourceID       string              `json:"sourceId"`
+	SourceVersion  int64               `json:"sourceVersion"`
+	RevisionID     string              `json:"revisionId"`
+	RevisionNumber int64               `json:"revisionNumber"`
+	Bytes          int64               `json:"bytes"`
+	OperationID    string              `json:"operationId,omitempty"`
+	State          OriginalDeleteState `json:"state,omitempty"`
+}
+
 type OriginalDeletion struct {
 	ID, OrganizationID, SourceID, RevisionID, Namespace, ObjectKey, SHA256, ReservationID string
 	SourceVersion, RevisionNumber, SizeBytes                                              int64
@@ -58,6 +70,7 @@ type OriginalRepository interface {
 	BeginOriginalPut(context.Context, Revision, string) (bool, error)
 	ConfirmOriginalPut(context.Context, Revision, string) error
 	OriginalFile(context.Context, Scope, string) (OriginalFile, error)
+	ListOriginalFiles(context.Context, Scope, string, int, int, bool) ([]OriginalFileSummary, int64, error)
 	FenceOriginalDeletion(context.Context, Scope, string, string, string, int64, string) (OriginalDeletion, error)
 	ClaimOriginalDeletion(context.Context, Scope, string, string, string) (OriginalDeletion, bool, error)
 	AdvanceOriginalDeletion(context.Context, OriginalDeletion, string, OriginalDeleteState, string) error
@@ -102,6 +115,16 @@ func (s *Service) ConfigureOriginalDeletion(objects OriginalObjectDeleter, allow
 }
 
 func (s *Service) OriginalDeletionConfigured() bool { return s != nil && s.original != nil }
+
+func (s *Service) ListOriginalFiles(ctx context.Context, scope Scope, base string, page, size int) ([]OriginalFileSummary, int64, error) {
+	if !validScope(scope) || !ValidID(base) || page < 1 || page > 100000 || size < 1 || size > 100 {
+		return nil, 0, ErrInvalid
+	}
+	if s.original == nil {
+		return nil, 0, ErrNotFound
+	}
+	return s.original.repo.ListOriginalFiles(ctx, scope, base, page, size, s.original.allowNew)
+}
 
 func (s *Service) OriginalFile(ctx context.Context, scope Scope, source string) (OriginalFile, error) {
 	if !validScope(scope) || !ValidID(source) {

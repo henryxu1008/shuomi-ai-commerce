@@ -66,3 +66,30 @@ it("treats post-admission database 503 as unknown so retry retains the original 
  const response=await proxyKnowledge(request,"server-token","actor");
  expect((await response.json()).code).toBe("OUTCOME_UNKNOWN");
 });
+
+it("restricts the administrator recovery list to the requested base and page", async () => {
+ configure();
+ const sourceId = "1bddafe7-8df8-4e7a-b396-7eb026e36ab2";
+ const file = {sourceId,sourceVersion:2,revisionId:id,revisionNumber:1,bytes:42,operationId:id,state:"FENCED"};
+ const page = {knowledgeBaseId:id, items:[file], pagination:{page:2,pageSize:20,total:21}};
+ const fetch = vi.fn(async () => Response.json(page));
+ vi.stubGlobal("fetch",fetch);
+ const request=(query="?page=2&pageSize=20", method="GET", extra={})=>proxyKnowledge(new Request(
+  "http://localhost:3000/api/workbench/knowledge-bases/"+id+"/original-files"+query, {method,headers:{...headers,...extra}}),"server-token","actor");
+ for(const query of ["?pageSize=101","?organizationId=other","?page=1&page=2"]) expect((await request(query)).status).toBe(400);
+ expect((await request("","POST")).status).toBe(400);
+ expect((await request("", "GET", {"X-Expected-Organization-ID":"other"})).status).toBe(409);
+ expect(fetch).not.toHaveBeenCalled();
+ const result=await request();
+ expect(result.status).toBe(200);
+ expect(await result.json()).toEqual(page);
+ expect(result.headers.get("cache-control")).toContain("no-store");
+ for(const bad of [{...page,knowledgeBaseId:sourceId},{...page,pagination:{...page.pagination,page:1}},
+   {...page,items:[{...file,objectKey:"private"}]}, {...page,items:[{...file,operationId:undefined}]},
+   {...page,items:[{...file,canDelete:true}]}]){
+  fetch.mockImplementationOnce(async()=>Response.json(bad));
+  expect((await request()).status).toBe(502);
+ }
+ fetch.mockImplementationOnce(async()=>Response.json({code:"PERMISSION_DENIED",message:"",requestId:"",fieldErrors:[]},{status:403}));
+ expect((await request()).status).toBe(403);
+});
