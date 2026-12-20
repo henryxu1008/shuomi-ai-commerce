@@ -125,3 +125,16 @@ it("does not call a partially released run paid or wholly released",async()=>{
  expect(await screen.findByText("已停止 · 供应链商品 · 通用素材")).toBeVisible();
  expect(screen.queryByText(/已扣点|未生成，点数已释放|已生成，已结算/)).toBeNull();
 });
+
+it("compares the actual recent image source labels against an own product, supply and acquisition",async()=>{
+ const response={items:["own_product","supply","acquisition"].map((contextKind,i)=>({...item(i,"awaiting_final_approval"),contextKind})),nextCursor:""};
+ expect(imageSetRecentSchema.safeParse(response).success).toBe(true);
+ fetch.mockResolvedValue(Response.json(response));
+ render(<RecentImageSets scope={scope} nonce={0}/>);
+ const rows=await screen.findAllByRole("listitem");
+
+ expect(rows).toHaveLength(3);
+ expect(rows[0]).toHaveTextContent("自有商品");
+ expect(rows[1]).toHaveTextContent("供应链商品");
+ expect(rows[2]).toHaveTextContent("采集商品");
+});
