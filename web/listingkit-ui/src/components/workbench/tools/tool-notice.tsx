@@ -80,11 +80,14 @@ export function ToolNotice({ intent, message, execute, target }: {
   if (intent.path === "activations/product-acquisition" && market.canManage) {
     if (mode !== "official" && mode !== "mine") return status(<Link href="/workbench/tools/official">返回官方工具核实</Link>);
     const { enabled } = JSON.parse(intent.body) as { enabled: boolean };
+    const unavailable = market.tools.some(tool => tool.id === "product-acquisition" && tool.status === "UNAVAILABLE");
     return status(<>
       <h2>{enabled ? "启用" : "停用"}商品采集插件</h2>
       <p>{organization} · 企业工具清单 · {intent.absent ? "原先无启用记录" : "原版本 " + intent.revision}</p>
       <p>{enabled
-        ? "重试可能为当前企业启用此工具，不会安装插件或发起采集。"
+        ? unavailable
+          ? "工具当前不可用，无法首次启用。仍可核实原操作，恢复可用后重试可能为当前企业启用此工具。不会安装插件或发起采集。"
+          : "重试可能为当前企业启用此工具，不会安装插件或发起采集。"
         : "重试可能从当前企业清单停用此工具，不会卸载插件或停止已开始的采集。"}</p>
       {retry()}
     </>);

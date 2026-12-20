@@ -143,9 +143,9 @@ function useCommands(scope: ToolScope, admin: boolean) {
       const current = await context.retry();
       if (!mounted.current || current?.user.id !== scope.userId ||
         (!admin && (current.selectionRequired || current.effectiveOrganizationId !== scope.organizationId))) return;
-      // Drop stale list/detail projections. The current catalog or authorized
-      // request read must succeed before the original write can be offered.
-      await client.resetQueries({ queryKey });
+      // Refetch active reads without resetting the update counts that
+      // isFetchedAfterMount compares to a previously cached result.
+      await client.invalidateQueries({ queryKey });
       if (mounted.current) {
         setMessage("");
         setDenied(false);
@@ -292,7 +292,7 @@ export function ToolPage({
   };
   return (
     <ScopedPage
-      key={JSON.stringify([scope, mode, requestId, c.permissions])}
+      key={JSON.stringify([scope, mode, requestId, c.effectiveMemberId, c.roles, c.permissions])}
       mode={mode}
       scope={scope}
       requestId={requestId}
@@ -320,7 +320,10 @@ function ScopedPage({
     [selected, setSelected] = useState(() =>
       z.uuid().safeParse(requestId).success ? requestId! : "",
     );
+  // A remount can follow a change of grant while the workbench cache is fresh.
+  // Require the current catalog, list and detail reads before using their data.
   const market = useQuery({
+    staleTime: 0,
     queryKey: [
       "tool-market",
       scope.userId,
@@ -334,6 +337,7 @@ function ScopedPage({
     enabled: !admin,
   });
   const requests = useQuery({
+    staleTime: 0,
     queryKey: [
       "tool-market",
       scope.userId,
@@ -379,7 +383,9 @@ function ScopedPage({
       <Link href="/workbench/tools/custom">返回工具定制</Link>
     ) : null;
   const customization = mode === "custom" || mode === "submit" || mode === "progress";
-  const availableTools = market.error ? [] : market.data?.tools ?? [];
+  const currentMarket = market.isFetchedAfterMount && market.isSuccess && !market.isPaused ? market.data : undefined;
+  const currentList = requests.isFetchedAfterMount && requests.isSuccess && !requests.isPaused ? requests.data : undefined;
+  const availableTools = currentMarket?.tools ?? [];
   const filteredTools = availableTools.filter(tool =>
     (filter === "全部" || tool.category === filter) &&
     matchesToolKeyword(tool, keyword, toolTags[tool.id]),
@@ -430,24 +436,24 @@ function ScopedPage({
       actions={actions}
     >
       {customization && <WorkbenchViewNav label="工具定制页面" className={styles.views}>
-        {customizationViews.filter(view => view.mode !== "submit" || (!market.error && market.data?.canCustomize)).map(view => (
+        {customizationViews.filter(view => view.mode !== "submit" || currentMarket?.canCustomize).map(view => (
           <Link key={view.mode} href={view.href} prefetch={false} aria-current={mode === view.mode ? "page" : undefined}>
             {view.label}
           </Link>
         ))}
       </WorkbenchViewNav>}
       <ToolNotice {...commands.notice} target={admin
-        ? { kind: "specialist", selected, open: setSelected, ready: !!requests.data && !requests.error && !requests.isFetching }
-        : { kind: "market", organization, mode, market: !market.error && !market.isFetching ? market.data : undefined, viewSaved }
+        ? { kind: "specialist", selected, open: setSelected, ready: !!currentList && !requests.isFetching }
+        : { kind: "market", organization, mode, market: market.isFetching ? undefined : currentMarket, viewSaved }
       }/>
-      {!admin && market.isPending ? (
+      {!admin && (!market.isFetchedAfterMount || market.isPending || market.isPaused) ? (
         <ConsoleState kind="loading" title="正在读取企业工具" />
       ) : !admin && market.error ? (
         <ConsoleState kind="error" title={errorText(market.error)}>
           <Button onClick={() => void market.refetch()}>重新读取</Button>
         </ConsoleState>
       ) : null}
-      {mode === "official" && market.data && !market.error ? (
+      {mode === "official" && currentMarket ? (
         <>
           <div className={styles.catalogHeading}>
             <h2>官方工具列表</h2>
@@ -474,7 +480,7 @@ function ScopedPage({
                       <Button
                         disabled={
                           commands.locked ||
-                          !market.data.canManage ||
+                          !currentMarket.canManage ||
                           !!t.activation?.enabled
                         }
                         onClick={() =>
@@ -500,12 +506,12 @@ function ScopedPage({
             {availableTools.length ? <p>可以更换关键词、分类，或重置后再试。</p> : null}
           </ConsoleState>}
           {introducedTool ? <ToolIntroduction tool={introducedTool} status={toolStatus(introducedTool)} onClose={() => setIntroducedId("")} /> : null}
-          {!market.data.canManage ? (
+          {!currentMarket.canManage ? (
             <p className={styles.muted}>请由当前企业管理员启用工具。</p>
           ) : null}
         </>
       ) : null}
-      {mode === "mine" && market.data && !market.error ? (
+      {mode === "mine" && currentMarket ? (
         <>
           <div className={styles.mineToolbar}>
             <p className={styles.enabledCount}>已启用工具 {availableTools.length}</p>
@@ -524,7 +530,7 @@ function ScopedPage({
                   <Card key={t.id} className={styles.mineCard}>
                     <div className={styles.cardHeading}>
                       <h2>{t.name}</h2>
-                      {market.data.canManage ? (
+                      {currentMarket.canManage ? (
                         <Button
                           variant="outline"
                           disabled={commands.locked}
@@ -698,14 +704,14 @@ function ScopedPage({
           </Link>
         </>
       ) : null}
-      {mode === "submit" ? (
-        !market.error && market.data && !market.data.canCustomize ? (
+      {mode === "submit" && !market.error ? (
+        currentMarket && !currentMarket.canCustomize ? (
           <ConsoleState kind="unavailable" title="当前成员没有提交工具定制需求的权限">
             <p>可以查看定制介绍和已有申请进度。</p>
           </ConsoleState>
         ) : <DemandForm
           scope={scope}
-          locked={commands.locked || !market.data?.canCustomize}
+          locked={commands.locked || !currentMarket?.canCustomize}
           submit={async (body) => {
             const r = await commands.execute({
               path: "requests",
@@ -730,7 +736,7 @@ function ScopedPage({
                 <h2>{admin ? "所有企业的定制需求" : "定制申请"}</h2>
                 {selected && !admin ? <span>切换定制需求</span> : null}
               </summary>
-              {requests.isPending ? (
+              {!requests.isFetchedAfterMount || requests.isPending || requests.isPaused ? (
                 <p role="status">正在读取需求与权限</p>
               ) : requests.error ? (
                 <p role="alert">
@@ -741,10 +747,10 @@ function ScopedPage({
                 </p>
               ) : (
                 <>
-                  {!requests.data?.items.length ? (
+                  {!currentList?.items.length ? (
                     <p>暂无定制需求。</p>
                   ) : (
-                    requests.data.items.map((r) => (
+                    currentList.items.map((r) => (
                       <button
                         className={styles.requestRow}
                         key={r.id}
@@ -771,8 +777,8 @@ function ScopedPage({
                     </Button>
                     <Button
                       variant="outline"
-                      disabled={!requests.data?.nextCursor}
-                      onClick={() => setCursor(requests.data!.nextCursor)}
+                      disabled={!currentList?.nextCursor}
+                      onClick={() => setCursor(currentList!.nextCursor)}
                     >
                       下一页
                     </Button>
@@ -1180,6 +1186,7 @@ function RequestDetail({
   commands: ReturnType<typeof useCommands>;
 }) {
   const detail = useInfiniteQuery({
+    staleTime: 0,
     queryKey: ["tool-market", scope.userId, scope.organizationId, "detail", id],
     initialPageParam: "",
     queryFn: ({ signal, pageParam }) =>
@@ -1196,7 +1203,7 @@ function RequestDetail({
   });
   const [stage, setStage] = useState(""),
     [note, setNote] = useState("");
-  if (detail.isPending)
+  if (detail.isPending || !detail.isFetchedAfterMount)
     return <ConsoleState kind="loading" title="正在读取原需求与进度" />;
   const historyUnavailable =
     detail.isFetchNextPageError &&

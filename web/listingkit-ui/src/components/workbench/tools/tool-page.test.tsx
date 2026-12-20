@@ -198,6 +198,7 @@ beforeEach(() => {
   switchGuards.clear();
   navigation.push.mockReset();
   context.user.id = "actor";
+  context.permissions = ["workbench.tools.read", "workbench.tools.manage", "workbench.tools.customize"];
   context.retry.mockReset().mockResolvedValue({user:context.user, effectiveOrganizationId:"org-a"});
   context.effectiveOrganization = { id: "org-a", name: "A企业" };
 });
@@ -206,7 +207,7 @@ const mount = (
   requestId?: string,
 ) => {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
   });
   const content = (
     mode: Parameters<typeof ToolPage>[0]["mode"],
@@ -376,6 +377,109 @@ const retryName = { name: "重试原操作" };
 const toolSlot = "resource.pending:" + JSON.stringify(["actor", "org-a", "tool-market", "enterprise"]);
 const progressSlot = "resource.pending:" + JSON.stringify(["actor", "", "tool-market", "platform"]);
 const requestId = "aa1043df-c64c-499d-9c99-57598f7bff18", now = "2026-10-09T00:00:00Z";
+
+it.each(["submit", "official", "mine"] as const)("rechecks %s instead of using a fresh cache entry from a prior grant", async mode => {
+  const intent = {key:crypto.randomUUID(), absent:true, ...(mode === "submit"
+    ? {path:"requests",body:JSON.stringify({...fullDemand, title:"受限需求",kind:"DATA",description:"待核实"})}
+    : {path:"activations/product-acquisition",body:JSON.stringify({enabled:true})})};
+  const original = JSON.stringify(await freezeToolIntent(toolSlot, intent));
+  sessionStorage.setItem(toolSlot, original);
+  const read = Promise.withResolvers<Response>();
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({tools:[tool], canCustomize:true, canManage:true}))
+    .mockReturnValueOnce(read.promise);
+  vi.stubGlobal("fetch", fetch);
+  const page = mount(mode);
+  await screen.findByRole("button", retryName);
+  context.permissions = ["workbench.tools.read"];
+  page.navigate(mode);
+  expect(document.body).not.toHaveTextContent(/受限需求|原先无启用记录/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  read.resolve(Response.json({tools:[], canCustomize:false, canManage:false}));
+  await screen.findByText(/当前身份无法核实这项操作/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(toolSlot)).toBe(original);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("restores access after a rejected retry on a form reached from the cached catalog", async () => {
+  const intent = {key:crypto.randomUUID(), path:"requests", absent:true,
+    body:JSON.stringify({...fullDemand,title:"原工具需求",kind:"DATA",description:"待核实"})};
+  const marker = JSON.stringify(await freezeToolIntent(toolSlot, intent));
+  sessionStorage.setItem(toolSlot, marker);
+  let writes = 0;
+  vi.stubGlobal("fetch", vi.fn(async (_url:string, init:RequestInit) => {
+    if (init.method === "POST") {
+      writes++;
+      return Response.json({code:"FORBIDDEN"}, {status:403});
+    }
+    return Response.json({tools:[tool], canCustomize:true, canManage:true});
+  }));
+  const page = mount("official");
+  await screen.findByRole("link", {name:"返回提交需求页面"});
+  page.navigate("submit");
+  fireEvent.click(await screen.findByRole("button", retryName));
+  fireEvent.click(await screen.findByRole("button", {name:"重新确认身份与权限"}));
+  expect((await screen.findByRole("button", retryName)).closest('[role="status"]')).toHaveTextContent("原工具需求");
+  expect(writes).toBe(1);
+  expect(sessionStorage.getItem(toolSlot)).toBe(marker);
+});
+
+it.each(["progress", "admin"] as const)("waits for current %s list and detail access before revealing a cached request", async mode => {
+  const request = {...fullRequest,id:requestId,organizationId:"org-a",kind:"DATA",title:"受限标题",description:"受限详情",stage:"SUBMITTED",revision:"3",createdAt:now,updatedAt:now};
+  const intent = {key:crypto.randomUUID(),path:"admin/requests/"+requestId+"/progress",revision:"3",body:JSON.stringify({stage:"CLOSED",note:"受限备注"})};
+  const original = JSON.stringify(await freezeToolIntent(progressSlot, intent));
+  if (mode === "admin") sessionStorage.setItem(progressSlot, original);
+  const list = Promise.withResolvers<Response>(), detail = Promise.withResolvers<Response>();
+  let granted = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.endsWith("/market")) return Response.json({tools:[],canManage:false,canCustomize:false});
+    if (url.endsWith(requestId)) return granted ? Response.json({request,events:[],nextEventsBefore:""}) : detail.promise;
+    return granted ? Response.json({items:[summary(request)],nextCursor:""}) : list.promise;
+  }));
+  const page = mount(mode, requestId);
+  await screen.findByText("受限详情");
+  if (mode === "admin") await screen.findByRole("button", retryName);
+  granted = false;
+  if (mode === "admin") page.navigate("custom"); // Platform authority can change without a new enterprise grant.
+  else context.permissions = ["workbench.tools.read"];
+  page.navigate(mode, requestId);
+  expect(document.body).not.toHaveTextContent(/受限标题|受限详情|受限备注/);
+  list.resolve(Response.json({items:[],nextCursor:""}));
+  await screen.findByText("暂无定制需求。");
+  expect(document.body).not.toHaveTextContent(/受限标题|受限详情|受限备注/);
+  detail.resolve(Response.json({code:"FORBIDDEN"}, {status:403}));
+  await screen.findByRole("button", {name:"重新读取原需求"});
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/受限标题|受限详情|受限备注/);
+  if (mode === "admin") expect(sessionStorage.getItem(progressSlot)).toBe(original);
+});
+
+it("keeps an original enable verifiable while the official tool is unavailable without inferring that from an empty list", async () => {
+  const intent = {key:crypto.randomUUID(), path:"activations/product-acquisition",absent:true,body:JSON.stringify({enabled:true})};
+  sessionStorage.setItem(toolSlot, JSON.stringify(await freezeToolIntent(toolSlot, intent)));
+  const writes: RequestInit[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === "PUT") {
+      writes.push(init);
+      return Response.json({commandId:intent.key,operation:"activation",id:tool.id,revision:"1",committedAt:now});
+    }
+    const unavailable = {...tool, status:"UNAVAILABLE", reason:"当前无法使用", localCapture:false, onlineCapture:false, download:false};
+    return Response.json({tools:url.endsWith("/mine")?[]:[unavailable],canManage:true,canCustomize:false});
+  }));
+  const page = mount("mine");
+  expect((await screen.findByRole("button", retryName)).closest('[role="status"]')).not.toHaveTextContent("不可用");
+  page.navigate("official");
+  const retry = await screen.findByRole("button", retryName);
+  const notice = retry.closest('[role="status"]');
+  for (const text of ["不可用","首次启用","核实","恢复"]) expect(notice).toHaveTextContent(text);
+  expect(screen.queryByRole("button", {name:"立即启用"})).not.toBeInTheDocument();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(retry);
+  await waitFor(() => expect(sessionStorage.getItem(toolSlot)).toBeNull());
+  expect(writes).toHaveLength(1);
+  expect(new Headers(writes[0].headers).get("Idempotency-Key")).toBe(intent.key);
+  expect(writes[0].body).toBe(intent.body);
+});
 
 it("confirms the original disable from either list even after removal, gated by current authority", async () => {
   const writes: {path: string; body: unknown; key: string | null; version: string | null}[] = [];
