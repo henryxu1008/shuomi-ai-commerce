@@ -84,6 +84,7 @@ const initialPermissions = [...scope.permissions];
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  scope.user.id = "actor";
   scope.effectiveOrganization = { id: "org-a", name: "企业A" };
   scope.isSwitching = false;
   scope.permissions = [...initialPermissions];
@@ -874,6 +875,125 @@ it("keeps mixed content activation honest and does not expose an enable action t
   expect(within(card).getByText("部分已启用")).toBeInTheDocument();
   expect(within(card).getByRole("link",{name:"前往我的智能体"})).toHaveAttribute("href","/workbench/agents/mine");
   expect(screen.queryByRole("heading",{name:"标题优化"})).toBeNull();
+});
+
+it.each(["receipt", "conflict"])("recovers a lost public disable inside its dialog via the same request until %s", async result => {
+  installDialogMethods();
+  const id = "product.content.agent";
+  const content = configuredContent("ENABLED");
+  const writes: { url: string; key: string | null; revision: string | null; body: BodyInit | null | undefined }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const headers = new Headers(init.headers);
+      writes.push({ url, key: headers.get("Idempotency-Key"), revision: headers.get("If-Match"), body: init.body });
+      if (writes.length === 1) throw Error("lost response");
+      if (writes.length === 2) return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+      if (writes.length === 3) return Response.json({ code: "DEPENDENCY_UNAVAILABLE" }, { status: 503 });
+      if (result === "conflict") return Response.json({ code: "REVISION_MISMATCH" }, { status: 412 });
+      return Response.json({ commandId: crypto.randomUUID(), operation: "disable", agentId: id, revision: "5", noop: false, committedAt: "2026-10-17T00:00:00Z" });
+    }
+    if (url.includes("execution-modes")) return Response.json(modeFixture(id));
+    if (url.endsWith("/agents/" + id)) return Response.json(writes.length === 4 && result === "receipt" ? configuredContent("DISABLED") : content);
+    return Response.json({ items: [], nextCursor: "" });
+  }));
+  render(<AgentPage mode="mine" id={id}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "停用智能体" }));
+  const dialog = within(screen.getByRole("dialog", { name: "停用当前企业智能体" }));
+  fireEvent.click(dialog.getByRole("button", { name: "确认停用" }));
+  for (const text of [/操作结果尚未确认/, /当前身份没有操作权限/, /当前能力或依赖不可用/]) {
+    await screen.findByText(text);
+    expect(dialog.getByRole("alert")).toHaveTextContent(text);
+    expect(dialog.getByRole("button", { name: "确认停用" })).toBeDisabled();
+    const retry = dialog.getByRole("button", { name: "重试同一次操作" });
+    expect(screen.getAllByRole("button", { name: "重试同一次操作" })).toHaveLength(1);
+    fireEvent.click(retry);
+  }
+  await screen.findByText(result === "receipt" ? /操作已保存/ : /配置已被更新/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试同一次操作" })).toBeNull();
+  expect(writes[0]).toEqual({ url: "/api/workbench/agents/" + id + "/disable", key: expect.any(String), revision: '"' + content.agent.revision + '"', body: "{}" });
+  expect(writes).toEqual(Array(4).fill(writes[0]));
+});
+
+it("reopens only the original enterprise and Agent's pending disable without reissuing or changing the observed revision", async () => {
+  installDialogMethods();
+  const id = "product.content.agent", other = "product.title.agent";
+  const writes: { key: string | null; revision: string | null }[] = [];
+  let authorized = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const headers = new Headers(init.headers);
+      writes.push({ key: headers.get("Idempotency-Key"), revision: headers.get("If-Match") });
+      if (writes.length === 1) throw Error("reply lost");
+      return Response.json({ commandId: crypto.randomUUID(), operation: "disable", agentId: id, revision: "3", noop: false, committedAt: "2026-10-17T00:00:00Z" });
+    }
+    if (url.includes("execution-modes")) return Response.json(modeFixture(url.includes(id) ? id : other));
+    if (url.endsWith("/agents/" + other)) return Response.json({ ...item, agent: { ...item.agent, activation: "ENABLED", revision: "2", activationEpoch: "1" } });
+    if (url.endsWith("/agents/" + id)) {
+      const entry = configuredContent("ENABLED");
+      return Response.json({ ...entry, canConfigure: authorized, agent: { ...entry.agent, revision: writes.length ? "4" : "2" } });
+    }
+    return Response.json({ items: [], nextCursor: "" });
+  }));
+  localStorage.clear();
+  const mount = (target = id) => render(<AgentPage mode="mine" id={target}/>);
+  const page = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "停用智能体" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认停用" }));
+  await screen.findByText(/操作结果尚未确认/);
+  page.unmount();
+  for (const [user, org, target] of [["other","org-a",id],["actor","org-b",id],["actor","org-a",other]]) {
+    scope.user.id = user;
+    scope.effectiveOrganization.id = org;
+    const isolated = mount(target);
+    expect(await screen.findByRole("button", { name: "停用智能体" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "重试同一次操作" })).toBeNull();
+    isolated.unmount();
+  }
+  authorized = false;
+  const denied = mount();
+  await screen.findByText(/没有配置权限.*保留/);
+  expect(screen.queryByRole("button", { name: "重试同一次操作" })).toBeNull();
+  denied.unmount();
+  authorized = true;
+  mount();
+  const retry = await screen.findByRole("button", { name: "重试同一次操作" });
+  expect(screen.getByText(/停用请求.*版本 2/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "停用智能体" })).toBeDisabled();
+  expect(writes).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem(localStorage.key(0)!)!)).toEqual({ key: writes[0].key, revision: "2" });
+  fireEvent.click(retry);
+  await screen.findByText(/操作已保存/);
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(localStorage.length).toBe(0);
+});
+
+it("limits unreadable disable storage to that detail action, without locking templates or warning on lists", async () => {
+  const get = Storage.prototype.getItem;
+  const unavailable = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function(this: Storage, key: string) {
+    if (this === localStorage && key.includes('"agent-disable"')) throw new Error("unavailable");
+    return get.call(this, key);
+  });
+  const entry = configuredContent("ENABLED");
+  const id = entry.agent.agentId;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") throw Error("unexpected write");
+    if (url.includes("execution-modes")) return Response.json(modeFixture(id));
+    if (url.endsWith("/agents/" + id)) return Response.json(entry);
+    return Response.json({ items: url.includes("/market?") ? [entry] : [], nextCursor: "" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const detail = render(<AgentPage mode="mine" id={id}/>);
+    expect(await screen.findByRole("button", { name: "停用智能体" })).toBeDisabled();
+    expect(screen.getByText(/原停用请求无法读取/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "新建模板" })).toBeEnabled();
+    detail.unmount();
+    render(<AgentPage mode="market"/>);
+    await screen.findByRole("article", { name: "商品内容与本地化" });
+    expect(screen.queryByText(/原停用请求无法读取/)).toBeNull();
+    expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  } finally { unavailable.mockRestore(); }
 });
 
 it("uses the configured content operation's exact disable ID and revision", async () => {

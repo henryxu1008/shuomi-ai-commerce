@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ConsolePage, ConsoleState } from "../console/console-page";
+import { useResourcePending } from "../resources/resource-pending";
 import {
   configurationRequest,
   ConfigurationError,
@@ -61,6 +62,7 @@ const labels: Record<string, string> = {
   stopped: "已停止",
 };
 type Intent = TemplateSave & { absent?: boolean };
+const pendingDisableSchema = z.strictObject({ key: z.uuid(), revision: configVersion });
 export function AgentPage({
   mode,
   id,
@@ -135,6 +137,11 @@ function ScopedPage({
   permissions:readonly string[];
 }) {
   const agentId = id ?? "product.title.agent";
+  const pendingDisable = useResourcePending(
+    { expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId },
+    ["agent-disable", id ?? ""], pendingDisableSchema, { storage: "local", maxLength: 128 },
+  );
+  const retained = id ? pendingDisable.command : null;
   const [after, setAfter] = useState(""),
     [nonce, setNonce] = useState(0),
     [intent, setIntent] = useState<Intent | null>(null),
@@ -204,8 +211,11 @@ function ScopedPage({
     nonce,
     !!chosen && !!history && configVersion.safeParse(history).success,
   );
-  async function send(original: Intent, template = original.marker !== undefined) {
+  async function send(original: Intent, template = original.marker !== undefined, retryDisable = false) {
     if (flight.current || !active.current) return;
+    const disabling = original.path === `${agentId}/disable`;
+    const stop = disabling && original.revision ? { key: original.key, revision: original.revision } : null;
+    if (disabling && (!stop || !id || !detail?.canConfigure || !pendingDisable.ready)) return;
     flight.current = true;
     setBusy(true);
     setFailure(null);
@@ -220,7 +230,15 @@ function ScopedPage({
         if (!active.current || controller.signal.aborted) return;
         verifying ||= command.key !== original.key;
       }
-      setIntent(command);
+      if (stop) {
+        if (retryDisable) {
+          const current = pendingDisable.read();
+          if (current?.key !== stop.key || current.revision !== stop.revision) {
+            setMessage("原停用请求已变化，请刷新当前状态后重新核对。");
+            return;
+          }
+        } else pendingDisable.persist(stop);
+      } else setIntent(command);
       const headers = new Headers({
         "Content-Type": "application/json",
         "Idempotency-Key": command.key,
@@ -241,7 +259,10 @@ function ScopedPage({
             command.path !== `${agentId}/templates/${receipt.templateId}`))) {
         throw new ConfigurationError("OUTCOME_UNKNOWN");
       }
-      forgetTemplateSave(command);
+      if (stop) {
+        if (receipt.agentId !== agentId || receipt.operation !== "disable") throw new ConfigurationError("OUTCOME_UNKNOWN");
+        pendingDisable.clear(stop);
+      } else forgetTemplateSave(command);
       setIntent(null);
       setEditor(null);
       setDisable(null);
@@ -251,7 +272,7 @@ function ScopedPage({
       setNonce((n) => n + 1);
     } catch (error) {
       if (!active.current) return;
-      setFailure(!dispatched && !(error instanceof ConfigurationError)
+      setFailure(template && !dispatched && !(error instanceof ConfigurationError)
         ? new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED") : error);
       setMessage("");
       if (template && error instanceof ConfigurationError &&
@@ -267,6 +288,13 @@ function ScopedPage({
           forgetTemplateSave(command);
           setIntent(null);
           if (stale) setNonce(n => n + 1);
+        }
+      } else if (stop) {
+        const stale = isConfigurationRevisionMismatch(error);
+        if (dispatched && (stale || (!retryDisable && error instanceof ConfigurationError &&
+            error.code !== "OUTCOME_UNKNOWN" && error.status < 500))) {
+          try { pendingDisable.clear(stop); } catch (storageError) { setFailure(storageError); return; }
+          if (stale) { setDisable(null); setNonce(n => n + 1); }
         }
       } else if (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN") {
         setIntent(null);
@@ -284,7 +312,7 @@ function ScopedPage({
     method: "POST" | "PUT" = "POST",
     template = false,
   ) {
-    if (intent || busy) return;
+    if (mutationDisabled) return;
     void send({
       path,
       payload,
@@ -294,7 +322,8 @@ function ScopedPage({
       key: crypto.randomUUID(),
     }, template);
   }
-  const mutationDisabled = busy || !!intent;
+  const mutationDisabled = busy || !!intent || !!retained;
+  const disableStorageError = !!id && pendingDisable.error;
   const templateFailure = failure != null && (editor || intent?.marker !== undefined) ? (
     <div role="alert" className={styles.notice}>
       <span>{configurationError(failure)}</span>
@@ -305,6 +334,26 @@ function ScopedPage({
             : "请在本页核实原保存操作。刷新后无法找回本次请求编号。"}</span>}
         <Button type="button" disabled={busy} onClick={() => void send(intent)}>核实原保存操作</Button>
       </>}
+    </div>
+  ) : null;
+  const operationFailure = (failure != null || retained || disableStorageError) && !templateFailure ? (
+    <div role="alert" className={styles.notice}>
+      {failure != null && configurationError(failure)}
+      {disableStorageError && <p>原停用请求无法读取，请保留浏览器数据并核对。</p>}
+      {intent ?
+        <Button disabled={busy} onClick={() => void send(intent)}>
+          重试同一次操作
+        </Button>
+      : retained && detail && (detail.canConfigure ? <>
+        <p>待核实的停用请求基于配置版本 {retained.revision}。将重新提交同一次请求，若此前未生效，本次可能停用智能体。</p>
+        <Button disabled={busy} onClick={() => void send({
+          ...retained, method: "POST", path: `${agentId}/disable`, payload: {},
+        }, false, true)}>重试同一次操作</Button>
+      </> : <p>当前身份没有配置权限，原停用请求已保留。请恢复权限后刷新。</p>)}
+      {!disable && <Button variant="outline" disabled={busy} onClick={() => {
+        setNonce(n => n + 1);
+        if (!intent) setFailure(null);
+      }}>刷新当前状态</Button>}
     </div>
   ) : null;
   const nextCursor = !id && data && "nextCursor" in data ? data.nextCursor : "";
@@ -351,26 +400,7 @@ function ScopedPage({
     >
 
       {!editor && templateFailure}
-      {failure != null && !templateFailure && (
-        <div role="alert" className={styles.notice}>
-          {configurationError(failure)}
-          {intent && (
-            <Button disabled={busy} onClick={() => void send(intent)}>
-              重试同一次操作
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setNonce((n) => n + 1);
-              if (!intent) setFailure(null);
-            }}
-          >
-            刷新当前状态
-          </Button>
-        </div>
-      )}
+      {!disable && operationFailure}
       {message && <p role="status">{message}</p>}
       {mode === "mine" && !id && collectionsAvailable &&
         permissions.includes("workbench.collection.read") && permissions.includes("workbench.agent.use") &&
@@ -406,8 +436,8 @@ function ScopedPage({
                 (detail.agent.activation === "ENABLED" ? (
                   <Button
                     variant="outline"
-                    disabled={mutationDisabled}
-                    onClick={() => setDisable(detail)}
+                    disabled={mutationDisabled || !pendingDisable.ready}
+                    onClick={() => { setFailure(null); setDisable(detail); }}
                   >
                     停用智能体
                   </Button>
@@ -723,6 +753,8 @@ function ScopedPage({
       {disable && (
         <ConfirmDisable
           busy={busy}
+          pending={!!retained || !pendingDisable.ready}
+          feedback={operationFailure}
           onCancel={() => setDisable(null)}
           onConfirm={() =>
             mutate(`${disable.agent.agentId}/disable`, {}, disable.agent.revision)
@@ -758,10 +790,14 @@ function ScopedPage({
 }
 function ConfirmDisable({
   busy,
+  pending,
+  feedback,
   onConfirm,
   onCancel,
 }: {
   busy: boolean;
+  pending: boolean;
+  feedback: React.ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -778,18 +814,19 @@ function ConfirmDisable({
       aria-labelledby="disable-agent-title"
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        if (!busy) onCancel();
       }}
     >
       <h2 id="disable-agent-title">停用当前企业智能体</h2>
       <p>
-        停用后阻止新启动和继续执行。已经领取的有限执行可以完成；原结果、人工审核及应用不会因此删除。
+        停用后阻止新启动和继续执行。已经领取的有限执行可以完成。原结果、人工审核及应用不会因此删除。
       </p>
+      {feedback}
       <div className={styles.actions}>
         <Button variant="outline" disabled={busy} onClick={onCancel}>
-          取消
+          {pending ? "关闭" : "取消"}
         </Button>
-        <Button disabled={busy} onClick={onConfirm}>
+        <Button disabled={busy || pending} onClick={onConfirm}>
           确认停用
         </Button>
       </div>

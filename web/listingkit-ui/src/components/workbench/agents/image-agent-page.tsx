@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,17 @@ const intentSchema = z.strictObject({path:z.string().max(200),payload:z.unknown(
   }
 });
 type Intent = z.infer<typeof intentSchema>;
-type Draft = { name: string; targetPlatform: ImageAgentTemplate["targetPlatform"]; image: ImageSetTemplate; original?: ImageAgentTemplate; stale?: boolean };
+type Draft = { name: string; targetPlatform: ImageAgentTemplate["targetPlatform"]; image: ImageSetTemplate; original?: ImageAgentTemplate; stale?: boolean; saveKey?: string };
+function pendingAction(command: Intent) {
+  switch (command.operation) {
+    case "enable": return "启用商品图片智能体";
+    case "disable": return "停用商品图片智能体";
+    case "archive-template": return "归档图片模板";
+    case "default": return defaultPayload.parse(command.payload).templateId ? "设置默认图片模板" : "清除默认图片模板";
+    case "create-template": return `新建图片模板“${imageTemplateInputSchema.parse(command.payload).name}”`;
+    case "update-template": return `更新图片模板“${imageTemplateInputSchema.parse(command.payload).name}”`;
+  }
+}
 function initialDraft(): Draft {
   return { name: "", targetPlatform: "product", image: { schema: "image-config-v1", mode: "standard", shareOriginals: true, background: "白色", language: "en", carousel: [{ id: "main-identity", purpose: "product_identity" }], detail: [{ id: "detail-closeup", purpose: "detail_closeup" }] } };
 }
@@ -46,6 +56,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const context = useWorkbenchContext();
   const pending = useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["agent-configuration",agentId],intentSchema,{storage:"local",maxLength:128*1024});
   const intent = pending.command;
+  const recoveryId = useId();
   const [nonce, setNonce] = useState(0), [after, setAfter] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null), [configure, setConfigure] = useState(false), [disable, setDisable] = useState(false);
   const [chosen, setChosen] = useState<ImageAgentTemplate | null>(null), [history, setHistory] = useState("");
@@ -67,7 +78,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const locked = busy || !!intent || !pending.ready;
 
   async function send(command: Intent, verification = false) {
-    if (flight.current || !active.current || !pending.ready) return;
+    if (flight.current || !active.current || !pending.ready || !entry?.canConfigure) return;
     flight.current = true;
     setBusy(true); setFailure(null); setMessage("");
     const controller = new AbortController(); abort.current = controller;
@@ -75,10 +86,26 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     if (command.absent) headers.set("If-None-Match", "*");
     else if (command.revision) headers.set("If-Match", `"${command.revision}"`);
     try {
-      pending.persist(command);
+      if (verification) {
+        if (JSON.stringify(pending.read()) !== JSON.stringify(command)) {
+          setMessage("原请求已变化，请刷新配置后重新核对。");
+          return;
+        }
+      } else pending.persist(command);
       await configurationRequest(scope, command.path, configReceiptSchema.refine(receipt => receipt.agentId === agentId && receipt.operation === command.operation && (!command.templateId || receipt.templateId === command.templateId)), { method: command.method, headers, body: JSON.stringify(command.payload), signal: controller.signal });
       if (!active.current) return;
-      pending.clear(command); setDraft(null); setDisable(false); setChosen(null); setConfigure(false);
+      pending.clear(command);
+      // A receipt belongs to one save, not every editor sharing this Agent's pending slot.
+      setDraft(current => {
+        if (!current || current.saveKey === command.key) return null;
+        if (current.original && current.original.templateId === command.templateId &&
+            current.original.revision === command.revision &&
+            (command.operation === "update-template" || command.operation === "archive-template")) {
+          return { ...current, stale: true };
+        }
+        return current;
+      });
+      setDisable(false); setChosen(null);
       setMessage("操作已保存，正在读取当前企业配置。"); setNonce(value => value + 1);
     } catch (error) {
       if (!active.current) return;
@@ -102,7 +129,11 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   }
   function mutate(command: Omit<Intent, "key">) {
     if (locked) return;
-    void send({ ...command, key: crypto.randomUUID() });
+    const key = crypto.randomUUID();
+    if (draft && (command.operation === "create-template" || command.operation === "update-template")) {
+      setDraft({ ...draft, saveKey: key });
+    }
+    void send({ ...command, key });
   }
   function save() {
     if (!draft || draft.stale || locked) return;
@@ -117,7 +148,10 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const disableOpen = disable && entry && pending.ready && (!intent || intent.operation === "disable");
   const operationStatus = intent ? (
     <ConsoleState kind="error" title={failure ? configurationError(failure) : "原操作尚未核实，请沿用原请求编号。"}>
-      <Button disabled={busy} onClick={() => void send(intent, true)}>核实原操作</Button>
+      {entry?.canConfigure ? <>
+        <p id={recoveryId} className="break-words">待核实的操作：{pendingAction(intent)}。核实会重新提交原请求，若此前未保存，本次可能生效。</p>
+        <Button aria-describedby={recoveryId} disabled={busy} onClick={() => void send(intent, true)}>核实原操作</Button>
+      </> : <p>原请求已保留，请确认当前企业的配置权限后刷新。</p>}
     </ConsoleState>
   ) : failure ? <ConsoleState kind="error" title={configurationError(failure)} /> : null;
 
@@ -153,7 +187,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     {draft && <Card className={styles.panel}><h2>{draft.original ? `编辑模板 · 基于 v${draft.original.version}` : "新建图片模板"}</h2><label>模板名称<Input aria-label="模板名称" value={draft.name} disabled={locked} onChange={event => setDraft({ ...draft, name: event.target.value })} /></label><label>素材平台<Select aria-label="素材平台" value={draft.targetPlatform} disabled={locked} onChange={event => setDraft({ ...draft, targetPlatform: event.target.value as Draft["targetPlatform"] })}><option value="product">通用商品素材</option><option value="shein">SHEIN</option>{["temu", "amazon"].includes(draft.targetPlatform) && <option value={draft.targetPlatform}>{draft.targetPlatform.toUpperCase()} · 当前未开放执行</option>}</Select></label><p>主图 {draft.image.carousel.length} 张 · 详情图 {draft.image.detail.length} 张 · {draft.image.background} · {draft.image.language}</p><div className={styles.actions}><Button variant="outline" disabled={locked} onClick={() => setConfigure(true)}>配置整套图片</Button><Button variant="outline" disabled={locked} onClick={() => setDraft(null)}>取消编辑</Button><Button disabled={locked || draft.stale} onClick={save}>保存图片模板</Button></div>
       {draft.stale && <p role="alert">本次修改未保存。请先复制需要保留的内容，再取消编辑并打开最新版本。</p>}
       {formError && <p role="alert">{formError}</p>}</Card>}
-    {configure && draft && <ImageConfigurationDialog initial={draft.image} locked={locked} onClose={() => setConfigure(false)} onSave={image => { setDraft({ ...draft, image }); setConfigure(false); }} />}
+    {configure && draft && <ImageConfigurationDialog initial={draft.image} locked={busy} onClose={() => setConfigure(false)} onSave={image => { setDraft({ ...draft, image }); setConfigure(false); }} />}
     {disableOpen && <ResourceDialog title="停用商品图片智能体" locked={locked} onClose={() => setDisable(false)}>
       <p>停用后不能确认新的生成计划。已准入的任务仍按原预算完成，图片资产与已有回执保留。</p>
       {operationStatus}

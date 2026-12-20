@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ImageAgentPage } from "./image-agent-page";
 import { imageTemplateSchema } from "@/lib/contracts/image-set-configuration";
 
@@ -252,6 +252,68 @@ it.each(["receipt","conflict"])("keeps the original disable request reachable in
   expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
   expect(localStorage.length).toBe(0);
   await waitFor(()=>expect(canSwitch()).toBe(true));
+});
+
+it.each(["create", "same-template", "settings"])("retains an independent image draft while recovering another tab's %s", async scenario => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.open = true } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.open = false } });
+  const writes: { key: string | null; body: BodyInit | null | undefined }[] = [];
+  const editing = scenario === "same-template";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST" || init?.method === "PUT") {
+      writes.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: init.body });
+      if (writes.length === 1) throw Error("reply lost");
+      return Response.json({ commandId: crypto.randomUUID(), operation: editing ? "update-template" : "create-template",
+        templateId: template.templateId, agentId: id, revision: "2", version: "2", noop: false, committedAt: detail.agent.updatedAt });
+    }
+    return Response.json(url.includes("/templates?") ? { items: [template], nextCursor: "" } : detail);
+  }));
+  async function draft(name: string) {
+    const page = render(imagePage());
+    fireEvent.click(await screen.findByRole("button", { name: editing ? "编辑" : "新建图片模板" }));
+    fireEvent.change(screen.getByLabelText("模板名称"), { target: { value: name } });
+    return page;
+  }
+  const first = await draft("另一页的请求");
+  fireEvent.click(screen.getByRole("button", { name: "保存图片模板" }));
+  await screen.findByText(/操作结果尚未确认/);
+  const key = localStorage.key(0)!, value = localStorage.getItem(key)!;
+  first.unmount();
+  localStorage.clear();
+  await draft("此页未提交的输入");
+  if (scenario === "settings") {
+    fireEvent.click(screen.getByRole("button", { name: "配置整套图片" }));
+    fireEvent.change(screen.getByLabelText("图片背景"), { target: { value: "次页保留的背景" } });
+  }
+  act(() => {
+    localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: value, storageArea: localStorage }));
+  });
+  if (scenario === "settings") {
+    const confirm = within(screen.getByRole("dialog")).getByRole("button", { name: "确认选择" });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  }
+  const save = screen.getByRole("button", { name: "保存图片模板" });
+  expect(save).toBeDisabled();
+  const retry = screen.getByRole("button", { name: "核实原操作" });
+  expect(retry).toHaveAccessibleDescription(/另一页的请求.*重新提交/);
+  fireEvent.click(retry);
+  await screen.findByText(/操作已保存/);
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(screen.getByLabelText("模板名称")).toHaveValue("此页未提交的输入");
+  if (editing) {
+    expect(save).toBeDisabled();
+    expect(screen.getByText(/本次修改未保存/)).toBeVisible();
+  } else {
+    expect(save).toBeEnabled();
+    if (scenario === "settings") expect(screen.getByText(/次页保留的背景/)).toBeVisible();
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByLabelText("模板名称")).toBeNull());
+    expect(writes[2].key).not.toBe(writes[0].key);
+    expect(JSON.parse(String(writes[2].body)).name).toBe("此页未提交的输入");
+  }
 });
 
 it("keeps the original full template save frozen when its receipt is unknown",async()=>{
