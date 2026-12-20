@@ -172,7 +172,7 @@ function InlineSubmission({scope, task, locked, setLocked, onSubmitted, onClose}
     {task.taskSelection && <p>{contentSelectionLabel(task.taskSelection.parameters)}</p>}
     {invalid || uncertain && !recovering ? <p role="status">请返回原任务核实操作结果。</p> : <>
       <p role="status">{recovering?"送审结果待核实，请核实原操作。":pending?"正在提交审核…":"文案已生成，提交审核后可在这里核对原文与建议。"}</p>
-      {error && !recovering && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error}</p>}
       <Button type="button" disabled={!restored||pending||locked} onClick={()=>void submit()}>
         {recovering?"核实原操作结果":"提交建议供人工审核"}
       </Button>

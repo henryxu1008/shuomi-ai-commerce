@@ -3709,7 +3709,7 @@ it.each([
   else expect(body).not.toHaveProperty("prepareProductContent");
 });
 
-it.each(["submit","unknown","reopen unknown","read only","already reviewed","ambiguous","mismatch","unrelated review"])("keeps one whole copy on its original reply (%s)",async scenario=>{
+it.each(["submit","unknown","reopen unknown","forbidden after unknown","read only","already reviewed","ambiguous","mismatch","unrelated review"])("keeps one whole copy on its original reply (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   if(scenario==="read only")fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.agent.use");
   const template=contentProposalFixture();
@@ -3727,6 +3727,7 @@ it.each(["submit","unknown","reopen unknown","read only","already reviewed","amb
     if(route==="task-review"){
       keys.push(key);
       if(scenario.endsWith("unknown")&&keys.length===1)throw new Error("lost");
+      if(scenario==="forbidden after unknown"&&keys.length===2)throw new AIWorkbenchError("FORBIDDEN");
       sent=true;
       return {task:submitted,replay:keys.length>1};
     }
@@ -3769,6 +3770,11 @@ it.each(["submit","unknown","reopen unknown","read only","already reviewed","amb
       fireEvent.click(retry);
       await waitFor(()=>expect(keys).toHaveLength(2));
       expect(keys[1]).toBe(keys[0]);
+      if(scenario==="forbidden after unknown"){
+        await screen.findByText(/当前身份没有.*权限/);
+        fireEvent.click(screen.getByRole("button",{name:"核实原操作结果"}));
+        await waitFor(()=>expect(keys).toEqual(Array(3).fill(keys[0])));
+      }
     }
     if(scenario==="unrelated review"){
       await screen.findByText(/当前无法在会话中查看/);

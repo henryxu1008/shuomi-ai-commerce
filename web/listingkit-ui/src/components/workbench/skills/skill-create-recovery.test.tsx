@@ -1,0 +1,133 @@
+import { webcrypto } from "node:crypto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { SkillManager } from "./skill-manager";
+
+const scope = { userId: "member", organizationId: "org-a" };
+const id = "11111111-1111-4111-8111-111111111111";
+const time = "2026-10-12T00:00:00Z";
+const body = "保留这段个人技能内容，仅用于测试";
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+beforeEach(() => {
+  vi.stubGlobal("crypto", webcrypto);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.open = true } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.open = false } });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+function service(...errors: [number, string][]) {
+  const writes: { path: string; key: string | null; body: BodyInit | null | undefined }[] = [];
+  const source = { version: 1, digest: "a".repeat(64) };
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      const headers = new Headers(init.headers);
+      writes.push({ path, key: headers.get("Idempotency-Key"), body: init.body });
+      const next = errors.shift();
+      if (next) return Response.json({ code: next[1] }, { status: next[0] });
+      return Response.json({ skillId: id, version: 1, revision: 1, operation: path.endsWith("/copy") ? "copy" : "create", at: time });
+    }
+    const version = {
+      skill: { id, creator: "author", owner: { kind: "PLATFORM", id: "official" }, revision: 1,
+        headVersion: source.version, createdAt: time, updatedAt: time },
+      version: source.version, state: "ENABLED", visibility: "SHARED", allowCopy: true, allowExport: true, createdAt: time,
+      package: { name: "product-title-organize", description: "标题整理", target: "product-title", digest: source.digest, files: null },
+    };
+    const projection = { version, canUse: true, canCopy: true, canExport: true, canEdit: false, canPublish: false };
+    return Response.json(path.endsWith("/info") ? { available: true, canCreate: true, canInstallOfficial: false, reason: "" } :
+      path.endsWith("/versions") ? { items: [version] } : path.includes("/versions/") ? projection :
+      { items: path.includes("official") ? [projection] : [], nextCursor: "" });
+  }));
+  return { writes, source };
+}
+async function submit(action: "create" | "team-copy" | "copy", actor = scope, content = body) {
+  const page = render(<SkillManager scope={actor} home="personal" initialSpace={action === "create" ? "personal" : "official"} presentation="page"/>);
+  if (action === "create") {
+    fireEvent.click(await screen.findByRole("button", { name: "新建技能" }));
+    fireEvent.change(screen.getByLabelText("方法内容"), { target: { value: content } });
+    fireEvent.click(button("保存技能版本"));
+  } else {
+    fireEvent.click(await screen.findByRole("button", { name: /标题整理/ }));
+    fireEvent.click(await screen.findByRole("button", { name: action === "copy" ? "复制到本人" : "复制到当前企业" }));
+  }
+  return page;
+}
+it.each(["create", "copy", "team-copy"] as const)("retains the original %s through a denied recheck and navigation without saving text", async action => {
+  const { writes } = service([503,"OUTCOME_UNKNOWN"],[403,"SKILL_FORBIDDEN"],[503,"SKILL_UNAVAILABLE"]);
+  const first = await submit(action);
+  fireEvent.click(await screen.findByRole("button", { name: "核实原操作" }));
+  await screen.findByText(/当前身份无权操作/);
+  expect(button("核实原操作")).toBeEnabled();
+  first.unmount();
+  const second = await submit(action);
+  await screen.findByRole("button", { name: "核实原操作" });
+  second.unmount();
+  expect(writes).toHaveLength(3);
+  expect(sessionStorage.length).toBeGreaterThan(0);
+  const retained = JSON.stringify(sessionStorage);
+  for (const sensitive of [body, "product-title-organize", "SKILL.md", id]) expect(retained).not.toContain(sensitive);
+  expect(localStorage.length).toBe(0);
+  const last = await submit(action);
+  await screen.findByText(/操作已保存/);
+  expect(writes).toEqual(Array(4).fill(writes[0]));
+  expect(sessionStorage.length).toBe(0);
+  last.unmount();
+  await submit(action);
+  await screen.findByText(/操作已保存/);
+  expect(writes[4].key).not.toBe(writes[0].key);
+});
+it.each(["create", "team-copy"] as const)("preserves a matching %s marker through intervening independent inputs and owners", async action => {
+  const { writes, source } = service([503,"OUTCOME_UNKNOWN"]);
+  const first = await submit(action);
+  await screen.findByRole("button", { name: "核实原操作" });
+  first.unmount();
+  const reopened = render(<SkillManager scope={scope} home="personal" presentation="page"/>);
+  await screen.findByRole("button", { name: "新建技能" });
+  expect(writes).toHaveLength(1);
+  reopened.unmount();
+  const other = await submit(action, action === "create" ? { ...scope, userId: "other" } : { ...scope, organizationId: "org-b" });
+  await screen.findByText(/操作已保存/);
+  other.unmount();
+  source.version = 2;
+  const changed = await submit(action, scope, "更改后的输入");
+  await screen.findByText(/操作已保存/);
+  changed.unmount();
+  source.version = 1;
+  await submit(action);
+  await screen.findByText(/操作已保存/);
+  expect(new Set(writes.slice(0,3).map(w => w.key)).size).toBe(3);
+  expect(writes[3]).toEqual(writes[0]);
+});
+it("retains the exact key when a recheck requires login, and isolates a change to copy permission", async () => {
+  const { writes } = service([503, "OUTCOME_UNKNOWN"], [401, "AUTHENTICATION_REQUIRED"]);
+  const first = await submit("create");
+  fireEvent.click(await screen.findByRole("button", { name: "核实原操作" }));
+  await screen.findByText(/重新登录/);
+  expect(button("核实原操作")).toBeEnabled();
+  first.unmount();
+  const different = render(<SkillManager scope={scope} home="personal" presentation="page"/>);
+  await screen.findByText(/有新建或复制操作待核实/);
+  fireEvent.click(await screen.findByRole("button", { name: "新建技能" }));
+  fireEvent.change(screen.getByLabelText("方法内容"), { target: { value: body } });
+  fireEvent.click(screen.getByLabelText("允许复制"));
+  fireEvent.click(button("保存技能版本"));
+  await screen.findByText(/操作已保存/);
+  expect(writes[2].key).not.toBe(writes[0].key);
+  different.unmount();
+  await submit("create");
+  await screen.findByText(/操作已保存/);
+  expect(writes[3]).toEqual(writes[0]);
+});
+
+it("does not write when the browser cannot retain a creation key", async () => {
+  const { writes } = service();
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw Error("storage unavailable") });
+  await submit("create");
+  await screen.findByText(/无法.*保存.*请求编号/);
+  await waitFor(() => expect(button("保存技能版本")).toBeEnabled());
+  expect(writes).toHaveLength(0);
+});

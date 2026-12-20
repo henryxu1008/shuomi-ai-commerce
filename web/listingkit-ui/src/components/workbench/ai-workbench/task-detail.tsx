@@ -31,7 +31,8 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
     if (!original && !item) return;
     if (await dispatch(action, original, item?.agentRevision, task.refetch)) onChanged?.();
   }
-  const result = error || uncertain ? <ConsoleState kind="error" title="操作未完成">{error || "原操作结果仍待核实"}。请核实原操作，不要新建任务。
+  const result = error || uncertain ? <ConsoleState kind="error" title="操作未完成">{error || "原操作结果仍待核实"}。
+    {uncertain && <p>原请求已保留。核实会重新提交同一次{uncertain.action === "resume" ? "继续执行" : uncertain.action === "review" ? "送审" : "启动"}请求，不要新建任务。</p>}
     {uncertain ? <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button> : null}</ConsoleState> : null;
   if (!restored || task.isPending) return <>{result}<ConsoleState kind="loading" title="正在读取任务" /></>;
   if (task.isError || !item) return <>{result}<ConsoleState kind="error" title="任务不可用">{errorText(task.error)} <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void task.refetch()}>重试</Button></ConsoleState></>;
