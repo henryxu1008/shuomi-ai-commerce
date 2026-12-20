@@ -43,6 +43,7 @@ import { cockpitRequest, cockpitErrorText } from "@/lib/api/operations-cockpit";
 import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { executionModeViewSchema } from "@/lib/contracts/execution-mode";
 
+import { canLeaveResumeVerification, canRetryResume, matchesDecisionRequest } from "@/lib/contracts/product-selection";
 import { preparedRunActions } from "./prepared-run";
 import { useResourcePending } from "../resources/resource-pending";
 import { configurationError } from "./agent-configuration-hooks";
@@ -130,7 +131,7 @@ export function ShopDiagnosisFlow({
     () => register(() => !flight.current && !pending.command && !pending.error),
     [register, pending.command, pending.error],
   );
-  const keys = ["shop-diagnosis", scope.userId, scope.organizationId];
+  const keys = ["shop-diagnosis", scope.userId, scope.organizationId, context.effectiveMemberId];
   const mode = useQuery({
     queryKey: [...keys, "mode", nonce],
     queryFn: ({ signal }) =>
@@ -159,42 +160,40 @@ export function ShopDiagnosisFlow({
     queryFn: ({ signal }) =>
       cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }),
   });
+  const accessibleShop = (storeId?: string) =>
+    !shops.error && !shops.isFetching && shops.data?.access.storesRead && shops.data.access.adviceRead
+      ? shops.data.stores.find(s => s.status === "active" && s.id === storeId)
+      : undefined;
   const validInput =
     diagnosisInputSchema.safeParse({
       contextId: "11111111-1111-4111-8111-111111111111",
       storeId: selected,
       startDate,
       endDate,
-    }).success &&
-    !!shops.data?.access.storesRead &&
-    !!shops.data?.access.adviceRead;
-  const currentPointer =
-    chosenRun ??
-    (pending.command && pending.command.kind !== "prepare"
-      ? { contextId: pending.command.contextId, key: pending.command.key }
-      : saved
-        ? {
-            contextId: saved.prepared.contextId,
-            key: saved.prepared.requestKey,
-          }
-        : null);
+    }).success && !!accessibleShop(selected);
+  const waiting = pending.command?.kind === "prepare" ? pending.command : null;
+  const decision = pending.command?.kind !== "prepare" ? pending.command : null;
+  // An unresolved action owns the viewer even if another tab was browsing history.
+  const currentPointer = waiting ? null : decision ?? chosenRun ?? (saved
+    ? { contextId: saved.prepared.contextId, key: saved.prepared.requestKey }
+    : null);
   const run = useQuery({
     queryKey: [...keys, "run", currentPointer?.contextId, currentPointer?.key],
-    queryFn: ({ signal }) =>
-      readDiagnosisRun(
-        scope,
-        currentPointer!.contextId,
-        currentPointer!.key,
-        signal,
-      ),
+    queryFn: async ({ signal }) => {
+      const result = await readDiagnosisRun(scope, currentPointer!.contextId, currentPointer!.key, signal);
+      if (decision && !matchesDecisionRequest(decision, result))
+        throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
+      return result;
+    },
+    retry: false,
     enabled: !!currentPointer,
     staleTime: 0,
     refetchInterval: (q) => (q.state.data?.phase === "running" ? 3000 : false),
     refetchIntervalInBackground: false,
   });
   const actions = preparedRunActions(saved?.prepared, currentPointer, run);
-  const locked =
-    busy || !pending.ready || pending.error || cacheFailed || !!pending.command;
+  const unavailable = busy || !pending.ready || pending.error || cacheFailed;
+  const locked = unavailable || !!pending.command;
   const textReady = entry.capabilities.some(
     (c) => c.id === "text.generate" && c.readiness === "AVAILABLE",
   );
@@ -212,7 +211,31 @@ export function ShopDiagnosisFlow({
     facts.ref.StartDate === saved.prepared.inspectionRef.StartDate &&
     facts.ref.EndDate === saved.prepared.inspectionRef.EndDate &&
     facts.ref.EvidenceDigest === saved.prepared.inspectionRef.EvidenceDigest;
-  const preparedModeMatch = !!saved && !!mode.data && saved.prepared.modeRevision === mode.data.revision;
+  const currentMode = !mode.error && !mode.isFetching ? mode.data : undefined;
+  const preparedModeMatch = !!saved && !!currentMode &&
+    saved.input.expectedModeRevision === saved.prepared.modeRevision &&
+    saved.prepared.modeRevision === currentMode.revision;
+  const canAnalyze = entry.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
+  const pendingShop = accessibleShop(waiting?.body.storeId);
+  const preparedShop = accessibleShop(saved?.input.storeId);
+  const showPreparation = saved && preparedShop && !waiting &&
+    (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, saved.prepared)));
+  const canStart = !!showPreparation && canAnalyze && actions.canStart && preparedFactsMatch && preparedModeMatch;
+  const originalRun = run.data && !run.error && (!decision || matchesDecisionRequest(decision, run.data))
+    ? run.data : undefined;
+  const resumeRef = originalRun?.inspection?.ref;
+  const resumeShop = accessibleShop(resumeRef?.StoreID);
+  const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
+    originalRun.canResume === true && originalRun.usageStatus === "observed" &&
+    originalRun.modeRevision === currentMode?.revision && originalRun.executionMode === currentMode?.mode &&
+    (!resumeRef || !!resumeShop);
+  const canRetry = !unavailable && (waiting
+    ? !saved && !!pendingShop && canAnalyze && waiting.body.expectedModeRevision === currentMode?.revision
+    : decision?.kind === "resume"
+      ? canResume && !!resumeShop && !!originalRun && canRetryResume(decision, originalRun) &&
+        decision.body.feedback === originalRun.goalSummary
+      : decision?.kind === "start" && canStart);
+
   function savePreparation(value: DiagnosisPreparation) {
     const raw = JSON.stringify(diagnosisSavedPreparationSchema.parse(value));
     localStorage.setItem(cacheKey, raw);
@@ -221,7 +244,7 @@ export function ShopDiagnosisFlow({
     window.dispatchEvent(new Event("resource-pending"));
   }
   async function inspect() {
-    if (flight.current || !factsReady) return;
+    if (flight.current || !factsReady || !currentIntent()) return;
     flight.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -229,6 +252,7 @@ export function ShopDiagnosisFlow({
     controller.current = abort;
     try {
       const original = saved?.input;
+      setFacts(undefined);
       const result = await inspectDiagnosis(scope, original ? {
         contextId: original.contextId, storeId: original.storeId,
         startDate: original.startDate, endDate: original.endDate,
@@ -246,23 +270,26 @@ export function ShopDiagnosisFlow({
   }
   async function send(intent: DiagnosisIntent) {
     if (flight.current || !active.current || !pending.ready) return;
-    if (intent.kind === "start" && !pending.command && (!actions.canStart || !preparedFactsMatch || !preparedModeMatch || !isCurrentPreparation())) {
-      setFailure(new Error("请先核对本次准备结果对应的经营事实。"));
+    const verifying = !!pending.command;
+    const allowed = verifying ? canRetry :
+      intent.kind === "start" ? canStart : intent.kind === "resume" ? canResume : prepareAllowed;
+    if (!allowed || !currentIntent()) {
+      setFailure(new Error("请重新核实原请求、经营事实和当前权限。"));
       return;
     }
-    const verifying = !!pending.command;
     flight.current = true;
     setBusy(true);
     setFailure(undefined);
     const abort = new AbortController();
     controller.current = abort;
     try {
-      pending.persist(intent);
+      if (!verifying) pending.persist(intent);
       if (intent.kind === "prepare") {
         const prepared = await prepareDiagnosis(scope, intent, abort.signal);
         if (
           prepared.contextId !== intent.body.contextId ||
-          prepared.requestKey !== intent.key
+          prepared.requestKey !== intent.key ||
+          prepared.modeRevision !== intent.body.expectedModeRevision
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
         if (active.current) {
@@ -277,8 +304,8 @@ export function ShopDiagnosisFlow({
         setChosenRun({ contextId: intent.contextId, key: intent.key });
         const result = await executeDiagnosis(scope, intent, abort.signal);
         if (
-          result.contextId !== intent.contextId ||
-          result.requestKey !== intent.key
+          !matchesDecisionRequest(intent, result) ||
+          (intent.kind === "resume" && BigInt(result.revision) <= BigInt(intent.body.revision))
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
         if (active.current) {
@@ -301,38 +328,31 @@ export function ShopDiagnosisFlow({
           [400, 403, 404, 409, 412, 422].includes(e.status)
         )
           pending.clear(intent);
+        else if (intent.kind !== "prepare") {
+          // A 404 observed before the POST cannot authorize another dispatch.
+          await run.refetch();
+        }
       }
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);
     }
   }
-  async function verify() {
-    const intent = pending.command;
-    if (!intent || flight.current) return;
-    if (intent.kind === "prepare") {
-      await send(intent);
-      return;
-    }
+  async function verify(leave = false) {
+    if (!decision || flight.current || !currentIntent()) return;
     flight.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
-      const contextId = intent.contextId;
-      const result = await readDiagnosisRun(scope, contextId, intent.key);
-      if (!active.current) return;
-      setChosenRun({ contextId, key: intent.key });
-      if (
-        intent.kind === "start" ||
-        (intent.kind === "resume" &&
-          BigInt(result.revision) > BigInt(intent.body.revision))
-      )
-        pending.clear(intent);
-      else
-        setFailure(
-          new Error("原继续请求尚未确认，可再次核实或明确重试原请求。"),
-        );
-      queries.setQueryData([...keys, "run", contextId, intent.key], result);
+      const {data: result} = await run.refetch({throwOnError:true});
+      if (!active.current || !currentIntent()) return;
+      if (!result || !matchesDecisionRequest(decision, result)) throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
+      setChosenRun({ contextId: decision.contextId, key: decision.key });
+      if (decision.kind === "start" || BigInt(result.revision) > BigInt(decision.body.revision) ||
+          (leave && canLeaveResumeVerification(decision, result)))
+        pending.clear(decision);
+      else if (!canLeaveResumeVerification(decision, result))
+        setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
     } catch (e) {
       if (active.current) setFailure(e);
     } finally {
@@ -340,26 +360,26 @@ export function ShopDiagnosisFlow({
       if (active.current) setBusy(false);
     }
   }
-  function isCurrentPreparation() {
+  function currentIntent() {
     try {
-      return !!saved && !pending.read() && localStorage.getItem(cacheKey) === cacheRaw;
+      return JSON.stringify(pending.read()) === JSON.stringify(pending.command) &&
+        (localStorage.getItem(cacheKey) ?? "") === cacheRaw;
     } catch {
       return false;
     }
   }
   function clearPreparation() {
-    if (locked || !actions.canClear || !isCurrentPreparation()) return;
+    if (locked || !actions.canClear || !currentIntent()) return;
     localStorage.removeItem(cacheKey);
     window.dispatchEvent(new Event("resource-pending"));
     setChosenRun(null);
     setFacts(undefined);
   }
-  const display = run.error && (run.data || !actions.canStart) ? undefined : run.data ? run.data.inspection : chosenRun && !actions.current ? undefined : facts;
+  const display = run.error && (run.data || !actions.canStart) ? undefined : run.data ? originalRun?.inspection :
+    decision?.kind === "resume" || (decision && !showPreparation) || (chosenRun && !actions.current) ||
+      !accessibleShop(facts?.ref.StoreID) ? undefined : facts;
   const prepareAllowed =
-    entry.canUse &&
-    entry.agent.activation === "ENABLED" &&
-    textReady &&
-    !!mode.data &&
+    canAnalyze &&
     !locked &&
     !saved &&
     run.data?.phase !== "running" &&
@@ -492,13 +512,17 @@ export function ShopDiagnosisFlow({
       {!textReady && factsReady ? (
         <p>AI 分析需要当前企业的独立模型配置；可以先读取经营事实。</p>
       ) : null}
-      {saved ? (
+      {saved && !pending.command && !preparedShop ? (
+        <p role="status">暂时无法核实原店铺的读取权限，已保留原准备。</p>
+      ) : null}
+      {showPreparation && saved && preparedShop ? (
         <section className="space-y-3 rounded-xl border p-4">
           <h3>确认本次分析</h3>
-          <p>{saved.input.goalSummary}</p>
+          <p className="break-all">店铺 {preparedShop.name} · {preparedShop.platform} · {preparedShop.id}</p>
+          <p className="break-all">{saved.input.goalSummary}</p>
           <p>
             周期 {saved.input.startDate} 至 {saved.input.endDate} · 准备权限版本 {saved.prepared.modeRevision} · 当前模式{" "}
-            {mode.data ? executionModeLabels[mode.data.mode] : "待核对"} ·
+            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"} ·
             单次调用最多{" "}
             {(saved.prepared.maximumCallCostMicros / 1000000).toFixed(6)}{" "}
             {saved.prepared.currency} · 本次总预算最多{" "}
@@ -516,19 +540,12 @@ export function ShopDiagnosisFlow({
           ) : null}
           {!run.data && !preparedFactsMatch ? <>
             <p>请核对本次准备结果对应的经营事实；事实已变化时，重新准备分析。</p>
-            <Button variant="outline" disabled={locked || !factsReady} onClick={() => void inspect()}>
+            <Button variant="outline" disabled={unavailable || !factsReady || (!!decision && !actions.canStart)} onClick={() => void inspect()}>
               核对确认依据
             </Button>
           </> : null}
           <Button
-            disabled={
-              locked ||
-              !actions.canStart ||
-              entry.agent.activation !== "ENABLED" ||
-              !entry.canUse ||
-              !textReady ||
-              !preparedFactsMatch || !preparedModeMatch
-            }
+            disabled={locked || !canStart}
             onClick={() =>
               void send({
                 kind: "start",
@@ -560,19 +577,38 @@ export function ShopDiagnosisFlow({
       ) : null}
       {pending.command ? (
         <section className="space-y-3 rounded-xl border p-4">
-          <p>
-            保留原请求 {pending.command.key}
-            。先核实原结果，不会自动发起另一笔分析。
-          </p>
-          <Button disabled={busy} onClick={() => void verify()}>
-            核实原请求
-          </Button>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => void send(pending.command!)}
-          >
-            {pending.command.kind === "prepare" ? "重试原准备" : "重试原请求"}
+          <p className="break-all">保留原请求 {pending.command.key}。不会自动发起另一笔分析。</p>
+          {waiting ? <>
+            {pendingShop ? <>
+              <p className="break-all">原店铺 {pendingShop.name} · {pendingShop.platform} · {pendingShop.id}</p>
+              <p>周期 {waiting.body.startDate} 至 {waiting.body.endDate} · 准备权限版本 {waiting.body.expectedModeRevision}</p>
+              <p className="break-all">原诊断目标 {waiting.body.goalSummary}</p>
+            </> : <p>暂时无法核实原店铺的读取权限。</p>}
+            <p>准备结果尚未确认。重试会按原内容再次提交准备，不会启动分析或产生模型费用。</p>
+            {currentMode && waiting.body.expectedModeRevision !== currentMode.revision &&
+              <p>权限模式已变化，请放弃本页准备后重新选择。</p>}
+          </> : <>
+            {decision?.kind === "start" && !showPreparation &&
+              <p>无法核实原店铺或准备依据，请保留原请求并继续核实。</p>}
+            {decision?.kind === "resume" && originalRun && <>
+              {resumeShop && resumeRef && <p className="break-all">
+                原店铺 {resumeShop.name} · {resumeShop.platform} · {resumeShop.id} · 周期 {resumeRef.StartDate} 至 {resumeRef.EndDate}
+              </p>}
+              {resumeShop ? <p className="break-all">继续原运行的第 {decision.body.revision} 版，原目标 {decision.body.feedback}</p> :
+                <p>暂时无法核实原店铺和周期，只能查询原运行。</p>}
+            </>}
+            <p>核实只查询原运行。重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>
+            <Button disabled={busy} onClick={() => void verify()}>
+              核实原请求
+            </Button>
+            {decision?.kind === "resume" && originalRun && !run.isFetching &&
+              canLeaveResumeVerification(decision, originalRun) && <>
+                <p>原运行已无法继续。退出仅关闭本页提示，保留原记录。</p>
+                <Button variant="outline" disabled={busy} onClick={() => void verify(true)}>保留记录并退出核实</Button>
+              </>}
+          </>}
+          <Button variant="outline" disabled={!canRetry} onClick={() => void send(pending.command!)}>
+            {waiting ? "重试原准备" : decision?.kind === "resume" ? "重试原继续请求" : "重试原启动"}
           </Button>
           {pending.command.kind === "prepare" ? <Button variant="outline" disabled={busy || !pending.ready} onClick={() => {
             const intent = pending.command;
@@ -590,7 +626,7 @@ export function ShopDiagnosisFlow({
       ) : null}
       {busy ? <p role="status">正在处理原请求…</p> : null}
       {display ? <FactTable inspection={display} /> : null}
-      {run.data && !run.error ? (
+      {run.data && originalRun ? (
         <section className="space-y-3">
           <h3>
             {run.data.validated
@@ -641,7 +677,7 @@ export function ShopDiagnosisFlow({
           ) : null}
           {run.data.canResume === true && run.data.phase === "interrupted" ? (
             <Button
-              disabled={locked || !entry.canUse || !textReady}
+              disabled={locked || !canResume}
               onClick={() =>
                 void send({
                   kind: "resume",
