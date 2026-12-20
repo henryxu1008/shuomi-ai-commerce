@@ -69,12 +69,12 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   if(mode==="mobile") {
    const toggle=page.locator('button[aria-controls="workbench-mobile-navigation"]');
    await toggle.click();
-   return page.getByRole("navigation",{name:/^\u79fb\u52a8\u6a21\u578b\u8bbe\u7f6e$/});
+   return page.getByRole("navigation",{name:"移动企业模型配置",exact:true});
   }
-  return page.getByRole("navigation",{name:/^\u6a21\u578b\u8bbe\u7f6e$/});
+  return page.getByRole("navigation",{name:"企业模型配置分区",exact:true});
  };
  const initial=await sidebar();
- await expect(initial.getByRole("link",{name:"模型配置",exact:true})).toHaveAttribute("aria-current","page",{timeout:30000});
+ await expect(initial.getByRole("link",{name:"按业务选模型",exact:true})).toHaveAttribute("aria-current","page",{timeout:30000});
  await expect(initial.getByRole("link",{name:"平台设置",exact:true})).toHaveCount(0);
  if(mode==="mobile")await page.keyboard.press("Escape");
  const search=page.getByRole("searchbox",{name:/\u641c\u7d22\u4e1a\u52a1\u7528\u9014/});
@@ -83,11 +83,12 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(page.getByText(/\u672a\u627e\u5230\u5339\u914d\u7684\u4e1a\u52a1\u7528\u9014/)).toBeVisible();
  await search.clear();
  await expect(page.getByRole("button",{name:"设置商品内容智能体默认模型"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"设置组合生成商品文案"})).toHaveCount(0);
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("purposes.png"),animations:"disabled"});
  await page.goto(path+"?view=text");
- await page.getByRole("link",{name:"返回模型配置",exact:true}).click();
- await expect(page.getByRole("heading",{level:2,name:"模型配置",exact:true})).toBeVisible();
+ await (await sidebar()).getByRole("link",{name:"使用概览",exact:true}).click();
+ await expect(page.getByRole("heading",{level:1,name:"模型与服务",exact:true})).toBeVisible();
  await page.goto(path+"?view=provider-models");
  await expect(page.getByRole("heading",{level:1,name:/^提供方模型$/})).toBeVisible();
  await expect(page.getByText(/暂无企业自助渠道/)).toBeVisible();
@@ -107,6 +108,7 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  providerAdmin=true;
  await page.reload();
  await page.getByRole("button",{name:"添加平台渠道"}).click();
+ await page.getByText(/其他提供方 · 仅供查询公开能力/).click();
  await expect(page.getByRole("button",{name:/阿里云百炼/})).toBeDisabled();
  await expect(page.getByRole("button",{name:/ToAPIs/})).toHaveCount(0);
  await page.getByRole("button",{name:/OpenAI 兼容接口/}).click();
@@ -131,8 +133,8 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  expect(first&&second&&Math.abs(first.y-second.y)<1).toBe(mode==="desktop");
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("select-provider.png"),animations:"disabled"});
- await page.getByRole("button",{name:"商品生图",exact:true}).click();
- await expect(official).toHaveCount(0);
+ await page.getByRole("button",{name:"图片生成与编辑",exact:true}).click();
+ await expect(official).toContainText("图片生成与编辑");
  await expect(page.getByRole("button",{name:/ToAPIs/})).toBeEnabled();
  const providers=page.getByRole("searchbox",{name:"搜索提供方"});
  await providers.fill("gpt-image-2.5");
@@ -144,6 +146,7 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await expect(providers).toHaveValue("gpt-image-2.5");
  await providers.fill("unknown");
  await page.getByRole("button",{name:"清空筛选"}).click();
+ await page.getByText(/其他提供方 · 仅供查询公开能力/).click();
  await expect(page.getByRole("button",{name:/DeepSeek/})).toBeDisabled();
  await official.click();
  await expect(page.getByLabel("渠道名称",{exact:true})).toHaveValue("OpenAI 官方 · Synthetic");
@@ -203,9 +206,11 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  // Neither save-only template may expose test, registration or publication.
  for(const {connection:account} of setups) {
   await page.goto(platformPath+"&providerStep=detail&providerChannel="+account.connectionId);
-  await expect(page.getByRole("heading",{level:1,name:account.registration.name,exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{level:2,name:account.registration.name,exact:true})).toBeVisible();
   const saveOnly=account.registration.template==="platform-bailian-text-setup-v1"?/百炼账号已保存。当前尚未开放在此账号登记和测试型号/:/只保存密钥，不能添加、测试或使用模型/;
   await expect(page.getByText(saveOnly)).toBeVisible();
+  await expect(page.getByRole("button",{name:"核对连接设置",exact:true})).toBeDisabled();
+  await expect(page.getByRole("button",{name:"获取模型列表",exact:true})).toBeDisabled();
   await expect(page.getByRole("button",{name:/配置检查|获取型号|核对用量|添加型号|开放企业|测试模型|测试连接/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"更换服务密钥"})).toBeHidden();
   await page.getByRole("button",{name:"管理账号"}).click();
