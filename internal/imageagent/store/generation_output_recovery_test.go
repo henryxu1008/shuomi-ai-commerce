@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
@@ -202,27 +205,41 @@ func TestGenerationSuccessCanRecoverStagingWithoutDispatch(t *testing.T) {
 			require.True(t, ok, "V3 owner lacks success-proof staging recovery")
 			fact, err := owner.ReadGenerationFact(ctx, intent.Identity)
 			require.NoError(t, err)
+			var writes atomic.Int32
+			require.NoError(t, owner.db.Callback().Update().After("gorm:update").Register("test:hold-staging-write", func(tx *gorm.DB) {
+				if tx.Statement.Table != (slotExternalEffectV3Record{}).TableName() || tx.Error != nil || tx.RowsAffected == 0 {
+					return
+				}
+				if writes.Add(1) == 1 && phase == imageagent.SlotEffectV3ProviderUnknown {
+					// Model a slow commit while the other recoveries contend for the same effect.
+					time.Sleep(200 * time.Millisecond)
+				}
+			}))
 			var wg sync.WaitGroup
 			start := make(chan struct{})
-			failures := make(chan error, 4)
-			for n := 0; n < 4; n++ {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+			var attempts [4]imageagent.SlotEffectV3Attempt
+			var failures [len(attempts)]error
+			for n := range attempts {
+				wg.Go(func() {
 					<-start
-					_, e := recovery.RecoverGenerationStaging(ctx, reservation, intent, fact.TerminalProofDigest(), manifest)
-					failures <- e
-				}()
+					attempts[n], failures[n] = recovery.RecoverGenerationStaging(ctx, reservation, intent, fact.TerminalProofDigest(), manifest)
+				})
 			}
 			close(start)
 			wg.Wait()
-			close(failures)
-			for e := range failures {
+			for _, e := range failures {
 				require.NoError(t, e)
 			}
 			got, err := recovery.RecoverGenerationStaging(ctx, reservation, intent, fact.TerminalProofDigest(), manifest)
 			require.NoError(t, err)
 			require.Equal(t, imageagent.SlotEffectV3StagingPrepared, got.Phase)
+			require.Equal(t, int32(1), writes.Load())
+			for _, attempt := range attempts {
+				require.Equal(t, got, attempt)
+			}
+			after, err := owner.ReadGenerationFact(ctx, intent.Identity)
+			require.NoError(t, err)
+			require.Equal(t, fact, after)
 			changed := proof.WithResultLocator("https://example.com/different.png", "")
 			_, err = owner.RecordGenerationSuccess(ctx, intent, changed)
 			require.ErrorIs(t, err, imageagent.ErrRevisionConflict)

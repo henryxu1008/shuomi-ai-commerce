@@ -1316,7 +1316,7 @@ func TestSlotEffectV3IsolatesTenantAndOwner(t *testing.T) {
 }
 
 func TestGormSlotEffectV3ConcurrentClaimsAndFencing(t *testing.T) {
-	db := newConcurrentSQLite(t)
+	db := generationTestDatabase(t)
 	repository := NewOrganizationRepository(db)
 	scope := initializeSlotEffectRun(t, repository, "run-slot-effect-v3-concurrent")
 	effects := repository.(imageagent.SlotExternalEffectV3Repository)
