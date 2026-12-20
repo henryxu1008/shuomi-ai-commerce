@@ -16,6 +16,32 @@ type manualImageCatalog interface {
 	VerifiedManualProductImage(string, credential.Registration, credential.Metadata) (OwnedProductImageOption, bool)
 }
 
+// ImageDefaultsEnabled identifies the scope where the editing purpose owns
+// the enterprise default. The available models may change without changing ownership.
+func (s *SharedModelService) ImageDefaultsEnabled(org string) bool {
+	if s == nil || !s.PurposeSelectionOnly || org == "" || org == credential.PlatformOwner {
+		return false
+	}
+	c, ok := s.Catalog.(manualImageCatalog)
+	return ok && c.ManualProductImagesEnabled(org)
+}
+
+// Keep the stored category as a read-only source for previously inherited
+// editing choices. Both preview and commit use the original snapshot.
+func (s *SharedModelService) CheckSharedImage(org string, previous *SharedModelSelection, next ModelBindingReference) error {
+	if !s.ImageDefaultsEnabled(org) {
+		return nil
+	}
+	var original ModelBindingReference
+	if previous != nil {
+		original = previous.Image
+	}
+	if original != next {
+		return ErrConflict
+	}
+	return nil
+}
+
 func manualOption(org string, o OwnedProductImageOption) (ModelOption, error) {
 	ref := ModelBindingReference{ID: o.BindingID, Version: o.RevisionID}
 	quote, err := sharedDigest(struct {

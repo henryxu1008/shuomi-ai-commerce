@@ -305,6 +305,9 @@ func (s *SharedModelService) Publish(ctx context.Context, org, actor, key string
 			prior = current.Payload.SharedModels
 			restricted = restricted || prior.SchemaVersion == 2
 		}
+		if err := s.CheckSharedImage(org, prior, input.Selection.Image); err != nil {
+			return Payload{}, err
+		}
 		if restricted {
 			if prior == nil && input.ExpectedRevision == NoRevision {
 				prior = &SharedModelSelection{SchemaVersion: 2, UnitVersion: aicapability.AIPointMicrounitV1}

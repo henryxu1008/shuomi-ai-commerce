@@ -317,6 +317,13 @@
 .prototypeTextDefault { min-width:0; display:grid; }
 .prototypeTextDefault > .prototypeDefaultCard { width:100%; }
 .prototypeTextDefault > p { padding: 5px 12px; font-size: 13px; }
+.prototypeDefaults[data-paired] { grid-template-columns: repeat(auto-fit,minmax(min(300px,100%),1fr)); }
+.imageDefault { min-width:0; display:grid; scroll-margin-top:84px; }
+.imageDefault > button { width:100%; overflow-wrap:anywhere; }
+@media (max-width: 700px) {
+ .prototypeDefaults[data-paired] { grid-template-columns:minmax(0,1fr); }
+ .imageDefault + .imageDefault { border-top:1px solid var(--border); }
+}
 .prototypeDefaults { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; }
 .prototypeDefaultCard { display: grid; gap: 7px; text-align:left; min-width:0; padding: 17px 19px; border: 1px solid var(--border);
  border-radius: 14px; background: var(--card); color: var(--card-foreground); }

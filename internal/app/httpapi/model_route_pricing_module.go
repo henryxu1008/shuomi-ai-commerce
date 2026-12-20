@@ -293,6 +293,9 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			if m.services.Shared.RegisteredChat.Enabled(org) {
 				out["registeredChatEnabled"] = true
 			}
+			if m.services.Shared.ImageDefaultsEnabled(org) {
+				out["imageDefaultsEnabled"] = true
+			}
 			if m.services.Shared.HasModelPurposeSettings(org, revision.Payload.SharedModels) {
 				out["modelPurposesEnabled"] = true
 			}
@@ -407,6 +410,10 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 					return
 				}
 				c.JSON(200, gin.H{"expectedRevision": expected, "snapshot": snapshot})
+				return
+			}
+			if e := m.services.Shared.CheckSharedImage(org, current.Payload.SharedModels, input.Selection.Image); e != nil {
+				modelRouteFailure(c, e)
 				return
 			}
 			preview, e := m.services.Shared.Preview(ctx, org, input.Selection)

@@ -36,6 +36,7 @@ type Props = {
   onRefresh: () => void;
   compact?: boolean;
   linkDefaults?: boolean;
+  imageDefaults?:boolean;
   defaultEditor?:{scope:ModelRouteScope;render:(category:typeof categoryOrder[number],content:React.ReactNode)=>React.ReactNode};
   workspace?:{scope:ModelRouteScope;member:string;textChoice?:React.ReactNode;plainChat?:React.ReactNode;more?:React.ReactNode;imageChoice?:(category:Exclude<typeof categoryOrder[number],"text">)=>React.ReactNode};
 };
@@ -65,10 +66,10 @@ const chatLabels: Record<ChatStatus, string> = {
   UNAVAILABLE: "Chat 任务规划暂不可用",
 };
 
-export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, defaultEditor, workspace }: Props) {
+export function ModelServicesOverview({ current, checking, chat, credentials, platformPricesHref, disabled, onSelectModel, onCredentials, onRefresh, compact=false, linkDefaults=false, imageDefaults=false, defaultEditor, workspace }: Props) {
   const text=useTextChoice(workspace?.scope??defaultEditor?.scope, !!current?.textChoiceEnabled&&!checking&&!disabled);
   const choice=text.isSuccess&&!text.isFetching&&text.data.view.revision===current?.revision?.id?text.data.view.current:undefined;
-  const rows = categoryOrder.map(category => {
+  const rows = categoryOrder.filter(category=>category!=="image-generation"||!imageDefaults&&!!current).map(category => {
     const published = current?.preview?.models.find(option => option.category === category);
     // The preview can omit the payer. Use only the same published choice and never infer fees from a name.
     const same=category==="text"&&current?.textChoiceEnabled&&published?.ready&&choice?.ready&&
@@ -81,7 +82,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
     return { category, model, qualification, ready };
   });
   if(workspace)return <WorkspaceOverview {...{workspace, current, checking, chat, credentials, platformPricesHref, disabled, onRefresh, rows}}/>;
-  if(compact)return <section className={styles.prototypeDefaults} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
+  if(compact)return <section className={styles.prototypeDefaults} data-paired={imageDefaults||undefined} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
     const content=<><span>企业默认 · {category==="text"?"文本模型":category==="multimodal"?"图片理解":"商品图片"}<PencilLine size={15} aria-hidden="true"/></span>
      {model?<><ModelName model={model}> · {serviceSourceLabel(model.source)}</ModelName>
       <small>{model.ready?businessFeeLabel(model):qualification+" · 费用待确认"}</small></>:<strong>{qualification}</strong>}</>;

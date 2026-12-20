@@ -14,6 +14,9 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await page.setViewportSize(mode==="desktop"?{width:1440,height:960}:{width:390,height:844});
  const path="/workbench/account/organization/model-route-pricing";
  const model={category:"text",reference:{id:"fixture-model",version:"v1"},channel:"openai-direct",channelName:"Fixture OpenAI",model:"fixture-mini",ready:false,reason:"OFFICIAL_PRICE_MISSING"};
+ const editor={category:"image-generation",reference:{id:"fixture-edit",version:"v1"},channel:"openai-direct",
+  channelName:"Fixture OpenAI",model:"fixture-editor",ready:true,source:"enterprise",billingMode:"usage_only"};
+ const editing={purpose:"product.image.manual",category:"image-generation",specified:false,current:editor,default:editor};
  const base={purpose:"product.content.default",category:"text",current:model,default:model,specified:false};
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],baseUrl:"https://api.openai.com/v1",registration:{organizationId,connectionId,template:"openai-mini-v1",name:"Fixture OpenAI",revision:"1"}};
@@ -46,11 +49,13 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   }
   if(req.method()!=="GET"){writes.push(path);return json({code:"READ_ONLY"},403)}
   if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"Synthetic",roles:["listingkit_admin"],permissions:inspectorOnly?["workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"]:limited?["workbench.agent.configure"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
-  if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true,...(detailCase?{textChoiceEnabled:true}:{})});
+  if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true,textChoiceEnabled:true,imageDefaultsEnabled:true});
+  if(path.endsWith("/enterprise/options"))return json({organizationId:"org",channels:["openai-direct"],models:[model,editor,{...model,category:"multimodal"}]});
   if(path.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:"r1",options:[active]}});
   if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"r1",rows:[base,{...base,purpose:"product.content.title",specified:true},
    {purpose:"image.generation.default",category:"image-generation",specified:false},
-   {purpose:"product.image.manual",category:"image-generation",specified:false}],options:[]}});
+   editing],options:[]}});
+  if(path.endsWith("/enterprise/model-purposes/options/product.image.manual"))return json({organizationId:"org",view:{revision:"r1",rows:[editing],options:[]}});
   if(path.startsWith("/api/model-route-pricing/search/"))return json({code:"SEARCH_NOT_ENABLED"},503);
   if(path.endsWith("/enterprise/history"))return json({revisions:[],nextCursor:""});
   // Directory-only deployments have no credential writer.
@@ -99,9 +104,29 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await search.clear();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("purposes.png"),animations:"disabled"});
+ const verifyDefaults=async()=>{
+  await expect(page.getByRole("region",{name:"图片编辑",exact:true})).toContainText("fixture-editor");
+  await expect(generation).toBeVisible();
+  await expect(page.getByText("企业默认 · 商品图片")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"修改商品图片模型"})).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ };
+ await verifyDefaults();
+ await page.goto(path+"?view=images");
+ await verifyDefaults();
+ await expect(page.getByRole("region",{name:"图片理解",exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"商品图片模型",exact:true})).toHaveCount(0);
+ await page.getByRole("button",{name:"设置图片编辑"}).click();
+ const editorDialog=page.getByRole("dialog");
+ await expect(editorDialog.getByRole("radio",{name:/沿用原图片编辑模型.*fixture-editor/})).toBeChecked();
+ await expect(editorDialog.getByRole("button",{name:"保存图片编辑默认模型"})).toBeDisabled();
+ await editorDialog.getByRole("button",{name:"取消"}).click();
+ await expect(editorDialog).toHaveCount(0);
+ await page.screenshot({path:info.outputPath("defaults.png"),animations:"disabled"});
  await page.goto(path+"?view=text");
  await (await sidebar()).getByRole("link",{name:"使用概览",exact:true}).click();
  await expect(page.getByRole("heading",{level:1,name:"模型与服务",exact:true})).toBeVisible();
+ await verifyDefaults();
  await page.goto(path+"?view=provider-models");
  await expect(page.getByRole("heading",{level:1,name:/^提供方模型$/})).toBeVisible();
  await expect(page.getByText(/暂无企业自助渠道/)).toBeVisible();
