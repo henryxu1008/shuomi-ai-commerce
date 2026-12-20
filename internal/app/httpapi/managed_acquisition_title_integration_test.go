@@ -76,12 +76,12 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 	startIsolatedChatPostgres(t)
 	for _, scenario := range []string{"managed-mini", "platform-mini"} {
 		t.Run(scenario, func(t *testing.T) {
+			var grant func(*testing.T, *ProductAgentDependencies, *gorm.DB)
+			if scenario == "platform-mini" {
+				grant = installManagedTitleGrant
+			}
 			testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
-				setupManagedProduct: func(t *testing.T, p *ProductAgentDependencies, db *gorm.DB) {
-					if scenario == "platform-mini" {
-						installManagedTitleGrant(t, p, db)
-					}
-				},
+				setupPlatformTitle: grant,
 				transport: func(t *testing.T, calls *atomic.Int32) http.RoundTripper {
 					return acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
 						raw, err := io.ReadAll(req.Body)
@@ -128,7 +128,7 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 						Proposal   workbenchProposalCard
 					}
 					require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(body)), &prepared))
-					require.True(t, prepared.Proposal.ExecutionAuthorized)
+					require.True(t, prepared.Proposal.ExecutionAuthorized, prepared.Proposal.ModeUnavailableReason)
 					require.Equal(t, profile.ModelID, prepared.Proposal.ModelID)
 					require.Zero(t, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))

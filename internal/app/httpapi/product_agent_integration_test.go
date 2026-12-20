@@ -399,7 +399,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		require.NoError(t, err)
 		require.NoError(t, f.owner.Exec("INSERT INTO saas_organization_resource_buckets (quantity_unit,organization_id,resource_type,available,allocated,reserved,consumed,created_at,updated_at) VALUES ('ai-micropoint-v1',?,?,?,?,?,?,?,?)", "A", "ai_point", pointBudget, 0, 0, 0, now, now).Error)
 	}
-	ownedRuntime := managedRuntime && !platformRuntime || ownedDecision
+	platformTitle := contentFixture != nil && contentFixture.setupPlatformTitle != nil
+	ownedRuntime := managedRuntime && !platformRuntime && !platformTitle || ownedDecision
 	if ownedRuntime {
 		require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=0 WHERE organization_id='B' AND resource_type='ai_point'").Error)
 		require.NoError(t, f.owner.Exec("INSERT INTO saas_member_ai_point_months (quantity_unit,organization_id,member_id,month_start,reserved,consumed) VALUES ('ai-micropoint-v1',?,?,?,?,?) ON CONFLICT (organization_id,member_id,month_start) DO UPDATE SET consumed=EXCLUDED.consumed",
@@ -1100,8 +1101,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		planner.Profile.MaximumInputBytes = 64 << 10
 		planner.Profile.MaximumCompletionTokens = 512
 		settings.CurrentTextPolicies = configuredChatSharedReader(t, &settings, f.owner, planner, managedTemplate, platformRuntime, storeBudgetFixture, standaloneSkillBudget, chatImageBudgetFixture)
-		if contentFixture != nil && contentFixture.setupManagedProduct != nil {
-			contentFixture.setupManagedProduct(t, &settings, f.owner)
+		if platformTitle {
+			contentFixture.setupPlatformTitle(t, &settings, f.owner)
 		}
 	}
 	if chatTasks && fullRuntime && !miniRuntime {

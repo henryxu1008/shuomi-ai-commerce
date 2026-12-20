@@ -172,7 +172,7 @@ func TestOfficialMiniStandaloneSkillUsesTaskBudget(t *testing.T) {
 // Uses the existing domain/HTTP fixture, task-owned PostgreSQL and local model;
 // no serving instance, real credentials or provider are involved.
 type productContentHTTPFixture struct {
-	setupManagedProduct func(*testing.T, *ProductAgentDependencies, *gorm.DB)
+	setupPlatformTitle  func(*testing.T, *ProductAgentDependencies, *gorm.DB)
 	managedChatProduct  func(*testing.T, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, agent.Binding, *atomic.Int32, *atomic.Int32)
 	nativeStartup       func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
 	shopTitleReceipts   *shopTitleFixture
