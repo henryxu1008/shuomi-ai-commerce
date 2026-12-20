@@ -93,7 +93,6 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     const authorizationKey=JSON.stringify([context.effectiveMemberId,[...context.roles].sort(),[...context.permissions].sort()]);
     const [authority,setAuthority]=useState({authorizationKey,generation:0});
     const generation=authority.authorizationKey===authorizationKey?authority.generation:authority.generation+1;
-    if(authority.authorizationKey!==authorizationKey)setAuthority({authorizationKey,generation});
     const knowledgeReadable=context.permissions.includes("workbench.knowledge.read");
     const [result, setResult] = useState<(ProductAgentResult & {knowledgeGeneration:number}) | null>(null);
     // Invalidate protected display during render, including late responses and
@@ -112,6 +111,16 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     const [reconfirmable,setReconfirmable]=useState(false);
     const [confirming,setConfirming]=useState(!!imageTranslation&&!initialKey);
     const [template,setTemplate]=useState<AgentTemplate|null>(null),[templateReady,setTemplateReady]=useState(!!imageTranslation);
+    if(authority.authorizationKey!==authorizationKey) {
+        setAuthority({authorizationKey,generation});
+        // The new member needs a fresh selector and confirmation. Already
+        // dispatched starts keep their original command and recovery key.
+        if(!key&&!imageTranslation) {
+            setConfirming(false);
+            setTemplate(null);
+            setTemplateReady(false);
+        }
+    }
     const active = useRef(true), inFlight = useRef(false), abort = useRef<AbortController | null>(null);
     useEffect(() => { active.current = true; return () => { active.current = false; abort.current?.abort(); }; }, []);
     useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
@@ -128,6 +137,7 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
         if (inFlight.current || !active.current || action === "start" && !start)
             return;
         const freshStart=action==="start"&&!key;
+        if(freshStart&&!templateReady)return;
         const requestKey = key || crypto.randomUUID();
         if(freshStart&&imageTranslation&&start){try{imageTranslation.persist(requestKey,start)}catch{setFailure("REQUEST_NOT_RETAINED");return}}
 
