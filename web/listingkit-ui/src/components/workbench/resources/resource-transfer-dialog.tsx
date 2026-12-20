@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { getCommercialResources } from "@/lib/api/commercial-billing";
@@ -46,10 +46,15 @@ export function TransferDialog({
   const [offerId, setOfferId] = useState("");
   const [quote, setQuote] = useState<MemberDataQuote | null>(null);
   const [message, setMessage] = useState("");
+  const verificationId = useId();
+  const memberCommand = useMemo(
+    () => transferPendingSchema.refine((command) => command.memberId === member.memberId),
+    [member.memberId],
+  );
   const pending = useResourcePending(
     scope,
     ["transfer", member.memberId],
-    transferPendingSchema,
+    memberCommand,
   );
   const [currentOperation, setOperation] = useState<{
     command: TransferCommand;
@@ -166,7 +171,7 @@ export function TransferDialog({
       pending.clear(command);
       setOperation(null);
       await onChanged();
-      if (action === "reclaim" && result.debtRepaid !== "0") {
+      if (command.input.action === "reclaim" && result.debtRepaid !== "0") {
         setMessage(
           `已回收，偿还企业欠额 ${result.debtRepaid}，转入未分配余额 ${result.netCredit}。`,
         );
@@ -177,8 +182,12 @@ export function TransferDialog({
         (error instanceof MemberResourceError && error.outcome === "unknown")
       ) {
         setOperation({ command, unknown: true });
+        // Quote validation can race a previous submission. A failed check
+        // does not establish that the original transfer never committed.
         setMessage(
-          "操作结果未确认；请核验原操作，期间不能创建新的分配或回收。",
+          error instanceof MemberResourceError && error.code === "QUOTE_EXPIRED"
+            ? "原报价已失效或暂时无法读取，分配结果仍待核实。请稍后核验原操作。"
+            : "操作结果未确认，请核验原操作，期间不能创建新的分配或回收。",
         );
       } else {
         try {
@@ -212,13 +221,19 @@ export function TransferDialog({
       key: crypto.randomUUID(),
     });
   }
-  const title = action === "allocate" ? "分配资源" : "回收资源";
-  return (
-    <ResourceDialog title={title} onClose={onClose} locked={operation !== null}>
-      <p>
-        {name(member)} ·{" "}
-        {member.roles.map((role) => roles[role] ?? role).join("、")}
-      </p>
+  const original = operation?.command.input;
+  const canDefer = operation?.unknown && pending.command?.key === operation.command.key;
+  const locked = operation !== null && !canDefer;
+  const allocating = (original?.action ?? action) === "allocate";
+  const title = allocating ? "分配资源" : "回收资源";
+  // Both entry points share a single pending transfer per member. A restored
+  // command has no matching draft, so never show the new form in its place.
+  const showForm = !original || (
+    original.action === action && original.resourceType === type &&
+    original.quantity === count && original.quoteId === quote?.quoteId
+  );
+  const form = (
+    <>
       <label className={styles.dialogField}>
         资源类型
         <select
@@ -361,6 +376,29 @@ export function TransferDialog({
           ? "仅可回收未预留、未消费的资源。企业有欠额时优先偿还，净额回到未分配余额。"
           : "换算数量不能超过管理员可用的未分配余额；成员月度 AI 点数上限在下方单独设置。"}
       </p>
+    </>
+  );
+  return (
+    <ResourceDialog title={title} onClose={onClose} locked={locked}>
+      {original ? (
+        <section className={styles.allocationSection} id={verificationId}>
+          <h3>
+            {allocating ? "向" : "从"} {name(member)} {allocating ? "分配" : "回收"}
+            {original.resourceType === "data_row" ? "数据额度" : "续费期数"}{" "}
+            {original.quantity} {original.resourceType === "data_row" ? "条" : "期"}
+          </h3>
+          <p>核验会沿用原请求。若此前未完成，可能继续提交这次{allocating ? "分配" : "回收"}。</p>
+          {canDefer ? (
+            <p>原操作待核实。关闭弹窗后，请在本标签页重新打开该成员的资源操作继续核验。</p>
+          ) : null}
+        </section>
+      ) : (
+        <p>
+          {name(member)} ·{" "}
+          {member.roles.map((role) => roles[role] ?? role).join("、")}
+        </p>
+      )}
+      {showForm ? form : null}
       {message ? <p role="alert">{message}</p> : null}
       {pending.error ? (
         <p role="alert">
@@ -370,13 +408,13 @@ export function TransferDialog({
       <div className={styles.dialogFooter}>
         <Button
           variant="outline"
-          disabled={operation !== null}
+          disabled={locked}
           onClick={onClose}
         >
-          取消
+          {canDefer ? "稍后核验" : "取消"}
         </Button>
         {operation?.unknown ? (
-          <Button onClick={() => void write(operation.command)}>
+          <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
             核验原操作
           </Button>
         ) : (
