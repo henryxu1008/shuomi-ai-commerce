@@ -17,7 +17,7 @@ import {createChannel,createChannelReceipt,editBinding,editBindingReceipt,enterp
 import {useResourcePending} from "../resources/resource-pending";
 import {AccountDialog} from "./account-dialog";
 import {ProviderTools} from "./provider-models";
-import {AddProvider,ProviderDirectory,ProviderIdentity,ProviderSteps,presetProviderName} from "./common-model-providers";
+import {AddProvider,enterpriseCategoryView,ProviderDirectory,ProviderIdentity,ProviderSteps,presetProviderName} from "./common-model-providers";
 import type {ProviderWorkspaceRoute} from "./provider-workspace-route";
 import providerStyles from "./common-model-providers.module.css";
 import {beijingBailianBase,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
@@ -198,7 +198,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
  const textProviders=testMemberId===memberId&&canEditKeys?query.data?.textProviders:undefined;
- const textProvider=selectedChannel&&textProviders?.[selectedChannel.connectionId];
+ const textProvider=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId]).provider;
  const bailianDirectory=!!testMemberId&&testMemberId===memberId&&!!query.data?.bailianDirectoryTargets?.some(target=>
   target.connectionId===selectedChannel?.connectionId&&target.revision===selectedChannel.revision);
  const bailianDraft=selectedChannel?query.data?.bailianDrafts?.[selectedChannel.connectionId]:undefined;

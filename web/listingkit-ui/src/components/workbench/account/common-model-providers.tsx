@@ -11,7 +11,7 @@ import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {fixedProviderModel} from "./provider-models";
 import {ServiceSummary} from "./provider-directory";
-import {ModelCategoryFilter,matchesCategory,type ModelCategory} from "./model-category";
+import {ModelCategoryFilter,matchesCategory,modelCategories,type ModelCategory} from "./model-category";
 import styles from "./common-model-providers.module.css";
 import platformUI from "./platform-provider-directory.module.css";
 
@@ -145,20 +145,31 @@ export function ProviderAccountSummary({channel:c,textProvider,matching}:{channe
  </>;
 }
 
+type AccountBindings=readonly {organizationId:string;connectionId:string;template:string;enabled:boolean}[];
+
+// A fixed binding contributes text evidence to a matching draft. It cannot
+// turn that draft into a verified model or create a new test target.
+export function enterpriseCategoryView(channel:ManagedConnection,bindings:AccountBindings,provider?:EnterpriseTextProvider){
+ const {connectionId,organizationId,registration}=channel;
+ const fixed=(registration?.template==="openai-mini-v1"||registration?.template==="openai-compatible-mini-v1")&&
+  bindings.some(b=>b.enabled&&b.organizationId===organizationId&&b.connectionId===connectionId&&b.template===registration.template);
+ if(!fixed||!provider?.models.some(row=>row.model===openAIQueryModel))return {provider,fixedOnly:fixed};
+ const models=provider.models.map(row=>row.model===openAIQueryModel?
+  {...row,abilities:modelCategories([...(row.abilities??[]),"text"])}:row);
+ return {provider:{...provider,models},fixedOnly:false};
+}
+
 export function ProviderDirectory({organization,channels,disabled,add,select,query,onQuery,addRef,overviewLink=false,searchHref,textProviders,bindings,category,onCategoryChange}:{
  textProviders?:Record<string,EnterpriseTextProvider>;
- bindings:readonly {connectionId:string;template:string;enabled:boolean}[];
+ bindings:AccountBindings;
  category:ModelCategory;onCategoryChange:(category:ModelCategory)=>void;
  organization:string;channels:ManagedConnection[];disabled:boolean;add?:()=>void;select:(id:string)=>void;
  query:string;onQuery:(query:string)=>void;addRef:Ref<HTMLButtonElement>;overviewLink?:boolean;searchHref?:string;
 }){
  const accounts=channels.map(channel=>{
-  const {connectionId,registration}=channel;
-  const models=(textProviders?.[connectionId]?.models??[]).map(({model,abilities})=>({model,abilities}));
-  // A fixed binding is a text fact. The connection's generic catalog is not.
-  if((registration?.template==="openai-mini-v1"||registration?.template==="openai-compatible-mini-v1")&&
-   bindings.some(binding=>binding.enabled&&binding.connectionId===connectionId&&binding.template===registration.template)&&
-   !models.some(item=>item.model===openAIQueryModel))models.push({model:openAIQueryModel,abilities:["text"]});
+  const {provider,fixedOnly}=enterpriseCategoryView(channel,bindings,textProviders?.[channel.connectionId]);
+  const models=(provider?.models??[]).map(({model,abilities})=>({model,abilities}));
+  if(fixedOnly)models.push({model:openAIQueryModel,abilities:["text"]});
   return {channel,models};
  });
  const entries=accounts.map(({channel,models})=>({channel,matching:models.filter(m=>matchesCategory(m.abilities,category))}))

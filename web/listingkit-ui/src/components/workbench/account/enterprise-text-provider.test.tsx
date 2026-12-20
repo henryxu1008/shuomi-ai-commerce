@@ -42,6 +42,27 @@ it("accepts the shared per-model abilities only once each, separately from readi
  expect(parse(["search"])).toBe(false);
 });
 
+it.each([false,true])("merges enabled fixed text evidence with the same unverified registration (vision %s)",async vision=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),mini="gpt-5.4-mini-2026-03-17";
+ const models=[{...entry,model:mini,abilities:vision?["vision"]:undefined}];
+ const bindings=[{organizationId,connectionId,template:registration.template,bindingId:"um-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",enabled:true}];
+ const read=vi.fn(async(url:string)=>url.endsWith("/managed-channels")?
+  Response.json({...list,bindings,textProviders:{[connectionId]:{...provider,models}}}):
+  Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:mini,modelVersion:entry.version,
+   credentialRevision:"1",revision:"NONE",text:true,abilities:[]}));
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  directoryOrganization="企业甲" blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"全部模型"})).toHaveTextContent("全部模型1");
+ expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认0");
+ expect(screen.getByRole("button",{name:"看图理解"})).toHaveTextContent(vision?"看图理解1":"看图理解0");
+ await user.click(screen.getByRole("button",{name:"文本模型"}));
+ await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
+ expect(await screen.findByRole("article",{name:mini})).toBeVisible();
+ expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
+});
+
 it.each([true,false])("filters enterprise account and model detail by ability, including the direct model page (directory %s)",async directory=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),next="future-mixed",unknown="future-other",version="version-3";
