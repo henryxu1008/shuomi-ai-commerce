@@ -88,7 +88,7 @@ type DirectoryHint struct {
 }
 
 func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow func(context.Context) bool) DirectoryHint {
-	if c == nil || provider != "openrouter" && provider != "anthropic" || !validPublicID(model) || allow == nil || !allow(ctx) {
+	if c == nil || provider == "openai" || provider == "bailian" || providerpreset.OfficialTextPriceURL(provider) == "" || !validPublicID(model) || allow == nil || !allow(ctx) {
 		return DirectoryHint{}
 	}
 	b := c.books[provider]
@@ -102,7 +102,7 @@ func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow 
 	if _, why := c.loadPublic(ctx, b, provider, allow); why != "" || ctx.Err() != nil || !allow(ctx) {
 		return DirectoryHint{}
 	}
-	return b.hints[model]
+	return c.LocalAbilities(ctx, provider, []string{model})[model]
 }
 
 func validPublicID(model string) bool {
@@ -259,7 +259,7 @@ func (b *book) reset(digest [32]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.digest != digest {
-		b.openAIInputs = nil
+		b.openAIModalities = nil
 		b.rows = make(map[string]Observation)
 		b.digest = digest
 	}

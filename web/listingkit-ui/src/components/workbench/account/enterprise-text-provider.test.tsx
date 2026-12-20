@@ -277,3 +277,61 @@ it("uses a dedicated vision receipt on the enterprise account, without any platf
  expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);
  expect(calls.at(-1)).toContain("ability=vision");
 });
+
+it("refreshes owned category counts from the server after learning public capabilities, without a test",async()=>{
+ const client=new QueryClient();clients.push(client);
+ let reads=0,details=0;
+ const requests:string[]=[];
+ vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
+  requests.push((init?.method??"GET")+" "+url);
+  if(url.endsWith("/managed-channels")){
+   reads++;
+   return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[{...entry,abilities:details?["text","vision"]:[]}]}}});
+  }
+  if(url.includes("/abilities?")){
+   details++;
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",
+    text:true,abilities:[{ability:"vision",inputText:300000,outputText:900000,currency:"USD",verified:false,organizations:[]}]});
+  }
+  return Response.json({code:"NOT_FOUND"},{status:404});
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"看图理解"})).toHaveTextContent("看图理解1"));
+ expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
+ expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认0");
+ expect([reads,details]).toEqual([2,1]);
+ expect(requests.every(x=>x.startsWith("GET ")&&!x.includes("text-test"))).toBe(true);
+});
+
+it("refreshes learned categories on leaving unknown without opening the next account model",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),other="another-official-model";
+ const details:string[]=[];
+ let learned=false;
+ vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
+  expect(init?.method??"GET").toBe("GET");
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[
+   {...entry,abilities:learned?["text"]:[]},{...entry,model:other,abilities:[]},
+  ]}}});
+  if(url.includes("/abilities?")){
+   const id=new URL(url,"http://localhost").searchParams.get("model")!;
+   details.push(id);
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:id,modelVersion:entry.version,
+    credentialRevision:"1",revision:"NONE",text:learned,abilities:[]});
+  }
+  return Response.json({code:"NOT_FOUND"},{status:404});
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await screen.findByRole("button",{name:"重新读取参考价"});
+ await user.click(screen.getByRole("button",{name:"类型待确认"}));
+ learned=true;
+ await user.click(screen.getByRole("button",{name:"重新读取参考价"}));
+ await screen.findByRole("button",{name:"测试模型"});
+ expect(details).toEqual([model,model]);
+ await user.click(screen.getByRole("button",{name:"文本模型"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1"));
+ expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1");
+ expect(details).not.toContain(other);
+});

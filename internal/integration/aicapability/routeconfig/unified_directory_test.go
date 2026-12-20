@@ -102,6 +102,18 @@ func TestDirectoryHintsNeverGrantAbilitiesOrTreatImageAsText(t *testing.T) {
 	}
 }
 
+func TestDetailKeepsOnlyConfirmedEndpointAndExistingGrants(t *testing.T) {
+	for _, orgs := range [][]string{{}, {"org"}} {
+		v := AccountAbilities{Abilities: []AccountAbility{
+			{Ability: "generation", Reason: "unsupported-protocol", Organizations: orgs},
+			{Ability: "editing", Verified: true},
+		}}
+		v.projectHints(DirectoryHint{Editing: true})
+		require.Len(t, v.Abilities, 1+len(orgs))
+		require.Equal(t, "editing", v.Abilities[len(orgs)].Ability)
+	}
+}
+
 func TestAccountAbilitiesRetainsUnpricedBailianImageOnlyDirectoryHint(t *testing.T) {
 	const owner, model = cred.PlatformOwner, "future"
 	conn := ai.ScopedCommandID("uc-", "fixture", owner, "operator", "one")
@@ -127,5 +139,20 @@ func TestAccountAbilitiesRetainsUnpricedBailianImageOnlyDirectoryHint(t *testing
 	require.NoError(t, err)
 	require.False(t, v.Text)
 	require.Equal(t, []AccountAbility{{Ability: "generation", Reason: "unsupported-protocol", Organizations: []string{}}}, v.Abilities)
+	// Losing a hint is not evidence for a text or vision endpoint.
+	s.DirectoryHint = nil
+	v, err = s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+	require.NoError(t, err)
+	require.False(t, v.Text)
+	require.Empty(t, v.Abilities)
+	s.TextTests.rates = testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Empty(t, r.Header.Get("Authorization"))
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}))
+	v, err = s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+	require.NoError(t, err)
+	require.True(t, v.PriceUnavailable)
+	require.False(t, v.Text)
+	require.Empty(t, v.Abilities)
 	require.Zero(t, account.reads.Load())
 }

@@ -162,6 +162,7 @@ func TestFixedMiniFormalDiagnostic(t *testing.T) {
 		}
 		req := httptest.NewRequest(method, modelRouteBase+part, bytes.NewReader(body)).WithContext(callCtx)
 		req.Header.Set("Authorization", "Bearer synthetic-fixture")
+		req.Header.Set("X-Expected-Member-ID", member)
 		if key != "" {
 			req.Header.Set("Idempotency-Key", key)
 			req.Header.Set("Content-Type", "application/json")
@@ -362,11 +363,53 @@ func TestFixedMiniFormalDiagnostic(t *testing.T) {
 	require.Equal(t, 404, code, "UNKNOWN under v2 never switches to a v1 send")
 	require.EqualValues(t, 4, sends.Load())
 	restore()
+	// The ordinary configuration no longer installs the old paid diagnostic.
+	// Its original receipts are still readable, including an unresolved one.
+	noNetwork := platformProbeRoundTrip(func(*http.Request) (*http.Response, error) {
+		t.Fatal("a history lookup cannot access credentials, prices or a provider")
+		return nil, nil
+	})
+	deployment := qualified.TextTestConfig{Version: "ordinary-tests", Source: "official-public-v1", From: now.Add(-time.Hour), Until: now.Add(time.Hour),
+		Operator: qualified.PlatformOpenAITextProbeOperator{Organization: org, Project: project, Actor: user, Member: member},
+		Accounts: []qualified.TextTestAccount{{ConnectionID: conns[1], Provider: "openai", CredentialRevision: 1}}}
+	ordinary, e := qualified.NewTextTests(deployment, ledger, f.channels, noNetwork, noNetwork)
+	require.NoError(t, e)
+	f.platform.OpenAIFixedMiniDiagnostic = nil
+	f.platform.TextTests = ordinary
+	count := secretReads.Load()
+	code, saved := read(1, keyB)
+	require.Equal(t, 200, code)
+	require.Equal(t, doneB, saved)
+	require.Nil(t, saved.Offer)
+	code, oldUnknown := read(4, keyUnknown)
+	require.Equal(t, 200, code)
+	require.Equal(t, orig, oldUnknown)
+	code, _ = read(1, keyUnknown)
+	require.Equal(t, 404, code)
+	code, _ = read(1, "")
+	require.Equal(t, 404, code)
+	code, _ = hit(ctx, "POST", path(1), keyB, cmd(b))
+	require.Equal(t, 409, code)
+	viewer.UserID = "different-admin"
+	code, _ = read(1, keyB)
+	require.Equal(t, 403, code)
+	viewer.UserID = user
+	loader.grants = nil
+	code, _ = read(1, keyB)
+	require.Equal(t, 403, code)
+	loader.grants = []authidentity.OrganizationGrant{grant}
+	require.Equal(t, count, secretReads.Load())
+	f.platform.OpenAIFixedMiniDiagnostic = probe
+	f.platform.TextTests = nil
 	code, _ = hit(ctx, "POST", path(4), uuid.NewString(), cmd(aa))
 	require.Equal(t, 404, code)
 	rotated, e := f.management.Publish(ctx, cred.PlatformOwner, user, conns[4], uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: 1, APIKey: synthetic})
 	require.NoError(t, e)
 	require.EqualValues(t, 2, rotated.Connection.Revision)
+	f.platform.TextTests = ordinary
+	code, _ = read(4, keyUnknown)
+	require.Equal(t, 404, code)
+	f.platform.TextTests = nil
 	code, _ = read(4, keyUnknown)
 	require.Equal(t, 404, code)
 	_, fresh := read(5, "")

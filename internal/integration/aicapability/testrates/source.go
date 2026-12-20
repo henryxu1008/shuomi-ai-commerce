@@ -42,26 +42,27 @@ const untieredInputLimit int64 = 1_000_000_000
 // Keep a tentative parser result private until the entire observation
 // (including the model page and the final authorization check) is valid.
 type priceScope struct {
-	inputs     openAIInputs
+	modalities openAIModalities
 	maxInput   int64
 	sharedMode bool
 	vision     bool
 }
 
 type book struct {
-	openAIInputs map[string]openAIInputs
-	images       imageDirectory
-	fetching     sync.Mutex
-	mediaSheet   []byte // Immutable public document. Writers hold fetching and mu.
-	mediaAt      time.Time
-	mu           sync.RWMutex
-	rows         map[string]Observation
-	digest       [sha256.Size]byte
-	publicDetail [sha256.Size]byte
-	public       map[string]Observation
-	hints        map[string]DirectoryHint
-	freshUntil   time.Time
-	candidates   []string
+	openAIModalities map[string]openAIModalities
+	bailianVision    map[string]bool
+	images           imageDirectory
+	fetching         sync.Mutex
+	mediaSheet       []byte // Immutable public document. Writers hold fetching and mu.
+	mediaAt          time.Time
+	mu               sync.RWMutex
+	rows             map[string]Observation
+	digest           [sha256.Size]byte
+	publicDetail     [sha256.Size]byte
+	public           map[string]Observation
+	hints            map[string]DirectoryHint
+	freshUntil       time.Time
+	candidates       []string
 }
 type Catalog struct {
 	client *http.Client
@@ -135,7 +136,9 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.openAIInputs, model)
+	if b.openAIModalities[model].detail != digest {
+		delete(b.openAIModalities, model)
+	}
 	for k, old := range b.rows {
 		if old.PublicModel == model && old.Detail != digest {
 			delete(b.rows, k)
@@ -217,11 +220,17 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		}
 		r.Detail = sha256.Sum256(detail)
 		b.invalidateOpenAI(name, r.Detail)
-		snapshot, supported := parseOpenAI(detail).imageSnapshot(name, ability, tokens)
+		md := parseOpenAI(detail)
+		snapshot, supported := md.imageSnapshot(name, ability, tokens)
 		if !supported || model != name && model != snapshot {
 			return r, "unsupported-protocol"
 		}
 		r.Snapshot, r.ImageTokens, ok = snapshot, tokens, true
+		// A verified default snapshot also classifies the exact dated ID.
+		// The other endpoint must be explicitly present on this same page.
+		scope.modalities.snapshot = snapshot
+		scope.modalities.abilities.Generation = md.endpoint("Image generation", "`v1/images/generations`")
+		scope.modalities.abilities.Editing = md.endpoint("Image edit", "`v1/images/edits`")
 	} else if provider == "openai" {
 		row, found := scope.openAIPrice(doc, model)
 		if !found || !openAISlug.MatchString(row.Model) {
@@ -251,8 +260,9 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 					return r, why
 				}
 				r.Detail = sha256.Sum256(detail)
-				b.invalidateBailianVision(r.Detail)
-				ok = bailianVisionSupported(detail, model)
+				supported := bailianVisionModels(detail)
+				b.observeBailianVision(r.Detail, supported)
+				ok = supported[model]
 			}
 		}
 	} else {
@@ -279,11 +289,12 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		return r, "price-unavailable"
 	}
 	r.EnterpriseMaxInput, r.EnterpriseSharedMode = scope.maxInput, scope.sharedMode
-	if scope.inputs.snapshot != "" {
-		if b.openAIInputs == nil {
-			b.openAIInputs = make(map[string]openAIInputs)
+	if scope.modalities.snapshot != "" {
+		if b.openAIModalities == nil {
+			b.openAIModalities = make(map[string]openAIModalities)
 		}
-		b.openAIInputs[r.PublicModel] = scope.inputs
+		scope.modalities.detail = r.Detail
+		b.openAIModalities[r.PublicModel] = scope.modalities
 	}
 	b.rows[rateKey(model, ability)] = r
 	return r, ""

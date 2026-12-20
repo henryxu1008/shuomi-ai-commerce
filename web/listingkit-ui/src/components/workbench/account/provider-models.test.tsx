@@ -355,3 +355,18 @@ it("shows a missing rate when the selected capability has no matching price in t
  expect(item).toHaveTextContent("暂无公开参考价");
  expect(item).not.toHaveTextContent(/百万 token|¥0\.1/);
 });
+
+it.each([true,false])("uses the scoped account check for Bailian without fetching a directory (%s)",async platform=>{
+ const owner=platform?platformOwner:organizationId;
+ const target={...connection,provider:"bailian",organizationId:owner,registration:{...connection.registration!,organizationId:owner,
+  template:platform?"platform-bailian-text-setup-v1" as const:"enterprise-bailian-beijing-catalog-v1" as const}};
+ const fetch=vi.fn(async()=>reply("metadata-only"));
+ vi.stubGlobal("fetch",fetch);
+ render(<ProviderTools {...props} platform={platform} mode={platform?"toolbar-check":"account-check"} connection={target}/>);
+ const button=screen.getByRole("button",{name:platform?"核对连接设置":"配置检查"});
+ expect(button).toBeEnabled();
+ expect(fetch).not.toHaveBeenCalled();
+ await userEvent.setup().click(button);
+ expect(await screen.findByText(/已核对启用状态/)).toBeVisible();
+ expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/model-route-pricing/"+(platform?"platform-channels":"managed-channels")+"/"+connectionId+"/configuration-check",expect.objectContaining({method:"POST",body:JSON.stringify({expectedMemberId:member,expectedRevision:revision})}));
+});

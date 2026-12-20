@@ -77,6 +77,17 @@ export function PlatformFixedMiniTest({scope,member,connectionId,revision,disabl
   }
   let key:string|undefined;
   try{
+   if(historyOnly){
+    const saved=miniKey.safeParse(localStorage.getItem(slot));
+    if(!saved.success){setMessage("此浏览器没有有效的历史测试编号。");return}
+    const result=validate(await read(saved.data),saved.data);
+    if(result.offer||result.status==="ready")throw new Error();
+    const summary=describeMini(result);
+    setMessage((summary===pending?"原请求已记录，结果仍待核实。":summary)+
+     (result.checkedAt?" 测试时间 "+new Date(result.checkedAt).toLocaleString("zh-CN")+"。":"")+
+     (result.usage?" 输入 "+result.usage.input+"、输出 "+result.usage.output+" token。":""));
+    return;
+   }
    if(!navigator.locks){setMessage("请在支持安全连接的浏览器中打开测试页面。");return}
    await navigator.locks.request(slot,{ifAvailable:true},async lock=>{
    if(signal.aborted)return;
@@ -85,7 +96,6 @@ export function PlatformFixedMiniTest({scope,member,connectionId,revision,disabl
     key=miniKey.parse(saved);setOriginal(true);
     setMessage(describeMini(validate(await read(key),key)));return;
    }
-   if(historyOnly)return;
    if(!lock){setMessage("另一个页面正在测试，请稍后查看结果。");return}
    if(original){setMessage(pending);return}
    const quote=validate(await read());
@@ -112,6 +122,13 @@ export function PlatformFixedMiniTest({scope,member,connectionId,revision,disabl
   }catch(error){
    if(signal.aborted)return;
    const code=error instanceof ModelRouteError?error.code:"";
+   if(historyOnly){
+    const status=error instanceof ModelRouteError?error.status:0;
+    setMessage(status===401?"请重新登录后查看。":status===403?"当前账号没有查看测试历史的权限。":
+     status===404?"未找到与当前账号和测试编号匹配的历史记录。":
+     status===409?"账号设置已变化，请刷新后查看。":"暂时无法读取测试历史，请稍后重试。");
+    return;
+   }
    setMessage(code==="FORBIDDEN"?"当前账号没有测试权限。":code==="AUTHENTICATION_REQUIRED"?"请重新登录后查看。":
     key?pending:code==="NOT_FOUND"?"平台尚未启用此型号的测试。":code==="CONFLICT"?"账号设置已变化，请刷新页面。":
     error instanceof DOMException?"请允许浏览器保存测试编号后再试。":"暂时无法连接测试服务，未发送测试消息。");

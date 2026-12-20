@@ -1,6 +1,7 @@
 "use client";
 
 import {useEffect,useRef,useState} from "react";
+import {useDeferredModelCategories} from "./model-abilities";
 import {useManagedChannels} from "./model-workspace-data";
 import Link from "next/link";
 import {ArrowLeft,PencilLine} from "lucide-react";
@@ -62,6 +63,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const [freshKey,setFreshKey]=useState<{connectionId:string;revision:string;member:string}>();
  const [directorySearch,setDirectorySearch]=useState("");
  const [category,setCategory]=useState<ModelCategory>("all");
+ useDeferredModelCategories(scope,"enterprise",category);
  const adding=useRef<HTMLButtonElement>(null);
  const detail=useRef<HTMLHeadingElement>(null);
  const controller=useRef<AbortController|null>(null);
@@ -255,7 +257,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
    overviewLink={!providerRoute} searchHref={searchHref} add={canSave?()=>open("create"):undefined} select={id=>selectChannel(id)}/>
   {feedback}
  </>;
- const tools=selectedChannel&&!isBailian&&<ProviderTools mode={textProvider?"account-check":undefined} compact={providerWorkspace||!!providerRoute} scope={scope}
+ const tools=selectedChannel&&<ProviderTools mode={textProvider||isBailian?"account-check":undefined} compact={providerWorkspace||!!providerRoute} scope={scope}
      member={memberId===testMemberId?memberId:""} connection={selectedChannel} operations={query.data?.providerOperations}
      disabled={locked} registered={selectedChannel.models.map(model=>{
       const status=activeBinding?.bindingId===model.id?bindingStatus:undefined;

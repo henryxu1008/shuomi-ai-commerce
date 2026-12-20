@@ -235,9 +235,7 @@ func (p *FixedMiniDiagnostic) miniReceipt(ctx context.Context, op PlatformOpenAI
 		return view, true, nil
 	}
 	ev := f.PlatformVerification
-	if ev == nil || ev.OpenAI == nil || ev.OpenAI.Mini == nil || ev.OpenAI.Purpose != miniPurpose || ev.ConnectionID != t.meta.ConnectionID || f.ModelID != miniModel ||
-		f.UserID != op.Actor || f.MemberID != op.Member || ev.OpenAI.Mini.Project != op.Project || ev.OpenAI.Mini.RequestKey != key ||
-		offer != "" && ev.OpenAI.Mini.OfferID != offer || ev.Reference != p.reference(t.openAITextTarget) || ev.OpenAI.Mini.RegistrationRevision != t.registration.Revision {
+	if !matchesMiniReceipt(f, op, t, key) || offer != "" && ev.OpenAI.Mini.OfferID != offer || ev.Reference != p.reference(t.openAITextTarget) {
 		return view, true, d.ErrNotFound
 	}
 	if failure := ev.OpenAI.Mini.CountFailure; failure != "" {
@@ -254,9 +252,81 @@ func (p *FixedMiniDiagnostic) miniReceipt(ctx context.Context, op PlatformOpenAI
 	return renderOpenAITextProbeFact(view, f, nil)
 }
 
+func matchesMiniReceipt(f aicapability.InvocationRecord, op PlatformOpenAITextProbeOperator, t fixedMiniTarget, key string) bool {
+	ev := f.PlatformVerification
+	return ev != nil && ev.OpenAI != nil && ev.OpenAI.Mini != nil && ev.OpenAI.Purpose == miniPurpose &&
+		ev.ConnectionID == t.meta.ConnectionID && ev.EndpointSHA == t.meta.EndpointDigest && f.CredentialReference == t.meta.Reference &&
+		ev.OpenAI.CredentialRevision == t.meta.Revision && ev.OpenAI.Mini.RegistrationRevision == t.registration.Revision &&
+		f.TenantID == op.Organization && f.UserID == op.Actor && f.MemberID == op.Member && ev.OpenAI.Mini.Project == op.Project &&
+		ev.OpenAI.Mini.RequestKey == key && f.ModelID == miniModel
+}
+
+// A retained receipt belongs to the original publication. The ordinary test
+// service cannot issue an old offer or confer current eligibility from it.
+func (s *PlatformChannels) originalMiniReceipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, key string, authorize func(context.Context) bool) (PlatformOpenAITextProbeView, error) {
+	var zero PlatformOpenAITextProbeView
+	tests := s.TextTests
+	allowed := func() bool {
+		if !s.openAIProbeActor(op, authorize, ctx) || s.TextTests != tests || tests.cfg.Operator != op {
+			return false
+		}
+		p := s.OpenAIFixedMiniDiagnostic
+		return p == nil || p.activation == nil || p.activation.Operator == op && p.activation.ConnectionID == conn
+	}
+	if !allowed() {
+		return zero, ErrModelQueryForbidden
+	}
+	if key == "" {
+		return zero, d.ErrNotFound
+	}
+	if !aicapability.ValidOpenAIFixedMiniRequestKey(key) {
+		return zero, d.ErrInvalid
+	}
+	t, err := s.miniTarget(ctx, conn)
+	if err != nil {
+		return zero, err
+	}
+	if tests.ledger == nil {
+		return zero, d.ErrUnavailable
+	}
+	f, found, err := tests.ledger.FindOpenAITextProbe(ctx, op.Organization, aicapability.OpenAIFixedMiniInvocationID(conn))
+	if err != nil {
+		return zero, err
+	}
+	current, e := s.miniTarget(ctx, conn)
+	if !allowed() {
+		return zero, ErrModelQueryForbidden
+	}
+	if e != nil || !sameFixedMini(t, current) {
+		return zero, d.ErrConflict
+	}
+	if !found || !matchesMiniReceipt(f, op, t, key) {
+		return zero, d.ErrNotFound
+	}
+	ev := f.PlatformVerification
+	t.model.Version = ev.OpenAI.ModelRevision
+	if ev.Reference != aicapability.OpenAIFixedMiniReference(conn, t.meta.Reference, t.meta.EndpointDigest, t.model.Version) {
+		return zero, d.ErrNotFound
+	}
+	view := miniView(t)
+	view.MiniProtocol = f.PromptVersion
+	if failure := ev.OpenAI.Mini.CountFailure; failure != "" {
+		view.Status, view.Reason = "failed", failure
+		return view, nil
+	}
+	view, _, err = renderOpenAITextFact(view, f, nil, false)
+	return view, err
+}
+
 func (s *PlatformChannels) FixedMiniTextDiagnostic(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, key string, input *FixedMiniInput, authorize func(context.Context) bool) (PlatformOpenAITextProbeView, error) {
 	if !s.openAIProbeActor(op, authorize, ctx) {
 		return PlatformOpenAITextProbeView{}, ErrModelQueryForbidden
+	}
+	if s.TextTests != nil {
+		if input != nil {
+			return PlatformOpenAITextProbeView{}, d.ErrConflict
+		}
+		return s.originalMiniReceipt(ctx, op, conn, key, authorize)
 	}
 	p := s.fixedMiniProbe()
 	if p == nil {

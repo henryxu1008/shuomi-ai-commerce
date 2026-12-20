@@ -4,7 +4,7 @@ import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Boxes,LayoutGrid,Settings2,ShieldCheck} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {openAIQueryModel,isPlatformTextSetupTemplate,providerResult,type ManagedConnection,type ProviderOperations,type ProviderResult} from "@/lib/contracts/channel-credentials";
+import {openAIQueryModel,providerResult,type ManagedConnection,type ProviderOperations,type ProviderResult} from "@/lib/contracts/channel-credentials";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {platformTextModelId} from "@/lib/contracts/platform-model-channels";
@@ -67,7 +67,7 @@ function ProviderSession({scope,member,connection,platform,operations,registered
  const profile=documentedProviderServices(reg?.template);
  const owner=platform?"platform-model-channel-owner":scope.organizationId;
  const canCheck=!!operations&&!!member&&scope.organizationId!=="platform-model-channel-owner"&&
-  connection.organizationId===owner&&reg?.organizationId===owner&&reg.connectionId===connection.connectionId&&!isPlatformTextSetupTemplate(reg.template);
+  connection.organizationId===owner&&reg?.organizationId===owner&&reg.connectionId===connection.connectionId;
  const target=operations?.directoryTarget,maintenance=operations?.directoryNeedsMaintenance;
  const official=(reg?.template==="openai-mini-v1"||platform&&reg?.template==="openai-responses-v1")&&
   connection.provider==="openai"&&connection.channel==="openai-direct"&&connection.baseUrl==="https://api.openai.com/v1"&&connection.region==="global";
@@ -103,8 +103,8 @@ function ProviderSession({scope,member,connection,platform,operations,registered
    const status=err instanceof ModelRouteError?err.status:0;
    setStale([401,403,404,409].includes(status));
    setError(status===401?mode==="picker"?"登录状态已失效，请重新登录后再试。":"权限已变化，请重新打开设置。":
-    status===403?list&&(mode==="directory"||mode==="picker")?"当前登录账号没有读取此渠道型号的权限。":"权限已变化，请重新打开设置。":
-    status===409||status===404?"渠道或读取权限已变更，请刷新后再试。":"暂时无法读取型号目录，请稍后重试。");
+    status===403?list?"当前登录账号没有读取此渠道型号的权限。":"权限已变化，请重新打开设置。":
+    status===409||status===404?"渠道或读取权限已变更，请刷新后再试。":list?"暂时无法读取型号目录，请稍后重试。":"暂时无法核对连接设置，请稍后重试。");
   }finally{
    if(request.current===controller){setBusy(undefined);request.current=null}
   }

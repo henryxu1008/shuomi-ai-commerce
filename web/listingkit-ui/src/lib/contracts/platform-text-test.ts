@@ -33,7 +33,7 @@ const result=z.strictObject({
   !v.images&&v.reason!=="probe_image_budget_exceeded"&&v.reason!=="image-spend-stopped")&&
  (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
   (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));
-export const textTestReply=miniReply.extend({result}).refine(v=>!v.result.newTestAfter||!!v.requestKey);
+export const textTestReply=z.strictObject({...miniReply.shape,result}).refine(v=>!v.result.newTestAfter||!!v.requestKey);
 export type TextTestResult=z.infer<typeof result>;
 
 export function textTestSearch(params:URLSearchParams){

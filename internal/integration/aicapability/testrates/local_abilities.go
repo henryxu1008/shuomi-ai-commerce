@@ -2,14 +2,16 @@ package testrates
 
 import (
 	"context"
+	"crypto/sha256"
 	"time"
 )
 
-// Retain only publicly named input modalities from the existing detail read.
+// Retain only publicly named modalities from the existing detail read.
 // An alias matches its published default snapshot, never a guessed date.
-type openAIInputs struct {
-	snapshot string
-	vision   bool
+type openAIModalities struct {
+	snapshot  string
+	detail    [sha256.Size]byte
+	abilities DirectoryHint
 }
 
 func (b *book) keepSheet(doc []byte, start time.Time) {
@@ -44,13 +46,12 @@ func (c *Catalog) LocalAbilities(ctx context.Context, provider string, models []
 		}
 		h.Generation = h.Generation || images.rows[rateKey(id, "generation")].Valid()
 		h.Editing = h.Editing || images.rows[rateKey(id, "editing")].Valid()
-		if _, ok := b.rows[rateKey(id, "vision")]; ok {
-			h.Vision = true
+		if b.bailianVision[id] {
+			h.Text, h.Vision = true, true
 		}
-		for slug, inputs := range b.openAIInputs {
-			if id == slug || id == inputs.snapshot {
-				h.Text = true
-				h.Vision = h.Vision || inputs.vision
+		for slug, details := range b.openAIModalities {
+			if id == slug || id == details.snapshot {
+				h = h.Merge(details.abilities)
 			}
 		}
 		if h != (DirectoryHint{}) {
@@ -81,7 +82,10 @@ func (c *Catalog) LocalAbilities(ctx context.Context, provider string, models []
 		var scope priceScope
 		if provider == "openai" {
 			if _, ok := candidates[id]; ok {
-				h.Generation, h.Editing = true, true
+				// A verified endpoint list narrows the general image tariff.
+				if !h.Generation && !h.Editing {
+					h.Generation, h.Editing = true, true
+				}
 			} else if p, ok := scope.openAIRow(md, id); ok && p.Model == id {
 				h.Text = true
 			}

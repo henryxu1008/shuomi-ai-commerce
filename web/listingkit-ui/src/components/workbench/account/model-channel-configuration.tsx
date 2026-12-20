@@ -13,7 +13,7 @@ import {preferenceOrigin} from "./platform-model-preference-origin";
 import {PlatformModelPreferencesEditor} from "./platform-model-preferences-editor";
 import {PreferencesForm} from "./platform-model-preferences-form";
 import {PlatformFixedMiniTest} from "./platform-fixed-mini-test";
-import {ModelAbilities} from "./model-abilities";
+import {ModelAbilities,useDeferredModelCategories} from "./model-abilities";
 import {formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {PlatformTextTest} from "./platform-text-test";
@@ -1294,6 +1294,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
  imagePurpose?:"generation"|"planning";onManageImagePrices?:()=>void;disabled?:boolean;initialTextView?:"models"|"channels";workspace?:boolean;providerRoute?:ProviderWorkspaceRoute;
  renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
 }) {
+ useDeferredModelCategories(scope,"platform",category);
  const list=useQuery({queryKey:["model-services",scope,"platform-channels"],queryFn:({signal})=>readWorkspace(scope,"/platform-channels",platformChannelList,{signal}),retry:false,gcTime:0});
  const price=useQuery({queryKey:["model-services",scope,"prices"],queryFn:({signal})=>modelRouteRequest(scope,"/platform-prices",routeCurrent,{signal}),enabled:!!list.data,retry:false,gcTime:0});
  const [imageProvider,setImageProvider]=useState<"openai"|"grsai">(imageService==="grsai"?"grsai":"openai");
@@ -1901,7 +1902,8 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
  const canAddBailianDraft=!!providerRoute&&!!row?.bailianChatDrafts?.canRegister&&!!(row.textProvider||row.bailianChatDrafts.directoryAvailable)&&list.data.canWrite&&!!member&&!!connection?.enabled&&connection.keyPresent;
  const canAddModel=canAddBailianDraft||textWrite&&!!connection?.keyPresent&&(canAddDraft||canRegisterHere&&textModels.length<32);
  const registrationHint=row?.bailianChatDrafts?.canRegister&&!row.textProvider&&!row.bailianChatDrafts.directoryAvailable?"当前账号尚未开放百炼目录，暂时无法添加型号。":
-  grsai?"当前渠道尚未开放型号目录，暂时无法添加型号。":preset||canAddModel?undefined:row?.registeredText?.unavailable?
+  grsai?"当前渠道尚未开放型号目录，暂时无法添加型号。":preset||canAddModel?undefined:row?.modelDraft?.unavailable&&!row.registeredText?
+  "暂时无法读取待核验型号，已有型号不受影响。":row?.registeredText?.unavailable?
   "暂时无法读取新增型号，已有型号不受影响。":!connection?.enabled?"此渠道已停用，暂不能添加型号。":
   !connection.keyPresent?"此渠道还没有保存服务密钥。":
   !textWrite?"当前账号没有添加型号的权限。":

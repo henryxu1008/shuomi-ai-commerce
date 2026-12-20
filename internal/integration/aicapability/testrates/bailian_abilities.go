@@ -75,9 +75,12 @@ func bailianImages(doc []byte) map[string]int64 {
 	return result
 }
 
-func (b *book) invalidateBailianVision(digest [sha256.Size]byte) {
+func (b *book) observeBailianVision(digest [sha256.Size]byte, models map[string]bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Replace the full public specification, including removals. It does not
+	// carry or renew the per-model price kept in rows.
+	b.bailianVision = models
 	for k, old := range b.rows {
 		if old.Detail != ([sha256.Size]byte{}) && old.Detail != digest {
 			delete(b.rows, k)
@@ -87,16 +90,16 @@ func (b *book) invalidateBailianVision(digest [sha256.Size]byte) {
 
 // For models outside the dedicated VL pricing section require the public
 // image-input specification, not just a text price or an ID pattern.
-func bailianVisionSupported(doc []byte, model string) bool {
+func bailianVisionModels(doc []byte) map[string]bool {
 	body := string(doc)
 	if !strings.HasPrefix(body, "# 文本生成与视觉理解\n") {
-		return false
+		return nil
 	}
 	root, err := html.Parse(strings.NewReader(body))
 	if err != nil {
-		return false
+		return nil
 	}
-	found := false
+	found := map[string]bool{}
 	for n := range root.Descendants() {
 		if n.Type != html.ElementNode || n.Data != "table" {
 			continue
@@ -108,7 +111,7 @@ func bailianVisionSupported(doc []byte, model string) bool {
 		count, pixels, input, output := -1, -1, -1, -1
 		for i, h := range rows[0] {
 			if h.Data != "th" {
-				return false
+				return nil
 			}
 			switch bailianCell(h) {
 			case "最大图片数":
@@ -125,25 +128,31 @@ func bailianVisionSupported(doc []byte, model string) bool {
 			continue
 		}
 		for _, row := range rows[1:] {
-			if bailianCell(row[0]) != model {
+			id := bailianCell(row[0])
+			if !validPublicID(id) {
 				continue
 			}
+			// A contradictory row invalidates that ID even across tables.
+			if valid, seen := found[id]; seen && !valid {
+				continue
+			}
+			found[id] = false
 			size, err := strconv.ParseUint(bailianCell(row[count]), 10, 32)
 			if err != nil || size < 1 || row[count].Data != "td" {
-				return false
+				continue
 			}
 			if input >= 0 || output >= 0 {
 				if input < 1 || output < 1 || bailianCell(row[output]) != "文本" {
-					return false
+					continue
 				}
 				m := bailianCell(row[input])
 				if m != "文本、图像、视频" && m != "文本、图像" {
-					return false
+					continue
 				}
 			} else if pixels < 1 || bailianTokenCount(bailianCell(row[pixels])) < 1 {
-				return false
+				continue
 			}
-			found = true
+			found[id] = true
 		}
 	}
 	return found

@@ -190,7 +190,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
     ("ability" in r?r.ability:undefined)!==(sent&&"ability" in sent?sent.ability:url.searchParams.get("ability")??undefined)||
     r.model!==(sent?.model??url.searchParams.get("model"))||
     (key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable")||
-    sent&&(sent.modelVersion!==r.modelVersion||sent.credentialRevision!==r.credentialRevision))throw new Error();
+    sent&&("miniProtocol" in r&&r.miniProtocol==="openai-platform-fixed-mini-chat-completions-v1"||sent.modelVersion!==r.modelVersion||sent.credentialRevision!==r.credentialRevision))throw new Error();
    return Response.json(reply,{headers:{"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(openAIProbe){

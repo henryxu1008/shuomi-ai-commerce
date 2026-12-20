@@ -14,7 +14,7 @@ const env={
 };
 Object.assign(process.env,env);
 export default defineConfig({
- testDir:".",testMatch:["enterprise-business-models-isolated.spec.ts","model-settings-workspace-isolated.spec.ts","enterprise-text-provider-isolated.spec.ts"],workers:1,reporter:[["line"]],
+ testDir:".",testMatch:["enterprise-business-models-isolated.spec.ts","model-settings-workspace-isolated.spec.ts","enterprise-text-provider-isolated.spec.ts","platform-provider-inline-isolated.spec.ts"],workers:1,reporter:[["line"]],
  outputDir:path.resolve(root,"../../.local/enterprise-business-models-proof/browser"),timeout:160000,
  use:{baseURL,actionTimeout:12000,screenshot:"only-on-failure",trace:"retain-on-failure"},
  webServer:{command:"node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port "+port,

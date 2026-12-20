@@ -195,6 +195,10 @@ func (m modelRoutePricingModule) serveFixedMiniDiagnostic(c *gin.Context, id aut
 			return
 		}
 		key = q.Get("requestKey")
+		if m.services.PlatformChannels.Service.TextTests != nil && (len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID) {
+			modelRouteFailure(c, errModelRouteForbidden)
+			return
+		}
 	} else {
 		key = c.GetHeader("Idempotency-Key")
 		if len(c.Request.Header.Values("Idempotency-Key")) != 1 || !aicapability.ValidOpenAIFixedMiniRequestKey(key) {
