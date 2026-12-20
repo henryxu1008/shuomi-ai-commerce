@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -102,6 +103,21 @@ func TestDirectoryHintsNeverGrantAbilitiesOrTreatImageAsText(t *testing.T) {
 	}
 }
 
+func TestDetailKeepsOnlyConfirmedEndpointAndExistingGrants(t *testing.T) {
+	unconfirmed := AccountAbilities{Abilities: []AccountAbility{{Ability: "editing", Reason: "unsupported-protocol"}, {Ability: "generation", Reason: "price-missing"}}}
+	unconfirmed.projectHints(DirectoryHint{})
+	require.Empty(t, unconfirmed.Abilities)
+	for _, orgs := range [][]string{{}, {"org"}} {
+		v := AccountAbilities{Abilities: []AccountAbility{
+			{Ability: "generation", Reason: "unsupported-protocol", Organizations: orgs},
+			{Ability: "editing", Verified: true},
+		}}
+		v.projectHints(DirectoryHint{Editing: true})
+		require.Len(t, v.Abilities, 1+len(orgs))
+		require.Equal(t, "editing", v.Abilities[len(orgs)].Ability)
+	}
+}
+
 func TestAccountAbilitiesRetainsUnpricedBailianImageOnlyDirectoryHint(t *testing.T) {
 	const owner, model = cred.PlatformOwner, "future"
 	conn := ai.ScopedCommandID("uc-", "fixture", owner, "operator", "one")
@@ -127,5 +143,59 @@ func TestAccountAbilitiesRetainsUnpricedBailianImageOnlyDirectoryHint(t *testing
 	require.NoError(t, err)
 	require.False(t, v.Text)
 	require.Equal(t, []AccountAbility{{Ability: "generation", Reason: "unsupported-protocol", Organizations: []string{}}}, v.Abilities)
+	// Losing a hint is not evidence for a text or vision endpoint.
+	s.DirectoryHint = nil
+	v, err = s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+	require.NoError(t, err)
+	require.False(t, v.Text)
+	require.Empty(t, v.Abilities)
+	s.TextTests.rates = testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Empty(t, r.Header.Get("Authorization"))
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}))
+	v, err = s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+	require.NoError(t, err)
+	require.True(t, v.PriceUnavailable)
+	require.False(t, v.Text)
+	require.Empty(t, v.Abilities)
+	require.Zero(t, account.reads.Load())
+}
+
+func TestPresetDetailOnlyUsesPublicSourcesForCurrentApprovedAccounts(t *testing.T) {
+	const owner, model, template = cred.PlatformOwner, "next-model", "google-gemini-content-v1"
+	profile, ok := providerpreset.PlatformTextProfile(template)
+	require.True(t, ok)
+	conn := ai.ScopedCommandID("uc-", "approved", owner, "operator", "id")
+	m := cred.Metadata{OrganizationID: owner, ConnectionID: conn, Account: "default", Provider: profile.BillingService, Channel: template, Region: profile.Region, BaseURL: profile.BaseURL(), Enabled: true, KeyPresent: true, Revision: 1}.WithIdentity()
+	account := &scopedDirectoryAccount{meta: m, reg: cred.Registration{OrganizationID: owner, ConnectionID: conn, Template: template, Name: "fixture", Revision: 1}}
+	accounts := &scopedDirectoryStore{owner: account}
+	rev := d.Revision{Scope: d.PlatformRegisteredTextScope(conn), ID: "model-v1", SchemaVersion: 1}
+	rev.Payload.PlatformRegisteredTextCredentialRevision = 1
+	rev.Payload.PlatformChannel = &d.PlatformChannel{ConnectionID: conn, TextModels: []d.PlatformTextModel{{PlatformTextModelInput: d.PlatformTextModelInput{Model: model}, Version: rev.ID, PublicationVersion: "published"}}}
+	op := PlatformOpenAITextProbeOperator{"ops", "project", "actor", "member"}
+	now := time.Now()
+	cfg := TextTestConfig{Operator: op, UnifiedText: true, EnterpriseRates: true, From: now.Add(-time.Hour), Until: now.Add(time.Hour)}
+	reads := 0
+	docs := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		reads++
+		require.Empty(t, r.Header.Get("Authorization"))
+		require.Empty(t, r.Header.Get("X-Goog-Api-Key"))
+		return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})
+	s := PlatformChannels{ProjectID: op.Project, MaintainerOrganization: op.Organization, Reader: &bailianVerificationFixture{heads: map[d.Scope]d.Revision{rev.Scope: rev}},
+		Catalog: &SharedCatalog{Managed: &ManagedDefinitions{Metadata: accounts, Registrations: accounts}, Now: func() time.Time { return now }}, TextTests: &TextTests{cfg: cfg, rates: testrates.New(docs)}}
+	read := func() {
+		_, err := s.AccountAbilities(t.Context(), op, conn, model, false, func(context.Context) bool { return true })
+		require.NoError(t, err)
+	}
+	read()
+	require.Zero(t, reads, "not enrolled")
+	s.FixedMiniPurposes = &FixedMiniPurposes{"enterprise", conn, 1, "mini"}
+	now = cfg.Until
+	read()
+	require.Zero(t, reads, "expired")
+	now = cfg.From
+	read()
+	require.Positive(t, reads)
 	require.Zero(t, account.reads.Load())
 }

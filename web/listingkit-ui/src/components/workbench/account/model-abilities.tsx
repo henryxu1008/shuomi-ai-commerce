@@ -1,7 +1,7 @@
 "use client";
 
-import {useRef,useState,type ReactNode} from "react";
-import {useQuery} from "@tanstack/react-query";
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
@@ -52,9 +52,30 @@ function terms(owned:boolean,row:AbilityItem,currency:string){
 
 // The owner is determined by the endpoint. Only read the selected model,
 // never run a test or change an enterprise selection on a query refresh.
+const inventoryKey=(scope:ModelRouteScope,owner:Target["owner"])=>[
+ "model-services",scope,owner==="enterprise"?"managed-channels":"platform-channels",
+];
+
+// Refresh the local inventory after leaving the unknown-only list. Updating
+// it in place could select and inspect the next unknown model automatically.
+export function useDeferredModelCategories(scope:ModelRouteScope,owner:Target["owner"],category:ModelCategory){
+ const client=useQueryClient();
+ const previous=useRef(category);
+ useEffect(()=>{
+  const leaving=previous.current==="unknown"&&category!=="unknown";
+  previous.current=category;
+  const queryKey=inventoryKey(scope,owner);
+  if(leaving&&client.getQueryState(queryKey)?.isInvalidated)
+   void client.refetchQueries({queryKey,exact:true,type:"active"},{cancelRefetch:false});
+ },[client,scope,owner,category]);
+}
+
 export function ModelAbilities({children,heading,category="all",...target}:Props){
  const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,currency,renderAccess}=target;
  const owned=owner==="enterprise";
+ const client=useQueryClient();
+ const activeCategory=useRef(category);
+ useLayoutEffect(()=>{activeCategory.current=category},[category]);
  const path=(owned?"/managed-channels/":"/platform-channels/")+connectionId+"/abilities";
  const baseHeaders={"X-Expected-Member-ID":member};
  const query=useQuery<AbilitiesReply>({
@@ -70,6 +91,15 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
    if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||
     reply.connectionId!==connectionId||reply.model!==model||reply.modelVersion!==modelVersion||reply.credentialRevision!==revision||
     owned&&!isOwnedAbilityReply(reply))throw new ModelRouteError("CONFLICT");
+   // The authorized detail read may have identified other registered models
+   // in the same public sheet. Only refresh the matching, local inventory.
+   // Do not advance through an unknown-only list as each row is classified.
+   // Even an empty result can withdraw a capability or update other rows.
+   // Use the current filter if it changed while this request was pending.
+   if(!signal.aborted){
+    await client.invalidateQueries({queryKey:inventoryKey(scope,owner),exact:true,
+     refetchType:activeCategory.current==="unknown"?"none":"active"},{cancelRefetch:false});
+   }
    return reply;
   },
  });
@@ -89,14 +119,15 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
  const selected=category==="unknown"?"all":category;
  const showText=data.text&&matchesCategory(["text"],selected);
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
- if(showText&&!data.abilities.length)return children;
+ if(showText&&!data.abilities.length&&!data.priceUnavailable)return children;
  return <>
   {showText?<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>
    {children}
   </section>:heading}
   {target.provider==="grsai"&&rows.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
-  {!query.isPlaceholderData&&!showText&&!rows.length&&<p className={css.block}>{data.text||data.abilities.length?"暂未确认此分类的能力，请切换到「全部模型」核对。":"暂未确认可测试的能力。"}</p>}
+  {data.priceUnavailable&&<p role="status" className={css.block}>暂时无法读取服务商的公开价格资料。请稍后重试，持续失败请联系管理员核对网络和服务地址。</p>}
+  {!query.isPlaceholderData&&!data.priceUnavailable&&!showText&&!rows.length&&<p className={css.block}>{data.text||data.abilities.length?"暂未确认此分类的能力，请切换到「全部模型」核对。":"暂未确认可测试的能力。请重新读取参考价，或在提供方账号中更新型号目录。"}</p>}
   {query.isPlaceholderData?<p role="status" className={css.block}>正在读取型号能力…</p>:rows.map(row=>{
    const label=abilityLabels[row.ability],fee=price(row);
    const canGrant=mayPublish(row,data);
@@ -130,7 +161,7 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
    </section>;
   })}
   {notice&&matchesCategory([notice.ability],selected)&&<p className={css.block} role="status">{notice.message}</p>}
-  {rows.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row))&&
+  {(data.priceUnavailable||!showText&&!rows.length||rows.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row)))&&
    <Button size="sm" variant="link" disabled={busy} onClick={()=>void refresh()}>重新读取参考价</Button>}
   {!owned&&editing&&renderAccess&&<AccessDialog data={data} row={editing} disabled={busy||!rows.includes(editing)}
    renderAccess={renderAccess} close={()=>setEditing(undefined)}

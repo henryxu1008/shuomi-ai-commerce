@@ -21,6 +21,16 @@ const (
 func routerDetail(rows string) string {
 	return `{"data":{"id":"seller/future-9.0","endpoints":[` + rows + `]}}`
 }
+func TestUnavailablePresetDetailIsNotAnEmptyDirectory(t *testing.T) {
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		require.Empty(t, r.Header.Get("Authorization"))
+		return nil, context.DeadlineExceeded
+	}))
+	h, why := c.PublicHint(t.Context(), "openrouter", "seller/test", func(context.Context) bool { return true })
+	require.Zero(t, h)
+	require.Equal(t, "price-unavailable", why)
+}
+
 func TestRouterPublicHintsSeparateFromTextPriceAndAuthorization(t *testing.T) {
 	calls := 0
 	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
@@ -32,9 +42,15 @@ func TestRouterPublicHintsSeparateFromTextPriceAndAuthorization(t *testing.T) {
 		return resp, nil
 	}))
 	allow := func(context.Context) bool { return true }
-	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, c.PublicHint(t.Context(), "openrouter", "seller/future", allow))
-	require.Zero(t, c.PublicHint(t.Context(), "openrouter", "other/future", allow))
-	require.Zero(t, c.PublicHint(t.Context(), "openrouter", "seller/future", func(context.Context) bool { return false }))
+	h, why := c.PublicHint(t.Context(), "openrouter", "seller/future", allow)
+	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, h)
+	require.Empty(t, why)
+	h, why = c.PublicHint(t.Context(), "openrouter", "other/future", allow)
+	require.Zero(t, h)
+	require.Empty(t, why)
+	h, why = c.PublicHint(t.Context(), "openrouter", "seller/future", func(context.Context) bool { return false })
+	require.Zero(t, h)
+	require.Equal(t, "account-changed", why)
 	_, ok := c.Current("openrouter", "seller/future", time.Now())
 	require.False(t, ok)
 	require.Empty(t, c.PublicModels(t.Context(), "openrouter", allow))

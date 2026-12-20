@@ -59,7 +59,7 @@ function matchesCapability(types:readonly string[],filter:CapabilityFilter){
 
 function catalog(options:Capabilities):Provider[] {
  const rows:Provider[]=[
-  {brand:"openai",name:options.platform?"OpenAI 官方 · GPT-5.4 mini":"OpenAI 官方",defaultName:"OpenAI 官方",description:options.platform?"保存后显示 "+openAIQueryModel+"；参考价和企业开放另行设置。":"使用 OpenAI 官方账号和密钥；符合条件后可关联 "+openAIQueryModel,tags:options.platform?["文本模型","看图分析","商品生图"]:["文本模型"],models:[openAIQueryModel],template:"openai-mini-v1"},
+  {brand:"openai",name:"OpenAI 官方",defaultName:"OpenAI 官方",description:"使用官方账号，从目录添加型号，按能力查看参考价和测试。",tags:["文本模型","看图分析","商品生图"],models:[openAIQueryModel],template:"openai-mini-v1"},
   {brand:"compatible",name:"OpenAI 兼容接口",description:"通过已获准的兼容服务地址接入",tags:["自定义"],models:[openAIQueryModel],template:"openai-compatible-mini-v1"},
  ];
  if(options.platform){
@@ -311,7 +311,9 @@ export function AddProvider({options,disabled,busy,feedback,onCancel,onSave,onRe
      <small>{options.platform&&(storageOnly||selected==="openai-mini-v1")?"支持目录查询的账号保存后会自动读取型号和公开参考价，不会自动测试或向企业开放。":
       !options.platform&&(storageOnly||selected==="openai-mini-v1"||selected===enterpriseBailianCatalogTemplate||selected==="grsai-product-image-v1"&&options.grsaiGlobal)?
        "支持目录查询且有权限时，保存后会自动读取型号和公开参考价，不会自动测试或选用。":
-       "保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"?"当前仅支持 "+openAIQueryModel+"。":""}</small>
+       "保存时不会调用模型。使用此渠道时，密钥和请求内容会发往上方地址。"}{selected==="openai-compatible-mini-v1"&&(options.platform?
+       "平台兼容账号仅可关联已核准的 "+openAIQueryModel+"，不使用 OpenAI 官方费率。":
+       "获准的企业普通聊天账号可从目录选择型号。只有确认服务商无型号列表时才可手填。")}</small>
     </div>
     {feedback}
     <footer className={styles.end}>

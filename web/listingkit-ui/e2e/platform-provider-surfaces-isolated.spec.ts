@@ -53,7 +53,7 @@ test("platform account list and add catalog preserve interaction at desktop and 
  await page.setViewportSize({width:1440,height:900});
  await page.getByRole("button",{name:"添加平台渠道"}).click();
  const search=page.getByRole("searchbox",{name:"搜索提供方"}), filters=page.getByRole("group",{name:"按公开能力筛选"});
- const mini=page.getByRole("button",{name:/^OpenAI 官方 · GPT-5.4 mini/});
+ const mini=page.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
  await expect(mini).toBeVisible();await screenshot("add-1440");
  await page.setViewportSize({width:1510,height:686});await screenshot("add-1510");
  await page.setViewportSize({width:390,height:844});await screenshot("add-390");await screenshot("add-full-390",true);

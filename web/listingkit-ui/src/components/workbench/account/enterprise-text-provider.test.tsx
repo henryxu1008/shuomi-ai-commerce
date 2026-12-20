@@ -277,3 +277,91 @@ it("uses a dedicated vision receipt on the enterprise account, without any platf
  expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);
  expect(calls.at(-1)).toContain("ability=vision");
 });
+
+it("refreshes owned category counts from the server after learning public capabilities, without a test",async()=>{
+ const client=new QueryClient();clients.push(client);
+ let reads=0,details=0;
+ const requests:string[]=[];
+ vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
+  requests.push((init?.method??"GET")+" "+url);
+  if(url.endsWith("/managed-channels")){
+   reads++;
+   return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[{...entry,abilities:details?["text","vision"]:[]}]}}});
+  }
+  if(url.includes("/abilities?")){
+   details++;
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",
+    text:true,abilities:[{ability:"vision",inputText:300000,outputText:900000,currency:"USD",verified:false,organizations:[]}]});
+  }
+  return Response.json({code:"NOT_FOUND"},{status:404});
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"看图理解"})).toHaveTextContent("看图理解1"));
+ expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1");
+ expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认0");
+ expect([reads,details]).toEqual([2,1]);
+ expect(requests.every(x=>x.startsWith("GET ")&&!x.includes("text-test"))).toBe(true);
+});
+
+it.each(["before","during","after"])("refreshes learned categories when leaving unknown %s a detail read without inspecting the next model",async timing=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),other="another-official-model";
+ const details:string[]=[];
+ let learned=false;
+ let release!:()=>void;
+ const pending=new Promise<void>(resolve=>{release=resolve});
+ vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
+  expect(init?.method??"GET").toBe("GET");
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,models:[
+   {...entry,abilities:learned?["text"]:[]},{...entry,model:other,abilities:[]},
+  ]}}});
+  if(url.includes("/abilities?")){
+   const id=new URL(url,"http://localhost").searchParams.get("model")!;
+   details.push(id);
+   if(learned)await pending;
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:id,modelVersion:entry.version,
+    credentialRevision:"1",revision:"NONE",text:learned,abilities:[]});
+  }
+  return Response.json({code:"NOT_FOUND"},{status:404});
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await screen.findByRole("button",{name:"重新读取参考价"});
+ const select=(name:string)=>user.click(screen.getByRole("button",{name}));
+ if(timing!=="before")await select("类型待确认");
+ learned=true;
+ await select("重新读取参考价");
+ await waitFor(()=>expect(details).toHaveLength(2));
+ if(timing==="during")await select("全部模型");
+ if(timing==="before")await select("类型待确认");
+ release();
+ await screen.findByRole("button",{name:"测试模型"});
+ expect(details).toEqual([model,model]);
+ if(timing==="during")await waitFor(()=>expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1"));
+ await select("文本模型");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"文本模型"})).toHaveTextContent("文本模型1"));
+ expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1");
+ expect(details).not.toContain(other);
+});
+
+it("drops an obsolete category after a successful empty detail response",async()=>{
+ const client=new QueryClient();clients.push(client);
+ let confirmed=true;
+ vi.stubGlobal("fetch",async(url:string)=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,
+   models:[{...entry,abilities:confirmed?["generation"]:[]}],
+  }}});
+  if(url.includes("/abilities?")){
+   confirmed=false;
+   return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model,modelVersion:entry.version,
+    credentialRevision:"1",revision:"NONE",text:false,abilities:[]});
+  }
+  throw new Error("unexpected request");
+ });
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"类型待确认"})).toHaveTextContent("类型待确认1"));
+ expect(screen.getByRole("button",{name:"图片生成"})).toHaveTextContent("图片生成0");
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+});

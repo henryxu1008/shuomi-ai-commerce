@@ -945,3 +945,28 @@ it.each([["siliconflow-cn-chat-v1",true],["grsai-product-image-v1",true],["grsai
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  expect(t.calls).toHaveLength(0);
 });
+
+it("keeps an unclassified model off the text test path and refreshes categories from trusted detail evidence",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ let available=false,details=0;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
+  details++;
+  if(available)Object.assign(t.row,{modelAbilities:[{model:t.model,abilities:["generation","editing"]}]});
+  return Response.json({...imageScope,...t.target,revision:"NONE",text:false,priceUnavailable:!available||undefined,
+   abilities:available?["generation","editing"].map(ability=>({ability,verified:false,organizations:[],...imageRate})):[]});
+ });
+ t.mount();await t.select();
+ expect(await screen.findByText(/暂时无法读取.*公开.*资料/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ available=true;
+ await t.user.click(screen.getByRole("button",{name:"重新读取参考价"}));
+ expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"测试图片编辑"})).toBeEnabled();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"图片生成"})).toHaveTextContent("图片生成1"));
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(details).toEqual(2);
+ expect(t.calls).toHaveLength(0);
+});

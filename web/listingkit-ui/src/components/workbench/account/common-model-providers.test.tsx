@@ -48,9 +48,9 @@ it("shows and filters documented capabilities even when adding is not allowed",a
 it("explains the distinct OpenAI platform enrollment before saving without changing template IDs or names",async()=>{
  const user=userEvent.setup(), events=callbacks();
  render(<AddProvider options={{platform:true,openAIText:true}} disabled={false} busy={false} feedback={null} {...events}/>);
- const mini=screen.getByRole("button",{name:/^OpenAI 官方 · GPT-5.4 mini/});
+ const mini=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
  const sol=screen.getByRole("button",{name:/^OpenAI 官方 · GPT-6.2 Sol/});
- expect(within(mini).getByText(/保存后显示 gpt-5.4-mini-2026-03-17/)).toBeVisible();
+ expect(within(mini).getByText(/从目录添加型号/)).toBeVisible();
  expect(within(sol).getByText(/先保存官方账号，再添加 gpt-6.2-sol/)).toBeVisible();
  await user.click(sol);
  expect(screen.getByLabelText("渠道名称")).toHaveValue("OpenAI 官方文本");
@@ -75,7 +75,7 @@ it.each([
 it("shows every OpenAI public capability in the compact platform catalog without joining account flows",async()=>{
  const user=userEvent.setup(),events=callbacks();
  render(<AddProvider options={{platform:true,openAIText:true}} disabled={false} busy={false} feedback={null} {...events}/>);
- const account=screen.getByRole("button",{name:/^OpenAI 官方 · GPT-5.4 mini/});
+ const account=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
  expect(Array.from(account.querySelectorAll("[data-provider-capability]"),n=>n.textContent)).toEqual([
   "文本生成","看图理解","图片生成与编辑","实时语音","音频输入","语音对话","语音合成","语音转文字","语音翻译","向量检索","内容审核",
  ]);
@@ -83,5 +83,17 @@ it("shows every OpenAI public capability in the compact platform catalog without
  expect(screen.getByRole("list",{name:"添加进度"}).querySelector("[aria-current=step]")).toHaveTextContent("选择提供方");
  await user.click(screen.getByRole("button",{name:"返回提供方账号"}));
  expect(events.onCancel).toHaveBeenCalledOnce();
+ expect(events.onSave).not.toHaveBeenCalled();
+});
+
+it.each([true,false])("uses a generic official account and explains compatible registration according to owner (%s)",async platform=>{
+ const user=userEvent.setup(),events=callbacks();
+ render(<AddProvider options={platform?{platform:true}:{organization:"验收企业"}} disabled={false} busy={false} feedback={null} {...events}/>);
+ const card=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
+ expect(card).not.toHaveTextContent(/mini|仅支持/i);
+ await user.click(screen.getByRole("button",{name:/OpenAI 兼容接口/}));
+ expect(screen.queryByText(/当前仅支持/)).not.toBeInTheDocument();
+ if(platform)expect(screen.getByText(/平台兼容账号.*已核准/)).toBeVisible();
+ else expect(screen.getByText(/获准.*普通聊天.*无型号列表.*手填/)).toBeVisible();
  expect(events.onSave).not.toHaveBeenCalled();
 });

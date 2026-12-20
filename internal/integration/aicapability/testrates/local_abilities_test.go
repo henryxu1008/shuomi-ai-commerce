@@ -91,13 +91,96 @@ func TestLocalAbilitiesRetainPublicInputModalitiesWithoutVisionQuote(t *testing.
 		}
 		rate, why := c.Resolve(t.Context(), "openai", model, func(context.Context) bool { return true })
 		require.Empty(t, why)
+		if !vision {
+			_, why = c.ResolveAbility(t.Context(), "openai", rate.Snapshot, "vision", func(context.Context) bool { return true })
+			require.NotEmpty(t, why)
+		}
 		got := c.LocalAbilities(t.Context(), "openai", []string{model, rate.Snapshot, "unknown"})
 		require.Equal(t, DirectoryHint{Text: true, Vision: vision}, got[model])
 		require.Equal(t, got[model], got[rate.Snapshot])
 		require.NotContains(t, got, "unknown")
 		_, ok := c.CurrentAbility("openai", model, "vision", now)
 		require.False(t, ok)
-		require.Equal(t, (i+1)*2, calls)
+		require.Equal(t, 2+i*3, calls)
 		now = now.Add(2 * time.Hour)
 	}
+}
+
+func TestLocalVisionFollowsPublicSpecificationNotLastQuote(t *testing.T) {
+	const model = "future-qwen"
+	now := time.Now()
+	docs := bjVisionList
+	calls := 0
+	c := New(publicTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		switch req.URL.String() {
+		case bailianURL:
+			return publicReply(bjTable + "\n" + bjImageSheet), nil
+		case bailianVisionURL:
+			return publicReply(docs), nil
+		default:
+			t.Fatal("unexpected outbound request")
+			return nil, nil
+		}
+	}))
+	c.now = func() time.Time { return now }
+	allow := func(context.Context) bool { return true }
+	_, why := c.ResolveAbility(t.Context(), "bailian", model, "vision", allow)
+	require.Empty(t, why)
+	now = now.Add(2 * time.Minute)
+	_, why = c.ResolveAbility(t.Context(), "bailian", "future-output", "editing", allow)
+	require.Empty(t, why)
+	_, valid := c.CurrentAbility("bailian", model, "vision", now)
+	require.False(t, valid)
+	before := calls
+	hints := c.LocalAbilities(t.Context(), "bailian", []string{model, "future-qwen-2030", "future-output"})
+	require.Equal(t, before, calls)
+	require.Equal(t, DirectoryHint{Text: true, Vision: true}, hints[model])
+	require.NotContains(t, hints, "future-qwen-2030")
+	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, hints["future-output"])
+	docs = strings.ReplaceAll(docs, model, "removed")
+	_, why = c.ResolveAbility(t.Context(), "bailian", model, "vision", allow)
+	require.NotEmpty(t, why)
+	require.Equal(t, DirectoryHint{Text: true}, c.LocalAbilities(t.Context(), "bailian", []string{model})[model])
+}
+
+func TestLocalAbilitiesRetainVerifiedImageSnapshotButNotGuessedDates(t *testing.T) {
+	const pictures = "\nPrices per 1M tokens unless noted.\n\n<a id=\"image-generation\"></a>\n\nImages\n\nSpeed\n\nStandard\n\n### Grouped Pricing Table data\n\n" +
+		"| Model | Modality | Input | Output | Cached input |\n|---|---|---|---|---|\n| some-picture | Image | $8.00 | $30.00 | $2.00 |\n| some-picture | Text | $5.00 | - | $1.25 |\n"
+	const id = "some-picture-2026-01-01"
+	now := time.Now()
+	sheet := "# Multimodal\n" + pictures
+	detail := imageDetailFixture
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == openAIURL {
+			return publicReply(sheet), nil
+		}
+		require.Equal(t, "https://developers.openai.com/api/docs/models/some-picture.md", r.URL.String())
+		return publicReply(detail), nil
+	}))
+	c.now = func() time.Time { return now }
+	allow := func(context.Context) bool { return true }
+	for _, a := range []string{"generation", "editing"} {
+		_, why := c.ResolveAbility(t.Context(), "openai", id, a, allow)
+		require.Empty(t, why)
+	}
+	now = now.Add(time.Hour)
+	hints := c.LocalAbilities(t.Context(), "openai", []string{id, "some-picture-2026-01-02"})
+	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, hints[id])
+	require.NotContains(t, hints, "some-picture-2026-01-02")
+	_, quoted := c.CurrentAbility("openai", id, "editing", now)
+	require.False(t, quoted)
+	// A verified endpoint list takes precedence over a general price
+	// candidate even when the second endpoint check fails.
+	detail = strings.Replace(detail, "Image edit", "Other", 1)
+	_, why := c.ResolveAbility(t.Context(), "openai", id, "generation", allow)
+	require.Empty(t, why)
+	_, why = c.ResolveAbility(t.Context(), "openai", id, "editing", allow)
+	require.Equal(t, "unsupported-protocol", why)
+	hints = c.LocalAbilities(t.Context(), "openai", []string{id, "some-picture"})
+	require.Equal(t, DirectoryHint{Generation: true}, hints["some-picture"])
+	require.Equal(t, hints["some-picture"], hints[id])
+	sheet = "# New pricing"
+	c.Preview(t.Context(), "openai", []string{id}, allow)
+	require.Empty(t, c.LocalAbilities(t.Context(), "openai", []string{id}))
 }

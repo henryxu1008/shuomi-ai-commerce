@@ -87,22 +87,28 @@ type DirectoryHint struct {
 	Text, Vision, Generation, Editing bool
 }
 
-func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow func(context.Context) bool) DirectoryHint {
-	if c == nil || provider != "openrouter" && provider != "anthropic" || !validPublicID(model) || allow == nil || !allow(ctx) {
-		return DirectoryHint{}
+func (c *Catalog) PublicHint(ctx context.Context, provider, model string, allow func(context.Context) bool) (DirectoryHint, string) {
+	if c == nil || provider == "openai" || provider == "bailian" || providerpreset.OfficialTextPriceURL(provider) == "" || !validPublicID(model) {
+		return DirectoryHint{}, "unsupported-protocol"
+	}
+	if allow == nil || !allow(ctx) {
+		return DirectoryHint{}, "account-changed"
 	}
 	b := c.books[provider]
 	if b == nil || !b.fetching.TryLock() {
-		return DirectoryHint{}
+		return DirectoryHint{}, "price-unavailable"
 	}
 	defer b.fetching.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	// Only the fixed public index is read. Never send an account model ID.
-	if _, why := c.loadPublic(ctx, b, provider, allow); why != "" || ctx.Err() != nil || !allow(ctx) {
-		return DirectoryHint{}
+	if _, why := c.loadPublic(ctx, b, provider, allow); why != "" {
+		return DirectoryHint{}, why
 	}
-	return b.hints[model]
+	if ctx.Err() != nil || !allow(ctx) {
+		return DirectoryHint{}, "account-changed"
+	}
+	return c.LocalAbilities(ctx, provider, []string{model})[model], ""
 }
 
 func validPublicID(model string) bool {
@@ -178,8 +184,7 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 		return out
 	}
 	digest := sha256.Sum256(doc)
-	b.reset(digest)
-	b.keepSheet(doc, start)
+	b.keepSheet(doc, start, digest)
 	var md openAIDoc
 	var imageCandidates map[string]ImageTokenRate
 	var tabs []bailianTab
@@ -253,16 +258,6 @@ func (c *Catalog) PublicModels(ctx context.Context, provider string, allow func(
 	}
 	sort.Strings(ids)
 	return ids
-}
-
-func (b *book) reset(digest [32]byte) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.digest != digest {
-		b.openAIInputs = nil
-		b.rows = make(map[string]Observation)
-		b.digest = digest
-	}
 }
 
 // A changed companion document invalidates outstanding quotes even when

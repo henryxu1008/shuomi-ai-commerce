@@ -100,7 +100,15 @@ func (d *directoryChoices) beginEntries(id authidentity.AuthenticatedIdentity, k
 		case status == "listed" || (kind == platformOpenAI || kind == enterpriseOpenAI || kind == platformUnified || kind == enterpriseUnified) && status == "partial":
 			pending.models = make(map[[32]byte]qualified.DirectoryHint, len(models))
 			for _, row := range models {
-				pending.models[sha256.Sum256([]byte(row.Model))] = qualified.DirectoryHint{
+				key := sha256.Sum256([]byte(row.Model))
+				// A shared image tariff identifies a selectable directory item.
+				// Resolve its endpoints from the current public evidence, not a
+				// ten-minute copy of the candidate flags.
+				if row.ImageTokens != nil {
+					pending.models[key] = qualified.DirectoryHint{}
+					continue
+				}
+				pending.models[key] = qualified.DirectoryHint{
 					Text: slices.Contains(row.Abilities, "text"), Vision: slices.Contains(row.Abilities, "vision"),
 					Generation: slices.Contains(row.Abilities, "generation"), Editing: slices.Contains(row.Abilities, "editing"),
 				}

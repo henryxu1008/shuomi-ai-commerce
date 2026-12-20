@@ -43,3 +43,17 @@ it("distinguishes refusals, quota and an uncertain response",()=>{
  expect(describeMini({...target,status:"unknown",reason:"probe_unknown"})).toContain("没能确认");
  expect(describeMini({...target,status:"failed",reason:"input-count-exceeded"})).toContain("未发送生成");
 });
+
+it.each([200,403,404,409,503])("reads only the original Mini receipt without a send lock and distinguishes history errors (%i)",async status=>{
+ const key=crypto.randomUUID();
+ localStorage.setItem(JSON.stringify(["mini-test","org","actor","member",props.connectionId,"2",target.model]),key);
+ const fetch=vi.fn(async()=>status===200?Response.json({...frame,requestKey:key,result:{...target,status:"verified",response:"OK",
+   checkedAt:"2026-12-16T09:00:00Z",usage:{input:24,output:2,total:26}}}):Response.json({code:status===403?"FORBIDDEN":"NOT_FOUND"},{status}));
+ vi.stubGlobal("fetch",fetch);
+ render(<PlatformFixedMiniTest {...props} historyOnly/>);
+ fireEvent.click(screen.getByRole("button",{name:/历史测试结果/}));
+ const expected=status===200?/历史测试.*成功.*OK/:status===403?/没有.*权限/:status===404?/未找到.*历史/:status===409?/账号.*变化/:/暂时无法读取.*历史/;
+ expect(await screen.findByText(expected)).toBeVisible();
+ expect(fetch).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("requestKey="+key),expect.not.objectContaining({method:"POST"}));
+ expect(screen.queryByText(/请查看原结果/)).not.toBeInTheDocument();
+});

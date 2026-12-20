@@ -19,6 +19,7 @@ import (
 type DirectoryHint = testrates.DirectoryHint
 
 type AccountAbilities struct {
+	PriceUnavailable   bool             `json:"priceUnavailable,omitempty"`
 	ConnectionID       string           `json:"connectionId"`
 	Model              string           `json:"model"`
 	CredentialRevision int64            `json:"credentialRevision,string"`
@@ -32,14 +33,19 @@ type AccountAbilities struct {
 // Directory metadata is a display hint, never test evidence. Keep all
 // previously opened abilities visible for withdrawal after a policy change.
 func (v *AccountAbilities) projectHints(h DirectoryHint) {
-	if h == (DirectoryHint{}) {
-		return
-	}
-	if !h.Text {
+	if h != (DirectoryHint{}) && !h.Text {
 		v.Text = false
 	}
+	// A shared image tariff can be a candidate for both endpoints. Retain
+	// existing access for revocation even when only one is verified.
+	supports := func(kind string) bool {
+		return kind == "generation" && h.Generation || kind == "editing" && h.Editing || kind == "vision" && h.Vision
+	}
+	v.Abilities = slices.DeleteFunc(v.Abilities, func(a AccountAbility) bool {
+		return len(a.Organizations) == 0 && (a.Reason == "unsupported-protocol" || a.Reason == "price-missing") && !supports(a.Ability)
+	})
 	for _, kind := range []string{"generation", "editing", "vision"} {
-		if kind == "generation" && !h.Generation || kind == "editing" && !h.Editing || kind == "vision" && !h.Vision {
+		if !supports(kind) {
 			continue
 		}
 		if !slices.ContainsFunc(v.Abilities, func(a AccountAbility) bool { return a.Ability == kind }) {
@@ -189,7 +195,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		return zero, err
 	}
 	m := t.meta
-	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}, Text: !m.OwnedGRSaiImageAccount()}
+	v := AccountAbilities{ConnectionID: conn, Model: model, CredentialRevision: m.Revision, ModelVersion: t.version, Revision: d.NoRevision, Abilities: []AccountAbility{}}
 	var publication d.ModelAbilityPublication
 	if !owned {
 		publication, v.Revision, err = currentAbilities(ctx, s.Reader, conn)
@@ -207,17 +213,23 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		now, err := s.abilityTarget(c, op.Organization, conn, model, "", owned)
 		return err == nil && now == t
 	}
+	// Presets must still be enrolled when reading anonymous material.
+	// The owned target already enforces the current registration and window.
+	canReadPrices := func(c context.Context) bool {
+		return live(c) && (owned || m.Provider == "openai" || m.Provider == "bailian" ||
+			t.preset && p.eligible(t, s.Catalog.now()) == "")
+	}
 	// Only the active model is inspected, without reading an API key.
 	var hint DirectoryHint
 	if s.DirectoryHint != nil {
 		hint = s.DirectoryHint(conn, m.Revision, model)
 	}
-	if hint == (DirectoryHint{}) {
-		hint = p.rates.PublicHint(ctx, m.Provider, model, live)
+	if hint == (DirectoryHint{}) && !m.OwnedGRSaiImageAccount() {
+		var why string
+		hint, why = p.rates.PublicHint(ctx, m.Provider, model, canReadPrices)
+		v.PriceUnavailable = why == "price-unavailable"
 	}
-	if hint != (DirectoryHint{}) && !hint.Text {
-		v.Text = false
-	}
+	imageOnly := hint != (DirectoryHint{}) && !hint.Text && !hint.Vision || m.OwnedGRSaiImageAccount()
 	if m.Provider == "bailian" || m.Provider == "openai" || ai.PresetImageProvider(m.Provider) {
 		for _, kind := range []string{"generation", "editing", "vision"} {
 			candidate := t
@@ -230,22 +242,24 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Organizations = append(a.Organizations, g.Organization)
 				}
 			}
-			if kind == "vision" && !v.Text && !hint.Vision && len(a.Organizations) == 0 {
+			if kind == "vision" && imageOnly && !hint.Vision && len(a.Organizations) == 0 {
 				continue
 			}
-			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, live)
+			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, canReadPrices)
 			if rate.ImageCandidate {
-				v.Text = false
+				imageOnly = true
 				if rate.ImageTokens != (testrates.ImageTokenRate{}) {
 					a.ImageTokens = &rate.ImageTokens
 					a.Currency = "USD"
 				}
 			}
 			if why != "" {
-				if len(a.Organizations) == 0 && why == "unsupported-protocol" && !rate.ImageCandidate {
-					continue
+				if why == "price-unavailable" {
+					v.PriceUnavailable = true
 				}
-				if len(a.Organizations) == 0 && kind != "vision" && !rate.ImageCandidate {
+				// A failed attempt at finding an image or vision price
+				// is not evidence that the model supports that modality.
+				if len(a.Organizations) == 0 && !rate.ImageCandidate {
 					continue
 				}
 				a.Reason = "price-missing"
@@ -254,14 +268,14 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				}
 			} else {
 				if rate.ImageMicros > 0 {
-					v.Text = false
+					imageOnly = true
 				}
 				q, reason := p.quoteFor(candidate, "preview", rate, op, owned)
 				a.Input, a.Output, a.Image, a.Currency = rate.Input, rate.Output, rate.ImageMicros, q.currency
 				if rate.Preset.Valid() {
 					pr := imagePrice(rate.Preset)
 					a.PresetPrice = &pr
-					v.Text = false
+					imageOnly = true
 				}
 				if candidate.controlledImage() && s.openAIImageStopped(ctx, m) {
 					reason = "image-spend-stopped"
@@ -283,9 +297,15 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 			v.Abilities = append(v.Abilities, a)
 		}
 	}
+	// Use the same local evidence as the list, after the authorized detail
+	// read. Keep a withdrawn or unpriced grant visible for removal.
+	categories := s.modelCategories(ctx, []categoryModel{{target: t, text: s.hasPublishedTextPrice(ctx, t)}})[model]
+	hint = DirectoryHint{Text: slices.Contains(categories, "text"), Vision: slices.Contains(categories, "vision"),
+		Generation: slices.Contains(categories, "generation"), Editing: slices.Contains(categories, "editing")}
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}
+	v.Text = hint.Text
 	v.projectHints(hint)
 	return v, nil
 }

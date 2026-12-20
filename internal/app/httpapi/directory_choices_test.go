@@ -6,6 +6,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	"github.com/stretchr/testify/require"
 )
 
@@ -100,4 +101,18 @@ func TestCompatibleChoiceOnlyOnAuthoritativeAbsence(t *testing.T) {
 	}
 	start()("empty", []string{"a"})
 	require.False(t, allows("x"))
+}
+
+func TestDirectoryChoiceDoesNotOverrideVerifiedImageEndpoints(t *testing.T) {
+	id := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "org", UserID: "actor", EffectiveMemberID: "member"}
+	for _, kind := range []directoryKind{enterpriseUnified, platformUnified} {
+		choices := newDirectoryChoices()
+		row := qualified.DirectoryEntry{Model: "future", Abilities: []string{"generation", "editing"}, ImageTokens: &testrates.ImageTokenRate{TextInput: 5e6, ImageInput: 8e6, ImageOutput: 30e6}}
+		choices.beginEntries(id, kind, "conn", 1, 1)("listed", []qualified.DirectoryEntry{row})
+		require.True(t, choices.contains(id, kind, "conn", 1, row.Model))
+		hint := choices.hint(id, kind, "conn", 1, row.Model)
+		confirmed := qualified.DirectoryHint{Generation: true}
+		require.Equal(t, confirmed, confirmed.Merge(hint))
+		require.Zero(t, hint)
+	}
 }

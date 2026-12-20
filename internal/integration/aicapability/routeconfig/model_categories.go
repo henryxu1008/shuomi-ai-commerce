@@ -106,6 +106,25 @@ func (s *PlatformChannels) localCategoryHints(ctx context.Context, m cred.Metada
 	return hints
 }
 
+// Publication is evidence for the text section only. A registration alone
+// can just as easily point to an image model. No price is issued here.
+func (s *PlatformChannels) hasPublishedTextPrice(ctx context.Context, t textTestTarget) bool {
+	if t.meta.OrganizationID != cred.PlatformOwner || s.Reader == nil {
+		return false
+	}
+	registered := t.source == "registered-text" && (t.preset || t.meta.Channel == cred.OfficialOpenAIChannel)
+	pub, rev, err := readPlatformChannelInScope(ctx, s.Reader, t.meta.ConnectionID, registered)
+	if err != nil {
+		return false
+	}
+	if t.source == cred.OfficialMiniTemplate && t.model == miniModel {
+		return rev == t.version && pub.PriceID != ""
+	}
+	return slices.ContainsFunc(pub.TextModels, func(item d.PlatformTextModel) bool {
+		return item.Model == t.model && item.Version == t.version && item.PriceID != ""
+	})
+}
+
 // Each call is scoped to a single registered account. Only the public,
 // credential-free source documents can be shared across accounts.
 func (s *PlatformChannels) modelCategories(ctx context.Context, models []categoryModel) map[string][]string {
