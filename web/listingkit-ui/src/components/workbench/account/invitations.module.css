@@ -1,3 +1,16 @@
+.recovery {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin-block: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--body-text-size);
+  overflow-wrap: anywhere;
+}
+.recovery h3 { font-size: var(--card-title-size); font-weight: 600; }
+.recovery small { color: var(--muted-foreground); font-size: var(--label-text-size); }
 .drawer {
   box-sizing: border-box;
   width: min(420px, 100vw);

@@ -29,6 +29,7 @@ afterEach(() => {
   cleanup();
   clients.splice(0).forEach((c) => c.clear());
   vi.unstubAllGlobals();
+  sessionStorage.clear();
 });
 function page(content: ReactNode = <RecipientInvitation userId="recipient" id={id} />) {
   const client = new QueryClient({
@@ -70,6 +71,7 @@ it("shows invitation creation time and preserves delivery information and pendin
   vi.stubGlobal("confirm", vi.fn(() => true));
   render(page(<InvitationsPanel
     scope={{ expectedUserId: "admin", expectedOrganizationId: "target" }}
+    organizationName="受邀企业"
     assignableRoles={[invitation.role]}
     roleDefinitions={[{ id: invitation.role, name: "客服", modules: [], version: 1, system: false }]}
     onChanged={changed}
@@ -192,4 +194,88 @@ it("aborts a consent request when leaving the invitation page", async () => {
   expect(signal?.aborted).toBe(false);
   view.unmount();
   expect(signal?.aborted).toBe(true);
+});
+
+const storageKey = 'invitation.create:["admin","target"]';
+const original = { key: id, input: { email: "Recipient@example.test", role: invitation.role } };
+const admin = { id: "listingkit_admin", name: "管理员", modules: [], version: 0, system: true };
+const support = { id: invitation.role, name: "客服", modules: [], version: 1, system: false };
+function reopenInvitation({ definitions = [admin, support], assignable = [admin.id, support.id], receipt = invitation } = {}) {
+  sessionStorage.setItem(storageKey, JSON.stringify(original));
+  const post = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(async () => Response.json({
+    schemaVersion: "membership-invitation-v1", userId: "admin", organizationId: "target", invitation: receipt,
+  }));
+  vi.stubGlobal("fetch", (path: string, init: RequestInit) => init.method === "POST"
+    ? post(path, init)
+    : Promise.resolve(Response.json({
+      schemaVersion: "membership-invitations-v1", userId: "admin", organizationId: "target",
+      items: [], total: 0, pending: 0, canNotify: true,
+    })));
+  render(page(<InvitationsPanel
+    scope={{ expectedUserId: "admin", expectedOrganizationId: "target" }}
+    organizationName="受邀企业"
+    assignableRoles={assignable}
+    roleDefinitions={definitions}
+    showList={false}
+    onChanged={vi.fn()}
+    onAuthorityFailure={vi.fn()}
+  />));
+  return post;
+}
+
+it("shows the original invitation and resends its exact role, contact and key even when another role is first", async () => {
+  const post = reopenInvitation();
+  const panel = await screen.findByRole("region", { name: "待核实的成员邀请" });
+  expect(panel).toHaveTextContent("受邀企业");
+  expect(panel).toHaveTextContent(original.input.email);
+  expect(panel).toHaveTextContent("客服");
+  expect(panel).not.toHaveTextContent("管理员");
+  expect(panel).toHaveTextContent(id);
+  expect(post).not.toHaveBeenCalled();
+  const retry = within(panel).getByRole("button", { name: "核实原邀请" });
+  expect(retry).toHaveAccessibleDescription(/可能.*发送.*邮件/);
+  await userEvent.click(retry);
+  await waitFor(() => expect(sessionStorage.getItem(storageKey)).toBeNull());
+  expect(post).toHaveBeenCalledOnce();
+  const [path, request] = post.mock.calls[0];
+  expect(path).toBe("/api/account/member-invitations");
+  expect(JSON.parse(String(request.body))).toEqual(original.input);
+  const headers = new Headers(request.headers);
+  expect(headers.get("Idempotency-Key")).toBe(id);
+  expect(headers.get("X-Expected-Organization-ID")).toBe("target");
+  expect(headers.get("X-Expected-User-ID")).toBe("admin");
+});
+
+it.each([
+  { definitions: [admin] },
+  { definitions: [support, { ...support, name: "销售" }] },
+  { assignable: [admin.id] },
+])("keeps the original invitation when the role is not uniquely available %o", async options => {
+  const post = reopenInvitation(options);
+  const retry = await screen.findByRole("button", { name: "核实原邀请" });
+  expect(retry).toBeDisabled();
+  expect(retry).toHaveAccessibleDescription(/角色/);
+  await userEvent.click(retry);
+  expect(post).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(original));
+});
+
+it.each([{ role: admin.id }, { contact: "other@example.test" }, { creatorId: "another" }])(
+  "keeps the invitation when a same-key receipt contradicts its original details %o", async change => {
+    const post = reopenInvitation({ receipt: { ...invitation, ...change } });
+    await userEvent.click(await screen.findByRole("button", { name: "核实原邀请" }));
+    expect(post).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(storageKey)).toBe(JSON.stringify(original));
+    expect(await screen.findByRole("alert")).toHaveTextContent("未确认");
+  },
+);
+
+it("does not submit an outdated invitation if storage has changed since display", async () => {
+  const post = reopenInvitation();
+  const retry = await screen.findByRole("button", { name: "核实原邀请" });
+  const replacement = JSON.stringify({ ...original, input: { ...original.input, role: admin.id } });
+  sessionStorage.setItem(storageKey, replacement);
+  await userEvent.click(retry);
+  expect(post).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(storageKey)).toBe(replacement);
 });

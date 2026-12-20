@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  createEnterpriseRole,
   createRoleInput,
   getEnterpriseRoles,
   parseEnterpriseRoles,
@@ -38,6 +39,39 @@ it("rejects a save receipt for another role without changing the original intent
     ),
   ).rejects.toMatchObject({ code: "INVALID_UPSTREAM_RESPONSE" });
   expect(fetch.mock.calls[0][1].headers.get("Idempotency-Key")).toBe(key);
+});
+
+const scope = { expectedUserId: "actor", expectedOrganizationId: "org" };
+function respondWithRole(name: string, modules: string[], version: number) {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    schemaVersion: "enterprise-role-mutation-v1", userId: "actor", organizationId: "org", operationId: key,
+    role: { id, name, modules, version, system: false },
+  })));
+}
+
+it.each([
+  { version: 2, modules: ["members"] },
+  { version: 3, modules: [] },
+])("rejects a same-key save receipt with the wrong modules or revision %o", async ({ version, modules }) => {
+  respondWithRole("客服", modules, version);
+  await expect(saveEnterpriseRole(scope, key, id, { modules: [], expectedVersion: 1 }))
+    .rejects.toMatchObject({ code: "INVALID_UPSTREAM_RESPONSE" });
+});
+
+it.each([
+  { name: "其他", version: 1, modules: ["members"] },
+  { name: "客服", version: 2, modules: ["members"] },
+  { name: "客服", version: 1, modules: ["images"] },
+])("rejects a same-key creation receipt that contradicts the input %o", async ({ name, modules, version }) => {
+  respondWithRole(name, modules, version);
+  await expect(createEnterpriseRole(scope, key, { name: "客服", modules: ["members"] }))
+    .rejects.toMatchObject({ code: "INVALID_UPSTREAM_RESPONSE" });
+});
+
+it("accepts the server's canonical module order and trimmed create name", async () => {
+  respondWithRole("客服", ["images", "members"], 1);
+  await expect(createEnterpriseRole(scope, key, { name: " 客服 ", modules: ["members", "images"] }))
+    .resolves.toMatchObject({ role: { id } });
 });
 
 function roleCatalogPayload(size: number) {

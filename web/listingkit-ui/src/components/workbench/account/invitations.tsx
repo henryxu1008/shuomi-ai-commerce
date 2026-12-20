@@ -55,6 +55,7 @@ const deliveries: Record<string, string> = {
 };
 export function InvitationsPanel({
   scope,
+  organizationName,
   assignableRoles,
   roleDefinitions,
   showList=true,
@@ -64,6 +65,7 @@ export function InvitationsPanel({
   onAuthorityFailure,
 }: {
   scope: MemberScope;
+  organizationName: string;
   assignableRoles: MemberRole[];
   roleDefinitions: EnterpriseRole[];
   showList?:boolean;
@@ -127,6 +129,12 @@ export function InvitationsPanel({
     }
   }, [raw]);
   const unconfirmed = retained.pending;
+  const retryDescription = useId();
+  const matches = roleDefinitions.filter(role => role.id === unconfirmed?.role);
+  const originalRole = matches.length === 1 && matches[0].name.trim() ? matches[0].name : null;
+  const retryBlocked = !originalRole ? "无法确认原邀请角色，请刷新成员资料后再核实。"
+    : unconfirmed && !assignableRoles.includes(unconfirmed.role) ? "当前不能分配原邀请角色，请重新核对角色权限。"
+    : "";
   useEffect(() => {
     const c = new AbortController();
     controller.current = c;
@@ -153,7 +161,17 @@ export function InvitationsPanel({
     setError("");
     let resultConfirmed = false;
     try {
-      await action();
+      if (create && unconfirmed && sessionStorage.getItem(storageKey) !== raw) {
+        pendingChanged();
+        setError("原邀请记录已变化，请重新核对邀请内容。");
+        return;
+      }
+      const { invitation } = await action();
+      if (create && (invitation.creatorId !== scope.expectedUserId ||
+        invitation.contact.toLowerCase() !== create.input.email.toLowerCase() ||
+        invitation.role !== create.input.role)) {
+        throw new MemberError(502, "INVALID_UPSTREAM_RESPONSE");
+      }
       resultConfirmed = true;
       if (!c.signal.aborted) {
         if (create && clearCreateIntent(create)) {
@@ -227,12 +245,15 @@ export function InvitationsPanel({
             <p role="status">当前实例尚未配置邀请邮件服务。</p>
           )}
           {unconfirmed && (
-            <div data-recovery="true">
-              <p>
-                保留的原邀请：{unconfirmed.email} · {unconfirmed.key}
-              </p>
+            <section data-recovery="true" className={design.recovery} aria-label="待核实的成员邀请">
+              <h3>邀请加入「{organizationName}」，结果待核实</h3>
+              <p>受邀邮箱 {unconfirmed.email}</p>
+              {originalRole && <p>接受邀请后分配角色「{originalRole}」</p>}
+              <small>操作编号 {unconfirmed.key}</small>
+              <p id={retryDescription}>{retryBlocked || "核实会重新提交原邀请。如果上次未完成，本次可能创建邀请并发送邮件。"}</p>
               <Button
-                disabled={busy}
+                aria-describedby={retryDescription}
+                disabled={busy || !!retryBlocked}
                 onClick={() =>
                   void run(
                     () =>
@@ -249,7 +270,7 @@ export function InvitationsPanel({
               >
                 核实原邀请
               </Button>
-            </div>
+            </section>
           )}
           {creating && !unconfirmed && (
             <InvitationDrawer onClose={() => setClosedRequest(inviteRequest)}>
