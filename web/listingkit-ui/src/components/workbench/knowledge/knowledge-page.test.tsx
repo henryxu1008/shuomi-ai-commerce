@@ -47,7 +47,7 @@ async function editKnowledgeName() {
    if(status===503)return Response.json({code:"OUTCOME_UNKNOWN"},{status});
    if(status===403)return Response.json({code:"PERMISSION_DENIED"},{status});
    if(status!==200 && write.cas!=='"'+state.current.version+'"')return Response.json({code:"KNOWLEDGE_CONFLICT"},{status:409});
-   return Response.json({knowledgeBase:{...state.current,name:JSON.parse(write.body).name}});
+   return Response.json({knowledgeBase:{...state.current,name:JSON.parse(write.body).name,version:Number(JSON.parse(write.cas!))+1}});
   }
   if(state.readStatus!==200)return Response.json({code:"KNOWLEDGE_UNAVAILABLE"},{status:state.readStatus});
   return Response.json(state.current);
@@ -93,6 +93,47 @@ it.each(["disabled","read error","different base"])("blocks a new rename after %
  expect(writes).toHaveLength(0);
  expect(screen.getByRole("button",{name:"保存"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"按最新版本继续编辑"})).toBeNull();
+ unmount();
+});
+
+it.each(["create","rename"])("keeps a %s pending for a same-name receipt with the wrong version or state",async action=>{
+ vi.useFakeTimers();
+ const creating=action==="create";
+ const receipt={...base,name:"原请求名称",version:creating?1:2};
+ const writes:{key:string|null;version:string|null;body:string}[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(url.endsWith("/sources"))return Response.json({items:[]});
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(init?.method===(creating?"POST":"PUT")){
+   const headers=new Headers(init.headers);
+   writes.push({key:headers.get("Idempotency-Key"),version:headers.get("If-Match"),body:String(init.body)});
+   if(writes.length===1)return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+   const knowledgeBase=writes.length===2?{...receipt,version:receipt.version+1}:writes.length===3?{...receipt,state:"DISABLED"}:receipt;
+   return Response.json({knowledgeBase},{status:creating?201:200});
+  }
+  return Response.json(creating?{items:[],pagination:{page:1,pageSize:20,total:0}}:base);
+ }));
+ const unmount=mount(creating?undefined:baseId);
+ const flush=()=>act(async()=>{await vi.advanceTimersByTimeAsync(30);});
+ const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
+ await flush();
+ click(creating?"创建知识库":"编辑名称");
+ const input=screen.getByLabelText("知识库名称");
+ fireEvent.change(input,{target:{value:receipt.name}});
+ click("保存");
+ for(let attempt=1;attempt<=3;attempt++){
+  await flush();
+  expect(writes).toHaveLength(attempt);
+  expect(screen.queryByText("操作已保存。")).toBeNull();
+  expect(input).toBeDisabled();
+  click("重试同一次操作");
+ }
+ await flush();
+ expect(screen.getByText("操作已保存。")).toBeVisible();
+ expect(writes[0].key).toBeTruthy();
+ expect(writes[0].version).toBe(creating?null:'"1"');
+ expect(writes).toEqual(Array(4).fill(writes[0]));
  unmount();
 });
 

@@ -52,9 +52,10 @@ export function matchesKnowledgeResult(action: KnowledgeAction, result: z.infer<
   const { knowledgeBase: base, source, revision } = result;
   switch (action.kind) {
     case "create":
-      return !!base && !source && !revision && base.name === action.name.trim();
+      return base?.state === "ACTIVE" && base.version === 1 && !source && !revision && base.name === action.name.trim();
     case "rename":
-      return base?.id === action.base.id && !source && !revision && base.name === action.name.trim();
+      return base?.id === action.base.id && base.state === "ACTIVE" && base.version === action.base.version + 1 &&
+        !source && !revision && base.name === action.name.trim();
     case "disableBase":
       return base?.id === action.base.id && !source && !revision && base.state !== "ACTIVE" && base.version === action.base.version + 1;
     case "disableSource":
