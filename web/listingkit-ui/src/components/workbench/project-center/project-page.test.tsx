@@ -258,9 +258,9 @@ it("releases a recovered operation after definitive revision rejection so fresh 
  const intent={path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1};
  sessionStorage.setItem(storageKey,JSON.stringify(intent));
  f.request.mockImplementation(async(_scope,path,_schema,_signal,command)=>command && !path.endsWith("visit")?Promise.reject(new ProjectError("REVISION_MISMATCH")):path.endsWith("visit")?{id,revision:2,replayed:false}:{...p,revision:2});
- render(<ProjectPage projectId={id}/>);await screen.findByRole("button",{name:"重试原操作"});fireEvent.click(screen.getByRole("button",{name:"重试原操作"}));
+ render(<ProjectPage projectId={id}/>);fireEvent.click(await screen.findByRole("button",{name:"重新提交归档请求"}));
  await screen.findByText("项目已更新，请刷新后重新操作。");await waitFor(()=>expect(sessionStorage.getItem(storageKey)).toBeNull());
- expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();expect(screen.getByRole("button",{name:"编辑项目"})).toBeEnabled();
+ expect(screen.queryByRole("button",{name:"重新提交归档请求"})).toBeNull();expect(screen.getByRole("button",{name:"编辑项目"})).toBeEnabled();
 });
 it("requires restoration before saving a template from an archived project",async()=>{
  f.request.mockImplementation(async(_scope,path)=>path.endsWith("visit")?{id,revision:2,replayed:false}:{...p,revision:2,archived:true});render(<ProjectPage projectId={id}/>);await screen.findByRole("button",{name:"恢复项目"});expect(screen.queryByLabelText("模板名称")).toBeNull();
@@ -269,8 +269,137 @@ it("does not require AI Workbench or a model to create a personal project",async
  render(<ProjectPage/>);await screen.findByRole("button",{name:"＋ 新建项目"});await waitFor(()=>expect(screen.getByRole("button",{name:"＋ 新建项目"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"＋ 新建项目"}));fireEvent.change(screen.getByLabelText("项目名称"),{target:{value:"目标项目"}});fireEvent.change(screen.getByLabelText("项目目标"),{target:{value:"实际目标"}});
  f.request.mockResolvedValueOnce({id,revision:1,replayed:false});fireEvent.submit(screen.getByLabelText("项目名称").closest("form")!);await waitFor(()=>expect(f.push).toHaveBeenCalledWith("/workbench/ai/projects/"+id));const call=f.request.mock.calls.find(c=>c[4]?.method==="POST");expect(call?.[4].body).toEqual({title:"目标项目",goal:"实际目标",kind:"OTHER",dueDate:"",storeId:""});
 });
-it("keeps the exact intent after an unknown response and remount",async()=>{
- const view=render(<ProjectPage projectId={id}/>);f.request.mockImplementation(async(_s,path,_z,_signal,intent)=>{if(intent && !path.endsWith("visit"))throw new ProjectError("OUTCOME_UNKNOWN");return path.endsWith("visit")?{id,revision:1,replayed:false}:p;});view.rerender(<ProjectPage projectId={id}/>);await screen.findByRole("button",{name:"归档项目"});fireEvent.click(screen.getByRole("button",{name:"归档项目"}));await screen.findByRole("button",{name:"重试原操作"});const original=JSON.parse(sessionStorage.getItem(storageKey)!);view.unmount();render(<ProjectPage projectId={id}/>);await screen.findByRole("button",{name:"重试原操作"});f.request.mockResolvedValueOnce({id,revision:2,replayed:true});fireEvent.click(screen.getByRole("button",{name:"重试原操作"}));await waitFor(()=>expect(sessionStorage.getItem(storageKey)).toBeNull());expect(f.request.mock.calls.some(c=>c[4]?.key===original.key && c[4]?.revision===original.revision && c[4]?.path===original.path)).toBe(true);
+it("offers archive recovery only on the original project and resends its exact request after a revision change",async()=>{
+ const other="61616161-6161-4161-8161-616161616161";
+ let current=p;
+ const writes=()=>f.request.mock.calls.filter(c=>c[4]&&!c[1].endsWith("/visit")).map(c=>c[4]);
+ f.request.mockImplementation(async(_scope,path,_schema,_signal,command)=>{
+   if(path.endsWith("/visit"))return {id,revision:1,replayed:false};
+   if(command)throw new ProjectError("OUTCOME_UNKNOWN");
+   return path==="/"+other?{...p,id:other,title:"另一个项目"}:current;
+ });
+ const view=render(<ProjectPage projectId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"归档项目"}));
+ await screen.findByRole("button",{name:"重新提交归档请求"});
+ const original=JSON.parse(sessionStorage.getItem(storageKey)!);
+ expect(original).toMatchObject({path:"/"+id+"/archive",method:"POST",body:{},revision:1});
+ view.rerender(<ProjectPage projectId={other}/>);
+ await screen.findByRole("heading",{name:"另一个项目"});
+ expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
+ expect(screen.getByRole("link",{name:"返回原项目"})).toHaveAttribute("href","/workbench/ai/projects/"+id);
+ expect(screen.queryByText(p.title)).toBeNull();
+ expect(writes()).toEqual([original]);
+
+ current={...p,archived:true,revision:2};
+ view.rerender(<ProjectPage projectId={id}/>);
+ const retry=await screen.findByRole("button",{name:"重新提交归档请求"});
+ const notice=retry.closest('[role="status"]');
+ expect(notice).toHaveTextContent(p.title);
+ expect(notice).toHaveTextContent("原版本 1");
+ expect(notice).toHaveTextContent("当前版本 2");
+ expect(notice).toHaveTextContent(/可能.*归档/);
+ expect(writes()).toEqual([original]);
+ f.request.mockResolvedValueOnce({id,revision:2,replayed:true});
+ fireEvent.click(retry);
+ await waitFor(()=>expect(sessionStorage.getItem(storageKey)).toBeNull());
+ expect(writes()).toEqual([original,original]);
+ expect(await screen.findByRole("button",{name:"恢复项目"})).toBeEnabled();
+});
+
+it("retains an archive request without retrying while the original project is unreadable",async()=>{
+ const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
+ sessionStorage.setItem(storageKey,original);
+ f.request.mockImplementation(async(_scope,path)=>{
+   if(path.endsWith("/visit"))return {id,revision:1,replayed:false};
+   throw new ProjectError("NOT_FOUND");
+ });
+ render(<ProjectPage projectId={id}/>);
+ await screen.findByText("内容不存在或当前不可访问。");
+ expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+ f.request.mockResolvedValueOnce(p);
+ fireEvent.click(screen.getByRole("button",{name:"刷新"}));
+ expect(await screen.findByRole("button",{name:"重新提交归档请求"})).toBeEnabled();
+ expect(f.request.mock.calls.every(c=>!c[4] || c[1].endsWith("/visit"))).toBe(true);
+});
+
+it.each([
+ {path:"/"+id+"/restore",body:{}},
+ {path:"/"+id+"/copy",body:{}},
+ {path:"/"+id,body:{title:"新名称",goal:p.goal,kind:p.kind,dueDate:""}},
+ {path:"/"+id+"/execution",body:{action:"stop",roundId:id}},
+ {path:"/"+id+"/references",body:{kind:"PRODUCT",targetId:id}},
+ {path:"/"+id+"/references/"+id+"/remove",body:{}},
+ {path:"/templates",body:{projectId:id,name:"个人模板"}},
+])("routes a pending $path back to its project without dispatching it from the list",async({path,body})=>{
+ const intent=JSON.stringify({path,method:path==="/"+id?"PATCH":"POST",body,key:id,revision:1});
+ sessionStorage.setItem(storageKey,intent);
+ render(<ProjectPage/>);
+ await screen.findByText("还没有项目");
+ expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
+ expect(screen.getByRole("link",{name:"返回原项目"})).toHaveAttribute("href","/workbench/ai/projects/"+id);
+ expect(sessionStorage.getItem(storageKey)).toBe(intent);
+ expect(f.request.mock.calls.every(c=>!c[4])).toBe(true);
+});
+
+it("never offers archive replay under read-only permissions or with a mismatched detail",async()=>{
+ const intent=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
+ sessionStorage.setItem(storageKey,intent);
+ f.context.permissions=["workbench.project.read"];
+ f.request.mockResolvedValue(p);
+ const view=render(<ProjectPage projectId={id}/>);
+ await screen.findByRole("heading",{name:p.title});
+ expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
+ f.context.permissions.push("workbench.project.manage");
+ f.request.mockResolvedValue({...p,id:"61616161-6161-4161-8161-616161616161"});
+ view.rerender(<ProjectPage projectId={id}/>);
+ await screen.findByText("内容不存在或当前不可访问。");
+ expect(screen.queryByRole("button",{name:/重试原操作|重新提交/})).toBeNull();
+ expect(sessionStorage.getItem(storageKey)).toBe(intent);
+});
+
+it.each([
+ {id:"61616161-6161-4161-8161-616161616161",revision:2,replayed:true},
+ {id,revision:3,replayed:true},
+])("keeps the original archive intent after a mismatched receipt for $id at revision $revision",async receipt=>{
+ const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
+ sessionStorage.setItem(storageKey,original);
+ f.request.mockImplementation(async(_scope,path)=>path.endsWith("/archive")?receipt:p);
+ render(<ProjectPage projectId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"重新提交归档请求"}));
+ await act(async()=>{});
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+ expect(screen.getByRole("button",{name:"重新提交归档请求"})).toBeEnabled();
+ f.request.mockRejectedValueOnce(new ProjectError("FORBIDDEN"));
+ fireEvent.click(screen.getByRole("button",{name:"仅刷新项目"}));
+ await screen.findByText("当前权限不可用，请重新确认企业。");
+ expect(screen.queryByRole("button",{name:"重新提交归档请求"})).toBeNull();
+ expect(screen.queryByRole("heading",{name:p.title})).toBeNull();
+ expect(f.request.mock.calls.filter(c=>c[1].endsWith("/archive"))).toHaveLength(1);
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+});
+
+it("requires fresh access and project reads after a denied archive verification",async()=>{
+ const original=JSON.stringify({path:"/"+id+"/archive",method:"POST",body:{},key:id,revision:1});
+ sessionStorage.setItem(storageKey,original);
+ const retry=vi.fn().mockResolvedValue({user:f.context.user,effectiveOrganizationId:"org-a"});
+ Object.assign(f.context,{retry});
+ f.request.mockImplementation(async(_scope,path)=>{
+   if(path.endsWith("/archive"))throw new ProjectError("FORBIDDEN");
+   return p;
+ });
+ render(<ProjectPage projectId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"重新提交归档请求"}));
+ await screen.findByText("当前权限不可用，请重新确认企业。");
+ expect(screen.queryByRole("button",{name:"重新提交归档请求"})).toBeNull();
+ expect(screen.queryByRole("heading",{name:p.title})).toBeNull();
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
+ fireEvent.click(screen.getByRole("button",{name:"刷新"}));
+ expect(await screen.findByRole("button",{name:"重新提交归档请求"})).toBeEnabled();
+ expect(retry).toHaveBeenCalledTimes(1);
+ expect(f.request.mock.calls.filter(c=>c[1]==="/"+id)).toHaveLength(2);
+ expect(f.request.mock.calls.filter(c=>c[1].endsWith("/archive"))).toHaveLength(1);
+ expect(sessionStorage.getItem(storageKey)).toBe(original);
 });
 it("discards old reads across A to B to A without using a cached response",async()=>{
  let finish!:(v:unknown)=>void;f.request.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));const v=render(<ProjectPage/>);await waitFor(()=>expect(f.request).toHaveBeenCalled());f.context.effectiveOrganization={id:"org-b"};v.rerender(<ProjectPage/>);await screen.findByText("还没有项目");f.context.effectiveOrganization={id:"org-a"};v.rerender(<ProjectPage/>);await act(async()=>finish({projects:[p],next:""}));expect(screen.queryByText("原企业项目")).toBeNull();expect(f.request.mock.calls.filter(c=>c[0].organizationId==="org-a")).toHaveLength(2);

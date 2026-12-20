@@ -4,6 +4,7 @@ import {ProjectFields} from "./project-fields";
 import {ResearchPanel} from "./research-panel";
 import {ResearchSelectionGate} from "./research-selection-gate";
 import { ProjectExecution } from "./project-execution";
+import { ProjectRecovery, projectOperation } from "./project-recovery";
 import { ProjectGuide } from "./project-guide";
 import { taskState } from "../ai-workbench/task-presentation";
 import {researchStep,researchWorkflow} from "@/lib/workbench/research-navigation";
@@ -36,6 +37,7 @@ const projectViews = [
 const messages:Record<string,string>={OUTCOME_UNKNOWN:"操作结果暂无法确认，请重试原操作。",REVISION_MISMATCH:"项目已更新，请刷新后重新操作。",PROJECT_ARCHIVED:"项目已归档，请先恢复。",NOT_FOUND:"内容不存在或当前不可访问。",FORBIDDEN:"当前权限不可用，请重新确认企业。",IDENTITY_CONTEXT_CHANGED:"登录身份已变化，请刷新。",ORGANIZATION_CONTEXT_CHANGED:"企业已变化，请重新确认。",IDEMPOTENCY_CONFLICT:"操作内容与原请求不一致，请刷新。",INVALID_REQUEST:"请检查项目名称、目标、类型和截止日期。"};
 function errorText(e:unknown){return e instanceof ProjectError?messages[e.code]??"服务暂不可用，请稍后重试。":"服务暂不可用，请稍后重试。";}
 const terminalRejections=new Set(["REVISION_MISMATCH","PROJECT_ARCHIVED","NOT_FOUND","INVALID_REQUEST","IDEMPOTENCY_CONFLICT"]);
+const accessRejections=new Set(["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_ACCESS_REVOKED"]);
 messages.PROJECT_EXECUTION_ORDER="项目步骤或状态已变化，请刷新项目后查看下一步。";
 terminalRejections.add("PROJECT_EXECUTION_ORDER");
 type Center="research"|"selection";
@@ -120,27 +122,51 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  useEffect(()=>{if(!showProjectList)return;const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setOverviewData(null);setOverviewError(false);setOverviewLoading(true);try{const data=await projectOverviewRequest(scope,mode,controller.signal);if(!controller.signal.aborted)setOverviewData(data);}catch{if(!controller.signal.aborted)setOverviewError(true);}finally{if(!controller.signal.aborted)setOverviewLoading(false);}});return ()=>controller.abort();},[scope,mode,showProjectList,refresh,overviewRefresh]);
  const lifetime=useRef<AbortController|null>(null);const storageKey="project-center:intent:"+JSON.stringify([scope.userId,scope.organizationId]);
  useEffect(()=>{const controller=new AbortController();lifetime.current=controller;
-  void Promise.resolve().then(()=>{if(controller.signal.aborted)return;try{const raw=sessionStorage.getItem(storageKey);if(raw){const intent=JSON.parse(raw) as Intent;const endpoint=projectEndpoint(new URL("/api/workbench/projects"+intent.path,location.origin),intent.method);if(endpoint?.input && endpoint.input.safeParse(intent.body).success && /^[0-9a-f-]{36}$/.test(intent.key) && (!endpoint.expected || Number.isSafeInteger(intent.revision) && intent.revision!>0))setPending(intent);else setStorageError("原操作记录无法读取，请保留此页面并重新确认。");}}catch{setStorageError("无法读取原操作记录，请允许浏览器会话存储后刷新。");}setHydrated(true);});
+  void Promise.resolve().then(()=>{if(controller.signal.aborted)return;try{const raw=sessionStorage.getItem(storageKey);if(raw){const intent=JSON.parse(raw) as Intent;const endpoint=projectEndpoint(new URL("/api/workbench/projects"+intent.path,location.origin),intent.method);if(endpoint?.input && endpoint.path===intent.path && endpoint.input.safeParse(intent.body).success && /^[0-9a-f-]{36}$/.test(intent.key) && (!endpoint.expected || Number.isSafeInteger(intent.revision) && intent.revision!>0))setPending(intent);else setStorageError("原操作记录无法读取，请保留此页面并重新确认。");}}catch{setStorageError("无法读取原操作记录，请允许浏览器会话存储后刷新。");}setHydrated(true);});
   return ()=>controller.abort();
  },[storageKey]);
  useEffect(()=>{const controller=new AbortController();
   if(mode==="guide")return;
   const load=async()=>{await Promise.resolve();if(controller.signal.aborted)return;setLoading(true);setError("");try{
-   if(projectId){const p=await projectRequest(scope,"/"+projectId+(roundID?"?roundId="+roundID:""),project,controller.signal);if(controller.signal.aborted)return;if(center&&p.kind!=="PRODUCT_RESEARCH"){setError("该项目不是产品研究项目。");setDetail(null);setLoading(false);return;}setDetail(p);setLoading(false);}
+   if(projectId){const p=await projectRequest(scope,"/"+projectId+(roundID?"?roundId="+roundID:""),project,controller.signal);if(controller.signal.aborted)return;if(p.id!==projectId)throw new ProjectError("NOT_FOUND");if(center&&p.kind!=="PRODUCT_RESEARCH"){setError("该项目不是产品研究项目。");setDetail(null);setLoading(false);return;}setDetail(p);setLoading(false);}
    else if(mode==="templates"){const p=await projectRequest(scope,"/templates"+(after?"?after="+encodeURIComponent(after):""),templates,controller.signal);if(controller.signal.aborted)return;setSaved(old=>after?[...old,...p.templates]:p.templates);setNext(p.next);setLoading(false);}
    else{const query=new URLSearchParams({mode,search,kind:center?"PRODUCT_RESEARCH":kind,workScope,storeId,after});if(status)query.set("status",status);const p=await projectRequest(scope,"?"+query,page,controller.signal);if(controller.signal.aborted)return;setItems(old=>after?[...old,...p.projects]:p.projects);setNext(p.next);setLoading(false);}
-  }catch(e){if(!controller.signal.aborted){setError(errorText(e));setLoading(false);}}};void load();return ()=>controller.abort();
+  }catch(e){if(!controller.signal.aborted){setDetail(null);setError(errorText(e));setLoading(false);}}};void load();return ()=>controller.abort();
  },[scope,mode,projectId,roundID,center,after,search,kind,workScope,storeId,status,refresh]);
- const reload=()=>{setAfter("");setRefresh(v=>v+1);};
- const mutate=async(intent:Intent,isVisit=false)=>{
+ const reload=()=>{setDetail(null);setAfter("");setRefresh(v=>v+1);};
+ const mutate=async(intent:Intent)=>{
   const controller=lifetime.current;if(!controller || controller.signal.aborted || busy || !hydrated)return;
-  const recovering=pending?.key===intent.key;
-  if(!isVisit){try{sessionStorage.setItem(storageKey,JSON.stringify(intent));setPending(intent);}catch{setError("请允许浏览器会话存储，以保留操作结果未知时的重试记录。");return;}}
+  const recovering=pending===intent;
+  const operation=projectOperation(intent);
+  if((pending && !recovering) || storageError ||
+    (operation && (!manage || loading || projectId!==operation.id || detail?.id!==operation.id)))return;
+  try{sessionStorage.setItem(storageKey,JSON.stringify(intent));setPending(intent);}
+  catch{setError("请允许浏览器会话存储，以保留操作结果未知时的重试记录。");return;}
   setBusy(true);setError("");
   const projectExecution=intent.path.endsWith("/execution");
   try{const r=await projectRequest(scope,intent.path,projectExecution?executionReceipt:receipt,controller.signal,intent);if(controller.signal.aborted)return;
-   if(!isVisit){sessionStorage.removeItem(storageKey);setPending(null);setForm(null);setLink("");setTemplateName("");setSources([]);if("href" in r && typeof r.href==="string")router.push(r.href);else if(intent.method==="POST" && (intent.path==="" || intent.path.endsWith("/copy")))router.push(root+"/"+r.id+(center?"?"+centerQuery():""));else reload();}
-  }catch(e){if(controller.signal.aborted)return;setError(errorText(e));if(e instanceof ProjectError && e.code!=="OUTCOME_UNKNOWN" && (projectExecution?terminalRejections.has(e.code):!recovering || terminalRejections.has(e.code)) && !isVisit){sessionStorage.removeItem(storageKey);setPending(null);}}
+   if(operation){
+    // Copies and templates are new records. Metadata writes advance the original revision once.
+    const newRecord=intent.path==="/templates" || intent.path.endsWith("/copy");
+    if(newRecord ? r.revision!==1 || r.id===operation.id :
+     r.id!==operation.id || (!projectExecution && r.revision!==intent.revision!+1))throw new ProjectError("OUTCOME_UNKNOWN");
+   }
+   sessionStorage.removeItem(storageKey);setPending(null);setForm(null);setLink("");setTemplateName("");setSources([]);
+   if("href" in r && typeof r.href==="string")router.push(r.href);
+   else if(intent.method==="POST" && (intent.path==="" || intent.path.endsWith("/copy")))router.push(root+"/"+r.id+(center?"?"+centerQuery():""));
+   else reload();
+  }catch(e){
+   if(controller.signal.aborted)return;
+   if(e instanceof ProjectError && e.code!=="OUTCOME_UNKNOWN" && ((!projectExecution && !recovering) || terminalRejections.has(e.code))){
+    sessionStorage.removeItem(storageKey);setPending(null);
+   }else setForm(null);
+   if(operation && e instanceof ProjectError && accessRejections.has(e.code)){
+    setDetail(null);setForm(null);
+    await context.retry();
+    if(controller.signal.aborted)return;
+   }
+   if(!(e instanceof ProjectError && e.code==="OUTCOME_UNKNOWN"))setError(errorText(e));
+  }
   finally{if(!controller.signal.aborted)setBusy(false);}
  };
  // Visits are explicit commands and never modify the project's business revision.
@@ -154,7 +180,7 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  const hasFilters=Boolean(search || kind || workScope || status);
  const loadMore=next && <Button variant="outline" disabled={loading} onClick={()=>setAfter(next)}>加载更多</Button>;
  return <ProjectFrame center={center} workflowStep={workflowStep} initialSearch={search} returnListHref={returnListHref} mode={mode} projectId={projectId} sample={sample} candidateAfter={candidateAfter} researchToken={researchToken} actions={!projectId?<>{center&&mode!=="templates"?<Button variant="outline" className={styles.searchButton} onClick={()=>searchInput.current?.focus()}>搜索项目</Button>:null}{manage?<Button className={styles.newButton} disabled={disabled} onClick={()=>newProject()}>{center?"＋ 新建调研项目":"＋ 新建项目"}</Button>:null}</>:undefined}>
- {pending?<Card className={styles.notice} role="status"><p>有一项操作需要确认结果，重试会读取同一操作的收据。</p><Button disabled={busy || !hydrated} onClick={()=>void mutate(pending)}>重试原操作</Button></Card>:null}
+ {pending && <ProjectRecovery intent={pending} projectId={projectId} detail={loading?null:detail} manage={manage} busy={busy} reload={reload} retry={()=>void mutate(pending)}/>}
  {storageError?<ConsoleState kind="error" title={storageError}/>:null}
  {error?<ConsoleState kind="error" title={error}><Button variant="outline" disabled={busy} onClick={reload}>刷新</Button></ConsoleState>:null}
  {mode==="guide" && <ProjectGuide executionAvailable={context.projectExecutionAvailable === true} />}

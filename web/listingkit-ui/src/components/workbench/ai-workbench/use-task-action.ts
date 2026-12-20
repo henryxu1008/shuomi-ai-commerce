@@ -37,7 +37,7 @@ function savedResumeFeedback(scope: AIScope, taskId: string): string {
   return "";
 }
 
-export function useTaskAction(scope: AIScope, taskId: string, interactionLocked: boolean) {
+export function useTaskAction(scope: AIScope, taskId: string, interactionLocked: boolean, onAccessLost?: (error: AIWorkbenchError) => void) {
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState<UncertainCommand>();
   const [restored, setRestored] = useState(false);
@@ -89,6 +89,7 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     try {
       const result = await requestAIWorkbench({ route: `task-${action}`, method: "POST", path: `tasks/${taskId}/${action}`, scope,
         key: attempt.key, signal: controller.signal, ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
+      if (result.task.id !== taskId) throw new AIWorkbenchError("TASK_OUTCOME_UNKNOWN");
       clearAttempt();
       if (!controller.signal.aborted) {
         setUncertain(undefined);
@@ -104,6 +105,10 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
         if (!controller.signal.aborted) setUncertain(undefined);
       } else if (!controller.signal.aborted) {
         setUncertain({action,attempt});
+        if (cause instanceof AIWorkbenchError && ["NOT_FOUND","FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED",
+          "IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_DENIED","ORGANIZATION_ACCESS_REVOKED"].includes(cause.code)) {
+          onAccessLost?.(cause);
+        }
       }
       if (!controller.signal.aborted) setError(errorText(cause));
     }

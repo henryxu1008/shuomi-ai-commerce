@@ -75,10 +75,24 @@ it("keeps execution results readable when the plan timezone is unavailable",asyn
  mount();
  await screen.findByRole("heading",{name:"计划读取失败"});
  const history=within(screen.getByRole("region",{name:"执行历史"}));
- expect(await history.findByRole("link",{name:"查看原任务与人工审核"})).toHaveAttribute("href",`/workbench/ai/tasks/${task.businessTaskId}`);
- expect(history.getByText("已完成")).toBeVisible();
+ expect(await history.findByRole("link",{name:"查看原任务"})).toHaveAttribute("href",`/workbench/ai/tasks/${task.businessTaskId}`);
+ expect(history.getByText("已结束")).toBeVisible();
  expect(history.queryByText(/07:00|15:00/)).not.toBeInTheDocument();
  expect(history.getByText("执行时间暂不可用")).toBeVisible();
+});
+it("shows a quiescent content run as ended without claiming suggestions or a pending review",async()=>{
+ const item={...latest,reason:"RUN_QUIESCENT",reportId:undefined,businessTaskId:"99999999-9999-4999-8999-999999999999"};
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>input.route==="schedule-history"?{occurrences:[item],next:""} as never:current(input));
+ mount();
+ const recent=await screen.findByRole("group",{name:"最近执行结果"});
+ await within(recent).findByText("已结束");
+ expect(recent).not.toHaveTextContent(/已完成|已生成|生成的建议|审核/);
+ await userEvent.click(screen.getByRole("button",{name:/完善商品描述/}));
+ const history=await screen.findByRole("region",{name:"执行历史"});
+ await within(history).findByText("已结束");
+ expect(history).not.toHaveTextContent(/已完成|已生成|生成的建议|审核/);
+ expect(within(history).getByRole("link",{name:"查看原任务"})).toHaveAttribute("href","/workbench/ai/tasks/"+item.businessTaskId);
 });
 it.each(["结束计划","删除计划"])("confirms %s in the shared dialog, supports cancel and Esc, and restores focus",async label=>{
  mount();await userEvent.click(await screen.findByRole("button",{name:/完善商品描述/}));

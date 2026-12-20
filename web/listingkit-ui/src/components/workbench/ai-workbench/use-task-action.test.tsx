@@ -108,3 +108,20 @@ it("does not replay a changed or replaced resume marker", async () => {
   expect(writes).toHaveLength(1);
   expect(sessionStorage.getItem(slot)).toBe(replacement);
 });
+
+it("does not clear the frozen Resume input for a different task's success receipt",async()=>{
+  const writes=responses([503,"TASK_OUTCOME_UNKNOWN"]);
+  const {result}=await mount();
+  act(()=>result.current.setFeedback(feedback));
+  await act(async()=>{await result.current.act("resume",undefined,"2")});
+  const slot=sessionStorage.key(0)!, original=sessionStorage.getItem(slot);
+  const other={...task,id:"61616161-6161-4161-8161-616161616161"};
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({task:other,replay:true}));
+  const verify=()=>act(async()=>{await result.current.act("resume",result.current.uncertain!.attempt,"3")});
+  await verify();
+  expect(sessionStorage.getItem(slot)).toBe(original);
+  expect(result.current.uncertain?.action).toBe("resume");
+  await verify();
+  expect(writes).toEqual([writes[0],writes[0]]);
+  expect(sessionStorage.getItem(slot)).toBeNull();
+});
