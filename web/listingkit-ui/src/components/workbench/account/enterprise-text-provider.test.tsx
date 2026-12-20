@@ -42,6 +42,32 @@ it("accepts the shared per-model abilities only once each, separately from readi
  expect(parse(["search"])).toBe(false);
 });
 
+it.each([[true,true],[false,true],[true,false],[false,false]])("lists owned capabilities without a test target when unavailable (disabled %s, directory %s)",async(disabled,directory)=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup();
+ const inventory=[{model:"new-image",abilities:["generation","editing"]},{model:"unclassified",abilities:[]}];
+ const unavailable={...list,channels:[{...connection,enabled:!disabled}],textProviders:undefined,modelInventory:{[connectionId]:inventory}};
+ expect(managedChannels.safeParse(unavailable).success).toBe(true);
+ for(const invalid of [{...list,modelInventory:unavailable.modelInventory},{...unavailable,channels:[]},
+  {...unavailable,modelInventory:{[connectionId]:[{...inventory[0],ready:true}]}},
+  {...unavailable,modelInventory:{[connectionId]:[inventory[0],inventory[0]]}}]){
+  expect(managedChannels.safeParse(invalid).success).toBe(false);
+ }
+ const read=vi.fn(async()=>Response.json(unavailable));vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  directoryOrganization={directory?"企业甲":undefined} providerWorkspace={!directory} activeChannelId={directory?undefined:connectionId}
+  blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"图片编辑"}));
+ if(directory)await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
+ expect(screen.getByRole("article",{name:"new-image"})).toHaveTextContent("图片生成 · 图片编辑");
+ expect(screen.queryByRole("article",{name:"unclassified"})).toBeNull();
+ await user.click(screen.getByRole("button",{name:"类型待确认"}));
+ expect(screen.getByRole("article",{name:"unclassified"})).toBeVisible();
+ expect(screen.queryByRole("article",{name:"new-image"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^测试模型|^测试图片|^去选用模型/})).toBeNull();
+ expect(read).toHaveBeenCalledTimes(1);
+});
+
 it.each([false,true])("merges enabled fixed text evidence with the same unverified registration (vision %s)",async vision=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),mini="gpt-5.4-mini-2026-03-17";

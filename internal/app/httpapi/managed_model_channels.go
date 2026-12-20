@@ -163,6 +163,9 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 			if len(accounts) > 0 {
 				response["textProviders"] = accounts
 			}
+			if inventory := scoped.OwnedModelInventory(ctx, org, channels, accounts); len(inventory) > 0 {
+				response["modelInventory"] = inventory
+			}
 		}
 		catalogWritable := canSave && manager.CanRegisterEnterpriseBailian(org)
 		if catalogWritable {

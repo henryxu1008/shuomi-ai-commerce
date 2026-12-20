@@ -94,6 +94,41 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 	require.Len(t, owned[conn].Models, 1)
 	require.Equal(t, []string{"generation"}, owned[conn].Models[0].Abilities)
 	require.False(t, owned[conn].Models[0].Ready)
+	require.Empty(t, s.OwnedModelInventory(t.Context(), org, rows, owned))
+	account := f.scopedDirectoryStore[org]
+	for _, state := range []string{"disabled", "no-key", "expired"} {
+		t.Run(state, func(t *testing.T) {
+			s.TextTests.cfg = cfg
+			account.meta.Enabled, account.meta.KeyPresent = state != "disabled", state != "no-key"
+			if state == "expired" {
+				s.TextTests.cfg.Until = time.Now().Add(-time.Minute)
+			}
+			account.meta.Revision++
+			account.meta = account.meta.WithIdentity()
+			current, err := manager.RegisteredConnections(t.Context(), org)
+			require.NoError(t, err)
+			providers, err := s.OwnedTextProviders(t.Context(), org, current)
+			require.NoError(t, err)
+			require.Empty(t, providers)
+			s.DirectoryHint = func(connection string, revision int64, model string) DirectoryHint {
+				require.Equal(t, conn, connection)
+				require.Equal(t, account.meta.Revision, revision)
+				require.Equal(t, input.Model, model)
+				return DirectoryHint{Vision: true, Text: true}
+			}
+			got := s.OwnedModelInventory(t.Context(), org, current, providers)
+			require.Equal(t, []ModelAbilities{{Model: input.Model, Abilities: []string{"text", "vision"}}}, got[conn])
+			s.DirectoryHint = nil
+			require.Equal(t, []ModelAbilities{{Model: input.Model, Abilities: []string{}}}, s.OwnedModelInventory(t.Context(), org, current, nil)[conn])
+			require.Empty(t, s.OwnedModelInventory(t.Context(), org, current, owned))
+			require.Empty(t, s.OwnedModelInventory(t.Context(), "other", current, nil))
+			require.Empty(t, s.OwnedModelInventory(t.Context(), org, rows, nil))
+			_, err = s.ownedTextTarget(t.Context(), org, conn, input.Model)
+			require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+			s.TextTests.cfg.OpenAIEnterpriseText = false
+			require.Empty(t, s.OwnedModelInventory(t.Context(), org, current, nil))
+		})
+	}
 	require.Zero(t, f.scopedDirectoryStore[org].reads.Load())
 	require.Zero(t, f.scopedDirectoryStore[cred.PlatformOwner].reads.Load())
 }

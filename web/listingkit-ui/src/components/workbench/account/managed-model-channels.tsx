@@ -23,7 +23,7 @@ import providerStyles from "./common-model-providers.module.css";
 import {beijingBailianBase,enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import {EnterpriseBailianDraftEditor} from "./enterprise-bailian-draft-editor";
 import {EnterpriseTextModels} from "./enterprise-text-models";
-import type {ModelCategory} from "./model-category";
+import {abilityLabel,matchesCategory,ModelCategoryFilter,type ModelCategory} from "./model-category";
 import {ChannelModelQuery} from "./channel-model-query";
 import styles from "./model-route-pricing.module.css";
 
@@ -197,8 +197,12 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  const activeBinding=query.data?.bindings.find(binding=>binding.enabled&&binding.connectionId===selectedChannel?.connectionId);
  const queryTarget=query.data?.modelQueryTargets?.find(target=>target.connectionId===selectedChannel?.connectionId);
  const isBailian=selectedChannel?.registration?.template===enterpriseBailianCatalogTemplate;
- const textProviders=testMemberId===memberId&&canEditKeys?query.data?.textProviders:undefined;
- const textProvider=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId]).provider;
+ const canReadModels=!!memberId&&testMemberId===memberId&&canEditKeys&&!query.isError;
+ const textProviders=canReadModels?query.data?.textProviders:undefined;
+ const modelInventory=canReadModels?query.data?.modelInventory:undefined;
+ const view=selectedChannel&&enterpriseCategoryView(selectedChannel,query.data?.bindings??[],textProviders?.[selectedChannel.connectionId],modelInventory?.[selectedChannel.connectionId]);
+ const textProvider=view?.provider;
+ const inventory=view?.inventory;
  const bailianDirectory=!!testMemberId&&testMemberId===memberId&&!!query.data?.bailianDirectoryTargets?.some(target=>
   target.connectionId===selectedChannel?.connectionId&&target.revision===selectedChannel.revision);
  const bailianDraft=selectedChannel?query.data?.bailianDrafts?.[selectedChannel.connectionId]:undefined;
@@ -245,7 +249,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
  if(directoryOrganization&&query.data&&!query.isError&&!selectedChannel)return <>
   {(route?.step==="unavailable"||route?.step==="detail")&&<p role="status">这个渠道不在当前企业，请从下方选择。</p>}
   {inSetup&&!canSave&&!blocked&&<p role="status">当前账号不能添加服务提供方。</p>}
-   <ProviderDirectory organization={directoryOrganization} channels={channels} disabled={locked} textProviders={textProviders}
+   <ProviderDirectory organization={directoryOrganization} channels={channels} disabled={locked} textProviders={textProviders} modelInventory={modelInventory}
    category={category} onCategoryChange={setCategory} bindings={query.data.bindings}
    query={directorySearch} onQuery={setDirectorySearch} addRef={adding}
    overviewLink={!providerRoute} searchHref={searchHref} add={canSave?()=>open("create"):undefined} select={id=>selectChannel(id)}/>
@@ -301,7 +305,17 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
       input={{expectedMemberId:testMemberId,expectedRevision:selectedChannel.revision,reference:queryTarget.reference}}/>:!providerWorkspace&&!providerRoute&&<p>还没有检查这个模型的资料。</p>}
     </>}
  </>);
- const modelDetails=textModels?<>{textModels}
+ const visible=inventory?.filter(row=>matchesCategory(row.abilities,category));
+ const readOnlyModels=inventory&&<section aria-label="已登记型号">
+  <ModelCategoryFilter value={category} onChange={setCategory} items={inventory.map(row=>row.abilities)}/>
+  <p>当前只能查看已登记型号，暂不可测试。</p>
+  {!visible?.length&&<p role="status">这个分类下还没有型号。</p>}
+  {visible?.map(row=><article key={row.model} aria-label={row.model} className={styles.history}>
+   <strong>{row.model}</strong><p>{abilityLabel(row.abilities)}</p>
+  </article>)}
+ </section>;
+ const modelDetails=textModels||readOnlyModels?<>{textModels??readOnlyModels}
+  {readOnlyModels&&isBailian&&<details className={styles.help}><summary>百炼账号设置</summary>{legacyDetails}</details>}
   {textTemplate&&(category==="all"||category==="text")&&<details className={styles.help}>
    <summary>固定 Mini 单独关联{activeBinding?" · 已关联":""}</summary>
    <p>此关联与上方按业务选用的型号分别管理。测试型号不会替换原关联。</p>
@@ -312,7 +326,7 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
   <DetailFrame className={providerRoute||providerWorkspace?providerStyles.detailFrame:styles.panel}>
    {providerWorkspace?query.isPending?<p role="status">正在读取企业渠道…</p>:query.isError?
     <Card className={styles.panel}><p role="alert">暂时无法读取企业渠道。</p><Button variant="outline" onClick={()=>void query.refetch()}>重新读取</Button></Card>:
-    <ProviderModelWorkspace channels={channels} channel={selectedChannel} textProvider={textProvider} model={textTemplate&&activeBinding&&!preset?openAIQueryModel:undefined}
+    <ProviderModelWorkspace channels={channels} channel={selectedChannel} textProvider={textProvider} inventoryCount={inventory?.length} model={textTemplate&&activeBinding&&!preset?openAIQueryModel:undefined}
      missing={!!activeChannelId&&!selectedChannel} ready={query.data?.bindingReadiness?selectable:undefined} tools={tools} blocked={locked}
      onChange={switchModelChannel} canAdd={canSave}
      register={selectedChannel&&canAttachText&&!activeBinding?<Button type="button" variant="ghost" size="sm" disabled={locked}
@@ -338,11 +352,11 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
     {providerRoute?<div className={providerStyles.page}>
      <button className={providerStyles.back} type="button" onClick={backToDirectory}><ArrowLeft size={15} aria-hidden/>返回提供方</button>
      <div className={providerStyles.header}><div><h1 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h1>
-       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {isProductImageChannel(presetTemplate)?"商品生图":textProvider?"型号与能力":"文本模型"}</p></div>
+       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {textProvider||inventory?"型号与能力":isProductImageChannel(presetTemplate)?"商品生图":"文本模型"}</p></div>
       {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}><PencilLine size={15} aria-hidden/>修改名称</Button>}
      </div>
      <Card className={styles.panel}>
-     <h2>{textProvider?"型号与能力":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
+     <h2>{textProvider||inventory?"型号与能力":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
      {modelDetails}
      {tools}
      </Card>

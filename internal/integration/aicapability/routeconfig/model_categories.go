@@ -91,6 +91,21 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 	return out
 }
 
+// Use only process-local public material and the member's existing scoped
+// directory. This is also safe for accounts without test access.
+func (s *PlatformChannels) localCategoryHints(ctx context.Context, m cred.Metadata, ids []string) map[string]DirectoryHint {
+	hints := map[string]DirectoryHint{}
+	if s.TextTests != nil {
+		hints = s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
+	}
+	if s.DirectoryHint != nil && ctx.Err() == nil {
+		for _, id := range ids {
+			hints[id] = hints[id].Merge(s.DirectoryHint(m.ConnectionID, m.Revision, id))
+		}
+	}
+	return hints
+}
+
 // Each call is scoped to a single registered account. Only the public,
 // credential-free source documents can be shared across accounts.
 func (s *PlatformChannels) modelCategories(ctx context.Context, models []categoryModel) map[string][]string {
@@ -107,19 +122,13 @@ func (s *PlatformChannels) modelCategories(ctx context.Context, models []categor
 	for _, row := range models {
 		ids = append(ids, row.target.model)
 	}
-	var hints map[string]DirectoryHint
-	if s.TextTests != nil {
-		hints = s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
-	}
+	hints := s.localCategoryHints(ctx, m, ids)
 	for _, row := range models {
 		t := row.target
 		if t.meta != m || ctx.Err() != nil {
 			continue
 		}
 		h := hints[t.model]
-		if s.DirectoryHint != nil {
-			h = h.Merge(s.DirectoryHint(m.ConnectionID, m.Revision, t.model))
-		}
 		h.Text = h.Text || row.text
 		for _, g := range publication.Grants {
 			if g.Model != t.model {
