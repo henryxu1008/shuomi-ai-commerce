@@ -442,7 +442,11 @@ func (h *Handler) serve(c *gin.Context, s spec) {
 				next = out[size-1]["agent"].(agentconfig.OrganizationAgent).AgentID
 			}
 		} else {
-			rows, n, e := h.Repository.ListAgents(ctx, scope, after, filter, size)
+			visible := make([]string, len(entries))
+			for i, entry := range entries {
+				visible[i] = entry.Definition.ID
+			}
+			rows, n, e := h.Repository.ListAgents(ctx, scope, visible, after, filter, size)
 			if e != nil {
 				Failure(c, e)
 				return

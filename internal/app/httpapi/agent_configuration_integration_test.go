@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
@@ -220,7 +221,8 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 
 	image := "/" + agentconfig.ImageAgentID
 	content := "/" + agentconfig.ContentAgentID
-	call(start(false, false), "B", "GET", image, "", http.StatusOK)
+	full := start(false, false)
+	call(full, "B", "GET", image, "", http.StatusOK)
 	combined := start(false, true)
 	call(combined, "B", "GET", image, "", http.StatusOK)
 	call(combined, "B", "GET", content, "", http.StatusOK)
@@ -244,4 +246,36 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 	var count int64
 	require.NoError(t, f.owner.Raw("SELECT count(*) FROM agent_configuration.commands WHERE agent_id=? OR organization_id='A'", agentconfig.ImageAgentID).Scan(&count).Error)
 	require.Zero(t, count)
+
+	// Configuration rows can predate a narrower runtime. Neither hidden rows
+	// nor their IDs may appear in a page or its continuation cursor.
+	title := "/" + agentconfig.TitleAgentID
+	call(server, "B", "GET", title, "", http.StatusNotFound)
+	call(server, "B", "POST", title+"/enable", "{}", http.StatusNotFound)
+	require.Contains(t, call(full, "B", "GET", title, "", http.StatusOK), `"activation":"NOT_ENABLED"`)
+	for _, id := range []string{agentconfig.ArtworkAgentID, agentconfig.ImageAgentID, agentconfig.TitleAgentID} {
+		call(full, "B", "POST", "/"+id+"/enable", "{}", http.StatusOK)
+	}
+	minePage := func(s *httptest.Server, query, wantID string) string {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				Agent  agentconfig.OrganizationAgent
+				CanUse bool
+			}
+			NextCursor string
+		}
+		raw := call(s, "B", "GET", "/mine?pageSize=1"+query, "", http.StatusOK)
+		require.NoError(t, json.Unmarshal([]byte(raw), &page))
+		require.Len(t, page.Items, 1, raw)
+		require.Equal(t, wantID, page.Items[0].Agent.AgentID)
+		require.False(t, page.Items[0].CanUse)
+		return page.NextCursor
+	}
+	require.Empty(t, minePage(server, "", agentconfig.ContentAgentID))
+	next := minePage(combined, "&activation=ENABLED", agentconfig.ContentAgentID)
+	require.Equal(t, base64.RawURLEncoding.EncodeToString([]byte(agentconfig.ContentAgentID)), next)
+	require.Empty(t, minePage(combined, "&activation=ENABLED&cursor="+next, agentconfig.ImageAgentID))
+	require.NotEmpty(t, minePage(full, "", agentconfig.ArtworkAgentID))
+	require.JSONEq(t, `{"items":[],"nextCursor":""}`, call(combined, "B", "GET", "/mine?activation=DISABLED", "", http.StatusOK))
 }

@@ -6,7 +6,8 @@ import { AgentMarket } from "./agent-market";
 import { AgentMine } from "./agent-mine";
 import { AgentCapabilityPanel } from "./agent-capability-panel";
 import {ProductSelectionFlow, SavedProductComparison} from "./product-selection-flow";
-import {SelectionOperationLinks} from "./selection-operation-links";
+import { ConfigurationOperationLinks } from "./selection-operation-links";
+import { needsGroupCatalog } from "./agent-responsibilities";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
@@ -265,6 +266,10 @@ function ScopedPage({
   const mutationDisabled = busy || !!intent;
   const nextCursor = !id && data && "nextCursor" in data ? data.nextCursor : "";
   const pageScoped = Boolean(after || nextCursor);
+  const operations = detail ? [detail] : entries;
+  const directory = useRead(scope, "market?pageSize=100", catalogPageSchema, nonce,
+    mode === "mine" && !pageScoped && needsGroupCatalog(operations));
+  const catalog = directory.data?.nextCursor === "" ? directory.data.items : undefined;
   const pagination = pageScoped ? <nav aria-label="智能体分页" className={styles.actions}>
     {after ? <Button variant="outline" onClick={() => setAfter("")}>返回智能体首页</Button> : null}
     {nextCursor ? <Button variant="outline" onClick={() => setAfter(nextCursor)}>下一页</Button> : null}
@@ -344,11 +349,7 @@ function ScopedPage({
               <p>
                 {labels[detail.agent.activation]} · {detail.definitionVersion}
               </p>
-              {["product.title.agent", "product.content.agent"].includes(agentId) ? <nav aria-label="商品内容操作配置" className={styles.actions}>
-                <Link href="/workbench/agents/mine/product.title.agent">标题优化配置与历史</Link>
-                <Link href="/workbench/agents/mine/product.content.agent">内容本地化配置与历史</Link>
-              </nav> : null}
-              {["product.research.agent", "product.selection.agent"].includes(agentId) ? <SelectionOperationLinks className={styles.actions}/> : null}
+              <ConfigurationOperationLinks entry={detail} catalog={catalog ?? operations} className={styles.actions}/>
             </div>
             <div className={styles.actions}>
               {detail.canUse && agentId==="product.own.intake.agent" && <Link href="/workbench/data/mine/own/new">前往添加自有商品 →</Link>}
@@ -672,7 +673,7 @@ function ScopedPage({
           </Card>}
         </>
       ) : (
-        <AgentMine scope={scope} entries={entries} pageScoped={pageScoped} pagination={pagination}/>
+        <AgentMine scope={scope} entries={entries} catalog={catalog} pageScoped={pageScoped} pagination={pagination}/>
       )}
       {mode === "mine" && !id ? <PrivateAgentCards scope={scope}/> : null}
       {disable && (
