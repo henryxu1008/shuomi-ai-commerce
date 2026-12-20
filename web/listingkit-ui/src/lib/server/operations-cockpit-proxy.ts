@@ -56,8 +56,9 @@ export async function proxyCockpit(request: Request, token: string, userId: stri
    if(path==="facts") {const storeId=url.searchParams.get("storeId");if((parsed.data as {storeId:string}[]).some(v=>v.storeId!==storeId))throw new Error();}
   }
   if (write) {
-   const receipt = parsed.data as { commandId: string; id: string; operation: string }, operation = path === "goals/restore" ? "goal_restore" : `${path === "facts" ? "fact" : "goal"}_${intent?.expectedRevision === "0" ? "create" : "update"}`;
+   const receipt = parsed.data as { commandId: string; id: string; operation: string; revision: string }, operation = path === "goals/restore" ? "goal_restore" : `${path === "facts" ? "fact" : "goal"}_${intent?.expectedRevision === "0" ? "create" : "update"}`;
    if (receipt.commandId !== request.headers.get("Idempotency-Key") || receipt.id !== intent?.id || receipt.operation !== operation) throw new Error();
+   if (typeof intent?.expectedRevision !== "string" || BigInt(receipt.revision) !== BigInt(intent.expectedRevision) + BigInt(1)) throw new Error();
   }
   return Response.json(parsed.data, { headers: safe });
  } catch { return cockpitFailure(controller.signal.aborted ? 504 : dispatched ? 502 : 400, write && dispatched ? "OUTCOME_UNKNOWN" : dispatched ? "DEPENDENCY_UNAVAILABLE" : "INVALID_REQUEST"); }

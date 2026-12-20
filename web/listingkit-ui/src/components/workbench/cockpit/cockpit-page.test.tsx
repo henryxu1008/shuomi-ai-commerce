@@ -70,8 +70,9 @@ function replayFixture(get:(url:string)=>unknown) {
   if(init.method === "POST") {
    const key = new Headers(init.headers).get("Idempotency-Key");
    writes.push({url,key,body:String(init.body)});
-   const operation=url.endsWith("restore")?"goal_restore":url.endsWith("facts")?"fact_update":"goal_update";
-   return Response.json({commandId:key,operation,id:goalId,revision:"9",committedAt:emptyGoal.capturedAt});
+   const body=JSON.parse(String(init.body));
+   const operation=url.endsWith("restore")?"goal_restore":(url.endsWith("facts")?"fact":"goal")+(body.expectedRevision==="0"?"_create":"_update");
+   return Response.json({commandId:key,operation,id:body.id,revision:(BigInt(body.expectedRevision)+BigInt(1)).toString(),committedAt:emptyGoal.capturedAt});
   }
   return Response.json(await get(url));
  }));
@@ -170,6 +171,38 @@ it("keeps the editor locked when only the separate maintenance remains, and trea
  expect(await screen.findByText(/已保存.*回执.*V9/)).not.toHaveTextContent("当前版本");
  expect(writes).toEqual([{url:"/api/operations-cockpit/goals",key:command.key,body:command.body}]);
  expect(screen.getByRole("button",{name:"保存并启用"})).toBeEnabled();
+});
+it("allows only the current authorized maintainer to replace an invalid scope without revealing or replaying the lost restore",async()=>{
+ const restore=pendingCommand("goals/restore",{id:goalId,expectedRevision:"7",sourceRevision:"2"});
+ let active={...head,scopeValid:false,canReconfigure:false};
+ const writes=replayFixture(url=>url.endsWith("capabilities")?capabilities:{...emptyGoal,goalUnavailable:true,head:active});
+ const maintain=()=>screen.queryByRole("button",{name:"保留原操作并维护当前版本"});
+ for(const candidate of [active,{...active,canReconfigure:true,goalId:second},head]) {
+  active=candidate;
+  const denied=mount();
+  await screen.findByText("目标配置");
+  expect(maintain()).toBeNull();
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  denied.unmount();
+ }
+ active={...head,scopeValid:false};
+ mount();
+ await screen.findByText("目标配置");
+ expect(screen.getByRole("button",{name:"保存并启用"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+ expect(document.body.textContent).not.toContain(restore.key);
+ expect(document.body.textContent).not.toContain("V2");
+ expect(maintain()).toBeEnabled();
+ fireEvent.click(maintain()!);
+ fireEvent.click(screen.getByRole("checkbox",{name:/真实店铺/}));
+ fireEvent.change(screen.getByLabelText("目标净利润（人民币元）"),{target:{value:"50.25"}});
+ fireEvent.click(screen.getByRole("button",{name:"保存并启用"}));
+ await screen.findByText(/已保存.*回执.*V9/);
+ expect(writes).toHaveLength(1);
+ expect(writes[0].url).toBe("/api/operations-cockpit/goals");
+ expect(JSON.parse(writes[0].body)).toMatchObject({id:goalId,expectedRevision:"8",goal:{storeIds:[id],profit:5025}});
+ expect(writes[0].key).not.toBe(restore.key);
+ expect(sessionStorage.getItem(sessionStorage.key(0)!)).toEqual(JSON.stringify(restore));
 });
 it("shows each submitted fact amount and note only with the original store and write access",async()=>{
  context.permissions=["workbench.cockpit.stores.read"];

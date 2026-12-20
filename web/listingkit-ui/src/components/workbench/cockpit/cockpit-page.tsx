@@ -74,7 +74,9 @@ function useCommands(scope: CockpitScope, object: "facts"|"goals", capabilities:
   if(!head?.canReconfigure || !original || !capabilities?.access.goalsRead || goalPending.command || goalPending.error) return false;
   const body=commandBody(original);
   if(body.id!==head.goalId || "fact" in body) return false;
-  return deniedKey===original.key || !head.scopeValid && "goal" in body && !storeScope(capabilities,body.goal.storeIds);
+  // An invalid head prevents reading the restore source. Only the head grants
+  // reconfiguration, never access to the missing version or a restore replay.
+  return deniedKey===original.key || !head.scopeValid && ("sourceRevision" in body || !storeScope(capabilities,body.goal.storeIds));
  }
  const goalsPending=maintenanceGoal || goalPending.command || goalPending.error || !goalPending.ready ? goalPending:pending;
  function save(path:Intent["path"],body:{id:string} & Record<string,unknown>) {
