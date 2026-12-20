@@ -93,7 +93,7 @@ type KnowledgeContextMaterializer interface {
 	Materialize(context.Context, ContextRequest) (ContextSnapshotRef, error)
 }
 type KnowledgeSelectionObserver interface {
-	ObserveSelection(context.Context, Scope, string) (SelectionRevisionSetRef, error)
+	ObserveSelection(context.Context, Scope, string, agent.Binding) (SelectionRevisionSetRef, error)
 }
 type KnowledgeContextReader interface {
 	ReadContext(context.Context, Scope, ContextSnapshotRef) (ContextBundle, error)
@@ -197,8 +197,8 @@ func (s *ContextService) Materialize(ctx context.Context, r ContextRequest) (Con
 	return s.repo.Materialize(ctx, r)
 }
 
-func (s *ContextService) ObserveSelection(ctx context.Context, scope Scope, baseID string) (SelectionRevisionSetRef, error) {
-	if s == nil || !ValidID(baseID) {
+func (s *ContextService) ObserveSelection(ctx context.Context, scope Scope, baseID string, binding agent.Binding) (SelectionRevisionSetRef, error) {
+	if s == nil || !ValidID(baseID) || !binding.Valid() {
 		return SelectionRevisionSetRef{}, ErrInvalid
 	}
 	if err := s.admit(ctx, scope); err != nil {
@@ -208,7 +208,7 @@ func (s *ContextService) ObserveSelection(ctx context.Context, scope Scope, base
 	if !ok {
 		return SelectionRevisionSetRef{}, ErrUnavailable
 	}
-	return observer.ObserveSelection(ctx, scope, baseID)
+	return observer.ObserveSelection(ctx, scope, baseID, binding)
 }
 
 // ValidateMaterializedRequest validates only immutable command metadata for an

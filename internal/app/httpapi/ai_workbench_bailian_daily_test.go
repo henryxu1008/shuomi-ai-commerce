@@ -817,7 +817,15 @@ const (
 	bailianIntentUnknown    = "创建标题技能，核对意图用量回执缺失"
 )
 
-func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) func() {
+// Existing proposals can still hit the shared size error during preparation,
+// including the model envelope limit on a task without any Knowledge input.
+type workbenchOversizePreparation struct{ aiworkbench.ExecutionPort }
+
+func (workbenchOversizePreparation) Prepare(context.Context, aiworkbench.ExecutionProposal, string) (aiworkbench.PreparedTask, error) {
+	return aiworkbench.PreparedTask{}, knowledge.ErrContextTooLarge
+}
+
+func testBailianDailyWorkbench(t *testing.T, actor context.Context, server *httptest.Server, app *aiWorkbenchApplication, selected, acquired aiworkbench.TaskSelection, template agentconfig.Receipt, kf *consumerKnowledgeFixture, calls *atomic.Int32) func() {
 	t.Helper()
 	request := func(method, path, key string, body any) []byte {
 		var input string
@@ -924,18 +932,67 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	base := newConversation()
 	title := selected
 	title.Parameters = reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
-	assertRejected := func(t *testing.T, input workbenchMessageBody) {
+	assertRejected := func(t *testing.T, conversation string, input workbenchMessageBody, wantCode string) {
 		t.Helper()
 		before, key := calls.Load(), uuid.NewString()
 		body, err := json.Marshal(input)
 		require.NoError(t, err)
-		code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
+		code, raw, err := acquisitionHTTPRequest(server, "POST", conversation+"/messages", "admin", "B", key, string(body))
 		require.NoError(t, err)
 		require.Equal(t, http.StatusConflict, code, string(raw))
-		require.JSONEq(t, `{"code":"PROPOSAL_STALE","messageAccepted":false}`, string(raw))
+		require.JSONEq(t, fmt.Sprintf(`{"code":%q,"messageAccepted":false}`, wantCode), string(raw))
 		_, err = app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
 		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 		require.Equal(t, before, calls.Load())
+	}
+	t.Run("knowledge size is checked before planning", func(t *testing.T) {
+		makeGuide := func(texts ...string) string {
+			t.Helper()
+			result, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"},
+				Kind: "base_create", Key: uuid.NewString(), Name: "Size fixture"})
+			require.NoError(t, err)
+			for _, text := range texts {
+				kf.addSource(result.Base.ID, text, "")
+			}
+			return result.Base.ID
+		}
+		exact := strings.Repeat("x", 16<<10)
+		single := makeGuide(strings.Repeat("x", 17<<10))
+		aggregate := makeGuide(exact, exact, exact, "y")
+		escaped := makeGuide(strings.Repeat("<", 16<<10))
+		description, acquiredTitle := selected, acquired
+		description.Parameters = reviewproposal.ContentSelection{Description: true, TargetLanguage: "en-US"}
+		acquiredTitle.Parameters = title.Parameters
+		message := func(id string) workbenchMessageBody {
+			return workbenchMessageBody{Content: "请补充，整理成英文商品描述和卖点", TaskSelection: &selected,
+				BudgetVersion: aicapability.AuthorizedTextBudgetVersion, KnowledgeBaseID: id}
+		}
+		ledger := snapshotOwnedChannelPointLedger(t, app.agent.config.RunDB)
+		for _, tc := range []struct {
+			name, guide string
+			subject     *aiworkbench.TaskSelection
+			template    bool
+		}{
+			{"own title", single, &title, false}, {"own description", single, &description, false},
+			{"acquisition title", single, &acquiredTitle, false}, {"own content", single, &selected, false},
+			{"own template", single, &selected, true}, {"aggregate", aggregate, &selected, false},
+			{"encoded", escaped, &selected, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				input := message(tc.guide)
+				input.TaskSelection = tc.subject
+				if tc.template {
+					input.TemplateID, input.TemplateRevision, input.BudgetVersion = template.TemplateID, template.Version, ""
+				}
+				assertRejected(t, newConversation(), input, "KNOWLEDGE_CONTEXT_TOO_LARGE")
+			})
+		}
+		if !t.Failed() {
+			require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, app.agent.config.RunDB))
+		}
+	})
+	if t.Failed() {
+		return nil
 	}
 	t.Run("disabled content agent rejects a direct message before acceptance", func(t *testing.T) {
 		scope := agent.Scope{OrganizationID: "B", ActorID: "admin"}
@@ -951,8 +1008,8 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		}
 		setActivation("disable")
 		t.Cleanup(func() { setActivation("enable") })
-		assertRejected(t, workbenchMessageBody{Content: "根据已保存资料生成标题", TaskSelection: &title,
-			BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: true})
+		assertRejected(t, base, workbenchMessageBody{Content: "根据已保存资料生成标题", TaskSelection: &title,
+			BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: true}, "PROPOSAL_STALE")
 	})
 	ownMessage := func(content string) workbenchMessageBody {
 		return workbenchMessageBody{Content: content, TaskSelection: &selected, TemplateID: template.TemplateID,
@@ -969,6 +1026,9 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.Contains(t, string(first), `"proposalId":""`)
 	t.Run("stale knowledge leaves the product conversation editable", func(t *testing.T) {
 		before := calls.Load()
+		kf.addSource(guide.Base.ID, strings.Repeat("x", 17<<10), "")
+		require.JSONEq(t, string(first), string(request("POST", base+"/messages", firstKey, firstBody)))
+		assertRejected(t, base, firstBody, "KNOWLEDGE_CONTEXT_TOO_LARGE")
 		_, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"},
 			Kind: "base_disable", BaseID: guide.Base.ID, Version: guide.Base.Version, Key: uuid.NewString()})
 		require.NoError(t, err)
@@ -980,8 +1040,8 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		require.Equal(t, http.StatusConflict, code, string(raw))
 		require.JSONEq(t, `{"code":"IDEMPOTENCY_CONFLICT"}`, string(raw))
 		for _, id := range []string{guide.Base.ID, uuid.NewString()} {
-			assertRejected(t, workbenchMessageBody{Content: "请补充", TaskSelection: &title,
-				BudgetVersion: aicapability.AuthorizedTextBudgetVersion, KnowledgeBaseID: id})
+			assertRejected(t, base, workbenchMessageBody{Content: "请补充", TaskSelection: &title,
+				BudgetVersion: aicapability.AuthorizedTextBudgetVersion, KnowledgeBaseID: id}, "PROPOSAL_STALE")
 		}
 		require.Equal(t, before, calls.Load())
 	})
@@ -997,8 +1057,25 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.Equal(t, "整理英文描述和卖点", proposal.GoalSummary)
 	require.EqualValues(t, 4, calls.Load())
 	var result struct{ Task aiworkbench.BusinessTask }
+	checkLimit := func(t *testing.T, path, key string, wantStatus int, wantBody string) {
+		t.Helper()
+		original := app.service.Execute
+		app.service.Execute = workbenchOversizePreparation{original}
+		defer func() { app.service.Execute = original }()
+		before := calls.Load()
+		for range 2 {
+			status, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, "")
+			require.NoError(t, err)
+			require.Equal(t, wantStatus, status, string(raw))
+			require.JSONEq(t, wantBody, string(raw))
+		}
+		require.Equal(t, before, calls.Load())
+	}
 	confirm := base + "/proposals/" + plan.ProposalID + "/confirm"
 	confirmKey := uuid.NewString()
+	t.Run("oversized confirmation with knowledge", func(t *testing.T) {
+		checkLimit(t, confirm, confirmKey, http.StatusConflict, `{"code":"KNOWLEDGE_CONTEXT_TOO_LARGE"}`)
+	})
 	require.NoError(t, json.Unmarshal(request("POST", confirm, confirmKey, nil), &result))
 	taskPath := workbenchTaskBase + "/" + result.Task.ID
 	detail := func() workbenchTaskView {
@@ -1034,7 +1111,11 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		"content": "处理这件采集商品，整理成英文商品描述和卖点", "taskSelection": acquired,
 	}), &plan))
 	require.NotEmpty(t, plan.ProposalID)
-	require.NoError(t, json.Unmarshal(request("POST", source+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), nil), &result))
+	sourceConfirm, sourceKey := source+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString()
+	t.Run("oversized confirmation without knowledge", func(t *testing.T) {
+		checkLimit(t, sourceConfirm, sourceKey, http.StatusRequestEntityTooLarge, `{"code":"CONTENT_INPUT_TOO_LARGE"}`)
+	})
+	require.NoError(t, json.Unmarshal(request("POST", sourceConfirm, sourceKey, nil), &result))
 	var sourceReview struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(request("POST", workbenchTaskBase+"/"+result.Task.ID+"/review", uuid.NewString(), nil), &sourceReview))
 	require.NotEmpty(t, sourceReview.Task.ReviewID)
@@ -1134,6 +1215,36 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.Contains(t, string(request("GET", deniedConversation, "", nil)), `"reason":"member_points"`)
 	require.EqualValues(t, 14, calls.Load(), "the quota rejection did not reach the provider")
 	require.NoError(t, db.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit=? WHERE organization_id='B' AND member_id=?", originalLimit, member).Error)
+
+	t.Run("knowledge grows after message acceptance", func(t *testing.T) {
+		current, err := kf.service.Mutate(ctx, knowledge.Command{Scope: knowledge.Scope{OrganizationID: "B", ActorID: "operator"},
+			Kind: "base_create", Key: uuid.NewString(), Name: "Growing guide"})
+		require.NoError(t, err)
+		kf.addSource(current.Base.ID, "First revision", "")
+		body := ownMessage("请补充，整理成英文商品描述和卖点")
+		body.KnowledgeBaseID = current.Base.ID
+		path, key := newConversation(), uuid.NewString()
+		scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+		id := strings.TrimPrefix(path, workbenchChatBase+"/")
+		prepare, err := app.plan.Admission(actor, scope, id, body.input())
+		require.NoError(t, err)
+		command, replay, err := app.store.AppendUser(actor, scope, id, key, body.input(), prepare)
+		require.NoError(t, err)
+		require.False(t, replay)
+		require.Equal(t, aiworkbench.PlanningReadyToDispatch, command.State)
+		kf.addSource(current.Base.ID, strings.Repeat("x", 17<<10), "")
+		before := calls.Load()
+		reply := request("POST", path+"/messages", key, body)
+		require.Contains(t, string(reply), `"state":"COMPLETE"`)
+		require.Contains(t, string(reply), `"proposalId":""`)
+		require.Contains(t, string(request("GET", path, "", nil)), "移除或更换知识库")
+		require.JSONEq(t, string(reply), string(request("POST", path+"/messages", key, body)))
+		require.Equal(t, before+1, calls.Load())
+		usage, err := app.agent.config.Ledger.ReadModelInvocation(ctx, "B", command.PlannerInvocationID)
+		require.NoError(t, err)
+		require.True(t, usage.UsageKnown)
+		require.EqualValues(t, 225, usage.TotalTokens)
+	})
 
 	return func() {
 		t.Run("estimated title skill sends once from explicit and standalone entries", func(t *testing.T) {

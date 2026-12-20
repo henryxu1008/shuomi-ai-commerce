@@ -1511,6 +1511,8 @@ export async function buildWorkbenchBrowserResponse(
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
+      ...(contract === "ai-confirm" || (contract === "ai-message" && payload.messageAccepted === false)
+        ? {KNOWLEDGE_CONTEXT_TOO_LARGE: 409} : {}),
       ...(contract.startsWith("ai-chat-gallery-")?{GALLERY_INPUT:400,GALLERY_SOURCE_FORMAT:422,GALLERY_CHANGED:409,GALLERY_INCOMPLETE:409,GALLERY_PENDING:503}:{}),
       ...(["ai-chat-gallery-preview","ai-chat-gallery-confirm","ai-chat-gallery-storyboard-confirm"].includes(contract)?{GALLERY_RENDER_CHANGED:409}:{}),
       ...(contract==="ai-chat-gallery-retire-outline"?{GALLERY_RETIREMENT_UNAVAILABLE:503}:{}),
@@ -1556,7 +1558,7 @@ export async function buildWorkbenchBrowserResponse(
         {status: response.status, headers: response.headers});
     }
     const messageRejected = contract === "ai-message" &&
-      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "PLAIN_REPLY_UNAVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT"].includes(code);
+      ["INVALID_REQUEST", "PROPOSAL_STALE", "PROJECT_STEP_NOT_AVAILABLE", "PLAIN_REPLY_UNAVAILABLE", "TEXT_SKILL_UNAVAILABLE", "TEXT_SKILL_INPUT_LIMIT", "PROJECT_RECENT_HISTORY_AVAILABLE", "INPUT_TOO_LARGE", "CONTENT_INPUT_TOO_LARGE", "CONTENT_EVIDENCE_TOO_LARGE", "CONTENT_POINTS_INSUFFICIENT", "CONTENT_QUOTE_LIMIT", "KNOWLEDGE_CONTEXT_TOO_LARGE"].includes(code);
     const turnRejected = (contract === "ai-chat-turn-submit" || contract === "ai-image-question-submit") && code === "INVALID_REQUEST";
     const imageCapacityRejected = contract === "ai-image-question-submit" && ["STORAGE_LIMIT_EXCEEDED", "CONTENT_QUOTE_LIMIT"].includes(code);
     if (payload.messageAccepted === false && (messageRejected || turnRejected || imageCapacityRejected)) {

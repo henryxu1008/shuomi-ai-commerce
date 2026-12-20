@@ -105,6 +105,9 @@ func TestWorkbenchProductContentLimitIsADefiniteRejection(t *testing.T) {
 		status int
 		body   string
 	}{
+		{&aiworkbench.MessageNotAcceptedError{Cause: knowledge.ErrContextTooLarge},
+			http.StatusConflict, `{"code":"KNOWLEDGE_CONTEXT_TOO_LARGE","messageAccepted":false}`},
+		{knowledge.ErrContextTooLarge, http.StatusServiceUnavailable, `{"code":"DEPENDENCY_UNAVAILABLE"}`},
 		{&aiworkbench.MessageNotAcceptedError{Cause: agent.ErrContentInputLimit},
 			http.StatusRequestEntityTooLarge, `{"code":"CONTENT_INPUT_TOO_LARGE","messageAccepted":false}`},
 		{agent.ErrContentInputLimit, http.StatusRequestEntityTooLarge, `{"code":"CONTENT_INPUT_TOO_LARGE"}`},
@@ -119,4 +122,11 @@ func TestWorkbenchProductContentLimitIsADefiniteRejection(t *testing.T) {
 		require.Equal(t, tc.status, w.Code)
 		require.JSONEq(t, tc.body, w.Body.String())
 	}
+}
+
+func TestWorkbenchKnowledgeTooLargeAfterPlanning(t *testing.T) {
+	reply := contentPreflightClarification(knowledge.ErrContextTooLarge)
+	require.Contains(t, reply, "移除或更换知识库")
+	require.Contains(t, reply, "规划")
+	require.Contains(t, reply, "用量明细")
 }

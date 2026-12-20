@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
@@ -114,6 +115,8 @@ func (a *productAgentApplication) checkWorkbenchDescriptionPoints(ctx context.Co
 func contentPreflightClarification(err error) string {
 	const planningUsage = "卖点生成尚未开始，本次规划的用量可在「用量明细」查看。"
 	switch {
+	case errors.Is(err, knowledge.ErrContextTooLarge):
+		return "所选知识库的资料超出可处理的范围，尚未开始生成商品内容。请移除或更换知识库后重新提交需求。本次规划的用量可在「用量明细」查看。"
 	case errors.Is(err, canonicalinspect.ErrProjectionTooLarge):
 		return contentProjectionLimitText + planningUsage
 	case errors.Is(err, agent.ErrContentInputLimit):

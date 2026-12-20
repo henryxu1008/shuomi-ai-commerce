@@ -145,6 +145,7 @@ const stateText: Record<string, string> = {
   PROJECT_STEP_NOT_AVAILABLE: "请返回项目查看当前步骤和执行状态。",
   PROJECT_EXECUTION_STOPPED: "项目已停止，这个方案无法继续执行。",
   PROPOSAL_STALE: "商品或会话已变化，请刷新并重新提出方案。",
+  KNOWLEDGE_CONTEXT_TOO_LARGE: "所选知识与本次任务资料超出可处理的范围。请移除或更换知识库后重新提交需求。",
   CONTENT_INPUT_TOO_LARGE: "这件商品的规格资料超出本次内容生成可处理的范围。请改选资料较少的商品后再试。",
   CONTENT_EVIDENCE_TOO_LARGE: "这件商品的资料太多，暂时无法读取并生成内容。请改选资料较少的商品后再试。",
   CONTENT_QUOTE_LIMIT: "本次任务超过当前单次上限。请减少本次要处理的范围后重试。",
@@ -1496,7 +1497,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         return;
       }
 
-      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&(plain || ["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT","CONFIRMED_SELLING_POINT_EVIDENCE_MISSING"].includes(cause.code))){
+      if(cause instanceof AIWorkbenchError&&cause.messageAccepted===false&&(plain || ["INVALID_REQUEST","PROPOSAL_STALE","PROJECT_STEP_NOT_AVAILABLE","TEXT_SKILL_UNAVAILABLE","TEXT_SKILL_INPUT_LIMIT","PROJECT_RECENT_HISTORY_AVAILABLE","PRODUCT_RECENT_HISTORY_AVAILABLE","INPUT_TOO_LARGE","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_POINTS_INSUFFICIENT","CONTENT_QUOTE_LIMIT","CONFIRMED_SELLING_POINT_EVIDENCE_MISSING","KNOWLEDGE_CONTEXT_TOO_LARGE"].includes(cause.code))){
         const revision = "revision" in saved.body && saved.body.revision && saved.body.skill ? {skill:saved.body.skill,revision:saved.body.revision} : undefined;
         if(!preserveMessageInput(saved,false,false,revision)){setDraftSaveError("无法保存原需求，请勿刷新，检查浏览器存储后重试。");return;}
         try{sessionStorage.removeItem(activeMessageKey)}catch{setDraftSaveError("无法更新消息恢复记录，请检查浏览器存储后重试。");return;}
@@ -1531,7 +1532,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     if (isPrivateConfirmation(proposalId)) return;
 
     const previous = confirmReceipts[proposalId];
-    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId || projectTask && !previous && (!canConfirmProject || supersededProposal===proposalId)) return;
+    if (pending || projectSaveLocked || pendingConfirmationId && pendingConfirmationId!==proposalId ||
+        !previous && (supersededProposal===proposalId || projectTask && !canConfirmProject)) return;
     const key = confirmReceipts[proposalId]?.key || crypto.randomUUID();
     const receipts = { ...confirmReceipts, [proposalId]: { key,...(projectAvailable?{pending:true as const}:{}) } };
     setConfirmReceipts(receipts);
@@ -1572,7 +1574,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setError(cause.requiredMicropoints === undefined ? errorText(cause) : `启动生成需预留 ${formatMicropoints(cause.requiredMicropoints)} AI 点。补足额度后，可确认原方案。`);
         return;
       }
-      if (projectAvailable && cause instanceof AIWorkbenchError && ["PROPOSAL_STALE","CONVERSATION_ARCHIVED","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(cause.code)) {
+      if (cause instanceof AIWorkbenchError && (cause.code === "KNOWLEDGE_CONTEXT_TOO_LARGE" ||
+          (projectAvailable && ["PROPOSAL_STALE","CONVERSATION_ARCHIVED","CONTENT_INPUT_TOO_LARGE","CONTENT_EVIDENCE_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(cause.code)))) {
         const next = {...receipts};
         delete next[proposalId];
         try {
@@ -1599,7 +1602,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
 
   if (conversationProblem && !reviewLocked) return conversationProblem;
   const planDetails = canDisplayConversation && current && activeProposal ? <ProposalCard confirming={confirmingContent===activeProposal.id} proposal={activeProposal} canUse={canUse} titleReadiness={titleReadiness}
-      disabled={pending || current.Archived && !activeConfirmationPending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) || projectAvailable && !activeConfirmationPending && (visibleSkill==="create-project" || supersededProposal===activeProposal.id || projectTask && !canConfirmProject)}
+      disabled={pending || projectSaveLocked || Boolean(pendingConfirmationId && pendingConfirmationId!==activeProposal.id) ||
+        !activeConfirmationPending && (current.Archived || supersededProposal===activeProposal.id ||
+          projectAvailable && (visibleSkill==="create-project" || projectTask && !canConfirmProject))}
       recovering={Boolean(projectAvailable && activeConfirmationPending)} projectTask={projectTask}
       confirmedTaskId={activeProposal.confirmedTaskId ?? (activeProposal.contentVerificationState ? undefined : confirmReceipts[activeProposal.id]?.taskId)}
       inlineTitleAction={!!proposalSourceMessageId&&activeProposal.kind==="product.content.localize"&&activeProposal.taskSelection?.subject.kind==="own_product"&&activeProposal.taskSelection.parameters.title===true}

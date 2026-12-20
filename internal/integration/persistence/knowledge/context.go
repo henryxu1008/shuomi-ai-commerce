@@ -91,17 +91,35 @@ func selectRevisionSet(tx *gorm.DB, org, baseID string) (k.Base, []selectedRevis
 	return base, selected, k.Digest(raw), nil
 }
 
-func (r *Repository) ObserveSelection(ctx context.Context, scope k.Scope, baseID string) (k.SelectionRevisionSetRef, error) {
-	if r == nil || r.db == nil || ctx == nil || scope.OrganizationID == "" || scope.ActorID == "" || !k.ValidID(baseID) {
+// Observation checks the exact materialization bounds under the same locks.
+// Citation UUIDs have fixed encoded width. Only materialization persists them.
+func selectedBundle(baseID string, binding agent.Binding, selected []selectedRevision) k.ContextBundle {
+	bundle := k.ContextBundle{BaseID: baseID, Binding: binding, Entries: make([]k.ContextEntry, 0, len(selected))}
+	for _, chosen := range selected {
+		s, rev, digest := chosen.Source, chosen.Revision, chosen.ContentDigest
+		bundle.Entries = append(bundle.Entries, k.ContextEntry{
+			SourceID: s.ID, RevisionID: rev.ID, Name: s.Name, State: rev.State, Warning: rev.Warning, Text: rev.Text, ContentDigest: digest,
+			Citation: k.Citation{ID: uuid.NewString(), BaseID: baseID, SourceID: s.ID, RevisionID: rev.ID, ContentDigest: digest, Location: "text"},
+		})
+	}
+	return bundle
+}
+
+func (r *Repository) ObserveSelection(ctx context.Context, scope k.Scope, baseID string, binding agent.Binding) (k.SelectionRevisionSetRef, error) {
+	if r == nil || r.db == nil || ctx == nil || scope.OrganizationID == "" || scope.ActorID == "" || !k.ValidID(baseID) || !binding.Valid() {
 		return k.SelectionRevisionSetRef{}, k.ErrInvalid
 	}
 	var ref k.SelectionRevisionSetRef
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		_, _, digest, err := selectRevisionSet(tx, scope.OrganizationID, baseID)
-		if err == nil {
-			ref = k.SelectionRevisionSetRef{BaseID: baseID, Digest: digest}
+		base, selected, digest, err := selectRevisionSet(tx, scope.OrganizationID, baseID)
+		if err != nil {
+			return err
 		}
-		return err
+		if _, err := k.EncodeContextBundle(selectedBundle(base.ID, binding, selected)); err != nil {
+			return err
+		}
+		ref = k.SelectionRevisionSetRef{BaseID: baseID, Digest: digest}
+		return nil
 	})
 	if err != nil {
 		return k.SelectionRevisionSetRef{}, safe(err)
@@ -231,11 +249,7 @@ func (r *Repository) Materialize(ctx context.Context, req k.ContextRequest) (k.C
 		if req.ExpectedRevisionSetDigest != "" && req.ExpectedRevisionSetDigest != revisionSetDigest {
 			return k.ErrSelectionChanged
 		}
-		bundle := k.ContextBundle{BaseID: base.ID, Binding: req.Binding, Entries: make([]k.ContextEntry, 0, len(selected))}
-		for _, chosen := range selected {
-			s, rev, digest := chosen.Source, chosen.Revision, chosen.ContentDigest
-			bundle.Entries = append(bundle.Entries, k.ContextEntry{SourceID: s.ID, RevisionID: rev.ID, Name: s.Name, State: rev.State, Warning: rev.Warning, Text: rev.Text, ContentDigest: digest, Citation: k.Citation{ID: uuid.NewString(), BaseID: base.ID, SourceID: s.ID, RevisionID: rev.ID, ContentDigest: digest, Location: "text"}})
-		}
+		bundle := selectedBundle(base.ID, req.Binding, selected)
 		payload, err := k.EncodeContextBundle(bundle)
 		if err != nil {
 			return err

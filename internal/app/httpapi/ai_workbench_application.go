@@ -485,7 +485,7 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 			return nil, bindErr
 		}
 		if _, readErr := p.agent.context.ObserveSelection(knowledgeCtx,
-			knowledge.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, input.KnowledgeBaseID); readErr != nil {
+			knowledge.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, input.KnowledgeBaseID, binding); readErr != nil {
 			return nil, readErr
 		}
 	}
@@ -1394,7 +1394,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 		if e != nil {
 			return aiworkbench.ExecutionProposal{}, e
 		}
-		selection, e := p.agent.context.ObserveSelection(knowledgeCtx, knowledge.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, proposal.KnowledgeBaseID)
+		selection, e := p.agent.context.ObserveSelection(knowledgeCtx, knowledge.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, proposal.KnowledgeBaseID, binding)
 		if e != nil {
 			return aiworkbench.ExecutionProposal{}, e
 		}

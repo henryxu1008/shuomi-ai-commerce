@@ -164,6 +164,24 @@ describe("AI Workbench BFF boundary", () => {
     if (mapped instanceof Response) expect(mapped.status).toBe(409);
   });
 
+  it("scopes knowledge limits to rejected messages and confirmations", async () => {
+    const code = "KNOWLEDGE_CONTEXT_TOO_LARGE";
+    const upstream = (messageAccepted?: boolean, status = 409) =>
+      Response.json({code, messageAccepted, secret: "private knowledge"}, {status});
+    const rejected = await buildWorkbenchBrowserResponse(upstream(false), "ai-message");
+    expect(rejected.status).toBe(409);
+    const payload = await rejected.json();
+    expect(payload).toMatchObject({code, messageAccepted: false});
+    expect(payload).not.toHaveProperty("secret");
+    for (const invalid of [upstream(), upstream(true), upstream(false, 503)]) {
+      expect((await buildWorkbenchBrowserResponse(invalid, "ai-message")).status).toBe(502);
+    }
+    const confirm = await buildWorkbenchBrowserResponse(upstream(), "ai-confirm");
+    expect(confirm.status).toBe(409);
+    expect(await confirm.json()).toMatchObject({code});
+    expect((await buildWorkbenchBrowserResponse(upstream(false), "ai-conversation-create")).status).toBe(502);
+  });
+
   it("returns only the verified missing facts for a normal message that was not accepted", async () => {
     const gap = {available: 4, missing: 1, question: "请补充不含包装的空杯重量，并注明单位。"};
     const upstream = (sellingPointEvidenceGap: object, messageAccepted = false) => Response.json({
