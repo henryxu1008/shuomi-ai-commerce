@@ -91,6 +91,7 @@ type TextTestEvidence struct {
 	CachedTokens         int64                  `json:"cachedTokens,omitempty"`
 	ReplyOK              bool                   `json:"replyOK,omitempty"`
 	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
+	VisionSnapshot       string                 `json:"visionSnapshot,omitempty"`
 	Ability              string                 `json:"ability,omitempty"`
 	ImageMicros          int64                  `json:"imageMicros,omitempty"`
 }

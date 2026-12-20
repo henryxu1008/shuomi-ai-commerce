@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+func TestAbilityVisionReceiptDoesNotFollowAlias(t *testing.T) {
+	t1 := textTestTarget{model: "gpt-future", ability: "vision", meta: credential.Metadata{Provider: "openai"}}
+	price := testrates.Observation{Price: testrates.Price{Snapshot: "gpt-future-2026-12-01"}}
+	proof := t1.visionSnapshot(price)
+	require.Equal(t, price.Snapshot, proof)
+	price.Snapshot = "gpt-future-2026-12-02"
+	require.NotEqual(t, proof, t1.visionSnapshot(price))
+	price.Snapshot = ""
+	require.Equal(t, t1.model, t1.visionSnapshot(price))
+	t1.ability = ""
+	require.Empty(t, t1.visionSnapshot(price))
+}
+
 func TestModelAbilityQuotesIsolateCosts(t *testing.T) {
 	p := TextTests{cfg: TextTestConfig{BailianEnterpriseText: true, UnifiedText: true, OwnedText: true, Operator: PlatformOpenAITextProbeOperator{"owner", "project", "op", "member"}}}
 	target := textTestTarget{source: providerpreset.PlatformBailianTextSetup, model: "tomorrow", registration: 2, version: "v1", meta: credential.Metadata{Provider: "bailian", Channel: providerpreset.PlatformBailianTextSetup, Region: "cn-beijing", BaseURL: "https://llm-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", Revision: 2}}

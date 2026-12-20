@@ -539,7 +539,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		currentRate, ok := p.rates.CurrentAbility(t.meta.Provider, model, ability, at)
 		return ok && currentRate == rate && at.Before(expiry)
 	}
-	e := &ai.TextTestEvidence{Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
+	e := &ai.TextTestEvidence{VisionSnapshot: t.visionSnapshot(rate), Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
 	fact := ai.InvocationRecord{
 		PlatformVerification: &ai.PlatformVerificationEvidence{Reference: q.id, ClaimRevision: q.id, PriceID: q.id, Account: ai.TextTestAccount(t.meta.Provider), ConnectionID: conn, EndpointSHA: t.meta.EndpointDigest, TextTest: e},
 		InvocationID:         ai.TextTestInvocationID(key), TenantID: op.Organization, UserID: op.Actor, MemberID: op.Member, InputHash: q.wire.Digest(), StartedAt: now,

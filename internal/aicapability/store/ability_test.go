@@ -141,6 +141,8 @@ func TestVisionMiniRequiresCountAndDoesNotRaiseTextLimit(t *testing.T) {
 	f.MaximumPromptTokens = 4096
 	q := f.PlatformVerification.TextTest
 	q.Ability, q.WorstMicros = "vision", 3216
+	require.Error(t, validateUsage(f), "missing snapshot")
+	q.VisionSnapshot = f.ModelID
 	require.NoError(t, validateUsage(f))
 	finishTextTest(&f)
 	require.NoError(t, validateUsage(f))

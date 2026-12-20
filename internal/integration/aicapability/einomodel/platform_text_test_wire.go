@@ -125,6 +125,10 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 			replyOK = valid
 		} else {
 			valid = checkResponsesReply(raw, envelope.Model, accept)
+			if w.ability == "vision" && w.responseModel != "" && envelope.Model != w.responseModel {
+				// Retain the billed usage, but an alias cannot attest a snapshot.
+				valid, replyOK = false, false
+			}
 		}
 		usage, _ = observeResponsesTextUsage(raw, cfg)
 		truncated = envelope.Status == "incomplete"

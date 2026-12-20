@@ -65,7 +65,7 @@ func currentAbilities(ctx context.Context, reader d.CurrentReader, conn string) 
 	return *p, r.ID, nil
 }
 
-func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget) (string, error) {
+func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *testrates.Observation) (string, error) {
 	m, op := t.meta, p.cfg.Operator
 	f, ok, e := p.ledger.AbilityProof(ctx, m, t.model, t.version, p.cfg.Version, op.Project, t.ability, t.registration)
 	if e != nil {
@@ -80,9 +80,14 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget) (string,
 	if m.OrganizationID != cred.PlatformOwner && (f.PlatformVerification.TextTest.Owned == nil || f.PlatformVerification.TextTest.Owned.Template != t.source) {
 		return "", nil
 	}
+	// A nil price is a cheap preliminary filter before fetching public rates.
+	snapshot := f.PlatformVerification.TextTest.VisionSnapshot
+	if rate != nil && snapshot != t.visionSnapshot(*rate) {
+		return "", nil
+	}
 	// Only a current, successful receipt reaches this point. Retesting the
 	// same wire does not silently withdraw the enterprise's existing grant.
-	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion})
+	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
 	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)), nil
 }
 func (s *PlatformChannels) permitsAbilityPublication(kind string, rate testrates.Observation) bool {
@@ -167,7 +172,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				a.Reason = reason
 				a.PublicationBlocked = !owned && !s.permitsAbilityPublication(kind, rate)
 				if reason == "" {
-					a.Proof, err = p.abilityProof(ctx, candidate)
+					a.Proof, err = p.abilityProof(ctx, candidate, &rate)
 					if err != nil {
 						return zero, err
 					}
@@ -257,7 +262,7 @@ func (s *PlatformChannels) PublishAbility(ctx context.Context, op PlatformOpenAI
 			if err != nil || t.meta != m || t.registration != reg.Revision || t.version != in.ExpectedModelVersion || !p.cfg.unifiedAccount(m, time.Now()) {
 				return z, d.ErrConflict
 			}
-			proof, err := p.abilityProof(ctx, t)
+			proof, err := p.abilityProof(ctx, t, &rate)
 			if err != nil {
 				return z, err
 			}

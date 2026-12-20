@@ -74,7 +74,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				if e != nil || t.registration != reg.Revision || !reg.Matches(t.meta) || !owned && !p.cfg.unifiedAccount(t.meta, time.Now()) {
 					continue
 				}
-				proof, e := p.abilityProof(ctx, t)
+				proof, e := p.abilityProof(ctx, t, nil)
 				if e != nil {
 					return nil, e
 				}
@@ -120,7 +120,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 						continue
 					}
 				}
-				if fresh, err := p.abilityProof(ctx, t); err != nil || fresh != proof {
+				if fresh, err := p.abilityProof(ctx, t, &rate); err != nil || fresh != proof {
 					continue
 				}
 				identity, _ := json.Marshal([]any{owner, conn, t.registration, t.version, t.meta.Reference, t.meta.EndpointDigest, t.source, g, proof, rate.Source, rate.Price, rate.ImageMicros, rate.EnterpriseMaxInput})

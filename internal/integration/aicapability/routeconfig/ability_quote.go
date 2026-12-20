@@ -11,6 +11,16 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
+func (t textTestTarget) visionSnapshot(rate testrates.Observation) string {
+	if t.ability != "vision" || t.meta.Provider != "openai" {
+		return ""
+	}
+	if rate.Snapshot != "" {
+		return rate.Snapshot
+	}
+	return t.model
+}
+
 func ValidMediaAbility(ability string) bool {
 	return ability == "vision" || ability == "generation" || ability == "editing"
 }

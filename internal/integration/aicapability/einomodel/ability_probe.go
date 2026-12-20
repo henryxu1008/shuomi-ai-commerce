@@ -8,7 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"net/url"
+
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -16,7 +16,6 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 )
 
 // Synthetic, anonymous content. No object store access or user files.
@@ -86,50 +85,20 @@ func NewAbilityProbe(provider, base, model, snapshot, ability string) (PlatformT
 
 func observeSingleImageProbe(raw []byte, out OpenAITextProbeObservation) OpenAITextProbeObservation {
 	out.Status = "probe_usage_unverified"
-	var v struct {
-		Request string          `json:"request_id"`
-		Code    string          `json:"code"`
-		Usage   json.RawMessage `json:"usage"`
-		Output  struct {
-			Task     string `json:"task_id"`
-			Finished *bool  `json:"finished"`
-			Choices  []struct {
-				Finish  string `json:"finish_reason"`
-				Message struct {
-					Role    string `json:"role"`
-					Content []struct {
-						Image string `json:"image"`
-						Text  string `json:"text"`
-					} `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		} `json:"output"`
-	}
+	var v bailian.SingleImageResponse
 	var usage struct {
 		Count  int `json:"image_count"`
 		Width  int `json:"width"`
 		Height int `json:"height"`
 	}
-	if !utf8.Valid(raw) || !decodeOfficialUsage(raw, &v) || v.Code != "" || v.Request == "" || len(v.Request) > 192 || !decodeClosedSingleImageJSON(v.Usage, &usage) || usage.Count != 1 {
+	if !utf8.Valid(raw) || !decodeOfficialUsage(raw, &v) || v.Code != "" || v.RequestID == "" || len(v.RequestID) > 192 || !decodeClosedSingleImageJSON(v.Usage, &usage) || usage.Count != 1 {
 		return out
 	}
-	out.RequestHash = wireSHA([]byte(v.Request))
+	out.RequestHash = wireSHA([]byte(v.RequestID))
 	out.Usage = ObservedUsage{Known: true, BillableUsage: &ai.BillableModelUsage{Complete: true, MappingVersion: "qwen-image-count-v1", OutputImageItems: 1}}
 	out.Status = "probe_reply_unverified"
-	if usage.Width != 1024 || usage.Height != 1024 || v.Output.Task != "" || v.Output.Finished != nil && !*v.Output.Finished || len(v.Output.Choices) != 1 {
-		return out
-	}
-	c := v.Output.Choices[0]
-	if c.Finish != "stop" || c.Message.Role != "assistant" || len(c.Message.Content) != 1 || c.Message.Content[0].Text != "" {
-		return out
-	}
-	rawURL := c.Message.Content[0].Image
-	// The diagnostic never follows or returns a signed image URL.
-	u, err := url.Parse(rawURL)
-	if err != nil || len(rawURL) > 4096 || u.User != nil || u.Fragment != "" || u.Path == "" || u.Host != u.Hostname() || !strings.HasSuffix(u.Host, ".aliyuncs.com") || !strings.HasPrefix(u.Host, "dashscope-result-") {
-		return out
-	}
-	if _, err := httpimage.ValidatePublicHTTPSURL(rawURL); err != nil {
+	// Validate but never fetch or return a provider locator in a probe.
+	if _, ok := v.ImageURL(true); !ok || usage.Width != 1024 || usage.Height != 1024 {
 		return out
 	}
 	out.Passed, out.Status = true, ""

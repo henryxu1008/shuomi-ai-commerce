@@ -47,6 +47,13 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		q.InputMicros > 1_000_000_000_000 || q.OutputMicros > 1_000_000_000_000 {
 		return false
 	}
+	if q.Ability == "vision" && f.ProviderID == "openai" {
+		if !ai.ValidRegisteredPlatformTextModel(q.VisionSnapshot) || q.Owned != nil && q.Owned.Snapshot != q.VisionSnapshot {
+			return false
+		}
+	} else if q.VisionSnapshot != "" {
+		return false
+	}
 	limit := ai.TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability)
 	if q.Ability == "generation" || q.Ability == "editing" {
 		return f.ProviderID == "bailian" && f.Currency == "CNY" &&

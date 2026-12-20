@@ -21,6 +21,8 @@ func TestAbilityProbesUseIndependentWires(t *testing.T) {
 		kind, reply string
 		pass, known bool
 	}{
+		{"generation", strings.Replace(img, `"choices"`, `"task_status":"PENDING","choices"`, 1), false, true},
+		{"editing", strings.Replace(img, `"image":`, `"type":"text","image":`, 1), false, true},
 		{"generation", img, true, true}, {"editing", img, true, true}, {"generation", strings.Replace(img, "https://dashscope-result-sh.oss-cn-shanghai.aliyuncs.com", "http://localhost", 1), false, true}, {"editing", strings.Replace(img, "image_count\":1", "image_count\":2", 1), false, false},
 		{"vision", vision, true, true}, {"vision", strings.Replace(vision, "RED", "OK", 1), false, true},
 	} {
@@ -83,4 +85,7 @@ func TestAbilityOpenAIVisionBoundsOnlyTheImageRequest(t *testing.T) {
 	require.EqualValues(t, 500, n)
 	o := SendPlatformTest(t.Context(), w, ai.TextTestInvocationID("1380aaf2-03a1-4c59-a206-386673be7724"), "fake", time.Now().Add(time.Minute), gate, tr)
 	require.True(t, o.Passed, "%+v", o)
+	echo := observePlatformTest(w.wire, []byte(strings.Replace(answer, snapshot, model, 1)), OpenAITextProbeObservation{})
+	require.True(t, echo.Usage.Known)
+	require.False(t, echo.Passed, "an alias echo does not identify the quoted snapshot")
 }

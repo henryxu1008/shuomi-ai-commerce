@@ -217,64 +217,81 @@ func (c *Client) submit(ctx context.Context, prompt string, images []string) (*a
 		}
 		return nil, c.unknown("http_status", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	var result struct {
-		RequestID string `json:"request_id"`
-		Code      string `json:"code"`
-		Output    struct {
-			Finished   *bool  `json:"finished"`
-			TaskID     string `json:"task_id"`
-			TaskStatus string `json:"task_status"`
-			Choices    []struct {
-				Finish  string `json:"finish_reason"`
-				Message struct {
-					Role    string `json:"role"`
-					Content []struct {
-						Image string `json:"image"`
-						Text  string `json:"text"`
-						Type  string `json:"type"`
-					} `json:"content"`
-				} `json:"message"`
-			} `json:"choices"`
-		} `json:"output"`
-		Usage json.RawMessage `json:"usage"`
-	}
+	var result SingleImageResponse
 	strict, err := strictjson.UnmarshalStrict(data, &result, strictjson.DisallowDuplicateFields)
 	if err != nil || len(strict) > 0 || c.ability != "" && !utf8.Valid(data) {
 		return nil, c.unknown("response_json", resp.StatusCode, nil, resp.Header.Get("X-Request-Id"), "")
 	}
-	if !canonical(result.RequestID) || result.RequestID == c.cfg.APIKey || result.Code != "" || result.Output.Finished != nil && !*result.Output.Finished || result.Output.TaskID != "" || result.Output.TaskStatus != "" || len(result.Output.Choices) != 1 || !c.validUsage(result.Usage, len(images)) {
+	if !result.Complete() || result.RequestID == c.cfg.APIKey || !c.validUsage(result.Usage, len(images)) {
 		return nil, c.unknown("response_contract", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
 	choice := result.Output.Choices[0]
 	if choice.Finish != "stop" || choice.Message.Role != "assistant" || len(choice.Message.Content) != 1 {
 		return nil, c.unknown("response_choice", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	item := choice.Message.Content[0]
-	_, publicErr := httpimage.ValidatePublicHTTPSURL(item.Image)
-	u, err := url.Parse(item.Image)
-	invalid := err != nil || publicErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(item.Image) > 4096 || item.Text != "" || item.Type != "" && item.Type != "image"
-	if c.ability != "" {
-		invalid = invalid || u.Host != u.Hostname() || !strings.HasPrefix(u.Host, "dashscope-result-") || !strings.HasSuffix(u.Host, ".aliyuncs.com") || u.Path == ""
-		if invalid {
-			// The completed one-image usage is durable even if the locator is
-			// unusable. Never store it, follow it, or permit a second POST.
-			item.Image = ""
-		}
-	} else if invalid {
+	// Preserve observed per-image usage even when its locator cannot be used.
+	locator, valid := result.ImageURL(c.ability != "")
+	if !valid && c.ability == "" {
 		return nil, c.unknown("response_locator", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
 	digest := sha256.Sum256(data)
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if c.observe(final, Observation{BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.QwenImageCountV1, Complete: true, OutputImageItems: 1}, RequestID: result.RequestID, ResultURL: item.Image, ResultDigest: hex.EncodeToString(digest[:])}) != nil {
+	if c.observe(final, Observation{BillableUsage: aicapability.BillableModelUsage{MappingVersion: aicapability.QwenImageCountV1, Complete: true, OutputImageItems: 1}, RequestID: result.RequestID, ResultURL: locator, ResultDigest: hex.EncodeToString(digest[:])}) != nil {
 		return nil, c.unknown("observation", resp.StatusCode, data, resp.Header.Get("X-Request-Id"), "")
 	}
-	if invalid {
+	if !valid {
 		return nil, errUnknown
 	}
-	return &ai.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []ai.ImageData{{URL: item.Image}}, UsageKnown: false}, nil
+	return &ai.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []ai.ImageData{{URL: locator}}, UsageKnown: false}, nil
 }
 
+type SingleImageResponse struct {
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+	Output    struct {
+		Finished   *bool  `json:"finished"`
+		TaskID     string `json:"task_id"`
+		TaskStatus string `json:"task_status"`
+		Choices    []struct {
+			Finish  string `json:"finish_reason"`
+			Message struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Image string `json:"image"`
+					Text  string `json:"text"`
+					Type  string `json:"type"`
+				} `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	} `json:"output"`
+	Usage json.RawMessage `json:"usage"`
+}
+
+// Complete is shared by the synthetic probe and the synchronous business call.
+func (r SingleImageResponse) Complete() bool {
+	return canonical(r.RequestID) && r.Code == "" && (r.Output.Finished == nil || *r.Output.Finished) &&
+		r.Output.TaskID == "" && r.Output.TaskStatus == "" && len(r.Output.Choices) == 1
+}
+func (r SingleImageResponse) ImageURL(ability bool) (string, bool) {
+	if !r.Complete() {
+		return "", false
+	}
+	c := r.Output.Choices[0]
+	if c.Finish != "stop" || c.Message.Role != "assistant" || len(c.Message.Content) != 1 {
+		return "", false
+	}
+	item := c.Message.Content[0]
+	_, publicErr := httpimage.ValidatePublicHTTPSURL(item.Image)
+	u, err := url.Parse(item.Image)
+	if err != nil || publicErr != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(item.Image) > 4096 || item.Text != "" || item.Type != "" && item.Type != "image" {
+		return "", false
+	}
+	if ability && (u.Host != u.Hostname() || !strings.HasPrefix(u.Host, "dashscope-result-") || !strings.HasSuffix(u.Host, ".aliyuncs.com") || u.Path == "") {
+		return "", false
+	}
+	return item.Image, true
+}
 func (c *Client) validUsage(data []byte, inputs int) bool {
 	if c.ability != "" {
 		var usage struct {
