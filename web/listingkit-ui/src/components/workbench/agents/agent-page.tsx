@@ -213,6 +213,7 @@ function ScopedPage({
     abort.current = controller;
     let command = original;
     let verifying = original.marker !== undefined;
+    const disabling = original.path === `${agentId}/disable`;
     let dispatched = false;
     try {
       if (template) {
@@ -268,7 +269,12 @@ function ScopedPage({
           setIntent(null);
           if (stale) setNonce(n => n + 1);
         }
-      } else if (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN") {
+      } else if (disabling && isConfigurationRevisionMismatch(error)) {
+        setIntent(null);
+        setDisable(null);
+        setNonce(n => n + 1);
+      } else if (!(disabling && intent === original) &&
+                 (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN")) {
         setIntent(null);
       }
     } finally {
@@ -305,6 +311,22 @@ function ScopedPage({
             : "请在本页核实原保存操作。刷新后无法找回本次请求编号。"}</span>}
         <Button type="button" disabled={busy} onClick={() => void send(intent)}>核实原保存操作</Button>
       </>}
+    </div>
+  ) : null;
+  const operationFailure = failure != null && !templateFailure ? (
+    <div role="alert" className={styles.notice}>
+      {configurationError(failure)}
+      {intent && <>
+        {intent.path === `${agentId}/disable` &&
+          <p>将重新提交同一次停用请求。若此前未生效，本次可能停用智能体。</p>}
+        <Button disabled={busy} onClick={() => void send(intent)}>
+          重试同一次操作
+        </Button>
+      </>}
+      {!disable && <Button variant="outline" disabled={busy} onClick={() => {
+        setNonce(n => n + 1);
+        if (!intent) setFailure(null);
+      }}>刷新当前状态</Button>}
     </div>
   ) : null;
   const nextCursor = !id && data && "nextCursor" in data ? data.nextCursor : "";
@@ -351,26 +373,7 @@ function ScopedPage({
     >
 
       {!editor && templateFailure}
-      {failure != null && !templateFailure && (
-        <div role="alert" className={styles.notice}>
-          {configurationError(failure)}
-          {intent && (
-            <Button disabled={busy} onClick={() => void send(intent)}>
-              重试同一次操作
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
-              setNonce((n) => n + 1);
-              if (!intent) setFailure(null);
-            }}
-          >
-            刷新当前状态
-          </Button>
-        </div>
-      )}
+      {!disable && operationFailure}
       {message && <p role="status">{message}</p>}
       {mode === "mine" && !id && collectionsAvailable &&
         permissions.includes("workbench.collection.read") && permissions.includes("workbench.agent.use") &&
@@ -407,7 +410,7 @@ function ScopedPage({
                   <Button
                     variant="outline"
                     disabled={mutationDisabled}
-                    onClick={() => setDisable(detail)}
+                    onClick={() => { setFailure(null); setDisable(detail); }}
                   >
                     停用智能体
                   </Button>
@@ -723,6 +726,8 @@ function ScopedPage({
       {disable && (
         <ConfirmDisable
           busy={busy}
+          pending={!!intent}
+          feedback={operationFailure}
           onCancel={() => setDisable(null)}
           onConfirm={() =>
             mutate(`${disable.agent.agentId}/disable`, {}, disable.agent.revision)
@@ -758,10 +763,14 @@ function ScopedPage({
 }
 function ConfirmDisable({
   busy,
+  pending,
+  feedback,
   onConfirm,
   onCancel,
 }: {
   busy: boolean;
+  pending: boolean;
+  feedback: React.ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -778,18 +787,19 @@ function ConfirmDisable({
       aria-labelledby="disable-agent-title"
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        if (!busy) onCancel();
       }}
     >
       <h2 id="disable-agent-title">停用当前企业智能体</h2>
       <p>
-        停用后阻止新启动和继续执行。已经领取的有限执行可以完成；原结果、人工审核及应用不会因此删除。
+        停用后阻止新启动和继续执行。已经领取的有限执行可以完成。原结果、人工审核及应用不会因此删除。
       </p>
+      {feedback}
       <div className={styles.actions}>
         <Button variant="outline" disabled={busy} onClick={onCancel}>
-          取消
+          {pending ? "关闭" : "取消"}
         </Button>
-        <Button disabled={busy} onClick={onConfirm}>
+        <Button disabled={busy || pending} onClick={onConfirm}>
           确认停用
         </Button>
       </div>

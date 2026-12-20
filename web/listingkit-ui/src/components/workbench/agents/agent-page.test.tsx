@@ -876,6 +876,44 @@ it("keeps mixed content activation honest and does not expose an enable action t
   expect(screen.queryByRole("heading",{name:"标题优化"})).toBeNull();
 });
 
+it.each(["receipt", "conflict"])("recovers a lost public disable inside its dialog via the same request until %s", async result => {
+  installDialogMethods();
+  const id = "product.content.agent";
+  const content = configuredContent("ENABLED");
+  const writes: { url: string; key: string | null; revision: string | null; body: BodyInit | null | undefined }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const headers = new Headers(init.headers);
+      writes.push({ url, key: headers.get("Idempotency-Key"), revision: headers.get("If-Match"), body: init.body });
+      if (writes.length === 1) throw Error("lost response");
+      if (writes.length === 2) return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+      if (writes.length === 3) return Response.json({ code: "DEPENDENCY_UNAVAILABLE" }, { status: 503 });
+      if (result === "conflict") return Response.json({ code: "REVISION_MISMATCH" }, { status: 412 });
+      return Response.json({ commandId: crypto.randomUUID(), operation: "disable", agentId: id, revision: "5", noop: false, committedAt: "2026-10-17T00:00:00Z" });
+    }
+    if (url.includes("execution-modes")) return Response.json(modeFixture(id));
+    if (url.endsWith("/agents/" + id)) return Response.json(writes.length === 4 && result === "receipt" ? configuredContent("DISABLED") : content);
+    return Response.json({ items: [], nextCursor: "" });
+  }));
+  render(<AgentPage mode="mine" id={id}/>);
+  fireEvent.click(await screen.findByRole("button", { name: "停用智能体" }));
+  const dialog = within(screen.getByRole("dialog", { name: "停用当前企业智能体" }));
+  fireEvent.click(dialog.getByRole("button", { name: "确认停用" }));
+  for (const text of [/操作结果尚未确认/, /当前身份没有操作权限/, /当前能力或依赖不可用/]) {
+    await screen.findByText(text);
+    expect(dialog.getByRole("alert")).toHaveTextContent(text);
+    expect(dialog.getByRole("button", { name: "确认停用" })).toBeDisabled();
+    const retry = dialog.getByRole("button", { name: "重试同一次操作" });
+    expect(screen.getAllByRole("button", { name: "重试同一次操作" })).toHaveLength(1);
+    fireEvent.click(retry);
+  }
+  await screen.findByText(result === "receipt" ? /操作已保存/ : /配置已被更新/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重试同一次操作" })).toBeNull();
+  expect(writes[0]).toEqual({ url: "/api/workbench/agents/" + id + "/disable", key: expect.any(String), revision: '"' + content.agent.revision + '"', body: "{}" });
+  expect(writes).toEqual(Array(4).fill(writes[0]));
+});
+
 it("uses the configured content operation's exact disable ID and revision", async () => {
   installDialogMethods();
   const content = {...marketEntries()[1],agent:{...marketEntries()[1].agent,activation:"ENABLED",revision:"4",activationEpoch:"1"}};
