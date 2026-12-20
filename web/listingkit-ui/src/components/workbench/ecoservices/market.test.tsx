@@ -183,3 +183,18 @@ it("finishes the same request on a successful retry instead of offering a second
   expect(localStorage.length).toBe(0);
   expect(vi.mocked(ecoRequest).mock.calls.filter(c=>c[3]?.method==="POST")).toHaveLength(2);
 });
+
+it("does not reuse cached permission to offer a refused operation after reopening",async()=>{
+  await loseRequest();mount();
+  const retry=await screen.findByRole("button",{name:"重试原操作"});
+  vi.mocked(ecoRequest).mockImplementation(async(_s,_p,_schema,init)=>{
+    if(init?.method)throw new EcoservicesError("ECOSERVICES_FORBIDDEN",403);
+    return new Promise<never>(()=>{});
+  });
+  fireEvent.click(retry);
+  await screen.findByText(/当前身份没有这项操作权限/);
+  cleanup();mount();
+  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+  expect(document.body.textContent).not.toContain("只办理甲公司的登记");
+  expect(localStorage.length).toBe(1);
+});

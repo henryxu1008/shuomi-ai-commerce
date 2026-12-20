@@ -36,6 +36,10 @@ export function EcoBoundary({children}:{children:(scope:EcoScope)=>ReactNode}){
  return <>{blocked?<ConsoleState kind="loading" title="正在确认当前企业"/>:null}<div hidden={!!blocked} key={scope.userId+":"+scope.organizationId}>{children(scope)}</div></>;
 }
 export type EcoIntent={path:string;listingId?:string;key:string;body:string|FormData;version?:string;output?:"file"|"checkout"|"merchant"|"financial";admin?:boolean;method?:"POST"|"PUT"};
+function accessDenied(error:unknown) {
+ return error instanceof EcoservicesError && (error.status===401||error.status===403||
+  ["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ECOSERVICES_FORBIDDEN","PERMISSION_DENIED"].includes(error.code));
+}
 export function useEcoCommands(scope:EcoScope){
  const client=useQueryClient(),context=useWorkbenchContext(),cacheKey=["ecoservices",scope.userId,scope.organizationId,"intent"];
  const liveContext=useRef(context);
@@ -65,6 +69,10 @@ export function useEcoCommands(scope:EcoScope){
   });
  },onSuccess:(data,i)=>{clear(i);setResolved({intent:i,data});setMessage("已保存，正在刷新真实状态。");void client.invalidateQueries({queryKey:["ecoservices",scope.userId,scope.organizationId]})},onError:(error,i)=>{
   setMessage(errorText(error));
+  if(accessDenied(error))void client.resetQueries({
+   queryKey:["ecoservices",scope.userId,scope.organizationId],
+   predicate:q=>q.queryKey[3]!=="intent"
+  });
   // These domain rejections prove that this exact operation was not applied.
   // Identity/org drift, revocation and all uncertain responses retain it.
   if(error instanceof EcoservicesError&&((error.code==="ECOSERVICES_INVALID"&&error.status===400)||(error.code==="ECOSERVICES_NOT_FOUND"&&error.status===404)||(error.code==="ECOSERVICES_CONFLICT"&&error.status===409)))clear(i);
@@ -93,10 +101,7 @@ export function useEcoCommands(scope:EcoScope){
  const storageMessage=pending.error?"无法读取已保存的待确认操作，已暂停新的提交。请保留浏览器数据并联系平台处理。":"";
  function notice(place?: RecoveryPlace, onCompleted?: () => void) {
   if(!message&&!intent&&!storageMessage)return null;
-  const error=mutation.error;
-  const denied=error instanceof EcoservicesError && (error.status===401||error.status===403||
-   ["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ECOSERVICES_FORBIDDEN","PERMISSION_DENIED"].includes(error.code));
-  const accessible=!denied&&!context.isLoading&&!context.isSwitching&&!context.error&&!context.blockingError&&
+  const accessible=!accessDenied(mutation.error)&&!context.isLoading&&!context.isSwitching&&!context.error&&!context.blockingError&&
    context.user?.id===scope.userId&&(intent?.admin||context.effectiveOrganization?.id===scope.organizationId);
   const summary=intent&&accessible&&!pending.error&&!mutation.isPending&&recoverySummary(intent,place);
   return <Card className="eco-notice" role="status">

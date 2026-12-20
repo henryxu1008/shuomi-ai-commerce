@@ -58,7 +58,7 @@ it("keeps the same key, exact body and CAS after an unknown write and refuses a 
  await act(async()=>{await result.current.json("requests/"+id+"/accept",{deliveryVersion:"3"},"7").catch(()=>undefined)});
  const original=result.current.intent!;expect(original).toBeTruthy();const sent=vi.mocked(ecoRequest).mock.calls[0][3]!;const key=new Headers(sent.headers).get("Idempotency-Key");
  await expect(result.current.json("requests/"+id+"/accept",{deliveryVersion:"4"},"8")).rejects.toMatchObject({code:"ECOSERVICES_CONFLICT"});expect(ecoRequest).toHaveBeenCalledTimes(1);
- vi.mocked(ecoRequest).mockResolvedValueOnce({request:request()});await act(async()=>{await result.current.execute(original)});
+ vi.mocked(ecoRequest).mockResolvedValueOnce({request:{...request(),state:"ACCEPTED",acceptedDeliveryVersion:"3",delivery:{...request().delivery,version:"3"}}});await act(async()=>{await result.current.execute(original)});
  const retried=vi.mocked(ecoRequest).mock.calls[1][3]!;expect(new Headers(retried.headers).get("Idempotency-Key")).toBe(key);expect(new Headers(retried.headers).get("If-Match")).toBe('"7"');expect(retried.body).toBe(sent.body);expect(result.current.intent).toBeNull();client.clear();
 });
 
@@ -172,5 +172,16 @@ it("keeps the same upload available to all mounted consumers until it resolves",
  vi.mocked(ecoRequest).mockResolvedValueOnce({id,parentId:"",parentKind:"APPLICATION",filename:"执照.png",contentType:"image/png",sizeBytes:"4",state:"CONFIRMED"});
  await act(async()=>{await b.result.current.execute(b.result.current.intent!,true)});
  await waitFor(()=>expect(a.result.current.intent).toBeNull());
+ client.clear();
+});
+
+it.each(["wrong action","wrong version","wrong acceptance"])("does not clear acceptance on the same service with %s",async kind=>{
+ const {wrapper,client}=harness();
+ const original=renderHook(()=>useEcoCommands(scope),{wrapper});
+ const r=request();
+ vi.mocked(ecoRequest).mockResolvedValueOnce({request:{...r,version:kind==="wrong version"?"8":"9",state:kind==="wrong action"?"AWAITING_ACCEPTANCE":"ACCEPTED",acceptedDeliveryVersion:kind==="wrong acceptance"?"0":"1"}});
+ await act(async()=>{await original.result.current.json("requests/"+id+"/accept",{deliveryVersion:"1"},"8").catch(()=>undefined)});
+ expect(original.result.current.intent).toBeTruthy();
+ expect(original.result.current.resolved).toBeNull();
  client.clear();
 });
