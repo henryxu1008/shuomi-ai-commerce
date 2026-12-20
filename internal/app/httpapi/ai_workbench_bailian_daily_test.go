@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -921,6 +922,38 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 	require.EqualValues(t, 2, calls.Load())
 
 	base := newConversation()
+	title := selected
+	title.Parameters = reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
+	assertRejected := func(t *testing.T, input workbenchMessageBody) {
+		t.Helper()
+		before, key := calls.Load(), uuid.NewString()
+		body, err := json.Marshal(input)
+		require.NoError(t, err)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.JSONEq(t, `{"code":"PROPOSAL_STALE","messageAccepted":false}`, string(raw))
+		_, err = app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+		require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+		require.Equal(t, before, calls.Load())
+	}
+	t.Run("disabled content agent rejects a direct message before acceptance", func(t *testing.T) {
+		scope := agent.Scope{OrganizationID: "B", ActorID: "admin"}
+		setActivation := func(operation string) {
+			t.Helper()
+			current, err := app.agent.configuration.ReadAgent(ctx, scope, agentconfig.ContentAgentID)
+			require.NoError(t, err)
+			version, err := strconv.ParseUint(current.Revision, 10, 64)
+			require.NoError(t, err)
+			_, err = app.agent.configuration.Execute(ctx, agentconfig.Command{Scope: scope, AgentID: agentconfig.ContentAgentID,
+				Operation: operation, Expected: version, Key: uuid.NewString()})
+			require.NoError(t, err)
+		}
+		setActivation("disable")
+		t.Cleanup(func() { setActivation("enable") })
+		assertRejected(t, workbenchMessageBody{Content: "根据已保存资料生成标题", TaskSelection: &title,
+			BudgetVersion: aicapability.AuthorizedTextBudgetVersion, PrepareProductContent: true})
+	})
 	ownMessage := func(content string) workbenchMessageBody {
 		return workbenchMessageBody{Content: content, TaskSelection: &selected, TemplateID: template.TemplateID,
 			TemplateRevision: template.Version, KnowledgeBaseID: kf.base.ID}
@@ -946,19 +979,9 @@ func testBailianDailyWorkbench(t *testing.T, server *httptest.Server, app *aiWor
 		require.NoError(t, err)
 		require.Equal(t, http.StatusConflict, code, string(raw))
 		require.JSONEq(t, `{"code":"IDEMPOTENCY_CONFLICT"}`, string(raw))
-		title := selected
-		title.Parameters = reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
 		for _, id := range []string{guide.Base.ID, uuid.NewString()} {
-			key := uuid.NewString()
-			body, err := json.Marshal(workbenchMessageBody{Content: "请补充", TaskSelection: &title,
+			assertRejected(t, workbenchMessageBody{Content: "请补充", TaskSelection: &title,
 				BudgetVersion: aicapability.AuthorizedTextBudgetVersion, KnowledgeBaseID: id})
-			require.NoError(t, err)
-			code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
-			require.NoError(t, err)
-			require.Equal(t, http.StatusConflict, code, string(raw))
-			require.JSONEq(t, `{"code":"PROPOSAL_STALE","messageAccepted":false}`, string(raw))
-			_, err = app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
-			require.ErrorIs(t, err, aiworkbench.ErrNotFound)
 		}
 		require.Equal(t, before, calls.Load())
 	})

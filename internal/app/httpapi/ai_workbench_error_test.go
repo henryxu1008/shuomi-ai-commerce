@@ -50,8 +50,8 @@ func TestWorkbenchMessageRejectionProjectsOnlyExplicitUnacceptedProof(t *testing
 	}
 }
 
-func TestWorkbenchKnowledgeConflictRequiresMessageRejection(t *testing.T) {
-	for _, cause := range []error{knowledge.ErrInactive, knowledge.ErrNotReadable, knowledge.ErrNotFound, knowledge.ErrForbidden} {
+func TestWorkbenchSelectionConflictRequiresMessageRejection(t *testing.T) {
+	for _, cause := range []error{agentconfig.ErrNotEnabled, knowledge.ErrInactive, knowledge.ErrNotReadable, knowledge.ErrNotFound, knowledge.ErrForbidden} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			w := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(w)
