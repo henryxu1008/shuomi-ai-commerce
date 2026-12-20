@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -535,8 +536,16 @@ func (r *gormRepository) recoverProjectionCommit(ctx context.Context, scope imag
 }
 
 func isConcurrentProjectionError(err error) bool {
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "locked") || strings.Contains(message, "busy") || strings.Contains(message, "serialization")
+	// Match driver codes, never business error text such as "command blocked".
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "40001", "40P01", "55P03": // serialization failure, deadlock, lock unavailable
+			return true
+		}
+		return false
+	}
+	return isSQLiteContention(err)
 }
 
 func withProjectionTransaction(ctx context.Context, db *gorm.DB, transaction func(*gorm.DB) error) error {
