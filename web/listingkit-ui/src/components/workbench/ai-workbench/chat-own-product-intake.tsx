@@ -63,16 +63,14 @@ export function ChatProductPhotos({photos,disabled,onOpened,notes,manual}:{
 }){
   const input=useRef<HTMLInputElement>(null);
   const referenceInput=useRef<HTMLInputElement>(null);
-  const linkHint=useId();
   const referenceHint=useId();
   const {opening:busy,files,target,references}=photos;
   const canAttachReference=files.length+references.length<4;
   return <>
     <div className="inline-flex min-w-0 flex-wrap items-center gap-1">
-      <Button type="button" variant="outline" aria-describedby={linkHint} disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
-      <span id={linkHint} className={files.length?"sr-only":"text-xs text-muted-foreground"}>商品图上传后可通过链接访问。</span>
+      <Button type="button" variant="outline" disabled={disabled||busy||!!target} onClick={()=>input.current?.click()}><ImagePlus aria-hidden size={16}/>商品图片</Button>
     </div>
-    <input ref={input} type="file" hidden aria-label="选择商品照片" aria-describedby={linkHint} multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
+    <input ref={input} type="file" hidden aria-label="选择商品照片" multiple accept="image/jpeg,image/png" disabled={disabled||busy||!!target}
       onChange={e=>{if(e.target.files)photos.add(e.target.files);e.target.value=""}}/>
     {files.length>0&&<div className="order-first grid min-w-0 basis-full gap-2 text-sm">
       <div aria-label="待添加的商品照片" className="flex gap-2 overflow-x-auto p-1">

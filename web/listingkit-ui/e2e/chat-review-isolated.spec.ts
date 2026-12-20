@@ -766,8 +766,8 @@ for(const start of ["new","existing"])test("sends photos and notes from "+start+
  await expect(pick).toBeEnabled();
  const productPicker=page.getByRole("button",{name:"商品图片",exact:true});
  const sendNotice=page.getByText(photoSendDisclosure,{exact:true});
- await expect(productPicker).toHaveAccessibleDescription("商品图上传后可通过链接访问。");
- await expect(page.getByText("商品图上传后可通过链接访问。",{exact:true})).toBeVisible();
+ await expect(productPicker).toBeEnabled();
+ await expect(page.getByText("商品图上传后可通过链接访问。",{exact:true})).toHaveCount(0);
  await expect(sendNotice).toHaveCount(0);
  await expect(page.getByRole("button",{name:"发送并整理商品"})).toHaveCount(0);
  await expect(page.getByText(priorPhotoParagraph,{exact:false})).toHaveCount(0);
