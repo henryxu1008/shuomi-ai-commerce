@@ -2,6 +2,7 @@ package einomodel
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -57,6 +58,32 @@ func TestPlainProviderStreamShowsEarlyAndUsesTerminalUsage(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 17, tokens.InputText+tokens.OutputText)
 	require.EqualValues(t, 1, tokens.CachedInputText)
+}
+
+func TestPlainStreamPreviewLimitDoesNotTruncateFinalAnswer(t *testing.T) {
+	const model = "stream-fixture"
+	answer := strings.Repeat("字", plainBrowserPreviewBytes/3+50)
+	content := `{"answer":"` + answer + `","listingRequest":false,"revisionHint":"none"}`
+	wire := plainTestChunk(model, fmt.Sprintf(`[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":"stop"}]`, content), "null") +
+		plainTestChunk(model, "[]", `{"prompt_tokens":10,"completion_tokens":2800,"total_tokens":2810,"prompt_tokens_details":{"cached_tokens":0}}`) + "data: [DONE]\n\n"
+	var preview strings.Builder
+	raw, err := readPlainProviderStream(t.Context(), strings.NewReader(wire), model, 16384, func(_ context.Context, part string) { preview.WriteString(part) })
+	require.NoError(t, err)
+	var result struct {
+		Choices []struct {
+			Finish  string `json:"finish_reason"`
+			Message struct{ Content string }
+		}
+	}
+	require.NoError(t, json.Unmarshal(raw, &result))
+	require.Len(t, result.Choices, 1)
+	require.Equal(t, "stop", result.Choices[0].Finish)
+	require.Equal(t, content, result.Choices[0].Message.Content)
+	require.Positive(t, preview.Len())
+	require.LessOrEqual(t, preview.Len(), plainBrowserPreviewBytes)
+	require.True(t, strings.HasPrefix(answer, preview.String()))
+	_, err = readPlainProviderStream(t.Context(), strings.NewReader(wire), model, int64(len(raw)-1), nil)
+	require.ErrorIs(t, err, ErrOutcomeUnknown)
 }
 
 func TestPlainStreamWithoutCorrelatedFinalUsageIsNotComplete(t *testing.T) {

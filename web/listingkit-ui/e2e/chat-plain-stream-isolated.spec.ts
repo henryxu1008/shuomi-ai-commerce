@@ -14,41 +14,39 @@ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",F
 const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",
  assistantMessageId:"33333333-3333-4333-8333-333333333333"};
 
-for(const mode of ["new-handoff","detail-mobile","cut-committed","cut-missing","switch","json-same-request","default-off"] as const)
+for(const mode of ["new-handoff","new-mobile","new-cut","new-switch","new-navigation","detail-mobile","cut-committed","cut-missing","switch","json-same-request","default-off"] as const)
 test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
+ const first=mode.startsWith("new-");
  test.setTimeout(60_000);
  const origin=baseURL!;
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic-chat-stream",expiresAt:Math.floor(Date.now()/1000)+600,
   identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
- await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
- if(mode==="detail-mobile")await page.setViewportSize({width:390,height:844});
+ await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"},
+  {name:"shuomi_effective_organization",value:"org",url:origin,httpOnly:true,sameSite:"Lax"}]);
+ if(mode.endsWith("-mobile"))await page.setViewportSize({width:390,height:844});
  let accepted=false,creates=0,reads=0,createKey="",organization="org",eventResponse:ServerResponse|undefined, wireClosed=false;
  const seen:{key:string;body:unknown;stream:boolean}[]=[], looks:string[]=[];
  const frame=(event:string,value:unknown)=>`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`;
- const cors={"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Credentials":"true"};
+ // Only the upstream service is synthetic. Exercise the actual same-origin BFF
+ // with the last frame held back until the browser observes the first.
  const server=createServer((req,res)=>{
-  if(req.method==="OPTIONS"){
-   res.writeHead(204,{...cors,"Access-Control-Allow-Methods":"POST","Access-Control-Allow-Headers":"Accept, Content-Type, Idempotency-Key, X-Expected-User-ID, X-Expected-Organization-ID"});res.end();return;
-  }
-  if(req.method==="POST"&&req.url===api+"/"+id+"/messages"&&req.headers.accept==="text/event-stream"){
+  if(req.method==="POST"&&req.url==="/api/v1/workbench/chat/conversations/"+id+"/messages"&&req.headers.accept==="text/event-stream"){
    const bytes:Buffer[]=[];req.on("data",chunk=>bytes.push(chunk));
    req.on("end",()=>{
     seen.push({key:String(req.headers["idempotency-key"]),body:JSON.parse(Buffer.concat(bytes).toString("utf8")),stream:true});
     if(mode==="json-same-request"){
-     accepted=true;res.writeHead(200,{...cors,"Content-Type":"application/json"});res.end(JSON.stringify(receipt));return;
+     accepted=true;res.writeHead(200,{"Content-Type":"application/json"});res.end(JSON.stringify(receipt));return;
     }
     eventResponse=res;res.on("close",()=>{wireClosed=true;});
-    res.writeHead(200,{...cors,"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-store"});res.flushHeaders();
+    res.writeHead(200,{"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-store"});res.flushHeaders();
     res.write(frame("answer_delta",{seq:1,text:partialText}));
    });
    return;
   }
   res.writeHead(404);res.end();
  });
- await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
- const address=server.address();
- if(!address||typeof address==="string")throw new Error("fixture server did not bind");
+ await new Promise<void>((resolve,reject)=>{server.once("error",reject);server.listen(43772,"127.0.0.1",resolve);});
  try {
   await page.route("**/*",async route=>{
    const req=route.request(),url=new URL(req.url()),p=url.pathname;
@@ -78,7 +76,7 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
      proposals:[],before:"",plainReplyAvailable:true,...(mode==="default-off"?{}:{plainReplyStreamingAvailable:true})});
    }
    if(req.method()==="POST"&&p===api+"/"+id+"/messages"){
-    if(req.headers().accept==="text/event-stream")return route.continue({url:"http://127.0.0.1:"+address.port+p});
+    if(req.headers().accept==="text/event-stream")return route.continue();
     seen.push({key:req.headers()["idempotency-key"],body:req.postDataJSON(),stream:false});
     expect(["default-off","cut-missing"]).toContain(mode);
     accepted=true;
@@ -94,41 +92,53 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
    if(req.method()!=="GET")throw new Error("unexpected mutation "+req.method()+" "+p);
    return reply({code:"NOT_FOUND"},404);
   });
-  await page.goto(mode==="new-handoff"?"/workbench/ai/chat/new":path);
+  const start=mode==="new-navigation"?"/workbench/ai/chat/new?projectTask=1":first?"/workbench/ai/chat/new":path;
+  await page.goto(start);
   const input=page.getByRole("textbox",{name:"需求",exact:true});
   await expect(input).toBeEnabled({timeout:30_000});
   await input.fill(inputText);
-  if(mode==="new-handoff"){
-   await page.getByRole("button",{name:"开始对话",exact:true}).click();
-   await expect(page).toHaveURL(origin+path);
-   await expect(input).toHaveValue(inputText);
-   expect(seen).toHaveLength(0);
-   expect(looks).toHaveLength(0);
-  }
-  await page.getByRole("button",{name:"发送消息",exact:true}).click();
-  await expect.poll(()=>seen.length).toBe(1);
+  await page.getByRole("button",{name:first?"开始对话":"发送消息",exact:true}).click();
+  await expect.poll(()=>seen.length,{timeout:30000}).toBe(1);
   expect(seen[0].key).toMatch(/^[0-9a-f-]{36}$/);expect(seen[0].key).not.toBe(createKey);
   expect(seen[0].body).toEqual({content:inputText,plainReply:"chat-plain-reply-v2"});
   expect(seen[0].stream).toBe(mode!=="default-off");
   const preview=page.getByRole("group",{name:"正在回复"});
   if(mode!=="default-off"&&mode!=="json-same-request"){
    await expect(preview.getByText(partialText,{exact:true})).toBeVisible();
+   await expect(preview).toBeInViewport();
+   if(first){
+    await expect(page).toHaveURL(origin+start);
+    expect(await page.evaluate(()=>JSON.stringify({...sessionStorage}))).toContain(seen[0].key);
+   }
+   expect(await page.evaluate(()=>JSON.stringify({...sessionStorage}))).not.toContain(partialText);
    expect(looks).toHaveLength(0);
    await expect(page.getByText(finalText,{exact:true})).toHaveCount(0);
-   if(mode==="switch"){
+   if(mode==="new-navigation"){
+    await page.getByRole("link",{name:"新建会话",exact:true}).click();
+    await expect(page).toHaveURL(origin+"/workbench/ai/chat/new");
+    await expect(preview).toHaveCount(0);
+    await expect(input).toBeEnabled();
+    await expect(input).toHaveValue("");
+    await expect.poll(()=>wireClosed).toBe(true);
+    expect(await page.evaluate(()=>JSON.stringify({...sessionStorage}))).toContain(seen[0].key);
+    expect(seen).toHaveLength(1);expect(looks).toHaveLength(0);
+    return;
+   }
+   if(mode==="switch"||mode==="new-switch"){
     await page.getByRole("button",{name:"我的账户",exact:true}).click();
     await page.getByRole("button",{name:"切换企业",exact:true}).click();
     const menu=page.getByRole("dialog",{name:"切换企业"});
     await menu.getByRole("radio",{name:/^第二合成企业/}).check();
     await menu.getByRole("button",{name:"确认切换",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"会话不可用",exact:true})).toBeVisible();
+    if(first)await expect(input).toHaveValue("");
+    else await expect(page.getByRole("heading",{name:"会话不可用",exact:true})).toBeVisible();
     await expect(preview).toHaveCount(0);
     await expect.poll(()=>wireClosed).toBe(true);
     expect(seen).toHaveLength(1);expect(looks).toHaveLength(0);
     return;
    }
-   if(mode==="cut-committed"||mode==="cut-missing"){
-    accepted=mode==="cut-committed";
+   if(mode==="cut-committed"||mode==="cut-missing"||mode==="new-cut"){
+    accepted=mode!=="cut-missing";
     eventResponse!.destroy();
    } else {
     eventResponse!.write(frame("answer_delta",{seq:2,text:"后到的第二段。"}));
@@ -158,7 +168,7 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   await expect(preview).toHaveCount(0);
   await expect(input).toHaveValue("");
   expect(reads).toBeGreaterThanOrEqual(2);
-  expect(creates).toBe(mode==="new-handoff"?1:0);
+  expect(creates).toBe(first?1:0);
   expect(looks).toEqual(mode==="default-off"?[]:Array(mode==="cut-missing"?2:1).fill(seen[0].key));
   await page.reload();
   await expect(page.getByText(finalText,{exact:true})).toHaveCount(1);
