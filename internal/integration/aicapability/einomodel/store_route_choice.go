@@ -124,6 +124,8 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 		return livePolicy, nil
 	}
 	fact := storeRouteChoiceFact(identity, prepared.inputHash)
+	writer := terminalWriter{ctx: ctx}
+	defer writer.close()
 	var entered atomic.Bool
 	var attempted, claimed, claimUncertain bool
 	transport := storeRouteChoiceTransport(func(request *http.Request) (*http.Response, error) {
@@ -140,6 +142,9 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 			admission.BeforeSend(request.Context()) != nil || !dispatchContextActive(request.Context()) {
 			return nil, ErrNotDispatched
 		}
+		if writer.reserve(request.Context(), e.Ledger, fact) != nil || !dispatchContextActive(ctx) {
+			return nil, ErrNotDispatched
+		}
 		attempted = true
 		return e.BaseTransport.RoundTrip(request)
 	})
@@ -151,7 +156,7 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 		if claimed {
 			fact.Outcome, fact.UsageKnown, fact.FinishedAt = aicapability.InvocationFailed, true, time.Now().UTC()
 			fact.ErrorCode = "rejected_before_dispatch"
-			if err := e.terminal(ctx, fact); err != nil {
+			if err := e.terminal(writer.ctx, fact); err != nil {
 				return empty, errors.Join(ErrOutcomeUnknown, err)
 			}
 		}
@@ -177,7 +182,7 @@ func (e *Executor) GenerateStoreRouteChoice(ctx context.Context, identity aicapa
 	fact.UsageKnown, fact.FinishedAt, fact.ProviderRequestID = true, time.Now().UTC(), outcome.ProviderRequestID
 	fact.PromptTokens, fact.CompletionTokens, fact.TotalTokens = int(outcome.Usage.InputText), int(outcome.Usage.OutputText), int(outcome.TotalTokens)
 	fact.BillableUsage = &outcome.Usage
-	if err := e.terminal(ctx, fact); err != nil {
+	if err := e.terminal(writer.ctx, fact); err != nil {
 		return empty, errors.Join(ErrOutcomeUnknown, err)
 	}
 	if runErr != nil {

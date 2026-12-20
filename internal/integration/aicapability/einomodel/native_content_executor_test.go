@@ -19,6 +19,14 @@ import (
 
 type nativeContentTestLedger struct {
 	recordingLedger
+	writerUnavailable bool
+}
+
+func (l *nativeContentTestLedger) ReserveInvocationTerminal(ctx context.Context, _, _ string) (context.Context, func(), error) {
+	if l.writerUnavailable {
+		return nil, nil, context.DeadlineExceeded
+	}
+	return ctx, func() {}, nil
 }
 
 func (l *nativeContentTestLedger) HasInvocationID(_ context.Context, id string) (bool, error) {
@@ -56,6 +64,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		funds                     bool
 		unknown                   bool
 		revokeAfterClaim          bool
+		writerUnavailable         bool
 		loseClaimReply            bool
 		purposeLimit              bool
 		purposeLimitAfterClaim    bool
@@ -66,6 +75,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 		oversize                  bool
 	}{
 		{name: "actual_usage", funds: true},
+		{name: "no terminal connection after claim", funds: true, writerUnavailable: true},
 		{name: "replay with changed route retains original outcome", funds: true, replayAfterRouteChange: true},
 		{name: "replay after revocation retains original outcome", funds: true, replayAfterRevocation: true},
 		{name: "replay with invalid profile retains original outcome", funds: true, replayAfterProfileInvalid: true},
@@ -88,7 +98,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				AgentRunID: "run", BusinessTaskID: "task", InvocationID: "run:step:1", Operation: aicapability.OperationProductContentDecision, Profile: p}
 			source, err := (nativeCallingFixtureTool{}).Info(t.Context())
 			require.NoError(t, err)
-			ledger := &nativeContentTestLedger{}
+			ledger := &nativeContentTestLedger{writerUnavailable: tc.writerUnavailable}
 			if tc.loseClaimReply {
 				ledger.claimErr = errors.New("synthetic claim acknowledgement lost")
 			}
@@ -168,7 +178,7 @@ func TestNativeContentExecutorClaimsActualWireWithoutReserving(t *testing.T) {
 				require.Empty(t, ledger.records)
 				return
 			}
-			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim || tc.payerChangesAfterClaim {
+			if tc.revokeAfterClaim || tc.purposeLimitAfterClaim || tc.payerChangesAfterClaim || tc.writerUnavailable {
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.NotErrorIs(t, err, ErrOutcomeUnknown)
 				require.Zero(t, sends)

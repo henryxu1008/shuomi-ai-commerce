@@ -54,15 +54,17 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, test := range []struct {
-		name            string
-		dnsAddress      string
-		status          int
-		stop            bool
-		resolves, dials int32
-		requests        int32
-		err             error
+		name              string
+		dnsAddress        string
+		status            int
+		stop              bool
+		writerUnavailable bool
+		resolves, dials   int32
+		requests          int32
+		err               error
 	}{
 		{name: "original gate refuses before DNS", dnsAddress: publicAddress, status: http.StatusOK, stop: true, err: ErrNotDispatched},
+		{name: "no terminal connection after claim", dnsAddress: publicAddress, status: http.StatusOK, writerUnavailable: true, err: ErrNotDispatched},
 		{name: "sends once and records trusted usage", dnsAddress: publicAddress, status: http.StatusOK, resolves: 1, dials: 1, requests: 1},
 		{name: "redirect does not dispatch again", dnsAddress: publicAddress, status: http.StatusTemporaryRedirect, resolves: 1, dials: 1, requests: 1, err: ErrOutcomeUnknown},
 		{name: "retryable response remains unknown", dnsAddress: publicAddress, status: http.StatusServiceUnavailable, resolves: 1, dials: 1, requests: 1, err: ErrOutcomeUnknown},
@@ -106,7 +108,7 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 				return dialer.DialContext(ctx, network, server.Listener.Addr().String())
 			})
 
-			ledger := &systemOneTransportLedger{stop: test.stop}
+			ledger := &systemOneTransportLedger{stop: test.stop, writerUnavailable: test.writerUnavailable}
 			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), BaseTransport: transport}
 			answer, err := executor.GenerateStoreRouteChoice(t.Context(), identity, hash, StoreRouteChoiceAdmission{
 				Resolve: func(context.Context) (QualifiedRoute, aicapability.SharedPlatformSendPolicy, error) {
@@ -130,6 +132,11 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 			require.Equal(t, hash, ledger.fact.InputHash)
 			require.False(t, ledger.claimed, "the ordinary invocation claim must stay unused")
 			require.False(t, ledger.reserved)
+			if test.writerUnavailable {
+				require.Len(t, ledger.records, 1)
+				require.True(t, ledger.records[0].NotSent())
+				return
+			}
 			if test.err != nil {
 				require.Empty(t, ledger.records, "no usage or terminal fact may be invented")
 				return
@@ -145,10 +152,18 @@ func TestBailianSystemOneChoiceUsesRegisteredTransport(t *testing.T) {
 	}
 }
 
+func (l *systemOneTransportLedger) ReserveInvocationTerminal(ctx context.Context, _, _ string) (context.Context, func(), error) {
+	if l.writerUnavailable {
+		return nil, nil, context.DeadlineExceeded
+	}
+	return ctx, func() {}, nil
+}
+
 type systemOneTransportLedger struct {
 	recordingLedger
-	fact aicapability.InvocationRecord
-	stop bool
+	writerUnavailable bool
+	fact              aicapability.InvocationRecord
+	stop              bool
 }
 
 func (l *systemOneTransportLedger) ClaimSharedPlatformDispatch(ctx context.Context, fact aicapability.InvocationRecord,

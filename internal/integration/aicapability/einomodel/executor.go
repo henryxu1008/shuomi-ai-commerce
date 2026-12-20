@@ -45,6 +45,40 @@ type InvocationTerminalReserver interface {
 	ReserveInvocationTerminal(context.Context, string, string) (context.Context, func(), error)
 }
 
+// Each guarded dispatch owns its terminal context. It never reaches the
+// transport. Failed acquisition leaves the original no-send path intact.
+type terminalWriter struct {
+	ctx     context.Context
+	release func()
+}
+
+func (w *terminalWriter) reserve(ctx context.Context, ledger InvocationLedger, fact aicapability.InvocationRecord) error {
+	pooled, ok := ledger.(InvocationTerminalReserver)
+	if !ok {
+		// Non-database ledgers have no pool to reserve. The production
+		// ProductAgentInvocationLedger requires the reservation interface.
+		if locked, _ := ctx.Value(skillFenceKey{}).(bool); locked {
+			return ErrNotDispatched
+		}
+		return nil
+	}
+	reserved, release, err := pooled.ReserveInvocationTerminal(ctx, fact.TenantID, fact.InvocationID)
+	if err != nil {
+		return ErrNotDispatched
+	}
+	w.ctx, w.release = reserved, release
+	if !dispatchContextActive(ctx) {
+		return ErrNotDispatched
+	}
+	return nil
+}
+
+func (w *terminalWriter) close() {
+	if w.release != nil {
+		w.release()
+	}
+}
+
 type skillFenceKey struct{}
 
 // WithSkillFence identifies a final gate that keeps a Skill transaction
@@ -476,13 +510,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 	}
 	var cleanup func()
-	terminalCtx := ctx
-	var releaseTerminal func()
+	writer := terminalWriter{ctx: ctx}
 	skillFence, _ := ctx.Value(skillFenceKey{}).(bool)
 	defer func() {
-		if releaseTerminal != nil {
-			releaseTerminal()
-		}
+		writer.close()
 		if cleanup != nil {
 			cleanup()
 		}
@@ -657,20 +688,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 		// An ordinary request already in flight must keep its writer when
 		// another request takes a Skill lock on the same pool.
-		ledger, pooled := e.Ledger.(InvocationTerminalReserver)
-		if skillFence && (!pooled || cleanup == nil) {
+		if skillFence && cleanup == nil {
 			return ErrNotDispatched
 		}
-		if pooled {
-			reserved, release, err := ledger.ReserveInvocationTerminal(ctx, record.TenantID, record.InvocationID)
-			if err != nil {
-				return ErrNotDispatched
-			}
-			terminalCtx, releaseTerminal = reserved, release
-			if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) ||
-				input.Budget.Capacity != (aicapability.TextCapacityEvidence{}) && !input.Budget.Capacity.CurrentAt(time.Now()) {
-				return ErrNotDispatched
-			}
+		if writer.reserve(ctx, e.Ledger, record) != nil || !dispatchContextActive(gateCtx) ||
+			input.Budget.Capacity != (aicapability.TextCapacityEvidence{}) && !input.Budget.Capacity.CurrentAt(time.Now()) {
+			return ErrNotDispatched
 		}
 		return nil
 	})
@@ -762,7 +785,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
 	}
 	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedBeforeDial() {
-		if skillFence && releaseTerminal == nil && cleanup != nil {
+		if skillFence && writer.release == nil && cleanup != nil {
 			// No dispatch and no writer. Return the unused permit before
 			// recording the refusal so concurrent refusals cannot deadlock.
 			cleanup()
@@ -779,7 +802,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				record.ErrorCategory = category
 			}
 		}
-		if e.terminal(terminalCtx, record) != nil {
+		if e.terminal(writer.ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		if direct {
@@ -801,7 +824,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.FinishedAt = time.Now().UTC()
 		record.LatencyMilliseconds = record.FinishedAt.Sub(now).Milliseconds()
 		record.EstimatedCostKnown = true
-		if e.terminal(terminalCtx, record) != nil {
+		if e.terminal(writer.ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		return TextOutput{}, errOpenAIParameterRejected
@@ -878,7 +901,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	sum := sha256.Sum256([]byte(output.Content))
 	record.OutputHash = hex.EncodeToString(sum[:])
-	if e.terminal(terminalCtx, record) != nil {
+	if e.terminal(writer.ctx, record) != nil {
 		return TextOutput{}, ErrOutcomeUnknown
 	}
 	if validErr != nil {

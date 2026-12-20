@@ -140,6 +140,8 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		return admission.AdmitSpend(ctx)
 	}
 	var fact aicapability.InvocationRecord
+	writer := terminalWriter{ctx: ctx}
+	defer writer.close()
 	claimed := false
 	finalGate := func(ctx context.Context, hash string) error {
 		fact = aicapability.InvocationRecord{
@@ -183,7 +185,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		if !dispatchContextActive(ctx) {
 			return ErrNotDispatched
 		}
-		return nil
+		return writer.reserve(ctx, e.Ledger, fact)
 	}
 	var message *schema.Message
 	var usage ObservedUsage
@@ -207,7 +209,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 		if errors.Is(err, ErrNotDispatched) && !errors.Is(err, ErrOutcomeUnknown) {
 			fact.Outcome, fact.ErrorCode = aicapability.InvocationFailed, "rejected_before_dispatch"
 			fact.FinishedAt, fact.UsageKnown = time.Now().UTC(), true
-			if recordErr := e.terminal(ctx, fact); recordErr != nil {
+			if recordErr := e.terminal(writer.ctx, fact); recordErr != nil {
 				return nil, errors.Join(ErrOutcomeUnknown, recordErr)
 			}
 			return nil, err
@@ -229,7 +231,7 @@ func (e *Executor) GenerateNativeProductContent(ctx context.Context, input aicap
 			fact.OutputHash = responseWireDigest(output)
 		}
 	}
-	if settleErr := e.terminal(ctx, fact); settleErr != nil {
+	if settleErr := e.terminal(writer.ctx, fact); settleErr != nil {
 		return nil, errors.Join(ErrOutcomeUnknown, settleErr)
 	}
 	if err != nil {
