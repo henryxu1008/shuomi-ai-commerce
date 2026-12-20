@@ -15,6 +15,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
+type DirectoryHint = testrates.DirectoryHint
+
 type AccountAbilities struct {
 	ConnectionID       string           `json:"connectionId"`
 	Model              string           `json:"model"`
@@ -25,6 +27,26 @@ type AccountAbilities struct {
 	Text               bool             `json:"text"`
 	Abilities          []AccountAbility `json:"abilities"`
 }
+
+// Directory metadata is a display hint, never test evidence. Keep all
+// previously opened abilities visible for withdrawal after a policy change.
+func (v *AccountAbilities) projectHints(h DirectoryHint) {
+	if h == (DirectoryHint{}) {
+		return
+	}
+	if !h.Text {
+		v.Text = false
+	}
+	for _, kind := range []string{"generation", "editing", "vision"} {
+		if kind == "generation" && !h.Generation || kind == "editing" && !h.Editing || kind == "vision" && !h.Vision {
+			continue
+		}
+		if !slices.ContainsFunc(v.Abilities, func(a AccountAbility) bool { return a.Ability == kind }) {
+			v.Abilities = append(v.Abilities, AccountAbility{Ability: kind, Reason: "unsupported-protocol", Organizations: []string{}})
+		}
+	}
+}
+
 type AccountAbility struct {
 	Ability            string   `json:"ability"`
 	Verified           bool     `json:"verified"`
@@ -136,6 +158,16 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		return err == nil && now == t
 	}
 	// Only the active model is inspected, without reading an API key.
+	var hint DirectoryHint
+	if s.DirectoryHint != nil {
+		hint = s.DirectoryHint(conn, m.Revision, model)
+	}
+	if hint == (DirectoryHint{}) {
+		hint = p.rates.PublicHint(ctx, m.Provider, model, live)
+	}
+	if hint != (DirectoryHint{}) && !hint.Text {
+		v.Text = false
+	}
 	if m.Provider == "bailian" || m.Provider == "openai" {
 		for _, kind := range []string{"generation", "editing", "vision"} {
 			candidate := t
@@ -148,7 +180,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 					a.Organizations = append(a.Organizations, g.Organization)
 				}
 			}
-			if kind == "vision" && !v.Text && len(a.Organizations) == 0 {
+			if kind == "vision" && !v.Text && !hint.Vision && len(a.Organizations) == 0 {
 				continue
 			}
 			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, live)
@@ -186,6 +218,7 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}
+	v.projectHints(hint)
 	return v, nil
 }
 

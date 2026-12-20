@@ -52,6 +52,7 @@ type book struct {
 	rows       map[string]Observation
 	digest     [sha256.Size]byte
 	public     map[string]Observation
+	hints      map[string]DirectoryHint
 	freshUntil time.Time
 	candidates []string
 }

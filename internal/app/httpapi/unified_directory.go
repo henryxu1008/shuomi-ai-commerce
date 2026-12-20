@@ -44,7 +44,7 @@ func (m modelRoutePricingModule) serveAccountDirectory(c *gin.Context, id authid
 		kind, query = enterpriseUnified, admission.Service.OwnedTextDirectory
 	}
 	op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: admission.ProjectID, Actor: id.UserID, Member: id.EffectiveMemberID}
-	finish := m.choices.begin(id, kind, conn, in.ExpectedRevision, in.Page)
+	finish := m.choices.beginEntries(id, kind, conn, in.ExpectedRevision, in.Page)
 	result, e := query(c.Request.Context(), op, conn, in.ExpectedRevision, in.Page, authorize)
 	if errors.Is(e, qualified.ErrModelQueryForbidden) {
 		modelRouteFailure(c, errModelRouteForbidden)
@@ -54,10 +54,6 @@ func (m modelRoutePricingModule) serveAccountDirectory(c *gin.Context, id authid
 		credentialHTTPFailure(c, e)
 		return
 	}
-	models := make([]string, 0, len(result.Models))
-	for _, item := range result.Models {
-		models = append(models, item.Model)
-	}
-	finish(result.Status, models)
+	finish(result.Status, result.Models)
 	c.JSON(200, gin.H{"organizationId": op.Organization, "actorId": op.Actor, "memberId": op.Member, "connectionId": conn, "expectedRevision": strconv.FormatInt(in.ExpectedRevision, 10), "result": result})
 }

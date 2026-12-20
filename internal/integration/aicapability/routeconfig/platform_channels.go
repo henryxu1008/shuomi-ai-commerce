@@ -19,6 +19,7 @@ import (
 type PlatformChannels struct {
 	// Bound to the authenticated requester for each write, never a client field.
 	DirectorySelection                func(template, connection string, credentialRevision int64, model string) bool
+	DirectoryHint                     func(connection string, credentialRevision int64, model string) DirectoryHint
 	TextTests                         *TextTests
 	FixedMiniPurposes                 *FixedMiniPurposes
 	MaintainerOrganization, ProjectID string

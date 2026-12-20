@@ -12,6 +12,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	strictjson "sigs.k8s.io/json"
 )
 
@@ -149,8 +150,8 @@ func unifiedDirectoryIDs(provider string, raw []byte, key string, abilities map[
 			switch provider {
 			case "openrouter":
 				in, out := m.Architecture.Input, m.Architecture.Output
-				imageInput, textOutput, imageOutput := slices.Contains(in, "image"), slices.Contains(out, "text"), slices.Contains(out, "image")
-				types := directoryAbilities(textOutput && (len(in) == 0 || slices.Contains(in, "text")), imageInput && textOutput, slices.Contains(in, "text") && imageOutput, imageInput && imageOutput)
+				h := testrates.RouterDirectoryHint(in, out)
+				types := directoryAbilities(h.Text, h.Vision, h.Generation, h.Editing)
 				if len(types) == 0 {
 					continue
 				}

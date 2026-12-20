@@ -62,7 +62,15 @@ func (m modelRoutePricingModule) serveAccountAbilities(c *gin.Context, id authid
 		fail(d.ErrInvalid)
 		return
 	}
-	v, e := svc.AccountAbilities(ctx, op, conn, model, owned, live)
+	kind := platformUnified
+	if owned {
+		kind = enterpriseUnified
+	}
+	scoped := *svc
+	scoped.DirectoryHint = func(connection string, revision int64, name string) qualified.DirectoryHint {
+		return m.choices.hint(id, kind, connection, revision, name)
+	}
+	v, e := scoped.AccountAbilities(ctx, op, conn, model, owned, live)
 	if e != nil {
 		if c.Request.Method == http.MethodPost {
 			e = d.ErrOutcomeUnknown

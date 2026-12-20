@@ -176,6 +176,12 @@ func validDocumentJSON(data []byte, value any) bool {
 	problems, err := strictjson.UnmarshalStrict(data, value, strictjson.DisallowDuplicateFields)
 	return err == nil && len(problems) == 0
 }
+func RouterDirectoryHint(in, out []string) DirectoryHint {
+	textIn, imageIn := slices.Contains(in, "text"), slices.Contains(in, "image")
+	textOut, imageOut := slices.Contains(out, "text"), slices.Contains(out, "image")
+	return DirectoryHint{Text: textOut && (len(in) == 0 || textIn), Vision: imageIn && textOut, Generation: textIn && imageOut, Editing: imageIn && imageOut}
+}
+
 func (s *schedule) router(raw []byte) {
 	var list struct {
 		Data []routerCard `json:"data"`
@@ -184,6 +190,13 @@ func (s *schedule) router(raw []byte) {
 		return
 	}
 	for _, m := range list.Data {
+		if routerSlug.MatchString(m.ID) && s.hints != nil {
+			h := RouterDirectoryHint(m.Architecture.Input, m.Architecture.Output)
+			if prev, ok := s.hints[m.ID]; ok && prev != h {
+				h = DirectoryHint{}
+			}
+			s.hints[m.ID] = h
+		}
 		if !routerSlug.MatchString(m.ID) || !hasText(m.Architecture.Input) || len(m.Architecture.Output) != 1 || !hasText(m.Architecture.Output) {
 			continue
 		}
