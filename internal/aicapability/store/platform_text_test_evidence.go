@@ -55,7 +55,18 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		return false
 	}
 	limit := ai.TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability)
-	if q.Ability == "generation" || q.Ability == "editing" {
+	if q.ImageTest() && f.ProviderID == "openai" {
+		estimate, ok := ai.OpenAIImageCost(q.ImageRates, ai.OpenAIImageEstimate(q.Ability == "editing"))
+		return ok && estimate <= limit && q.WorstMicros == limit && f.Currency == "USD" &&
+			p.EndpointSHA == verificationSchemaDigest(credential.OfficialOpenAIBaseURL) &&
+			ai.ValidRegisteredPlatformTextModel(q.ImageSnapshot) && (q.Owned == nil || q.Owned.Snapshot == q.ImageSnapshot) &&
+			f.MaximumPromptTokens == 0 && f.MaximumCompletionTokens == 0 && q.InputCount == 0 &&
+			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 && q.ImageMicros == 0 && !q.ReplyOK
+	}
+	if q.ImageSnapshot != "" || q.ImageRates != (ai.OfficialModelRates{}) {
+		return false
+	}
+	if q.ImageTest() {
 		return f.ProviderID == "bailian" && f.Currency == "CNY" &&
 			f.MaximumPromptTokens == 0 && f.MaximumCompletionTokens == 0 &&
 			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 &&
@@ -112,7 +123,7 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 			}
 			switch f.ErrorCode {
 			case "input-count-failed", "input-count-rejected", "input-count-unknown", "input-count-exceeded", "input-count-authentication", "input-count-permission", "input-count-model-unavailable", "input-count-rate-limit":
-				if f.ProviderID == "openai" && q.InputCount == 0 {
+				if f.ProviderID == "openai" && !q.ImageTest() && q.InputCount == 0 {
 					return nil
 				}
 			}
@@ -133,10 +144,20 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 			return nil
 		}
 	case ai.InvocationSucceeded, ai.InvocationUsageObservedFailed:
-		if _, ok := ai.TestReceiptCost(f); !ok || !p.Sent || f.FinishedAt.Before(f.StartedAt) || f.BillableUsage.Validate() != nil {
+		cost, ok := ai.TestReceiptCost(f)
+		if !ok || !p.Sent || f.FinishedAt.Before(f.StartedAt) || f.BillableUsage.Validate() != nil {
 			return bad
 		}
-		if q.ImageMicros > 0 {
+		if q.ImageTest() {
+			if f.ProviderID == "openai" && p.Passed && (f.BillableUsage.InputText == 0 || f.BillableUsage.OutputImage == 0) {
+				return bad
+			}
+			if cost > q.WorstMicros {
+				if f.ProviderID == "openai" && !p.Passed && f.ErrorCode == ai.OpenAIImageTestOverrun {
+					return nil
+				}
+				return bad
+			}
 			if p.Passed && f.ErrorCode == "" || !p.Passed && f.ErrorCode == "probe_reply_unverified" {
 				return nil
 			}

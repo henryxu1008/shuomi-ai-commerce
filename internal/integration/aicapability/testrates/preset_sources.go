@@ -165,7 +165,7 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 	b.reset(digest)
 	b.mediaSheet, b.mediaAt = doc, start
 	var md openAIDoc
-	var imageCandidates map[string]bool
+	var imageCandidates map[string]ImageTokenRate
 	var tabs []bailianTab
 	var visionTabs []bailianTab
 	var images map[string]int64
@@ -193,8 +193,8 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 			if !openAISlug.MatchString(model) {
 				continue
 			}
-			if imageCandidates[model] {
-				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageCandidate: true, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
+			if tokens, found := imageCandidates[model]; found {
+				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageCandidate: true, ImageTokens: tokens, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
 				continue
 			}
 			p, ok = scope.openAIRow(md, model)

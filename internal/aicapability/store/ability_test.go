@@ -73,6 +73,141 @@ func insertProbe(t *testing.T, db *gorm.DB, f ai.InvocationRecord) {
 	require.NoError(t, db.Exec("UPDATE ai_invocations SET shared_dispatch_account=?, shared_usage_observed_at=? WHERE invocation_id=?", f.PlatformVerification.Account, known, f.InvocationID).Error)
 }
 
+func openAIImageProbe(ability string, owned bool) ai.InvocationRecord {
+	f := textTestFixture()
+	if owned {
+		f = ownedTestFixture()
+	}
+	f.ModelID = "image-future"
+	f.MaximumPromptTokens, f.MaximumCompletionTokens = 0, 0
+	q := f.PlatformVerification.TextTest
+	q.Ability, q.ImageSnapshot = ability, "image-future-2026-12-01"
+	q.InputMicros, q.OutputMicros, q.CachedMicros = 0, 0, 0
+	q.WorstMicros = 100_000
+	q.ImageRates = ai.OfficialModelRates{InputText: 5_000_000, InputImage: 8_000_000, OutputImage: 32_000_000}
+	q.RequestKey = uuid.NewString()
+	f.InvocationID = ai.TextTestInvocationID(q.RequestKey)
+	if owned {
+		q.Owned.Snapshot, q.Owned.MaxInput = q.ImageSnapshot, 0
+		f.InvocationID = ai.OwnedTextTestInvocationID(f.TenantID, q.RequestKey)
+	}
+	return f
+}
+
+func observeOpenAIImageProbe(f *ai.InvocationRecord, output int) {
+	f.PlatformVerification.Sent, f.PlatformVerification.Passed, f.UsageKnown = true, true, true
+	f.Outcome, f.FinishedAt = ai.InvocationSucceeded, f.StartedAt.Add(time.Second)
+	u := &ai.BillableModelUsage{MappingVersion: ai.OpenAIImageTokensV1, Complete: true, InputText: 11, OutputImage: int64(output)}
+	if f.PlatformVerification.TextTest.Ability == "editing" {
+		u.InputImage = 137
+	}
+	f.PromptTokens, f.CompletionTokens, f.BillableUsage = int(u.InputText+u.InputImage), output, u
+	f.TotalTokens = f.PromptTokens + f.CompletionTokens
+}
+
+func TestOpenAIImageProbeValidatesFrozenRatesAndChargesInvalidResults(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		for _, kind := range []string{"generation", "editing"} {
+			f := openAIImageProbe(kind, owned)
+			require.NoError(t, validateUsage(f))
+			reserved := invocationRowFromRecord(f)
+			observeOpenAIImageProbe(&f, 1025) // estimate exceeded, spend remains within budget
+			require.NoError(t, validateUsage(f))
+			require.True(t, samePointDispatchMetadata(reserved, invocationRowFromRecord(f)))
+			f.PlatformVerification.Passed = false
+			f.Outcome, f.ErrorCode = ai.InvocationUsageObservedFailed, "probe_reply_unverified"
+			got, err := validateModelFact(invocationRowFromRecord(f))
+			require.NoError(t, err)
+			cost, ok := ai.TestReceiptCost(got)
+			require.True(t, ok)
+			want := int64(32_855)
+			if kind == "editing" {
+				want += 1_096
+			}
+			require.Equal(t, want, cost)
+			f.PlatformVerification.TextTest.Ability = map[string]string{"editing": "generation", "generation": "editing"}[kind]
+			require.NoError(t, validateUsage(f), "input partitions are provider usage, not proof of an operation")
+			require.False(t, samePointDispatchMetadata(reserved, invocationRowFromRecord(f)), "an operation cannot change under the same reservation")
+			f.PlatformVerification.TextTest.Ability = kind
+			f.PlatformVerification.TextTest.ImageRates.InputText++
+			require.False(t, samePointDispatchMetadata(reserved, invocationRowFromRecord(f)))
+		}
+	}
+	for _, mutate := range []func(*ai.InvocationRecord){
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.ImageRates.InputImage = 0 },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.ImageRates.OutputImage = 50_000_000 },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.ImageSnapshot = "" },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Owned.Snapshot = "other" },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.WorstMicros-- },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.ImageMicros = 1 },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.InputCount = 1 },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Ability = "unknown" },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Ability = "vision" },
+		func(f *ai.InvocationRecord) { f.BillableUsage.Complete = false },
+		func(f *ai.InvocationRecord) { f.BillableUsage.InputImage = 0 },
+		func(f *ai.InvocationRecord) { f.BillableUsage.InputText++ },
+		func(f *ai.InvocationRecord) { f.BillableUsage.OutputImageItems = 1 },
+		func(f *ai.InvocationRecord) { f.TotalTokens++ },
+		func(f *ai.InvocationRecord) { f.Currency = "CNY" },
+	} {
+		f := openAIImageProbe("editing", true)
+		observeOpenAIImageProbe(&f, 824)
+		mutate(&f)
+		require.ErrorIs(t, validateUsage(f), ai.ErrInvalidInvocationUsage)
+	}
+}
+
+func TestOpenAIImageTestMinutePoolSharedBetweenGenerationAndEditingOnly(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		db := textTestLedger(t)
+		f := openAIImageProbe("generation", owned)
+		observeOpenAIImageProbe(&f, 196)
+		insertProbe(t, db, f)
+		now := f.FinishedAt.Add(time.Second)
+		next := openAIImageProbe("editing", owned)
+		next.PlatformVerification.ConnectionID = ai.ScopedCommandID("uc-", "other", "org", "actor", "other")
+		require.ErrorIs(t, checkTextTestBudget(db, next, now), ErrOpenAITextProbeBudget)
+		require.NoError(t, checkTextTestBudget(db, next, now.Add(time.Minute)))
+		require.NoError(t, checkTextTestBudget(db, openAIImageProbe("editing", !owned), now))
+		text := textTestFixture()
+		if owned {
+			text = ownedTestFixture()
+		}
+		require.NoError(t, checkTextTestBudget(db, text, now))
+		insertProbe(t, db, next)
+		require.ErrorIs(t, checkTextTestBudget(db, next, now.Add(time.Hour)), ai.ErrPlatformVerificationPayerBusy)
+	}
+}
+
+func TestOpenAIImageTestOverrunStopsOnlySameAccountBeyondMinute(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		db := textTestLedger(t)
+		f := openAIImageProbe("editing", owned)
+		observeOpenAIImageProbe(&f, 3400)
+		require.Error(t, validateUsage(f))
+		f.Outcome, f.ErrorCode, f.PlatformVerification.Passed = ai.InvocationUsageObservedFailed, "probe_reply_unverified", false
+		require.Error(t, validateUsage(f))
+		f.ErrorCode = ai.OpenAIImageTestOverrun
+		require.NoError(t, validateUsage(f))
+		cost, ok := ai.TestReceiptCost(f)
+		require.True(t, ok)
+		require.EqualValues(t, 109951, cost)
+		insertProbe(t, db, f)
+		now := f.FinishedAt.Add(time.Hour)
+		next := openAIImageProbe("generation", owned)
+		require.ErrorIs(t, checkTextTestBudget(db, next, now), ai.ErrSharedPlatformSendStopped)
+		require.NoError(t, checkTextTestBudget(db, openAIImageProbe("generation", !owned), now))
+		other := ai.ScopedCommandID("uc-", "other", "org", "actor", "two")
+		next.PlatformVerification.ConnectionID = other
+		require.NoError(t, checkTextTestBudget(db, next, now))
+		text := textTestFixture()
+		if owned {
+			text = ownedTestFixture()
+		}
+		require.NoError(t, checkTextTestBudget(db, text, f.FinishedAt.Add(time.Second)))
+	}
+}
+
 func TestAbilityProbeFrozenPriceAndUsage(t *testing.T) {
 	require.EqualValues(t, 240, ai.TestAbilityLimit("openai", ai.OpenAIFixedMiniDiagnosticModel, ""))
 	require.EqualValues(t, 10000, ai.TestAbilityLimit("openai", ai.OpenAIFixedMiniDiagnosticModel, "vision"))

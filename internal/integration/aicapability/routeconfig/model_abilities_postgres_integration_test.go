@@ -3,7 +3,9 @@
 package routeconfiguration
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"github.com/google/uuid"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -11,13 +13,22 @@ import (
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 	"github.com/stretchr/testify/require"
+	"image"
+	"image/png"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
 
 type mediaAccounts struct{ *ownedTestSecrets }
 
+func (a *mediaAccounts) Resolve(ctx context.Context, org, id, reference string) (cred.Secret, error) {
+	if org != cred.PlatformOwner {
+		return cred.Secret{}, cred.ErrChanged
+	}
+	return a.scopedDirectoryStore.Resolve(ctx, org, id, reference)
+}
 func (a *mediaAccounts) Registrations(ctx context.Context, owner string) ([]cred.Registration, error) {
 	if row := a.scopedDirectoryStore[owner]; row != nil {
 		return []cred.Registration{row.reg}, nil
@@ -54,6 +65,12 @@ func (v *mediaVersions) Publish(ctx context.Context, cmd d.Command, build func(d
 // Only ai_invocations is a real (disposable) PostgreSQL database. Both
 // credential owners and the provider transports are local test doubles.
 func TestAbilityAccountRoundTripPostgres(t *testing.T) {
+	for _, provider := range []string{"openai", "bailian"} {
+		t.Run(provider, func(t *testing.T) { roundTripAbility(t, provider) })
+	}
+}
+
+func roundTripAbility(t *testing.T, provider string) {
 	ctx := t.Context()
 	_, ledger := ownedTestLedger(t)
 	const org, model, project = "enterprise", "future-output", "model-test"
@@ -80,6 +97,10 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			base = cred.EnterpriseBailianInferenceBase(base)
 		}
 		m := cred.Metadata{OrganizationID: owner, ConnectionID: conn, Account: "default", Provider: "bailian", Channel: template, Region: "cn-beijing", BaseURL: base, Enabled: true, KeyPresent: true, Revision: 1}.WithIdentity()
+		if provider == "openai" {
+			template = cred.OfficialMiniTemplate
+			m = cred.Metadata{OrganizationID: owner, ConnectionID: conn, Account: "default", Provider: provider, Channel: cred.OfficialOpenAIChannel, Region: "global", BaseURL: cred.OfficialOpenAIBaseURL, Enabled: true, KeyPresent: true, Revision: 1}.WithIdentity()
+		}
 		account := &scopedDirectoryAccount{reg: cred.Registration{OrganizationID: owner, ConnectionID: conn, Template: template, Name: "fixture", Revision: 1}, meta: m, key: "provider-test"}
 		f := &mediaAccounts{&ownedTestSecrets{scopedDirectoryStore: scopedDirectoryStore{owner: account}}}
 		ledger.SetUsageSettler(f)
@@ -87,6 +108,10 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		if owned {
 			rev.Scope = d.OwnedTextDraftScope(owner, conn, template)
 			rev.Payload.EnterpriseBailianCatalogDrafts = &d.EnterpriseBailianCatalogDraftRecord{Drafts: d.EnterpriseBailianModelDrafts{ConnectionID: conn, Models: []d.EnterpriseBailianModelDraft{{Model: model, Version: rev.ID, CredentialRevision: 1}}}, LastMemberID: "member"}
+		} else if provider == "openai" {
+			rev.Scope = d.PlatformRegisteredTextScope(conn)
+			rev.Payload.PlatformRegisteredTextCredentialRevision = 1
+			rev.Payload.PlatformChannel = &d.PlatformChannel{ConnectionID: conn, TextModels: []d.PlatformTextModel{{PlatformTextModelInput: d.PlatformTextModelInput{Model: model}, Version: rev.ID, PublicationVersion: "published"}}}
 		} else {
 			rev.Scope = d.PlatformBailianChatDraftScope(conn)
 			rev.Payload.PlatformBailianChatDrafts = &d.PlatformBailianChatDrafts{ConnectionID: conn, Models: []d.PlatformBailianChatDraft{{Model: model, Version: rev.ID, CredentialRevision: 1}}}
@@ -98,23 +123,41 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		require.NoError(t, e)
 		s := &PlatformChannels{ProjectID: project, MaintainerOrganization: "ops", FixedMiniPurposes: &FixedMiniPurposes{org, conn, 1, "mini"}, AbilityMaximumMicropoints: 70_000_000, Management: manager, Reader: repo, Writer: repo, Catalog: &SharedCatalog{Managed: &ManagedDefinitions{Metadata: f, Registrations: f}}}
 		s.Catalog.Platform = s
-		cfg := TextTestConfig{OwnedText: true, UnifiedText: true, EnterpriseRates: true, BailianEnterpriseText: true, OpenAIEnterpriseText: true, Version: "fixture", From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Source: testrates.SourceVersion, Operator: PlatformOpenAITextProbeOperator{"ops", project, "platform-user", "platform-member"}, Accounts: []TextTestAccount{{conn, "bailian", 1}}}
+		s.OpenAIImageStop = ledger.OpenAIImageTestStopped
+		now := time.Now().UTC()
+		input := d.PlatformPricesInput{FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 7_000_000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
+		prices, err := d.FreezePlatformPrices(input, "fx-version", nil, now)
+		require.NoError(t, err)
+		repo.heads[d.PlatformPricesScope()] = d.Revision{ID: "fx-version", Scope: d.PlatformPricesScope(), SchemaVersion: 1, Payload: d.Payload{PlatformPrices: &prices}}
+		s.Catalog.Prices = &d.PlatformPricesService{Repository: repo}
+		cfg := TextTestConfig{OwnedText: true, UnifiedText: true, EnterpriseRates: true, BailianEnterpriseText: true, OpenAIEnterpriseText: true, Version: "fixture", From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour), Source: testrates.SourceVersion, Operator: PlatformOpenAITextProbeOperator{"ops", project, "platform-user", "platform-member"}, Accounts: []TextTestAccount{{conn, provider, 1}}}
 		op := cfg.Operator
 		if owned {
 			op = PlatformOpenAITextProbeOperator{org, project, "actor", "member"}
 		}
 		docs := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			require.Empty(t, r.Header.Get("Authorization"))
+			if provider == "openai" {
+				return ownedTestResponse("text/markdown", mockImagePriceSheet(t, r.URL.Path)), nil
+			}
 			return ownedTestResponse("text/markdown", sheet), nil
 		})
 		calls := 0
-		provider := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		transport := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			calls++
 			require.Equal(t, "Bearer provider-test", r.Header.Get("Authorization"))
+			if provider == "openai" {
+				require.Equal(t, "https://api.openai.com/v1/images/edits", r.URL.String())
+				var out bytes.Buffer
+				require.NoError(t, png.Encode(&out, image.NewGray(image.Rect(0, 0, 1024, 1024))))
+				resp := ownedTestResponse("application/json", `{"usage":{"input_tokens":30,"input_tokens_details":{"text_tokens":10,"image_tokens":20},"output_tokens":196,"total_tokens":226},"data":[{"b64_json":"`+base64.StdEncoding.EncodeToString(out.Bytes())+`"}]}`)
+				resp.Header.Set("X-Request-ID", "req_test123")
+				return resp, nil
+			}
 			require.Equal(t, "llm-fixture.cn-beijing.maas.aliyuncs.com", r.URL.Host)
 			return ownedTestResponse("application/json", `{"output":{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":[{"image":"https://dashscope-result-sh.oss-cn-shanghai.aliyuncs.com/a.png"}]}}]},"usage":{"image_count":1,"width":1024,"height":1024},"request_id":"fixture"}`), nil
 		})
-		s.TextTests, e = NewTextTests(cfg, ledger, f, provider, docs)
+		s.TextTests, e = NewTextTests(cfg, ledger, f, transport, docs)
 		require.NoError(t, e)
 		allow := func(context.Context) bool { return true }
 		key := uuid.NewString()
@@ -130,7 +173,7 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 			v, e = test("editing", in)
 			require.NoError(t, e)
 			require.Equal(t, "verified", v.Status, "%+v", v)
-			require.EqualValues(t, 320000, v.CostMicros)
+			require.EqualValues(t, map[string]int64{"openai": 6090, "bailian": 320000}[provider], v.CostMicros)
 			require.EqualValues(t, 1, v.Images)
 		}
 		require.Equal(t, 1, calls)
@@ -162,10 +205,31 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		other, e := s.Catalog.ReadAbilityImages(ctx, "another")
 		require.NoError(t, e)
 		require.Empty(t, other)
+		if provider == "openai" {
+			require.NotNil(t, view.Abilities[1].ImageTokens)
+			require.Equal(t, d.OpenAIAbilityImageProtocol, rows[0].Profile.Protocol)
+			dispatch, err := s.Catalog.ReadImageDispatch(ctx, org, rows[0].BindingID)
+			require.NoError(t, err)
+			require.Equal(t, rows[0], dispatch)
+			_, err = s.Catalog.ReadImageDispatch(ctx, "another", rows[0].BindingID)
+			require.Error(t, err)
+			changed := *s
+			changed.OpenAIImageStop = func(context.Context, string, string) (bool, error) { return true, nil }
+			stopped, err := changed.admittedAbilities(ctx, org, "editing")
+			require.NoError(t, err)
+			require.Empty(t, stopped)
+			stoppedCatalog := *s.Catalog
+			stoppedCatalog.Platform = &changed
+			_, err = stoppedCatalog.ReadImageDispatch(ctx, org, rows[0].BindingID)
+			require.Error(t, err)
+			blocked, err := changed.AccountAbilities(ctx, op, conn, model, owned, allow)
+			require.NoError(t, err)
+			require.Equal(t, "image-spend-stopped", blocked.Abilities[1].Reason)
+		}
 		if owned {
 			require.Zero(t, rows[0].Profile.Points)
 		} else {
-			require.EqualValues(t, 32_000_000, rows[0].Profile.Points)
+			require.EqualValues(t, map[string]int64{"openai": 70000000, "bailian": 32000000}[provider], rows[0].Profile.Points)
 			change.ExpectedRevision = repo.heads[d.ModelAbilityScope(conn)].ID
 			change.Organizations = []string{}
 			require.NoError(t, s.PublishAbility(ctx, op, conn, uuid.NewString(), change, allow))
@@ -183,4 +247,47 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		require.Equal(t, 1, calls)
 		require.Zero(t, f.charged.Load())
 	}
+}
+
+func mockImagePriceSheet(t *testing.T, path string) string {
+	t.Helper()
+	if path == "/api/docs/pricing.md" {
+		return `# Test
+
+Prices per 1M tokens unless noted.
+
+<a id="image-generation"></a>
+
+Images
+
+Speed
+
+Standard
+
+### Grouped Pricing Table data
+
+| Model | Modality | Input | Output | Cached input |
+|---|---|---|---|---|
+| future-output | Text | $5 | - | $1.25 |
+| future-output | Image | $8 | $30 | $2 |
+`
+	}
+	require.Equal(t, "/api/docs/models/future-output.md", path)
+	return strings.ReplaceAll(`# Test
+
+Model ID: ~future-output~
+
+## Model details
+
+- Default snapshot: ~future-output~
+- Input modalities: text, image
+- Output modalities: image
+
+## Endpoints
+
+| Endpoint | Route | Support |
+|---|---|---|
+| Image generation | ~v1/images/generations~ | Supported |
+| Image edit | ~v1/images/edits~ | Supported |
+`, "~", "`")
 }

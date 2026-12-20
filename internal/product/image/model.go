@@ -59,6 +59,7 @@ type UsageQuote struct {
 	OwnedFlare            bool   `json:",omitempty"`
 	BailianEdit           bool   `json:",omitempty"`
 	OwnedBailianEdit      bool   `json:",omitempty"`
+	OpenAILowEdit         bool   `json:",omitempty"`
 	ReferencePriceVersion string `json:",omitempty"`
 	Operation             string
 	Provider              string

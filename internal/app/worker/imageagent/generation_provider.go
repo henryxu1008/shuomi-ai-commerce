@@ -127,11 +127,12 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	}
 	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
 		c := openai.SourceImageAdapterConfig{OwnedFlare: metadata.ImageQuote().UsesOwnedFlare(), ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
-		if metadata.ImageQuote().UsesAbilityImage() {
+		if metadata.Protocol == d.AbilityImageProtocol {
 			c.BailianEdit = true
 			c.OwnedBailianEdit = metadata.ImageQuote().UsesProviderUsage()
 		}
-		if metadata.Billing.OfficialTariff.IsReferenceImageEstimate() {
+		c.OpenAILowEdit = metadata.Protocol == d.OpenAIAbilityImageProtocol
+		if metadata.ImageQuote().UsesEstimatedImageCost() {
 			c.ReferenceEstimate = openai.SourceImageReferenceQuote{PriceVersion: metadata.PriceVersion, ProfileDigest: generationConfigDigest(metadata.Billing), MaximumCostMicros: aicapability.ReferenceImageCNYMicros(metadata.Points)}
 		}
 		return openai.NewSourceImageAdapter(c)
@@ -139,7 +140,10 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 	var provider synchronousImageProvider
 	var generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
 	if metadata.ImageQuote().UsesAbilityImage() {
-		client := abilityImageClient{factory: f, selection: *selection, meta: metadata, observe: observe}
+		if metadata.Protocol == d.OpenAIAbilityImageProtocol && (f.facts == nil || f.artifacts == nil) {
+			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
+		}
+		client := abilityImageClient{factory: f, selection: *selection, meta: metadata, input: input, observe: observe}
 		if input.Artwork != nil {
 			executor := tools.NewArtworkSlotExecutor(artworkCreator{generate: client.generate, model: cfg.Model, quality: metadata.ImageQuote().Quality, fetch: f.generatedFetcher})
 			return imageagent.PreparedGenerationProvider{Metadata: metadata, Executor: executor, Rejection: providerRejection(metadata)}, nil
@@ -215,7 +219,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 }
 func providerRejection(metadata imageagent.GenerationProviderMetadata) func(error) (imageagent.GenerationRejection, bool) {
 	return func(err error) (imageagent.GenerationRejection, bool) {
-		if metadata.ImageQuote().UsesAbilityImage() && errors.Is(err, bailian.ErrAbilityChanged) {
+		if metadata.Protocol == d.AbilityImageProtocol && errors.Is(err, bailian.ErrAbilityChanged) {
 			return imageagent.GenerationRejection{Kind: "bailian_ability_preflight", Digest: generationConfigDigest(metadata)}, true
 		}
 		var quota *bailian.QuotaRejection
@@ -225,6 +229,9 @@ func providerRejection(metadata imageagent.GenerationProviderMetadata) func(erro
 		var preflight *productimage.SourceEditPreflightError
 		var flarePreflight *openai.FlareImagePreflightError
 		if metadata.Provider == "openai" && errors.As(err, &flarePreflight) {
+			if metadata.Protocol == d.OpenAIAbilityImageProtocol {
+				return imageagent.GenerationRejection{Kind: "openai_ability_preflight", Digest: flarePreflight.Digest}, true
+			}
 			return imageagent.GenerationRejection{Kind: "openai_flare_preflight", Digest: flarePreflight.Digest}, true
 		}
 		if errors.As(err, &preflight) {

@@ -137,6 +137,9 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
+	if u.MappingVersion == OpenAIImageTokensV1 && (u.InputText == 0 && u.InputImage == 0 && u.OutputImage == 0 || u.CachedInputImage != 0 || u.CachedInputText != 0 || u.OutputText != 0 || u.OutputImageItems != 0) {
+		return ErrOfficialModelPrice
+	}
 	if u.MappingVersion == BailianSystemOneChoiceUsageV1 &&
 		(u.CachedInputText != 0 || u.InputImage != 0 || u.CachedInputImage != 0 || u.OutputText != 0 || u.OutputImage != 0 ||
 			u.OutputImageItems != 0 || u.InputText > BailianSystemOneMaxInput) {
@@ -176,6 +179,9 @@ func (u BillableModelUsage) Validate() error {
 }
 
 func (p OfficialModelTariff) Validate() error {
+	if p.UsageVersion == OpenAIImageTokensV1 && !p.validLowImageTariff() {
+		return ErrOfficialModelPrice
+	}
 	if p.UsageVersion == BailianSystemOneChoiceUsageV1 &&
 		(p.Model != BailianSystemOneChoiceModel || p.Channel != BailianSystemOneChoiceAdapter || p.Currency != "CNY" ||
 			p.WireModel != "" || p.Rates.InputText <= 0 || p.Rates != (OfficialModelRates{InputText: p.Rates.InputText})) {
@@ -351,12 +357,28 @@ func (b OfficialModelBilling) ReservationMicropoints(model string) (int64, error
 	if b.OfficialTariff.Model != model || !validTextFact(b.BoundEvidenceVersion, 128) {
 		return 0, ErrOfficialModelPrice
 	}
+	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 {
+		if b.UsageBound != OpenAIImageEstimate(b.UsageBound.InputImage > 0) {
+			return 0, ErrOfficialModelPrice
+		}
+		estimate, err := b.OfficialTariff.ReservationMicropoints(b.UsageBound)
+		if err != nil || estimate > OpenAIImageMaxMicropoints {
+			return 0, ErrOfficialModelPrice
+		}
+		return OpenAIImageMaxMicropoints, nil
+	}
 	return b.OfficialTariff.ReservationMicropoints(b.UsageBound)
 }
 func (b OfficialModelBilling) ActualMicropoints(model string, u BillableModelUsage) (int64, error) {
 	maximum, err := b.ReservationMicropoints(model)
 	if err != nil || u.Validate() != nil {
 		return 0, ErrOfficialModelPrice
+	}
+	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 {
+		// Supplier partitions determine cost. The frozen operation comes
+		// from the verified request, never from nonzero token counters.
+		actual, err := b.OfficialTariff.SettlementMicropoints(u)
+		return min(actual, maximum), err
 	}
 	if !b.OfficialTariff.IsReferenceImageEstimate() && (u.InputText > b.UsageBound.InputText || u.InputImage > b.UsageBound.InputImage || u.OutputText > b.UsageBound.OutputText || u.OutputImage > b.UsageBound.OutputImage || u.OutputImageItems > b.UsageBound.OutputImageItems) {
 		return 0, ErrOfficialModelPrice

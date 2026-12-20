@@ -186,7 +186,8 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		return OpenAITextProbeObservation{}
 	}
 	var cancel context.CancelFunc
-	if w.ability == "generation" || w.ability == "editing" {
+	image := w.ability == "generation" || w.ability == "editing"
+	if image {
 		if !test || !time.Now().Before(quoteExpires) {
 			return OpenAITextProbeObservation{}
 		}
@@ -204,7 +205,13 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		endpoint = w.bailianEndpoint
 	}
 	url := endpoint + path
-	if w.ability == "generation" || w.ability == "editing" {
+	openAIImage := image && w.bailianEndpoint == ""
+	if openAIImage {
+		url = credential.OfficialOpenAIBaseURL + "/images/generations"
+		if w.ability == "editing" {
+			url = credential.OfficialOpenAIBaseURL + "/images/edits"
+		}
+	} else if image {
 		url = w.bailianEndpoint
 	}
 	var preset providerpreset.Profile
@@ -253,6 +260,17 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		hash := sha256.Sum256([]byte(v))
 		out.RequestHash = hex.EncodeToString(hash[:])
 	}
+	// An error response can carry complete, billable usage. Preserve it
+	// without treating a failed request as a successful capability test.
+	if openAIImage && resp.StatusCode >= 400 && fixedMiniResponseJSON(resp.Header) {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (48<<20)+1))
+		if readErr == nil && len(raw) <= 48<<20 {
+			if failed := observeOpenAIImageProbe(w, raw, out, false); failed.Usage.Known {
+				return failed
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
 		out.Status = "probe_authentication"
@@ -293,8 +311,11 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		out.Status = "probe_usage_unverified"
 		return out
 	}
-	const maxReply = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	maxReply := 64 << 10
+	if openAIImage {
+		maxReply = 48 << 20 // one bounded inline base64 result, same as the Images client
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxReply)+1))
 	if err != nil || len(raw) > maxReply {
 		return out
 	}
@@ -303,7 +324,10 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 	if w.preset != "" {
 		return observePresetTest(w, raw, out)
 	}
-	if test && (w.ability == "generation" || w.ability == "editing") {
+	if openAIImage {
+		return observeOpenAIImageProbe(w, raw, out, true)
+	}
+	if test && image {
 		return observeSingleImageProbe(raw, out)
 	}
 	if test {

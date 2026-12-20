@@ -13,7 +13,7 @@ import (
 const ArtworkSchema = "pod-artwork-v1"
 
 func (q ImageGenerationQuote) ArtworkRoute() *ImageRouteSelection {
-	if q.Protocol == d.AbilityImageProtocol && d.ImageBindingAbility(q.RouteReference) == "generation" {
+	if q.UsesAbilityImage() && d.ImageBindingAbility(q.RouteReference) == "generation" {
 		return &ImageRouteSelection{BindingID: q.RouteReference, RevisionID: q.ConfigurationVersion}
 	}
 	return nil
@@ -57,7 +57,10 @@ func ValidateArtworkPlan(plan Plan) error {
 	if a == nil || a.Schema != ArtworkSchema || plan.Set != nil || plan.Revision < 1 || plan.Revision > MaxJSONSafePlanRevision || plan.ParentRevision != 0 || len(plan.Slots) != 1 || len(plan.SourceAssetIDs) != 0 || len(plan.StyleReferenceIDs) != 0 || !canonicalImageValue(plan.CreatedBy) {
 		return ErrValidation
 	}
-	if !agentconfig.ValidSetText(a.Theme, 512) || strings.TrimSpace(a.Theme) == "" || !agentconfig.ValidSetText(a.Requirements, 4096) || a.PromptVersion != ArtworkSchema || !agentconfig.ValidSetText(a.Prompt, 16<<10) || strings.TrimSpace(a.Prompt) == "" || !a.Quote.Valid() || (a.Quote.UsesProviderUsage() || a.Quote.Protocol == d.AbilityImageProtocol) && a.Quote.ArtworkRoute() == nil || a.MaxPoints != a.Quote.Points || a.QuoteDigest != ArtworkQuoteDigest(a.Quote) || !canonicalImageValue(a.ConfigurationEpoch) || !generationDigest(a.ParametersDigest) || !generationDigest(a.InputDigest) || a.Configuration.Kind != agentconfig.SnapshotKind || !agentconfig.UUID(a.Configuration.ID) || !generationDigest(a.Configuration.Digest) || !a.ModeSnapshotRef.Valid() {
+	if a.Quote.Protocol == d.OpenAIAbilityImageProtocol && len(a.Prompt) > 4096 {
+		return ErrValidation
+	}
+	if !agentconfig.ValidSetText(a.Theme, 512) || strings.TrimSpace(a.Theme) == "" || !agentconfig.ValidSetText(a.Requirements, 4096) || a.PromptVersion != ArtworkSchema || !agentconfig.ValidSetText(a.Prompt, 16<<10) || strings.TrimSpace(a.Prompt) == "" || !a.Quote.Valid() || (a.Quote.UsesProviderUsage() || a.Quote.UsesAbilityImage()) && a.Quote.ArtworkRoute() == nil || a.MaxPoints != a.Quote.Points || a.QuoteDigest != ArtworkQuoteDigest(a.Quote) || !canonicalImageValue(a.ConfigurationEpoch) || !generationDigest(a.ParametersDigest) || !generationDigest(a.InputDigest) || a.Configuration.Kind != agentconfig.SnapshotKind || !agentconfig.UUID(a.Configuration.ID) || !generationDigest(a.Configuration.Digest) || !a.ModeSnapshotRef.Valid() {
 		return ErrValidation
 	}
 	if validatePersistedIdempotencyKey("plan", plan.IdempotencyKey) != nil {

@@ -3,6 +3,7 @@ package imageagentworker
 import (
 	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
@@ -18,6 +19,12 @@ func (f generationProviderFactory) observeFlare(ctx context.Context, input image
 		return imageagent.ErrProviderContractViolation
 	}
 	u := aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceImagesTotalsV1, Complete: true, InputText: t.InputTextTokens, InputImage: t.InputImageTokens, OutputImage: t.OutputTokens, ReferenceImageTotals: aicapability.ReferenceImageTotals{Known: true, Input: t.InputTokens, Output: t.OutputTokens, Total: t.TotalTokens, InputTextKnown: t.InputTextKnown, InputImageKnown: t.InputImageKnown}}
+	if input.Artwork != nil && input.Artwork.Quote.Protocol == d.OpenAIAbilityImageProtocol || input.Slot.Recipe != nil && input.Slot.Recipe.Quote.Protocol == d.OpenAIAbilityImageProtocol {
+		if !t.InputTextKnown || !t.InputImageKnown {
+			return imageagent.ErrProviderContractViolation
+		}
+		u.MappingVersion, u.ReferenceImageTotals = aicapability.OpenAIImageTokensV1, aicapability.ReferenceImageTotals{}
+	}
 	if u.Validate() != nil {
 		return imageagent.ErrProviderContractViolation
 	}

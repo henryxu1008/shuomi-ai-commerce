@@ -98,8 +98,11 @@ type GenerationFact struct {
 	NoEffectReason string `json:",omitempty"`
 	// An over-reserve observation is not success or a settlement proof. The
 	// original fact retains it to stop new sends on this exact frozen binding.
-	ObservedOverage GenerationSuccess      `json:",omitzero"`
-	ProviderTask    GenerationProviderTask `json:",omitzero"`
+	ObservedOverage GenerationSuccess `json:",omitzero"`
+	// Recorded on the existing fact to find stopped accounts without replaying
+	// every historic charge. Always derived from the frozen tariff and success.
+	OpenAIImageOverage bool                   `json:",omitempty"`
+	ProviderTask       GenerationProviderTask `json:",omitzero"`
 	// Separate from the immutable supplier receipt. An unusable artifact
 	// does not change the number of images the supplier confirmed.
 	ProviderOutputInvalid bool `json:",omitempty"`
@@ -152,6 +155,9 @@ func NewGenerationFact(intent GenerationIntent) (GenerationFact, error) {
 			return GenerationFact{}, ErrValidation
 		}
 		return GenerationFact{Version: 7, Intent: intent, IntentID: generationHash(intent.Identity), Fingerprint: generationHash(intent), State: GenerationPrepared}, nil
+	}
+	if intent.Billing.OfficialTariff.UsageVersion == aicapability.OpenAIImageTokensV1 {
+		return GenerationFact{}, ErrValidation
 	}
 	if intent.UsesProviderUsage() {
 		if !intent.validProviderUsage() {
@@ -280,7 +286,8 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 	if f.Intent.UsesAsyncProductImage() {
 		return f.recordProviderSuccess(success)
 	}
-	if f.Intent.imageQuote().UsesAbilityImage() && !validAbilityImageSuccess(success) {
+	if f.Intent.imageQuote().UsesAbilityImage() && !f.Intent.validAbilityImageSuccess(success) ||
+		success.BillableUsage.MappingVersion == aicapability.OpenAIImageTokensV1 && f.Intent.Billing.OfficialTariff.UsageVersion != aicapability.OpenAIImageTokensV1 {
 		return f, ErrValidation
 	}
 	if f.Intent.UsesOwnedFlare() {
@@ -320,6 +327,11 @@ func (f GenerationFact) RecordSuccess(success GenerationSuccess) (GenerationFact
 	}
 	f.State = GenerationSucceeded
 	f.Success = success
+	over, err := f.openAIImageOverage()
+	if err != nil {
+		return GenerationFact{}, err
+	}
+	f.OpenAIImageOverage = over
 	return f, nil
 }
 
@@ -328,11 +340,15 @@ func (f GenerationFact) Validate() error {
 	if err != nil || f.Version != base.Version || f.IntentID != base.IntentID || f.Fingerprint != base.Fingerprint || !f.validNoEffectReason() {
 		return ErrValidation
 	}
+	if over, err := f.openAIImageOverage(); err != nil || over != f.OpenAIImageOverage {
+		return ErrValidation
+	}
 	if f.Intent.UsesAsyncProductImage() {
 		return f.validateAsyncProductImage()
 	}
 	ability := f.Intent.imageQuote().UsesAbilityImage()
-	if ability && f.State == GenerationSucceeded && !validAbilityImageSuccess(f.Success) {
+	if ability && f.State == GenerationSucceeded && !f.Intent.validAbilityImageSuccess(f.Success) ||
+		f.Success.BillableUsage.MappingVersion == aicapability.OpenAIImageTokensV1 && f.Intent.Billing.OfficialTariff.UsageVersion != aicapability.OpenAIImageTokensV1 {
 		return ErrValidation
 	}
 	if f.Intent.UsesOwnedFlare() || ability && f.Intent.UsesProviderUsage() {
@@ -489,7 +505,7 @@ func validGenerationSuccess(s GenerationSuccess) bool {
 		return false
 	}
 	if s.ResultLocatorKind != "" {
-		if !reference || s.ResultLocatorKind != "artifact_bundle" || s.ResultURL != "" || s.ResultUnavailable != "" {
+		if !reference && s.BillableUsage.MappingVersion != aicapability.OpenAIImageTokensV1 || s.ResultLocatorKind != "artifact_bundle" || s.ResultURL != "" || s.ResultUnavailable != "" {
 			return false
 		}
 	} else if s.ResultURL != "" {

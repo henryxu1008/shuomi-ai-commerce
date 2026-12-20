@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -46,6 +47,10 @@ type FlareImageClient struct {
 	base    string
 	http    http.Client
 	observe func(context.Context, FlareImageObservation) error
+	// Only set by NewLowImageClient. The registered model stays in cfg.Model,
+	// while the independently verified snapshot is used on the wire.
+	lowSnapshot string
+	beforeSend  func(context.Context) bool
 }
 
 // FlareImageEndpoint admits only the approved official origin. A test may inject
@@ -62,8 +67,29 @@ func FlareImageEndpoint(raw string) (string, error) {
 }
 
 func NewFlareImageClient(cfg FlareImageConfig, observe func(context.Context, FlareImageObservation) error) (*FlareImageClient, error) {
+	if cfg.Model != FlareImageModel || cfg.Estimate.Validate() != nil {
+		return nil, &FlareImagePreflightError{}
+	}
+	return newInlineImageClient(cfg, observe)
+}
+
+func NewLowImageClient(cfg FlareImageConfig, snapshot string, gate func(context.Context) bool, observe func(context.Context, FlareImageObservation) error) (*FlareImageClient, error) {
+	if cfg.BaseURL != "https://api.openai.com/v1" || !canonicalProductImageString(cfg.Model) || !canonicalProductImageString(snapshot) ||
+		len(snapshot) > 128 || gate == nil || cfg.HTTPClient == nil || cfg.HTTPClient.Transport == nil {
+		return nil, &FlareImagePreflightError{}
+	}
+	cfg.Estimate = FlareImageInputLimits{Size: "1024x1024", Quality: "low", MaximumPromptBytes: 4096, MaximumReferenceImages: 1, MaximumReferenceBytes: 10 << 20, MaximumReferencePixels: 16 << 20}
+	c, err := newInlineImageClient(cfg, observe)
+	if err != nil {
+		return nil, err
+	}
+	c.lowSnapshot, c.beforeSend = snapshot, gate
+	return c, nil
+}
+
+func newInlineImageClient(cfg FlareImageConfig, observe func(context.Context, FlareImageObservation) error) (*FlareImageClient, error) {
 	base, err := FlareImageEndpoint(cfg.BaseURL)
-	if err != nil || cfg.Model != FlareImageModel || strings.TrimSpace(cfg.APIKey) == "" || !canonicalProductImageString(cfg.CredentialReference) || !canonicalProductImageString(cfg.ConfigurationVersion) || cfg.Timeout <= 0 || cfg.Timeout > 5*time.Minute || cfg.Estimate.Validate() != nil || observe == nil {
+	if err != nil || strings.TrimSpace(cfg.APIKey) == "" || !canonicalProductImageString(cfg.CredentialReference) || !canonicalProductImageString(cfg.ConfigurationVersion) || cfg.Timeout <= 0 || cfg.Timeout > 5*time.Minute || observe == nil {
 		return nil, &FlareImagePreflightError{}
 	}
 	h := http.Client{}
@@ -158,7 +184,20 @@ func (c *FlareImageClient) EditImageWithRoute(ctx context.Context, input *ai.Ima
 }
 
 func (c *FlareImageClient) send(ctx context.Context, path string, input flareImageRequest) (*ai.ImageResponse, error) {
-	data, err := json.Marshal(input)
+	var data []byte
+	var err error
+	if c.lowSnapshot != "" {
+		var reference string
+		if len(input.Images) == 1 {
+			reference = input.Images[0].ImageURL
+		}
+		if (path == "/images/edits") != (reference != "") {
+			return nil, flarePreflight(input)
+		}
+		data, err = LowImageBody(c.lowSnapshot, input.Prompt, reference)
+	} else {
+		data, err = json.Marshal(input)
+	}
 	maxRequest := base64.StdEncoding.EncodedLen(int(c.cfg.Estimate.MaximumReferenceBytes)) + 6*c.cfg.Estimate.MaximumPromptBytes + (64 << 10)
 	if ctx == nil || err != nil || len(data) > maxRequest {
 		return nil, flarePreflight(input)
@@ -171,14 +210,35 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 	req.GetBody = nil
 	req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	if c.beforeSend != nil && !c.beforeSend(ctx) {
+		return nil, flarePreflight(input)
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, ErrFlareImageOutcomeUnknown
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (48<<20)+1))
-	if err != nil || len(raw) > 48<<20 || resp.StatusCode != http.StatusOK {
+	if err != nil || len(raw) > 48<<20 || resp.StatusCode != http.StatusOK && c.lowSnapshot == "" {
 		return nil, ErrFlareImageOutcomeUnknown
+	}
+	requestID := resp.Header.Get("X-Request-Id")
+	if !safeFlareID(requestID) {
+		requestID = ""
+	}
+	if c.lowSnapshot != "" {
+		media, _, parseErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if parseErr != nil || media != "application/json" || resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, ErrFlareImageOutcomeUnknown
+		}
+		o, err := ObserveLowImage(raw, c.lowSnapshot, resp.StatusCode == http.StatusOK)
+		if err != nil {
+			return nil, ErrFlareImageOutcomeUnknown
+		}
+		if requestID != "" {
+			o.ResponseID, o.RequestID = requestID, requestID
+		}
+		return c.finish(ctx, o, 0, base64.StdEncoding.EncodeToString(o.ImageBytes))
 	}
 	u, err := ObserveFlareImageUsage(raw)
 	if err != nil {
@@ -195,10 +255,6 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	requestID := resp.Header.Get("X-Request-Id")
-	if !safeFlareID(requestID) {
-		requestID = ""
-	}
 	receipt := requestID
 	if receipt == "" {
 		receipt = "sha256:" + digest
@@ -216,19 +272,28 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 		observation.ImageBytes = nil
 		observation.ResultUnavailable = "invalid_result"
 	}
+	var encoded string
+	if len(body.Data) == 1 {
+		encoded = body.Data[0].B64JSON
+	}
+	return c.finish(ctx, observation, body.Created, encoded)
+}
+
+func (c *FlareImageClient) finish(ctx context.Context, observation FlareImageObservation, created int64, encoded string) (*ai.ImageResponse, error) {
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if c.observe(final, observation) != nil {
 		return nil, ErrFlareImageOutcomeUnknown
 	}
-	if observation.ResultUnavailable != "" {
+	if observation.ResultUnavailable != "" || len(observation.ImageBytes) == 0 {
 		return nil, ErrFlareImageOutcomeUnknown
 	}
 	// The original artifact port permits only a bounded key identifier. Keep
 	// vendor identity in the generation proof; use its existing response digest
 	// as opaque artifact provenance, never a fabricated vendor request ID.
-	return &ai.ImageResponse{Created: body.Created, RequestID: requestID, UpstreamJobID: digest, UsageKnown: true,
-		Usage: ai.Usage{PromptTokens: int(u.InputTokens), CompletionTokens: int(u.OutputTokens), TotalTokens: int(u.TotalTokens)}, Data: []ai.ImageData{{B64JSON: body.Data[0].B64JSON}}}, nil
+	u := observation.Usage
+	return &ai.ImageResponse{Created: created, RequestID: observation.RequestID, UpstreamJobID: observation.ResultDigest, UsageKnown: true,
+		Usage: ai.Usage{PromptTokens: int(u.InputTokens), CompletionTokens: int(u.OutputTokens), TotalTokens: int(u.TotalTokens)}, Data: []ai.ImageData{{B64JSON: encoded}}}, nil
 }
 
 func safeFlareID(s string) bool {

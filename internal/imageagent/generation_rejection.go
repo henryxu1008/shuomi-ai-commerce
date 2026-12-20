@@ -3,6 +3,7 @@ package imageagent
 import (
 	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"regexp"
 )
 
@@ -24,7 +25,11 @@ func (p GenerationRejection) ValidateFor(f GenerationFact) error {
 	}
 	switch p.Kind {
 	case "bailian_ability_preflight":
-		if !f.Intent.imageQuote().UsesAbilityImage() || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
+		if f.Intent.Protocol != d.AbilityImageProtocol || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
+			return ErrValidation
+		}
+	case "openai_ability_preflight":
+		if f.Intent.Protocol != d.OpenAIAbilityImageProtocol || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
 			return ErrValidation
 		}
 	case "bailian_free_tier":

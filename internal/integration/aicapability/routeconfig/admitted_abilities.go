@@ -22,6 +22,9 @@ type admittedAbility struct {
 }
 
 func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind string) ([]admittedAbility, error) {
+	return s.selectAbilities(ctx, org, kind, "")
+}
+func (s *PlatformChannels) selectAbilities(ctx context.Context, org, kind, binding string) ([]admittedAbility, error) {
 	if s == nil || s.TextTests == nil || !ValidMediaAbility(kind) || org == "" || org != s.PresetEnterpriseOrganization() || s.Catalog == nil || s.Catalog.Managed == nil || s.Catalog.Managed.Registrations == nil || s.Reader == nil {
 		return nil, nil
 	}
@@ -44,7 +47,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				return nil, d.ErrUnavailable
 			}
 			conn := reg.ConnectionID
-			if !(reg.Template == cred.OfficialMiniTemplate && kind == "vision" || owned && reg.Template == cred.EnterpriseBailianCatalog || !owned && reg.Template == providerpreset.PlatformBailianTextSetup) {
+			if !(reg.Template == cred.OfficialMiniTemplate || owned && reg.Template == cred.EnterpriseBailianCatalog || !owned && reg.Template == providerpreset.PlatformBailianTextSetup) {
 				continue
 			}
 			var grants []d.ModelAbilityGrant
@@ -67,7 +70,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				grants = list.Grants
 			}
 			for _, g := range grants {
-				if g.Organization != org || g.Ability != kind {
+				if g.Organization != org || g.Ability != kind || binding != "" && d.AbilityImageBinding(kind, owner, conn, g.Model) != binding {
 					continue
 				}
 				t, e := s.abilityTarget(ctx, org, conn, g.Model, kind, owned)
@@ -78,7 +81,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				if e != nil {
 					return nil, e
 				}
-				if proof == "" || !owned && g.Proof != proof {
+				if proof == "" || !owned && g.Proof != proof || t.openAIImageTest() && s.openAIImageStopped(ctx, t.meta) {
 					continue
 				}
 				valid := func(c context.Context) bool {
@@ -87,7 +90,13 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				if !valid(ctx) {
 					continue
 				}
-				rate, why := p.rates.ResolveAbility(ctx, t.meta.Provider, g.Model, kind, valid)
+				rate, cached := p.rates.CurrentAbility(t.meta.Provider, g.Model, kind, time.Now())
+				var why string
+				if binding == "" {
+					rate, why = p.rates.ResolveAbility(ctx, t.meta.Provider, g.Model, kind, valid)
+				} else if !cached {
+					continue
+				}
 				if why != "" || !time.Now().Before(rate.Until) || !rate.ValidBefore.IsZero() && !time.Now().Before(rate.ValidBefore) {
 					continue
 				}
@@ -126,6 +135,9 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				identity, _ := json.Marshal([]any{owner, conn, t.registration, t.version, t.meta.Reference, t.meta.EndpointDigest, t.source, g, proof, rate.Source, rate.Price, rate.ImageMicros, rate.EnterpriseMaxInput})
 				revision := ai.ScopedCommandID("media-", "account-ability-v1", org, kind, string(identity))
 				out = append(out, admittedAbility{Target: t, Rate: rate, Name: reg.Name, Version: revision, Proof: proof, Owner: owner})
+				if binding != "" {
+					return out, nil
+				}
 			}
 		}
 	}
@@ -172,6 +184,16 @@ func (c *SharedCatalog) ReadAbilityImages(ctx context.Context, org string) ([]d.
 			return nil, err
 		}
 		for _, a := range options {
+			if a.Target.openAIImageTest() {
+				var fx []d.PublishedFXRate
+				if a.Owner == cred.PlatformOwner {
+					fx = c.Platform.publishedImageFX(ctx)
+				}
+				if row, ok := a.openAIOption(c.Platform.AbilityMaximumMicropoints, fx); ok {
+					out = append(out, row)
+				}
+				continue
+			}
 			if row, ok := a.imageOption(c.Platform.AbilityMaximumMicropoints); ok {
 				out = append(out, row)
 			}

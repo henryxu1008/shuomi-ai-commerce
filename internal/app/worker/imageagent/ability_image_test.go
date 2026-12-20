@@ -29,6 +29,12 @@ type abilityImagesFixture struct {
 	secrets         int
 }
 
+func (f *abilityImagesFixture) ReadImageDispatch(ctx context.Context, org, binding string) (d.AbilityImageOption, error) {
+	if f.revoked || org != "org-1" || binding != f.row.BindingID {
+		return d.AbilityImageOption{}, d.ErrUnavailable
+	}
+	return f.row, nil
+}
 func (f *abilityImagesFixture) ReadAbilityImages(ctx context.Context, org string) ([]d.AbilityImageOption, error) {
 	if f.revoked || org != "org-1" {
 		return nil, nil

@@ -25,6 +25,14 @@ func ValidMediaAbility(ability string) bool {
 	return ability == "vision" || ability == "generation" || ability == "editing"
 }
 
+func openAIImageRates(r testrates.Observation) ai.OfficialModelRates {
+	return ai.OfficialModelRates{InputText: r.ImageTokens.TextInput, InputImage: r.ImageTokens.ImageInput, OutputImage: r.ImageTokens.ImageOutput}
+}
+
+func (t textTestTarget) openAIImageTest() bool {
+	return t.meta.Provider == "openai" && (t.ability == "generation" || t.ability == "editing")
+}
+
 func (s *PlatformChannels) abilityTarget(ctx context.Context, org, conn, model, ability string, owned bool) (textTestTarget, error) {
 	var t textTestTarget
 	var err error
@@ -59,13 +67,31 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 		}
 		q.currency = "CNY"
 	case "openai":
-		if !cfg.OpenAIEnterpriseText || !t.enterpriseOpenAI || t.ability != "vision" {
+		if !cfg.OpenAIEnterpriseText || !t.enterpriseOpenAI {
 			return q, "unsupported-protocol"
 		}
 	default:
 		return q, "unsupported-protocol"
 	}
-	if t.ability == "vision" {
+	if t.openAIImageTest() {
+		// Tests spend only the provider's USD. FX applies to point settlement.
+		usd, ok := lowImageTariff(r, nil, false)
+		if !ok {
+			return q, "price-missing"
+		}
+		estimate, ok := ai.OpenAIImageCost(usd.Rates, ai.OpenAIImageEstimate(t.ability == "editing"))
+		if !ok {
+			return q, "price-missing"
+		}
+		// This protocol has no hard token limit. Always reserve the whole
+		// rolling budget, even when the estimate is much smaller.
+		q.worst = ai.TestAbilityLimit(m.Provider, t.model, t.ability)
+		if estimate > q.worst {
+			return q, "over-limit"
+		}
+	} else if r.ImageCandidate || r.ImageTokens != (testrates.ImageTokenRate{}) {
+		return q, "price-missing"
+	} else if t.ability == "vision" {
 		q.input, q.output = 4096, 32
 		if m.Provider == "bailian" {
 			q.output += ai.BailianPlainChatVerificationOutputTolerance
@@ -92,7 +118,12 @@ func (p *TextTests) abilityQuote(t textTestTarget, key string, r testrates.Obser
 		return q, "unsupported-protocol"
 	}
 	q.wire = wire
-	raw, _ := json.Marshal([]any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, t.ability, r, q.currency, q.input, q.output, q.worst, wire.Digest()})
+	fields := []any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, t.ability, r, q.currency, q.input, q.output, q.worst, wire.Digest()}
+	if t.openAIImageTest() {
+		// The public Observation projection intentionally omits ImageTokens.
+		fields = append(fields, ai.OpenAIImageTokensV1, openAIImageRates(r))
+	}
+	raw, _ := json.Marshal(fields)
 	q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 	return q, ""
 }

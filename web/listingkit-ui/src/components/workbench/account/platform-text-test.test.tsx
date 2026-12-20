@@ -3,6 +3,9 @@ import {cleanup,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PlatformChannelConfiguration} from "./model-channel-configuration";
+import {EnterpriseTextModels} from "./enterprise-text-models";
+import {abilitiesReply} from "@/lib/contracts/model-abilities";
+import {textTestReply} from "@/lib/contracts/platform-text-test";
 
 const scope={userId:"operator",organizationId:"org-a"},member="member";
 const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
@@ -65,6 +68,90 @@ const verifiedAt="2026-01-01T00:00:00Z",effectiveUntil="2099-01-08T00:00:00Z";
 const automatic={sourceDigest:"b".repeat(64),maxInput:4096};
 const draft={inputText:1500000,outputText:6000000,currency:"CNY",verifiedAt,effectiveUntil};
 const tenant="org-target";
+
+const imageTokens={textInput:1250000,imageInput:5000000,imageOutput:20000000};
+const imageRate={currency:"USD",imageTokens};
+const imageScope={organizationId:scope.organizationId,actorId:scope.userId,memberId:member};
+it("rejects incomplete or conflicting image rates and inconsistent overspend receipts",()=>{
+ const target={model:"some-image",modelVersion:"v1",connectionId,credentialRevision};
+ const info={...imageScope,...target,revision:"NONE",text:false};
+ const valid={ability:"editing",verified:false,organizations:[],...imageRate};
+ expect(abilitiesReply.safeParse({...info,abilities:[valid]}).success).toBe(true);
+ for(const invalid of [{ability:"vision"},{currency:"CNY"},{imageMicros:1000},{imageTokens:{...imageTokens,imageInput:0}},
+  {imageTokens:{...imageTokens,textInput:undefined}},{outputText:1}]){
+  expect(abilitiesReply.safeParse({...info,abilities:[{...valid,...invalid}]}).success).toBe(false);
+ }
+ const receipt={...target,status:"failed",ability:"generation",currency:"USD",costMicros:100001,reason:"probe_image_budget_exceeded"};
+ const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
+ expect(accepts({})).toBe(true);
+ // Existing per-image providers may report a billed output even when the picture was unusable.
+ expect(accepts({currency:"CNY",images:1,costMicros:120000,reason:"probe_reply_unverified"})).toBe(true);
+ for(const invalid of [{status:"verified",reason:undefined,images:1},{costMicros:100000},{images:1},{ability:"vision"},{currency:"CNY"}]){
+  expect(accepts(invalid)).toBe(false);
+ }
+});
+
+it("allows an explicit image test with missing platform FX, but stops both abilities after a billed overrun",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ let stopped=false;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
+  return Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:"NONE",text:false,
+   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped,proof:stopped?undefined:"proof-"+ability,
+    publicationBlocked:true,reason:stopped?"image-spend-stopped":"image-fx-unavailable"}))});
+ });
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"editing"}));
+ t.post.mockImplementation(async key=>{
+  stopped=true;
+  return t.reply({...t.target,ability:"editing",costMicros:100001,currency:"USD",status:"failed",reason:"probe_image_budget_exceeded"},key);
+ });
+ t.mount();await t.select();
+ const edit=await screen.findByRole("button",{name:"测试图片编辑"});
+ expect(edit).toBeEnabled();
+ expect(edit).toHaveAccessibleDescription(/1024×1024.*low.*平台.*每分钟.*预留.*US\$0\.10.*超.*平台/);
+ expect(screen.getAllByText(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/)).toHaveLength(2);
+ expect(screen.getAllByText(/汇率.*70 点/)).toHaveLength(2);
+ expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(edit);
+ expect(await screen.findByText(/测试失败.*超.*US\$0\.100001/)).toBeVisible();
+ await waitFor(()=>expect(screen.getAllByText(/该账号.*暂停/).length).toBeGreaterThanOrEqual(2));
+ expect(edit).toBeDisabled();
+ expect(screen.getByRole("button",{name:"测试图片生成"})).toBeDisabled();
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
+ expect(t.publish).not.toHaveBeenCalled();
+});
+
+it("tests an enterprise image ability with its own key and exposes only the corresponding manual choice",async()=>{
+ const t=setup("account","official-image");
+ const client=new QueryClient();clients.push(client);
+ const old=t.fetch.getMockImplementation()!;
+ let verified=false;
+ t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")?
+  Response.json({...imageScope,...t.target,revision:"NONE",text:false,abilities:[{ability:"generation",verified,organizations:[],...imageRate}]}):old(url,init));
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"generation"}));
+ t.post.mockImplementation(async key=>{
+  verified=true;
+  return t.reply({...t.target,ability:"generation",images:1,costMicros:10250,currency:"USD",status:"verified"},key);
+ });
+ const connection={...t.row.connection,organizationId:scope.organizationId,
+  registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
+  provider={{currency:"USD",maxCostMicros:10000,revision:"v1",canRegister:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+ const test=await screen.findByRole("button",{name:"测试图片生成"});
+ expect(test).toHaveAccessibleDescription(/1024×1024.*low.*企业.*不扣点.*US\$0\.10.*超.*企业/);
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(test);
+ expect(await screen.findByText(/测试成功.*US\$0\.010250/)).toBeVisible();
+ expect(await screen.findByText(/本企业.*原创图案.*选用/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+ expect(t.calls[1].body).toMatchObject({ability:"generation"});
+ expect(t.fetch.mock.calls.every(([url])=>url.includes("/managed-channels/"))).toBe(true);
+});
 
 it("keeps generation and editing tests and grants separate for a non-text model",async()=>{
  const t=setupEnterpriseBailian("account");

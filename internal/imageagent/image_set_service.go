@@ -377,6 +377,9 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 	if input.PerSlot == nil && input.ColorImages != nil && (!quote.UsesProviderUsage() || !input.ColorImages.Matches(resolved.ColorOptions)) {
 		return PreparedImageSet{}, ErrValidation
 	}
+	if quote.UsesAbilityImage() && (input.autonomous != nil || input.Gallery != nil || input.Route == nil || d.ImageBindingAbility(input.Route.BindingID) != "editing") {
+		return PreparedImageSet{}, ErrValidation
+	}
 	if quote.UsesOwnedFlare() && (input.ContextKind != ImageSourceListing || input.autonomous != nil || input.Route == nil) {
 		return PreparedImageSet{}, ErrValidation
 	}
@@ -464,6 +467,9 @@ func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInpu
 			if err != nil {
 				return PreparedImageSet{}, err
 			}
+		}
+		if quote.Protocol == d.OpenAIAbilityImageProtocol && validateOpenAIAbilityEdit(prompt, slot.Recipe.References) != nil {
+			return PreparedImageSet{}, ErrValidation
 		}
 		if quote.UsesPlatformProductImageDefault() && len(slot.Recipe.References) > 1 && len(prompt) > quote.Billing.ReferenceEstimate.MaximumPromptBytes {
 			return PreparedImageSet{}, ErrValidation

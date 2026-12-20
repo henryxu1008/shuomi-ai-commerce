@@ -340,6 +340,20 @@ it("retains an original pending model binding without offering a new model overr
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);await screen.findByText(/原计划绑定 image-vip/);expect(screen.getByRole("button",{name:"新计划使用企业模型"})).toBeDisabled();expect(localStorage.getItem(key)).toBe(raw);expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/prepare"))).toBe(false);
 });
 
+it.each([true,false])("retains the frozen OpenAI low recipient, payer and limit on a restored plan, owned=%s",async owned=>{
+ const result=projection();
+ const route={BindingID:"editing-11111111-1111-8111-8111-111111111111",RevisionID:"future-v1"};
+ const quote={Points:owned?"0":"70000000",Model:"official-image",Provider:"openai",Quality:"low",Resolution:"1024x1024",
+  BillingMode:owned?"usage_only":"platform_points"};
+ const plan={...result,plan:{...result.plan,Route:route,Source:{...source,ContextKind:"supply"}},points:owned?"0":"140000000",
+  unitVersion:owned?providerImageUsageUnit:result.unitVersion,slots:result.slots.map(s=>({...s,recipe:{...s.recipe,Quote:quote}}))};
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((input,init)=>String(input).endsWith("/runs/"+runId)?Promise.resolve(Response.json(plan)):real(input,init));
+ render(<ProductImageSetPanel kind="supply" contextId={operation} initialRunId={runId}/>);
+ expect(await screen.findByText(owned?/2 张.*1 张原图.*OpenAI.*不扣点.*超.*企业/:/2 张.*1 张原图.*OpenAI.*最多扣 70 点.*超.*平台/)).toBeVisible();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("keeps known zero OpenAI usage separate from a missing picture without another request",async()=>{
  const result=projection("blocked",templateId);
  const main=result.slots[0];

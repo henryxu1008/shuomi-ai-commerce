@@ -16,6 +16,10 @@ type PlatformProductImageStopReader interface {
 }
 
 func (i GenerationIntent) ReferenceImageBindingDigest() string {
+	if owner := i.OpenAIImageOwner(); owner != "" {
+		// All revisions and both image operations share the same key payer.
+		return generationHash([]string{i.Protocol, owner, i.ConnectionID})
+	}
 	if !i.Billing.OfficialTariff.IsReferenceImageEstimate() {
 		return ""
 	}
@@ -37,7 +41,7 @@ func (i GenerationIntent) ReferenceImageBindingDigest() string {
 // ProjectReferenceImageCost only projects the original committed ledger amount
 // for budget accounting/display; it cannot debit, reserve or finalize resources.
 func (f GenerationFact) ProjectReferenceImageCost(receipt SlotUsageReceipt) (SlotUsageReceipt, error) {
-	if !f.Intent.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if !f.Intent.imageQuote().UsesEstimatedImageCost() {
 		return receipt, nil
 	}
 	if f.Validate() != nil || f.State != GenerationSucceeded || f.Settlement.State != "committed" {

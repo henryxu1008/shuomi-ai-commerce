@@ -57,7 +57,7 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
       </select>
       <ChevronDown size={15} aria-hidden/>
      </label>
-     {channel&&<p>{image?"商品生图":"文本模型"} · {channel.baseUrl}</p>}
+     {channel&&<p>{image?"商品生图":textProvider?"型号与能力":"文本模型"} · {channel.baseUrl}</p>}
     </div>
    </div>
    {channel&&<StatePill ready={channel.enabled&&channel.keyPresent} attention={!channel.enabled||!channel.keyPresent}>
@@ -68,8 +68,8 @@ export function ProviderModelWorkspace({channels,channel,model,tools,blocked,can
   {channel&&<div className={styles.split}>
    <div className={styles.left}>
     {textProvider?<Card className={styles.list}>
-     <div className={styles.listHeader}><h2>自有文本型号</h2></div>
-     <p>已添加 {textProvider.models.length} 个，测试通过 {textProvider.models.filter(item=>item.ready).length} 个。</p>
+     <div className={styles.listHeader}><h2>自有型号</h2></div>
+     <p>已添加 {textProvider.models.length} 个型号，测试结果按能力分别显示。</p>
     </Card>:<Card className={styles.list}>
      <div className={styles.listHeader}><h2>已添加<span className={panel.count}>{model?1:0}</span></h2>{register}</div>
      {model?<div className={styles.current}>

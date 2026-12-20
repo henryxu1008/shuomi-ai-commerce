@@ -5,10 +5,10 @@ import {expect,test} from "@playwright/test";
 const secret="registered-platform-models-synthetic-fixture";
 test.skip(process.env.PLATFORM_MODELS_BROWSER_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"isolated UI with synthetic platform data only");
 
-for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const width of [1440,390])test(
- provider+(provider==="Bailian images"?" capability-specific tests and enterprise grants":" text test, read-only recovery and enterprise access across both entries")+", width "+width,async({page,context,baseURL},info)=>{
- const images=provider==="Bailian images";
- const openAI=provider==="OpenAI",preset=provider==="Moonshot",registered=openAI||preset;
+for(const provider of ["Bailian images","OpenAI images","Bailian","OpenAI","Moonshot"])for(const width of [1440,390])test(
+ provider+(provider.endsWith(" images")?" capability-specific tests and enterprise grants":" text test, read-only recovery and enterprise access across both entries")+", width "+width,async({page,context,baseURL},info)=>{
+ const images=provider.endsWith(" images");
+ const openAI=provider.startsWith("OpenAI"),preset=provider==="Moonshot",registered=openAI||preset;
  const origin=baseURL!,organizationId="fixture-maintainer",actorId="actor",memberId="fixture-member";
  expect(["127.0.0.1","localhost"]).toContain(new URL(origin).hostname);
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://registered-platform-models.invalid","registered-platform-models-fixture"])).digest("hex").slice(0,32)+".session-token";
@@ -31,9 +31,11 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
  const tenant="org-target",priceId="auto-price",priceVersion="price-v2",changes:string[][]=[];
  let finished=false,enterprise=registered||images,linked=false,created=false,enrolled=false,directories=0;
  const selectedModels:string[]=[],tested:string[]=[];
+ const imageTokens={textInput:1250000,imageInput:5000000,imageOutput:20000000};
  const imageView=()=>({...scope,...target,text:false,revision:"image-"+changes.length,availableOrganizations:[tenant],
   abilities:["generation","editing"].map(ability=>({
-   ability,currency,imageMicros:120000,verified:tested.includes(ability),proof:tested.includes(ability)?"proof-"+ability:undefined,
+   ability,currency,...openAI?{imageTokens,reason:ability==="generation"?"image-fx-unavailable":undefined}:{imageMicros:120000},
+   verified:tested.includes(ability),proof:tested.includes(ability)?"proof-"+ability:undefined,
    publicationBlocked:ability==="generation"||undefined,organizations:ability==="editing"?changes.at(-1)??[]:[],
   }))});
  const publication=()=>({connectionId,priceId:"",organizations:[],textModels:[
@@ -58,6 +60,12 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
    created=true;
    return json({organizationId,actorId,requestKey:req.headers()["idempotency-key"],result:{registration:connection.registration,connection}});
   }
+  if(openAI&&images&&url.pathname.endsWith("/platform-channels/"+connectionId+"/text-directory")){
+   directories++;
+   expect(req.postDataJSON()).toEqual({expectedMemberId:memberId,expectedRevision:credentialRevision});
+   return json({...scope,connectionId,expectedRevision:credentialRevision,result:{status:"listed",checkedAt:new Date().toISOString(),models:[
+    {model,abilities:["generation","editing"],imageTokens}]}});
+  }
   if(preset&&url.pathname.endsWith("/platform-channels/"+connectionId+"/text-directory")){
    expect(created).toBe(true);directories++;
    expect(req.postDataJSON()).toEqual({expectedMemberId:memberId,expectedRevision:credentialRevision});
@@ -78,7 +86,7 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
    const current=url.searchParams.get("model")!;
    expect(openAI?[model,"gpt-5.4-mini-2026-03-17"]:[model]).toContain(current);
    selectedModels.push(current);
-   if(images)return json(imageView());
+   if(images&&current===model)return json(imageView());
    return json({...scope,...target,model:current,text:true,revision:"NONE",availableOrganizations:[tenant],
     modelVersion:current!==model?"mini-price-head":registered&&linked?"linked-model-v1":modelVersion,
     abilities:openAI?[{ability:"vision",verified:false,currency,inputText:1500000,outputText:6000000,organizations:[]}]:[]});
@@ -137,7 +145,7 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
      const ability=req.postDataJSON().ability;
      expect(ability).toBe(tested.length?"generation":"editing");
      tested.push(ability);
-     return json({...scope,requestKey:key,result:{...target,ability,status:"verified",currency,images:1,costMicros:120000,latencyMs:180}});
+     return json({...scope,requestKey:key,result:{...target,ability,status:"verified",currency,images:1,costMicros:openAI?14500:120000,latencyMs:180}});
     }
     expect(req.postDataJSON()).not.toHaveProperty("ability");
     if(enterprise){
@@ -189,11 +197,22 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
  if(images){
   const edit=page.getByRole("region",{name:"图片编辑"}),generate=page.getByRole("region",{name:"图片生成"});
   await expect(edit.getByRole("button",{name:"测试图片编辑"})).toBeEnabled();
-  await expect(generate.getByText(/尚未设置平台图片业务费用上限/)).toBeVisible();
+  const blocked=openAI?/汇率.*70 点/:/尚未设置平台图片业务费用上限/;
+  await expect(generate.getByText(blocked)).toBeVisible();
   await expect(testButton).toHaveCount(0);
-  await expect(edit.getByText(/单次及每分钟合计最多 ¥0\.70/)).toBeVisible();
+  if(openAI){
+   const rates=/文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/;
+   await expect(edit.getByText(rates)).toBeVisible();
+   await expect(edit.getByText(/low.*每分钟合计预留 US\$0\.10/)).toBeVisible();
+   await page.getByRole("button",{name:"获取模型列表"}).click();
+   const directory=page.getByRole("dialog");
+   await expect(directory.getByText(rates)).toBeVisible();
+   await page.keyboard.press("Escape");
+   await expect(directory).toHaveCount(0);
+   expect(directories).toBe(1);
+  }else await expect(edit.getByText(/单次及每分钟合计最多 ¥0\.70/)).toBeVisible();
   // Dev-mode remounts may repeat a read, only the selected model may be queried.
-  expect([...new Set(selectedModels)]).toEqual([model]);
+  expect(selectedModels).toContain(model);
   expect(quotes).toEqual([]);expect(writes).toEqual([]);
   await edit.getByRole("button",{name:"测试图片编辑"}).click();
   await expect(edit.getByText(/测试成功.*图片编辑/)).toBeVisible();
@@ -207,7 +226,7 @@ for(const provider of ["Bailian images","Bailian","OpenAI","Moonshot"])for(const
   await generate.getByRole("button",{name:"测试图片生成"}).click();
   await expect(generate.getByText(/测试成功.*图片生成/)).toBeVisible();
   await expect(generate.getByRole("button",{name:/开放企业/})).toHaveCount(0);
-  await expect(generate.getByText(/尚未设置平台图片业务费用上限/)).toBeVisible();
+  await expect(generate.getByText(blocked)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   await page.screenshot({path:info.outputPath("image-capabilities-"+width+".png"),animations:"disabled",fullPage:true});
   await navigate();

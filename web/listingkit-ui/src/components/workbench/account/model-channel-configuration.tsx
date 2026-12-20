@@ -2054,7 +2054,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     services={providerImageServices.length>0&&<div className={platformStyles.serviceStrip}>
      <header><h2>图片服务</h2>
       <p>{!connection.enabled||!connection.keyPresent?"请先核对账号密钥。":imageOnly?"平台可选服务，只用于手动生图。":
-       providerImageServices.includes("openai")?"设置平台默认，不按企业授权。图片编辑不能单独开通。":"设置平台默认，不按企业授权。"}</p>
+       providerImageServices.includes("openai")?"这里设置平台默认服务。要按企业开放图片生成或编辑，请在上方型号详情中分别测试和设置。":"设置平台默认，不按企业授权。"}</p>
      </header>{providerImageServices.map(service=><Button type="button" key={service} variant="outline"
       disabled={blocked||!connection.enabled||!connection.keyPresent} onClick={()=>setServiceSetup({id,service})}>配置{platformImageServiceLabel[service]}</Button>)}
     </div>}/>

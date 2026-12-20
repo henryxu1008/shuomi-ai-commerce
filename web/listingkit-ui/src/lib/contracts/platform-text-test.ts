@@ -12,14 +12,19 @@ const result=z.strictObject({
  ability:mediaAbility.optional(),images:z.literal(1).optional(),
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
  status:z.enum(["ready","verified","failed","unknown","unavailable"]),
- reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded"])).optional(),
+ reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded","probe_image_budget_exceeded","image-spend-stopped"])).optional(),
  offer:offer.optional(),response,usage,latencyMs:z.number().int().nonnegative().optional(),
  currency:z.enum(["USD","CNY"]).optional(),costMicros:z.number().int().nonnegative().optional(),
  enterprisePrice:z.enum(["automatic","manual","draft","pending"]).optional(),
 }).refine(v=>(v.status==="ready")===!!v.offer&&(!v.offer||!v.reason&&v.offer.modelVersion===v.modelVersion)&&
  (!(v.response||v.enterprisePrice)||v.status==="verified")&&
  (!v.ability||!v.enterprisePrice&&!v.response)&&
- (v.ability==="generation"||v.ability==="editing"?!v.usage:!v.images)&&
+ (v.ability==="generation"||v.ability==="editing"?
+  !v.usage&&(v.currency==="CNY"||!v.images||v.status==="verified")&&
+  (v.reason!=="image-spend-stopped"||v.status==="unavailable")&&
+  (v.reason==="probe_image_budget_exceeded"?v.status==="failed"&&v.currency==="USD"&&!!v.costMicros&&v.costMicros>100000:
+   v.currency!=="USD"||v.costMicros===undefined||v.costMicros>0&&v.costMicros<=100000):
+  !v.images&&v.reason!=="probe_image_budget_exceeded"&&v.reason!=="image-spend-stopped")&&
  (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
   (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));
 export const textTestReply=miniReply.extend({result});

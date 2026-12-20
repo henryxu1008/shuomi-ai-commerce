@@ -48,6 +48,24 @@ it.each(["platform","enterprise"] as const)("offers a new image model once with 
  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it.each(["platform","enterprise"] as const)("shows three USD token rates for %s image models without a per-image price",async owner=>{
+ const user=userEvent.setup(),register=vi.fn().mockResolvedValue({revision:"r2"});
+ const imageTokens={textInput:1250000,imageInput:5000000,imageOutput:20000000};
+ const fetch=vi.fn().mockResolvedValue(reply("listed",[],{result:{status:"listed",checkedAt:new Date().toISOString(),
+  models:[{model:"official-image",abilities:["generation","editing"],imageTokens}]}}));
+ vi.stubGlobal("fetch",fetch);
+ render(<DraftRegistration dynamic disabled={false} connection={owner==="platform"?platformConnection:connection}
+  revision="NONE" existing={[]} textDirectory={{...inline,owner}} register={register} refresh={vi.fn()} close={vi.fn()}/>);
+ await user.click(screen.getByRole("button",{name:"从提供方加载"}));
+ const row=await screen.findByRole("listitem");
+ expect(row).toHaveTextContent(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/);
+ expect(row).not.toHaveTextContent(/\/ 张|暂无公开参考价/);
+ await user.click(screen.getByRole("button",{name:"选择型号 official-image"}));
+ await user.click(screen.getByRole("button",{name:"添加型号"}));
+ expect(register).toHaveBeenCalledExactlyOnceWith("official-image","NONE");
+ expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("documents exact models only, including case, and never infers capability from a prefix",()=>{
  expect(officialOpenAIModelServices(model)).toEqual(["text","vision"]);
  for(const name of [model.toUpperCase(),"gpt-image-fiction","gpt-5.4-mini-extra","gpt-6.3-astra:custom","toString"])
