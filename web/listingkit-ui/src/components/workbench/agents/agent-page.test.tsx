@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -477,6 +478,106 @@ function marketEntries() {
     ["shop.operations-diagnosis.agent", "shop-operations-diagnosis-config-v1", "店铺经营诊断智能体"],
   ].map(([agentId, parameterSchema, name]) => ({...item, name, parameterSchema, agent: {...item.agent, agentId}}));
 }
+
+function podTemplatePage(archived = false) {
+  const agentId = "pod.design.agent";
+  const raw = marketEntries().find(m => m.agent.agentId === agentId)!;
+  function template(index: number, version = "1") {
+    return {
+      templateId: "45a227bb-b572-4138-8e2a-" + String(index).padStart(12, "0"),
+      agentId, lifecycle: "ACTIVE", revision: version, version, schemaVersion: "pod-artwork-config-v1",
+      name: "图案方案" + index, targetPlatform: "sds", createdAt: "2026-10-09T00:00:00Z",
+      artwork: { schema: "pod-artwork-config-v1", style: "水彩", constraints: "" },
+    };
+  }
+  const defaultTemplate = {templateId: template(1).templateId, revision: "1"};
+  const detail = {...raw, canConfigure: true, canUse: true, canReadRuns: false,
+    agent: {...raw.agent, activation: "ENABLED", activationEpoch: "1", revision: "1", defaultTemplate}};
+  const writes: Array<{body: {template?: unknown}; key: string | null}> = [];
+  let head = "1";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const {pathname, searchParams} = new URL(url, "https://app.test");
+    if (pathname === "/api/workbench/pod-artwork/start" && init?.method === "POST") {
+      writes.push({body: JSON.parse(String(init.body)), key: new Headers(init.headers).get("Idempotency-Key")});
+      return Response.json({code: "OUTCOME_UNKNOWN"}, {status: 503});
+    }
+    if (pathname.endsWith("/model-options")) return Response.json({defaultAvailable: true, options: []});
+    if (pathname.includes("/execution-modes/")) return Response.json(modeFixture(agentId));
+    if (pathname.endsWith("/templates")) {
+      if (searchParams.has("cursor")) {
+        head = "2";
+        return Response.json({items: [template(101)], nextCursor: ""});
+      }
+      const size = Number(searchParams.get("pageSize"));
+      const items = Array.from({length: size}, (_, i) => template(i + 1, i === 1 ? head : "1"));
+      if (archived && head === "2") items[1].lifecycle = "ARCHIVED";
+      return Response.json({items, nextCursor: items[size - 1].templateId});
+    }
+    if (pathname.includes("/revisions/")) return Response.json(template(1));
+    return Response.json(detail);
+  }));
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  render(<QueryClientProvider client={client}><AgentPage mode="mine" id={agentId} podAvailable/></QueryClientProvider>);
+  return {writes, chosen: template(2).templateId};
+}
+
+it.each(["another page", "new head", "explicit new head", "explicit default", "archived selection"])(
+  "starts POD artwork with the exact chosen version after %s", async scenario => {
+    localStorage.clear();
+    try {
+      const {writes, chosen} = podTemplatePage(scenario === "archived selection");
+      const picker = await screen.findByLabelText("原创图案模板");
+      const choose = (name: string) => {
+        const option = within(picker).getByRole("option", {name}) as HTMLOptionElement;
+        fireEvent.change(picker, {target: {value: option.value}});
+      };
+      await within(picker).findByRole("option", {name: "图案方案2 · v1"});
+      choose("图案方案2 · v1");
+      fireEvent.change(screen.getByLabelText("图案主题"), {target: {value: "森林狐狸"}});
+      fireEvent.click(screen.getByRole("button", {name: "下一页模板"}));
+      await within(picker).findByRole("option", {name: "图案方案101 · v1"});
+      if (scenario === "archived selection") {
+        fireEvent.click(screen.getByRole("button", {name: "回到模板首页"}));
+        await within(picker).findByRole("option", {name: "图案方案1 · v1"});
+        expect(screen.getByRole("button", {name: "生成一张图案"})).toBeDisabled();
+        fireEvent.click(screen.getByRole("button", {name: "下一页模板"}));
+        await within(picker).findByRole("option", {name: "图案方案101 · v1"});
+        expect(picker).toHaveDisplayValue("原模板已归档，请重新选择");
+        expect(screen.getByRole("button", {name: "生成一张图案"})).toBeDisabled();
+        expect(writes).toHaveLength(0);
+        choose("使用企业默认精确版本");
+        expect(screen.getByRole("button", {name: "生成一张图案"})).toBeEnabled();
+        return;
+      }
+      if (scenario === "new head" || scenario === "explicit new head") {
+        fireEvent.click(screen.getByRole("button", {name: "回到模板首页"}));
+        await within(picker).findByRole("option", {name: "图案方案2 · v2"});
+        if (scenario === "explicit new head") choose("图案方案2 · v2");
+      }
+      if (scenario === "explicit default") choose("使用企业默认精确版本");
+      const displayed = (picker as HTMLSelectElement).selectedOptions[0].text;
+      expect(writes).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", {name: "生成一张图案"}));
+      await waitFor(() => expect(writes).toHaveLength(1));
+      if (scenario === "explicit default") {
+        expect(writes[0].body).not.toHaveProperty("template");
+        expect(displayed).toBe("使用企业默认精确版本");
+      } else {
+        const revision = scenario === "explicit new head" ? "2" : "1";
+        expect(writes[0].body.template).toEqual({templateId: chosen, revision});
+        expect(displayed).toContain("图案方案2 · v" + revision);
+      }
+      if (scenario === "another page") {
+        fireEvent.click(await screen.findByRole("button", {name: "重试同一请求"}));
+        await waitFor(() => expect(writes).toHaveLength(2));
+        expect(writes[0].key).toBeTruthy();
+        expect(writes[1]).toEqual(writes[0]);
+      }
+    } finally {
+      localStorage.clear();
+    }
+  },
+);
 
 function configuredContent(activation: "ENABLED" | "DISABLED") {
   const content = marketEntries()[1];

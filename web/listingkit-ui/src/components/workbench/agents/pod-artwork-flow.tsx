@@ -21,10 +21,14 @@ import {configurationError} from "./agent-configuration-hooks";
 import {executionModeLabels} from "./execution-mode-settings";
 import styles from "./pod-artwork-flow.module.css";
 const statusNames:Record<ArtworkRun["status"],string>={planning:"准备中",awaiting_plan_approval:"尚未开始生成",executing:"正在生成",evaluating:"正在核对图案",repairing:"正在恢复原结果",awaiting_final_approval:"待确认保存作品",blocked:"原操作待处理",completed:"作品已保存",failed:"生成未完成",cancelled:"已取消"};
+type TemplateChoice = Pick<AgentTemplate, "templateId" | "version" | "name">;
+const templateKey = (choice: TemplateChoice) => choice.templateId + "/" + choice.version;
+
 export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:{scope:ConfigurationScope;entry:CatalogEntry;templates:AgentTemplate[];nonce:number;podAvailable?:boolean}){
  const context=useWorkbenchContext();
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["pod-artwork-start-v1"],artworkIntentSchema,{storage:"local",maxLength:16384});
- const [theme,setTheme]=useState(""),[requirements,setRequirements]=useState(""),[template,setTemplate]=useState(""),[selectedRun,setRunId]=useState<string|null>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[preview,setPreview]=useState(false),[after,setAfter]=useState("");
+ const [theme,setTheme]=useState(""),[requirements,setRequirements]=useState(""),[selectedRun,setRunId]=useState<string|null>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[preview,setPreview]=useState(false),[after,setAfter]=useState("");
+ const [template, setTemplate] = useState<TemplateChoice | "archived" | null>(null);
  const flight=useRef(false),active=useRef(true),controller=useRef<AbortController|null>(null);
  const pointer=`pod.artwork.last:${JSON.stringify([scope.userId,scope.organizationId])}`;
  const restored=useSyncExternalStore(listener=>{window.addEventListener("storage",listener);window.addEventListener("resource-pending",listener);return()=>{window.removeEventListener("storage",listener);window.removeEventListener("resource-pending",listener)}},()=>{try{return localStorage.getItem(pointer)??new URLSearchParams(window.location.search).get("artwork_run")??""}catch{return "unreadable"}},()=>"");
@@ -53,7 +57,15 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
   const accepted=i.kind==="start"&&result.confirmationActionId===i.key&&!["planning","awaiting_plan_approval","executing"].includes(result.status)||(i.kind==="save"||i.kind==="resume")&&(result.saved||result.pendingCommand?.ActionID===i.key)||i.kind==="cancel"&&result.status==="cancelled";
   if(accepted)pending.clear(i);else setFailure(new Error("原请求尚未核实，可再次读取或明确重试同一请求。"));if(result.runId===runId)await run.refetch();
  }catch(error){if(active.current)setFailure(error)}finally{flight.current=false;if(active.current)setBusy(false)}}
- const options=templates.filter(t=>t.agentId==="pod.design.agent"&&t.lifecycle==="ACTIVE");
+ // The management list is paged. An explicit choice is an immutable version,
+ // independent of the current page and of subsequent changes to its head.
+ const chosen = template === "archived" ? null : template;
+ if (chosen && templates.some(t => t.templateId === chosen.templateId && t.lifecycle === "ARCHIVED")) {
+   setTemplate("archived");
+ }
+ const options = templates.filter(t => t.agentId === "pod.design.agent" && t.lifecycle === "ACTIVE")
+   .map(({templateId, version, name}) => ({templateId, version, name}));
+ if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
  const [modelRoute,setModelRoute]=useState("");
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
   enabled:!runId&&!pending.command&&entry.agent.activation==="ENABLED"&&entry.canUse,retry:false,refetchOnWindowFocus:false});
@@ -61,7 +73,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const modelChoice=choices.find(o=>o.route&&o.route.BindingID+"/"+o.route.RevisionID===modelRoute);
  const defaultAvailable=models.isSuccess&&models.data.defaultAvailable;
  const stale=!!modelRoute&&!modelChoice;
- const newAllowed=entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&models.isSuccess&&!models.isFetching&&(defaultAvailable||!!modelChoice);
+ const newAllowed=template!=="archived"&&entry.agent.activation==="ENABLED"&&entry.canUse&&!locked&&!!mode.data&&!stale&&models.isSuccess&&!models.isFetching&&(defaultAvailable||!!modelChoice);
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
   <h2>AI 生成新图案</h2><p>输入主题和设计要求，生成一张全新图案。确认保存作品后，继续模板布局与效果图。</p>
@@ -69,10 +81,19 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
   {restored==="unreadable"?<p role="alert">原运行记录暂不可读，请恢复浏览器存储。</p>:null}
   {pending.error?<p role="alert">原请求记录不可用，请恢复浏览器存储后核实。</p>:null}
   {pending.command?<div className={styles.actions}><p role="status">原请求编号：{pending.command.key}。结果未核实前不会创建另一请求。</p><Button disabled={busy} onClick={()=>void verify()}>核实原操作</Button><Button variant="outline" disabled={busy} onClick={()=>void send(pending.command!,true)}>重试同一请求</Button></div>:null}
-  {!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const chosen=options.find(t=>t.templateId===template);const body=artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId:crypto.randomUUID(),expectedModeRevision:mode.data.revision,...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
+  {!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const body=artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId:crypto.randomUUID(),expectedModeRevision:mode.data.revision,...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
    <label>图案主题<Input required maxLength={512} value={theme} disabled={locked} onChange={e=>setTheme(e.target.value)} placeholder="例如：水彩风格的森林小狐狸"/></label>
    <label>设计要求<textarea value={requirements} maxLength={4096} disabled={locked} onChange={e=>setRequirements(e.target.value)} placeholder="构图、配色、需要避免的元素…"/></label>
-   <label>原创图案模板<select value={template} disabled={locked} onChange={e=>setTemplate(e.target.value)}><option value="">使用企业默认精确版本</option>{options.map(t=><option key={t.templateId} value={t.templateId}>{t.name} · v{t.version}</option>)}</select></label>
+   <label>原创图案模板<select value={template === "archived" ? "archived" : template ? templateKey(template) : ""} disabled={locked} onChange={e=>{
+     const value = e.target.value;
+     if (!value) return setTemplate(null);
+     const next = options.find(t => templateKey(t) === value);
+     if (next) setTemplate(next);
+   }}>
+    <option value="">使用企业默认精确版本</option>
+    {template === "archived" && <option value="archived" disabled>原模板已归档，请重新选择</option>}
+    {options.map(t => <option key={templateKey(t)} value={templateKey(t)}>{t.name} · v{t.version}</option>)}
+   </select></label>
    {(!!choices.length||!!modelRoute)&&<label>生图模型<select aria-label="生图模型" value={modelRoute} disabled={locked||models.isFetching} onChange={e=>setModelRoute(e.target.value)}>
     <option value="" disabled={!defaultAvailable}>{defaultAvailable?"使用企业默认模型":"请选择生图模型"}</option>
     {stale&&<option value={modelRoute} disabled>原选择已不可用，请重新选择</option>}
