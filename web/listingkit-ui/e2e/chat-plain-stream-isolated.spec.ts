@@ -15,7 +15,7 @@ const receiptBase={state:"COMPLETE",plainReply:"chat-plain-reply-v2",userMessage
  assistantMessageId:"33333333-3333-4333-8333-333333333333"};
 
 for(const mode of ["new-handoff","new-mobile","new-cut","new-switch","new-navigation","detail-mobile","cut-committed","cut-missing","switch","json-same-request","default-off",
- "new-scroll","detail-scroll-mobile","empty-scroll-mobile","new-scroll-paused","detail-scroll-paused","detail-scroll-history-paused"] as const)
+ "new-scroll","detail-scroll-mobile","empty-scroll-mobile","new-scroll-paused","detail-scroll-paused","detail-scroll-history-paused","detail-scroll-focus-paused"] as const)
 test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
  const first=mode.startsWith("new-");
  const scrolling=mode.includes("-scroll");
@@ -36,6 +36,8 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   {name:"shuomi_effective_organization",value:"org",url:origin,httpOnly:true,sameSite:"Lax"}]);
  if(mode.endsWith("-mobile"))await page.setViewportSize({width:390,height:844});
  let accepted=false,creates=0,reads=0,createKey="",organization="org",eventResponse:ServerResponse|undefined, wireClosed=false;
+ let releaseReceipt:()=>void=()=>{};
+ const receiptGate=new Promise<void>(resolve=>{releaseReceipt=resolve});
  const seen:{key:string;body:unknown;stream:boolean}[]=[], looks:string[]=[];
  const frame=(event:string,value:unknown)=>`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`;
  // Only the upstream service is synthetic. Exercise the actual same-origin BFF
@@ -97,6 +99,7 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
     looks.push(key);
     expect(organization).toBe("org");
     expect(key).toBe(seen[0]?.key);
+    if(mode==="detail-scroll-focus-paused")await receiptGate;
     return accepted?reply(receipt):reply({code:"NOT_FOUND"},404);
    }
    if(req.method()!=="GET")throw new Error("unexpected mutation "+req.method()+" "+p);
@@ -116,6 +119,7 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   const timeline=page.locator("[data-docked] [data-chat-timeline]");
   const scrollTop=()=>timeline.evaluate(el=>el.scrollTop);
   let readingPosition=0;
+  let readingFraction=0;
   if(mode!=="default-off"&&mode!=="json-same-request"){
    await expect(preview.getByText(partialText,{exact:true})).toBeVisible();
    await expect(preview).toBeInViewport();
@@ -186,7 +190,20 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
     }
     answer+="\n\n"+finalText;
     accepted=true;
+    if(mode==="detail-scroll-focus-paused"){
+     readingFraction=await preview.evaluate(el=>{
+      const box=el.closest("[data-chat-timeline]")!;
+      const r=el.getBoundingClientRect();
+      return (box.getBoundingClientRect().top+box.clientTop-r.top)/r.height;
+     });
+     await page.evaluate(()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"));});
+     await expect(page.getByText(finalText,{exact:true})).toHaveCount(1);
+    }
     eventResponse!.end(frame("committed",{seq:next,receipt}));
+    if(mode==="detail-scroll-focus-paused"){
+     await expect.poll(()=>looks.length).toBe(1);
+     releaseReceipt();
+    }
    } else if(mode==="cut-committed"||mode==="cut-missing"||mode==="new-cut"){
     accepted=mode!=="cut-missing";
     eventResponse!.destroy();
@@ -221,6 +238,14 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
    if(paused){
     await expect.poll(scrollTop).toBeGreaterThan(100);
     if(mode==="detail-scroll-history-paused")expect(Math.abs(await scrollTop()-readingPosition)).toBeLessThan(2);
+    if(mode==="detail-scroll-focus-paused"){
+     const restored=await page.locator('[data-chat-assistant-id="'+receipt.assistantMessageId+'"]').evaluate(el=>{
+      const box=el.closest("[data-chat-timeline]")!;
+      const r=el.getBoundingClientRect();
+      return (box.getBoundingClientRect().top+box.clientTop-r.top)/r.height;
+     });
+     expect(Math.abs(restored-readingFraction)).toBeLessThan(0.08);
+    }
     await expect(page.getByText(finalText,{exact:true})).not.toBeInViewport();
    }else await expect(page.getByText(finalText,{exact:true})).toBeInViewport({ratio:1});
   }
@@ -232,6 +257,7 @@ test("plain reply network stream: "+mode,async({page,context,baseURL})=>{
   expect(seen).toHaveLength(mode==="cut-missing"?2:1);
   expect(await page.evaluate(()=>JSON.stringify({...sessionStorage}))).not.toContain(partialText);
  } finally {
+  releaseReceipt();
   eventResponse?.destroy();
   server.closeAllConnections();
   await new Promise<void>(resolve=>server.close(()=>resolve()));
