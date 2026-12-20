@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import { aiAuthoringStart, type AIAuthoringStart, type AISkillAuthoringChoice, type AISkillAuthoringJob, type AITextSkillRef, type AITitleSkillDraft } from "@/lib/contracts/ai-workbench";
 import { skillRequest } from "@/lib/api/skill";
-import { skillPageSchema } from "@/lib/contracts/skill";
+import { skillPageSchema, skillProjectionSchema } from "@/lib/contracts/skill";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { AccountDialog } from "../account/account-dialog";
 import styles from "./chat-skill-authoring.module.css";
@@ -184,6 +184,20 @@ function useDraftHistory(scope: AIScope, authorizationKey: string, path: string,
   return {list, drafts};
 }
 
+function UnappliedDraft({draft, request, generation, busy, onClear}: {
+  draft: AITitleSkillDraft; request?: string; generation?: boolean; busy: boolean; onClear: () => void;
+}) {
+  return <div className={styles.draftEditor}>
+    <p role="status">{generation ? "原草稿已在其他页面更新或保存。你可以复制这次未保存的编辑。" : "原草稿已更新或已有保存记录。请核对本页编辑，先复制需要保留的内容。"}</p>
+    <label className={styles.field}>未应用的编辑<Textarea readOnly rows={8} value={[
+      ...editorFields.map(([key, label]) => label + "\n" + draft[key]),
+      ...(request ? ["修改要求\n" + request] : []),
+      ...(draft.script ? ["脚本用途\n" + draft.script.description, "Python 代码\n" + draft.script.source] : []),
+    ].join("\n\n")} /></label>
+    <Button variant="outline" disabled={busy} onClick={onClear}>已取回编辑，清除这份副本</Button>
+  </div>;
+}
+
 export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJob,readOnly,onRevise,onClose}:{scope:AIScope;authorizationKey:string;conversation:string;initialJob?:AISkillAuthoringJob;readOnly?:boolean;onRevise?:(draft:AITitleSkillDraft)=>void;onClose?:()=>void}){
  const queryClient=useQueryClient();
  const path=`chat/conversations/${conversation}/skill-authoring`;
@@ -225,9 +239,10 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
   try{
    const result=await run(controller.signal);
    if(!controller.signal.aborted){
-    if(mode==="recover-save"&&dirty.current&&result.key===job?.key&&result.state==="COMPLETE"&&!result.savePending&&!result.savedSkillId){
-     setSaveCheck(false);
-     if(result.revision!==job.revision||result.generationKey!==job.generationKey)setRecoveredRevision({job:result,observedRevision:initialJob?.revision,observedGeneration:initialJob?.generationKey});
+    if(mode==="recover-save"&&dirty.current&&result.key===job?.key&&result.state==="COMPLETE"){
+     setSaveCheck(result.savePending);
+     if(result.savedSkillId||result.savePending)setJob(result);
+     else if(result.revision!==job.revision||result.generationKey!==job.generationKey)setRecoveredRevision({job:result,observedRevision:initialJob?.revision,observedGeneration:initialJob?.generationKey});
     }else display(result);
     if(!initialJob)void list.refetch();
     void queryClient.invalidateQueries({queryKey:["chat-turn",scope.userId,scope.organizationId]});
@@ -237,18 +252,20 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
   finally{action.current=null;if(!controller.signal.aborted)setBusy(false);}
  }
  const checked=Boolean(validation&&validation.draft===draft&&validation.valid);
+ const reviewSave=edited&&draft&&(job?.savedSkillId||job?.savePending);
  return <Card className={styles.authoringCard}>
   <header className={styles.authoringHeader}><div><h2>技能草稿</h2><p>编辑后确认保存到我的技能。</p></div>{onClose&&<Button variant="ghost" onClick={onClose}>收起</Button>}</header>
   {notice&&<p role="status">{notice}</p>}
   {!initialJob && <>
   {list.isError&&<p role="status">暂时无法读取原草稿。 <Button variant="outline" onClick={()=>void list.refetch()}>重新读取</Button></p>}
-  {drafts.map(item=><Button key={item.generationKey??item.key} variant="outline" disabled={busy||saveCheck} onClick={()=>display(item)}>{item.draft?.displayName||generationStatus[item.state]}</Button>)}
+  {drafts.map(item=><Button key={item.generationKey??item.key} variant="outline" disabled={busy||saveCheck||!!reviewSave} onClick={()=>display(item)}>{item.draft?.displayName||generationStatus[item.state]}</Button>)}
   {list.hasNextPage && <Button variant="outline" disabled={busy || list.isFetching} onClick={()=>void list.fetchNextPage()}>查看更多草稿</Button>}
   {!job&&list.isSuccess&&!drafts.length?<p>暂无草稿。可以直接在聊天中描述要创建的标题技能。</p>:null}
   </>}
   {job&&<div className={styles.jobContent}>
    <p role="status">{job.superseded?"这次修改未覆盖当前草稿。":generationStatus[job.state]}</p>
    {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
+   {reviewSave&&draft&&<UnappliedDraft draft={draft} busy={busy} onClear={()=>display(job)}/>}
    {!readOnly&&(job.state==="READY"||job.state==="UNKNOWN")&&!initialJob?<Button variant="outline" disabled={busy} onClick={()=>void perform(signal=>requestAIWorkbench({route:"skill-authoring-recover-generation",method:"POST",scope,path:path+"/"+(job.generationKey??job.key)+"/recover-generation",signal}))}>核实原生成请求</Button>:null}
    {job.savedSkillId?<p className={styles.savedNotice}>已保存到我的技能。 <Link href={"/workbench/agents/skills/mine?skillId="+job.savedSkillId}>查看我的技能</Link></p>:!readOnly&&(saveCheck||job.savePending)?<Button variant="outline" disabled={busy} onClick={()=>void perform(signal=>requestAIWorkbench({route:"skill-authoring-save-recover",method:"POST",scope,path:path+"/"+job.key+"/recover-save",signal}),"recover-save")}>核实原保存</Button>:draft&&<div className={styles.draftEditor}>
     <TitleSkillDraftFields draft={draft} disabled={busy} editable={editable} onChange={updateDraft}/>
@@ -262,10 +279,24 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
 }
 
 type PendingGeneration = {key: string; input?: AIAuthoringStart; editsToReview?: boolean};
-const generalEditorFields = [
-  ["displayName", "技能名称"], ["name", "技能标识（小写英文字母、数字和连字符）"],
-  ["description", "用途"], ["instructions", "正文"],
-] as const;
+function SavedTextSkillAction({scope, authorizationKey, saved, confirmedName, onUse}: {
+  scope: AIScope; authorizationKey: string; saved: AITextSkillRef; confirmedName?: string; onUse: (skill: SelectedTextSkill) => void;
+}) {
+  // Only a successful direct save confirms the submitted package. History and
+  // recovery still project the generated draft, including its original name.
+  const label = useQuery({
+    queryKey:["chat-saved-text-skill-name", scope.userId, scope.organizationId, authorizationKey, saved],
+    enabled:!confirmedName, retry:false, gcTime:0,
+    queryFn: async ({signal}) => {
+      const {version:v} = await skillRequest(scope, `personal/${saved.id}/versions/${saved.version}`, skillProjectionSchema, {signal});
+      if (v.skill.owner.kind !== "USER" || v.skill.owner.id !== scope.userId || v.visibility !== "PRIVATE" ||
+          v.skill.id !== saved.id || v.version !== saved.version || v.package.digest !== saved.digest || v.package.target !== "chat-text") return null;
+      return v.package.displayName || v.package.name;
+    },
+  });
+  const name = confirmedName || (label.isSuccess && label.data) || "个人文字技能";
+  return <Button type="button" disabled={label.isFetching} onClick={() => onUse({...saved, name})}>在 Chat 中使用</Button>;
+}
 const generalGenerationStatus = {
   QUOTED: "原生成请求已失效", READY: "生成结果待核实", COMPLETE: "已生成草稿",
   FAILED: "本次未能生成草稿，请检查模型设置或可用点数后重试。",
@@ -314,7 +345,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   const [canContinue, setCanContinue] = useState(false);
   const [original, setOriginal] = useState<PendingGeneration>();
   const [pointerReady, setPointerReady] = useState(false);
-  const [job, setJob] = useState<AISkillAuthoringJob>();
+  const [job, setJob] = useState<AISkillAuthoringJob & {confirmedName?: string}>();
   const startingSkill = selected ?? (candidate?.version === generalAuthoringVersion ? candidate : undefined);
   const matchingVersion = job?.purpose === "chat-text" ? generalAuthoringVersion : 2;
   const skill = !job || startingSkill?.version === matchingVersion ? startingSkill : choices.find(choice => choice?.version === matchingVersion);
@@ -323,6 +354,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   const [validation, setValidation] = useState<{draft: AITitleSkillDraft; valid: boolean; unavailable?: boolean}>();
   const [validationRetry, setValidationRetry] = useState(0);
   const [saveCheck, setSaveCheck] = useState(false);
+  const [reviewSave, setReviewSave] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const action = useRef<AbortController | null>(null);
@@ -340,9 +372,9 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   }, [pointer]);
 
   const pending = useMemo(() => original ?? (job?.state === "READY" ? {key: job.generationKey ?? job.key} : undefined), [original, job]);
-  const unapplied = original?.editsToReview ? original.input?.snapshot : undefined;
+  const unapplied = reviewSave ? draft : original?.editsToReview ? original.input?.snapshot : undefined;
   const recheck = unapplied ? undefined : pending ?? (job?.state === "UNKNOWN" ? {key: job.generationKey ?? job.key} : undefined);
-  const editable = Boolean(draft && job && !job.savedSkillId && !job.savePending && !saveCheck && !pending);
+  const editable = Boolean(draft && job && !job.savedSkillId && !job.savePending && !saveCheck && !pending && !reviewSave);
   const input = useMemo<AIAuthoringStart | undefined>(() => {
     if (!skill || !pointerReady || pending || saveCheck || job?.savePending || job?.savedSkillId) return;
     const text = (job && draft ? revisionRequest : requirement).trim();
@@ -373,7 +405,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     setCanContinue(false);
   }
 
-  function displayJob(result: AISkillAuthoringJob, request?: PendingGeneration) {
+  function displayJob(result: AISkillAuthoringJob, request?: PendingGeneration, confirmedName?: string) {
     if (result.state === "FAILED") {
       const submitted = request?.input;
       if (request && submitted?.snapshot) {
@@ -397,7 +429,8 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
       setNotice(generalGenerationStatus.FAILED);
       return;
     }
-    setJob(result);
+    setJob({...result, confirmedName});
+    setReviewSave(false);
     setDraft(result.draft ?? undefined);
     setRevisionRequest("");
     setValidation(undefined);
@@ -464,12 +497,18 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
         : await requestAIWorkbench({route: "skill-authoring-save-package", method: "POST", scope, path: path + "/" + job.key + "/save-package",
             body: {revision: job.revision ?? job.key, draft}, key: crypto.randomUUID(), signal});
       if (!signal.aborted) {
-        if (recovery && !result.savePending && !result.savedSkillId && result.revision === job.revision) {
+        if (recovery && !result.savePending && !result.savedSkillId && (result.revision ?? result.key) === (job.revision ?? job.key)) {
           setJob(result);
           setSaveCheck(false);
           setNotice("尚无保存记录，请核对内容后确认保存。");
+        } else if (recovery && draft && (draft !== job.draft || revisionRequest || reviewSave)) {
+          // A read by root can return another tab's save or a newer revision.
+          // Keep the local editor separate until the user has taken a copy.
+          setJob(result);
+          setSaveCheck(result.savePending);
+          setReviewSave(true);
         } else {
-          displayJob(result);
+          displayJob(result, undefined, !recovery && result.savedSkill ? draft?.displayName : undefined);
         }
         void list.refetch();
       }
@@ -491,29 +530,26 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     {notice && <p role="status">{notice}</p>}
     {list.isError && <p role="status">暂时无法读取本会话的技能草稿。 <Button variant="outline" onClick={() => void list.refetch()}>重新读取</Button></p>}
     {others?.length ? <div className={styles.draftHistory}>{others.map(item =>
-      <Button key={item.generationKey ?? item.key} variant="outline" disabled={busy || Boolean(pending)} onClick={() => displayJob(item)}>
+      <Button key={item.generationKey ?? item.key} variant="outline" disabled={busy || Boolean(pending) || saveCheck || reviewSave} onClick={() => displayJob(item)}>
         {item.state === "READY" || item.state === "UNKNOWN" ? "查看待核实的生成" : item.draft?.displayName || generalGenerationStatus[item.state]}
       </Button>)}</div> : null}
     {list.hasNextPage && <Button variant="outline" disabled={busy || list.isFetching} onClick={() => void list.fetchNextPage()}>查看更多草稿</Button>}
-    {unapplied && original && <div className={styles.draftEditor}>
-      <p role="status">原草稿已在其他页面更新或保存。你可以复制这次未保存的编辑。</p>
-      <label className={styles.field}>未应用的编辑<Textarea readOnly rows={8} value={[
-        ...generalEditorFields.map(([key, label]) => label + "\n" + unapplied[key]),
-        "修改要求\n" + original.input?.requirement,
-        ...(unapplied.script ? ["脚本用途\n" + unapplied.script.description, "Python 代码\n" + unapplied.script.source] : []),
-      ].join("\n\n")} /></label>
-      <Button variant="outline" disabled={busy} onClick={() => clearGeneration(original.key)}>已取回编辑，清除这份副本</Button>
-    </div>}
+    {unapplied && <UnappliedDraft draft={unapplied} generation={!reviewSave} busy={busy}
+      request={reviewSave ? revisionRequest : original?.input?.requirement} onClear={() => {
+        if (reviewSave && job) displayJob(job);
+        else if (original) clearGeneration(original.key);
+      }}/>}
     {recheck && <Button variant="outline" disabled={busy} onClick={() => generate(recheck)}>核实原生成请求</Button>}
     {canContinue && !unapplied && original?.input && <Button disabled={busy} onClick={() => generate(original, true)}>继续原生成</Button>}
     {job && <div className={styles.jobContent}>
       <p className={styles.generationStatus} role="status">{job.superseded ? "这次修改未覆盖当前草稿。" : generalGenerationStatus[job.state]}</p>
       {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
       {job.savedSkillId ? <div className={styles.savedNotice}><p>已保存到我的技能。 <Link className="underline" href={"/workbench/agents/skills/mine?skillId=" + job.savedSkillId}>查看我的技能</Link></p>
-        {job.savedSkill && onUseTextSkill && <Button type="button" onClick={() => {if (job.savedSkill) onUseTextSkill({...job.savedSkill, name:job.draft?.displayName || "个人文字技能"});}}>在 Chat 中使用</Button>}</div>
+        {!reviewSave && job.savedSkill?.id === job.savedSkillId && onUseTextSkill &&
+          <SavedTextSkillAction scope={scope} authorizationKey={authorizationKey} saved={job.savedSkill} confirmedName={job.confirmedName} onUse={onUseTextSkill}/>}</div>
         : saveCheck || job.savePending ? <Button variant="outline" disabled={busy} onClick={() => save(true)}>核实原保存</Button>
         : editable && draft && <div className={styles.draftEditor}>
-          <div className={styles.editorFields}>{generalEditorFields.map(([key, label]) => <label className={key === "displayName" || key === "name" ? styles.halfField : styles.field} key={key}>{label}
+          <div className={styles.editorFields}>{editorFields.map(([key, label]) => <label className={key === "displayName" || key === "name" ? styles.halfField : styles.field} key={key}>{label}
             {key === "instructions" ? <Textarea rows={7} value={draft[key]} disabled={busy} onChange={event => setDraft({...draft, [key]: event.target.value})} />
               : <Input value={draft[key]} disabled={busy} onChange={event => setDraft({...draft, [key]: event.target.value})} />}
           </label>)}</div>
@@ -548,7 +584,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
       <label className={styles.field}>技能需求<Textarea rows={5} placeholder={general ? "例如：把交接笔记整理成待办表，缺少负责人的标记为待确认。" : "例如：保留商品品牌和型号，用 Python 合并标题中的连续空格。"} value={requirement} disabled={busy || !skill} onChange={event => setRequirement(event.target.value)} /></label>
       {genButton("生成草稿")}
     </div>}
-    {job && !pending && !saveCheck && !job.savePending && <Button variant="ghost" disabled={busy} onClick={() => {
+    {job && !pending && !saveCheck && !job.savePending && !reviewSave && <Button variant="ghost" disabled={busy} onClick={() => {
       setJob(undefined); setDraft(undefined); setValidation(undefined); setRevisionRequest("");
     }}>准备另一个草稿</Button>}
   </Card>;
