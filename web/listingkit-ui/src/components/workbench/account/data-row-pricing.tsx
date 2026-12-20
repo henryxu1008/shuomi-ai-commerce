@@ -41,9 +41,19 @@ export function DataRowPricingPage({expectedUserId}:{expectedUserId:string}){
  {c.isLoading||c.isSwitching?<ConsoleState kind="loading" title="正在确认平台权限"/>:!allowed||!org||c.user?.id!==expectedUserId||c.error||c.blockingError||c.selectionRequired?<ConsoleState kind="error" title="无平台定价权限或当前企业不可用"/>:<DataRowPriceEditor key={JSON.stringify([expectedUserId,org.id,c.effectiveMemberId,c.permissions,c.roles])} scope={{userId:expectedUserId,organizationId:org.id}} refreshPermissions={refreshPermissions} canWrite={c.permissions.includes("listingkit.admin.write")}/>}
  </ConsolePage>
 }
-type AccessBlock="login"|"read"|"write"|"unverified";
+type AccessBlock="login"|"read"|"write"|"unverified"|"identity"|"organization"|"organizationAccess";
 function accessBlock(error:unknown, action:"read"|"write"="read"):AccessBlock|null {
  if(!error || typeof error!=="object" || !("status" in error))return null;
+ if("code" in error) {
+  switch(error.code) {
+   case "IDENTITY_CONTEXT_CHANGED": return "identity";
+   case "ORGANIZATION_CONTEXT_CHANGED":
+   case "ORGANIZATION_SELECTION_REQUIRED": return "organization";
+   case "ORGANIZATION_ACCESS_DENIED":
+   case "ORGANIZATION_ACCESS_REVOKED":
+   case "ORGANIZATION_SUSPENDED": return "organizationAccess";
+  }
+ }
  return error.status===401?"login":error.status===403?action:null;
 }
 export function DataRowPriceEditor({scope,canWrite,refreshPermissions}:{scope:PriceScope;canWrite:boolean;refreshPermissions?:()=>Promise<boolean|null>}){
@@ -88,6 +98,9 @@ export function DataRowPriceEditor({scope,canWrite,refreshPermissions}:{scope:Pr
  const accessNotice=blocked && <div className="space-y-2">
   <p role="alert">{{
    login:"登录状态失效，请重新登录后核对权限。",
+   identity:"登录身份已变化，请恢复原身份后核对权限。",
+   organization:"当前企业已变化或尚未选择，请返回原企业后核对权限。",
+   organizationAccess:"当前无法访问原企业，请先恢复企业访问权限。",
    read:"平台定价访问被拒绝，请核对当前身份和权限。",
    write:"当前没有发布权限，仍可查询原发布回执。",
    unverified:"尚未确认平台定价权限，请稍后重新核对。",

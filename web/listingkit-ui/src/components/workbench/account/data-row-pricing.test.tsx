@@ -101,7 +101,21 @@ it.each([
   finish();
 });
 
-it.each(["price","history","receipt","publish","login"])("blocks a denied %s operation until fresh access is confirmed without losing a pending key",async target=>{
+it.each([
+  ["price", "PERMISSION_DENIED", 403, /权限/],
+  ["history", "PERMISSION_DENIED", 403, /权限/],
+  ["receipt", "PERMISSION_DENIED", 403, /权限/],
+  ["publish", "PERMISSION_DENIED", 403, /权限/],
+  ["publish", "AUTHENTICATION_REQUIRED", 401, /登录/],
+  ["price", "IDENTITY_CONTEXT_CHANGED", 409, /身份/],
+  ["receipt", "ORGANIZATION_CONTEXT_CHANGED", 409, /企业/],
+  ["publish", "ORGANIZATION_CONTEXT_CHANGED", 409, /企业/],
+  ["publish", "IDENTITY_CONTEXT_CHANGED", 409, /身份/],
+  ["publish", "ORGANIZATION_SELECTION_REQUIRED", 409, /企业/],
+  ["publish", "ORGANIZATION_ACCESS_DENIED", 403, /企业/],
+  ["publish", "ORGANIZATION_ACCESS_REVOKED", 403, /企业/],
+  ["publish", "ORGANIZATION_SUSPENDED", 403, /企业/],
+] as const)("blocks a denied %s operation (%s) until fresh access is confirmed without losing a pending key",async(target,code,status,message)=>{
   const intent={key:crypto.randomUUID(),input:{expected_version:"initial",unit_price_minor:"0",reason:"原发布原因"}};
   const storageKey='resource.pending:'+JSON.stringify([scope.userId,scope.organizationId,"data-row-price"]);
   sessionStorage.setItem(storageKey,JSON.stringify(intent));
@@ -113,9 +127,8 @@ it.each(["price","history","receipt","publish","login"])("blocks a denied %s ope
     if (publish) posts++;
     if (readOnly) receipts++;
     const kind=publish?"publish":readOnly?"receipt":url.includes("/history")?"history":"price";
-    if(blocked && (target===kind||target==="login"&&publish)) {
-      return Response.json({code:target==="login"?"AUTHENTICATION_REQUIRED":"PERMISSION_DENIED",
-        message:"server denial",requestId:"request",fieldErrors:[]},{status:target==="login"?401:403});
+    if(blocked && target===kind) {
+      return Response.json({code,message:"server denial",requestId:"request",fieldErrors:[]},{status});
     }
     if(offline)throw Error("offline");
     if(publish||readOnly)return Response.json({id:"receipt-recovered",actor_id:scope.userId,organization_id:scope.organizationId,
@@ -125,15 +138,15 @@ it.each(["price","history","receipt","publish","login"])("blocks a denied %s ope
   }));
   const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
   render(<QueryClientProvider client={client}><DataRowPriceEditor scope={scope} canWrite refreshPermissions={refresh}/></QueryClientProvider>);
-  if(["receipt","publish","login"].includes(target)){
+  if(target==="receipt"||target==="publish"){
     const action=target==="receipt"?"核对原发布回执":"按原请求重试";
     fireEvent.click(await screen.findByRole("button",{name:action}));
   }
   const check=await screen.findByRole("button",{name:"重新核对权限"});
-  expect(screen.getByRole("alert")).toHaveTextContent(target==="login"?/登录/:/权限/);
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
   expect(screen.queryByText(/发布结果尚未确认/)).toBeNull();
   expect(sessionStorage.getItem(storageKey)).toEqual(JSON.stringify(intent));
-  if(target==="publish") {
+  if(target==="publish" && code==="PERMISSION_DENIED") {
     expect(screen.getByRole("button",{name:"按原请求重试"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"核对原发布回执"})).toBeEnabled();
   }else{
@@ -152,7 +165,7 @@ it.each(["price","history","receipt","publish","login"])("blocks a denied %s ope
   expect(refresh).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole("button",{name:"核对原发布回执"}));
   await screen.findByText(/发布回执 receipt-recovered/);
-  expect(posts).toBe(["publish","login"].includes(target)?1:0);
+  expect(posts).toBe(target==="publish"?1:0);
   expect(receipts).toBe(target==="receipt"?2:1);
   expect(sessionStorage.getItem(storageKey)).toBeNull();
   client.clear();
