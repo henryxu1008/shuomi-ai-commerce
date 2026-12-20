@@ -2048,6 +2048,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if googleTitle {
 		// Four calls: 20 input + 2*(10 visible + 4 thought) output points each.
 		require.EqualValues(t, 192, usage.Quantity)
+		assertGoogleTitleUsage(t, f.owner, ledger)
 	} else {
 		require.EqualValues(t, 160, usage.Quantity)
 	}

@@ -60,6 +60,10 @@ func TestGoogleSharedExecutorPreservesThoughtUsageAndUnknown(t *testing.T) {
 	}{
 		{"completed", "completed", text, googleTestUsage, true, aicapability.InvocationSucceeded, ""},
 		{"incomplete", "incomplete", text, googleTestUsage, true, aicapability.InvocationUsageObservedFailed, ""},
+		{"cache charged at full input", "completed", text, strings.TrimSuffix(googleTestUsage, "}") + `,"total_cached_tokens":2}`, true, aicapability.InvocationSucceeded, ""},
+		{"reference tariff", "completed", text, googleTestUsage, true, aicapability.InvocationSucceeded, ""},
+		{"inconsistent total", "completed", text, strings.Replace(googleTestUsage, "14", "13", 1), false, "", ""},
+		{"tool usage", "completed", text, strings.Replace(googleTestUsage, `"total_tool_use_tokens":0`, `"total_tool_use_tokens":1`, 1), false, "", ""},
 		{"non text", "completed", `[{"type":"model_output","content":[{"type":"image","uri":"https://example.test/x.png","mime_type":"image/png"}]}]`, googleTestUsage, false, "", ""},
 		{"tool step", "completed", `[{"type":"function_call","name":"unknown","arguments":{}},{"type":"model_output","content":[{"type":"text","text":"hello"}]}]`, googleTestUsage, false, "", ""},
 		{"missing thoughts", "completed", text, `{"total_input_tokens":3,"total_output_tokens":4,"total_tokens":7,"total_tool_use_tokens":0}`, false, "", ""},
@@ -92,6 +96,9 @@ func TestGoogleSharedExecutorPreservesThoughtUsageAndUnknown(t *testing.T) {
 			}))
 			defer server.Close()
 			profile := googleTestProfile()
+			if tc.name == "reference tariff" {
+				profile.OfficialTariff.UsageVersion = aicapability.ReferenceTextTotalsV1
+			}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: aicapability.OperationProductAgentDecision,
 				AgentRunID: "run", InvocationID: "inv", System: "system", Prompt: "prompt", Profile: profile}
 			quote, err := aicapability.QuoteText(input)
@@ -110,6 +117,12 @@ func TestGoogleSharedExecutorPreservesThoughtUsageAndUnknown(t *testing.T) {
 				require.Equal(t, tc.outcome, fact.Outcome)
 				require.Equal(t, 3, fact.PromptTokens)
 				require.Equal(t, 11, fact.CompletionTokens)
+				require.Equal(t, 14, fact.TotalTokens)
+				want := &aicapability.BillableModelUsage{MappingVersion: profile.OfficialTariff.UsageVersion, Complete: true, InputText: 3, OutputText: 11}
+				require.Equal(t, want, fact.BillableUsage)
+				require.Equal(t, want, output.Usage.BillableUsage)
+				_, chargeErr := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)
+				require.NoError(t, chargeErr)
 				require.Equal(t, "interaction-1", fact.ProviderRequestID)
 				require.True(t, output.Usage.Known)
 				if tc.outcome == aicapability.InvocationSucceeded {
@@ -121,9 +134,15 @@ func TestGoogleSharedExecutorPreservesThoughtUsageAndUnknown(t *testing.T) {
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Len(t, ledger.records, 1, "unpriceable output must leave only the original dispatch fact")
 			}
+			beforeReplay := len(ledger.records)
 			_, err = executor.Generate(context.Background(), input, quote, nil)
 			require.ErrorIs(t, err, ErrOutcomeUnknown)
 			require.EqualValues(t, 1, sends.Load(), "same invocation cannot send again")
+			// The spy records even rejected claims. A replay cannot add a terminal fact.
+			for _, attempt := range ledger.records[beforeReplay:] {
+				require.Equal(t, aicapability.InvocationDispatched, attempt.Outcome)
+				require.Nil(t, attempt.BillableUsage)
+			}
 		})
 	}
 }
