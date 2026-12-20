@@ -17,3 +17,7 @@ it("retains large file bytes through navigation and keeps a blocking marker afte
 it("refuses a marker that changes a versioned progress command into a create",()=>{
  expect(toolPendingSchema.safeParse({path:"requests",key:crypto.randomUUID(),revision:"1",digest:"a".repeat(64)}).success).toBe(false);
 });
+it("rejects noncanonical aliases of the original tool route before displaying a command",()=>{
+ const intent={path:"activations/../activations/product-acquisition",key:crypto.randomUUID(),absent:true,digest:"a".repeat(64),body:'{"enabled":true}'};
+ expect(toolPendingSchema.safeParse(intent).success).toBe(false);
+});

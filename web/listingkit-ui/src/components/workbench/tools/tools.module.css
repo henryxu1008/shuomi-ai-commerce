@@ -601,6 +601,15 @@
   justify-content: space-between;
   gap: 12px;
 }
+.original {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.original > button, .original > a { justify-self: start; }
+.original > a { color: var(--primary); text-decoration: underline; }
+.original .multiline { white-space: pre-wrap; }
 .formGrid {
   grid-template-columns: minmax(0, 780fr) minmax(0, 350fr);
 }

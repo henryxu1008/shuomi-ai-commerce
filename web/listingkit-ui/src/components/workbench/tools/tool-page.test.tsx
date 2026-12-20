@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ToolPage } from "./tool-page";
+import { freezeToolIntent } from "./pending";
 const navigation = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 const switchGuards = vi.hoisted(() => new Set<() => boolean>());
@@ -196,6 +197,8 @@ beforeEach(() => {
   vi.unstubAllGlobals();
   switchGuards.clear();
   navigation.push.mockReset();
+  context.user.id = "actor";
+  context.retry.mockReset().mockResolvedValue({user:context.user, effectiveOrganizationId:"org-a"});
   context.effectiveOrganization = { id: "org-a", name: "A企业" };
 });
 const mount = (
@@ -360,9 +363,207 @@ it("unknown response retains its original key through remount", async () => {
   await screen.findByRole("button", { name: "重试原操作" });
   first.unmount();
   mount("official");
-  fireEvent.click(await screen.findByRole("button", { name: "重试原操作" }));
+  const retry = await screen.findByRole("button", { name: "重试原操作" });
+  const summary = retry.closest('[role="status"]')!;
+  for (const text of ["A企业", "启用", "商品采集插件", "可能", "不会安装"]) expect(summary).toHaveTextContent(text);
+  expect(keys).toHaveLength(1);
+  fireEvent.click(retry);
   await waitFor(() => expect(keys).toHaveLength(2));
   expect(keys[0]).toBe(keys[1]);
+});
+
+const retryName = { name: "重试原操作" };
+const toolSlot = "resource.pending:" + JSON.stringify(["actor", "org-a", "tool-market", "enterprise"]);
+const progressSlot = "resource.pending:" + JSON.stringify(["actor", "", "tool-market", "platform"]);
+const requestId = "aa1043df-c64c-499d-9c99-57598f7bff18", now = "2026-10-09T00:00:00Z";
+
+it("confirms the original disable from either list even after removal, gated by current authority", async () => {
+  const writes: {path: string; body: unknown; key: string | null; version: string | null}[] = [];
+  let allowed = true;
+  const active = {...tool, activation:{toolId: tool.id, enabled:true, revision:"7", updatedAt:now}};
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (init.method === "PUT") {
+      const headers = new Headers(init.headers);
+      writes.push({path, body:init.body, key:headers.get("Idempotency-Key"), version:headers.get("If-Match")});
+      if (writes.length === 1) throw new Error("lost");
+      return Response.json({commandId:writes[0].key, operation:"activation", id:tool.id, revision:"8", committedAt:now});
+    }
+    return Response.json({tools:path.endsWith("/mine") ? writes.length ? [] : [active] : [tool], canManage:allowed, canCustomize:true});
+  }));
+  const first = mount("mine");
+  fireEvent.click(await screen.findByRole("button", {name:"从清单停用"}));
+  await screen.findByRole("button", retryName);
+  first.unmount();
+  allowed = false;
+  const denied = mount("official");
+  await screen.findByRole("button", {name:"立即启用"});
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  denied.unmount();
+  allowed = true;
+  const page = mount("mine");
+  await screen.findByText("当前企业尚未启用工具");
+  const original = (await screen.findByRole("button", retryName)).closest('[role="status"]')!;
+  for (const text of ["停用", "商品采集插件", "版本 7", "可能", "不会卸载"]) expect(original).toHaveTextContent(text);
+  page.navigate("official");
+  const retry = await screen.findByRole("button", retryName);
+  expect(retry.closest('[role="status"]')).toHaveTextContent("停用");
+  expect(writes).toHaveLength(1);
+  fireEvent.click(retry);
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[0].version).toBe('"7"');
+  expect(JSON.parse(String(writes[0].body))).toEqual({enabled:false});
+  expect(writes[1]).toEqual(writes[0]);
+  await waitFor(() => expect(sessionStorage.getItem(toolSlot)).toBeNull());
+});
+
+it("keeps a pending demand private on other pages and binds retry to its authorized form and exact files", async () => {
+  const body = JSON.stringify({...fullDemand, title:"企业专属需求", kind:"OUTPUT", description:"原始说明", files:[{name:"sample.txt", data:btoa("private file")}]});
+  const intent = {key: crypto.randomUUID(), path:"requests", absent:true, body};
+  sessionStorage.setItem(toolSlot, JSON.stringify(await freezeToolIntent(toolSlot, intent)));
+  const writes: RequestInit[] = [];
+  let allowed = false;
+  vi.stubGlobal("fetch", vi.fn(async (_path: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      writes.push(init);
+      return Response.json({commandId:intent.key, operation:"create", id:requestId, revision:"1", committedAt:now});
+    }
+    return Response.json({tools:[tool], canManage:true, canCustomize:allowed});
+  }));
+  const page = mount("official");
+  await screen.findByRole("button", {name:"立即启用"});
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("企业专属需求");
+  page.navigate("submit");
+  await screen.findByText(/当前成员没有提交工具定制需求的权限/);
+  expect(document.body).not.toHaveTextContent("企业专属需求");
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  page.unmount();
+  allowed = true;
+  context.user.id = "another";
+  const other = mount("submit");
+  await waitFor(() => expect(screen.getByRole("button", {name:"提交定制需求"})).toBeEnabled());
+  expect(document.body).not.toHaveTextContent("企业专属需求");
+  other.unmount();
+  context.user.id = "actor";
+  const form = mount("official");
+  await screen.findByRole("link", {name:"返回提交需求页面"});
+  expect(document.body).not.toHaveTextContent("企业专属需求");
+  form.navigate("submit");
+  const retry = await screen.findByRole("button", retryName);
+  const original = retry.closest('[role="status"]')!;
+  for (const text of ["A企业", "企业专属需求", "其他", "商品管理", "已同意", "1 份", "可能提交"]) expect(original).toHaveTextContent(text);
+  for (const text of [fullDemand.contactName, fullDemand.contactMethod, btoa("private file")]) expect(original).not.toHaveTextContent(text);
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(retry);
+  await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/workbench/tools/custom/progress?request="+requestId));
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toBe(body);
+  expect(new Headers(writes[0].headers).get("Idempotency-Key")).toBe(intent.key);
+  expect(new Headers(writes[0].headers).get("If-None-Match")).toBe("*");
+});
+
+it("reveals a pending specialist note only after reading the matching request, even at a later final stage", async () => {
+  context.effectiveOrganization = null;
+  const path = "admin/requests/" + requestId + "/progress";
+  const body = JSON.stringify({stage:"CLOSED", note:"人工确认终止"});
+  const intent = {key:crypto.randomUUID(), path, revision:"3", body};
+  sessionStorage.setItem(progressSlot, JSON.stringify(await freezeToolIntent(progressSlot, intent)));
+  const a = {...fullRequest,id:requestId,organizationId:"customer-a",kind:"DATA",title:"原客户资料",description:"采集",stage:"CLOSED",revision:"4",createdAt:now,updatedAt:now};
+  const b = {...a,id:crypto.randomUUID(),title:"其他客户",organizationId:"customer-b",stage:"SUBMITTED"};
+  const reads = Promise.withResolvers<Response>();
+  const writes: RequestInit[] = [];
+  let denied = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      expect(url).toBe("/api/tool-market/" + path);
+      writes.push(init);
+      if (writes.length === 1) return Response.json({code:"FORBIDDEN"}, {status:403});
+      return Response.json({commandId:intent.key, operation:"progress", id:a.id, revision:"4", committedAt:now});
+    }
+    if (url.endsWith(a.id)) {
+      if (denied) return Response.json({code:"FORBIDDEN"},{status:403});
+      return writes.length ? Response.json({request:a,events:[],nextEventsBefore:""}) : reads.promise;
+    }
+    if (url.endsWith(b.id)) return Response.json({request:b,events:[],nextEventsBefore:""});
+    return Response.json({items:[summary(b)], nextCursor:""});
+  }));
+  const wrong = mount("admin", b.id);
+  await screen.findByLabelText("处理阶段");
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("人工确认终止");
+  fireEvent.click(await screen.findByRole("button", {name:"查看原需求"}));
+  await screen.findByText(/当前身份没有操作权限/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("人工确认终止");
+  wrong.unmount();
+  denied = false;
+  mount("admin", a.id);
+  await screen.findByText("正在读取原需求与进度");
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  reads.resolve(Response.json({request:a,events:[],nextEventsBefore:""}));
+  const retry = await screen.findByRole("button", retryName);
+  for (const text of ["customer-a", "原客户资料", "版本 3", "关闭", "人工确认终止", "可能"]) expect(retry.closest('[role="status"]')).toHaveTextContent(text);
+  expect(writes).toHaveLength(0);
+  fireEvent.click(retry);
+  const confirm = await screen.findByRole("button", {name:"重新确认身份与权限"});
+  expect(document.body).not.toHaveTextContent(/原客户资料|人工确认终止|customer-a/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(progressSlot)).toBeTruthy();
+  denied = true;
+  fireEvent.click(confirm);
+  await screen.findByText(/当前身份没有操作权限/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("人工确认终止");
+  expect(writes).toHaveLength(1);
+  denied = false;
+  // Re-open with a new response, including when the server already closed the request.
+  const retryRead = await screen.findByRole("button", {name:"重新读取原需求"});
+  fireEvent.click(retryRead);
+  fireEvent.click(await screen.findByRole("button", retryName));
+  await waitFor(() => expect(sessionStorage.getItem(progressSlot)).toBeNull());
+  expect(writes).toHaveLength(2);
+  for (const write of writes) {
+    expect(write.body).toBe(body);
+    expect(new Headers(write.headers).get("If-Match")).toBe('"3"');
+    expect(new Headers(write.headers).get("Idempotency-Key")).toBe(intent.key);
+  }
+});
+
+it.each([
+  [401, "AUTHENTICATION_REQUIRED"], [403, "FORBIDDEN"],
+  [409, "ORGANIZATION_CONTEXT_CHANGED"], [409, "IDENTITY_CONTEXT_CHANGED"],
+] as const)("removes pending demand details after %s %s and rereads authority before offering retry", async (status, code) => {
+  const intent = {key:crypto.randomUUID(),path:"requests",absent:true,
+    body:JSON.stringify({...fullDemand, title:"未决名称", kind:"DATA", description:"未决说明"})};
+  const original = JSON.stringify(await freezeToolIntent(toolSlot, intent));
+  sessionStorage.setItem(toolSlot, original);
+  let allowed = true, writes = 0;
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      writes++;
+      return Response.json({code}, {status});
+    }
+    return Response.json({tools:[tool], canManage:true, canCustomize:allowed});
+  }));
+  const page = mount("submit");
+  fireEvent.click(await screen.findByRole("button", retryName));
+  const confirm = await screen.findByRole("button", {name:"重新确认身份与权限"});
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("未决名称");
+  expect(screen.queryByLabelText("手机或微信 *")).not.toBeInTheDocument();
+  expect(sessionStorage.getItem(toolSlot)).toBe(original);
+  allowed = false;
+  fireEvent.click(confirm);
+  await screen.findByText(/当前成员没有提交工具定制需求的权限/);
+  expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent("未决名称");
+  page.unmount();
+  allowed = true;
+  mount("submit");
+  await screen.findByRole("button", retryName);
+  expect(writes).toBe(1);
+  expect(sessionStorage.getItem(toolSlot)).toBe(original);
 });
 
 it("allows switching after an unknown outcome and retries only the restored original scope", async () => {
