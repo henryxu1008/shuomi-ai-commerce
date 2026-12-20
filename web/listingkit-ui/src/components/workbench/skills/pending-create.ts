@@ -6,6 +6,8 @@ import { pendingPayloadDigest } from "../resources/pending-payload";
 export type SkillIntent = {
   path: string;
   payload: unknown;
+  // Display only. Never send this text or store it in the create marker.
+  summary?: string;
   key: string;
   revision?: string;
   method: "POST" | "PUT";

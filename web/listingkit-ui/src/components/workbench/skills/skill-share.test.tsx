@@ -27,10 +27,10 @@ function noDecision(){
  expect(screen.queryByRole("button",{name:approve})).toBeNull();
  expect(screen.queryByRole("button",{name:"拒绝申请"})).toBeNull();
 }
-function serve(read:(url:string)=>Promise<Response>|Response){
+function serve(read:(url:string)=>Promise<Response>|Response,unknown=false){
  const writes:string[]=[];
  vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
-  if(init.method==="POST"){writes.push(url);return Response.json({code:"SKILL_FORBIDDEN"},{status:403})}
+  if(init.method==="POST"){writes.push(url);if(unknown)return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});return Response.json({code:"SKILL_FORBIDDEN"},{status:403})}
   if(url.endsWith("/info"))return Response.json(info);
   if(url.endsWith("/admission"))return Response.json({policy:{allowPersonal:false,revision:"0"},canConfigure:true});
   if(url.includes("/shares"))return read(url);
@@ -107,4 +107,46 @@ it("does not offer approval when the current context cannot configure skills",as
  render(<SkillManager scope={{userId:"admin",organizationId:"org-a"}} home="organization" presentation="page" canConfigure={false}/>);
  await waitFor(()=>expect(screen.getByRole("button",{name:"刷新列表"})).toBeEnabled());
  expect(screen.getByRole("button",{name:"待审批的个人提交"})).toBeDisabled();
+});
+it("personal sharing preserves consent and the same key after dismissal, lost response and a denied retry",async()=>{
+ const writes:{url:string;key:string|null;body:unknown}[]=[];
+ const item={version:v,canUse:true,canCopy:true,canExport:false,canEdit:true,canPublish:true};
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+  if(url.endsWith("/info"))return Response.json(info);
+  if(url.endsWith("/versions"))return Response.json({items:[v]});
+  if(url.endsWith("/versions/2"))return Response.json(item);
+  if(init.method==="POST"){writes.push({url,key:new Headers(init.headers).get("Idempotency-Key"),body:JSON.parse(String(init.body))});if(writes.length===2)return Response.json({code:"SKILL_FORBIDDEN"},{status:403});return Response.json({code:"OUTCOME_UNKNOWN"},{status:503})}
+  return Response.json({items:[item],nextCursor:""})
+ }));
+ render(<SkillManager scope={{userId:"user",organizationId:"org-a"}} home="personal" presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:/原客户商品方法/}));
+ const dialog=await screen.findByRole("dialog");
+ fireEvent.click(within(dialog).getByRole("checkbox"));
+ fireEvent.click(within(dialog).getByRole("button",{name:"提交指定版本给当前企业"}));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent(dialog,new Event("cancel",{cancelable:true}));
+ expect(screen.queryByRole("dialog")).toBeNull();
+ const retry=screen.getByRole("button",{name:"核实原操作"});
+ for(const label of ["原客户商品方法","org-a","同意","独立副本","v2",id])expect(retry.parentElement).toHaveTextContent(label);
+ expect(retry.parentElement).not.toHaveTextContent(v.package.files[0].text);
+ expect(sessionStorage.length).toBe(0);
+ fireEvent.click(retry);await waitFor(()=>expect(writes.length).toBe(2));
+ expect(writes[1]).toEqual(writes[0]);
+ expect(writes[1].body).toMatchObject({consent:true,skillId:id,version:2});
+ await screen.findByText("当前身份无权操作该技能。");
+ fireEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(writes).toEqual([writes[0],writes[0],writes[0]]));
+});
+
+it("can verify the original decision without retaining private contents",async()=>{
+ const writes=serve(url=>url.endsWith(sid)?Response.json(v):pending(),true);
+ render(team());
+ fireEvent.click((await list())[0]);
+ fireEvent.click(await screen.findByRole("button",{name:approve}));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ noDecision();
+ for(const label of [sid,"user","org-a","批准","v2"])expect(retry.parentElement).toHaveTextContent(label);
+ fireEvent.click(retry);
+ await waitFor(()=>expect(writes).toHaveLength(2));
+ expect(writes[1]).toBe(writes[0]);
 });
