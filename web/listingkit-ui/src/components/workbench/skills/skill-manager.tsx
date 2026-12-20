@@ -8,9 +8,9 @@ import {skillRequest,skillError,SkillError,type SkillScope} from "@/lib/api/skil
 import * as s from "@/lib/contracts/skill";
 import {skillLaunchHref} from "@/lib/contracts/skill-launch";
 import {ResourceDialog} from "../resources/resource-dialog";
+import {hasPendingCreate, retainCreate, type SkillIntent as Intent} from "./pending-create";
 import styles from "./skills.module.css";
 const example="---\nname: product-title-normalization\ndescription: Normalize and translate product titles using saved product facts.\n---\n# Product title normalization\nUse only saved product facts. Keep supported brand, model, material and measurements.\nTranslate to the selected language and remove repeated promotional words.\nDo not invent brands, certifications, sales, profit or missing specifications.\nWhen required facts are missing, return unresolved questions instead of a usable title.\nReturn the original required structured candidate; change only the selected title.\n";
-type Intent={path:string;payload:unknown;key:string;revision?:string;method:"POST"|"PUT"};
 const states:Record<string,string>={DRAFT:"草稿",READY:"已发布",ENABLED:"已启用",DISABLED:"已停用",REVOKED:"已撤销"};
 const skillName=(v:s.SkillVersion)=>v.package.displayName||v.package.name;
 const imageBriefMissing=(v:s.SkillVersion)=>v.package.target==="product-image"&&!(v.package.files??[]).some(f=>f.path==="references/visual-brief.md"&&f.text.trim()&&new TextEncoder().encode(f.text).length<=4096);
@@ -38,6 +38,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  const [editing,setEditing]=useState(false),[files,setFiles]=useState<z.infer<typeof s.skillFileSchema>[]>([]),[allowCopy,setCopy]=useState(false),[allowExport,setExport]=useState(false),[busy,setBusy]=useState(false),[failure,setFailure]=useState(""),[message,setMessage]=useState(""),[pending,setPending]=useState<Intent|null>(null),[consent,setConsent]=useState(false);
  const [shares,setShares]=useState<z.infer<typeof s.skillShareSchema>[]>([]),[preview,setPreview]=useState<{share:z.infer<typeof s.skillShareSchema>;version:s.SkillVersion}|null>(null),[policy,setPolicy]=useState<z.infer<typeof s.skillAdmissionSchema>|null>(null);
  const [organizationCanCreate,setOrganizationCanCreate]=useState(false);
+ const [retainedCreate,setRetainedCreate]=useState(false);
  const headingRef=useRef<HTMLHeadingElement>(null), editorTitleRef=useRef<HTMLHeadingElement>(null), errorRef=useRef<HTMLParagraphElement>(null), versionReadFailed=useRef(false), skillTrigger=useRef<HTMLButtonElement>(null), detailWasOpen=useRef(false), closeDetailRequested=useRef(false), recoveryRef=useRef<HTMLButtonElement>(null);
  const [guided,setGuided]=useState(false),[guide,setGuide]=useState({name:"product-title-normalization",displayName:"",target:"product-title",visualBrief:"",description:"Normalize and translate product titles using saved product facts.",body:example.split("\n---\n")[1]});
  const importedBrief=useRef(false);
@@ -48,6 +49,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  function switchSpace(next:s.SkillSpace){if(next!==space){setPurpose("all");setSearch("");setSpace(next)}}
  const readPage=useCallback(async(cursor="")=>{
   request.current?.abort();const c=new AbortController();request.current=c;setBusy(true);setFailure("");setSelected(null);setEditing(false);setPreview(null);setShares([]);setOrganizationCanCreate(false);
+  setRetainedCreate(hasPendingCreate(scope,space));
   try{const [configuration,page,organizationInfo]=await Promise.all([skillRequest(scope,`${space}/info`,s.skillInfoSchema,{signal:c.signal}),skillRequest(scope,`${space}?limit=20${cursor?`&cursor=${cursor}`:""}`,s.skillPageSchema,{signal:c.signal}),space==="official"&&scope.organizationId?skillRequest(scope,"organization/info",s.skillInfoSchema,{signal:c.signal}).catch(()=>null):Promise.resolve(null)]);const loaded=[...page.items],seen=cursor&&presentation==="page"?new Set(cursorHistory.current):new Set<string>();if(seen.has(cursor))throw new SkillError("SKILL_UNAVAILABLE");seen.add(cursor);let nextCursor=page.nextCursor;for(let i=1;presentation==="page"&&nextCursor&&i<5;i++){if(seen.has(nextCursor))throw new SkillError("SKILL_UNAVAILABLE");seen.add(nextCursor);const following=await skillRequest(scope,`${space}?limit=20&cursor=${encodeURIComponent(nextCursor)}`,s.skillPageSchema,{signal:c.signal});loaded.push(...following.items);nextCursor=following.nextCursor}if(nextCursor&&seen.has(nextCursor))throw new SkillError("SKILL_UNAVAILABLE");if(c.signal.aborted||!active.current)return;cursorHistory.current=seen;setInfo(configuration);setItems(previous=>presentation==="page"&&cursor?[...previous,...loaded.filter(item=>!previous.some(old=>old.version.skill.id===item.version.skill.id))]:loaded);setNext(nextCursor);setOrganizationCanCreate(organizationInfo?.available===true&&organizationInfo.canCreate);if(space==="personal"&&initialSkillId&&!initialSkillRead.current&&!cursor){
        initialSkillRead.current=true;
        const [value,history]=await Promise.all([skillRequest(scope,`personal/${initialSkillId}/versions/1`,s.skillProjectionSchema,{signal:c.signal}),skillRequest(scope,`personal/${initialSkillId}/versions`,s.skillVersionsSchema,{signal:c.signal})]);
@@ -63,9 +65,31 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  function edit(v?:s.SkillProjection){const freshOfficial=maintenance&&space==="official"&&!v;importedBrief.current=false;setSelected(v??null);setFiles(v?.version.package.files??[{path:"SKILL.md",text:freshOfficial?'---\nname: ""\ndescription: ""\nmetadata:\n  listingkit-method-v1: "product-title"\n  listingkit-display-name: ""\n---\n':example}]);setGuided(!v);setGuide(freshOfficial?{name:"",displayName:"",target:"product-title",visualBrief:"",description:"",body:""}:{name:"product-title-normalization",displayName:"",target:"product-title",visualBrief:"",description:"Normalize and translate product titles using saved product facts.",body:example.split("\n---\n")[1]});setCopy(v?.version.allowCopy??freshOfficial);setExport(v?.version.allowExport??freshOfficial);setEditing(true);setMessage("");setFailure("");setPreview(null)}
  async function validate(){if(maintenance&&guided&&guide.target==="product-image"&&(!guide.visualBrief.trim()||new TextEncoder().encode(guide.visualBrief).length>4096)){setFailure("请填写图片生成说明，内容不能超过 4 KB。");return}setBusy(true);setFailure("");try{const p=s.skillInputSchema.parse({files,allowCopy,allowExport});const r=await skillRequest(scope,`${space}/validate`,s.skillValidationSchema,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p)});if(active.current)setMessage(maintenance?(guided?"格式检查通过。":"格式检查通过。保存草稿后请确认用途及图片生成说明。"):`格式检查通过 · ${r.fileCount} 个文件；尚未测试模型质量。`)}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
  async function mutate(intent:Intent,schema:z.ZodType=s.skillReceiptSchema){
-  if(busy)return;const c=new AbortController();request.current=c;setBusy(true);setFailure("");setPending(intent);
-  try{await skillRequest(scope,intent.path,schema,{method:intent.method,headers:{"Content-Type":"application/json","Idempotency-Key":intent.key,...(intent.revision!==undefined?{"If-Match":`"${intent.revision}"`}:{})},body:JSON.stringify(intent.payload),signal:c.signal});if(!active.current)return;setPending(null);setMessage("操作已保存，请读取当前版本。");await readPage()}
-  catch(e){if(active.current){setFailure(skillError(e));if(!(e instanceof SkillError&&e.unknown))setPending(null)}}finally{if(active.current)setBusy(false)}
+  if(busy||pending&&intent!==pending)return;
+  const c=new AbortController();
+  request.current=c;setBusy(true);setFailure("");setMessage("");
+  let marker:Awaited<ReturnType<typeof retainCreate>>;
+  try{
+   try{marker=await retainCreate(scope,intent,!!pending,c.signal)}
+   catch{
+    if(!c.signal.aborted)setFailure("无法核实或保存原请求编号，尚未提交。请检查浏览器存储后再试。");
+    return;
+   }
+   if(c.signal.aborted)return;
+   const command=marker?{...intent,key:marker.key}:intent;
+   setPending(command);
+   await skillRequest(scope,command.path,schema,{method:command.method,headers:{"Content-Type":"application/json","Idempotency-Key":command.key,...(command.revision!==undefined?{"If-Match":`"${command.revision}"`}:{})},body:JSON.stringify(command.payload),signal:c.signal});
+   if(c.signal.aborted||!active.current)return;
+   marker?.clear();
+   setPending(null);setMessage("操作已保存，请读取当前版本。");await readPage();
+  }catch(e){
+   if(c.signal.aborted||!active.current)return;
+   setFailure(skillError(e));
+   if(!marker?.replay&&e instanceof SkillError&&!e.unknown){
+    try{marker?.clear()}catch{setFailure("暂时无法核对原请求编号，请检查浏览器存储后再试。");return}
+    setPending(null);
+   }
+  }finally{if(active.current&&request.current===c)setBusy(false)}
  }
  const command=(path:string,payload:unknown,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema)=>void mutate({path,payload,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
  async function importFiles(input:FileList|null,reference:boolean){
@@ -86,7 +110,9 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  const availablePurposes=(["product-title","product-image","chat-text"] as const).filter(target=>items.some(item=>(item.version.package.target??"product-title")===target));
  const effectivePurpose=purpose!=="all"&&!availablePurposes.includes(purpose)?"all":purpose;
  const shown=items.filter(item=>(effectivePurpose==="all"||(item.version.package.target??"product-title")===effectivePurpose)&&skillName(item.version).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
- const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}{pending&&!busy&&<div className={styles.notice}><p>操作结果尚未确认，请重试以核实。</p><Button ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
+ const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}
+  {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在本标签页用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
+  {pending&&!busy&&<div className={styles.notice}><p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p><Button ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
  const content=<>
   {presentation==="page"?<header className={styles.pageToolbar}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?(maintenance?"官方模板列表":"模板目录"):home==="personal"?"个人技能列表":"团队技能列表"}</h2></div><div className={styles.toolbarActions}>{refreshAction}{createAction}{sharesAction}</div></header>:<>
    <header className={styles.actions}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?"官方模板":home==="personal"?"我的技能":"团队技能"}</h2><p>保存可复用的方法；执行使用现有智能体的权限、预算与审核。</p></div><Button variant="outline" onClick={onClose}>关闭</Button></header>
