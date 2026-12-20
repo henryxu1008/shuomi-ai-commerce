@@ -452,7 +452,7 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		}
 		return a.store.CheckAuthoringBase(gateCtx, scope, row)
 	}
-	output, err := a.authoring.executor.GenerateWithGates(bounded, in, quote, func(raw string) error {
+	output, err := a.authoring.executor.GenerateWithGates(governed.WithSkillFence(bounded), in, quote, func(raw string) error {
 		_, err := parseAuthoredSkillDraft(raw, row.FormatVersion, authoredTarget(row.SkillVersion))
 		logAuthoringDraftRejection(bounded, a.authoring.executor.Logger, row.InvocationID, err)
 		return err
@@ -464,6 +464,10 @@ func (a *aiWorkbenchApplication) generateSkillAuthoring(ctx context.Context, sco
 		if err != nil {
 			return nil, err
 		}
+		// Post-lock reads may share the Skill pool. Bound them without
+		// shortening the authorization held across a successful handoff.
+		gateCtx, cancel := context.WithTimeout(gateCtx, time.Second)
+		defer cancel()
 		if err := a.store.AuthoringDispatch(gateCtx, scope, row); err != nil {
 			release()
 			return nil, err

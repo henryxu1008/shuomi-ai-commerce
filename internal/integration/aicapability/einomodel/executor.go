@@ -41,6 +41,52 @@ type InvocationLedger interface {
 	aicapability.InvocationUsageReservation
 }
 
+type InvocationTerminalReserver interface {
+	ReserveInvocationTerminal(context.Context, string, string) (context.Context, func(), error)
+}
+
+// Each guarded dispatch owns its terminal context. It never reaches the
+// transport. Failed acquisition leaves the original no-send path intact.
+type terminalWriter struct {
+	ctx     context.Context
+	release func()
+}
+
+func (w *terminalWriter) reserve(ctx context.Context, ledger InvocationLedger, fact aicapability.InvocationRecord) error {
+	pooled, ok := ledger.(InvocationTerminalReserver)
+	if !ok {
+		// Non-database ledgers have no pool to reserve. The production
+		// ProductAgentInvocationLedger requires the reservation interface.
+		if locked, _ := ctx.Value(skillFenceKey{}).(bool); locked {
+			return ErrNotDispatched
+		}
+		return nil
+	}
+	reserved, release, err := pooled.ReserveInvocationTerminal(ctx, fact.TenantID, fact.InvocationID)
+	if err != nil {
+		return ErrNotDispatched
+	}
+	w.ctx, w.release = reserved, release
+	if !dispatchContextActive(ctx) {
+		return ErrNotDispatched
+	}
+	return nil
+}
+
+func (w *terminalWriter) close() {
+	if w.release != nil {
+		w.release()
+	}
+}
+
+type skillFenceKey struct{}
+
+// WithSkillFence identifies a final gate that keeps a Skill transaction
+// open across the provider call. Its own reads can contend with that lock.
+func WithSkillFence(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skillFenceKey{}, true)
+}
+
 // StrictProductPlanningProfile selects current strict bounds without changing the base route.
 func (r QualifiedRoute) StrictProductPlanningProfile() (aicapability.ModelProfile, bool) {
 	bounds, p := r.strictProductPlanningBounds, r.Profile
@@ -464,7 +510,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 	}
 	var cleanup func()
+	writer := terminalWriter{ctx: ctx}
+	skillFence, _ := ctx.Value(skillFenceKey{}).(bool)
 	defer func() {
+		writer.close()
 		if cleanup != nil {
 			cleanup()
 		}
@@ -548,6 +597,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return policy, nil
 	}
 	guard, err := NewGuardedClient(guardCfg, baseTransport, func(gateCtx context.Context) error {
+		ctx := ctx
 		// The SDK may construct its own request context. The frozen caller bound
 		// remains authoritative at the actual guarded network handoff.
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
@@ -579,6 +629,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			cleanup, permitErr = beforeSend(ctx)
 			if permitErr != nil {
 				return permitErr
+			}
+			if skillFence {
+				// Concurrent Skill readers may occupy all remaining slots.
+				// Bound the final reads, not the transaction or the model call.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
 			}
 			// Chat images use the original enterprise deployment binding, whose
 			// implicit credential owner must also be rechecked after this gate.
@@ -628,6 +685,15 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				diagnostic.emit(ctx, "estimated_risk", "send_refused")
 				return ErrNotDispatched
 			}
+		}
+		// An ordinary request already in flight must keep its writer when
+		// another request takes a Skill lock on the same pool.
+		if skillFence && cleanup == nil {
+			return ErrNotDispatched
+		}
+		if writer.reserve(ctx, e.Ledger, record) != nil || !dispatchContextActive(gateCtx) ||
+			input.Budget.Capacity != (aicapability.TextCapacityEvidence{}) && !input.Budget.Capacity.CurrentAt(time.Now()) {
+			return ErrNotDispatched
 		}
 		return nil
 	})
@@ -719,6 +785,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
 	}
 	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedBeforeDial() {
+		if skillFence && writer.release == nil && cleanup != nil {
+			// No dispatch and no writer. Return the unused permit before
+			// recording the refusal so concurrent refusals cannot deadlock.
+			cleanup()
+			cleanup = nil
+		}
 		diagnostic.emit(ctx, "handoff", "not_dispatched")
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()
@@ -730,7 +802,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				record.ErrorCategory = category
 			}
 		}
-		if e.terminal(ctx, record) != nil {
+		if e.terminal(writer.ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		if direct {
@@ -752,7 +824,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.FinishedAt = time.Now().UTC()
 		record.LatencyMilliseconds = record.FinishedAt.Sub(now).Milliseconds()
 		record.EstimatedCostKnown = true
-		if e.terminal(ctx, record) != nil {
+		if e.terminal(writer.ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
 		return TextOutput{}, errOpenAIParameterRejected
@@ -829,7 +901,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	sum := sha256.Sum256([]byte(output.Content))
 	record.OutputHash = hex.EncodeToString(sum[:])
-	if e.terminal(ctx, record) != nil {
+	if e.terminal(writer.ctx, record) != nil {
 		return TextOutput{}, ErrOutcomeUnknown
 	}
 	if validErr != nil {

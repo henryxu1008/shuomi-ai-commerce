@@ -950,7 +950,11 @@ func (m *AgentTextModel) Decide(ctx context.Context, in agent.ModelInput) (agent
 			}
 		}, nil
 	}
-	output, err := m.executor.GenerateWithGate(p.ctx, p.text, p.quote, validate, beforeSend)
+	executionCtx := p.ctx
+	if p.skill != nil {
+		executionCtx = governed.WithSkillFence(executionCtx)
+	}
+	output, err := m.executor.GenerateWithGate(executionCtx, p.text, p.quote, validate, beforeSend)
 	if errors.Is(err, governed.ErrNotDispatched) {
 		result.Usage = agent.ObservedUsage{Known: true, Currency: p.profile.Currency, UsageOnly: p.upper.UsageOnly}
 		return result, agent.ErrModelNotDispatched

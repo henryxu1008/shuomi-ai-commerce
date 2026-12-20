@@ -159,10 +159,7 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
 	selected := cmd.WorkScope.TextSkill
-	read := func(readCtx context.Context) (skill.Version, func(), error) {
-		return a.authoring.repo.AcquireChatText(readCtx, cmd.Scope.ActorID, selected.ID, selected.Version, selected.Digest)
-	}
-	v, release, err := read(fresh)
+	v, release, err := a.authoring.repo.AcquireChatText(fresh, cmd.Scope.ActorID, selected.ID, selected.Version, selected.Digest)
 	if err != nil {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
@@ -181,7 +178,7 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 		}
 	}
 	var reply aiworkbench.PlanTerminal
-	_, err = p.text.GenerateWithGates(fresh, prepared.input, prepared.quote, func(raw string) error {
+	_, err = p.text.GenerateWithGates(governed.WithSkillFence(fresh), prepared.input, prepared.quote, func(raw string) error {
 		var err error
 		reply, err = parseTextSkillReply(raw)
 		return err
@@ -190,16 +187,10 @@ func (p *workbenchPlanner) replyWithTextSkill(ctx context.Context, cmd aiworkben
 		if err != nil {
 			return nil, err
 		}
-		releaseOfficial, err := a.authoring.repo.AcquireAuthoring(current, official.Ref())
+		release, err := a.authoring.repo.AcquireChatTextWithAuthoring(current, official.Ref(), cmd.Scope.ActorID, selected.ID, selected.Version, selected.Digest)
 		if err != nil {
 			return nil, err
 		}
-		_, releaseSkill, err := read(current)
-		if err != nil {
-			releaseOfficial()
-			return nil, err
-		}
-		release := func() { releaseSkill(); releaseOfficial() }
 		if guardBudget != nil {
 			if err := guardBudget(gateCtx); err != nil {
 				release()

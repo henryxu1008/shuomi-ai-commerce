@@ -304,7 +304,27 @@ func modelPointTerminal(fact aicapability.InvocationRecord) (int64, bool, error)
 	points, err := fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)
 	return points, false, err
 }
+
+// Use the invocation owner's connection only when both owners share a pool.
+// The resource transaction retains its own isolation and retry policy.
+func (r *GormModelInvocationRepository) forTerminal(ctx context.Context, org, id string) *GormModelInvocationRepository {
+	owner, ok := r.owner.(interface {
+		InvocationTerminalDB(context.Context, string, string, *gorm.DB) *gorm.DB
+	})
+	if !ok {
+		return r
+	}
+	db := owner.InvocationTerminalDB(ctx, org, id, r.db)
+	if db == r.db {
+		return r
+	}
+	bound, runner := *r, *r.runner
+	bound.db, runner.db, bound.runner = db, db, &runner
+	return &bound
+}
+
 func (r *GormModelInvocationRepository) SettleAIInvocationUsage(ctx context.Context, org, member, id string, total int64, at time.Time) error {
+	r = r.forTerminal(ctx, org, id)
 	fact, err := r.readFact(ctx, org, id)
 	if err != nil {
 		return err
@@ -318,6 +338,7 @@ func (r *GormModelInvocationRepository) SettleAIInvocationUsage(ctx context.Cont
 	return r.finalize(ctx, fact)
 }
 func (r *GormModelInvocationRepository) ReleaseAIInvocationUsage(ctx context.Context, org, id string) error {
+	r = r.forTerminal(ctx, org, id)
 	fact, err := r.readFact(ctx, org, id)
 	if err != nil {
 		return err

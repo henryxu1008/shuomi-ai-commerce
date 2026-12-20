@@ -884,7 +884,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.NotEmpty(t, savedRef.SavedSkill.ID)
 		ownerPool, err := f.owner.DB()
 		require.NoError(t, err)
-		ownerPool.SetMaxOpenConns(8) // The isolated owner serves both Skill leases and the final route read.
+		ownerPool.SetMaxOpenConns(4)
 		messagePath := workbenchChatBase + "/" + created.Conversation.ID + "/messages"
 		const note = "核对这条商品备注"
 		message := map[string]any{"content": note, "textSkill": savedRef.SavedSkill}
@@ -902,12 +902,53 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 
 		a.config.Limits.Tokens = originalTokens
 		messageKey := uuid.NewString()
-		require.Contains(t, string(call("POST", messagePath, messageKey, message, 200)), `"state":"COMPLETE"`)
+		// Simulate other requests taking all remaining owner connections as
+		// the provider returns, for longer than the terminal write deadline.
+		transport := app.plan.text.BaseTransport
+		require.NotNil(t, transport)
+		var saturated atomic.Bool
+		releases := make(chan func(), ownerPool.Stats().MaxOpenConnections)
+		app.plan.text.BaseTransport = acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
+			response, err := transport.RoundTrip(req)
+			if err != nil {
+				return response, err
+			}
+			stats := ownerPool.Stats()
+			for i := stats.InUse; i < stats.MaxOpenConnections; i++ {
+				held, err := ownerPool.Conn(req.Context())
+				if err != nil {
+					return nil, err
+				}
+				release := sync.OnceFunc(func() { _ = held.Close() })
+				time.AfterFunc(5*time.Second, release)
+				releases <- release
+			}
+			saturated.Store(ownerPool.Stats().InUse == stats.MaxOpenConnections)
+			return response, nil
+		})
+		resultUnderLoad := call("POST", messagePath, messageKey, message, 200)
+		app.plan.text.BaseTransport = transport
+		require.True(t, saturated.Load())
+		close(releases)
+		for release := range releases {
+			release()
+		}
+		require.Zero(t, ownerPool.Stats().InUse)
 		first, exists, err := app.store.ReplayCommand(actor, owner, created.Conversation.ID, messageKey, messageInput)
 		require.NoError(t, err)
 		require.True(t, exists)
 		originalFact, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, first.PlannerInvocationID)
 		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationSucceeded, originalFact.Outcome)
+		require.Contains(t, string(resultUnderLoad), `"state":"COMPLETE"`)
+		if !ownedRuntime {
+			reservation, err := a.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, first.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "committed", reservation.State)
+		}
+		require.JSONEq(t, string(resultUnderLoad), string(call("POST", messagePath, messageKey, message, 200)))
+		require.EqualValues(t, baseline+5, calls.Load())
+		ownerPool.SetMaxOpenConns(2)
 		a.config.Limits.Tokens = originalFact.MaximumPromptTokens + 56
 		smallerKey := uuid.NewString()
 		result := call("POST", messagePath, smallerKey, message, 200)
@@ -944,6 +985,22 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.Equal(t, "committed", reservation.State)
 		}
 
+		// With no capacity beyond the permit, fail before the network and
+		// release the original reservation using the returned connection.
+		ownerPool.SetMaxOpenConns(1)
+		noCapacity, err := app.service.Message(actor, owner, created.Conversation.ID, uuid.NewString(), messageInput)
+		require.NoError(t, err)
+		require.Equal(t, aiworkbench.PlanningFailedBeforeDispatch, noCapacity.State)
+		noSend, err := a.config.Ledger.ReadModelInvocation(ctx, owner.OrganizationID, noCapacity.PlannerInvocationID)
+		require.NoError(t, err)
+		require.Equal(t, aicapability.InvocationFailed, noSend.Outcome)
+		if !ownedRuntime {
+			reservation, err := a.points.InspectModelInvocationReservation(ctx, owner.OrganizationID, noCapacity.PlannerInvocationID)
+			require.NoError(t, err)
+			require.Equal(t, "released", reservation.State)
+		}
+		require.EqualValues(t, baseline+6, calls.Load())
+		ownerPool.SetMaxOpenConns(2)
 		pendingKey := uuid.NewString()
 		prepare, err := app.plan.Admission(actor, owner, created.Conversation.ID, messageInput)
 		require.NoError(t, err)
