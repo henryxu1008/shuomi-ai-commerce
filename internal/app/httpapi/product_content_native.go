@@ -513,7 +513,7 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 ) ([]workbenchContentUsageReceipt, error) {
 	request := run.State.Request
 	scope := agent.Scope{OrganizationID: task.Scope.OrganizationID, ActorID: task.Scope.ActorID}
-	if !request.RuntimeVersion.UsesNativeContentADK() || request.Key != task.ExecutionRequestKey ||
+	if request.Key != task.ExecutionRequestKey ||
 		run.State.Scope != scope || !agent.ValidID(run.State.RunID) || request.ConfigurationSnapshotRef != task.ConfigurationSnapshotRef ||
 		request.WorkbenchContextRef != task.WorkbenchContextRef || request.Binding.ContextID != task.OperationID ||
 		request.Binding.ProductKey != task.ProductKey || request.Binding.TargetPlatform != task.TargetPlatform {
@@ -535,6 +535,9 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 	if frozen != request {
 		return nil, aiworkbench.ErrUnavailable
 	}
+	if !request.RuntimeVersion.UsesNativeContentADK() {
+		return a.readUncertainDecisionUsage(ctx, identity, task, run.State)
+	}
 	owner, ok := a.config.Ledger.(interface {
 		ReadProductContentRunInvocations(context.Context, string, string, string, string, string) ([]aicapability.InvocationRecord, error)
 	})
@@ -551,6 +554,49 @@ func (a *productAgentApplication) readWorkbenchContentUsage(ctx context.Context,
 		if entry.UsageKnown {
 			entry.SettlementConfirmed = a.points.ConfirmDirectModelSettlement(ctx, scope.OrganizationID, fact.InvocationID) == nil
 			if entry.SettlementConfirmed {
+				entry.Tokens = fact.TotalTokens
+			}
+		}
+		receipts = append(receipts, entry)
+	}
+	return receipts, nil
+}
+
+type productDecisionRunReader interface {
+	ReadProductDecisionRunInvocations(context.Context, string, string, string, string, aicapability.Operation) ([]aicapability.InvocationRecord, error)
+}
+
+// A missing final checkpoint may leave no invocation ID in Run history.
+// Only settled original calls contribute tokens. These receipts never grant
+// permission to resume, retry or settle.
+func (a *productAgentApplication) readUncertainDecisionUsage(ctx context.Context, identity authidentity.AuthenticatedIdentity, task aiworkbench.BusinessTask, state agent.State) ([]workbenchContentUsageReceipt, error) {
+	owner, ok := a.config.Ledger.(productDecisionRunReader)
+	if !ok || a.points == nil || !uncertainDecisionUsage(state) {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	var op aicapability.Operation
+	switch task.Kind {
+	case aiworkbench.ContentTaskKind:
+		op = aicapability.OperationProductContentDecision
+	case aiworkbench.TitleTaskKind:
+		op = aicapability.OperationProductAgentDecision
+	default:
+		return nil, aiworkbench.ErrUnavailable
+	}
+	facts, err := owner.ReadProductDecisionRunInvocations(ctx, identity.TenantID, identity.UserID, identity.EffectiveMemberID, state.RunID, op)
+	if err != nil {
+		return nil, err
+	}
+	receipts := make([]workbenchContentUsageReceipt, 0, len(facts))
+	for _, fact := range facts {
+		if !usageInvocationOwnedBy(fact, identity) || fact.AgentRunID != state.RunID || fact.BusinessTaskID != "" || fact.Operation != op || fact.BillingMode != aicapability.ModelPlatformPoints {
+			return nil, aiworkbench.ErrUnavailable
+		}
+		entry := workbenchContentUsageReceipt{InvocationID: fact.InvocationID, UsageKnown: fact.UsageKnown && !fact.NotSent(), NotSent: fact.NotSent()}
+		if entry.UsageKnown {
+			hold, err := a.points.InspectModelInvocationReservation(ctx, identity.TenantID, fact.InvocationID)
+			if err == nil && hold.State == "committed" && hold.SettledAt != nil && hold.MemberID == identity.EffectiveMemberID {
+				entry.SettlementConfirmed = true
 				entry.Tokens = fact.TotalTokens
 			}
 		}

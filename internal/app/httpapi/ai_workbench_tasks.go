@@ -486,7 +486,11 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 			}
 		}
 		view.Currency = run.State.Request.Limits.Currency
-		if request.RuntimeVersion.UsesNativeContentADK() && (includeDetails || view.CanResume) {
+		native := request.RuntimeVersion.UsesNativeContentADK()
+		uncertain := uncertainDecisionUsage(run.State)
+		// Avoid a ledger scan on each poll of an active execution.
+		recoverUsage := uncertain && projection.State == aiworkbench.TaskError && includeDetails
+		if native && (includeDetails || view.CanResume) || recoverUsage {
 			receiptIdentity, accessErr := executionIdentity, executionErr
 			if includeDetails {
 				receiptIdentity, accessErr = a.freshWorkbenchIdentity(ctx, authz.PermissionWorkbenchTaskRead)
@@ -498,12 +502,14 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 			if includeDetails {
 				view.UsageReceipts = receipts
 			}
-			if view.CanResume && (accessErr != nil || !canResumeWorkbenchContent(run.State, receipts)) {
+			if native && view.CanResume && (accessErr != nil || !canResumeWorkbenchContent(run.State, receipts)) {
 				view.CanResume = false
 				view.Reason = "EXECUTION_OUTCOME_UNKNOWN"
 			}
 		}
-		if run.State.PendingInvocationID != "" || run.State.StopReason == agent.StopUsageUnknown ||
+		if uncertain {
+			view.UsageStatus = "unknown"
+		} else if run.State.PendingInvocationID != "" || run.State.StopReason == agent.StopUsageUnknown ||
 			run.State.StopReason == agent.StopModelUnknown || run.State.Phase == agent.Running ||
 			request.RuntimeVersion.UsesNativeContentADK() && run.State.StopReason == agent.StopExecutionOutcomeUnknown {
 			view.UsageStatus = "unknown_reserved"
@@ -521,6 +527,14 @@ func (a *aiWorkbenchApplication) taskViewWithProjection(ctx context.Context, sco
 		}
 	}
 	return view, nil
+}
+
+// The expiry finalizer changes only the phase and reason. It cannot
+// establish zero usage or an outstanding reservation. A script that ran
+// after the model has its own receipt and does not erase known model usage.
+func uncertainDecisionUsage(s agent.State) bool {
+	return !s.Request.RuntimeVersion.UsesNativeContentADK() &&
+		(s.Phase == agent.Running || s.StopReason == agent.StopExecutionOutcomeUnknown && s.ScriptReceipt == nil)
 }
 
 func (a *aiWorkbenchApplication) listTasks(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {

@@ -82,7 +82,7 @@ const combinedOnlyFixture = "TestUnifiedSavedProductContentHTTP/fixed/japanese"
 var directContentFixtureCases = []string{"0", "1", "2", "5", "japanese", "german", "pair", "description"}
 
 func TestUnifiedSavedProductContentHTTPConfirmedEvidence(t *testing.T) {
-	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown", "normal-confirmed-v9-controlled", "normal-confirmed-v9-controlled-unknown", "normal-confirmed-v9-controlled-duplicate", "normal-confirmed-v9-controlled-revoked"} {
+	for _, name := range []string{"retired-quote-history", "normal-confirmed-evidence", "normal-confirmed-v9", "normal-confirmed-v9-duplicate", "normal-confirmed-v9-unknown", "normal-confirmed-v9-lost", "normal-confirmed-v9-lost-unknown", "normal-confirmed-v9-controlled", "normal-confirmed-v9-controlled-unknown", "normal-confirmed-v9-controlled-duplicate", "normal-confirmed-v9-controlled-revoked"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily estimated budget")
 		})
