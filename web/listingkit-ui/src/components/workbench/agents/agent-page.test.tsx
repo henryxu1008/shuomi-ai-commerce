@@ -1161,7 +1161,7 @@ function templateSaveFixture() {
   installDialogMethods();
   sessionStorage.clear();
   localStorage.clear();
-  const state = { auth: "2026-12-20T01:00:00Z" as string | null, revision:"1", status:503 };
+  const state = { auth: "2026-12-20T01:00:00Z" as string | null, revision:"1", status:503, refresh:undefined as Promise<void>|undefined };
   const agentId = item.agent.agentId;
   const writes: {key:string|null; match:string|null; body:string}[] = [];
   vi.stubGlobal("fetch",vi.fn(async (url:unknown, init?: RequestInit) => {
@@ -1175,6 +1175,7 @@ function templateSaveFixture() {
       return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:update?"update-template":"create-template",
         agentId,templateId:savedTemplateId,...(update?{beforeRevision:state.revision}:{}),revision:update?"2":"1",version:update?"2":"1",noop:false,committedAt:"2026-12-20T01:30:00Z"});
     }
+    if(state.refresh)await state.refresh;
     if(path.includes("knowledge-bases?"))return Response.json({items:[{id:"c9bf8bf1-802b-473c-a485-ad63b348fd16",name:"保密品牌规范",state:"ACTIVE",version:1,createdAt:state.auth??"2026-12-20T01:00:00Z",updatedAt:"2026-12-20T01:00:00Z",createdBy:"actor",updatedBy:"actor"}],pagination:{page:1,pageSize:100,total:1}});
     if(path.includes("/templates?"))return Response.json({items:[{templateId:savedTemplateId,agentId,name:"现有标题模板",lifecycle:"ACTIVE",schemaVersion:"title-config-v1",version:state.revision,revision:state.revision,createdAt:"2026-12-20T00:00:00Z",targetPlatform:"shein"}],nextCursor:""});
     if(path.includes("execution-modes"))return Response.json(modeFixture(agentId));
@@ -1305,6 +1306,8 @@ it("releases a stale update when the same-key check definitively rejects the rev
   const dialog=await submit(undefined,true);
   const check=await dialog.findByRole("button",{name:"核实原保存操作"});
   state.revision="2";
+  let release!:()=>void;
+  state.refresh=new Promise<void>(resolve=>{release=resolve});
   state.status=412;
   fireEvent.click(check);
   await dialog.findByText(/配置已被更新/);
@@ -1312,7 +1315,9 @@ it("releases a stale update when the same-key check definitively rejects the rev
   expect(dialog.queryByRole("button",{name:"核实原保存操作"})).toBeNull();
   expect(JSON.stringify(sessionStorage)).not.toContain(writes[0].key);
   fireEvent.click(dialog.getByRole("button",{name:"取消"}));
-  expect(screen.getByRole("button",{name:"新建模板"})).toBeEnabled();
+  expect(screen.queryByRole("button",{name:"新建模板"})).toBeNull();
+  release();
+  await waitFor(()=>expect(screen.getByRole("button",{name:"新建模板"})).toBeEnabled());
 });
 
 it("does not let a denied save submit a hidden knowledge selection",async()=>{
@@ -1337,4 +1342,67 @@ it("does not revive a cleared key on a late in-page check",async()=>{
   await dialog.findByText(/暂时无法核对原保存记录/);
   expect(writes).toHaveLength(1);
   expect(JSON.stringify(sessionStorage)).not.toContain(writes[0].key);
+});
+
+it("navigates from grouped market to only the matching visible operation without activation",async()=>{
+ const [title,content]=marketEntries();
+ const fetcher=vi.fn(async(url:unknown,init?:RequestInit)=>{
+  if(init?.method==="POST")throw new Error("unexpected write");
+  const s=String(url);
+  if(s.endsWith("/agents/product.content.agent"))return Response.json(content);
+  if(s.includes("execution-mode"))return Response.json(modeFixture("product.content.agent"));
+  return Response.json({items:s.includes("/agents/market?")?[title,content]:[],nextCursor:""});
+ });
+ vi.stubGlobal("fetch",fetcher);
+ render(<AgentPage mode="market"/>);
+ await screen.findByRole("article",{name:"商品内容与本地化"});
+ const list=within(screen.getByRole("region",{name:"智能体列表"}));
+ const search=(value:string)=>{
+  fireEvent.change(list.getByRole("searchbox",{name:"搜索智能体"}),{target:{value}});
+  fireEvent.click(list.getByRole("button",{name:"搜索"}));
+ };
+ for(const query of ["商品标题优化智能体","标题优化"]){
+  search(query);
+  expect(list.getByRole("link",{name:/商品标题优化智能体.*前往启用/})).toHaveAttribute("href","/workbench/agents/mine/product.title.agent");
+  expect(list.queryByRole("link",{name:/商品内容完善/})).toBeNull();
+ }
+ search(content.name);
+ expect(list.getByRole("link",{name:/商品内容完善与本地化智能体.*前往启用/})).toHaveAttribute("href","/workbench/agents/mine/product.content.agent");
+ fireEvent.click(list.getByRole("button",{name:"重置"}));
+ expect(list.getByRole("link",{name:/商品标题优化智能体/})).toBeVisible();
+ expect(list.getByRole("link",{name:/商品内容完善与本地化智能体/})).toBeVisible();
+ expect(fetcher.mock.calls.filter(c=>c[1]?.method==="POST")).toHaveLength(0);
+});
+it("keeps a read-only title match on the visible operation and omits unseen operations",async()=>{
+ const [title]=marketEntries();
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:[{...title,canConfigure:false}],nextCursor:""})));
+ render(<AgentPage mode="market"/>);
+ await screen.findByRole("article",{name:"商品内容与本地化"});
+ const list=within(screen.getByRole("region",{name:"智能体列表"}));
+ const search=(value:string)=>{
+  fireEvent.change(list.getByRole("searchbox",{name:"搜索智能体"}),{target:{value}});
+  fireEvent.click(list.getByRole("button",{name:"搜索"}));
+ };
+ search(title.name);
+ expect(list.getByRole("link",{name:/商品标题优化智能体.*查看智能体/})).toHaveAttribute("href","/workbench/agents/mine/product.title.agent");
+ search("商品内容完善与本地化智能体");
+ expect(list.getByRole("heading",{name:"未找到匹配的智能体"})).toBeVisible();
+});
+
+it("does not send a title search to its content sibling in the activation picker",async()=>{
+  installDialogMethods();
+  const [title,content]=marketEntries();
+  const enabled={...title,agent:{...title.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}};
+  vi.stubGlobal("fetch",vi.fn(async(url:unknown)=>Response.json({
+    items:String(url).includes("/agents/market?")?[enabled,content]:[enabled],nextCursor:""
+  })));
+  render(<AgentPage mode="mine"/>);
+  await screen.findByRole("article",{name:"商品内容与本地化"});
+  fireEvent.click(screen.getByRole("button",{name:"启用智能体"}));
+  const picker=within(screen.getByRole("dialog",{name:"启用当前企业智能体"}));
+  await picker.findByRole("article",{name:"商品内容与本地化"});
+  fireEvent.change(picker.getByRole("searchbox"),{target:{value:"标题优化"}});
+  fireEvent.click(picker.getByRole("button",{name:"搜索"}));
+  expect(picker.getByRole("heading",{name:"未找到匹配的智能体"})).toBeVisible();
+  expect(picker.queryByRole("link")).toBeNull();
 });
