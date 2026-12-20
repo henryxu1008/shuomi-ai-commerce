@@ -573,9 +573,11 @@ it("does not discard a diagnosis with unresolved usage when viewing another stor
  await waitFor(()=>expect(start()).toBeEnabled());
  fireEvent.click(start());
  await screen.findByText(/原操作结果或费用待核实/);
+ expect(screen.queryByText(/已观察 60 tokens/)).not.toBeInTheDocument();
  expect(clear()).toBeDisabled();
  fireEvent.click(screen.getByRole("button",{name:/stopped/}));
  await screen.findByText(/此前的诊断/);
+ expect(screen.getByText("已观察 60 tokens，费用估算 0.000030 CNY")).toBeVisible();
  expect(clear()).toBeDisabled();
  expect(start()).toBeDisabled();
  expect(JSON.stringify(localStorage)).toContain(writes[1].key);

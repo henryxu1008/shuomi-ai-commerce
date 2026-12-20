@@ -608,7 +608,7 @@ export function ShopDiagnosisFlow({
             <p>原操作结果或费用待核实，请保留原请求。</p>
           ) : (
             <p>
-              已观察 {run.data.tokens} tokens，费用{" "}
+              已观察 {run.data.tokens} tokens，费用估算{" "}
               {(run.data.costMicros / 1000000).toFixed(6)} {run.data.currency}
             </p>
           )}

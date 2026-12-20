@@ -137,7 +137,11 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
    {config.ready&&!rulesPurpose&&!receipt&&result.canRequestAdoption&&<><label className="flex items-start gap-2"><input type="checkbox" checked={human} disabled={busy||!!mutation||brokenIntent||brokenMutation} onChange={e=>setHuman(e.target.checked)}/>我已逐项核对建议与缺项，确认保存为本地草稿。</label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="resume"||!human&&!mutation} onClick={()=>void execute("adopt")}>{mutation?.action==="adopt"?"重试原保存请求":"确认保存本地草稿"}</Button></>}
    {result.executionMode==="read_only"&&<p>本次为只读模式，建议可查看，不能保存到平台草稿。</p>}
    {config.ready&&result.phase==="interrupted"&&result.canResume===true&&<><label className="block">补充核对意见<Textarea value={mutation?.action==="resume"?mutation.input.feedback:feedback} maxLength={512} onChange={e=>setFeedback(e.target.value)} disabled={busy||!!mutation||brokenMutation}/></label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="adopt"||!mutation&&!feedback.trim()} onClick={()=>void execute("resume")}>{mutation?.action==="resume"?"重试原继续请求":"按原编号继续"}</Button></>}
-   <p className="text-sm text-muted-foreground">已记录 {result.tokens} tokens · 费用 {result.estimatedCostMicros/1000000} {result.currency} · {result.usageStatus==="unknown_reserved"?"用量待核实，原预留仍保留":"用量已观察"}</p>
+   <p className="text-sm text-muted-foreground">
+    {result.usageStatus==="observed"
+     ? <>已观察 {result.tokens} tokens · 费用估算 {result.estimatedCostMicros/1000000} {result.currency}</>
+     : "本次用量待核实，请保留原请求。"}
+   </p>
   </Card>}
   {receipt&&<Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本地草稿已保存 · v{receipt.record.revision}</h2><p className="break-all">原 Listing Target 记录 {receipt.record.id}</p><p>{receipt.record.result.ready_for_upload?"当前本地资料校验完整；真实发布仍需另外授权。":"已保存待补全草稿，仍有实际缺项。"}</p><ul className="list-inside list-disc">{receipt.record.result.issues.map((v,i)=><li key={i}>{v.message}</li>)}</ul>{config.ready&&<Button asChild variant="outline"><Link href={`/workbench/listing/materials/${receipt.record.id}`}>使用已保存版本继续完善</Link></Button>}</Card>}
   {confirm&&base&&mode.data&&<MaterialsConfirmation organization={organization} base={base} mode={executionModeLabels[mode.data.mode]} template={template} candidate={purpose==="category-rules"?{id:candidateCategoryId,name:selectedCategory?.name??candidateCategoryId}:undefined} busy={busy} canConfirm={mayGenerate} onCancel={()=>setConfirm(false)} onConfirm={()=>void execute("start")}/>}

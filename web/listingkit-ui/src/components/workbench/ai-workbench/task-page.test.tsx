@@ -51,6 +51,31 @@ it("uses plain language for task usage and an unavailable task status", async ()
  client.clear();
 });
 
+it.each([undefined, "provider_usage", "pending"])(
+  "does not infer a points reservation from an unresolved model call with feedback %s",
+  async (pointsStatus) => {
+    const taskId = "550e8400-e29b-41d4-a716-446655440000";
+    const item = {
+      id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize",
+      title: "英文卖点", goalSummary: "生成英文卖点", createdAt: "2026-12-12T00:00:00Z",
+      projectionAvailable: true, productDetailsAvailable: true, state: "ERROR",
+      reason: "EXECUTION_OUTCOME_UNKNOWN", agentPhase: "stopped", usageStatus: "unknown_reserved",
+      canStart: false, canReconcile: false, canResume: false, canReview: false,
+      ...(pointsStatus ? { failureFeedback: { reason: "outcome_pending", pointsStatus } } : {}),
+    };
+    fixture.request.mockResolvedValue(parseAIWorkbenchResponse("task-read", 200, {task: item}));
+    const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+    render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
+    fireEvent.click(await screen.findByText("更多信息"));
+    expect(screen.getByText("本次用量尚待核实")).toBeVisible();
+    expect(screen.queryByText(/预留|已扣除|已确认本次未扣点/)).not.toBeInTheDocument();
+    if (pointsStatus === "provider_usage") expect(screen.getByText(/以供应商账单为准/)).toBeVisible();
+    if (pointsStatus === "pending") expect(screen.getByText(/本次扣点仍待核实/)).toBeVisible();
+    expect(fixture.request).toHaveBeenCalledTimes(1);
+    client.clear();
+  },
+);
+
 it("shows verified usage for the original title task while its result is still unknown", async () => {
   const taskId = "550e8400-e29b-41d4-a716-446655440000";
   const item = {id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize",
