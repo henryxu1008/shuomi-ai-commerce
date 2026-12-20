@@ -39,7 +39,10 @@ func (w presetImageWire) send(ctx context.Context, key string, expires time.Time
 		return time.Now().Before(expires) && gate(ctx) && time.Now().Before(expires)
 	}
 	res := presetimage.Send(ctx, w.request, key, allowed, GuardImageAddress(tr))
-	out := OpenAITextProbeObservation{Sent: res.Sent, Status: res.Status, Passed: res.Valid}
+	out := OpenAITextProbeObservation{Sent: res.Sent, Status: res.Status, Passed: res.Valid, ResponseStatus: res.ResponseStatus}
+	if out.Status == "probe_usage_unverified" && out.ResponseStatus == 0 {
+		out.Status = "probe_unknown"
+	}
 	if res.ID != "" {
 		out.RequestHash = wireSHA([]byte(res.ID))
 	}

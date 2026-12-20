@@ -110,27 +110,20 @@ func Send(ctx context.Context, wire Request, key string, gate func(context.Conte
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
-	switch status {
-	case 401:
-		out.Status = "probe_authentication"
-	case 403:
-		out.Status = "probe_permission"
-	case 404:
-		out.Status = "probe_model_not_accessible"
-	case 400, 422:
-		out.Status = "probe_invalid_request"
-	case 429:
-		out.Status = "probe_rate_limit"
-	case 200:
+	refused := netpolicy.ProbeRejection(status)
+	if refused != "" {
+		out.Status = refused
+	} else if status == 200 {
 		out.Status = "probe_usage_unverified"
-	default:
+	} else {
 		if status < 400 || status >= 600 {
 			return out
 		}
 		out.Status = "probe_provider_error"
 	}
 	mt, params, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || mt != "application/json" || len(resp.Header.Values("Content-Type")) != 1 || params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8") {
+	isJSON := err == nil && mt == "application/json" && len(resp.Header.Values("Content-Type")) == 1 && (params["charset"] == "" || strings.EqualFold(params["charset"], "utf-8"))
+	if !isJSON && refused == "" {
 		return out
 	}
 	const max = 24 << 20
@@ -138,10 +131,20 @@ func Send(ctx context.Context, wire Request, key string, gate func(context.Conte
 	if err != nil || len(raw) > max || !utf8.Valid(raw) {
 		return out
 	}
+	if refused != "" && len(raw) == 0 && resp.ContentLength <= 0 {
+		out.ResponseStatus = status
+		return out
+	}
+	if !isJSON {
+		return out
+	}
 	var obj map[string]any
 	violations, err := strict.UnmarshalStrict(raw, &obj, strict.DisallowDuplicateFields)
 	if err != nil || len(violations) != 0 || obj == nil {
 		return out
+	}
+	if resp.ContentLength <= 0 || int64(len(raw)) == resp.ContentLength {
+		out.ResponseStatus = imageProbeResponseStatus(p.Provider, status, obj)
 	}
 	var obs Result
 	switch p.Provider {

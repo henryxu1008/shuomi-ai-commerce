@@ -8,6 +8,7 @@ const {connectionId,credentialRevision,usage,response,reason}=miniReply.shape.re
 const offer=z.strictObject({
  id:textTestInput.shape.offerId,modelVersion:routeFact,quoteToken:textTestInput.shape.quoteToken,quoteExpires:z.iso.datetime({offset:true}),
 });
+const refused=new Set(["probe_authentication","probe_permission","probe_model_not_accessible","probe_invalid_request","probe_rate_limit","probe_quota"]);
 const result=z.strictObject({
  ability:mediaAbility.optional(),images:z.literal(1).optional(),
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
@@ -18,7 +19,9 @@ const result=z.strictObject({
  currency:z.enum(["USD","CNY"]).optional(),costMicros:z.number().int().nonnegative().optional(),
  enterprisePrice:z.enum(["automatic","manual","draft","pending"]).optional(),
 }).refine(v=>(v.status==="ready")===!!v.offer&&(!v.offer||!v.reason&&v.offer.modelVersion===v.modelVersion)&&
- (!v.newTestAfter||v.status==="unknown"&&v.reason==="probe_usage_unverified"&&!v.ability&&!v.usage&&!v.currency&&v.costMicros===undefined)&&
+ (!v.newTestAfter||!v.images&&!v.usage&&!v.currency&&v.costMicros===undefined&&(
+  v.status==="unknown"&&(v.reason==="probe_usage_unverified"||v.reason==="probe_provider_error")||
+  v.status==="failed"&&!!v.reason&&refused.has(v.reason)))&&
  (!(v.response||v.enterprisePrice)||v.status==="verified")&&
  (!v.ability||!v.enterprisePrice&&!v.response)&&
  (v.ability==="generation"||v.ability==="editing"?

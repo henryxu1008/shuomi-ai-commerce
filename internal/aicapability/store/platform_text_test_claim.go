@@ -188,24 +188,6 @@ func imageTestStopped(db *gorm.DB, owner, connection string) (bool, error) {
 	return len(hit) != 0, err
 }
 
-// NewTextTestAfter is the earliest time a *new* manual test can be
-// considered. Only a synchronous response with a provider request digest
-// closes the sending phase. Neither its cost nor its result is resolved.
-// The quote deadline bounds the original send. Hold the whole payer window
-// for another minute. ClaimTextTest still checks the ledger under its lock.
-func NewTextTestAfter(f ai.InvocationRecord) *time.Time {
-	if f.Outcome != ai.InvocationDispatched || f.ProviderID != "openai" || f.ErrorCode != "probe_usage_unverified" ||
-		f.ProviderRequestID == "" || validateTextTestUsage(f) != nil {
-		return nil
-	}
-	p := f.PlatformVerification
-	if !p.Sent || p.TextTest.Ability != "" || p.TextTest.InputCount <= 0 {
-		return nil
-	}
-	after := p.TextTest.Expires.UTC().Add(time.Minute)
-	return &after
-}
-
 func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) error {
 	p := fact.PlatformVerification
 	if (fact.ProviderID == "openai" || ai.PresetImageProvider(fact.ProviderID)) && p.TextTest.ImageTest() {
@@ -254,12 +236,25 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 		}
 		if old.Outcome == ai.InvocationDispatched {
 			after := NewTextTestAfter(old)
-			if current.Observed || after == nil || now.Before(*after) || old.Operation != fact.Operation || old.ProviderID != fact.ProviderID ||
+			if current.Observed || after == nil || old.Operation != fact.Operation || old.ProviderID != fact.ProviderID ||
 				old.BillingMode != fact.BillingMode || old.PlatformVerification.Account != p.Account {
 				return ai.ErrPlatformVerificationPayerBusy
 			}
-			// Do not write a terminal result. A later confirmed charge must still
-			// enter its own observed-usage window.
+			previous := old.PlatformVerification.TextTest
+			if previous.ImageTest() != p.TextTest.ImageTest() {
+				continue
+			}
+			if now.Before(*after) {
+				return ai.ErrPlatformVerificationPayerBusy
+			}
+			// A complete refusal may use only the remaining budget. Never
+			// settle the original request at zero or consume another group's cap.
+			if previous.RejectedResponse() && now.Before(probeWindowEnd(previous)) {
+				left -= previous.WorstMicros
+				if left < p.TextTest.WorstMicros {
+					return ErrOpenAITextProbeBudget
+				}
+			}
 			continue
 		}
 		if !old.UsageKnown {

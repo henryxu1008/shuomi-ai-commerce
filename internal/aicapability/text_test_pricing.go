@@ -93,12 +93,20 @@ type TextTestEvidence struct {
 	InputCount           int64                  `json:"inputCount,omitempty"`
 	CachedTokens         int64                  `json:"cachedTokens,omitempty"`
 	ReplyOK              bool                   `json:"replyOK,omitempty"`
+	ResponseStatus       int                    `json:"responseStatus,omitempty"`
+	ReturnedAt           time.Time              `json:"returnedAt,omitzero"`
 	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
 	VisionSnapshot       string                 `json:"visionSnapshot,omitempty"`
 	Ability              string                 `json:"ability,omitempty"`
 	ImageMicros          int64                  `json:"imageMicros,omitempty"`
 	ImageSnapshot        string                 `json:"imageSnapshot,omitempty"`
 	ImageRates           OfficialModelRates     `json:"imageRates,omitzero"`
+}
+
+// RejectedResponse applies only to validated response evidence. A refusal
+// is not proof of zero cost. Keep its reservation for the whole window.
+func (q *TextTestEvidence) RejectedResponse() bool {
+	return q != nil && q.ResponseStatus >= 400 && q.ResponseStatus < 500
 }
 
 func (q *TextTestEvidence) ImageTest() bool {

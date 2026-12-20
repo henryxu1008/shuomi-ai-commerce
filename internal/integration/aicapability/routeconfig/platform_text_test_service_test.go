@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+func TestIncompleteOpenAIResponseCannotUseHistoricalRelease(t *testing.T) {
+	f := ai.InvocationRecord{Outcome: ai.InvocationDispatched, PlatformVerification: &ai.PlatformVerificationEvidence{TextTest: &ai.TextTestEvidence{InputCount: 33}}}
+	o := governed.OpenAITextProbeObservation{Sent: true, Status: "probe_usage_unverified", RequestHash: "synthetic"}
+	require.True(t, recordTextTestObservation(textTestTarget{}, textTestQuote{}, &f, o, ""))
+	require.Equal(t, "probe_unknown", f.ErrorCode)
+	require.True(t, f.PlatformVerification.TextTest.ReturnedAt.IsZero())
+	require.False(t, f.UsageKnown)
+}
+
+func TestOpenAIVisionUnpricedCacheOverrun(t *testing.T) {
+	for _, u := range []governed.ObservedUsage{
+		{Known: true, PromptTokens: 33, CompletionTokens: 33, TotalTokens: 66},
+		{Known: true, PromptTokens: 4097, CompletionTokens: 1, TotalTokens: 4098},
+	} {
+		q := &ai.TextTestEvidence{Ability: "vision", InputCount: 33}
+		f := ai.InvocationRecord{Outcome: ai.InvocationDispatched, PlatformVerification: &ai.PlatformVerificationEvidence{TextTest: q}}
+		o := governed.OpenAITextProbeObservation{Sent: true, ResponseStatus: 200, Usage: u, CachedTokens: 1}
+		require.True(t, recordTextTestObservation(textTestTarget{enterpriseOpenAI: true}, textTestQuote{input: 4096, output: 32}, &f, o, ""))
+		require.Equal(t, "probe_usage_bound_exceeded", f.ErrorCode)
+		require.False(t, f.UsageKnown)
+		require.True(t, q.ReturnedAt.IsZero())
+		require.Zero(t, q.ResponseStatus)
+	}
+}
+
 func TestOpenAIUnpricedCacheCannotHideUsageOverrun(t *testing.T) {
 	for _, tc := range []struct {
 		input, output int
