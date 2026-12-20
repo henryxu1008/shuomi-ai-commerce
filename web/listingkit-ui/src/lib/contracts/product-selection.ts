@@ -353,7 +353,8 @@ export function canLeaveResumeVerification(
   run: DecisionRecord,
 ) {
   return matchesDecisionRequest(intent, run) && run.revision === intent.body.revision &&
-    run.phase === "interrupted" && run.canResume === false && run.usageStatus === "observed";
+    run.phase === "interrupted" && run.canResume === false &&
+    (run.usageStatus === "observed" || run.usageStatus === "not_sent");
 }
 
 export function ownedDecisionUsage(run:{tokens?:number;usageStatus:"pending"|"not_sent"|"observed"}){

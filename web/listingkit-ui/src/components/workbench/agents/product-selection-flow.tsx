@@ -210,8 +210,22 @@ export function ProductSelectionFlow({
   const originalRun = run.data && !run.error && (!decision || matchesDecisionRequest(decision, run.data))
     ? run.data : undefined;
   const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
-    originalRun.canResume === true && originalRun.usageStatus === "observed" &&
+    originalRun.canResume === true && (originalRun.usageStatus === "observed" || originalRun.usageStatus === "not_sent") &&
     originalRun.modeRevision === currentMode?.revision && originalRun.executionMode === currentMode?.mode;
+  // A run may pause before its first provider call. Only the owner's frozen
+  // input can identify the candidates when no inspection has been recorded.
+  const earlyResume = decision?.kind === "resume" && originalRun?.usageStatus === "not_sent" &&
+    !originalRun.inspection && canRetryResume(decision, originalRun) ? decision : null;
+  const prior = useQuery({
+    queryKey: [...keys, "receipt", earlyResume?.contextId, earlyResume?.key],
+    queryFn: ({signal}) => readSelectionPreparation(scope, earlyResume!.contextId, earlyResume!.key, signal),
+    enabled: !!earlyResume, retry: false, gcTime: 0,
+  });
+  const resumeInput = earlyResume && prior.data && !prior.error && !prior.isFetching &&
+    matchesDecisionRequest(earlyResume, prior.data) && prior.data.billingMode === "usage_only" &&
+    prior.data.modeRevision === originalRun?.modeRevision && prior.data.input.goalSummary === originalRun.goalSummary
+    ? prior.data.input : undefined;
+  const runFacts = originalRun?.inspection ?? (resumeInput && matchesFacts(facts, resumeInput.candidates) ? facts : undefined);
   function savePreparation(value: SelectionPreparation) {
     selectionSavedPreparationSchema.parse(value);
     const raw = JSON.stringify(selectionPointerSchema.parse(value));
@@ -245,7 +259,7 @@ export function ProductSelectionFlow({
   const canRetry = !unavailable && (waiting
     ? waitingFactsMatch && canAnalyze && waiting.body.expectedModeRevision === currentMode?.revision
     : decision?.kind === "resume"
-      ? canResume && !!originalRun?.inspection && canRetryResume(decision, originalRun) &&
+      ? canResume && !!originalRun && !!runFacts && canRetryResume(decision, originalRun) &&
         decision.body.feedback === originalRun.goalSummary
       : decision?.kind === "start" && canStart);
 
@@ -258,7 +272,7 @@ export function ProductSelectionFlow({
     controller.current = abort;
     try {
       // A project can open the same viewer with a completely different group of items.
-      const original = waiting?.body ?? saved?.input;
+      const original = waiting?.body ?? resumeInput ?? saved?.input;
       const request = original ? {contextId:original.contextId,candidates:original.candidates} : input();
       setFacts(undefined);
       const result = await inspectSelection(scope, request, abort.signal);
@@ -369,8 +383,10 @@ export function ProductSelectionFlow({
         (leave && canLeaveResumeVerification(intent, result))
       )
         pending.clear(intent);
-      else if (!canLeaveResumeVerification(intent, result))
-        setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
+      else if (!canLeaveResumeVerification(intent, result)) {
+        if (earlyResume && !resumeInput) await prior.refetch();
+        if (active.current) setFailure(new Error("原继续请求尚未确认，请稍后再次核实。"));
+      }
     } catch (e) {
       if (active.current) setFailure(e);
     } finally {
@@ -393,7 +409,7 @@ export function ProductSelectionFlow({
     setChosenRun(null);
     setFacts(undefined);
   }
-  const display = run.data ? originalRun?.inspection :
+  const display = run.data ? runFacts :
     waiting ? (waitingFactsMatch ? facts : undefined) :
     (decision && (!actions.canStart || !preparedFactsMatch)) || (cached && !saved) || (run.error && !actions.canStart) ||
       (chosenRun && !actions.current) ? undefined : facts;
@@ -535,9 +551,10 @@ export function ProductSelectionFlow({
             </>}
           </> : <>
             {decision?.kind === "start" && !saved && <p>未核实原准备和预算，只能查询原运行。</p>}
-            {decision?.kind === "resume" && originalRun && (originalRun.inspection
+            {decision?.kind === "resume" && originalRun && (runFacts
               ? <p className="break-all">继续原运行的第 {decision.body.revision} 版，原目标 {decision.body.feedback}</p>
-              : <p>暂时无法核实原商品，只能查询原运行。</p>)}
+              : resumeInput ? <Button variant="outline" disabled={unavailable || !factsReady} onClick={() => void inspect()}>核对原商品</Button>
+                : <p>暂时无法核实原商品，只能查询原运行。</p>)}
             <p>重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>
           </>}
           {display && <ul aria-label="原请求商品" className="space-y-1">

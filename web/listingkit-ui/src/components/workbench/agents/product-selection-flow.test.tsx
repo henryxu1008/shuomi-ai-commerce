@@ -507,13 +507,20 @@ it("switches from viewed history to the newly prepared exact comparison", async 
   expect(writes[2].key).toBe(preparedKey);
 });
 
-it.each([true, false])("uses the recorded resume permission for an interrupted run (%s)", async (canResume) => {
+it.each([
+  {canResume: true, status: "observed"},
+  {canResume: false, status: "observed"},
+  {canResume: true, status: "not_sent"},
+])("uses the recorded resume permission for an interrupted run ($canResume, $status)", async ({canResume, status}) => {
+  const usage = status === "not_sent"
+    ? {billingMode: "usage_only", usageStatus: "not_sent"}
+    : {tokens: 0, costMicros: 0, currency: "CNY", billingMode: "platform_points", usageStatus: "observed"};
   const contextId = "33333333-3333-4333-8333-333333333333";
   const baseFetch = fetch;
   vi.stubGlobal("fetch", vi.fn((url, init) => {
     const path = String(url);
     if (path.includes("/recent-runs")) return Promise.resolve(Response.json({items: [{runId: id, operationId: contextId, requestKey: other, contextKind: "product-selection-v1", productKey: "", targetPlatform: "product", phase: "interrupted", revision: "3", startedAt: "2026-10-14T00:00:00Z"}], nextCursor: ""}));
-    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume: canResume && writes.length === 0, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], tokens: 0, costMicros: 0, currency: "CNY", billingMode:"platform_points", usageStatus: "observed"}));
+    if (path.endsWith(`/contexts/${contextId}/runs/${other}`)) return Promise.resolve(Response.json({runId: id, contextId, requestKey: other, phase: "interrupted", canResume: canResume && writes.length === 0, revision: "3", configurationSnapshotRef: {Kind: "agent-configuration-v1", ID: id, Digest: "a".repeat(64)}, modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: other, Digest: "b".repeat(64)}, executionMode: "read_only", modeRevision: "0", goalSummary: "优先比较棉质候选的规格", validated: false, unresolved: [], ...usage}));
     return baseFetch(url, init);
   }));
   show({...entry, canReadRuns: true});
@@ -525,7 +532,10 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
     expect(writes).toHaveLength(0);
     return;
   }
-  fireEvent.click(await screen.findByRole("button", {name: "按原请求继续分析"}));
+  if (status === "not_sent") expect(document.body).toHaveTextContent("未向厂商发送请求");
+  const resume = await screen.findByRole("button", {name: "按原请求继续分析"});
+  await waitFor(() => expect(resume).toBeEnabled());
+  fireEvent.click(resume);
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(writes[0].path).toMatch(/resume$/);
   expect(writes[0].key).toBe(other);
@@ -537,6 +547,48 @@ it.each([true, false])("uses the recorded resume permission for an interrupted r
   await waitFor(() => expect(screen.queryByRole("button", {name:"核实原请求"})).toBeNull());
   expect(screen.getByRole("status", {name:"分析已暂停"})).toBeVisible();
   expect(writes).toHaveLength(1);
+});
+
+it("rechecks a frozen comparison before resending an early owned resume with no inspection", async () => {
+  const base = fetch;
+  const configurationSnapshotRef = {Kind:"agent-configuration-v1", ID:id, Digest:"a".repeat(64)};
+  const modeSnapshotRef = {Kind:"agent-execution-mode-v1", ID:other, Digest:"b".repeat(64)};
+  const feedback = "比较首次中断前勾选的商品";
+  const body = {configurationSnapshotRef, revision:"3", feedback};
+  const candidates = [id,other].map((itemId,index) => ({
+    itemId, expectedRevision:"1", originalVersion:"1", originalPublicationId:index ? "source-b" : "source-a",
+  }));
+  const frozen = {contextId:id, requestKey:other, configurationSnapshotRef, modeSnapshotRef,
+    modeRevision:"0", billingMode:"usage_only"};
+  const input = {contextId:id, requestKey:other, candidates, expectedModeRevision:"0", goalSummary:feedback};
+  localStorage.setItem(pendingKey, JSON.stringify({kind:"resume", key:other, contextId:id, body}));
+  let matching = false;
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    if (String(url).endsWith("/contexts/"+id+"/runs/"+other))
+      return Response.json({...frozen, runId:id, phase:"interrupted", revision:"3", canResume:true,
+        executionMode:"read_only", goalSummary:feedback, validated:false, unresolved:[], usageStatus:"not_sent"});
+    if (String(url).endsWith("/contexts/"+id+"/preparations/"+other))
+      return Response.json({...frozen, input, maximumTokens:100, configurationSnapshotRef:matching ?
+        configurationSnapshotRef : {...configurationSnapshotRef,ID:other}});
+    return base(url, init);
+  }));
+  show();
+  await screen.findByText(/未向厂商发送请求/);
+  expect(screen.getByRole("button", {name:"重试原请求"})).toBeDisabled();
+  expect(screen.queryByRole("button", {name:"核对原商品"})).toBeNull();
+  cleanup();
+  matching = true;
+  show();
+  const inspect = await screen.findByRole("button", {name:"核对原商品"});
+  expect(writes).toHaveLength(0);
+  fireEvent.click(inspect);
+  const retry = screen.getByRole("button", {name:"重试原请求"});
+  await waitFor(() => expect(retry).toBeEnabled());
+  expect(writes[0].body).toEqual({contextId:id,candidates});
+  expect(screen.getByRole("list", {name:"原请求商品"})).toHaveTextContent("商品B");
+  fireEvent.click(retry);
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual({path:expect.stringContaining("/runs/"+other+"/resume"),key:other,body});
 });
 
 it("only resends a lost comparison resume for the original inspected products, goal, mode and version", async () => {
@@ -567,11 +619,14 @@ it("only resends a lost comparison resume for the original inspected products, g
   expect(writes).toEqual([{path:expect.stringContaining("/runs/"+other+"/resume"),key:other,body}]);
   const verify = screen.getByRole("button", {name:"核实原请求"});
   for (const changed of [{inspection:undefined}, {goalSummary:"其他分析目标"}, {usageStatus:"pending"},
+    {canResume:false, usageStatus:"pending"},
+    {canResume:false, usageStatus:"unknown_reserved", billingMode:"platform_points", costMicros:0, currency:"CNY"},
     {modeRevision:"1"}, {revision:"4",configurationSnapshotRef:{...configurationSnapshotRef,ID:other}}]) {
     result = {...interrupted, ...changed};
     fireEvent.click(verify);
     await waitFor(() => expect(verify).toBeEnabled());
     expect(retry).toBeDisabled();
+    expect(screen.queryByRole("button", {name:"保留记录并退出核实"})).toBeNull();
     expect(localStorage.getItem(pendingKey)).toContain(other);
   }
   expect(writes).toHaveLength(1);
