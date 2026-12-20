@@ -44,7 +44,8 @@ export async function proxyPOD(request:Request,token:string,userId:string){
   }
   if(intake&&route.path!=="prepare"&&data.requestKey!==p[0])throw new Error();
   if(artwork){
-   if(p[0]==="runs"&&data.runId!==p[1]||p[0]==="by-key"&&(data.contextId!==p[1]||data.requestKey!==p[2])||p[0]==="prepare"&&data.requestKey!==request.headers.get("Idempotency-Key"))throw new Error();
+   if(p[0]==="runs"&&data.runId!==p[1]||p[0]==="by-key"&&(data.contextId!==p[1]||data.requestKey!==p[2])||
+    p[0]==="start"&&(data.contextId!==inputIdentity.contextId||data.requestKey!==request.headers.get("Idempotency-Key")))throw new Error();
   }
   if(("approval" in route&&route.approval)&&data.actionId!==request.headers.get("Idempotency-Key"))throw new Error();
   if(p[0]==="designs"&&request.method==="GET"&&data.id!==p[1]||p[0]==="templates"&&p.length===2&&request.method==="GET"&&data.template?.id!==p[1]||p[0]==="artwork"&&p.length===2&&data.item?.itemId!==p[1]||p[0]==="artwork"&&p.length===4&&data.actionId!==p[3]||p[0]==="manifests"&&data.manifest?.variantId!==url.searchParams.get("variant"))throw new Error();return Response.json(parsed.data,{headers});

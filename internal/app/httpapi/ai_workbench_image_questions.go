@@ -175,9 +175,13 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 		return nil, err
 	}
 	route, err := p.routes.Resolve(fresh, aicapability.TextInputIdentity{OrganizationID: scope.OrganizationID, Operation: aicapability.OperationAIWorkbenchChatImages})
-	if err != nil || !route.Profile.SupportsChatImageAllocation() || route.TextPurposeSpendLimits.MaximumCostMicros <= 0 ||
-		route.TextPurposeSpendLimits.MaximumMicropoints <= 0 {
+	ownedVision := route.Profile.SharedChatVision() && route.Profile.BillingMode == aicapability.ModelUsageOnly
+	if err != nil || !route.Profile.SupportsChatImageAllocation() || !ownedVision && (route.TextPurposeSpendLimits.MaximumCostMicros <= 0 ||
+		route.TextPurposeSpendLimits.MaximumMicropoints <= 0) {
 		return nil, aiworkbench.ErrUnavailable
+	}
+	if route.Profile.SharedChatVision() && len(input.ChatImages) != 1 {
+		return nil, aiworkbench.ErrInvalid
 	}
 	operation := aiworkbench.ChatImageOperation(scope, member, conversation.ID, upload.key)
 	reject := func() (aiworkbench.PlanPreparer, error) {
@@ -187,14 +191,17 @@ func (p *workbenchPlanner) admitChatImages(ctx context.Context, scope aiworkbenc
 	if !task.ValidFor(route.Profile) {
 		return reject()
 	}
-	points, err := a.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{
-		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
-	})
-	if pointsUnavailable(err) {
-		return reject()
-	}
-	if err != nil {
-		return nil, err
+	var points int64
+	if !ownedVision {
+		points, err = a.agent.availableAgentModelPoints(fresh, agent.ExecutionIdentity{
+			OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member,
+		})
+		if pointsUnavailable(err) {
+			return reject()
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	budget := aicapability.TextBudgetRequest{
 		AllocationVersion: aicapability.ChatImageAllocationV1,

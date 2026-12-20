@@ -11,6 +11,7 @@ import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
+import {ModelAbilities} from "./model-abilities";
 import {PlatformTextTest} from "./platform-text-test";
 import styles from "./model-route-pricing.module.css";
 
@@ -23,9 +24,11 @@ type Props={
 
 export function EnterpriseTextModels({scope,member,connection,provider,disabled,canSelect,consumeFreshKey,register,refresh}:Props){
  const [picker,setPicker]=useState<"load"|"open">();
+ const [selected,setSelected]=useState<string>();
  const {connectionId,revision}=connection,template=connection.registration?.template;
  const openAI=template==="openai-mini-v1",paged=template===enterpriseBailianCatalogTemplate;
  const {models,currency,maxCostMicros,canRegister}=provider;
+ const current=models.find(item=>item.model===selected)??models[0];
  const notice=textRegistrationOnlyNotice(template,"enterprise");
  const unavailable=!connection.enabled||!connection.keyPresent||connection.readOnly;
  const textDirectory={scope,member,owner:"enterprise" as const,registered:models.map(item=>({
@@ -35,7 +38,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
   consumeFreshKey?.();setPicker("open");
  }:undefined;
  function close(){consumeFreshKey?.();setPicker(undefined)}
- return <section className={styles.form} aria-label="企业自有文本型号">
+ return <section className={styles.form} aria-label="企业自有型号">
   <div className={styles.sectionHeader}>
    <div><h3>已添加型号（{models.length}）</h3>
     <p>企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。</p>
@@ -46,7 +49,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
    (picker||consumeFreshKey)&&(canRegister?<DraftRegistration dynamic connection={connection} revision={provider.revision}
     existing={models.map(m=>m.model)} textDirectory={textDirectory} disabled={disabled} bailianDraft={paged}
     consumeDirectoryRequest={consumeDirectoryRequest} register={register} close={close}
-    refresh={async added=>{if(!await refresh())throw new Error();if(added)close()}}/>:<>
+    refresh={async added=>{if(!await refresh())throw new Error();if(added){setSelected(added);close()}}}/>:<>
      <p>{models.length>=32?"已达到每个账号 32 个型号的上限。":"当前账号暂时不能添加型号。"}</p>
      <PlatformTextDirectoryPicker {...textDirectory} paged={paged} openAI={openAI} connectionId={connectionId} revision={revision}
       selected={new Set()} disabled={disabled} consumeDirectoryRequest={consumeDirectoryRequest}/>
@@ -57,11 +60,8 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
    const mini=openAI&&(item.model.toLowerCase()==="gpt-5.4-mini"||item.model.toLowerCase().startsWith("gpt-5.4-mini-"));
    const cap=mini?"US$0.000240":(currency==="USD"?"US$":"¥")+formatCurrencyMicros(maxCostMicros);
    const terms="测试会请模型回复 OK。自动查价后"+(openAI?"核对输入、生成回复各一次":"生成一次")+"，单次最多支付 "+cap+"。";
-   return <article className={styles.history} key={item.model} aria-label={item.model}>
-    <div className={styles.sectionHeader}>
-     <div><strong>{item.model}</strong>
-      <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice?"仅登记":"待测试"}</p>
-     </div>
+   const controls=<div className={styles.sectionHeader}>
+     <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice?"仅登记":"待测试"}</p>
      <div className={styles.actions}>
       {item.ready&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild>
        <Link prefetch={false} href={modelServicesPath+"?view=purposes"}>按业务选用</Link>
@@ -69,7 +69,13 @@ export function EnterpriseTextModels({scope,member,connection,provider,disabled,
       {!unavailable&&!notice&&<PlatformTextTest owner="enterprise" scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} terms={terms} disabled={disabled} onVerified={refresh}/>}
      </div>
-    </div>
+    </div>;
+   return <article className={styles.history} key={item.model} aria-label={item.model}>
+    {models.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
+     aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
+    {current===item&&(unavailable||notice?controls:
+     <ModelAbilities owner="enterprise" scope={scope} member={member} connectionId={connectionId} revision={revision}
+      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{controls}</ModelAbilities>)}
    </article>;
   })}
  </section>;

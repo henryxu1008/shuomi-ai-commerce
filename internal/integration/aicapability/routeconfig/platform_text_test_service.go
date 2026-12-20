@@ -121,6 +121,8 @@ type TextTestOffer struct {
 	QuoteExpires time.Time `json:"quoteExpires"`
 }
 type TextTestView struct {
+	Ability            string                        `json:"ability,omitempty"`
+	Images             int64                         `json:"images,omitempty"`
 	EnterprisePrice    string                        `json:"enterprisePrice,omitempty"`
 	ConnectionID       string                        `json:"connectionId"`
 	Model              string                        `json:"model"`
@@ -137,6 +139,7 @@ type TextTestView struct {
 }
 
 type textTestTarget struct {
+	ability                string
 	preset                 bool
 	enterpriseOpenAI       bool
 	meta                   credential.Metadata
@@ -297,6 +300,9 @@ func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observ
 	if rate.Provider != m.Provider || rate.Model != t.model || rate.Snapshot != "" && (m.Provider != "openai" || ai.TextTestLimit(m.Provider, rate.Snapshot) != ai.TextTestLimit(m.Provider, t.model)) {
 		return q, "price-missing"
 	}
+	if t.ability != "" {
+		return p.abilityQuote(t, key, rate, op, owned, version, base)
+	}
 	cap, requestOutput := ai.TextTestLimit(m.Provider, t.model), int64(192)
 	restricted := cap < ai.TextTestLimit(m.Provider, "")
 	q.currency, q.input = "USD", 128
@@ -351,7 +357,7 @@ func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observ
 	return q, ""
 }
 
-func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, in *FixedMiniInput, owned bool) (TextTestView, bool, error) {
+func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key, ability string, in *FixedMiniInput, owned bool) (TextTestView, bool, error) {
 	var v TextTestView
 	var f ai.InvocationRecord
 	var found bool
@@ -365,7 +371,7 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 		return v, false, err
 	}
 	ev := f.PlatformVerification
-	if ev == nil || ev.TextTest == nil || ev.TextTest.RequestKey != key || ev.TextTest.Project != op.Project || ev.ConnectionID != conn ||
+	if ev == nil || ev.TextTest == nil || ev.TextTest.Ability != ability || ev.TextTest.RequestKey != key || ev.TextTest.Project != op.Project || ev.ConnectionID != conn ||
 		f.MemberID != op.Member || f.UserID != op.Actor || f.TenantID != op.Organization || f.ModelID != model {
 		return v, false, d.ErrConflict
 	}
@@ -373,21 +379,25 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 	if in != nil && (in.ModelVersion != f.ConfigurationVersion || in.CredentialRevision != e.CredentialRevision || in.OfferID != e.OfferID) {
 		return v, false, d.ErrConflict
 	}
-	v = TextTestView{ConnectionID: conn, Model: model, ModelVersion: f.ConfigurationVersion, CredentialRevision: e.CredentialRevision, Status: "unknown", Reason: f.ErrorCode}
+	v = TextTestView{Ability: ability, ConnectionID: conn, Model: model, ModelVersion: f.ConfigurationVersion, CredentialRevision: e.CredentialRevision, Status: "unknown", Reason: f.ErrorCode}
 	switch f.Outcome {
 	case ai.InvocationFailed:
 		v.Status = "failed"
 	case ai.InvocationSucceeded, ai.InvocationUsageObservedFailed:
-		cost, ok := ai.TextTestCost(int64(f.PromptTokens), int64(f.CompletionTokens), e.CachedTokens, e.InputMicros, e.OutputMicros, e.CachedMicros)
+		cost, ok := ai.TestReceiptCost(f)
 		if !ok {
 			return TextTestView{}, false, d.ErrUnavailable
 		}
 		v.Status, v.Currency, v.CostMicros = "failed", f.Currency, cost
 		v.LatencyMs = f.FinishedAt.Sub(f.StartedAt).Milliseconds()
-		v.Usage = &PlatformOpenAITextProbeUsage{Input: f.PromptTokens, Output: f.CompletionTokens, Total: f.TotalTokens}
+		if ability == "generation" || ability == "editing" {
+			v.Images = f.BillableUsage.OutputImageItems
+		} else {
+			v.Usage = &PlatformOpenAITextProbeUsage{Input: f.PromptTokens, Output: f.CompletionTokens, Total: f.TotalTokens}
+		}
 		if ev.Passed {
 			v.Status = "verified"
-			if e.ReplyOK {
+			if ability == "" && e.ReplyOK {
 				v.Response = "OK"
 			}
 		}
@@ -398,10 +408,10 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 // Only a fresh offer can consult public prices. Only submission can acquire
 // a generation claim. Original UUID receipts always use the frozen rates.
 func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool) (TextTestView, error) {
-	return s.textTest(ctx, op, conn, model, key, receipt, in, authorize, false)
+	return s.TestAccountAbility(ctx, op, conn, model, key, "", receipt, in, authorize, false)
 }
 
-func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool, owned bool) (TextTestView, error) {
+func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key, ability string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool, owned bool) (TextTestView, error) {
 	var v TextTestView
 	allowed := func(c context.Context) bool {
 		if owned {
@@ -419,23 +429,20 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 	if !owned && op != p.cfg.Operator {
 		return v, ErrModelQueryForbidden
 	}
-	if !ai.ValidOpenAIResponsesRequestKey(key) || !credential.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(model) || in != nil && (receipt || in.Model != model) {
+	if ability != "" && !ValidMediaAbility(ability) || !ai.ValidOpenAIResponsesRequestKey(key) || !credential.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(model) || in != nil && (receipt || in.Model != model) {
 		return v, d.ErrInvalid
 	}
 	read := func(c context.Context) (TextTestView, bool, error) {
 		if !allowed(c) || s.TextTests != p {
 			return TextTestView{}, false, ErrModelQueryForbidden
 		}
-		return p.receipt(c, op, conn, model, key, in, owned)
+		return p.receipt(c, op, conn, model, key, ability, in, owned)
 	}
 	if old, found, err := read(ctx); err != nil || found {
 		return old, err
 	}
 	target := func(c context.Context) (textTestTarget, error) {
-		if owned {
-			return s.ownedTextTarget(c, op.Organization, conn, model)
-		}
-		return s.textTestTarget(c, conn, model)
+		return s.abilityTarget(c, op.Organization, conn, model, ability, owned)
 	}
 	eligible := func(t textTestTarget) string {
 		now := time.Now().UTC()
@@ -451,7 +458,7 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 	if err != nil {
 		return v, err
 	}
-	v = TextTestView{ConnectionID: conn, Model: model, ModelVersion: t.version, CredentialRevision: t.meta.Revision, Status: "unavailable"}
+	v = TextTestView{Ability: ability, ConnectionID: conn, Model: model, ModelVersion: t.version, CredentialRevision: t.meta.Revision, Status: "unavailable"}
 	if receipt {
 		v.Status, v.Reason = "unknown", "not-recorded"
 		return v, nil
@@ -469,7 +476,7 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 	}
 	var rate testrates.Observation
 	if in == nil {
-		observation, why := p.rates.Resolve(ctx, t.meta.Provider, model, liveTarget)
+		observation, why := p.rates.ResolveAbility(ctx, t.meta.Provider, model, ability, liveTarget)
 		if why != "" {
 			v.Reason = why
 			return v, nil
@@ -481,7 +488,7 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 		}
 	} else {
 		// POST, including a replay after restart, must never fetch a new price.
-		cached, ok := p.rates.Current(t.meta.Provider, model, time.Now().UTC())
+		cached, ok := p.rates.CurrentAbility(t.meta.Provider, model, ability, time.Now().UTC())
 		if !ok {
 			v.Reason = "price-expired"
 			return v, nil
@@ -529,10 +536,10 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 			return false
 		}
 		at := time.Now().UTC()
-		currentRate, ok := p.rates.Current(t.meta.Provider, model, at)
+		currentRate, ok := p.rates.CurrentAbility(t.meta.Provider, model, ability, at)
 		return ok && currentRate == rate && at.Before(expiry)
 	}
-	e := &ai.TextTestEvidence{Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
+	e := &ai.TextTestEvidence{Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
 	fact := ai.InvocationRecord{
 		PlatformVerification: &ai.PlatformVerificationEvidence{Reference: q.id, ClaimRevision: q.id, PriceID: q.id, Account: ai.TextTestAccount(t.meta.Provider), ConnectionID: conn, EndpointSHA: t.meta.EndpointDigest, TextTest: e},
 		InvocationID:         ai.TextTestInvocationID(key), TenantID: op.Organization, UserID: op.Actor, MemberID: op.Member, InputHash: q.wire.Digest(), StartedAt: now,
@@ -573,7 +580,7 @@ func (s *PlatformChannels) textTest(ctx context.Context, op PlatformOpenAITextPr
 		saveErr = p.ledger.RecordInvocation(finish, fact)
 	}
 	if old, found, e := read(finish); e != nil || found {
-		if !owned && e == nil && found && canRecord && saveErr == nil && old.Status == "verified" && p.cfg.EnterpriseRates {
+		if ability == "" && !owned && e == nil && found && canRecord && saveErr == nil && old.Status == "verified" && p.cfg.EnterpriseRates {
 			old.EnterprisePrice = "pending"
 			if current(finish) {
 				status, err := s.applyEnterprisePrice(finish, t, rate, key, op.Actor, false, current)

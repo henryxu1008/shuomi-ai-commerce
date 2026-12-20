@@ -45,6 +45,8 @@ function setup(entry:"overview"|"account",model:string,bailian=false,canWrite=tr
    calls.push({key,method:init.method??"GET",model:params.get("model"),member:headers.get("X-Expected-Member-ID"),body:init.body?JSON.parse(String(init.body)):undefined});
    return init.method==="POST"?post(key):params.has("requestKey")?read(key):quote();
   }
+  if(url.includes("/abilities?"))return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,...target,
+   modelVersion:"registeredText" in row?row.registeredText.models[0].version:target.modelVersion,revision:"NONE",text:true,abilities:[]});
   if(url.endsWith("/platform-prices"))return prices();
   if(url.endsWith("/platform-channels"))return Response.json(list);
   if(url.endsWith("/publish"))return publish(new Headers(init.headers).get("Idempotency-Key")!,JSON.parse(String(init.body)));
@@ -63,6 +65,123 @@ const verifiedAt="2026-01-01T00:00:00Z",effectiveUntil="2099-01-08T00:00:00Z";
 const automatic={sourceDigest:"b".repeat(64),maxInput:4096};
 const draft={inputText:1500000,outputText:6000000,currency:"CNY",verifiedAt,effectiveUntil};
 const tenant="org-target";
+
+it("keeps generation and editing tests and grants separate for a non-text model",async()=>{
+ const t=setupEnterpriseBailian("account");
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});
+ const old=t.fetch.getMockImplementation()!;
+ const context={organizationId:scope.organizationId,actorId:scope.userId,memberId:member};
+ let verified=false,published=false;
+ const view=()=>Response.json({...context,...t.target,availableOrganizations:[tenant],revision:published?"rev1":"NONE",text:false,
+  abilities:[{ability:"generation",verified:false,organizations:[],imageMicros:120000,currency:"CNY"},
+   {ability:"editing",verified,organizations:published?[tenant]:[],imageMicros:120000,currency:"CNY",proof:verified?"proof-edit":undefined}]});
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(url.includes("/abilities?"))return view();
+  if(url.endsWith("/abilities/publish")){
+   const data=JSON.parse(String(init.body));
+   expect(data).toEqual({ability:"editing",model:t.model,expectedMemberId:member,expectedRevision:"NONE",expectedProof:"proof-edit",
+    expectedModelVersion:t.target.modelVersion,expectedCredentialRevision:"2",organizations:[tenant]});
+   published=true;
+   return view();
+  }
+  return old(url,init);
+ });
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"editing"}));
+ t.post.mockImplementation(async key=>{
+  verified=true;
+  return t.reply({...t.target,ability:"editing",images:1,costMicros:120000,currency:"CNY",status:"verified"},key);
+ });
+ t.mount();
+ const button=await screen.findByRole("button",{name:"测试图片编辑"});
+ expect(button).toHaveAccessibleDescription(/1 张.*¥0\.70/);
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(button);
+ expect(await screen.findByText(/测试成功.*编辑/)).toBeVisible();
+ expect(t.calls).toHaveLength(2);
+ expect(t.calls[1].body).toMatchObject({ability:"editing"});
+ expect(t.fetch.mock.calls.some(([url])=>url.includes("ability=editing"))).toBe(true);
+ await t.user.click(await screen.findByRole("button",{name:/图片编辑.*设置开放企业/}));
+ await t.user.click(screen.getByRole("checkbox",{name:new RegExp(tenant)}));
+ await t.user.click(screen.getByRole("button",{name:"保存开放范围"}));
+ expect(await screen.findByRole("button",{name:/图片编辑.*调整开放企业/})).toBeVisible();
+ expect(screen.queryByRole("button",{name:/图片生成.*开放企业/})).toBeNull();
+ expect(published).toBe(true);
+ expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).not.toHaveTextContent("待测试");
+ expect(screen.getByText(/商品图.*选用/)).toBeVisible();
+});
+it.each(["blocked","withdraw","renew"])("prevents an out-of-date image grant from being shown as live: %s",async action=>{
+ const t=setupEnterpriseBailian("account");
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});
+ const old=t.fetch.getMockImplementation()!,blocked=action!=="renew";
+ let saved=false;
+ const view=()=>Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,...t.target,
+  availableOrganizations:[tenant],revision:saved?"new":"old",text:false,
+  abilities:[{ability:"generation",verified:true,imageMicros:120000,currency:"CNY",proof:"updated-proof",
+   publicationBlocked:blocked||undefined,stale:!saved&&action!=="blocked"||undefined,
+   organizations:action==="blocked"||saved&&action==="withdraw"?[]:[tenant]}]});
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(url.includes("/abilities?"))return view();
+  if(url.endsWith("/abilities/publish")){
+   const input=JSON.parse(String(init.body));
+   expect(input).toMatchObject({expectedRevision:"old",ability:"generation",expectedProof:"updated-proof",organizations:blocked?[]:[tenant]});
+   saved=true;
+   return view();
+  }
+  return old(url,init);
+ });
+ t.mount();
+ expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeEnabled();
+ if(blocked)expect(screen.getByText(/尚未设置.*业务.*上限/)).toBeVisible();
+ expect(screen.queryByText(/已设置开放 1 家/)).toBeNull();
+ if(action==="blocked"){
+  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+  return;
+ }
+ expect(screen.getByText(/开放范围已失效/)).toBeVisible();
+ await t.user.click(screen.getByRole("button",{name:/调整开放企业/}));
+ const save=screen.getByRole("button",{name:"保存开放范围"});
+ if(blocked){
+  expect(save).toBeDisabled();
+  await t.user.click(screen.getByRole("checkbox",{name:new RegExp(tenant)}));
+ }
+ expect(save).toBeEnabled();
+ await t.user.click(save);
+ expect(await screen.findByText(/开放范围已保存/)).toBeVisible();
+ expect(saved).toBe(true);
+ if(!blocked)expect(await screen.findByText(/已设置开放 1 家/)).toBeVisible();
+ expect(screen.queryByText(/开放范围已失效/)).toBeNull();
+ expect(t.calls).toHaveLength(0);
+});
+
+it("checks only the original image receipt when the result is unknown and live pricing disappears",async()=>{
+ const t=setupEnterpriseBailian("account");
+ Object.assign(t.row,{textProvider:{currency:"CNY",maxCostMicros:70000}});
+ const old=t.fetch.getMockImplementation()!;
+ let unavailable=false;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?"))return old(url,init);
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,...t.target,revision:"NONE",text:false,
+   abilities:[{ability:"generation",verified:false,organizations:[],...unavailable?{reason:"price-missing"}:{imageMicros:120000,currency:"CNY"}}]});
+ });
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"generation"}));
+ t.post.mockImplementation(async key=>{
+  unavailable=true;
+  return t.reply({...t.target,ability:"generation",status:"unknown"},key);
+ });
+ t.read.mockImplementation(async key=>t.reply({...t.target,ability:"generation",status:"verified",images:1,currency:"CNY",costMicros:120000},key));
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:"测试图片生成"}));
+ expect(await screen.findByText("暂不可测试")).toBeVisible();
+ const check=await screen.findByRole("button",{name:"查看图片生成测试结果"});
+ await waitFor(()=>expect(check).toBeEnabled());
+ await t.user.click(check);
+ expect(await screen.findByText(/测试成功.*图片生成/)).toBeVisible();
+ expect(t.calls.map(call=>call.method)).toEqual(["GET","POST","GET"]);
+ expect(t.calls[2].key).toBe(t.calls[1].key);
+ expect(screen.getByRole("button",{name:"测试图片生成"})).toBeDisabled();
+});
 function setupEnterpriseBailian(entry:"overview"|"account",canWrite=true){
  const model="qwen-future-47",t=setup(entry,model,true,canWrite);
  Object.assign(t.list,{bailianEnterpriseOrganizations:[tenant]});
@@ -293,6 +412,25 @@ it.each(["unverified","legacy-price","no-fx","stale-model","no-tenant","channel-
  await waitFor(()=>expect(t.publish).toHaveBeenCalledTimes(1));
  expect(t.publish.mock.calls[0][1]).toMatchObject({registeredText:true,textModel:{priceId:t.price.id,organizations:[]}});
  expect(t.post).not.toHaveBeenCalled();
+});
+
+it("keeps the text receipt visible when a vision-capable model gets a new price revision",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const base=t.fetch.getMockImplementation()!;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?"))return base(url,init);
+  const model=new URL(url,"https://example.invalid").searchParams.get("model");
+  return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,connectionId,model,
+   modelVersion:model===mini?"channel-v1":t.registry.models[0].version,credentialRevision,revision:"NONE",text:true,
+   abilities:[{ability:"vision",verified:false,organizations:[],currency:"USD",inputText:1000000,outputText:4500000}]});
+ });
+ t.mount();await t.select();
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ await screen.findByRole("button",{name:"设置开放企业"});
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试看图理解"})).toBeEnabled());
+ expect(screen.getByText(/测试成功/)).toBeVisible();
+ expect(t.post).toHaveBeenCalledOnce();
 });
 
 it("recovers the original registered OpenAI test after the automatic price advanced the model version",async()=>{

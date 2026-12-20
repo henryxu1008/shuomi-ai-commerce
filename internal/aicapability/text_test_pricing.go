@@ -9,6 +9,8 @@ import (
 
 const TextTestVersion = "platform-text-reply-test-v1"
 
+const QwenImageCountV1 = "qwen-image-count-v1"
+
 const (
 	OwnedTextTestVersion                       = "enterprise-text-reply-test-v1"
 	OperationOwnedTextVerification  Operation  = "enterprise_text_verification"
@@ -57,6 +59,21 @@ func TextTestLimit(provider, model string) int64 {
 	return 0
 }
 
+// TestAbilityLimit is in micros of the provider's currency. A missing ability
+// denotes the original text probe. Only text uses the lower fixed-Mini cap.
+// A nonzero budget never implies that a protocol or a rate is available.
+func TestAbilityLimit(provider, model, ability string) int64 {
+	switch ability {
+	case "":
+		return TextTestLimit(provider, model)
+	case "vision":
+		return TextTestLimit(provider, "")
+	case "generation", "editing":
+		return 10 * TextTestLimit(provider, "")
+	}
+	return 0
+}
+
 // TextTestEvidence freezes one explicit request. It never contains a prompt,
 // response body, endpoint URL, credential, or an enterprise price publication.
 type TextTestEvidence struct {
@@ -74,6 +91,34 @@ type TextTestEvidence struct {
 	CachedTokens         int64                  `json:"cachedTokens,omitempty"`
 	ReplyOK              bool                   `json:"replyOK,omitempty"`
 	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
+	Ability              string                 `json:"ability,omitempty"`
+	ImageMicros          int64                  `json:"imageMicros,omitempty"`
+}
+
+// TestReceiptCost prices observed usage only, including chargeable failures.
+// The frozen single-image protocol has no other billable dimensions.
+func TestReceiptCost(f InvocationRecord) (int64, bool) {
+	if !f.UsageKnown || f.BillableUsage == nil || f.PlatformVerification == nil || !f.PlatformVerification.Sent ||
+		f.PlatformVerification.TextTest == nil || f.Outcome != InvocationSucceeded && f.Outcome != InvocationUsageObservedFailed {
+		return 0, false
+	}
+	q := f.PlatformVerification.TextTest
+	switch q.Ability {
+	case "", "vision":
+		if q.ImageMicros != 0 || *f.BillableUsage != (BillableModelUsage{MappingVersion: ReferenceTextTotalsV1, Complete: true, InputText: int64(f.PromptTokens), OutputText: int64(f.CompletionTokens)}) {
+			return 0, false
+		}
+		return TextTestCost(int64(f.PromptTokens), int64(f.CompletionTokens), q.CachedTokens, q.InputMicros, q.OutputMicros, q.CachedMicros)
+	case "generation", "editing":
+		if f.ProviderID == "bailian" && f.Currency == "CNY" && q.ImageMicros > 0 && q.ImageMicros == q.WorstMicros &&
+			q.ImageMicros <= TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&
+			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 &&
+			f.PromptTokens == 0 && f.CompletionTokens == 0 && f.TotalTokens == 0 &&
+			*f.BillableUsage == (BillableModelUsage{MappingVersion: QwenImageCountV1, Complete: true, OutputImageItems: 1}) {
+			return q.ImageMicros, true
+		}
+	}
+	return 0, false
 }
 
 // One UUID has a single global claim, even if another target or payer is supplied.

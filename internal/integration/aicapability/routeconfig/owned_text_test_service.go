@@ -16,7 +16,7 @@ import (
 // OwnedTextTest is reachable only from enterprise management. Neither the payer
 // nor the registered credential owner is selected by the request body.
 func (s *PlatformChannels) OwnedTextTest(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool) (TextTestView, error) {
-	return s.textTest(ctx, op, conn, model, key, receipt, in, authorize, true)
+	return s.TestAccountAbility(ctx, op, conn, model, key, "", receipt, in, authorize, true)
 }
 
 func (s *PlatformChannels) ownedTestActor(ctx context.Context, op PlatformOpenAITextProbeOperator, authorize func(context.Context) bool) bool {

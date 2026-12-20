@@ -1,14 +1,15 @@
 import {z} from "zod";
 import {routeFact} from "./model-route-pricing";
 import {miniInput,miniKey,miniReply} from "./platform-fixed-mini";
-import {platformTextModelId} from "./platform-model-channels";
+import {mediaAbility,platformTextModelId} from "./platform-model-channels";
 
-export const textTestInput=miniInput.extend({model:platformTextModelId});
+export const textTestInput=miniInput.extend({model:platformTextModelId,ability:mediaAbility.optional()});
 const {connectionId,credentialRevision,usage,response,reason}=miniReply.shape.result.shape;
 const offer=z.strictObject({
  id:textTestInput.shape.offerId,modelVersion:routeFact,quoteToken:textTestInput.shape.quoteToken,quoteExpires:z.iso.datetime({offset:true}),
 });
 const result=z.strictObject({
+ ability:mediaAbility.optional(),images:z.literal(1).optional(),
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
  status:z.enum(["ready","verified","failed","unknown","unavailable"]),
  reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded"])).optional(),
@@ -17,12 +18,16 @@ const result=z.strictObject({
  enterprisePrice:z.enum(["automatic","manual","draft","pending"]).optional(),
 }).refine(v=>(v.status==="ready")===!!v.offer&&(!v.offer||!v.reason&&v.offer.modelVersion===v.modelVersion)&&
  (!(v.response||v.enterprisePrice)||v.status==="verified")&&
- (v.status!=="verified"||!v.reason&&!!v.usage&&v.usage.input>0&&v.usage.output>0&&!!v.currency&&v.costMicros!==undefined));
+ (!v.ability||!v.enterprisePrice&&!v.response)&&
+ (v.ability==="generation"||v.ability==="editing"?!v.usage:!v.images)&&
+ (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
+  (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));
 export const textTestReply=miniReply.extend({result});
 export type TextTestResult=z.infer<typeof result>;
 
 export function textTestSearch(params:URLSearchParams){
  const offerKey=params.get("offerKey"),requestKey=params.get("requestKey");
- return params.size===2&&platformTextModelId.safeParse(params.get("model")).success&&
+ const ability=params.get("ability");
+ return (ability===null?params.size===2:mediaAbility.safeParse(ability).success&&params.size===3)&&platformTextModelId.safeParse(params.get("model")).success&&
   (offerKey===null)!==(requestKey===null)&&miniKey.safeParse(offerKey??requestKey).success;
 }

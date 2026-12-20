@@ -83,6 +83,9 @@ func ReadOpenAISolCount(raw []byte) (int64, error) {
 }
 
 func readFixedResponseCount(raw []byte) (int64, error) {
+	return readBoundedResponseCount(raw, aicapability.OpenAITextProbeMaximumInput)
+}
+func readBoundedResponseCount(raw []byte, maximum int64) (int64, error) {
 	if len(raw) == 0 || len(raw) > 1024 || !utf8.Valid(raw) {
 		return 0, ErrOpenAISolCountWire
 	}
@@ -94,7 +97,7 @@ func readFixedResponseCount(raw []byte) (int64, error) {
 	if err != nil || len(violations) != 0 || response.Object != "response.input_tokens" || response.Input == nil || *response.Input <= 0 {
 		return 0, ErrOpenAISolCountWire
 	}
-	if *response.Input > aicapability.OpenAITextProbeMaximumInput {
+	if *response.Input > maximum {
 		return 0, ErrOpenAISolCountLimit
 	}
 	return *response.Input, nil

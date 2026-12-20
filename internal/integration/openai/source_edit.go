@@ -48,6 +48,9 @@ func (a *SourceImageAdapter) EditSources(ctx context.Context, request productima
 }
 
 func (a *SourceImageAdapter) supportsSourceEdit() bool {
+	if a.config.BailianEdit {
+		return a.config.Provider == "bailian"
+	}
 	return a.isFlareImageRoute() || a.config.Provider == "grsai" && (a.config.ImageModel == "gpt-image-2.5" || a.config.ImageModel == "gpt-image-2-vip") || a.config.Provider == "bailian" && (a.config.ImageModel == "qwen-image-3.0" || a.config.ImageModel == "qwen-image-3.0-pro")
 }
 

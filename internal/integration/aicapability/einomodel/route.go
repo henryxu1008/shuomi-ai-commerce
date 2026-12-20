@@ -164,7 +164,15 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 	if !credential.ValidID(policy.Profile.ConnectionID) || !strings.HasPrefix(policy.AdmittedCredentialVersion, "channel-credential-v1:") {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
-	platformBailian := policy.Profile.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy
+	sharedVision := policy.Profile.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy
+	if sharedVision && (r.current == nil || input.Operation != aicapability.OperationAIWorkbenchChatImages || !policy.Profile.SharedChatVision() ||
+		policy.PlatformTextOrganization != input.OrganizationID || !credential.ValidID(input.OrganizationID) || input.OrganizationID == credential.PlatformOwner ||
+		policy.AdmittedCredentialVersion != policy.Profile.CredentialVersion || policy.AdmittedEndpointIdentityDigest != policy.Profile.EndpointIdentityDigest ||
+		policy.Profile.BillingMode == aicapability.ModelUsageOnly && (policy.CredentialOwner != "" || policy.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{})) ||
+		policy.Profile.BillingMode == aicapability.ModelPlatformPoints && (policy.CredentialOwner != credential.PlatformOwner || policy.TextPurposeSpendLimits.MaximumCostMicros <= 0 || policy.TextPurposeSpendLimits.MaximumMicropoints <= 0)) {
+		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+	}
+	platformBailian := policy.Profile.AdapterPolicyVersion == aicapability.PlatformBailianTextPolicy || sharedVision && policy.Profile.ProviderID == "bailian"
 	platformOpenAI := policy.Profile.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
 	platformPreset := policy.Profile.AdapterPolicyVersion == aicapability.PlatformPresetTextPolicy
 	ownedText := policy.Profile.OwnedEnterpriseText()
@@ -287,7 +295,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 		owner = policy.CredentialOwner
 	}
-	if ownedText {
+	if ownedText || sharedVision && policy.Profile.BillingMode == aicapability.ModelUsageOnly {
 		return r.ownedTextRoute(ctx, input.OrganizationID, policy.Profile, metadataOnly)
 	}
 	var m credential.Metadata
@@ -324,7 +332,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		}
 		return QualifiedRoute{}, RouteUnavailable, ErrNotDispatched
 	}
-	if platformMiniUSD(policy.Profile) && (m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel || m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global") {
+	if (platformMiniUSD(policy.Profile) || sharedVision && policy.Profile.ProviderID == "openai") && (m.Provider != "openai" || m.Channel != credential.OfficialOpenAIChannel || m.BaseURL != credential.OfficialOpenAIBaseURL || m.Region != "global") {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	if !m.Enabled || !m.KeyPresent || m.OrganizationID != owner || m.ConnectionID != policy.Profile.ConnectionID || !metadataOnly && strings.TrimSpace(apiKey) == "" || m.Reference != policy.AdmittedCredentialVersion ||
@@ -470,6 +478,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+		return operation == aicapability.OperationAIWorkbenchChatImages && p.SharedChatVision()
+	}
 	if p.UsesSharedMiniPolicy() && (operation == aicapability.OperationProductAgentDecision || p.HasProductTitleVersion()) {
 		return operation == aicapability.OperationProductAgentDecision && p.SharedProductTitleShape()
 	}
@@ -640,6 +651,9 @@ func platformMiniUSD(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteProfile(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
+		return ValidRouteShape(p, operation)
+	}
 	if operation == aicapability.OperationProductAgentDecision && p.UsesSharedMiniPolicy() {
 		return p.IsSharedProductTitle()
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -576,7 +577,7 @@ func ownedIntakeProposal(record aicapability.InvocationRecord) bool {
 func validateOwnedUsage(record aicapability.InvocationRecord) error {
 	if record.OfficialTariff != (aicapability.OfficialModelTariff{}) || record.Currency != "" || record.EstimatedCostKnown || record.EstimatedCostMicros != 0 ||
 		record.ProviderRejectionProof != nil || record.ImageCount != 0 || !validPricedTextOperationIdentity(record) ||
-		aicapability.VisionTextOperation(record.Operation) && !ownedIntakeProposal(record) || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
+		aicapability.VisionTextOperation(record.Operation) && !ownedIntakeProposal(record) && record.Operation != aicapability.OperationAIWorkbenchChatImages || !aicapability.ValidOwnedTextUsageMapping(record.PolicyVersion) ||
 		!strings.HasPrefix(record.RoutingKey, "um-") || record.CredentialReference == "" || record.ConfigurationVersion == "" ||
 		record.MaximumPromptTokens < 1 || record.MaximumCompletionTokens < 1 || record.StartedAt.IsZero() {
 		return fmt.Errorf("invalid owned model invocation")
@@ -602,6 +603,23 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	ownedVision := aicapability.IsScopedCommandID("um-vision-", record.RoutingKey)
+	if ownedVision || aicapability.IsScopedCommandID("vision-", record.RoutingKey) {
+		if record.Operation != aicapability.OperationAIWorkbenchChatImages || record.AgentRunID != "" || record.BusinessTaskID != "" ||
+			record.Capability != aicapability.CapabilityAIWorkbenchChatPlanning || record.PromptVersion != aicapability.ChatImagePromptVersion || record.PromptKey != aicapability.ChatImageAnswerVersion ||
+			!aicapability.ValidRegisteredPlatformTextModel(record.ModelID) || record.MaximumCompletionTokens > 4096 || record.ImageCount != 0 ||
+			record.CredentialReference == "" || record.ConfigurationVersion == "" {
+			return false
+		}
+		if ownedVision {
+			return record.BillingMode == aicapability.ModelUsageOnly && (record.ProviderID == "openai" && record.PolicyVersion == "openai-text-v1" ||
+				record.ProviderID == "bailian" && record.PolicyVersion == aicapability.ReferenceTextTotalsV1)
+		}
+		t := record.OfficialTariff
+		return record.BillingMode == aicapability.ModelPlatformPoints && t.MatchesWireModel(record.ModelID) &&
+			(record.ProviderID == "openai" && t.Channel == "openai-direct" && t.UsageVersion == "openai-text-v1" && t.Currency == "USD" ||
+				record.ProviderID == "bailian" && t.Channel == providerpreset.PlatformBailianTextSetup && t.UsageVersion == aicapability.ReferenceTextTotalsV1 && t.Currency == "CNY")
+	}
 	if record.Operation == aicapability.OperationOwnedTextVerification {
 		return validTextTestIdentity(record)
 	}

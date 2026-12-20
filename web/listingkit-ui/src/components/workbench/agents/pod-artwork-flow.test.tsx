@@ -13,6 +13,29 @@ let current:ArtworkRun;let post=vi.fn<(path:string,body:unknown,headers?:Headers
 beforeEach(()=>{localStorage.clear();post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();current={runId,requestKey:id,contextId:id,theme:"森林狐狸",requirements:"水彩风格",status:"awaiting_plan_approval",planRevision:1,planDigest:"a".repeat(64),quoteDigest:"b".repeat(64),unitVersion:"ai-micropoint-v1",points:"12000000",settledPoints:"0",candidates:[],resultDigest:"",confirmationActionId:"",generationAdmitted:false,generationAllowed:true,saveAvailable:false,saved:null,mode:"default",modeRevision:"0",template:{templateId:template,revision:"1"},block:null,pendingCommand:null,recoverableEffects:[]};
 vi.stubGlobal("fetch",vi.fn(async(url,init)=>{const path=String(url);if(path.includes("execution-modes"))return Response.json({subject:{kind:"registered_agent",id:"pod.design.agent"},definition:{id:"pod.design.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:true,updatedAt:"2026-10-14T00:00:00Z",updatedBy:""});if(path.includes("recent-runs"))return Response.json({items:[],nextCursor:""});if(init?.method==="POST"){post(path,JSON.parse(init.body),init.headers);if(path.endsWith("start")){const b=JSON.parse(init.body);current.contextId=b.contextId;current.requestKey=new Headers(init.headers).get("Idempotency-Key")!;current.status="awaiting_final_approval";current.confirmationActionId=new Headers(init.headers).get("Idempotency-Key")!;current.generationAdmitted=true;current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];current.resultDigest="d".repeat(64);current.saveAvailable=true}if(path.endsWith("save")){current.status="completed";current.saveAvailable=false;current.saved={operationId:id,batchId:id,itemId,productKey:"product",publicationId:id,sourceVersion:"1",artifactHash:"c".repeat(64)}}}return Response.json(structuredClone(current))}));});
 afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+
+it.each([true,false])("uses only a chosen generation binding and displays the payer, owned=%s",async owned=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
+ const option={ability:"generation",route,model:"new-image-model",channelName:"百炼北京",provider:"bailian",quality:"auto",
+  resolution:"1024x1024",unitVersion:owned?"provider-image-count-v1":"ai-micropoint-v1",points:owned?"0":"10000000"};
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?Promise.resolve(Response.json({options:[option]})):base(url,init));
+ if(owned)Object.assign(current,{unitVersion:option.unitVersion,points:"0"});
+ mount();
+ const selector=await screen.findByRole("combobox",{name:"生图模型"});
+ expect(selector).toHaveValue("");
+ const opt=await screen.findByRole("option",{name:/百炼北京.*new-image-model/});
+ fireEvent.change(selector,{target:{value:(opt as HTMLOptionElement).value}});
+ expect(screen.getByText(owned?/企业直接.*不扣点/:/每张.*10.*点/)).toBeVisible();
+ expect(post).not.toHaveBeenCalled();
+ fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"森林狐狸"}});
+ fireEvent.click(screen.getByRole("button",{name:"生成一张图案"}));
+ await screen.findByRole("button",{name:"确认并保存作品"});
+ expect(post.mock.calls[0]?.[1]).toMatchObject({route});
+ expect(post.mock.calls[0]?.[1]).not.toHaveProperty("provider");
+ expect(post).toHaveBeenCalledTimes(1);
+ if(owned)expect(screen.getByText(/企业直接.*不扣点/)).toBeVisible();
+});
 function mount(podAvailable=true,value=entry){const client=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
 
 it("keeps unavailable-only artwork history distinct from empty history",async()=>{

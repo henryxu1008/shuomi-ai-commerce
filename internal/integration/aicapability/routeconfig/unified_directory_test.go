@@ -25,7 +25,7 @@ func TestUnifiedDirectoryCodec(t *testing.T) {
 		{"zhipu", `{"data":[{"id":"my-private-key"}]}`, "unavailable", nil},
 		{"moonshot", `{"data":[]}`, "empty", nil},
 	} {
-		got, status := unifiedDirectoryIDs(tc.provider, []byte(tc.raw), "private-key")
+		got, status := unifiedDirectoryIDs(tc.provider, []byte(tc.raw), "private-key", map[string][]string{})
 		if status != tc.status || !slices.Equal(got, tc.models) {
 			t.Fatalf("%s: %q %v", tc.provider, status, got)
 		}
@@ -45,8 +45,27 @@ func TestUnifiedDirectoryRequest(t *testing.T) {
 			}
 			return &http.Response{StatusCode: 302, Header: http.Header{"Location": {"https://other.invalid"}}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		})
-		if _, status := readUnifiedDirectory(context.Background(), transport, p, "private-key"); status != "unavailable" || sent != 1 {
+		if _, status := readUnifiedDirectory(context.Background(), transport, p, "private-key", map[string][]string{}); status != "unavailable" || sent != 1 {
 			t.Fatal(status, sent)
+		}
+	}
+}
+
+func TestUnifiedCapabilitiesRequireStructuredEvidence(t *testing.T) {
+	tc := []struct {
+		provider, raw string
+		want          []string
+	}{
+		{"openrouter", `{"data":[{"id":"future","architecture":{"input_modalities":["text","image"],"output_modalities":["text","image"]}}]}`, []string{"text", "vision", "generation", "editing"}},
+		{"openrouter", `{"data":[{"id":"future","architecture":{"input_modalities":["text"],"output_modalities":["image"]}}]}`, []string{"generation"}},
+		{"anthropic", `{"data":[{"id":"future","type":"model","capabilities":{"image_input":{"supported":true}}}]}`, []string{"text", "vision"}},
+		{"openai", `{"data":[{"id":"future","object":"model","capabilities":{"image_input":{"supported":true}}}]}`, nil},
+	}
+	for _, v := range tc {
+		dst := map[string][]string{}
+		ids, status := unifiedDirectoryIDs(v.provider, []byte(v.raw), "private-key", dst)
+		if status != "listed" || !slices.Equal(ids, []string{"future"}) || !slices.Equal(dst["future"], v.want) {
+			t.Fatalf("%s: %v %s %+v", v.provider, ids, status, dst)
 		}
 	}
 }

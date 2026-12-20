@@ -12,7 +12,8 @@ import (
 // Before decryption recheck the entire registration against the frozen profile.
 // A catalog URL is never itself a destination for a generation request.
 func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org string, p ai.ModelProfile, metadataOnly bool) (QualifiedRoute, RouteReadiness, error) {
-	if r.plainReplyMetadata == nil || r.current == nil || !p.OwnedEnterpriseText() {
+	vision := p.SharedChatVision() && p.BillingMode == ai.ModelUsageOnly
+	if r.plainReplyMetadata == nil || r.current == nil || !p.OwnedEnterpriseText() && !vision {
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	m, err := r.plainReplyMetadata.Metadata(ctx, org, p.ConnectionID)
@@ -21,7 +22,7 @@ func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org stri
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	route := QualifiedRoute{Profile: p, Endpoint: m.BaseURL}
-	if p.AdapterPolicyVersion == ai.PlatformBailianTextPolicy {
+	if p.AdapterPolicyVersion == ai.PlatformBailianTextPolicy || vision && p.ProviderID == "bailian" {
 		route.Endpoint = credential.EnterpriseBailianInferenceBase(m.BaseURL)
 	}
 	if route.Endpoint == "" || !route.hasBoundEndpoint() {
@@ -46,7 +47,7 @@ func (r *OrganizationRouteResolver) ownedTextRoute(ctx context.Context, org stri
 
 func (r QualifiedRoute) hasBoundEndpoint() bool {
 	digest := r.Profile.EndpointIdentityDigest
-	if r.Profile.AdapterPolicyVersion == ai.PlatformBailianTextPolicy && r.Profile.OwnedEnterpriseText() {
+	if r.Profile.AdapterPolicyVersion == ai.PlatformBailianTextPolicy && r.Profile.OwnedEnterpriseText() || r.Profile.SharedChatVision() && r.Profile.ProviderID == "bailian" && r.Profile.BillingMode == ai.ModelUsageOnly {
 		digest = r.Profile.OwnedInferenceDigest
 	}
 	return endpointDigest(r.Endpoint) == digest

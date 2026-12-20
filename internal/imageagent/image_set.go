@@ -160,6 +160,9 @@ func (q ImageGenerationQuote) Valid() bool {
 	if !canonicalImageValue(q.RouteReference) || !canonicalImageValue(q.CredentialReference) || !canonicalImageValue(q.ConfigurationVersion) || q.Resolution != "1024x1024" {
 		return false
 	}
+	if q.UsesAbilityImage() {
+		return q.validAbilityQuote()
+	}
 	if q.UsesProviderUsage() {
 		if q.UsesOwnedFlare() && (!credential.IsRegisteredConnection(q.ConnectionID) || !generationDigest(q.RouteReference) || !generationDigest(q.ConfigurationVersion)) {
 			return false
@@ -198,15 +201,15 @@ func (q ImageGenerationQuote) UsesOwnedFlare() bool {
 }
 
 func (q ImageGenerationQuote) isProductRoute() bool {
-	return q.UsesProviderUsage() || q.UsesPlatformGRSaiProductImage() || q.UsesPlatformProductImageDefault()
+	return q.UsesAbilityImage() || q.UsesProviderUsage() || q.UsesPlatformGRSaiProductImage() || q.UsesPlatformProductImageDefault()
 }
 
 func (q ImageGenerationQuote) UsesAsyncProductImage() bool {
-	return q.UsesProviderUsage() && !q.UsesOwnedFlare() || q.UsesPlatformGRSaiProductImage()
+	return q.UsesProviderUsage() && !q.UsesOwnedFlare() && !q.UsesAbilityImage() || q.UsesPlatformGRSaiProductImage()
 }
 
 func (q ImageGenerationQuote) AllowsProductImageSlotReferences() bool {
-	return q.UsesOwnedFlare() || q.UsesPlatformProductImageDefault() || q.UsesAsyncProductImage() && q.Provider == "grsai"
+	return q.UsesAbilityImage() && d.ImageBindingAbility(q.RouteReference) == "editing" || q.UsesOwnedFlare() || q.UsesPlatformProductImageDefault() || q.UsesAsyncProductImage() && q.Provider == "grsai"
 }
 
 func (q ImageGenerationQuote) ProductImageReferenceLimit() int {
@@ -283,7 +286,10 @@ func validateImageSetPlan(plan Plan, singleSlotExecution bool) error {
 				d.IsPlatformGRSaiImageBinding(r.BindingID) != q.UsesPlatformGRSaiProductImage() {
 				return ErrValidation
 			}
-			if q.UsesProviderUsage() && q.RouteReference != r.BindingID {
+			if q.UsesAbilityImage() && (d.ImageBindingAbility(r.BindingID) != "editing" || plan.Set.Autonomous != nil || plan.Set.Gallery != nil || len(slot.Recipe.References) != 1) {
+				return ErrValidation
+			}
+			if (q.UsesProviderUsage() || q.UsesAbilityImage()) && q.RouteReference != r.BindingID {
 				return ErrValidation
 			}
 			if !q.isProductRoute() &&

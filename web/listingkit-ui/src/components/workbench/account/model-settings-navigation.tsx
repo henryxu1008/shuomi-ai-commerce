@@ -63,7 +63,7 @@ export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:
  {help&&<AccountDialog title="配置帮助" onClose={()=>setHelp(false)}>
    <div className={chrome.help}>
     {platform?<><h3>怎样向企业开放模型？</h3>
-     <p>在「提供方模型」里选择已添加的文本型号，点击「测试模型」。测试通过并确认价格适用后，点击「设置开放企业」。</p>
+     <p>在「提供方模型」里选择已添加的型号，测试需要使用的能力。测试通过并确认价格适用后，点击「设置开放企业」。</p>
      <p>在「提供方模型」选择或连接账号，再在账号内添加型号。只保存密钥不会开通任何业务用途。</p></>:<>
      <h3>从使用场景开始</h3>
      <p>在「按业务选模型」查看各用途的来源、费用和选用状态。普通聊天和任务规划可以共用 Chat 模型。普通聊天单独指定自有账号时，优先用该账号。</p>

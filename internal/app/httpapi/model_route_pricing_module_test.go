@@ -164,7 +164,11 @@ func TestModelRoutePricingDescriptorsKeepLiveAuthorizationAndBounds(t *testing.T
 			permission = authz.PermissionListingKitPlatformAdm
 		}
 		require.Equal(t, permission, r.Permission, "%s %s", r.Method, r.Path)
-		require.Equal(t, 30*time.Second, r.RequestTimeout)
+		if r.Method == "POST" && strings.HasSuffix(r.Path, "/text-test") {
+			require.Equal(t, 100*time.Second, r.RequestTimeout)
+		} else {
+			require.Equal(t, 30*time.Second, r.RequestTimeout)
+		}
 		require.NoError(t, validateModelRouteDescriptor(r))
 		bad := r
 		bad.OrganizationAccessPolicy = httproute.OrganizationAccessPolicyCachedRead

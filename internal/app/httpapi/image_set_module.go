@@ -260,6 +260,9 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, e, false)
 			return
 		}
+		rows = slices.DeleteFunc(slices.Clone(rows), func(o imageagent.ImageGenerationOption) bool {
+			return o.Ability == "generation" || o.Ability != "" && (kind != imageagent.ImageSourceListing || !source.OwnProduct)
+		})
 		if kind != imageagent.ImageSourceListing || !source.OwnProduct {
 			filtered := make([]imageagent.ImageGenerationOption, 0, len(rows))
 			for _, row := range rows {

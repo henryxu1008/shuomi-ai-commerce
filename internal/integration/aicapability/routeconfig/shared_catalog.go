@@ -54,6 +54,9 @@ func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 	if c.UsesTitleScope(org) && c.PurposeEnabled(org, aicapability.OperationProductAgentDecision) && !slices.Contains(ops, aicapability.OperationProductAgentDecision) {
 		ops = append(ops, aicapability.OperationProductAgentDecision)
 	}
+	if _, ok := c.chatVisionAnchor(org); ok && !slices.Contains(ops, aicapability.OperationAIWorkbenchChatImages) {
+		ops = append(ops, aicapability.OperationAIWorkbenchChatImages)
+	}
 	return ops
 }
 
@@ -927,7 +930,7 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 		strictBounds = q.StrictProductPlanningBounds
 	}
 	var bailianOrganization string
-	if p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner || p.OwnedEnterpriseText() && q.CredentialOwner == "" {
+	if p.SharedChatVision() || p.PlatformEnterpriseText() && q.CredentialOwner == credential.PlatformOwner || p.OwnedEnterpriseText() && q.CredentialOwner == "" {
 		bailianOrganization = key.OrganizationID
 	}
 	return governed.RoutePolicy{PlatformTextOrganization: bailianOrganization, TextPurposeSpendLimits: q.TextPurposeSpendLimits[string(key.Operation)], StrictProductPlanningBounds: strictBounds, CredentialOwner: q.CredentialOwner, Profile: p, TextCapacity: q.TextCapacities[string(key.Operation)],

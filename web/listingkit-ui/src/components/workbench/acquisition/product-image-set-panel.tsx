@@ -88,9 +88,9 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,scope,memberR
   setRouteDraft(route);
  },[run?.plan.Route,invalidateReferencePreview]);
  const [separatePlanFrom,setSeparatePlanFrom]=useState("");
- const [selectedOwnedRoute,setSelectedOwnedRoute]=useState(false),[managedRoute,setManagedRoute]=useState<"grsai"|"openai">(),[selectedPlatformDefault,setSelectedPlatformDefault]=useState(false);
+ const [selectedOwnedRoute,setSelectedOwnedRoute]=useState(false),[managedRoute,setManagedRoute]=useState<"grsai"|"openai"|"bailian">(),[selectedPlatformDefault,setSelectedPlatformDefault]=useState(false);
  const [maximumReferences,setMaximumReferences]=useState(1);
- const onOwnedSelection=useCallback((owned:boolean,provider:"grsai"|"openai"|undefined,platformDefault:boolean,maximum:number)=>{setSelectedOwnedRoute(owned);setManagedRoute(provider);setSelectedPlatformDefault(platformDefault);setMaximumReferences(maximum)},[]);
+ const onOwnedSelection=useCallback((owned:boolean,provider:"grsai"|"openai"|"bailian"|undefined,platformDefault:boolean,maximum:number)=>{setSelectedOwnedRoute(owned);setManagedRoute(provider);setSelectedPlatformDefault(platformDefault);setMaximumReferences(maximum)},[]);
  const [originalOverrides,setOriginalOverrides]=useState<Record<string,string[]>>({});
  const [reworkOriginals,setReworkOriginals]=useState<Record<string,string[]>>({});
  const routeRun=useRef("");
@@ -940,7 +940,7 @@ function ImageSetPhoto({photo,alt,className,onPreview}:{photo:PhotoView;alt:stri
 
 type ImageResultState = Pick<ImageSetRun, "status" | "releaseSummary" | "outputRecoverySummary" | "modeUnavailableReason"> & Partial<Pick<ImageSetRun, "recoverableEffects">>;
 
-function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}){const provider=run.slots[0]?.recipe.Quote.Provider;return provider==="openai"?"OpenAI":provider==="toapis"?"ToAPIs":provider==="grsai"||!provider?"GRSai":"企业图片服务商";}
+function imageRunProvider(run:{slots:Array<{recipe:{Quote:{Provider?:string}}}>}){const provider=run.slots[0]?.recipe.Quote.Provider;return provider==="bailian"?"阿里云百炼":provider==="openai"?"OpenAI":provider==="toapis"?"ToAPIs":provider==="grsai"||!provider?"GRSai":"企业图片服务商";}
 
 function providerImageUsageLabel(run:ImageSetRun){
  if(!run.providerImageCount&&run.slots.some(slot=>slot.openAIUsage?.known&&!slot.openAIUsage.imageReturned))return "已收到 OpenAI 用量，图片不可用";

@@ -32,7 +32,7 @@ it("keeps the draft version on rotation and uses current proof only on an enable
  ])expect(managedChannels.safeParse(invalid).success).toBe(false);
 });
 
-function setup({create=false,permitted=true,unknown=false}={}){
+function setup({create=false,permitted=true,unknown=false,vision=false}={}){
  const client=new QueryClient();clients.push(client);
  let saved=!create,added=!create,ready=false;
  const context={organizationId,actorId:scope.userId,memberId};
@@ -43,6 +43,12 @@ function setup({create=false,permitted=true,unknown=false}={}){
   const body=init.body?JSON.parse(String(init.body)):undefined;
   if(url===path)return Response.json(saved?{...list,textProviders:{[connectionId]:{...provider,
    revision:added?entry.version:"NONE",models:added?[{...entry,ready}]:[]}}}:{...list,channels:[],textProviders:undefined});
+  if(url===base+"/abilities?model="+model){
+   expect(init.method??"GET").toBe("GET");
+   expect(new Headers(init.headers).get("X-Expected-Member-ID")).toBe(memberId);
+   return Response.json({...context,connectionId,model,modelVersion:entry.version,credentialRevision:"1",revision:"NONE",text:!vision,
+    abilities:vision?[{ability:"vision",verified:ready,organizations:[],currency:"USD",inputText:800000,outputText:1200000}]:[]});
+  }
   calls.push(url);
   if(url===path+"/create"){
    saved=true;return Response.json({...context,requestKey,result:{registration,connection}});
@@ -57,8 +63,9 @@ function setup({create=false,permitted=true,unknown=false}={}){
    added=true;return Response.json({...context,requestKey,result:{connectionId,model,version:entry.version,credentialRevision:"1"}});
   }
   if(!url.startsWith(base+"/text-test"))throw new Error("unexpected request");
-  const target={model,connectionId,modelVersion:entry.version,credentialRevision:"1"};
+  const target={...(vision?{ability:"vision"}:{}),model,connectionId,modelVersion:entry.version,credentialRevision:"1"};
   const query=new URL(url,"https://example.invalid").searchParams;
+  if(vision)expect(body?.ability??query.get("ability")).toBe("vision");
   if(query.has("offerKey"))return Response.json({...context,result:{...target,status:"ready",offer:{modelVersion:entry.version,
    id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()}}});
   if(unknown&&requestKey)return Response.json({...context,requestKey,result:{...target,status:"unknown"}});
@@ -108,4 +115,17 @@ it("does not offer enterprise paid testing to an operator without the connection
  await user.click(await screen.findByRole("button",{name:"OpenAI 官方"}));
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  expect(calls).toHaveLength(0);
+});
+it("uses a dedicated vision receipt on the enterprise account, without any platform grant",async()=>{
+ const {user,calls,base}=setup({vision:true,unknown:true});
+ await user.click(await screen.findByRole("button",{name:"OpenAI 官方"}));
+ const test=await screen.findByRole("button",{name:"测试看图理解"});
+ expect(test).toHaveAccessibleDescription(/企业直接付费.*US\$0\.01/);
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ await user.click(test);
+ await user.click(await screen.findByRole("button",{name:"查看看图理解测试结果"}));
+ expect(await screen.findByText(/测试成功.*看图理解/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+ expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);
+ expect(calls.at(-1)).toContain("ability=vision");
 });

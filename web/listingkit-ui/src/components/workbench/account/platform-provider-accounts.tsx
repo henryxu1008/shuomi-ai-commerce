@@ -46,8 +46,8 @@ export function PlatformProviderAccounts({channels,searchAccount,busy,addDisable
          <span className={styles.accountState} id={"platform-account-state-"+row.id} data-ready={row.enabled&&row.hasKey}>
           {!row.enabled?"已停用":row.hasKey?"密钥已保存":"尚未保存密钥"}</span>
          <span className={styles.accountModels}>{row.models.length?<>
-          <span>已登记 {row.models.length} 个文本型号</span><small>{row.models.slice(0,2).join("、")}{row.models.length>2?" 等":""}</small>
-         </>:<span>{row.imageService?"图片服务":"尚未登记文本型号"}</span>}</span>
+          <span>已登记 {row.models.length} 个型号</span><small>{row.models.slice(0,2).join("、")}{row.models.length>2?" 等":""}</small>
+         </>:<span>{row.imageService?"图片服务":"尚未登记型号"}</span>}</span>
          <span className={styles.rowNext} aria-hidden><span>查看详情</span><ChevronRight size={16}/></span>
         </button>
        </li>)}</ul>:<p className={styles.empty}>暂无已启用账号。</p>}

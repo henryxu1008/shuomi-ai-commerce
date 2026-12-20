@@ -47,6 +47,10 @@ func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string,
 	}
 	var count OpenAISolCountWire
 	var err error
+	if p.ability == "vision" && len(p.countBody) > 0 {
+		count = OpenAISolCountWire{Endpoint: OpenAISolCountEndpoint, Body: p.countBody, CreateSHA: p.digest, CountSHA: wireSHA(p.countBody)}
+		return countBoundedInput(ctx, count, key, gate, transport, 4096)
+	}
 	if p.openaiJSON {
 		count, err = projectPlatformOpenAICount(p)
 	} else {
@@ -89,6 +93,10 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 	out.ResponseModel = envelope.Model
 	var replyOK bool
 	accept := func(text string) bool {
+		if w.ability == "vision" {
+			replyOK = strings.EqualFold(strings.TrimSpace(text), "RED")
+			return replyOK
+		}
 		replyOK = strings.TrimSpace(text) == openAITextProbeReply
 		return strings.TrimSpace(text) != ""
 	}
@@ -96,7 +104,7 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 	var valid, truncated bool
 	cached := envelope.Usage.InputDetails.Cached
 	if w.plain {
-		if !plainChatVerificationDefaultTier(raw) || w.bailianJSON && !bailianNonThinkingUsage(raw) {
+		if !plainChatVerificationDefaultTier(raw) || (w.bailianJSON || w.ability == "vision") && !bailianNonThinkingUsage(raw) {
 			return out
 		}
 		usage = observeReferenceTextUsage(raw)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -181,6 +182,20 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	if input.Operation == aicapability.OperationAIWorkbenchChatImages && input.Budget.AllocationVersion != aicapability.ChatImageAllocationV1 {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
+	if input.Profile.SharedChatVision() {
+		if !input.TaskBudget.Covers(quote) {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+		if input.Profile.BillingMode == aicapability.ModelUsageOnly {
+			if route.CredentialOwner != "" || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) || quote.MaximumCostMicros != 0 || quote.EffectiveBudget.MaximumMicropoints != 0 {
+				return QualifiedRoute{}, ErrNotDispatched
+			}
+			return route, nil
+		}
+		if route.CredentialOwner != credential.PlatformOwner {
+			return QualifiedRoute{}, ErrNotDispatched
+		}
+	}
 	if (aicapability.MultiImageAllocation(input.Budget.AllocationVersion) || input.Budget.AllocationVersion == aicapability.ImageAnalysisAllocationV1 ||
 		input.Budget.AllocationVersion == aicapability.WorkbenchSkillEstimateV1 || input.Budget.AllocationVersion == aicapability.WorkbenchProjectPlanEstimateV1) &&
 		(!input.TaskBudget.Covers(quote) || !route.TextPurposeSpendLimits.Covers(quote.MaximumCostMicros, quote.EffectiveBudget.MaximumMicropoints)) {
@@ -311,6 +326,8 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		record.RoutingKey = p.ClientName
 		record.PolicyVersion = p.UsageMappingVersion
+	} else if p.SharedChatVision() {
+		record.RoutingKey = p.ClientName
 	}
 	return record
 }
@@ -361,7 +378,7 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
-	if officialPlainResponsesPolicy(input.Profile.AdapterPolicyVersion) && (validate == nil || beforeReserve == nil || beforeSend == nil) {
+	if (officialPlainResponsesPolicy(input.Profile.AdapterPolicyVersion) || input.Profile.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy) && (validate == nil || beforeReserve == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
 	intakeProposal := input.IntakeProposal()
@@ -519,6 +536,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		guardCfg.SingleImage = &SingleImageRequest{Image: *input.Image, System: input.System, Prompt: input.Prompt}
 	} else if aicapability.MultiImageTextOperation(input.Operation) || input.IntakeProposal() {
 		guardCfg.chatImages = &chatImageRequest{proposalSchema: proposalSchema, Operation: input.Operation, Images: input.Images, System: input.System, Prompt: input.Prompt}
+		if p.SharedChatVision() {
+			guardCfg.ResponseModelID = p.VisionSnapshot
+			guardCfg.platformCachedPrice = p.OfficialTariff.Rates.CachedInputText > 0
+			guardCfg.visionDigest = wireSHA(sharedVisionWire(guardCfg, base64.StdEncoding.EncodeToString(input.ImageContents[0])))
+		}
 	} else if input.Operation == aicapability.OperationOwnProductIntake {
 		guardCfg.visionText = &boundVisionText{System: input.System, Prompt: input.Prompt}
 	}

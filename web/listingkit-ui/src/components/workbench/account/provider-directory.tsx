@@ -7,11 +7,14 @@ import type {ProviderResult} from "@/lib/contracts/channel-credentials";
 import {bailianDirectoryMaxPage,platformTextDirectoryReply,type PlatformTextDirectory} from "@/lib/contracts/platform-model-channels";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {documentedOpenAIServiceTypes,officialOpenAIModelServices,publicOpenAIServiceLabels} from "@/lib/contracts/official-openai-services";
+import {abilityLabels} from "@/lib/contracts/model-abilities";
+import {officialOpenAIModelServices,publicOpenAIServiceLabels} from "@/lib/contracts/official-openai-services";
 import type {ProviderServices} from "@/lib/contracts/provider-services";
 import {AccountDialog} from "./account-dialog";
 import styles from "./provider-directory.module.css";
 
+const serviceLabels={...publicOpenAIServiceLabels,...abilityLabels};
+type Service=keyof typeof serviceLabels;
 export type EnrolledModel={name:string;state:string;ready?:boolean};
 
 // Only an explicit selection action or a confirmed Key save may
@@ -63,7 +66,7 @@ export function ProviderDirectoryDialog({trigger,profile,account,registered,supp
 }
 
 const directoryStatus:Record<PlatformTextDirectory["status"],string>={
- listed:"已读取型号。",partial:"仅获取到部分型号或公开参考价。",empty:"目录中没有可添加的文本型号。",
+ listed:"已读取型号。",partial:"仅获取到部分型号或公开参考价。",empty:"目录中没有可添加的型号。",
  "permission-denied":"当前账号无权读取型号目录，请核对权限。","invalid-key":"服务商未接受密钥，请核对后更换。",
  unavailable:"暂时无法读取型号和参考价，请重试。","rate-limited":"查询过于频繁，请稍后重试。",
  unsupported:"当前渠道暂不支持查询型号目录。",stale:"账号已变更，请刷新后重试。",
@@ -107,7 +110,7 @@ export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,
  }
  const failed=!!catalog&&!catalog.models.length&&catalog.status!=="empty";
  const message=!catalog?"正在读取型号与公开参考价…":(catalog.public?"来自公开目录，能否使用以测试为准。":"")+
-  (catalog.status==="empty"&&paged?"本页没有可添加的文本型号。":directoryStatus[catalog.status])+(catalog.truncated?"仅显示部分型号。":"");
+  (catalog.status==="empty"&&paged?"本页没有可添加的型号。":directoryStatus[catalog.status])+(catalog.truncated?"仅显示部分型号。":"");
  const page=catalog?.page??1;
  return <>
   <ProviderDirectoryPicker busy={loading} disabled={disabled} attempted message={message} error={failed?message:failure}
@@ -152,9 +155,14 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
  const [pageIndex,setPageIndex]=useState(0);
  const enrolled=new Map(registered.map(entry=>[entry.name,entry]));
  const priority=(name:string)=>enrolled.has(name)?0:name===supported?1:2;
- const rates=new Map(catalog?.models.map(m=>[m.model,m.rate]));
- const showServices=!catalog||catalog.openAI;
- const rows=models.map(name=>({name,types:showServices?officialOpenAIModelServices(name):[],record:enrolled.get(name),rate:rates.get(name)}))
+ const indexed=new Map(catalog?.models.map(m=>[m.model,m]));
+ const showServices=!catalog||catalog.openAI||catalog.models.some(m=>m.abilities!==undefined);
+ const rows=models.map(name=>{
+  const item=indexed.get(name);
+  const types:readonly Service[]=item?.abilities??(showServices&&(!catalog||catalog.openAI)?officialOpenAIModelServices(name):[]);
+  const supported=item?.abilities?item.abilities.length>0:!types.length||types.includes("text");
+  return {name,types,record:enrolled.get(name),rate:item?.rate,imageMicros:item?.imageMicros,supported};
+ })
   .sort((a,b)=>priority(a.name)-priority(b.name));
  const count=rows.filter(row=>row.record).length;
  const needle=search.trim().toLowerCase();
@@ -173,8 +181,8 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
    </label>
    {showServices&&<select aria-label="筛选服务类型" value={filter} onChange={e=>{setFilter(e.currentTarget.value);setPageIndex(0)}}>
     <option value="">全部服务类型</option>
-    {documentedOpenAIServiceTypes.filter(type=>rows.some(row=>row.types.includes(type))).map(type=>
-     <option key={type} value={type}>{publicOpenAIServiceLabels[type]}</option>)}
+    {(Object.keys(serviceLabels) as Service[]).filter(type=>rows.some(row=>row.types.includes(type))).map(type=>
+     <option key={type} value={type}>{serviceLabels[type]}</option>)}
     {rows.some(row=>row.types.length===0)&&<option value="unknown">类型未确认</option>}
    </select>}
   </div>
@@ -185,16 +193,17 @@ function DirectoryRows({models,registered,supported,selected,onChooseModel,catal
    </button>:<span>本次目录中暂无已登记型号</span>}
   </div>
   {matches.length?<ul className={styles.rows} aria-label="账号可见的公开型号" tabIndex={0} key={JSON.stringify([filter,search,enrolledOnly,page])}>
-   {shown.map(({name,types,record,rate})=><li key={name}>
+   {shown.map(({name,types,record,rate,imageMicros,supported})=><li key={name}>
     <div><strong>{name}</strong><div className={styles.types}>
-     {showServices&&(types.length?types.map(type=><span key={type}>{publicOpenAIServiceLabels[type]}</span>):<span>类型未确认</span>)}
-     {catalog&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
+     {showServices&&(types.length?types.map(type=><span key={type}>{serviceLabels[type]}</span>):<span>类型未确认</span>)}
+     {imageMicros&&<small>¥{formatCurrencyMicros(imageMicros)} / 张</small>}
+     {catalog&&(rate||!imageMicros)&&<small>{rate?rate.currency+" / 百万 token · 输入 "+formatCurrencyMicros(rate.inputText)+" · 输出 "+formatCurrencyMicros(rate.outputText)+
       (rate.cachedInputText!==undefined?" · 缓存输入 "+formatCurrencyMicros(rate.cachedInputText):""):"暂无公开参考价，测试前会重新查价"}</small>}
     </div></div>
     <span className={styles.state} data-ready={!!record?.ready} data-enrolled={!!record}>
      {record?.ready&&<Check size={13} aria-hidden/>}
      {record?.state??(selected?.has(name)?<><Check size={13} aria-hidden/>已选</>:
-      onChooseModel?types.length>0&&!types.includes("text")?"非文本型号":<Button type="button" variant="ghost" size="sm" aria-label={"选择型号 "+name} onClick={()=>onChooseModel(name)}>选择型号</Button>:"未登记")}
+      onChooseModel?!supported?"暂不支持添加":<Button type="button" variant="ghost" size="sm" aria-label={"选择型号 "+name} onClick={()=>onChooseModel(name)}>选择型号</Button>:"未登记")}
     </span>
    </li>)}
   </ul>:<div className={styles.empty}>

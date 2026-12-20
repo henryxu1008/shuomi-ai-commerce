@@ -51,6 +51,7 @@ func (m modelRoutePricingModule) managedChannelRoutes() []httproute.Descriptor {
 		{http.MethodPost, "/:id/text-directory", "text-directory"},
 		{http.MethodPost, "/:id/text-drafts", "text-drafts"},
 		{http.MethodGet, "/:id/text-drafts/receipts/:key", "text-drafts-receipt"},
+		{http.MethodGet, "/:id/abilities", "abilities"},
 		{http.MethodGet, "/:id/text-test", "text-test-read"},
 		{http.MethodPost, "/:id/text-test", "text-test-start"},
 		{http.MethodPost, "/:id/bailian-drafts", "bailian-drafts"},
@@ -59,7 +60,7 @@ func (m modelRoutePricingModule) managedChannelRoutes() []httproute.Descriptor {
 		routes = append(routes, httproute.Descriptor{Method: entry.method, Path: modelRouteBase + "/managed-channels" + entry.path,
 			Module: m.Name(), AuthPolicy: httproute.AuthPolicyCurrentIdentity,
 			OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, Permission: authz.PermissionWorkbenchChannelsManage,
-			RequestTimeout: 30 * time.Second, RejectUnreadRequestBody: entry.method == http.MethodGet,
+			RequestTimeout: channelRequestTimeout(entry.action), RejectUnreadRequestBody: entry.method == http.MethodGet,
 			Handler: func(c *gin.Context) { m.serveManagedChannel(c, entry.action) }})
 	}
 	return routes
@@ -88,7 +89,7 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		forbidden()
 		return
 	}
-	if c.Request.URL.RawQuery != "" && action != "text-test-read" || c.Request.URL.ForceQuery {
+	if c.Request.URL.RawQuery != "" && action != "text-test-read" && action != "abilities" || c.Request.URL.ForceQuery {
 		credentialHTTPFailure(c, credential.ErrInvalid)
 		return
 	}
@@ -103,7 +104,7 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		return
 	}
 	switch action {
-	case "text-directory", "text-drafts", "text-drafts-receipt", "text-test-read", "text-test-start":
+	case "abilities", "text-directory", "text-drafts", "text-drafts-receipt", "text-test-read", "text-test-start":
 		m.serveOwnedAccount(c, id, action)
 		return
 	}

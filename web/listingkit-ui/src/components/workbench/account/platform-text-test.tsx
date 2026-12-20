@@ -4,6 +4,8 @@ import {useId,useLayoutEffect,useRef,useState} from "react";
 import {TestTube2} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
+import {abilityLabels} from "@/lib/contracts/model-abilities";
+import type {MediaAbility} from "@/lib/contracts/platform-model-channels";
 import {miniKey} from "@/lib/contracts/platform-fixed-mini";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {textTestReply,type TextTestResult} from "@/lib/contracts/platform-text-test";
@@ -51,45 +53,54 @@ const priceNotice={
  pending:"参考价尚未就绪，可手动补充。",
 };
 function describe(result:TextTestResult){
- const cause=result.reason&&causes[result.reason];
+ const mediaCauses={
+  "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
+  "test-budget-exhausted":"一分钟内的测试额度已用完，请稍后再试。",
+  probe_reply_unverified:result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
+ };
+ const cause=result.reason&&({...causes,...(result.ability?mediaCauses:{})})[result.reason];
  if(result.status==="unknown")return (cause??"")+pending;
  if(result.status==="unavailable")return (cause??"当前测试条件不满足。")+"未发送。";
  const detail=[result.latencyMs!==undefined?`${result.latencyMs} 毫秒`:"",
+  result.images?`已生成 ${result.images} 张图片`:"",
   result.usage?`输入 ${result.usage.input}、输出 ${result.usage.output} token`:"",
   result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
- const outcome=result.status==="verified"?(result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
+ const outcome=result.status==="verified"?(result.ability?"测试成功，"+abilityLabels[result.ability]+"已通过。":result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
 }
 type Props={
- owner?:"enterprise"|"platform";
+ owner?:"enterprise"|"platform";ability?:MediaAbility;
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
  disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
 };
-export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified,owner="platform"}:Props){
+export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified,owner="platform",ability}:Props){
  const description=useId(),active=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [priceMessage,setPriceMessage]=useState("");
- const target=[owner+"-text-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
+ const target=[owner+"-"+(ability??"text")+"-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
  const identity=JSON.stringify(target);
  const original=useStoredTestKey(identity,pendingVersion);
  const slot=JSON.stringify([...target,original??modelVersion]);
  const stored=useStoredTestKey(slot);
+ // A pending image test is a receipt lookup only. A missing quote prevents
+ // a fresh dispatch but must not strand an existing, possibly billed request.
+ const blocked=ability&&stored?undefined:unavailable;
  const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-test";
  useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,slot]);
  async function test(){
-  if(active.current||unavailable||disabled||original==="")return;
+  if(active.current||blocked||disabled||original==="")return;
   if(!navigator.locks){setMessage("请在支持安全连接的浏览器中使用测试。");return}
   const controller=new AbortController(),signal=controller.signal,location=window.location.href;
   active.current=controller;
   setBusy(true);setMessage("");setPriceMessage("");
   const headers={"X-Expected-Member-ID":member};
-  const read=(params:{requestKey:string}|{offerKey:string})=>modelRouteRequest(scope,path+"?"+new URLSearchParams({model,...params}),textTestReply,{headers,signal});
+  const read=(params:{requestKey:string}|{offerKey:string})=>modelRouteRequest(scope,path+"?"+new URLSearchParams({model,...params,...(ability?{ability}:{})}),textTestReply,{headers,signal});
   function validate(reply:Awaited<ReturnType<typeof read>>,key?:string){
    const r=reply.result;
    signal.throwIfAborted();
    if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||
-      reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||owner==="enterprise"&&r.enterprisePrice||
+      r.ability!==ability||reply.requestKey!==key||r.connectionId!==connectionId||r.model!==model||r.credentialRevision!==revision||owner==="enterprise"&&r.enterprisePrice||
       r.status!=="unavailable"&&r.modelVersion!==(original??modelVersion)||(key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable"))
     throw new ModelRouteError("CONFLICT");
    return r;
@@ -107,7 +118,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
      if((result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(slot)===key)
       localStorage.removeItem(slot);
      setMessage(describe(result));
-     if(result.status==="verified"){
+     if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
       // keeping a refresh failure out of the POST recovery path.
       setPriceMessage(automaticPriceOnly&&result.enterprisePrice==="pending"?"自动参考价尚未就绪，请稍后刷新查看。":
@@ -131,7 +142,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     try{
      const reply=await modelRouteRequest(scope,path,textTestReply,{method:"POST",signal,
       headers:{...headers,"Content-Type":"application/json","Idempotency-Key":key},
-      body:JSON.stringify({model,credentialRevision:revision,modelVersion,expectedMemberId:member,offerId,quoteToken})});
+      body:JSON.stringify({model,ability,credentialRevision:revision,modelVersion,expectedMemberId:member,offerId,quoteToken})});
      await finish(validate(reply,key));
     }catch(error){
      if(signal.aborted||error instanceof ModelRouteError&&error.status<500)throw error;
@@ -149,12 +160,12 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
   }
  }
  return <>
-  <Button size="sm" variant="outline" type="button" disabled={!!unavailable||disabled||busy||stored===""||original===""}
+  <Button size="sm" variant="outline" type="button" disabled={!!blocked||disabled||busy||stored===""||original===""}
    aria-describedby={description} onClick={event=>{if(event.detail<2)void test()}}>
-   <TestTube2 size={15} aria-hidden/>{busy?"处理中…":stored?"查看测试结果":"测试模型"}
+   <TestTube2 size={15} aria-hidden/>{busy?"处理中…":stored?(ability?"查看"+abilityLabels[ability]+"测试结果":"查看测试结果"):ability?"测试"+abilityLabels[ability]:"测试模型"}
   </Button>
   <div className={css.modelTestStatus} id={description}>
-   <span>{unavailable||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
+   <span>{blocked||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
    <span role="status">{message||(busy?"请稍候…":"")}</span>
    {priceMessage&&<span>{priceMessage}</span>}
   </div>

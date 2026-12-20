@@ -92,6 +92,7 @@ type ImageSetQuoteReader interface {
 
 // Member-facing projection excludes endpoints and credential references.
 type ImageGenerationOption struct {
+	Ability               string               `json:"ability,omitempty"`
 	ChannelName           string               `json:"channelName,omitempty"`
 	ReferencePriceVersion string               `json:"referencePriceVersion,omitempty"`
 	UnitVersion           string               `json:"unitVersion"`

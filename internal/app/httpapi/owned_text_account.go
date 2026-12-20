@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -21,7 +20,7 @@ func (m modelRoutePricingModule) serveOwnedAccount(c *gin.Context, id authidenti
 		modelRouteFailure(c, errModelRouteForbidden)
 		return
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), channelRequestTimeout(action))
 	defer cancel()
 	c.Request = c.Request.WithContext(ctx)
 	conn := c.Param("id")
@@ -38,11 +37,15 @@ func (m modelRoutePricingModule) serveOwnedAccount(c *gin.Context, id authidenti
 	switch action {
 	case "text-directory":
 		m.serveAccountDirectory(c, id, live, true)
-	case "text-test-read", "text-test-start":
+	case "abilities", "text-test-read", "text-test-start":
 		if c.Request.Method == http.MethodPost {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
 		}
 		op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: m.services.PlatformChannels.ProjectID, Actor: id.UserID, Member: id.EffectiveMemberID}
+		if action == "abilities" {
+			m.serveAccountAbilities(c, id, op, live, true)
+			return
+		}
 		m.serveAccountTextTest(c, id, op, live, conn, out, true)
 	case "text-drafts", "text-drafts-receipt":
 		key := c.Param("key")

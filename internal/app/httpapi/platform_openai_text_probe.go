@@ -23,6 +23,10 @@ func (m modelRoutePricingModule) serveOpenAITextProbe(c *gin.Context, id authide
 	authorize := func(ctx context.Context) bool { return m.platformChannelWriteAllowed(ctx, id, token) }
 	op := qualified.PlatformOpenAITextProbeOperator{Organization: id.EffectiveOrganizationID, Project: admission.ProjectID, Actor: id.UserID, Member: id.EffectiveMemberID}
 	conn := c.Param("id")
+	if action == "abilities" || action == "abilities-publish" {
+		m.serveAccountAbilities(c, id, op, authorize, false)
+		return
+	}
 	if action == "text-test-read" || action == "text-test-start" {
 		m.servePlatformTextTest(c, id, op, authorize, conn, out)
 		return
@@ -119,7 +123,7 @@ func (m modelRoutePricingModule) servePlatformTextTest(c *gin.Context, id authid
 }
 func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authidentity.AuthenticatedIdentity, op qualified.PlatformOpenAITextProbeOperator, authorize func(context.Context) bool, conn string, out gin.H, owned bool) {
 	var in *qualified.FixedMiniInput
-	var key, model string
+	var key, model, ability string
 	receipt := false
 	if c.Request.Method == http.MethodGet {
 		if len(c.Request.Header.Values("X-Expected-Member-ID")) != 1 || c.GetHeader("X-Expected-Member-ID") != id.EffectiveMemberID {
@@ -127,6 +131,14 @@ func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authide
 			return
 		}
 		q, e := url.ParseQuery(c.Request.URL.RawQuery)
+		if q.Has("ability") {
+			ability = q.Get("ability")
+			if len(q["ability"]) != 1 || !qualified.ValidMediaAbility(ability) {
+				modelRouteFailure(c, d.ErrInvalid)
+				return
+			}
+			q.Del("ability")
+		}
 		if e != nil || len(q) != 2 || len(q["model"]) != 1 || len(q["offerKey"])+len(q["requestKey"]) != 1 {
 			modelRouteFailure(c, d.ErrInvalid)
 			return
@@ -144,6 +156,7 @@ func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authide
 		}
 		var req struct {
 			qualified.FixedMiniInput
+			Ability          string `json:"ability,omitempty"`
 			ExpectedMemberID string `json:"expectedMemberId"`
 		}
 		if !platformDecode(c, &req, func() string { return req.ExpectedMemberID }, id) {
@@ -153,13 +166,9 @@ func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authide
 			modelRouteFailure(c, d.ErrInvalid)
 			return
 		}
-		model, in = req.Model, &req.FixedMiniInput
+		model, in, ability = req.Model, &req.FixedMiniInput, req.Ability
 	}
-	test := m.services.PlatformChannels.Service.PlatformTextTest
-	if owned {
-		test = m.services.PlatformChannels.Service.OwnedTextTest
-	}
-	v, err := test(c.Request.Context(), op, conn, model, key, receipt, in, authorize)
+	v, err := m.services.PlatformChannels.Service.TestAccountAbility(c.Request.Context(), op, conn, model, key, ability, receipt, in, authorize, owned)
 	if err != nil {
 		if errors.Is(err, qualified.ErrModelQueryForbidden) {
 			err = errModelRouteForbidden

@@ -21,7 +21,7 @@ import styles from "./provider-model-workspace.module.css";
 import platform from "./platform-model-workspace.module.css";
 
 type Channel={id:string;label:string;template?:string;endpoint?:string;enabled:boolean;hasKey:boolean};
-type AccountModel={name:string;status?:string;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
+type AccountModel={name:string;status?:string;byAbility?:boolean;purposes?:string[];verified:boolean;textProbeVerified?:boolean;hasPrice:boolean;count:number;draftOnly?:true;verify?:boolean;bailianDraft?:true;accountVersionChanged?:boolean};
 type Props={
  channels:Channel[];current:Channel;models:AccountModel[];
  busy:boolean;directory:ReactNode;accountCheck:ReactNode;toolbarCheck?:ReactNode;canVerify:boolean;canConfigure:boolean;
@@ -31,6 +31,7 @@ type Props={
  selectedModel?:string;onSelectModel:(model:string)=>void;
  renderPrice:(model:string)=>ReactNode;
  renderEnterpriseAccess?:(model:string)=>ReactNode;
+ renderAbilities?:(model:string,body:ReactNode,heading:ReactNode)=>ReactNode;
  renderDirectTest?:(model:AccountModel)=>ReactNode;textTests?:boolean;
  onSwitch:(channel:string)=>void;onAdd?:()=>void;addLabel?:string;addHint?:string;listHeading?:RefObject<HTMLHeadingElement|null>;
  onConfigure?:(model:string)=>void;onCompleteRegistration?:(model:string)=>void;priceHref?:string;verification?:ReactNode;verificationModel?:string;renderLocalModelCheck?:(model:AccountModel,actions:{register?:()=>void;reviewPrice?:()=>void;hasProbeEntry:boolean})=>ReactNode;renderTextProbe?:(model:string)=>ReactNode;renderOrdinaryChatProbe?:(model:string)=>ReactNode;renderTestStatus?:(model:string)=>ReactNode;
@@ -41,7 +42,7 @@ type Props={
 function state(channel:Channel){
  return !channel.enabled?"已停用":channel.hasKey?"密钥已保存":"尚未保存密钥";
 }
-export function PlatformAccountWorkspace({channels,current,models,busy,directory,accountCheck,toolbarCheck,accountManagement,canVerify,canConfigure,textTests,renderEnterpriseAccess,
+export function PlatformAccountWorkspace({channels,current,models,busy,directory,accountCheck,toolbarCheck,accountManagement,canVerify,canConfigure,textTests,renderEnterpriseAccess,renderAbilities=(_model,body)=>body,
  onSwitch,onAdd,addLabel,addHint,listHeading,renderDirectTest,onConfigure,onCompleteRegistration,priceHref,verification,verificationModel,renderLocalModelCheck,renderTextProbe,renderOrdinaryChatProbe,renderTestStatus,storageOnly,setup,detail,services,imageOnly,headingRef,selectedModel,onSelectModel,renderPrice,bailianDrafts,firstUse,onAccountList,renderPreferences}:Props) {
  const Heading=detail?"h2":"h3";
  const [diagnostic,setDiagnostic]=useState<string>();const testTrigger=useRef<HTMLButtonElement>(null),testStatusID=useId();
@@ -79,7 +80,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
  const modelStatus=bailianDrafts?.unavailable?"暂时无法读取型号":
   !selection?"尚未添加型号":selection.status?selection.name+" · "+selection.status:selection.verified?selection.name+" · 已核验":
   selection.textProbeVerified?selection.name+" · 文字已核验，业务用途待核验":selection.name+" · 已登记，未核验";
- const usageStatus=bailianDrafts?.unavailable?"暂时无法确认企业开放状态":
+ const usageStatus=bailianDrafts?.unavailable?"暂时无法确认企业开放状态":selection?.byAbility?"各项能力分别设置开放企业":
   selection?.count?"已设置向 "+selection.count+" 家企业开放":"尚未向企业开放";
  const next=needsRegistration?<Button type="button" disabled={busy} onClick={onAdd}>
    {firstUse?.directoryAvailable?"从提供方加载型号":"添加型号"}</Button>:
@@ -101,7 +102,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
    <div className={styles.selector}><ProviderMark template={current.template} size={30}/><div>
     <div className={css.accountName}><Heading className={platform.name}><button type="button" className={platform.pick} title="切换平台渠道" aria-pressed="true" aria-haspopup="dialog" disabled={busy} onClick={pick}>{current.label}<ChevronDown aria-hidden size={15}/></button></Heading>
     <button ref={accountTrigger} type="button" title="管理账号" aria-label="管理账号" aria-haspopup="dialog" disabled={busy} onClick={()=>setAccountOpen(true)}><Settings2 size={15} aria-hidden/></button></div>
-    <p>{imageOnly?"图片模型":storageOnly&&!bailianSetup?"服务账号":"文本模型"}{current.endpoint?" · "+current.endpoint.replace(/^https?:\/\//,""):""}</p>
+    <p>{imageOnly?"图片模型":storageOnly?(bailianSetup?"文本模型":"服务账号"):"提供方账号"}{current.endpoint?" · "+current.endpoint.replace(/^https?:\/\//,""):""}</p>
    </div></div>
    <div className={css.actions}><StatePill attention={!current.enabled||!current.hasKey}>{textTests||!current.enabled||!current.hasKey?state(current):
     enterpriseAccess?models.some(m=>m.verified)?"已有型号通过测试":"按型号测试":"连接未测试"}</StatePill>
@@ -150,7 +151,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
       {onAdd&&!needsRegistration&&<Button size="sm" variant="ghost" disabled={busy} onClick={onAdd}>
        <Plus size={15} aria-hidden/>{addLabel??"添加型号"}</Button>}
      </div>
-     {!models.length&&<p>{bailianSetup?"尚未添加型号。":storageOnly?"暂无可用型号":"尚未添加文本型号。"}</p>}
+     {!models.length&&<p>{bailianSetup?"尚未添加型号。":storageOnly?"暂无可用型号":"尚未添加型号。"}</p>}
      {addHint&&<p>{addHint}</p>}
      {(models.length>4||modelQuery)&&<div className={css.modelSearch}>
       <Search size={15} aria-hidden/>
@@ -171,7 +172,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
    </aside>
    <div className={styles.left}>
     <Card className={styles.detail}>
-     {selection?<><header className={css.detailHead}><div><h2>{selection.name}</h2>
+     {selection?renderAbilities(selection.name,<><header className={css.detailHead}><div><h2>{selection.name}</h2>
       {selection.status?<p>{selection.status}</p>:(selection.verified||selection.textProbeVerified)&&<p>{selection.verified?"业务用途已核验":"文字与用量已核验"}</p>}</div>
       {renderDirectTest?.(selection)??<>
       <Button ref={testTrigger} size="sm" variant="outline" type="button" aria-haspopup="dialog" aria-describedby={testStatusID}
@@ -204,7 +205,7 @@ export function PlatformAccountWorkspace({channels,current,models,busy,directory
         reviewPrice:!selection.draftOnly&&!selection.hasPrice&&canUse&&onConfigure?()=>{setDiagnostic(undefined);onConfigure(selection.name);}:undefined,
        })}
        {!hasRealProbe&&!renderLocalModelCheck&&<p>当前型号没有可执行的调用测试。</p>}</AccountDialog>}
-     </>:<div className={platform.note}><h2>型号详情</h2><p>{bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":!models.length&&bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
+     </>,<header className={css.detailHead}><h2>{selection.name}</h2></header>):<div className={platform.note}><h2>型号详情</h2><p>{bailianDrafts?.unavailable?"暂时无法读取已登记的百炼型号，请刷新。":!models.length&&bailianSetup&&!bailianDrafts?.available?"百炼账号已保存。当前尚未开放在此账号登记和测试型号，不需要重新填写密钥。":setup&&!onAdd?"此渠道只保存密钥，不能添加、测试或使用模型。":"此渠道没有已添加的型号。"}</p></div>}
     </Card><Link className={css.mobileBack} href={platformModelServicesPath} prefetch={false}>平台模型与服务 <ArrowRight size={14} aria-hidden/></Link>
    </div>
   </div>}

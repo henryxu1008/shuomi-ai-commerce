@@ -68,7 +68,7 @@ func (r *GormInvocationRecorder) OwnedTextTestProof(ctx context.Context, m crede
 	if r == nil || r.db == nil || ctx == nil || m.OrganizationID == "" || m.OrganizationID == credential.PlatformOwner || !m.Enabled || !m.KeyPresent || m != m.WithIdentity() || m.Revision < 1 || !credential.IsRegisteredConnection(m.ConnectionID) {
 		return empty, false, ai.ErrInvalidInvocationUsage
 	}
-	f, found, err := readOwnedTest(r.db.WithContext(ctx).
+	f, found, err := readOwnedTest(testAbility(r.db.WithContext(ctx), "").
 		Where("tenant_id=? AND shared_dispatch_account=? AND provider_id=? AND model_id=?", m.OrganizationID, ai.OwnedTextTestAccount(m.OrganizationID, m.Provider), m.Provider, model).
 		Where("credential_reference=? AND configuration_version=? AND policy_version=?", m.Reference, version, policy).
 		Where("outcome=? AND shared_usage_observed_at IS NOT NULL AND settlement_due_at IS NULL", ai.InvocationSucceeded).
@@ -78,7 +78,7 @@ func (r *GormInvocationRecorder) OwnedTextTestProof(ctx context.Context, m crede
 	}
 	p := f.PlatformVerification
 	q := p.TextTest
-	if p.ConnectionID != m.ConnectionID || p.EndpointSHA != m.EndpointDigest || q.Owned.InferenceSHA != endpoint ||
+	if q.Ability != "" || p.ConnectionID != m.ConnectionID || p.EndpointSHA != m.EndpointDigest || q.Owned.InferenceSHA != endpoint ||
 		q.Project != project || q.Owned.Template != template || q.CredentialRevision != m.Revision || q.RegistrationRevision != registration {
 		return empty, false, nil
 	}

@@ -23,8 +23,12 @@ func (p GenerationRejection) ValidateFor(f GenerationFact) error {
 		return ErrValidation
 	}
 	switch p.Kind {
+	case "bailian_ability_preflight":
+		if !f.Intent.imageQuote().UsesAbilityImage() || p.RequestID != "" || p.HTTPStatus != 0 || p.ProviderCode != "" {
+			return ErrValidation
+		}
 	case "bailian_free_tier":
-		if f.Intent.Provider != "bailian" || f.Intent.Protocol != "dashscope-image-sync-v1" || p.HTTPStatus != 403 || p.ProviderCode != "AllocationQuota.FreeTierOnly" || !rejectionRequestID.MatchString(p.RequestID) {
+		if f.Intent.Provider != "bailian" || f.Intent.Protocol != "dashscope-image-sync-v1" && !f.Intent.imageQuote().UsesAbilityImage() || p.HTTPStatus != 403 || p.ProviderCode != "AllocationQuota.FreeTierOnly" || !rejectionRequestID.MatchString(p.RequestID) {
 			return ErrValidation
 		}
 	case "source_edit_preflight":

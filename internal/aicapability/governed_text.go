@@ -36,6 +36,7 @@ type ModelProfile struct {
 	OwnedTextEvidence            string                 `json:",omitempty"`
 	OwnedTextSnapshot            string                 `json:",omitempty"`
 	OwnedInferenceDigest         string                 `json:",omitempty"`
+	VisionSnapshot               string                 `json:",omitempty"`
 	PlatformTextLimits           TextPurposeSpendLimits `json:",omitzero"`
 	BillingMode                  ModelBillingMode       `json:",omitempty"`
 	RegisteredResponsesEvidence  string                 `json:",omitempty"`
@@ -90,7 +91,13 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
-	if !p.PlatformTextPolicy() || p.BillingMode != ModelUsageOnly {
+	if p.AdapterPolicyVersion == SharedChatVisionPolicy {
+		if !p.sharedChatVisionShape() {
+			return ErrTextProfile
+		}
+	} else if p.VisionSnapshot != "" {
+		return ErrTextProfile
+	} else if !p.PlatformTextPolicy() || p.BillingMode != ModelUsageOnly {
 		if p.hasOwnedTextBinding() {
 			return ErrTextProfile
 		}
@@ -129,7 +136,7 @@ func (p ModelProfile) ValidateShape() error {
 		return ErrTextProfile
 	}
 	maximumInputBytes := 1 << 20
-	if p.AdapterPolicyVersion == ChatImageAdapterPolicy || p.AdapterPolicyVersion == GRSaiProductVisionPolicy ||
+	if p.AdapterPolicyVersion == ChatImageAdapterPolicy || p.AdapterPolicyVersion == SharedChatVisionPolicy || p.AdapterPolicyVersion == GRSaiProductVisionPolicy ||
 		p.AdapterPolicyVersion == GRSaiPublicProductImageAdapterPolicy || p.AdapterPolicyVersion == BailianProductVisionPolicy {
 		maximumInputBytes = MaximumChatImageWire
 	}
@@ -403,6 +410,11 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImageBudget := input.Budget.AllocationVersion == ChatImageAllocationV1
+	sharedVision := input.Profile.AdapterPolicyVersion == SharedChatVisionPolicy
+	if sharedVision && (!chatImageBudget || !input.Profile.SharedChatVision() || len(input.Images) != 1 ||
+		input.Profile.ProviderID == "bailian" && int64(input.Images[0].Width)*int64(input.Images[0].Height) > 1<<20) {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	trialImageBudget := input.Budget.AllocationVersion == ProductImageTrialAllocationV1
 	productImageBudget := input.Budget.AllocationVersion == ProductImagePlanningAllocationV1 || trialImageBudget || publicGRSaiImageBudget || input.DirectImagePlanning
 	multiImageBudget := chatImageBudget || productImageBudget
@@ -446,7 +458,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if HasIntakeVersion(input.Profile.PromptVersion, input.Profile.OutputSchemaVersion) && !proposal {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if input.Profile.BillingMode == ModelUsageOnly && !proposal && (input.Image != nil || VisionTextOperation(input.Operation)) {
+	if input.Profile.BillingMode == ModelUsageOnly && !proposal && !sharedVision && (input.Image != nil || VisionTextOperation(input.Operation)) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	chatImages := input.Operation == OperationAIWorkbenchChatImages
@@ -457,7 +469,7 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	} else if MultiImageTextOperation(input.Operation) {
 		if input.Image != nil || len(input.ImageContent) != 0 || !ValidMultiImageInput(input.Operation, input.Images) ||
 			!trialImageBudget && !publicGRSaiImageBudget &&
-				(!ChatImageProfile(input.Profile) && !(productImageBudget && input.Profile.BailianProductVisionProfile()) ||
+				(!sharedVision && !ChatImageProfile(input.Profile) && !(productImageBudget && input.Profile.BailianProductVisionProfile()) ||
 					productImageBudget && !input.Profile.SupportsProductImagePlanningAllocation()) ||
 			trialImageBudget && !input.Profile.ProductImageTrialProfile() ||
 			publicGRSaiImageBudget && (!input.Budget.Capacity.MatchesGRSaiProductImage(input.Profile) ||
@@ -602,7 +614,16 @@ func QuoteText(input TextInputIdentity) (TextQuote, error) {
 		wireBound += base64.StdEncoding.EncodedLen(input.Image.ByteLength) + len("data:"+input.Image.MediaType+";base64,")
 	}
 	for _, image := range input.Images {
-		promptBound += SingleImagePromptTokenBound
+		visionTokens := SingleImagePromptTokenBound
+		if sharedVision && input.Profile.ProviderID == "openai" {
+			// Low detail may still use 32px patches. Count original dimensions
+			// without any resizing discount and round the published maximum
+			// multiplier (2.46) up. The floor also covers fixed low-detail tiles.
+			// https://developers.openai.com/api/docs/guides/images-vision
+			patches := int64((image.Width+31)/32) * int64((image.Height+31)/32)
+			visionTokens = max(visionTokens, 3*patches+1)
+		}
+		promptBound += visionTokens
 		wireBound += base64.StdEncoding.EncodedLen(image.ByteLength) + len("data:"+image.MediaType+";base64,")
 	}
 	if input.Budget != (TextBudgetRequest{}) && input.Budget.AllocationVersion != MiniTextAllocationV1 && input.Budget.AllocationVersion != RegisteredPlainChatAllocationV1 && !multiImageBudget && !imageAnalysisBudget {

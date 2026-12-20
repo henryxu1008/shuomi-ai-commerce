@@ -19,7 +19,7 @@ const artworkAgentBase = "/api/v1/workbench/pod-artwork"
 func (m fullImageModule) artworkRoutes() []httproute.Descriptor {
 	result := []httproute.Descriptor{}
 	for _, a := range []struct{ method, path, action string }{
-		{http.MethodPost, "/start", "start"}, {http.MethodGet, "/by-key/:context_id/:request_id", "by-key"}, {http.MethodGet, "/runs/:run_id", "read"},
+		{http.MethodGet, "/model-options", "model-options"}, {http.MethodPost, "/start", "start"}, {http.MethodGet, "/by-key/:context_id/:request_id", "by-key"}, {http.MethodGet, "/runs/:run_id", "read"},
 		{http.MethodPost, "/runs/:run_id/save", "save"},
 		{http.MethodPost, "/runs/:run_id/recover", "recover"}, {http.MethodPost, "/runs/:run_id/resume", "resume"},
 		{http.MethodPost, "/runs/:run_id/cancel", "cancel"},
@@ -35,11 +35,12 @@ func (m fullImageModule) artworkRoutes() []httproute.Descriptor {
 }
 
 type artworkPrepareBody struct {
-	Theme                string                   `json:"theme"`
-	Requirements         string                   `json:"requirements"`
-	ContextID            string                   `json:"contextId"`
-	ExpectedModeRevision string                   `json:"expectedModeRevision"`
-	Template             *agentconfig.TemplateRef `json:"template,omitempty"`
+	Route                *imageagent.ImageRouteSelection `json:"route,omitempty"`
+	Theme                string                          `json:"theme"`
+	Requirements         string                          `json:"requirements"`
+	ContextID            string                          `json:"contextId"`
+	ExpectedModeRevision string                          `json:"expectedModeRevision"`
+	Template             *agentconfig.TemplateRef        `json:"template,omitempty"`
 }
 type artworkCommandBody struct {
 	PlanRevision int64  `json:"planRevision"`
@@ -54,6 +55,15 @@ func validateArtworkHTTPRun(org, actor, member, runID string, p imageagent.RunPr
 	}
 	return nil
 }
+func (a *fullImageApplication) artworkAllowed(org string) bool {
+	return a != nil && org != "" && (a.restrictedOrganization == "" && a.artworkOrganization == "" ||
+		a.restrictedOrganization == org && a.artworkOrganization == org)
+}
+func (a *fullImageApplication) restrictedArtworkReady(allowed []string) bool {
+	return a != nil && a.restrictedOrganization != "" && len(allowed) == 1 && a.artworkAllowed(allowed[0]) &&
+		a.artwork != nil && !a.executionDisabled && a.service != nil && a.quotes != nil
+}
+
 func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 	a := m.application
 	id, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context())
@@ -61,7 +71,7 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
 		return
 	}
-	if a != nil && a.restrictedOrganization != "" {
+	if a != nil && !a.artworkAllowed(id.TenantID) {
 		writeFullImageError(c, imageagent.ErrIdentityRequired, false)
 		return
 	}
@@ -80,6 +90,31 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 	ctx, err := m.bind(c.Request.Context(), c.GetHeader("Authorization"))
 	if err != nil {
 		writeFullImageError(c, err, false)
+		return
+	}
+	if action == "model-options" {
+		if !emptyAcquisitionImageBody(c) {
+			return
+		}
+		reader, ok := a.quotes.(imageagent.ImageGenerationOptionsReader)
+		if !ok || a.executionDisabled || !a.gate.AllowTenantStart(ctx, id.TenantID) {
+			writeFullImageError(c, imageagent.ErrCommandBlocked, false)
+			return
+		}
+		exec := imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: id.TenantID, UserID: id.UserID, MemberID: id.EffectiveMemberID}
+		options, e := reader.ReadImageGenerationOptions(ctx, exec)
+		if e != nil {
+			writeFullImageError(c, e, false)
+			return
+		}
+		rows := []imageagent.ImageGenerationOption{}
+		for _, o := range options {
+			if o.Ability == "generation" && o.Route != nil && o.Route.Valid() {
+				rows = append(rows, o)
+			}
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"options": rows})
 		return
 	}
 	var p imageagent.RunProjection
@@ -103,7 +138,7 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 			err = imageagent.ErrValidation
 		}
 		if err == nil {
-			p, err = a.service.StartArtwork(ctx, imageagent.PrepareArtworkInput{RequestID: key, ContextID: body.ContextID, Theme: body.Theme, Requirements: body.Requirements, ExpectedModeRevision: body.ExpectedModeRevision, Template: body.Template})
+			p, err = a.service.StartArtwork(ctx, imageagent.PrepareArtworkInput{Route: body.Route, RequestID: key, ContextID: body.ContextID, Theme: body.Theme, Requirements: body.Requirements, ExpectedModeRevision: body.ExpectedModeRevision, Template: body.Template})
 		}
 	} else {
 		runID := c.Param("run_id")
@@ -231,7 +266,14 @@ func (a *fullImageApplication) artworkResponse(ctx context.Context, p imageagent
 	if p.Run.ImageAdmission != nil {
 		confirmation = p.Run.ImageAdmission.Command.ConfirmActionID
 	}
-	return gin.H{"referencePriceVersion": art.Quote.Billing.OfficialTariff.ReferencePriceVersion(), "runId": p.Run.ID, "requestKey": p.Run.IdempotencyKey, "contextId": p.Run.BusinessTaskID, "theme": art.Theme, "requirements": art.Requirements, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": digest, "quoteDigest": art.QuoteDigest, "unitVersion": "ai-micropoint-v1", "points": strconv.FormatInt(art.MaxPoints, 10), "settledPoints": strconv.FormatInt(settled, 10), "candidates": candidates, "resultDigest": p.ResultDigest, "confirmationActionId": confirmation, "generationAdmitted": p.Run.ImageAdmission != nil, "generationAllowed": allowed, "saveAvailable": allowed && p.PendingCommand == nil && closedErr == nil && result == p.ResultDigest && p.Run.Status == imageagent.RunStatusAwaitingFinalApproval, "saved": saved, "mode": frozen.Mode, "modeRevision": frozen.Revision, "template": snapshot.Template, "block": block, "pendingCommand": pending, "recoverableEffects": p.RecoverableEffects}, nil
+	unit := "ai-micropoint-v1"
+	if art.Quote.UsesProviderUsage() {
+		if settled != 0 || art.MaxPoints != 0 {
+			return nil, imageagent.ErrCommandBlocked
+		}
+		unit = agentconfig.ProviderImageUsageUnit
+	}
+	return gin.H{"referencePriceVersion": art.Quote.Billing.OfficialTariff.ReferencePriceVersion(), "runId": p.Run.ID, "requestKey": p.Run.IdempotencyKey, "contextId": p.Run.BusinessTaskID, "theme": art.Theme, "requirements": art.Requirements, "status": p.Run.Status, "planRevision": p.Plan.Revision, "planDigest": digest, "quoteDigest": art.QuoteDigest, "unitVersion": unit, "points": strconv.FormatInt(art.MaxPoints, 10), "settledPoints": strconv.FormatInt(settled, 10), "candidates": candidates, "resultDigest": p.ResultDigest, "confirmationActionId": confirmation, "generationAdmitted": p.Run.ImageAdmission != nil, "generationAllowed": allowed, "saveAvailable": allowed && p.PendingCommand == nil && closedErr == nil && result == p.ResultDigest && p.Run.Status == imageagent.RunStatusAwaitingFinalApproval, "saved": saved, "mode": frozen.Mode, "modeRevision": frozen.Revision, "template": snapshot.Template, "block": block, "pendingCommand": pending, "recoverableEffects": p.RecoverableEffects}, nil
 }
 
 func validateArtworkCommandBody(action string, b artworkCommandBody) error {

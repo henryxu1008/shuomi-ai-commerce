@@ -199,12 +199,13 @@ func validateModelQualification(org string, category ModelCategory, ref ModelBin
 	if q.OrganizationID != org || q.Category != category || q.Reference != ref || !ValidFact(q.Channel, 128) || !ValidFact(q.Model, 128) {
 		return ModelQualification{}, ErrInvalid
 	}
-	usageOnly := category == ModelCategoryText && q.Source == "enterprise" && IsManagedBindingID(ref.ID) &&
+	chatVision := category == ModelCategoryMultimodal && q.Text != nil && q.Text.ClientName == ref.ID && q.Text.SharedChatVision()
+	usageOnly := (category == ModelCategoryText && IsManagedBindingID(ref.ID) || chatVision) && q.Source == "enterprise" &&
 		q.Text != nil && q.Text.BillingMode == aicapability.ModelUsageOnly && q.Price == (aicapability.OfficialModelTariff{})
 	if q.Ready && (!ValidFact(q.ProfileVersion, 128) || !usageOnly && (q.Price.Validate() != nil || !q.Price.MatchesWireModel(q.Model) || q.Price.Channel != q.Channel || !q.Price.IsReferenceEstimate() && !q.Price.IsReferenceImageEstimate() && !ValidFact(q.BoundEvidenceVersion, 128))) {
 		q.Ready, q.Reason = false, "DEPENDENCY_MISSING"
 	}
-	referenceVision := category == ModelCategoryMultimodal && q.Text != nil && aicapability.SingleImageProfile(*q.Text)
+	referenceVision := chatVision || category == ModelCategoryMultimodal && q.Text != nil && aicapability.SingleImageProfile(*q.Text)
 	if q.Ready && (q.Price.IsReferenceEstimate() && category != ModelCategoryText && !referenceVision || q.Price.IsReferenceImageEstimate() && category != ModelCategoryImage) {
 		q.Ready, q.Reason = false, "METERING_MAPPING_NOT_ADMITTED"
 	}

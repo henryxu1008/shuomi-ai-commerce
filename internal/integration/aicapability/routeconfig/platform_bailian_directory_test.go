@@ -15,6 +15,25 @@ type bailianDirectoryRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f bailianDirectoryRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+func TestUnifiedBailianDirectoryRetainsOnlySupportedCapabilities(t *testing.T) {
+	const base = "https://beijing-a.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+	const response = `{"success":true,"output":{"page_no":2,"page_size":20,"total":25,"models":[
+ {"model":"only-text","capabilities":["TG"]},
+ {"model":"both","capabilities":["VU","TG","VG"]},
+ {"model":"only-image","capabilities":["IG"],"inference_metadata":{"request_modality":["Text","Image"],"response_modality":["Image"]}},
+ {"model":"unknown","capabilities":["VG"]},
+ {"model":"vision-only","capabilities":["VU"]}]}}`
+	dst := map[string][]string{}
+	d := platformBailianDirectory{abilities: dst, transport: bailianDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		require.Equal(t, "https://beijing-a.cn-beijing.maas.aliyuncs.com/api/v1/models?capabilities=TG&capabilities=VU&capabilities=IG&page_no=2&page_size=20", r.URL.String())
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})}
+	got := d.read(t.Context(), base, "synthetic-directory-key", 2)
+	require.Equal(t, "listed", got.Status)
+	require.Equal(t, []string{"only-text", "both", "only-image", "vision-only"}, got.Models)
+	require.Equal(t, map[string][]string{"only-text": {"text"}, "both": {"text", "vision"}, "only-image": {"generation", "editing"}, "vision-only": {"vision"}}, dst)
+}
+
 func TestNativeBailianDirectoryHasOnlyTheSavedOfficialWorkspacePath(t *testing.T) {
 	const exact = "https://beijing-a.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 	require.Equal(t, "https://beijing-a.cn-beijing.maas.aliyuncs.com/api/v1/models?capabilities=TG&page_no=2&page_size=20", platformBailianDirectoryURL(exact, 2))

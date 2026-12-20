@@ -3,7 +3,7 @@
 import {platformImageServiceLabel,platformImageSettingsEntries,accountImageServices,type PlatformImageService} from "./platform-image-settings-entries";
 import {disabledSearch,usePlatformSearchCredential} from "./search-service-settings";
 
-import {useId,useEffect,useRef,useState,type ReactNode} from "react";
+import {Fragment,useId,useEffect,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
 import {modelServicesPath,platformModelPricesPath,platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
@@ -12,6 +12,7 @@ import {preferenceOrigin} from "./platform-model-preference-origin";
 import {PlatformModelPreferencesEditor} from "./platform-model-preferences-editor";
 import {PreferencesForm} from "./platform-model-preferences-form";
 import {PlatformFixedMiniTest} from "./platform-fixed-mini-test";
+import {ModelAbilities} from "./model-abilities";
 import {PlatformTextTest} from "./platform-text-test";
 import {PlatformSelectedModelCheck,selectedModelOrigin} from "./platform-selected-model-check";
 import {PlatformAccountWorkspace} from "./platform-account-workspace";
@@ -447,7 +448,7 @@ function ChoiceDetails({option}:{option:ModelOption}) {
   <strong className="block">{modelChannelLabel(option.channel,option.channelName)}</strong>
   <span className="block">{option.model} · {serviceSourceLabel(option.source)}</span>
   <span className="block">{businessFeeLabel(option)}</span>
-  {price&&<span className="block">文字参考价（每百万计费单位） · 输入 {formatCurrencyMicros(price.rates.inputText)} {price.currency} · 输出 {formatCurrencyMicros(price.rates.outputText)} {price.currency}</span>}
+  {price&&<span className="block">{option.category==="multimodal"?"看图":"文字"}参考价（每百万计费单位） · 输入 {formatCurrencyMicros(price.rates.inputText)} {price.currency} · 输出 {formatCurrencyMicros(price.rates.outputText)} {price.currency}</span>}
  </>;
 }
 
@@ -806,7 +807,7 @@ const purposeHelp:Record<string,string>={
  aiworkbench_project_plan:"根据项目目标安排任务与步骤",
  product_agent_decision:"用于商品标题优化，生成后由你审核",
  aiworkbench_skill_authoring:"把操作要求整理成可复用的技能",
- aiworkbench_chat_image_question:"结合对话内容理解上传的图片",
+ aiworkbench_chat_image_question:"通过看图测试的新型号每次支持 1 张图片，百炼限约 100 万像素（1024 × 1024）以内",
  "product.content.decision":"根据商品资料判断要生成的内容",
  "product.image.analysis":"分析图片中的商品信息",
  "product.own.intake.generate":"从图片中提取录入商品所需的信息",
@@ -1527,6 +1528,13 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   const selectedModel=detailModel??draftDetail;
   if(selectedModel&&connection&&!matchesSearch(value,selectedModel.model,channelLabel(connection)))setDetail(undefined);
  }
+ function listStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
+  const status=modelStatus(channel,model);
+  if(!channel.textProvider||isTextPreset(channel)||!channel.connection.enabled||!channel.connection.keyPresent)return status;
+  // This list has only text receipts. Media eligibility is intentionally
+  // fetched for one selected model, never inferred from a missing text price.
+  return model.priceId?"文本 · "+status:"查看能力和开放范围";
+ }
  function modelStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
   if(!channel.connection.enabled)return "渠道已停用";
   if(!channel.connection.keyPresent)return "待补密钥";
@@ -1726,6 +1734,17 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    model={name} modelVersion={origin?.testVersion??"NONE"} terms={terms} automaticPriceOnly={!!enterpriseScope(row,name)}
    unavailable={unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)}/>{legacy}</>;
  };
+ function renderAbilities(model:string,body:ReactNode,heading?:ReactNode){
+  if(!row?.textProvider||!textTests||!member||!connection?.enabled||!connection.keyPresent||
+   !list.data?.canWrite||!id||textRegistrationOnlyNotice(connection.registration?.template))return <Fragment key="body">{body}</Fragment>;
+  const origin=selectedModelOrigin(row,model);
+  if(!origin)return <Fragment key="body">{body}</Fragment>;
+  return <ModelAbilities key={JSON.stringify([scope,member,id,connection.revision,connection.registration?.revision,model])}
+   scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision}
+   currency={row.textProvider.currency} model={model} modelVersion={origin.testVersion} heading={heading}
+   disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
+   renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{body}</ModelAbilities>;
+ }
  const overviewTest=workspace&&detailModel&&directTextTest(detailModel.model,!!detailModel.priceId);
  const usageProbeAvailable=!!detailModel&&!!(openAIProbeModel(detailModel.model)||detailModel.model===bailianVerifiedTarget?.model&&list.data.bailianVerificationAvailable);
  const usageKey=detailModel&&id+":"+connection?.revision+":"+detailModel.model;
@@ -1834,7 +1853,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
        addChannels.length?"为已有账号添加型号后，即可在这里配置价格。":"还没有可以定价的型号。请检查已保存账号的模型状态。"}</p>}
      {visibleModels.map(({channel,model})=>{
       const name=channelLabel(channel.connection);
-      const status=modelStatus(channel,model);
+      const status=listStatus(channel,model);
       return <button type="button" className={workspace?platformStyles.option:styles.modelItem} key={channel.connection.connectionId+":"+model.model}
        disabled={inlinePriceEditor} aria-label={model.model+" · "+name} aria-pressed={channel===row&&(detailModel??draftDetail)?.model===model.model}
        onClick={()=>{command.clearFeedback();openDetail(channel,model.model)}}>
@@ -1865,6 +1884,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    </div>
    <p>{channelLabel(connection)} · {!connection.enabled?"渠道已停用":connection.keyPresent?"服务密钥已保存":"尚未保存服务密钥"}</p>
    </>}
+   {renderAbilities(detailModel.model,<>
    <section className={styles.modelCard} aria-label="型号参考价">
     <h3 className={styles.detailTitle}><Coins size={18} aria-hidden="true"/>模型价格
      {workspace&&<StatePill ready={!!linkedPrice&&!missingFX&&!price.isError}>{price.isError?"待确认":price.isPending?"读取中":!linkedPrice?"待配置":missingFX?"缺少汇率":"已关联"}</StatePill>}</h3>
@@ -1934,13 +1954,16 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {!overviewTest&&!openAIProbeModel(detailModel.model)&&!(detailModel.model===bailianVerifiedTarget?.model&&list.data.bailianVerificationAvailable)&&<p>当前型号没有可执行的主动测试。</p>}
    </CapabilityDetails>
    {inlinePriceEditor&&<div className={platformStyles.inlinePrice}>{renderTextPrice?.(target,refreshPrice,closePrice,channelLabel(connection))}</div>}
+   </>)}
     </div>:draftDetail&&connection?<div className={workspace?platformStyles.detail:styles.form}>
      <h2 ref={focusTitle} tabIndex={-1}>{draftDetail.model}</h2>
      <p>{channelLabel(connection)} · {modelStatus(row,draftDetail)}</p>
+     {renderAbilities(draftDetail.model,<>
      {detailPriceInfo&&<p>{detailPriceInfo}</p>}
      {enterpriseBailian&&enterpriseAccess(draftDetail.model)}
      {textTests?<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{directTextTest(draftDetail.model,false)}</section>:
       <p>当前账号的调用能力尚未核验。这个型号不参与企业选用，不调用模型，也不会产生费用。</p>}
+     </>)}
     </div>:detail?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>
      :workspace&&visibleModels.length>0?<p role="status">{activeChannelId&&!modelSearch?"该渠道下没有可定价的型号，请从列表中选择。":"请选择要查看的型号。"}</p>:null}
    </div>
@@ -1963,7 +1986,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   </>:providerRoute&&row&&connection&&id?<>
    <PlatformAccountWorkspace key={id+":"+connection.revision} onAccountList={backToProviderList}
     renderDirectTest={model=>directTextTest(model.name,model.hasPrice)} textTests={textTests}
-    renderEnterpriseAccess={enterpriseAccess}
+    renderEnterpriseAccess={enterpriseAccess} renderAbilities={renderAbilities}
     renderLocalModelCheck={(model,actions)=>{
      const origin=selectedModelOrigin(row,model.name);
      const responses=(officialText||officialAdditional)&&origin?.modelVersion&&connection.registration?
@@ -1992,7 +2015,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     onSelectModel={model=>{setAddingPrice(false);setAccountSelection({connectionId:id,credentialRevision:connection.revision,model})}}
     onSwitch={selectProviderAccount}
     models={imageOnly?[]:accountDisplayTextModels(row).map(item=>({name:item.model,bailianDraft:item.bailianDraft,
-     status:textTests?modelStatus(row,item):undefined,
+     status:textTests?listStatus(row,item):undefined,byAbility:!!(textTests&&row.textProvider&&!isTextPreset(row)),
      accountVersionChanged:item.bailianDraft&&item.credentialRevision!==connection.revision,
      purposes:row.verifiedPurposes?.find(proof=>proof.model===item.model)?.purposes.map(purpose=>operationLabels[purpose]??"其他文本用途"),
      verified:!!row.verifiedTextModels?.includes(item.model),textProbeVerified:!!row.verifiedOpenAITextProbes?.includes(item.model),
@@ -2116,7 +2139,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     <Button disabled={imageSubmitBlocked} type="submit">{imageEdit.operation==="publish"?(grsaiImages?"发布 GRSai 可选模型":"发布默认模型"):"确认撤下"}</Button>
    </form>
   </AccountDialog>}
-  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title={opened?.directoryOnly?"型号与参考价":opened?.bailianDraft?"添加百炼型号":opened?.draftOption?"添加 OpenAI 型号":"添加文本型号"} onClose={closeModelRegistration}>
+  {editor==="text-model"&&!opened?.model&&row&&connection&&id?<AccountDialog title={opened?.directoryOnly?"型号与参考价":opened?.bailianDraft?"添加百炼型号":opened?.draftOption?"添加 OpenAI 型号":row.textProvider&&!textRegistrationOnlyNotice(connection.registration?.template)?"添加型号":"添加文本型号"} onClose={closeModelRegistration}>
    {commandFeedback}
    {drifted&&<p role="status">渠道已更新，请在型号列表中查看最新配置。</p>}
    {opened?.directoryOnly?<><p>当前账号只能查看目录，暂不能新增型号。</p>

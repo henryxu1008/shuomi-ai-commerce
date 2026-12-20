@@ -138,12 +138,19 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 	}
 	digest := sha256.Sum256(doc)
 	b.reset(digest)
+	b.mediaSheet, b.mediaAt = doc, start
 	var md openAIDoc
+	var imageCandidates map[string]bool
 	var tabs []bailianTab
+	var visionTabs []bailianTab
+	var images map[string]int64
 	if provider == "openai" {
 		md = parseOpenAI(doc)
+		imageCandidates = openAIImageCandidates(doc)
 	} else {
 		tabs = bailianSheet(doc)
+		visionTabs = bailianVisionSheet(doc)
+		images = bailianImages(doc)
 	}
 	seen := map[string]bool{}
 	for _, model := range models {
@@ -161,9 +168,20 @@ func (c *Catalog) Preview(ctx context.Context, provider string, models []string,
 			if !openAISlug.MatchString(model) {
 				continue
 			}
+			if imageCandidates[model] {
+				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageCandidate: true, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
+				continue
+			}
 			p, ok = scope.openAIRow(md, model)
 		} else {
+			if amount := images[model]; amount > 0 {
+				out[model] = Observation{Price: Price{Provider: provider, Model: model}, ImageMicros: amount, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}
+				continue
+			}
 			p, ok = scope.bailianRow(tabs, model)
+			if !ok {
+				p, ok = scope.bailianRow(visionTabs, model)
+			}
 		}
 		if ok && p.Model == model {
 			out[model] = Observation{Price: p, EnterpriseMaxInput: scope.maxInput, EnterpriseSharedMode: scope.sharedMode, Source: source, PublicModel: model, Document: digest, Until: start.Add(time.Minute)}

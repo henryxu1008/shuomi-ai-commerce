@@ -23,6 +23,7 @@ type PlatformChannels struct {
 	FixedMiniPurposes                 *FixedMiniPurposes
 	MaintainerOrganization, ProjectID string
 	ProductImageMaximumMicropoints    int64
+	AbilityMaximumMicropoints         int64
 	GRSaiProductImageRiskPolicy       func(context.Context) (aicapability.TextEstimatePolicy, error)
 	Reader                            d.CurrentReader
 	Writer                            d.Repository

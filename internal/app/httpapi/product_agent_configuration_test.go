@@ -6,6 +6,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	"github.com/stretchr/testify/require"
+	"slices"
 	"testing"
 )
 
@@ -58,5 +59,33 @@ func TestProductAgentTemplateSelectionIsExplicitAndStartOnly(t *testing.T) {
 		b.TemplateSelection = json.RawMessage(raw)
 		_, e = b.templateSelection("start")
 		require.Error(t, e, raw)
+	}
+}
+
+func TestRestrictedArtworkRequiresMatchingDeploymentAndPreparedStores(t *testing.T) {
+	for _, row := range []struct {
+		app      *fullImageApplication
+		org      string
+		approved bool
+	}{
+		{nil, "one", false},
+		{&fullImageApplication{restrictedOrganization: "one"}, "one", false},
+		{&fullImageApplication{restrictedOrganization: "one", artworkOrganization: "one"}, "two", false},
+		{&fullImageApplication{restrictedOrganization: "one", artworkOrganization: "two"}, "one", false},
+		{&fullImageApplication{restrictedOrganization: "one", artworkOrganization: "one"}, "one", true},
+	} {
+		require.Equal(t, row.approved, row.app.artworkAllowed(row.org))
+		require.False(t, row.app.restrictedArtworkReady([]string{row.org}))
+	}
+	for _, approved := range []bool{false, true} {
+		entries, err := (productAgentCatalog{contentImageOnly: true, restrictedArtwork: approved}).ReadCatalog(t.Context())
+		require.NoError(t, err)
+		ids := []string{}
+		for _, e := range entries {
+			ids = append(ids, e.Definition.ID)
+		}
+		require.Contains(t, ids, agentconfig.ImageAgentID)
+		require.Equal(t, approved, slices.Contains(ids, agentconfig.ArtworkAgentID))
+		require.NotContains(t, ids, agentconfig.DiagnosisAgentID)
 	}
 }

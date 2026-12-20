@@ -394,7 +394,11 @@ func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, 
 		return quoteProviderUsageImage(p, input)
 	}
 	q := m.ImageQuote()
-	if q.UsesOwnedFlare() {
+	if q.UsesAbilityImage() {
+		if p.Executor == nil || p.ProviderUsage != nil || !q.ValidAbilityInput(input) {
+			return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
+		}
+	} else if q.UsesOwnedFlare() {
 		if p.Executor == nil || p.ProviderUsage != nil || !q.Valid() || input.ImageSet == nil || input.Artwork != nil || input.ImageSet.Autonomous != nil || input.ImageSet.Route == nil ||
 			input.ImageSet.Source.ContextKind != ImageSourceListing || !input.ImageSet.Source.OwnProduct || input.TargetPlatform != "product" || input.ImageSet.Target.Platform != "product" || input.ImageSet.MaxPoints != 0 || input.Slot.Recipe == nil || input.Slot.Recipe.Quote != q ||
 			input.ImageSet.Route.BindingID != q.RouteReference || input.ImageSet.Route.RevisionID != q.ConfigurationVersion {
@@ -429,7 +433,7 @@ func quoteGenerationProvider(ctx context.Context, p PreparedGenerationProvider, 
 			return SlotUsageQuote{}, SlotUsageQuote{}, ErrRevisionConflict
 		}
 	}
-	if q.UsesOwnedFlare() && (base.Maximum.CostMicros != 0 || base.PricingVersion != "" || op.PricingVersion != "") {
+	if q.UsesProviderUsage() && (base.Maximum.CostMicros != 0 || base.PricingVersion != "" || op.PricingVersion != "") {
 		return SlotUsageQuote{}, SlotUsageQuote{}, ErrBudgetQuoteUnavailable
 	}
 	if op.Name != operation || op.Provider != m.Provider || op.Model != m.Model || op.MaximumOutputs != 1 {
