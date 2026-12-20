@@ -46,7 +46,7 @@ func TestManagedPublicationAtFinalGateAndDuringSendPreservesFrozenEconomics(t *t
 				if stage == "unknown" {
 					return nil, errors.New("fixture response lost")
 				}
-				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"fixture","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))}, nil
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"fixture","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`))}, nil
 			})}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", InvocationID: "one", Operation: aicapability.OperationAIWorkbenchChatPlan, System: "system", Prompt: "prompt", Profile: p}
 			quote, e := aicapability.QuoteText(input)
@@ -112,7 +112,7 @@ func TestChannelRotationAtFinalGateInFlightAndUnknownDoesNotRepriceOrResend(t *t
 				if stage == "unknown" {
 					return nil, errors.New("synthetic lost response")
 				}
-				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"one","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`))}, nil
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"id":"one","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`))}, nil
 			})}
 			input := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", InvocationID: "one", Operation: aicapability.OperationAIWorkbenchChatPlan, System: "system", Prompt: "prompt", Profile: original.Profile}
 			q, e := aicapability.QuoteText(input)

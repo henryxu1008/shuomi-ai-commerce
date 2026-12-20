@@ -28,7 +28,7 @@ func (diagnosticBrokenBody) Read([]byte) (int, error) {
 }
 func (diagnosticBrokenBody) Close() error { return nil }
 
-const diagnosticResponse = `{"id":"chatcmpl-synthetic-secret-completion","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`
+const diagnosticResponse = `{"id":"chatcmpl-synthetic-secret-completion","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`
 
 func diagnosticContext() (context.Context, *logrus.Entry, *bytes.Buffer) {
 	var output bytes.Buffer

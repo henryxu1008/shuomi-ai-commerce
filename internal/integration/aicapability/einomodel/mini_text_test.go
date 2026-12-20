@@ -25,6 +25,7 @@ func TestOpenAIMiniTextUsesBoundedOfficialWireForChatAndContent(t *testing.T) {
 			p.Currency = "CNY"
 			p.AdapterPolicyVersion, p.UsageMappingVersion = "openai-mini-text-v1", "openai-text-v1"
 			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, "openai-direct"
+			p.OfficialTariff.Rates.CachedInputText = 5000
 			in := aicapability.TextInputIdentity{OrganizationID: "org", ActorID: "actor", MemberID: "member", Operation: op, InvocationID: "fixture", System: "system", Prompt: "prompt", Profile: p}
 			if op == aicapability.OperationProductContentDecision {
 				in.AgentRunID = "fixture-run"
@@ -66,6 +67,7 @@ func TestPlatformMiniUSDDispatch(t *testing.T) {
 			p.ClientName, p.ConnectionID = "pm-"+suffix, "uc-"+suffix
 			p.BillingMode, p.AdapterPolicyVersion, p.UsageMappingVersion = aicapability.ModelPlatformPoints, OpenAIMiniTextAdapterPolicy, "openai-text-v1"
 			p.OfficialTariff.Model, p.OfficialTariff.Channel = p.ModelID, credential.OfficialOpenAIChannel
+			p.OfficialTariff.Rates.CachedInputText = 5000
 			p.CostPricingVersion = p.OfficialTariff.PriceVersion
 			p.InputMicrosPerMillion, p.OutputMicrosPerMillion = p.OfficialTariff.Rates.InputText, p.OfficialTariff.Rates.OutputText
 			if op == aicapability.OperationProductAgentDecision {
@@ -260,6 +262,7 @@ func TestOfficialMiniAllocatesWithinFrozenTextBudget(t *testing.T) {
 			profile.ConnectionID = aicapability.ScopedCommandID("uc-", "fixture", "org", "actor", "mini")
 			profile.AdapterPolicyVersion, profile.UsageMappingVersion = OpenAIMiniTextAdapterPolicy, "openai-text-v1"
 			profile.OfficialTariff.Model, profile.OfficialTariff.Channel = profile.ModelID, "openai-direct"
+			profile.OfficialTariff.Rates.CachedInputText = 5000
 			if billing == aicapability.ModelUsageOnly {
 				profile.Currency, profile.CostPricingVersion = "", ""
 				profile.InputMicrosPerMillion, profile.OutputMicrosPerMillion = 0, 0

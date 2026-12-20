@@ -55,7 +55,7 @@ func TestExecutorBoundsOverlappingSendsForOneCredential(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sends.Add(1)
 		<-release
-		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`)
 	}))
 	defer server.Close()
 	profile := testTextProfile(server.URL)
@@ -312,6 +312,75 @@ func testTextProfile(endpoint string) aicapability.ModelProfile {
 	}
 }
 
+func TestExecutorRequiresSettleableTextUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name, details    string
+		cachePrice       int64
+		invalid, unknown bool
+	}{
+		{"missing cache count", "", 5000, false, true},
+		{"missing count invalid answer", "", 5000, true, true},
+		{"cached without price", `,"prompt_tokens_details":{"cached_tokens":2}`, 0, false, true},
+		{"unpriced invalid answer", `,"prompt_tokens_details":{"cached_tokens":2}`, 0, true, true},
+		{"zero cache", `,"prompt_tokens_details":{"cached_tokens":0}`, 0, false, false},
+		{"priced cache", `,"prompt_tokens_details":{"cached_tokens":2}`, 5000, false, false},
+		{"priced invalid answer", `,"prompt_tokens_details":{"cached_tokens":2}`, 5000, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sends atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				sends.Add(1)
+				_, _ = fmt.Fprintf(w, `{"id":"chatcmpl-test","object":"chat.completion","model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15%s}}`, tc.details)
+			}))
+			defer server.Close()
+			p := testTextProfile(server.URL)
+			p.OfficialTariff.Rates.CachedInputText = tc.cachePrice
+			input := aicapability.TextInputIdentity{OrganizationID: "org-1", ActorID: "actor", MemberID: "member", InvocationID: "inv", Operation: aicapability.OperationAIWorkbenchChatPlan, System: "system", Prompt: "prompt", Profile: p}
+			quote, err := aicapability.QuoteText(input)
+			require.NoError(t, err)
+			ledger := &recordingLedger{}
+			executor := Executor{Ledger: ledger, Admission: NewBoundedAdmission(),
+				Resolve: func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error) {
+					return QualifiedRoute{Profile: p, Endpoint: server.URL, APIKey: "synthetic-only"}, nil
+				},
+				Authorize: func(context.Context, aicapability.TextInputIdentity) error { return nil }}
+			validated := false
+			out, err := executor.Generate(t.Context(), input, quote, func(string) error {
+				validated = true
+				if tc.invalid {
+					return ErrInvalid
+				}
+				return nil
+			})
+			require.True(t, ledger.reserved)
+			if tc.unknown {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Empty(t, out.Content)
+				require.False(t, validated)
+				require.Len(t, ledger.records, 1)
+				require.Equal(t, aicapability.InvocationDispatched, ledger.records[0].Outcome)
+			} else {
+				require.True(t, validated)
+				require.Len(t, ledger.records, 2)
+				fact := ledger.records[1]
+				if tc.invalid {
+					require.ErrorIs(t, err, ErrObservedInvalidSettled)
+					require.Equal(t, aicapability.InvocationUsageObservedFailed, fact.Outcome)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, aicapability.InvocationSucceeded, fact.Outcome)
+				}
+				require.NotNil(t, fact.BillableUsage)
+				_, err = fact.OfficialTariff.SettlementMicropoints(*fact.BillableUsage)
+				require.NoError(t, err)
+			}
+			_, err = executor.Generate(t.Context(), input, quote, nil)
+			require.ErrorIs(t, err, ErrOutcomeUnknown)
+			require.EqualValues(t, 1, sends.Load())
+		})
+	}
+}
+
 func TestExecutorSettlesOneObservedPlannerInvocation(t *testing.T) {
 	testExecutorSettlesOneObservedInvocation(t, aicapability.OperationAIWorkbenchChatPlan)
 }
@@ -333,7 +402,7 @@ func testExecutorSettlesOneObservedInvocation(t *testing.T, operation aicapabili
 	sends := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		sends++
-		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+		_, _ = fmt.Fprint(w, `{"id":"chatcmpl-test","object":"chat.completion","created":1,"model":"synthetic-model","choices":[{"index":0,"message":{"role":"assistant","content":"READY"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":0}}}`)
 	}))
 	defer server.Close()
 	profile := testTextProfile(server.URL)
