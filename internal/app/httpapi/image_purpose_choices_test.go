@@ -104,18 +104,23 @@ func setupPurposeHTTP(t *testing.T) (func(string, string, string, string, string
 	repo, err := store.New(db)
 	require.NoError(t, err)
 
-	a, err := authz.NewListingKitAuthorizer([]string{"maintainer"}, nil)
-	require.NoError(t, err)
 	catalog := &httpImagePurposeCatalog{visionPublication: "vision-v1"}
 	catalog.selection.Text = d.ModelBindingReference{ID: "mini", Version: "binding-v1"}
 	shared := &d.SharedModelService{Repository: repo, Catalog: catalog}
 	live := &imagePurposeLiveResolver{}
+	return newPurposeHTTPClient(t, shared, live), live, catalog, shared
+}
+
+func newPurposeHTTPClient(t *testing.T, shared *d.SharedModelService, live *imagePurposeLiveResolver) func(string, string, string, string, string) *httptest.ResponseRecorder {
+	t.Helper()
+	a, err := authz.NewListingKitAuthorizer([]string{"maintainer"}, nil)
+	require.NoError(t, err)
 	module := modelRoutePricingModule{authorizer: a, organizationResolver: live, services: ModelRoutePricingDependencies{Shared: shared}}
 	router := gin.New()
 	for _, desc := range module.routes() {
 		router.Handle(desc.Method, desc.Path, desc.Handler)
 	}
-	request := func(method, path, org, key, body string) *httptest.ResponseRecorder {
+	return func(method, path, org, key, body string) *httptest.ResponseRecorder {
 		id := authidentity.AuthenticatedIdentity{UserID: "maintainer", TenantID: org, EffectiveOrganizationID: org, EffectiveMemberID: "member-a", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}
 		r := httptest.NewRequest(method, modelRouteBase+path, strings.NewReader(body))
 		r = r.WithContext(zitadelruntime.WithBearerToken(authidentity.WithAuthenticatedIdentity(r.Context(), id), "synthetic-p1-a1-grant"))
@@ -127,8 +132,6 @@ func setupPurposeHTTP(t *testing.T) (func(string, string, string, string, string
 		router.ServeHTTP(w, r)
 		return w
 	}
-
-	return request, live, catalog, shared
 }
 
 func TestModelPurposeHTTP(t *testing.T) {

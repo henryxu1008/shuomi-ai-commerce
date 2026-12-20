@@ -58,18 +58,21 @@ func installManagedTitleGrant(t *testing.T, p *ProductAgentDependencies, db *gor
 	pub := d.PlatformChannel{ConnectionID: conn, PriceID: price, Organizations: []string{"B"}}
 	_, err = platform.Publish(ctx, "platform", uuid.NewString(), qualified.PlatformPublishInput{ExpectedRevision: d.NoRevision, Channel: pub})
 	require.NoError(t, err)
-	// Keep the enterprise default intact. Only Product Processing points to the platform.
-	ref, purpose := pub.Reference(), string(ai.OperationProductAgentDecision)
+	// Pin both title consumers to the platform while keeping the owned default.
+	ref, purpose := pub.Reference(), d.ProductTitlePurpose
 	view, err := service.ModelPurposes(ctx, "B", purpose)
 	require.NoError(t, err)
 	for _, opt := range view.Options {
 		if opt.Reference == ref {
 			_, err = service.ChooseModelPurpose(ctx, "B", "admin", uuid.NewString(), d.ModelPurposeInput{Purpose: purpose, ExpectedRevision: view.Revision, Reference: &ref, Quote: opt.Quote}, func(context.Context) error { return nil })
 			require.NoError(t, err)
+			copyTitle, _, err := service.ReadModelPurpose(ctx, "B", ai.OperationProductContentDecision, ai.ContentTitle)
+			require.NoError(t, err)
+			require.Equal(t, ref, copyTitle.Reference)
 			return
 		}
 	}
-	t.Fatal("missing platform Product Processing grant")
+	t.Fatal("missing platform title grant")
 }
 
 func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
@@ -77,8 +80,10 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 	for _, scenario := range []string{"managed-mini", "platform-mini"} {
 		t.Run(scenario, func(t *testing.T) {
 			var grant func(*testing.T, *ProductAgentDependencies, *gorm.DB)
+			authorization := "Bearer managed-fixture-key"
 			if scenario == "platform-mini" {
 				grant = installManagedTitleGrant
+				authorization = "Bearer fixture-platform-key"
 			}
 			testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
 				setupPlatformTitle: grant,
@@ -87,6 +92,7 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 						raw, err := io.ReadAll(req.Body)
 						require.NoError(t, err)
 						require.Equal(t, "/v1/chat/completions", req.URL.Path)
+						require.Equal(t, authorization, req.Header.Get("Authorization"))
 						require.Contains(t, string(raw), "981645030344")
 						require.NotContains(t, string(raw), `"tools"`)
 						calls.Add(1)

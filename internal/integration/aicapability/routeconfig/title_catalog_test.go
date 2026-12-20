@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Only persistence and credential metadata are synthetic. Both selections and
+// Only persistence and credential metadata are synthetic. The selection and
 // execution read the same managed and platform catalogs.
 type titleCatalogStore struct {
 	*bailianVerificationFixture
@@ -67,7 +67,7 @@ func (s *titleCatalogStore) Publish(_ context.Context, cmd d.Command, build func
 func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 	ctx, now := t.Context(), time.Now().UTC().Truncate(time.Second)
 	const org = "org"
-	const title = string(ai.OperationProductAgentDecision)
+	const title = d.ProductTitlePurpose
 	var defs []Definition
 	for _, spec := range []struct {
 		op             ai.Operation
@@ -127,6 +127,12 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 		require.NoError(t, e)
 		return p
 	}
+	content := func(purpose string) governed.RoutePolicy {
+		t.Helper()
+		p, e := reader.ReadPolicy(ctx, governed.RouteKey{OrganizationID: org, Operation: ai.OperationProductContentDecision, ModelPurpose: purpose})
+		require.NoError(t, e)
+		return p
+	}
 	proof, ok := c.Platform.enterpriseTextPurposes(ctx, org, conn, extra)
 	require.True(t, ok)
 	require.Equal(t, extra.Model, proof.Model)
@@ -139,6 +145,9 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 	_, ok = c.Platform.enterpriseTextPurposes(ctx, org, conn, unverified)
 	require.False(t, ok)
 	original := read()
+	originalCopy, combined := content(ai.ContentTitle), content(ai.ContentCombined)
+	require.Equal(t, owned.BindingID, originalCopy.Profile.ClientName)
+	require.Equal(t, owned.BindingID, combined.Profile.ClientName)
 	require.Equal(t, ai.ModelUsageOnly, original.Profile.BillingMode)
 	require.True(t, original.Profile.IsSharedProductTitle())
 	allow := func(context.Context) error { return nil }
@@ -162,9 +171,52 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 		p := read()
 		require.Equal(t, ref.ID, p.Profile.ClientName)
 		require.True(t, p.Profile.IsSharedProductTitle())
+		copyTitle := content(ai.ContentTitle)
+		require.Equal(t, ref.ID, copyTitle.Profile.ClientName)
+		require.Equal(t, p.Profile.ConnectionID, copyTitle.Profile.ConnectionID)
+		require.Equal(t, p.Profile.ModelID, copyTitle.Profile.ModelID)
+		require.Equal(t, p.Profile.BillingMode, copyTitle.Profile.BillingMode)
+		require.Equal(t, p.CredentialOwner, copyTitle.CredentialOwner)
+		require.True(t, governed.ValidRouteProfile(copyTitle.Profile, ai.OperationProductContentDecision))
+		require.NotEqual(t, p.Profile.PromptVersion, copyTitle.Profile.PromptVersion)
+		require.NotEqual(t, p.Profile.OutputSchemaVersion, copyTitle.Profile.OutputSchemaVersion)
+		require.Equal(t, combined, content(ai.ContentCombined))
 		require.Equal(t, owned.Reference(), rev.Payload.SharedModels.Text)
+		require.Len(t, rev.Payload.SharedModels.ModelPurposes, 1)
+		require.Equal(t, ref, rev.Payload.SharedModels.ModelPurposes[title].Reference)
+		// Losing the processing budget blocks just that consumer. The editor
+		// cannot offer this as a ready pair or silently reset the choice.
+		budget := c.TitleMaximumTokens
+		c.TitleMaximumTokens = 1
+		require.Empty(t, read().Profile.ClientName)
+		require.Equal(t, copyTitle, content(ai.ContentTitle))
+		unavailable, err := svc.ModelPurposes(ctx, org, title)
+		require.NoError(t, err)
+		require.Empty(t, unavailable.Options)
+		require.Len(t, unavailable.Rows, 1)
+		require.True(t, unavailable.Rows[0].Specified)
+		require.NotNil(t, unavailable.Rows[0].Current)
+		require.False(t, unavailable.Rows[0].Current.Ready)
+		c.TitleMaximumTokens = budget
 		if ref == owned.Reference() {
 			require.Equal(t, original, p)
+			enabled := c.PurposeEnabled
+			c.PurposeEnabled = func(o string, op ai.Operation) bool {
+				return enabled(o, op) && op != ai.OperationProductContentDecision
+			}
+			_, _, err = svc.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentTitle)
+			require.ErrorIs(t, err, d.ErrNeedsConfiguration, "a saved title choice cannot enable a closed content consumer")
+			_, err = d.ReadEnterprisePurposeChoice(ctx, store, c, org, ai.ContentTitle)
+			require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+			c.PurposeEnabled = func(o string, op ai.Operation) bool {
+				return enabled(o, op) && op != ai.OperationProductAgentDecision
+			}
+			require.Empty(t, read().Profile.ClientName)
+			require.Equal(t, copyTitle, content(ai.ContentTitle))
+			remaining, err := d.ReadEnterprisePurposeChoice(ctx, store, c, org, ai.ContentTitle)
+			require.NoError(t, err)
+			require.Equal(t, ref, remaining)
+			c.PurposeEnabled = enabled
 			m := accounts[org].meta
 			accounts[org].meta.Revision++
 			accounts[org].meta = accounts[org].meta.WithIdentity()
@@ -198,6 +250,8 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 		_, e = svc.ChooseModelPurpose(ctx, org, "actor", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: rev.ID, Purpose: title, Clear: true}, allow)
 		require.NoError(t, e)
 		require.Equal(t, original, read())
+		require.Equal(t, originalCopy, content(ai.ContentTitle))
+		require.Equal(t, combined, content(ai.ContentCombined))
 	}
 	require.Zero(t, accounts[org].reads.Load())
 	require.Zero(t, accounts[cred.PlatformOwner].reads.Load())
