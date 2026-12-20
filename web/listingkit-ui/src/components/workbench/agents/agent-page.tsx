@@ -322,7 +322,8 @@ function ScopedPage({
       key: crypto.randomUUID(),
     }, template);
   }
-  const mutationDisabled = busy || !!intent || !!retained || !pendingDisable.ready;
+  const mutationDisabled = busy || !!intent || !!retained;
+  const disableStorageError = !!id && pendingDisable.error;
   const templateFailure = failure != null && (editor || intent?.marker !== undefined) ? (
     <div role="alert" className={styles.notice}>
       <span>{configurationError(failure)}</span>
@@ -335,10 +336,10 @@ function ScopedPage({
       </>}
     </div>
   ) : null;
-  const operationFailure = (failure != null || retained || pendingDisable.error) && !templateFailure ? (
+  const operationFailure = (failure != null || retained || disableStorageError) && !templateFailure ? (
     <div role="alert" className={styles.notice}>
       {failure != null && configurationError(failure)}
-      {pendingDisable.error && <p>原停用请求无法读取，请保留浏览器数据并核对。</p>}
+      {disableStorageError && <p>原停用请求无法读取，请保留浏览器数据并核对。</p>}
       {intent ?
         <Button disabled={busy} onClick={() => void send(intent)}>
           重试同一次操作
@@ -435,7 +436,7 @@ function ScopedPage({
                 (detail.agent.activation === "ENABLED" ? (
                   <Button
                     variant="outline"
-                    disabled={mutationDisabled}
+                    disabled={mutationDisabled || !pendingDisable.ready}
                     onClick={() => { setFailure(null); setDisable(detail); }}
                   >
                     停用智能体

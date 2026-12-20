@@ -968,6 +968,34 @@ it("reopens only the original enterprise and Agent's pending disable without rei
   expect(localStorage.length).toBe(0);
 });
 
+it("limits unreadable disable storage to that detail action, without locking templates or warning on lists", async () => {
+  const get = Storage.prototype.getItem;
+  const unavailable = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function(this: Storage, key: string) {
+    if (this === localStorage && key.includes('"agent-disable"')) throw new Error("unavailable");
+    return get.call(this, key);
+  });
+  const entry = configuredContent("ENABLED");
+  const id = entry.agent.agentId;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") throw Error("unexpected write");
+    if (url.includes("execution-modes")) return Response.json(modeFixture(id));
+    if (url.endsWith("/agents/" + id)) return Response.json(entry);
+    return Response.json({ items: url.includes("/market?") ? [entry] : [], nextCursor: "" });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const detail = render(<AgentPage mode="mine" id={id}/>);
+    expect(await screen.findByRole("button", { name: "停用智能体" })).toBeDisabled();
+    expect(screen.getByText(/原停用请求无法读取/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "新建模板" })).toBeEnabled();
+    detail.unmount();
+    render(<AgentPage mode="market"/>);
+    await screen.findByRole("article", { name: "商品内容与本地化" });
+    expect(screen.queryByText(/原停用请求无法读取/)).toBeNull();
+    expect(fetch.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  } finally { unavailable.mockRestore(); }
+});
+
 it("uses the configured content operation's exact disable ID and revision", async () => {
   installDialogMethods();
   const content = {...marketEntries()[1],agent:{...marketEntries()[1].agent,activation:"ENABLED",revision:"4",activationEpoch:"1"}};
