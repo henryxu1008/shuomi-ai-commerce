@@ -965,8 +965,9 @@ func scopedRunWhere(db *gorm.DB, scope imageagent.RunScope) *gorm.DB {
 	return db.Where("tenant_id = ? AND owner_user_id = ? AND id = ?", scope.TenantID, scope.OwnerUserID, scope.RunID)
 }
 func mapCreateConflict(err error) error {
-	if err == nil {
-		return nil
+	// A contended insert says nothing about the requested run's revision.
+	if err == nil || isConcurrentProjectionError(err) {
+		return err
 	}
 	return fmt.Errorf("%w: %v", imageagent.ErrRevisionConflict, err)
 }

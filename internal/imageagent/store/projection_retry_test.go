@@ -83,6 +83,25 @@ func TestProjectionTransactionRetriesOnlyDatabaseContention(t *testing.T) {
 	}
 }
 
+func TestInitializeRunRetriesContentionBeforeMappingCreateConflict(t *testing.T) {
+	db := generationTestDatabase(t)
+	repo := NewOrganizationRepository(db)
+	inserts := 0
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:contended-run", func(tx *gorm.DB) {
+		if tx.Statement.Table == (runRecord{}).TableName() {
+			inserts++
+			if inserts == 1 {
+				tx.AddError(&pgconn.PgError{Code: "40001"})
+			}
+		}
+	}))
+	scope := initializeSlotEffectRun(t, repo, "contended-run")
+	require.Equal(t, 2, inserts)
+	projection, err := repo.GetProjection(context.Background(), scope)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), projection.ProjectionVersion)
+}
+
 func TestProjectionTransactionStopsAfterPersistentContention(t *testing.T) {
 	db := generationTestDatabase(t)
 	conflict := &pgconn.PgError{Code: "40001"}
