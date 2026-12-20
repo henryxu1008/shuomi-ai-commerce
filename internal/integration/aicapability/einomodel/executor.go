@@ -48,7 +48,7 @@ type InvocationTerminalReserver interface {
 type skillFenceKey struct{}
 
 // WithSkillFence identifies a final gate that keeps a Skill transaction
-// open across the provider call. Other permits need no ledger connection.
+// open across the provider call. Its own reads can contend with that lock.
 func WithSkillFence(ctx context.Context) context.Context {
 	return context.WithValue(ctx, skillFenceKey{}, true)
 }
@@ -655,17 +655,20 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				return ErrNotDispatched
 			}
 		}
-		if skillFence {
-			ledger, ok := e.Ledger.(InvocationTerminalReserver)
-			if !ok || cleanup == nil {
-				return ErrNotDispatched
-			}
+		// An ordinary request already in flight must keep its writer when
+		// another request takes a Skill lock on the same pool.
+		ledger, pooled := e.Ledger.(InvocationTerminalReserver)
+		if skillFence && (!pooled || cleanup == nil) {
+			return ErrNotDispatched
+		}
+		if pooled {
 			reserved, release, err := ledger.ReserveInvocationTerminal(ctx, record.TenantID, record.InvocationID)
 			if err != nil {
 				return ErrNotDispatched
 			}
 			terminalCtx, releaseTerminal = reserved, release
-			if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
+			if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) ||
+				input.Budget.Capacity != (aicapability.TextCapacityEvidence{}) && !input.Budget.Capacity.CurrentAt(time.Now()) {
 				return ErrNotDispatched
 			}
 		}

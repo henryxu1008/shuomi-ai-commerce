@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -150,8 +151,43 @@ func TestDynamicResponsesReservesAndSendsTheSameBound(t *testing.T) {
 				require.Equal(t, aicapability.InvocationDispatched, record.Outcome)
 			}
 			require.True(t, ledger.reserved)
+			synctest.Test(t, func(t *testing.T) {
+				// The capacity is current at the last route read but expires
+				// while the Skill handoff waits for its terminal connection.
+				time.Sleep(800 * time.Millisecond)
+				policy.TextCapacity.ValidUntil = time.Now().Unix() + 1
+				expiring := input
+				expiring.InvocationID = "expiring-at-handoff"
+				expiring.Budget.Capacity = policy.TextCapacity
+				q, err := aicapability.QuoteText(expiring)
+				require.NoError(t, err)
+				pending := &delayedTerminalLedger{}
+				attempt := executor
+				attempt.Admission = NewBoundedAdmission()
+				attempt.Ledger = pending
+				attempt.BaseTransport = managedFixtureTransport(func(*http.Request) (*http.Response, error) {
+					sends++
+					return nil, io.ErrUnexpectedEOF
+				})
+				_, err = attempt.GenerateWithGate(WithSkillFence(t.Context()), expiring, q, nil, func(context.Context) (func(), error) {
+					return func() {}, nil
+				})
+				require.True(t, pending.released)
+				require.Equal(t, 2, sends)
+				require.ErrorIs(t, err, ErrNoDispatchReleased)
+			})
 		})
 	}
+}
+
+type delayedTerminalLedger struct {
+	recordingLedger
+	released bool
+}
+
+func (l *delayedTerminalLedger) ReserveInvocationTerminal(ctx context.Context, _, _ string) (context.Context, func(), error) {
+	time.Sleep(300 * time.Millisecond)
+	return ctx, func() { l.released = true }, nil
 }
 
 type dynamicTestPolicy func(context.Context, RouteKey) (RoutePolicy, error)
