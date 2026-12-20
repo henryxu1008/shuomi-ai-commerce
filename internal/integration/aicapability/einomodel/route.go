@@ -253,7 +253,7 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 			!ValidRouteProfile(policy.Profile, input.Operation) || policy.Profile.OutputSchemaVersion != "ai-workbench-plan-decision-v1" {
 			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 		}
-		policy.Profile.PromptVersion = aicapability.PlainReplyPrompt
+		policy.Profile.PromptVersion = policy.Profile.SharedPlainReplyPrompt()
 		policy.Profile.OutputSchemaVersion = aicapability.PlainReplyOutput
 	}
 	if input.Profile.HasProjectSellingPointsVersion() {
@@ -539,7 +539,7 @@ func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operati
 		switch operation {
 		case aicapability.OperationAIWorkbenchChatPlan:
 			return p.PromptVersion == "ai-workbench-chat-plan-v4" && p.OutputSchemaVersion == "ai-workbench-plan-decision-v1" ||
-				p.PromptVersion == aicapability.PlainReplyPrompt && p.OutputSchemaVersion == aicapability.PlainReplyOutput
+				p.PromptVersion == aicapability.PlainTextReplyPrompt && p.OutputSchemaVersion == aicapability.PlainReplyOutput
 		case aicapability.OperationProductContentDecision:
 			return p.PromptVersion == agentconfig.ContentPromptVersion && p.OutputSchemaVersion == agentconfig.ContentActionVersion
 		case aicapability.OperationAIWorkbenchStoreRoute:

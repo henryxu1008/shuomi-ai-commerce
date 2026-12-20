@@ -347,6 +347,9 @@ type TextProfileSnapshot struct {
 }
 
 func (s TextProfileSnapshot) Encode() ([]byte, error) {
+	if s.AllocationVersion == RegisteredPlainChatAllocationV1 && s.Profile.PromptVersion != RegisteredPlainChatPrompt {
+		return nil, ErrTextProfile
+	}
 	if s.AllocationVersion != MiniTextAllocationV1 && s.Capacity == (TextCapacityEvidence{}) &&
 		s.Budget == (TextBudgetRequest{}) && s.TaskBudget == (TextTaskBudget{}) {
 		if s.EstimateApproval != "" || s.EstimatedMicropoints != 0 || s.MaximumMicropoints != 0 ||
@@ -405,7 +408,7 @@ func (s TextProfileSnapshot) valid() bool {
 		eligible := s.Profile.SupportsBoundedTextAllocation()
 		switch s.AllocationVersion {
 		case RegisteredPlainChatAllocationV1:
-			eligible = s.Profile.RegisteredPlainChatProfile() && s.TaskBudget.ModelCalls == 1 && s.Budget.ModelCallsRemaining == 1
+			eligible = s.Profile.registeredPlainChatSnapshot() && s.TaskBudget.ModelCalls == 1 && s.Budget.ModelCallsRemaining == 1
 		case ChatImageAllocationV1:
 			eligible = s.Profile.SupportsChatImageAllocation() && s.TaskBudget != (TextTaskBudget{})
 		case ProductImagePlanningAllocationV1:

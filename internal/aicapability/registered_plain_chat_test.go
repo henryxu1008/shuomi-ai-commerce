@@ -1,6 +1,7 @@
 package aicapability
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,23 @@ func TestRegisteredPlainChatQuoteDoesNotRequireAPredefinedModel(t *testing.T) {
 	restored, err := DecodeTextProfileSnapshot(raw)
 	require.NoError(t, err)
 	require.Equal(t, profile, restored.Profile)
+	// A completed turn can still be inspected. It grants no permission to
+	// quote, freeze or resend that instruction, or inherit an unscoped key.
+	old := bytes.Replace(raw, []byte(RegisteredPlainChatPrompt), []byte("registered-plain-roles-v1"), 1)
+	frozen, err := DecodeTextProfileSnapshot(old)
+	require.NoError(t, err)
+	require.Equal(t, "registered-plain-roles-v1", frozen.Profile.PromptVersion)
+	require.False(t, frozen.Profile.RegisteredPlainChatProfile())
+	require.False(t, (ModelProfile{}).AcceptsPlainReplyHistory(frozen.Profile))
+	require.False(t, profile.AcceptsPlainReplyHistory(frozen.Profile))
+	_, err = frozen.Encode()
+	require.ErrorIs(t, err, ErrTextProfile)
+	stale := in
+	stale.Profile = frozen.Profile
+	_, err = QuoteText(stale)
+	require.ErrorIs(t, err, ErrTextEnvelope)
+	_, err = DecodeTextProfileSnapshot(bytes.Replace(old, []byte(profile.CredentialVersion), []byte("invalid"), 1))
+	require.ErrorIs(t, err, ErrTextProfile)
 	in.Operation = OperationProductContentDecision
 	_, err = QuoteText(in)
 	require.ErrorIs(t, err, ErrTextEnvelope)

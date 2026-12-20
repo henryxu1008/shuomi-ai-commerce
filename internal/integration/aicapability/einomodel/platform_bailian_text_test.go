@@ -65,6 +65,10 @@ func TestPlatformBailianTextRouting(t *testing.T) {
 	route, err := resolver.Resolve(t.Context(), in)
 	require.NoError(t, err)
 	require.Equal(t, ai.PlainReplyOutput, route.Profile.OutputSchemaVersion)
+	require.Equal(t, ai.PlainTextReplyPrompt, route.Profile.PromptVersion)
+	wrong := route.Profile
+	wrong.PromptVersion = ai.PlainReplyPrompt
+	require.False(t, ValidRouteShape(wrong, in.Operation))
 	in.ChatPlainReply = false
 	for _, bad := range []ai.TextInputIdentity{
 		{OrganizationID: "tenant", Operation: ai.OperationProductContentDecision},
