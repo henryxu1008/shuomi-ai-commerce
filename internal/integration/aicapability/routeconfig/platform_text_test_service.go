@@ -694,6 +694,11 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 			}
 		}
 	}
+	return recordTextTestObservation(t, q, f, observed, reason)
+}
+
+func recordTextTestObservation(t textTestTarget, q textTestQuote, f *ai.InvocationRecord, observed governed.OpenAITextProbeObservation, reason string) bool {
+	e := f.PlatformVerification.TextTest
 	f.PlatformVerification.Sent = observed.Sent
 	f.ProviderRequestID = observed.RequestHash
 	if !observed.Sent {
@@ -701,14 +706,19 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 		return true
 	}
 	f.ErrorCode = observed.Status
-	if t.enterpriseOpenAI && observed.CachedTokens > 0 && q.price.Cached == 0 {
-		f.ErrorCode = "probe_usage_unverified"
-		return true
-	}
-	if !observed.Usage.Known {
-		return true
-	}
 	u := observed.Usage
+	over := u.Known && (int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output)
+	if t.enterpriseOpenAI && observed.CachedTokens > 0 && q.price.Cached == 0 {
+		// Missing prices prevent settlement, not detection of an overrun.
+		f.ErrorCode = "probe_usage_unverified"
+		if over && e.Ability == "" {
+			f.ErrorCode = "probe_usage_bound_exceeded"
+		}
+		return true
+	}
+	if !u.Known {
+		return true
+	}
 	f.Outcome, f.UsageKnown, f.FinishedAt = ai.InvocationUsageObservedFailed, true, time.Now().UTC()
 	f.PromptTokens, f.CompletionTokens, f.TotalTokens, f.BillableUsage = u.PromptTokens, u.CompletionTokens, u.TotalTokens, u.BillableUsage
 	e.CachedTokens = observed.CachedTokens
@@ -724,7 +734,7 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 		} else {
 			f.ErrorCode = "probe_reply_unverified"
 		}
-	} else if int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output {
+	} else if over {
 		f.ErrorCode = "probe_usage_bound_exceeded"
 	} else if e.Owned != nil && t.enterpriseOpenAI && observed.Passed && observed.ResponseModel != e.Owned.Snapshot {
 		// An alias echoed by the provider is not proof of the quoted snapshot.

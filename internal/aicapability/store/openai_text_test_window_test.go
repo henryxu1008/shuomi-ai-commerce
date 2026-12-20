@@ -61,6 +61,18 @@ func TestReturnedOpenAIProbeBudgetWindow(t *testing.T) {
 	}
 }
 
+func TestUnpricedOpenAIProbeOverrunStillBlocks(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		old := returnedTextProbe(owned)
+		old.PlatformVerification.TextTest.CachedMicros = 0
+		old.ErrorCode = "probe_usage_bound_exceeded"
+		require.NoError(t, validateTextTestUsage(old))
+		require.Nil(t, NewTextTestAfter(old))
+		old.PlatformVerification.TextTest.CachedMicros = 100000
+		require.Error(t, validateTextTestUsage(old))
+	}
+}
+
 func TestReturnedOpenAIProbeUnresolvedStillBlocks(t *testing.T) {
 	for name, change := range map[string]func(*ai.InvocationRecord){
 		"unknown": func(f *ai.InvocationRecord) { f.ErrorCode = "probe_unknown" },
