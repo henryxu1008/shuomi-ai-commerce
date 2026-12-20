@@ -238,12 +238,69 @@ it("keeps the exact Task action key after an unknown response and page reload", 
   fireEvent.click(await screen.findByRole("button", { name: "启动原任务" }));
   await waitFor(() => expect(sentKeys).toHaveLength(1));
   expect(sentKeys[0]).toMatch(/^[0-9a-f-]{36}$/);
-  await screen.findByText(/操作未完成/);
+  await screen.findByText("操作结果待核实");
   first.unmount();
   render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "核实原操作结果" }));
   await waitFor(() => expect(sentKeys).toHaveLength(2));
   expect(sentKeys[1]).toBe(sentKeys[0]);
+  client.clear();
+});
+
+it.each(["FORBIDDEN","NOT_FOUND","mismatched","redacted"])("hides a saved Resume attempt during a %s read and shows the frozen input when access returns",async outcome=>{
+  const id="550e8400-e29b-41d4-a716-446655440000", feedback="保持原商品事实\n保留规格";
+  const item={id,conversationId:id,proposalId:id,title:"授权商品建议",goalSummary:"优化标题",createdAt:"2026-10-03T00:00:00Z",
+    projectionAvailable:true,state:"PAUSED",reason:"AGENT_INTERRUPTED",agentRevision:"2",canStart:false,canReconcile:false,canResume:true,canReview:false,productDetailsAvailable:true};
+  const sent: {path:string;key:string;body:unknown}[]=[];
+  let read: "original"|"pending"|"updated"="original";
+  let release!:()=>void;
+  const loading=new Promise<void>(resolve=>{release=resolve;});
+  fixture.request.mockImplementation(async ({route,path,body,key})=>{
+    if(route==="task-read"){
+      if(read==="original")return {task:item};
+      if(read==="updated")return {task:{...item,agentRevision:"3",state:"RUNNING",canResume:false,reason:undefined}};
+      await loading;
+      if(outcome==="mismatched")return {task:{...item,id:"61616161-6161-4161-8161-616161616161"}};
+      if(outcome==="redacted")return {task:{id,historyUnavailable:true,projectionAvailable:false}};
+      throw new AIWorkbenchError(outcome);
+    }
+    if(route!=="task-resume")throw new Error("unexpected route");
+    sent.push({path,key,body});
+    throw new AIWorkbenchError("TASK_OUTCOME_UNKNOWN");
+  });
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const mount=()=>render(<QueryClientProvider client={client}><BusinessTaskPage taskId={id}/></QueryClientProvider>);
+  const first=mount();
+  fireEvent.change(await screen.findByLabelText("继续执行的反馈"),{target:{value:feedback}});
+  fireEvent.click(screen.getByRole("button",{name:"继续原任务"}));
+  await screen.findByRole("button",{name:"核实原操作结果"});
+  first.unmount();
+  read="pending";
+  mount();
+  const expectHidden=()=>{
+    expect(screen.queryByRole("button",{name:"核实原操作结果"})).toBeNull();
+    expect(screen.queryByLabelText("继续执行的反馈")).toBeNull();
+    expect(document.body).not.toHaveTextContent(/保持原商品事实|授权商品建议/);
+    expect(sent).toHaveLength(1);
+  };
+  await screen.findByText(/原请求已保留/);
+  expectHidden();
+  release();
+  await screen.findByText(outcome==="redacted"?"相关商品当前不可访问":"任务不可用");
+  expectHidden();
+  read="updated";
+  fireEvent.click(screen.getByRole("button",{name:"重新读取任务"}));
+  const retry=await screen.findByRole("button",{name:"核实原操作结果"});
+  const notice=retry.closest('[role="alert"]');
+  expect(notice).toHaveTextContent(item.title);
+  expect(notice).toHaveTextContent("原版本 2");
+  expect(notice).toHaveTextContent("当前版本 3");
+  expect(notice?.textContent).toContain(feedback);
+  expect(screen.queryByRole("button",{name:"继续原任务"})).toBeNull();
+  fireEvent.click(retry);
+  await waitFor(()=>expect(sent).toHaveLength(2));
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[1]).toMatchObject({path:"tasks/"+id+"/resume",body:{revision:"2",feedback}});
   client.clear();
 });
 

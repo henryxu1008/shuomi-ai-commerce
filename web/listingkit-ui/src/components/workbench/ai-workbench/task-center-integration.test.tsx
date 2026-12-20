@@ -268,7 +268,7 @@ it.each([
   };
   expectLocked();
   await act(async()=>reject(new AIWorkbenchError("TASK_OUTCOME_UNKNOWN")));
-  await screen.findByText("操作未完成");
+  await screen.findByText("操作结果待核实");
   expectLocked();
   expect(command).toBeDisabled();
   expect(screen.getByRole("button",{name:"核实原操作结果"})).toBeEnabled();
@@ -284,7 +284,7 @@ it("replays the original Resume key and frozen inputs after the task revision ad
   await screen.findByRole("button",{name:"继续原任务"});
   fireEvent.change(screen.getByRole("textbox",{name:"继续执行的反馈"}),{target:{value:"保持原商品事实"}});
   fireEvent.click(screen.getByRole("button",{name:"继续原任务"}));
-  await screen.findByText("操作未完成");
+  await screen.findByText("操作结果待核实");
   item = {...item,agentRevision:"3",canResume:false};
   await act(async()=>{await client.invalidateQueries({queryKey:["ai-task"]});});
   fireEvent.click(screen.getByRole("button",{name:"核实原操作结果"}));
@@ -308,7 +308,7 @@ it("recovers a saved Resume intent after reload with a newer task revision", asy
   await screen.findByRole("button",{name:"继续原任务"});
   fireEvent.change(screen.getByRole("textbox",{name:"继续执行的反馈"}),{target:{value:"原反馈"}});
   fireEvent.click(screen.getByRole("button",{name:"继续原任务"}));
-  await screen.findByText("操作未完成"); first.unmount();
+  await screen.findByText("操作结果待核实"); first.unmount();
   item = {...item,agentRevision:"3"};
   client.clear(); render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
@@ -319,7 +319,7 @@ it("recovers a saved Resume intent after reload with a newer task revision", asy
   expect(sent[1]).toEqual(sent[0]);
 });
 
-it.each(["start", "resume", "review"] as const)("restores %s verification without current task capabilities or a readable task", async action => {
+it.each(["start", "resume", "review"] as const)("restores %s verification only after reading the task again, even if new actions are unavailable", async action => {
   calls.context.aiWorkbenchAvailable = true;
   const key = "550e8400-e29b-41d4-a716-446655440099";
   const original = {key,revision:action === "resume" ? "2" : "",feedback:action === "resume" ? "原反馈" : ""};
@@ -335,7 +335,12 @@ it.each(["start", "resume", "review"] as const)("restores %s verification withou
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   await screen.findByText("任务不可用");
   expect(screen.getByRole("button",{name:"刷新状态"})).toBeDisabled();
-  fireEvent.click(screen.getByRole("button",{name:"核实原操作结果"}));
+  expect(screen.queryByRole("button",{name:"核实原操作结果"})).toBeNull();
+  expect(screen.getByText(/原请求已保留/)).toBeVisible();
+  expect(sessionStorage.getItem(`ai-workbench-task-action:owner:200:${task.id}:${action}`)).toBe(JSON.stringify(original));
+  unreadable = false;
+  fireEvent.click(screen.getByRole("button",{name:"重新读取任务"}));
+  fireEvent.click(await screen.findByRole("button",{name:"核实原操作结果"}));
   await waitFor(()=>expect(screen.getByRole("button",{name:"刷新状态"})).toBeEnabled());
   const sent = calls.tasks.mock.calls.map(([input])=>input).filter(input=>input.method === "POST");
   expect(sent).toHaveLength(1);
