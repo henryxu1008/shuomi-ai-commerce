@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest";
-import {cleanup,fireEvent,render,screen,within} from "@testing-library/react";
+import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {DataRowPriceEditor} from "./data-row-pricing";
@@ -69,7 +69,7 @@ it.each([
     leave();
   }
   const readOnly = mountEditor(scope,false);
-  const lookup = screen.getByRole("button", {name:"核对原发布回执"});
+  const lookup = await screen.findByRole("button", {name:"核对原发布回执"});
   expect(screen.getByRole("region", {name:"原发布待确认"})).toHaveTextContent(amount+" / 条");
   expect(lookup).toHaveAccessibleDescription(/只查询.*不会发布/);
   expect(screen.getByRole("button", {name:"按原请求重试"})).toBeDisabled();
@@ -99,6 +99,63 @@ it.each([
     body:{expected_version:"initial",unit_price_minor:price,reason}});
   expect(sessionStorage.length).toBe(0);
   finish();
+});
+
+it.each(["price","history","receipt","publish","login"])("blocks a denied %s operation until fresh access is confirmed without losing a pending key",async target=>{
+  const intent={key:crypto.randomUUID(),input:{expected_version:"initial",unit_price_minor:"0",reason:"原发布原因"}};
+  const storageKey='resource.pending:'+JSON.stringify([scope.userId,scope.organizationId,"data-row-price"]);
+  sessionStorage.setItem(storageKey,JSON.stringify(intent));
+  let blocked=true,offline=false,posts=0,receipts=0;
+  const refresh=vi.fn(async()=>true);
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit)=>{
+    const readOnly=url.includes("/receipts/");
+    const publish=init.method==="POST";
+    if (publish) posts++;
+    if (readOnly) receipts++;
+    const kind=publish?"publish":readOnly?"receipt":url.includes("/history")?"history":"price";
+    if(blocked && (target===kind||target==="login"&&publish)) {
+      return Response.json({code:target==="login"?"AUTHENTICATION_REQUIRED":"PERMISSION_DENIED",
+        message:"server denial",requestId:"request",fieldErrors:[]},{status:target==="login"?401:403});
+    }
+    if(offline)throw Error("offline");
+    if(publish||readOnly)return Response.json({id:"receipt-recovered",actor_id:scope.userId,organization_id:scope.organizationId,
+      previous_offer_id:"initial",previous_version:"initial",offer:{...offer,offer_id:"zero",pricing_version:"zero-v1",unit_price_minor:"0",settlement_mode:"ZERO_PRICE"},
+      reason:intent.input.reason,created_at:"2026-11-08T00:00:00Z"},{status:publish?201:200});
+    return Response.json(kind==="history"?{items:[],next_cursor:""}:offer);
+  }));
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><DataRowPriceEditor scope={scope} canWrite refreshPermissions={refresh}/></QueryClientProvider>);
+  if(["receipt","publish","login"].includes(target)){
+    const action=target==="receipt"?"核对原发布回执":"按原请求重试";
+    fireEvent.click(await screen.findByRole("button",{name:action}));
+  }
+  const check=await screen.findByRole("button",{name:"重新核对权限"});
+  expect(screen.getByRole("alert")).toHaveTextContent(target==="login"?/登录/:/权限/);
+  expect(screen.queryByText(/发布结果尚未确认/)).toBeNull();
+  expect(sessionStorage.getItem(storageKey)).toEqual(JSON.stringify(intent));
+  if(target==="publish") {
+    expect(screen.getByRole("button",{name:"按原请求重试"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"核对原发布回执"})).toBeEnabled();
+  }else{
+    expect(screen.queryByRole("button",{name:"按原请求重试"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"核对原发布回执"})).toBeNull();
+    expect(document.body.textContent).not.toContain(intent.input.reason);
+  }
+  blocked=false;offline=true;
+  fireEvent.click(check);
+  await waitFor(()=>expect(screen.getByRole("button",{name:"重新核对权限"})).toBeEnabled());
+  expect(screen.queryByRole("button",{name:"按原请求重试"})).toBeNull();
+  expect(sessionStorage.getItem(storageKey)).toEqual(JSON.stringify(intent));
+  offline=false;
+  fireEvent.click(screen.getByRole("button",{name:"重新核对权限"}));
+  await waitFor(()=>expect(screen.getByRole("button",{name:"按原请求重试"})).toBeEnabled());
+  expect(refresh).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button",{name:"核对原发布回执"}));
+  await screen.findByText(/发布回执 receipt-recovered/);
+  expect(posts).toBe(["publish","login"].includes(target)?1:0);
+  expect(receipts).toBe(target==="receipt"?2:1);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+  client.clear();
 });
 
 it("shows invalid-price feedback without preparing or sending a command, then previews zero and the int64 maximum",async()=>{
