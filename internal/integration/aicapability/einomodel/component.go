@@ -733,7 +733,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		if g.cfg.Adapter == AdapterGoogleInteractions {
 			parsed := googleinteractions.Observe(raw, g.cfg.MaximumOutputTokens)
-			usage = ObservedUsage{PromptTokens: parsed.PromptTokens, CompletionTokens: parsed.CompletionTokens, TotalTokens: parsed.TotalTokens, Known: parsed.UsageKnown}
+			usage = googleTextUsage(parsed, g.cfg.BillingUsageVersion)
 			providerID = parsed.ID
 		}
 		if officialPlainResponsesPolicy(g.cfg.AdapterPolicyVersion) {

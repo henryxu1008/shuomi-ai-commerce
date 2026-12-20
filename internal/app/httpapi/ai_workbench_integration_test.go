@@ -104,6 +104,15 @@ func (g *taskViewerGrants) Load(ctx context.Context, source workbenchcontext.Gra
 
 func (g *taskViewerGrants) Invalidate(actor, project string) { g.base.Invalidate(actor, project) }
 
+type workbenchTitlePolicies struct{ syntheticCurrentTextPolicies }
+
+func (p workbenchTitlePolicies) ReadPolicy(ctx context.Context, key governed.RouteKey) (governed.RoutePolicy, error) {
+	if key.OrganizationID != "B" {
+		return governed.RoutePolicy{}, governed.ErrNotDispatched
+	}
+	return p.syntheticCurrentTextPolicies.ReadPolicy(ctx, key)
+}
+
 func TestAIWorkbenchChatProposalToBusinessTaskUsesOwners(t *testing.T) {
 	t.Run("withoutKnowledge", func(t *testing.T) { testAIWorkbenchOwners(t, false, false) })
 	t.Run("withKnowledge", func(t *testing.T) { testAIWorkbenchOwners(t, true, false) })
@@ -274,8 +283,16 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 		p.Profile.AdapterPolicyVersion, p.Profile.UsageMappingVersion = googleinteractions.AdapterPolicyVersion, googleinteractions.UsageMappingVersion
 		p.Profile.MaximumInputBytes = 128 << 10
 		settings.TextPolicies["B"] = p
-		settings.TextTransport = isolatedGoogleTitleTransport(t, provider.URL)
+		google := isolatedGoogleTitleTransport(t, provider.URL)
+		settings.TextTransport = googleTitleFixtureTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Scheme+"://"+r.URL.Host == provider.URL {
+				return provider.Client().Transport.RoundTrip(r)
+			}
+			return google.RoundTrip(r)
+		})
 	}
+	planning := map[string]governed.RoutePolicy{"B": policy(chatRow, profile("chat", "chat-fixture", "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"))}
+	settings.CurrentTextPolicies = workbenchTitlePolicies{syntheticCurrentTextPolicies{settings: &settings, planning: planning}}
 	agentModule, err := buildProductAgentModule(context.Background(), f.db, deps, auth, settings, nil)
 	require.NoError(t, err)
 	readinessIdentity := authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", TokenExpiresAt: time.Now().Add(time.Hour)}
@@ -285,7 +302,7 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	readinessCtx = authidentity.WithAuthenticatedIdentity(context.Background(), readinessIdentity)
 	require.EqualValues(t, "UNAVAILABLE", agentModule.(productAgentModule).application.model.RouteReadinessForVerifiedOrganization(readinessCtx, "A"))
 	workbenchModule, err := buildAIWorkbenchModule(context.Background(), AIWorkbenchDependencies{DB: workbenchDB,
-		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy(chatRow, profile("chat", "chat-fixture", "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"))}}, agentModule.(productAgentModule).application)
+		PlanningTextPolicies: planning}, agentModule.(productAgentModule).application)
 	require.NoError(t, err)
 	plannerText, ok := workbenchModule.(aiWorkbenchModule).application.plan.model.Text.(*titleGatedPlanningText)
 	require.True(t, ok)
@@ -628,6 +645,9 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	require.Equal(t, 200, code, string(raw))
 	require.Contains(t, string(raw), `"replay":true`)
 	require.EqualValues(t, 4, titleCalls.Load(), "same-key Start replay never re-enters the Agent owner")
+	if googleTitle {
+		assertGoogleTitleUsage(t, f.owner, ledger)
+	}
 	var unavailableProduct struct {
 		Task struct {
 			ProductDetailsAvailable bool `json:"productDetailsAvailable"`
@@ -769,8 +789,9 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	require.Equal(t, titleBefore, titleCalls.Load())
 	currentChat, err := credentials.record(context.Background(), "B", "", "chat")
 	require.NoError(t, err)
+	planning["B"] = policy(currentChat, profile("chat", "chat-fixture", "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"))
 	readyModule, err := buildAIWorkbenchModule(context.Background(), AIWorkbenchDependencies{DB: workbenchDB,
-		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy(currentChat, profile("chat", "chat-fixture", "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"))}}, agentModule.(productAgentModule).application)
+		PlanningTextPolicies: planning}, agentModule.(productAgentModule).application)
 	require.NoError(t, err)
 	require.Equal(t, "AVAILABLE", readyModule.(aiWorkbenchModule).PlanningReadiness(context.Background(), "B"))
 	readyRoutes := append(agentModule.(productAgentModule).routes, readyModule.(aiWorkbenchModule).routes...)
@@ -881,7 +902,8 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	require.NoError(t, err)
 	var rotated atomic.Bool
 	rotatingSettings := settings
-	rotatingSettings.TextPolicies = map[string]governed.RoutePolicy{"B": policy(currentTitle, profile("title", "title-fixture", "product-title-agent-v1", "product-title-action-v1"))}
+	rotatingSettings.TextPolicies = map[string]governed.RoutePolicy{"B": policy(currentTitle, settings.TextPolicies["B"].Profile)}
+	rotatingSettings.CurrentTextPolicies = workbenchTitlePolicies{syntheticCurrentTextPolicies{settings: &rotatingSettings, planning: planning}}
 	rotatingSettings.Ledger = agentReserveHook{ProductAgentInvocationLedger: ledger, afterReserve: func() {
 		result := f.owner.Model(&channelstore.ConnectionRow{}).
 			Where("organization_id = ? AND connection_id = ?", "B", "title").Update("enabled", false)
@@ -893,7 +915,7 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	rotatingAgent, err := buildProductAgentModule(context.Background(), f.db, deps, auth, rotatingSettings, nil)
 	require.NoError(t, err)
 	rotatingWorkbench, err := buildAIWorkbenchModule(context.Background(), AIWorkbenchDependencies{DB: workbenchDB,
-		PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy(currentChat, profile("chat", "chat-fixture", "ai-workbench-chat-plan-v1", "ai-workbench-plan-decision-v1"))}}, rotatingAgent.(productAgentModule).application)
+		PlanningTextPolicies: planning}, rotatingAgent.(productAgentModule).application)
 	require.NoError(t, err)
 	rotatingRoutes := append(rotatingAgent.(productAgentModule).routes, rotatingWorkbench.(aiWorkbenchModule).routes...)
 	rotatingServer := httptest.NewServer(buildCurrentApplicationHTTPServer(rotatingRoutes, deps).Handler)

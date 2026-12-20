@@ -5,8 +5,24 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googleinteractions"
 )
+
+// Observe already checked the raw counters and included thoughts in completion.
+// Use the frozen text tariff, charging the full input without a cache discount.
+func googleTextUsage(result googleinteractions.Result, mapping string) ObservedUsage {
+	if !result.UsageKnown || !aicapability.ValidOwnedTextUsageMapping(mapping) {
+		return ObservedUsage{}
+	}
+	return ObservedUsage{
+		PromptTokens: result.PromptTokens, CompletionTokens: result.CompletionTokens, TotalTokens: result.TotalTokens, Known: true,
+		BillableUsage: &aicapability.BillableModelUsage{
+			MappingVersion: mapping, Complete: true,
+			InputText: int64(result.PromptTokens), OutputText: int64(result.CompletionTokens),
+		},
+	}
+}
 
 // The official SDK owns Interactions serialization. This component is only
 // the bounded Eino message seam and has no tool, stream or retry authority.
