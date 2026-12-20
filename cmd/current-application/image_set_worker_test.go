@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"os"
@@ -30,6 +32,25 @@ func TestFullImageWorkerConfigDoesNotRequireAnUnusedGlobalOpenAIKey(t *testing.T
 	expected.Database = "another-owner"
 	_, err = loadImageSetWorkerConfig(path, expected)
 	require.Error(t, err)
+}
+
+func TestImageWorkerLoadsSameAbilityCeilingAsApplication(t *testing.T) {
+	expected := currentapplication.DatabaseConfig{Host: "127.0.0.1", Port: 5432, Database: "image"}
+	for _, cap := range []int64{0, 70_000_000, 70_000_001} {
+		t.Run(fmt.Sprint(cap), func(t *testing.T) {
+			var app currentapplication.ImageAgentConfig
+			require.NoError(t, json.Unmarshal([]byte(fmt.Sprintf(`{"generation":{"enabled":true,"unitVersion":"provider-image-count-v1","ownedOpenAIOrganization":"enterprise","maximumMicropoints":"0","abilityMaximumMicropoints":"%d"}}`, cap)), &app))
+			require.Equal(t, cap, app.Generation.AbilityMaximumMicropoints)
+			path := filepath.Join(t.TempDir(), "worker.yaml")
+			raw := fmt.Sprintf(`{"database":{"host":"127.0.0.1","port":5432,"database":"image","user":"image_agent_worker_runtime","max_connections":4},
+               "imageagent":{"generation":{"enabled":true,"unitVersion":"provider-image-count-v1","ownedOpenAIOrganization":"enterprise","maximumMicropoints":0,"abilityMaximumMicropoints":%d}}}`, cap)
+			require.NoError(t, os.WriteFile(path, []byte(raw), 0600))
+			worker, err := loadImageSetWorkerConfig(path, expected)
+			require.NoError(t, err)
+			require.Equal(t, app.Generation, worker.ImageAgent.Generation)
+			require.Equal(t, cap <= 70_000_000, worker.ImageAgent.Generation.Configured())
+		})
+	}
 }
 
 func TestFullImageWorkerCannotUseTheHTTPRoleOrAnotherOwner(t *testing.T) {
