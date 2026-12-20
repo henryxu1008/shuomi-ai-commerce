@@ -44,3 +44,24 @@ func TestPODArtworkRoutesAndCommandsKeepExactBoundaries(t *testing.T) {
 	require.Error(t, validateArtworkCommandBody("cancel", artworkCommandBody{PlanRevision: 1, ResultDigest: strings.Repeat("c", 64)}))
 	require.Error(t, validateArtworkHTTPRun("org", "actor", "member", "run", imageagent.RunProjection{}))
 }
+
+func TestPODArtworkResumeRequiresOriginalSaveKey(t *testing.T) {
+	const original = "11111111-1111-4111-8111-111111111111"
+	const replacement = "22222222-2222-4222-8222-222222222222"
+	p := imageagent.RunProjection{}
+	p.Run.ID = "33333333-3333-4333-8333-333333333333"
+	p.Plan.Revision = 3
+	p.PendingCommand = &imageagent.PendingCommandReceipt{ActionID: replacement, Kind: "approve_results", PlanRevision: p.Plan.Revision}
+	var dispatched []string
+	resume := func(_ context.Context, runID, actionID string) (imageagent.CommandAcknowledgement, error) {
+		require.Equal(t, p.Run.ID, runID)
+		dispatched = append(dispatched, actionID)
+		return imageagent.CommandAcknowledgement{}, nil
+	}
+
+	err := resumeArtworkSave(context.Background(), p, original, resume)
+	require.Empty(t, dispatched, "a stale tab cannot advance the replacement save")
+	require.ErrorIs(t, err, imageagent.ErrCommandBlocked)
+	require.NoError(t, resumeArtworkSave(context.Background(), p, replacement, resume))
+	require.Equal(t, []string{replacement}, dispatched)
+}

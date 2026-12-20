@@ -181,11 +181,7 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 					case "recover":
 						err = a.service.RecoverEffect(ctx, runID, body.SlotID, body.Attempt, body.PlanRevision, key)
 					case "resume":
-						if p.PendingCommand == nil || p.PendingCommand.Kind != "approve_results" || p.PendingCommand.PlanRevision != p.Plan.Revision || imageagent.ValidateActionID(p.PendingCommand.ActionID) != nil {
-							err = imageagent.ErrCommandBlocked
-							break
-						}
-						_, err = a.service.Resume(ctx, runID, p.PendingCommand.ActionID)
+						err = resumeArtworkSave(ctx, p, key, a.service.Resume)
 					case "cancel":
 						err = a.service.Cancel(ctx, runID, body.PlanRevision, key)
 					default:
@@ -210,6 +206,17 @@ func (m fullImageModule) handleArtwork(c *gin.Context, action string) {
 	}
 	c.JSON(http.StatusOK, response)
 }
+
+func resumeArtworkSave(ctx context.Context, p imageagent.RunProjection, key string, resume func(context.Context, string, string) (imageagent.CommandAcknowledgement, error)) error {
+	pending := p.PendingCommand
+	if pending == nil || pending.Kind != "approve_results" || pending.PlanRevision != p.Plan.Revision ||
+		pending.ActionID != key || imageagent.ValidateActionID(key) != nil {
+		return imageagent.ErrCommandBlocked
+	}
+	_, err := resume(ctx, p.Run.ID, key)
+	return err
+}
+
 func (a *fullImageApplication) artworkResponse(ctx context.Context, p imageagent.RunProjection) (gin.H, error) {
 	digest, err := imageagent.ArtworkPlanDigest(p.Plan)
 	if err != nil || a.configuration == nil {
