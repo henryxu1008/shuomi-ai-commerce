@@ -42,6 +42,15 @@ Show 核对刊登 only on this suggested source with current listing access and 
 
 On the retained trial, a follow-up correctly reproduced the previous assistant answer but confused the current question with the previous user message. For newly prepared requests only, replace the §1.3.1 single user-level JSON prompt with Eino's native message roles. Freeze a new model prompt version. Preserve the v2 public message and receipt, input selection, terminal, output, budget and permissions. The single fixed system instruction is followed by complete user/assistant pairs in user-turn order and the current user message last. No role, identifier or markup in content changes these roles. Earlier messages are conversation data, never system instructions or proof of a business action. The quote binds the exact ordered role/content sequence, including framing, to the frozen profile. At the adapter compare the final wire to this sequence before dispatch. Other purposes cannot accept a history extension. Existing results remain immutable. No resending an earlier command. Test real wire ordering, mutations, limits and the unchanged isolation cases.
 
+#### 1.3.3 普通文字首问和续聊的流式预览
+
+2026-12-21 用户决定，保留当前选用和配置，普通文字首问与续聊都能边生成边读，真实试用由用户执行。本节独立覆盖 [#2120](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2120) 仅隔离试验的企业自有 Mini 预览和 [#2134](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2134) 首问仅完整返回的限制。仅在下列范围替代 [Eino 准入](../ai/eino-model-admission.md) 的非流式传输限制。保留 §1.3.1–2、文案建议、[自有用量](../ai/enterprise-owned-model-usage.md)与[平台渠道](../ai/platform-model-channels.md)其余约束。
+
+- **范围与归属**。Workbench 沿现有普通文字 v2 消息和回执，在已授权、可用的普通会话上声明预览能力。AI Capability 按实际冻结配置判定。保留已准入的企业注册官方 Responses，增加原企业自有官方 Mini 结构化普通回复，必须符合既有自有绑定、官方地址及策略、用量映射、当前提示与输出版本。只记录用量。其余路径不扩围，尤其平台点数、其他文本协议、图片、项目、任务和技能。用户的模型选择、价格、额度、历史窗口与消息存储不变。
+- **单次发送**。新建页沿原单击首发，核实新会话、身份、成员、范围、空历史与能力，先保留原消息键和恢复记录。首问在新建页显示临时回答，结束后跳到原详情。首问和详情用同一预览控制器，只有明确可用时才协商 SSE。服务端复核资格，浏览器不能靠请求头授权。无预览时原请求完整返回，不改发第二次。复用原 BFF、Eino 与受控传输，Mini 在既有严格校验后启用流和最终用量选项，仍受原报文上限、预算、发送前复核和唯一派发约束。无新增模型、工具、重试或第二套运行状态。
+- **事实与隔离**。逐段复核操作者、企业、当前成员、读写权限、原会话范围、额度边界及同一模型配置。只把已解析的回答文字作为有界临时预览，不显示结构字段、思考或指令，不缓存、持久化、加入历史或触发操作。撤权、上下文切换、离开或中断后停止显示，取消读取，丢弃迟到数据。以原终态结构校验和可信用量结算为准，失败或缺失用量沿原已观测失败或未知处理。断线仅按原键查回执，未证实成功时保持原恢复入口。完整答复只由原会话读回一次展示。无新表、迁移、并行账本或既有回执重发。
+- **验证**。隔离数据库与 TLS 替身验证默认装配、首次和后续请求，阻塞末段时可读首段。核对结构化建议不外泄、一次派发、用量、拒绝和断线恢复。通过实际 BFF 与浏览器测首问、续聊、切换身份和原普通返回，核对窄屏。真实供应商效果与隔离验证分别记录。
+
 ## 2. Verified current-state map
 
 The initial source/owner inventory (unavailable Chat route, source-specific Task Center, old titletext/provisioning and Eino qualification gaps) is historical evidence: [Original frozen contract and evidence](https://github.com/henryxu1008/shuomi-ai-commerce/blob/54e63c0930ba8bc48953ad85d22d4589d1d2ad25/docs/architecture/domains/workbench/ai-workbench-chat-business-task.md#L143-L158). For current entrypoints read [Workbench navigation](README.md), [native-run projection](task-center-native-run-projection.md), [Project Boundaries](../../project-boundaries.md) and the relevant code. Do not reopen retired consumers or use the old inventory as a current gap list.
