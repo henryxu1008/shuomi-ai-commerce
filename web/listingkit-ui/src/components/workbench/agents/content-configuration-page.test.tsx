@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AgentPage } from "./agent-page";
 
-vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ({ user: { id: "actor" }, effectiveOrganization: { id: "org-a", name: "企业A" }, permissions: [], isLoading: false, isSwitching: false }) }));
+vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ({ user: { id: "actor" }, effectiveOrganization: { id: "org-a", name: "企业A" }, roles: [], permissions: [], isLoading: false, isSwitching: false }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 vi.mock("./execution-mode-settings", () => ({ ExecutionModeSettings: ({ subject }: { subject: { id: string } }) => <p>模式归属：{subject.id}</p> }));
 const agentId = "product.content.agent";

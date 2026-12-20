@@ -5,17 +5,20 @@ const memoryBound = 18 * 1024 * 1024;
 const memoryKey = (storageKey: string, key: string) =>
   JSON.stringify([storageKey, key]);
 
+export async function pendingPayloadDigest(body: string) {
+  const bytes = new TextEncoder().encode(body);
+  if (bytes.length > 9 * 1024 * 1024) throw new Error("Command exceeds bound");
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
+    (v) => v.toString(16).padStart(2, "0"),
+  ).join("");
+}
 export async function retainPendingPayload(
   storageKey: string,
   key: string,
   body: string,
 ) {
-  const bytes = new TextEncoder().encode(body);
-  if (bytes.length > 9 * 1024 * 1024) throw new Error("Command exceeds bound");
-  const digest = Array.from(
-    new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-    (v) => v.toString(16).padStart(2, "0"),
-  ).join("");
+  const digest = await pendingPayloadDigest(body);
   const identity = memoryKey(storageKey, key),
     original = payloads.get(identity);
   if (original && original.digest !== digest)
