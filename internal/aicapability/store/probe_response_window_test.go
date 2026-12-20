@@ -42,6 +42,26 @@ func TestProviderResponseWindow(t *testing.T) {
 	}
 }
 
+func TestVisionUnpricedCacheOverrunBlocksLaterTests(t *testing.T) {
+	for _, owned := range []bool{false, true} {
+		f := textTestFixture()
+		if owned {
+			f = ownedTestFixture()
+		}
+		f.MaximumPromptTokens = 4096
+		p := f.PlatformVerification
+		p.Sent = true
+		q := p.TextTest
+		q.Ability, q.VisionSnapshot, q.WorstMicros, q.InputCount, q.CachedMicros = "vision", f.ModelID, 3216, 33, 0
+		f.ErrorCode = "probe_usage_bound_exceeded"
+		require.NoError(t, validateTextTestUsage(f))
+		require.Nil(t, NewTextTestAfter(f))
+		db := textTestLedger(t)
+		insertProbe(t, db, f)
+		require.ErrorIs(t, checkTextTestBudget(db, openAIImageProbe("editing", owned), q.Expires.Add(time.Hour)), ai.ErrPlatformVerificationPayerBusy)
+	}
+}
+
 func TestProviderRejectionReservesWorstCase(t *testing.T) {
 	for _, owned := range []bool{false, true} {
 		db := textTestLedger(t)

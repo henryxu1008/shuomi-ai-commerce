@@ -153,9 +153,9 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 		}
 		switch f.ErrorCode {
 		case "probe_usage_bound_exceeded":
-			// Unpriced cached input leaves a sent text probe unresolved.
+			// Unpriced cached input leaves a sent text or vision probe unresolved.
 			// The observed overrun must still stop all later tests.
-			if f.ProviderID == "openai" && q.Ability == "" && q.InputCount > 0 && q.CachedMicros == 0 {
+			if f.ProviderID == "openai" && !q.ImageTest() && q.InputCount > 0 && q.CachedMicros == 0 {
 				return nil
 			}
 		case "probe_unknown", "probe_authentication", "probe_permission", "probe_model_not_accessible", "probe_rate_limit", "probe_quota", "probe_invalid_request", "probe_provider_error", "probe_usage_unverified", "probe_reply_unverified", "probe_truncated":

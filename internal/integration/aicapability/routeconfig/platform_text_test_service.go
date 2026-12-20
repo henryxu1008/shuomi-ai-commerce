@@ -717,7 +717,7 @@ func recordTextTestObservation(t textTestTarget, q textTestQuote, f *ai.Invocati
 	if !u.Known || unpriced {
 		if unpriced {
 			// Missing prices prevent settlement, not detection of an overrun.
-			if over && e.Ability == "" {
+			if over && !e.ImageTest() {
 				f.ErrorCode = "probe_usage_bound_exceeded"
 				return true
 			}
