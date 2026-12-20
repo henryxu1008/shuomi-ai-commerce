@@ -39,13 +39,16 @@ function linkedPeriod(today: string, query: URLSearchParams): Period {
 }
 const intentSchema = z.strictObject({ key: z.uuid(), path: z.enum(["facts", "goals", "goals/restore"]), body: z.string().max(16384) }).refine(v => { try { return cockpitEndpoint(v.path, "POST")?.input?.safeParse(JSON.parse(v.body)).success === true; } catch { return false; } });
 type Intent = z.infer<typeof intentSchema>;
-function useCommands(scope: CockpitScope, object: "facts"|"goals") {
+const factIntent=intentSchema.refine(v=>v.path==="facts");
+const goalIntent=intentSchema.refine(v=>v.path!=="facts");
+const maintenanceIntent=intentSchema.refine(v=>v.path==="goals");
+function useCommands(scope: CockpitScope, object: "facts"|"goals", capabilities:CockpitCapabilities|undefined) {
  const context = useWorkbenchContext(), live = useRef(context), mounted = useRef(true), running = useRef(false), client = useQueryClient(), [busy, setBusy] = useState(false), [message, setMessage] = useState(""), [lastSaved, setLastSaved] = useState<z.infer<typeof cockpitReceipt> | null>(null);
  // Read the render's current identity before accepting a late result.
  useEffect(() => {live.current = context;},[context]);
  useEffect(() => {mounted.current=true;return () => { mounted.current = false; };}, []);
- const pending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["operations-cockpit",object], intentSchema, { maxLength: 32768 });
- const goalPending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["operations-cockpit", "current-goal-maintenance"], intentSchema, { maxLength: 32768 });
+ const pending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["operations-cockpit",object], object==="facts"?factIntent:goalIntent, { maxLength: 32768 });
+ const goalPending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["operations-cockpit", "current-goal-maintenance"], maintenanceIntent, { maxLength: 32768 });
  const [deniedKey,setDeniedKey]=useState(""),[maintenanceGoal,setMaintenanceGoal]=useState("");
  useEffect(() => context.registerOrganizationSwitchGuard(() => !running.current && !pending.error && !goalPending.error), [context, pending.error,goalPending.error]);
  function stillCurrent() { const c = live.current; return mounted.current && c.user?.id === scope.userId && c.effectiveOrganization?.id === scope.organizationId && !c.error && !c.blockingError && !c.isLoading && !c.isSwitching; }
@@ -56,25 +59,109 @@ function useCommands(scope: CockpitScope, object: "facts"|"goals") {
    slot.persist(intentSchema.parse(intent)); running.current = true; setBusy(true); setMessage("");
    const receipt = await cockpitRequest(scope, intent.path, cockpitReceipt, { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": intent.key }, body: intent.body });
    const body = JSON.parse(intent.body); if (receipt.commandId !== intent.key || receipt.id !== body.id) throw new CockpitError("OUTCOME_UNKNOWN");
-   slot.clear(intent);
    if (!stillCurrent()) return false;
+   slot.clear(intent);
    await client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] });
-   if (!stillCurrent()) return false; setLastSaved(receipt); setMessage(`已保存，当前版本 V${receipt.revision}。`); return true;
+   if (!stillCurrent()) return false; setLastSaved(receipt); setMessage(`已保存，回执版本 V${receipt.revision}。`); return true;
   } catch (error) {
-   if (error instanceof CockpitError && ["INVALID_REQUEST", "PERIOD_OVERLAP", "REVISION_MISMATCH", "AMOUNT_OUT_OF_RANGE"].includes(error.code)) { try { slot.clear(intent); } catch {} }
-   if(!maintenance && error instanceof CockpitError && error.code==="FORBIDDEN" && stillCurrent()) {setDeniedKey(intent.key);void client.invalidateQueries({queryKey:["operations-cockpit",scope.userId,scope.organizationId]});}
+   if (stillCurrent() && error instanceof CockpitError && ["INVALID_REQUEST", "PERIOD_OVERLAP", "REVISION_MISMATCH", "AMOUNT_OUT_OF_RANGE"].includes(error.code)) { try { slot.clear(intent); } catch {} }
+   if(error instanceof CockpitError && error.code==="FORBIDDEN" && stillCurrent()) {if(!maintenance)setDeniedKey(intent.key);void client.invalidateQueries({queryKey:["operations-cockpit",scope.userId,scope.organizationId]});}
    if (stillCurrent()) setMessage(cockpitErrorText(error)); return false;
   } finally { running.current = false; if (mounted.current) setBusy(false); }
  }
- function canMaintain(head:z.infer<typeof cockpitHead>|null){const original=pending.command;return !!head?.canReconfigure && !!original && original.path!=="facts" && deniedKey===original.key && JSON.parse(original.body).id===head.goalId;}
- return { busy, message, pending,goalPending,goalsPending:maintenanceGoal?goalPending:pending,canMaintain,beginMaintenance:(head:z.infer<typeof cockpitHead>)=>{if(stillCurrent()&&!running.current&&canMaintain(head))setMaintenanceGoal(head.goalId);}, lastSaved, execute, save: (path: Intent["path"], body: unknown) => execute({ path, key: crypto.randomUUID(), body: JSON.stringify(body) },path!=="facts" && (body as {id:string}).id===maintenanceGoal) };
+ function canMaintain(head:z.infer<typeof cockpitHead>|null){
+  const original=pending.command;
+  if(!head?.canReconfigure || !original || !capabilities?.access.goalsRead || goalPending.command || goalPending.error) return false;
+  const body=commandBody(original);
+  if(body.id!==head.goalId || "fact" in body) return false;
+  return deniedKey===original.key || !head.scopeValid && "goal" in body && !storeScope(capabilities,body.goal.storeIds);
+ }
+ const goalsPending=maintenanceGoal || goalPending.command || goalPending.error || !goalPending.ready ? goalPending:pending;
+ function save(path:Intent["path"],body:{id:string} & Record<string,unknown>) {
+  if(path!=="facts" && (!goalsPending.ready || goalsPending.command)) return Promise.resolve(false);
+  return execute({path,key:crypto.randomUUID(),body:JSON.stringify(body)},path!=="facts" && body.id===maintenanceGoal);
+ }
+ return { scope,capabilities,busy,message,pending,goalPending,goalsPending,canMaintain,lastSaved,execute,save,
+  beginMaintenance:(head:z.infer<typeof cockpitHead>)=>{
+   if(stillCurrent()&&!running.current&&canMaintain(head))setMaintenanceGoal(head.goalId);
+  },
+ };
 }
 type Commands = ReturnType<typeof useCommands>;
-function CommandFeedback({ commands }: { commands: Commands }) {
+type GoalData = z.infer<typeof cockpitGoals>;
+function commandBody(intent:Intent) {
+ return cockpitEndpoint(intent.path,"POST")!.input!.parse(JSON.parse(intent.body));
+}
+function storeScope(caps:CockpitCapabilities, ids:string[]) {
+ const stores=ids.map(id=>caps.stores.find(store=>store.id===id));
+ if (!stores.every(store=>store!==undefined)) return null;
+ return stores.map(store=>store.name+"（"+store.platform.toUpperCase()+" · "+store.region+"）").join("、");
+}
+function GoalSummary({goal}:{goal:CockpitGoalConfig}) {
+ return <>
+  <p>{{day:"每日",week:"每周",month:"每月"}[goal.frequency]} · {goal.period.startDate} 至 {goal.period.endDate}</p>
+  <p>目标净利润 <strong>{moneyText(goal.profit)}</strong>，最低净利润率 {goal.minimumMarginBps===null?"未启用":goal.minimumMarginBps/100+"%"}</p>
+  <p>正常阈值 {goal.normalBps/100}%，关注阈值 {goal.attentionBps/100}%</p>
+ </>;
+}
+function useGoalHistory(scope:CockpitScope, before:string, enabled:boolean) {
+ const history=useQuery({
+  queryKey:["operations-cockpit",scope.userId,scope.organizationId,"goal-history",before],
+  queryFn:({signal})=>cockpitRequest(scope,"goals/history"+(before?"?beforeRevision="+before:""),z.array(cockpitGoal).max(20),{signal}),
+  enabled, retry:false, staleTime:0, gcTime:0,
+ });
+ const pending=enabled && (history.isFetching || !history.isFetchedAfterMount);
+ return {isPending:pending, error:enabled && history.error, data:enabled && !pending && history.isSuccess?history.data:undefined};
+}
+function PendingCommand({commands,intent,goals,maintenance=false,storeId}:{
+ commands:Commands; intent:Intent; goals?:GoalData; maintenance?:boolean; storeId?:string;
+}) {
+ const {scope,capabilities}=commands, body=commandBody(intent);
+ const source="sourceRevision" in body?body.sourceRevision:null;
+ // Restore requests contain only a reference. Never substitute the current goal or a nearby version.
+ const before=source?(BigInt(source)+BigInt(1)).toString():"";
+ const history=useGoalHistory(scope,before,!!source && !!capabilities?.access.goalsRead && goals?.goal?.id===body.id);
+ const version=history.data?.find(v=>v.id===body.id && v.revision===source);
+ const goal="goal" in body?body.goal:version?.config;
+ const fact="fact" in body?body.fact:null;
+ const ids="storeId" in body?[body.storeId]:goal?.storeIds;
+ const stores=capabilities && ids?storeScope(capabilities,ids):null;
+ const title=maintenance?"当前目标维护结果待确认":"保存结果待确认";
+ const create=body.expectedRevision==="0";
+ const canRead=fact?capabilities?.access.storesRead:capabilities?.access.goalsRead && !!goals;
+ const canRetry=fact?capabilities?.access.factsWrite:
+  goals?.head?.canReconfigure && goals.head.goalId===body.id ||
+  create && !goals?.head && !goals?.goal && !goals?.goalUnavailable && capabilities?.access.goalsCreate;
+ return <Card role="region" aria-label={title} className={styles.panel}>
+  <h2>{title}</h2>
+  {!capabilities||history.isPending?<p>正在核对原操作权限…</p>:
+   !canRead||!stores?<p>暂时无法核实原操作的店铺范围或访问权限。原请求已保留，请确认权限后刷新数据。</p>:
+   "storeId" in body && storeId && body.storeId!==storeId?<p>另有经营记录待确认，请返回店铺矩阵核对。</p>:<>
+    {maintenance && commands.pending.command && <p>这是独立的当前目标维护，另一次待确认的原操作仍单独保留。</p>}
+    <p><strong>{fact?create?"新增经营记录":"修正经营记录":source?"恢复历史目标 V"+source+" 为新版本":create?"新建经营目标":"修改经营目标"}</strong>
+     {!create && <> · 基于 V{body.expectedRevision}</>}</p>
+    <p>店铺：{stores}</p>
+    {goal && <GoalSummary goal={goal}/>}
+    {fact && <>
+     {!create && <p>记录编号：{body.id}</p>}
+     <p>{fact.period.startDate} 至 {fact.period.endDate}</p>
+     <p>{fields.map((f,i)=>labels[i]+" "+moneyText(fact.amounts[f])).join("，")}</p>
+     <p className="whitespace-pre-wrap">备注：{fact.note||"无"}</p>
+    </>}
+    <p>操作编号：{intent.key}</p>
+    {canRetry?<><p>重试将按以上内容重新提交。若上次未保存，此次可能完成保存。</p>
+     <Button disabled={commands.busy} onClick={()=>void commands.execute(intent,maintenance)}>{maintenance?"重试当前目标维护":"重试原操作"}</Button></>:
+     <p>当前无法提交这项操作。原请求已保留，请核对权限和当前版本。</p>}
+   </>}
+ </Card>;
+}
+function CommandFeedback({ commands, goals, storeId }: { commands: Commands; goals?:GoalData; storeId?:string }) {
  return <>
   {commands.message && <p role="status" className={styles.message}>{commands.message}</p>}
   {commands.pending.error && <ConsoleState kind="error" title="原操作无法读取，请保留本浏览器状态并联系管理员" />}
-  {commands.pending.command && <Panel title="保存结果待确认"><p>原操作及编号已保存在本浏览器当前身份、企业下。请重试确认原结果。</p><Button disabled={commands.busy} onClick={() => void commands.execute(commands.pending.command!)}>重试原操作</Button></Panel>}
+  {commands.pending.command && <PendingCommand commands={commands} intent={commands.pending.command} goals={goals} storeId={storeId}/>}
+  {goals && commands.goalPending.error && <ConsoleState kind="error" title="当前目标维护操作无法读取，请保留本浏览器状态并联系管理员" />}
+  {goals && commands.goalPending.command && <PendingCommand commands={commands} intent={commands.goalPending.command} goals={goals} maintenance/>}
  </>;
 }
 function Panel({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) { return <Card className={`${styles.panel} ${className}`}><h2>{title}</h2>{children}</Card>; }
@@ -134,18 +221,20 @@ export function CockpitPage({ mode }: { mode: Mode }) {
  if (!context.operationsCockpitAvailable) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="当前实例尚未开放运营驾驶舱" />);
  if (!context.permissions.includes(`workbench.cockpit.${moduleName}.read`)) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="请申请该经营模块的访问权限" />);
  const scope = { userId: context.user.id, organizationId: context.effectiveOrganization.id };
- return <ScopedCockpit key={JSON.stringify([scope, mode, context.permissions])} mode={mode} scope={scope} />;
+ return <ScopedCockpit key={JSON.stringify([scope, mode, context.effectiveMemberId, context.permissions])} mode={mode} scope={scope} />;
 }
 function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
- const commands = useCommands(scope,mode==="stores"?"facts":"goals"), client = useQueryClient();
- const capabilities = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "capabilities"], queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }), retry: false });
- if (capabilities.isPending) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在读取店铺与当前权限" />);
+ const client = useQueryClient();
+ const capabilities = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "capabilities"], queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }), retry: false, staleTime:0, gcTime:0 });
+ const commands=useCommands(scope,mode==="stores"?"facts":"goals",capabilities.isFetching||capabilities.error?undefined:capabilities.data);
+ if (capabilities.isPending || !capabilities.isFetchedAfterMount) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在读取店铺与当前权限" />);
  if (capabilities.error) return cockpitStatus(mode, <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>);
  if (!capabilities.data) return null;
- const renderPage = (body: ReactNode, action?: ReactNode) => <CockpitFrame mode={mode} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
-  {mode !== "stores" && <CommandFeedback commands={commands} />}
-  {commands.goalPending.error && <ConsoleState kind="error" title="当前目标维护操作无法读取，请保留本浏览器状态并联系管理员" />}
-  {commands.goalPending.command && <Panel title="当前目标维护结果待确认"><p>此操作使用新范围与当时的目标版本，原未知操作仍单独保留。</p><Button disabled={commands.busy} onClick={()=>void commands.execute(commands.goalPending.command!,true)}>重试当前目标维护</Button></Panel>}
+ const renderPage = (body: ReactNode, action?: ReactNode, goals?:GoalData) => <CockpitFrame mode={mode} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
+  {goals && <CommandFeedback commands={commands} goals={goals}/>}
+  {mode!=="goals" && mode!=="settings" && capabilities.data?.access.goalsRead &&
+   (commands.goalPending.command || mode!=="stores" && commands.pending.command) &&
+   <p>有经营目标待确认，<Link href="/workbench/overview/goals">前往目标管理核对</Link>。</p>}
   {body}
  </CockpitFrame>;
  return mode === "goals" || mode === "settings"
@@ -168,15 +257,16 @@ function useCockpitGoal(scope: CockpitScope, today: string, enabled = true) {
   queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals", today],
   queryFn: ({ signal }) => cockpitRequest(scope, "goals?" + periodQuery(lastPeriod(today)), cockpitGoals, { signal }),
   enabled,
-  retry: false,
+  retry: false, staleTime: 0, gcTime: 0,
  });
 }
 
-function Goals({ mode, scope, capabilities, commands, renderPage }: { mode: "goals" | "settings"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; renderPage: (body: ReactNode, action?: ReactNode) => ReactNode }) {
+function Goals({ mode, scope, capabilities, commands, renderPage:frame }: { mode: "goals" | "settings"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; renderPage: (body: ReactNode, action?: ReactNode, goals?:GoalData) => ReactNode }) {
  const [before,setBefore]=useState("");
  const goals = useCockpitGoal(scope, capabilities.today);
- const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goal-history",before], queryFn: ({ signal }) => cockpitRequest(scope, "goals/history"+(before?"?beforeRevision="+before:""), z.array(cockpitGoal).max(20), { signal }), retry: false, enabled: mode === "goals" && !!goals.data?.goal });
- if (goals.isPending) return renderPage(<ConsoleState kind="loading" title="正在读取经营目标" />);
+ const history=useGoalHistory(scope,before,mode==="goals" && !!goals.data?.goal && !!commands.capabilities?.access.goalsRead);
+ const renderPage=(body:ReactNode,action?:ReactNode)=>frame(body,action,goals.isFetching||goals.error?undefined:goals.data);
+ if (goals.isPending || !goals.isFetchedAfterMount) return renderPage(<ConsoleState kind="loading" title="正在读取经营目标" />);
  if (goals.error) return renderPage(<ConsoleState kind="error" title={cockpitErrorText(goals.error)} />);
  const data = goals.data!;
  if (mode === "settings") return renderPage(<GoalForm key={(data.goal?.revision ?? data.head?.revision ?? "new") + data.goalUnavailable} scope={scope} capabilities={capabilities} data={data} commands={commands} />);
@@ -543,7 +633,7 @@ function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, ca
      <div><h3>当前已保存记录</h3><p>按录入区间显示，包含所选期间之外的记录。修正会保留旧版本。</p></div>
      {canWrite && <Button size="sm" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(null); setFormReceipt(commands.lastSaved); setForm(true); }}>录入经营数据</Button>}
     </header>
-    <CommandFeedback commands={commands} />
+    <CommandFeedback commands={commands} storeId={storeId}/>
   {formOpen && <FactForm key={edit?.id + ":" + edit?.revision + ":" + commands.lastSaved?.commandId} record={edit} storeId={storeId} period={period} today={today} commands={commands} close={() => setForm(false)} />}
   {records.isPending ? <p>正在读取记录…</p> : records.error ? <p role="alert">{cockpitErrorText(records.error)}</p> : !records.data?.length ? <p>暂无已保存记录。</p> : records.data.map(record => <div className={styles.version} key={record.id}><div><strong>{record.period.startDate} 至 {record.period.endDate} · V{record.revision}</strong><p>收入 {moneyText(record.amounts.revenue)}，退款 {moneyText(record.amounts.refunds)}；录入人 {record.updatedBy}</p><small>{record.updatedAt}</small></div><div className={styles.inline}>{canWrite && <Button variant="outline" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(record); setFormReceipt(commands.lastSaved); setForm(true); }}>修正</Button>}<Button variant="outline" onClick={() => { setHistoryID(record.id); setBefore(""); }}>历史</Button></div></div>)}{(recordPage > 1 || (records.data?.length ?? 0) >= 50) && <div className={styles.pagination}><span>记录第{recordPage}页</span><Button variant="outline" disabled={recordPage === 1} onClick={() => setRecordPage(recordPage - 1)}>上一页</Button><Button variant="outline" disabled={!records.data || records.data.length < 50} onClick={() => setRecordPage(recordPage + 1)}>下一页</Button></div>}
   {historyID && <div className={styles.history}><h3>历史版本</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p role="alert">{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}

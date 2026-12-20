@@ -14,5 +14,5 @@ export async function cockpitRequest<T>(scope: CockpitScope, path: string, schem
 }
 export function cockpitErrorText(error: unknown): string {
  const code = error instanceof CockpitError ? error.code : "";
- return ({ FORBIDDEN: "当前成员、模块或店铺权限已不可用，请重新确认权限。", REVISION_MISMATCH: "记录已有新版本。请刷新并核对后重新保存。", PERIOD_OVERLAP: "录入区间与其他记录重叠，请核对经营明细。", OUTCOME_UNKNOWN: "保存结果尚未确认。保留原操作，重试读取真实回执。", IDEMPOTENCY_CONFLICT: "原操作编号对应的内容不同，请保留原操作并联系管理员。", AMOUNT_OUT_OF_RANGE: "汇总超过可精确显示的范围，请缩小查询。", INVALID_REQUEST: "请检查日期、金额及必填成本；没有发生的成本请明确填写 0。", IDENTITY_CONTEXT_CHANGED: "登录身份已变化，请恢复原身份后确认原操作。", ORGANIZATION_CONTEXT_CHANGED: "当前企业已变化，请恢复原企业后确认原操作。" } as Record<string, string>)[code] ?? "当前能力暂不可用，请稍后刷新。";
+ return ({ FORBIDDEN: "当前成员、模块或店铺权限已不可用，请重新确认权限。", REVISION_MISMATCH: "记录已有新版本。请刷新并核对后重新保存。", PERIOD_OVERLAP: "录入区间与其他记录重叠，请核对经营明细。", OUTCOME_UNKNOWN: "保存结果尚未确认。原请求已保留，请核对原操作后再重试。", IDEMPOTENCY_CONFLICT: "原操作编号对应的内容不同，请保留原操作并联系管理员。", AMOUNT_OUT_OF_RANGE: "汇总超过可精确显示的范围，请缩小查询。", INVALID_REQUEST: "请检查日期、金额及必填成本；没有发生的成本请明确填写 0。", IDENTITY_CONTEXT_CHANGED: "登录身份已变化，请恢复原身份后确认原操作。", ORGANIZATION_CONTEXT_CHANGED: "当前企业已变化，请恢复原企业后确认原操作。" } as Record<string, string>)[code] ?? "当前能力暂不可用，请稍后刷新。";
 }
