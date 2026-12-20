@@ -126,7 +126,8 @@ export async function scenePlan(fixed:Fixed,scene:SavedScene,signal:AbortSignal,
     source.OriginalVersion!==scene.version||source.EffectiveVersion!==scene.version||source.ApplyReceiptID||
     !sources.originals.some(o=>o.id===original&&(o.managed||o.displayUrl===scene.image)))throw new SceneIssue(changed);
  if(settings.activation!=="ENABLED"||!settings.mode||settings.mode.mode==="read_only")throw new SceneIssue("商品图片智能体还不能生成图片，请核对使用权限。");
- const owned=routes.options.filter(o=>o.provider==="openai"&&o.unitVersion===providerImageUsageUnit&&o.route);
+ // Chat uses only the dedicated image route. Manual editing requires explicit selection in the product flow.
+ const owned=routes.options.filter(o=>!o.ability&&o.provider==="openai"&&o.unitVersion===providerImageUsageUnit&&o.route);
  if(owned.length!==1)throw new SceneIssue("请在图片智能体中核对企业 OpenAI 连接，当前无法确定用哪一个生成。");
  const option=owned[0];
  const gallery=galleryStage(scene,fixed,first);
@@ -180,7 +181,7 @@ export function verifyScene(run:ImageSetRun,{fixed,scene,first,alternative}:Bind
    s.OperationID!==fixed.scope.contextId||s.ContextKind!=="supply"||s.ProductID!==fixed.product||
    s.OriginalPublicationID!==scene.publicationId||s.OriginalVersion!==scene.version||s.EffectiveVersion!==scene.version||s.ApplyReceiptID||
    t.Platform!=="product"||t.StoreID||t.Site||t.RecordID||t.CategoryID||(!alternative&&run.plan.Regeneration)||run.plan.Method||run.plan.ColorImages||
-   !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||
+   !run.plan.PerSlotReferences||run.plan.Text.Mode!=="none"||!r||r.BindingID.startsWith("editing-")||
    run.slots.some((slot,i)=>{
     const q=slot.recipe.Quote;
     return slot.slotId!==shots[i].taskId||slot.recipe.Purpose!==(stage?.expansion?.frames[stage.shots.indexOf(shots[i])]?.purpose??(stage?shots[i].taskId:task.purpose))||!!slot.recipe.VisibleText?.length||

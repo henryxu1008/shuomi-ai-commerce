@@ -4,7 +4,7 @@ import {useRef,useState,type ReactNode} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilitiesReply,abilityLabels,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
+import {abilitiesReply,abilityLabels,formatImageTokenRates,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {PlatformTextTest} from "./platform-text-test";
@@ -24,8 +24,10 @@ const reasons={
  "price-missing":"缺少适用的官方参考价，暂时无法测试。",
  "over-limit":"预计费用超过单次测试上限。",
  "unsupported-protocol":"目前无法通过此账号测试该能力。",
+ "image-spend-stopped":imageSpendStopped,
 };
 function price(row:AbilityItem){
+ if(row.imageTokens)return formatImageTokenRates(row.imageTokens);
  const unit=row.currency==="CNY"?"¥":"US$";
  if(row.currency&&row.imageMicros)return unit+formatCurrencyMicros(row.imageMicros)+" / 张";
  if(row.currency&&row.inputText&&row.outputText)
@@ -39,6 +41,10 @@ function terms(owned:boolean,row:AbilityItem,currency:string){
  const vision=row.ability==="vision",cny=(row.currency??currency)==="CNY";
  const cap=vision?(cny?"¥0.07":"US$0.01"):(cny?"¥0.70":"US$0.10");
  const operation=vision?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
+ if(row.imageTokens){
+  const payer=owned?"企业":"平台";
+  return operation+"1024×1024，low 画质。"+payer+"付费，不扣点。生成与编辑共用测试额度，同一付款方单次及每分钟合计预留 US$0.10。实际按用量计费，超额由"+payer+"承担，并暂停该账号的图片调用。";
+ }
  return operation+(owned?"企业直接付费":"平台付费")+"，不扣点。"+(vision?"与文本测试":"生图与编辑")+"共用额度，单次及每分钟合计最多 "+cap+"。";
 }
 
@@ -89,11 +95,12 @@ export function ModelAbilities({children,heading,...target}:Props){
    const canGrant=mayPublish(row,data);
    const count=row.organizations.length;
    const inactive=count>0&&(row.stale||!canGrant);
-   const unavailable=row.reason?reasons[row.reason]:!fee?reasons["price-missing"]:undefined;
+   const fxUnavailable=row.reason==="image-fx-unavailable";
+   const unavailable=row.reason&&row.reason!=="image-fx-unavailable"?reasons[row.reason]:!fee?reasons["price-missing"]:undefined;
    return <section key={row.ability} className={css.block} aria-label={label}>
     <div className={css.row}>
      <h3>{label}</h3>
-     <span className={css.state} data-ready={row.verified&&!row.reason}>{row.verified?"测试通过":unavailable?"暂不可测试":"待测试"}</span>
+     <span className={css.state} data-ready={row.verified&&!unavailable}>{unavailable?"暂不可测试":row.verified?"测试通过":"待测试"}</span>
      {fee&&<span className={css.fee}>{fee}</span>}
     </div>
     <div className={css.row}>
@@ -101,18 +108,20 @@ export function ModelAbilities({children,heading,...target}:Props){
       model={model} modelVersion={modelVersion} ability={row.ability} terms={terms(owned,row,currency)}
       disabled={busy} unavailable={unavailable} onVerified={refresh}/>
     </div>
-    {row.publicationBlocked&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}
+    {fxUnavailable?<p>缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。</p>:
+     row.publicationBlocked&&row.reason!=="image-spend-stopped"&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}
+    {row.imageTokens&&!unavailable&&!fxUnavailable&&<p>{owned?"业务使用由企业直接付费，不扣点。":"企业使用时按实际用量结算，每张最多扣 70 点。"}超额由{owned?"企业":"平台"}承担，并暂停该账号的图片调用。</p>}
     {!owned&&renderAccess&&(canGrant||count>0)&&<div className={css.row}>
      <span>{inactive?"开放范围已失效 · 原有 "+count+" 家企业":count?"已设置开放 "+count+" 家企业":"尚未向企业开放"}</span>
      <Button variant="outline" size="sm" aria-label={label+(count?" · 调整开放企业":" · 设置开放企业")} disabled={busy}
       onClick={()=>{setNotice("");setEditing(row)}}>{count?"调整开放企业":"设置开放企业"}</Button>
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
-    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{usage[row.ability]}」中选用。</p>}
+    {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{row.imageTokens&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
    </section>;
   })}
   {notice&&<p className={css.block} role="status">{notice}</p>}
-  {data.abilities.some(row=>row.reason==="price-missing"||!price(row))&&
+  {data.abilities.some(row=>row.reason==="price-missing"||row.reason==="image-fx-unavailable"||!price(row))&&
    <Button size="sm" variant="link" disabled={busy} onClick={()=>void refresh()}>重新读取参考价</Button>}
   {!owned&&editing&&renderAccess&&<AccessDialog data={data} row={editing} disabled={busy||!data.abilities.includes(editing)}
    renderAccess={renderAccess} close={()=>setEditing(undefined)}

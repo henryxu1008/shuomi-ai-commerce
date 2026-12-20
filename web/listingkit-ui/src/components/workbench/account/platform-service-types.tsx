@@ -138,7 +138,7 @@ export function platformImageServiceEntry(kind:ImageKind,mode:PlatformImageServi
     text:editing?editCost+" 编辑能力和实际计费按具体业务核对。":priceText,
     action:!editing?{label:"参考价格与汇率",href:withPlatformServiceType(platformModelPricesPath,kind)}:setup},
    {title:conditions,icon:ShieldCheck,status:business,good:verified&&!editing,
-    text:editing?"不单独开通企业权限。生图配置不等于已经通过原图编辑核验。":verified?
+    text:editing?"共用生图设置不单独开通企业权限。要开放图片编辑，请到服务提供方的型号详情中单独测试和授权。":verified?
     (mode==="grsai"?"此渠道已发布为可选的手动生图服务，不替换平台默认。":"该用途的默认配置已发布。")+"实际使用仍需符合当前业务条件。":
     business===unknown||business===waiting?"尚未确认发布状态或当前可用条件。":"当前连接尚未满足发布后的使用条件。",action:{label:"查看使用条件",href:imageHref}},
  ]};

@@ -5,14 +5,15 @@ import {expect,test} from "@playwright/test";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.ENTERPRISE_BUSINESS_MODELS_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"isolated synthetic enterprise only");
 
-for(const width of [1440,390])test("enterprise text directory, manual testing and rotation, width "+width,async({page,context,baseURL},info)=>{
+for(const images of [true,false])for(const width of [1440,390])test((images?"enterprise OpenAI images and spend stop":"enterprise text directory, manual testing and rotation")+", width "+width,async({page,context,baseURL},info)=>{
  const origin=baseURL!,path="/workbench/account/organization/model-route-pricing",api="/api/model-route-pricing";
  expect(new URL(origin).hostname).toBe("127.0.0.1");
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
  await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
  await page.setViewportSize({width,height:width===390?844:950});
- const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="gpt-4.1-2025-04-14",version="draft-1";
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model=images?"fixture-image-model":"gpt-4.1-2025-04-14",version="draft-1";
+ const imageTokens={textInput:1250000,imageInput:5000000,imageOutput:20000000};
  const scope={organizationId:"org",actorId:"user",memberId:"member"};
  const registration={organizationId:"org",connectionId,template:"openai-mini-v1",name:"OpenAI 官方 · 企业样例",revision:"1"};
  const connection={organizationId:"org",connectionId,registration,provider:"openai",channel:"openai-direct",region:"global",
@@ -42,24 +43,39 @@ for(const width of [1440,390])test("enterprise text directory, manual testing an
    directories.push(connection.revision);
    expect(req.postDataJSON()).toEqual({expectedRevision:connection.revision,expectedMemberId:"member"});
    return json({...scope,connectionId,expectedRevision:connection.revision,result:{status:"listed",checkedAt:new Date().toISOString(),
-    models:[{model,rate:{currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000}}]}});
+    models:[images?{model,abilities:["generation","editing"],imageTokens}:{model,rate:{currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000}}]}});
+  }
+  if(target===base+"/abilities"){
+   expect(req.method()).toBe("GET");
+   expect(url.searchParams.get("model")).toBe(model);
+   return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images,revision:"NONE",
+    abilities:images?["generation","editing"].map(ability=>({ability,verified:tests.length===1&&ability==="generation",
+     organizations:[],currency:"USD",imageTokens,reason:tests.length===2?"image-spend-stopped":undefined})):[]});
   }
   if(target===base+"/text-drafts"){
    expect(req.postDataJSON()).toEqual({expectedRevision:"NONE",expectedCredentialRevision:"1",expectedMemberId:"member",model});
    added=true;return json({...scope,requestKey,result:{connectionId,model,version,credentialRevision:"1"}});
   }
   if(target===base+"/text-test"){
-   const result={connectionId,model,modelVersion:version,credentialRevision:connection.revision};
+   const ability=images?tests.length?"editing":"generation":undefined;
+   const result={connectionId,model,modelVersion:version,credentialRevision:connection.revision,ability};
    expect(req.headers()["x-expected-member-id"]).toBe("member");
    if(req.method()==="GET"){
     expect(url.searchParams.get("model")).toBe(model);
+    expect(url.searchParams.get("ability")).toBe(ability??null);
     offers.push(url.searchParams.get("offerKey")!);
     return json({...scope,result:{...result,status:"ready",offer:{modelVersion:version,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
      quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()}}});
    }
    expect(requestKey).toBe(offers.at(-1));
    expect(req.postDataJSON()).toMatchObject({expectedMemberId:"member",model,credentialRevision:connection.revision,modelVersion:version});
-   tests.push(requestKey);ready=true;
+   tests.push(requestKey);
+   if(images){
+    expect(req.postDataJSON().ability).toBe(ability);
+    return json({...scope,requestKey,result:{...result,currency:"USD",...tests.length===1?{status:"verified",costMicros:10250,images:1}:
+     {status:"failed",costMicros:100001,reason:"probe_image_budget_exceeded"}}});
+   }
+   ready=true;
    return json({...scope,requestKey,result:{...result,status:"verified",currency:"USD",costMicros:80,usage:{input:17,output:2,total:19},response:"OK"}});
   }
   if(target===api+"/connections/"+connectionId+"/commands"){
@@ -81,10 +97,36 @@ for(const width of [1440,390])test("enterprise text directory, manual testing an
  await page.getByLabel("账号备注（选填）").fill(connection.account);
  await page.getByLabel("服务密钥",{exact:true}).fill("synthetic-key");
  await button("保存并继续").click();
- await expect(page.getByText(/USD \/ 百万 token/)).toBeVisible();
+ await expect(page.getByText(images?/文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/:/USD \/ 百万 token/)).toBeVisible();
  await screenshot("directory");
  await button("选择型号 "+model).click();
  await button("添加型号").click();
+ if(images){
+  const generate=button("测试图片生成"),edit=button("测试图片编辑");
+  await expect(generate).toBeEnabled();
+  await expect(edit).toBeEnabled();
+  await expect(button("测试模型")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/开放企业/})).toHaveCount(0);
+  expect(offers).toEqual([]);
+  await generate.click();
+  await expect(page.getByText(/本企业.*原创图案.*选用/)).toBeVisible();
+  await expect(page.getByText(/本企业.*商品图.*选用/)).toHaveCount(0);
+  await screenshot("owned-generation");
+  await edit.click();
+  await expect(page.getByText(/测试失败.*超.*US\$0\.100001/)).toBeVisible();
+  await expect(generate).toBeDisabled();
+  await expect(edit).toBeDisabled();
+  await screenshot("owned-stopped");
+  await page.reload();
+  await expect(generate).toBeDisabled();
+  await expect(edit).toBeDisabled();
+  await expect(page.getByText(/本企业.*原创图案.*选用/)).toHaveCount(0);
+  expect(directories).toEqual(["1"]);
+  expect(tests).toHaveLength(2);
+  expect(tests).toEqual(offers);
+  expect(unexpected).toEqual([]);
+  return;
+ }
  await expect(button("测试模型")).toBeEnabled();
  const useModel=page.getByRole("link",{name:"按业务选用"});
  await expect(useModel).toHaveCount(0);

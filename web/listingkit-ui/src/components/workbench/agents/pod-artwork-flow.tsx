@@ -8,7 +8,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
-import {providerImageUsageUnit} from "@/lib/contracts/product-image-set";
+import {openAIImageCharge,providerImageUsageUnit} from "@/lib/contracts/product-image-set";
 import {readArtworkModels,readArtworkRun,readArtworkByKey,writeArtwork} from "@/lib/api/pod-artwork";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import {knowledgeId} from "@/lib/api/knowledge";
@@ -82,7 +82,8 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    </select></label>}
    {models.isSuccess&&!defaultAvailable&&!choices.length&&<p role="status">暂无可用的生图模型。请在模型与服务中测试图片生成，使用平台模型还需开放给本企业。</p>}
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
-   {modelChoice&&<p>{modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>}
+   {modelChoice&&<p>{modelChoice.provider==="openai"?"向 OpenAI 发送主题和设计要求，使用 low 画质。"+openAIImageCharge(modelChoice.unitVersion,modelChoice.points):
+    modelChoice.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(modelChoice.points)+" 点，按实际用量结算。"}</p>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>
    <Button type="submit" disabled={!newAllowed}>生成一张图案</Button>
    {!entry.canUse?<p>请先完成本企业启用、模板和图片模型配置。未配置时不会调用模型。</p>:null}

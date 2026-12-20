@@ -4,7 +4,7 @@ import {useId,useLayoutEffect,useRef,useState} from "react";
 import {TestTube2} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilityLabels} from "@/lib/contracts/model-abilities";
+import {abilityLabels,imageSpendStopped} from "@/lib/contracts/model-abilities";
 import type {MediaAbility} from "@/lib/contracts/platform-model-channels";
 import {miniKey} from "@/lib/contracts/platform-fixed-mini";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
@@ -30,6 +30,8 @@ const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
  "price-unavailable":"暂时无法获取官方价格，请稍后再试。",
  "price-expired":"测试报价已失效，请重新测试。",
  "over-limit":"预计费用或用量超过测试上限。",
+ "image-spend-stopped":imageSpendStopped,
+ probe_image_budget_exceeded:"实际费用超出预留，已暂停该账号的图片调用。",
  "not-recorded":"暂未查到原请求的记录。",
 };
 const pending="结果待核实，请查看原测试结果，不会重复发送。";
@@ -130,7 +132,11 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     const recover=async()=>finish(validate(await read({requestKey:key}),key));
     if(stored!==null)return recover();
     const quote=validate(await read({offerKey:key}));
-    if(!quote.offer){setMessage(describe(quote));return}
+    if(!quote.offer){
+     if(quote.reason==="image-spend-stopped")await finish(quote);
+     else setMessage(describe(quote));
+     return;
+    }
     const {id:offerId,quoteToken,quoteExpires}=quote.offer;
     // The service-type tabs hide the text pane without unmounting it.
     if(location!==window.location.href){setMessage("页面已切换，未发送。");return}

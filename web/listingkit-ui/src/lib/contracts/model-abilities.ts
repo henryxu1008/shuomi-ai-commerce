@@ -1,7 +1,7 @@
 import {z} from "zod";
 import {directoryConnectionID} from "./channel-credentials";
-import {routeFact} from "./model-route-pricing";
-import {platformTextModelId,mediaAbility} from "./platform-model-channels";
+import {formatCurrencyMicros,routeFact} from "./model-route-pricing";
+import {platformTextModelId,mediaAbility,imageTokenRates} from "./platform-model-channels";
 
 export const abilityLabels={text:"文本生成",vision:"看图理解",generation:"图片生成",editing:"图片编辑"} as const;
 const credentialRevision=z.string().regex(/^[1-9][0-9]{0,18}$/);
@@ -11,9 +11,12 @@ const item=z.strictObject({
  ability:mediaAbility,verified:z.boolean(),organizations,proof:routeFact.optional(),
  publicationBlocked:z.literal(true).optional(),stale:z.literal(true).optional(),
  currency:z.enum(["USD","CNY"]).optional(),imageMicros:price,inputText:price,outputText:price,
- reason:z.enum(["price-missing","over-limit","unsupported-protocol"]).optional(),
+ imageTokens:imageTokenRates.optional(),
+ reason:z.enum(["price-missing","over-limit","unsupported-protocol","image-spend-stopped","image-fx-unavailable"]).optional(),
 }).refine(row=>(!row.stale||row.organizations.length>0)&&
- (row.ability==="vision"?!row.publicationBlocked&&!row.imageMicros:!row.inputText&&!row.outputText));
+ (row.reason!=="image-fx-unavailable"||row.publicationBlocked)&&
+ (row.ability==="vision"?!row.publicationBlocked&&!row.imageMicros&&!row.imageTokens&&row.reason!=="image-spend-stopped":
+  !row.inputText&&!row.outputText&&(!row.imageTokens||row.currency==="USD"&&!row.imageMicros)));
 export const abilitiesReply=z.strictObject({
  organizationId:routeFact,actorId:routeFact,memberId:routeFact,connectionId:directoryConnectionID,
  model:platformTextModelId,revision:routeFact,credentialRevision,modelVersion:routeFact,text:z.boolean(),
@@ -27,6 +30,13 @@ export const publishAbility=z.strictObject({
 export type AbilitiesReply=z.infer<typeof abilitiesReply>;
 export type AbilityItem=z.infer<typeof item>;
 export type PublishAbility=z.infer<typeof publishAbility>;
+
+export function formatImageTokenRates(rates:z.infer<typeof imageTokenRates>){
+ return "每百万 token · 文字输入 US$"+formatCurrencyMicros(rates.textInput)+
+  " · 图片输入 US$"+formatCurrencyMicros(rates.imageInput)+" · 图片输出 US$"+formatCurrencyMicros(rates.imageOutput);
+}
+
+export const imageSpendStopped="该账号已暂停生成和编辑。请核对图片预算、服务商账单及用量记录。";
 
 export function isOwnedAbilityReply(reply:AbilitiesReply){
  return !reply.availableOrganizations?.length&&reply.abilities.every(row=>!row.organizations.length&&!row.publicationBlocked&&!row.stale);

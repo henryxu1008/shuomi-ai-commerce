@@ -104,6 +104,28 @@ it("pins a single source, uses the exact scene preset and one human confirmation
  await click("选用这张图");await click("确认保存场景图");await screen.findByText("已采用场景图");
  expect(posts).toEqual(["prepare","confirm","preview","approve"]);
 });
+it.each([true,false])("excludes manual OpenAI edits from the dedicated Chat scene path, dedicated route present=%s",async dedicated=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const manualEdit={...option,ability:"editing",model:"official-image",quality:"low",
+  route:{BindingID:"editing-11111111-1111-8111-8111-111111111111",RevisionID:"saved-v1"}};
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith("/model-options")?
+  Promise.resolve(respond({...common,options:dedicated?[manualEdit,option]:[manualEdit]})):base(url,init));
+ open();await click("准备补图方案");
+ if(dedicated)await screen.findByRole("button",{name:"确认生成场景图"});
+ else expect(await screen.findByRole("alert")).toHaveTextContent(/核对企业 OpenAI/);
+ expect(posts).toEqual(dedicated?["prepare"]:[]);
+});
+it("never resumes a manual editing route through the Chat scene confirmation",async()=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const previous=run();
+ previous.plan.Route={BindingID:"editing-11111111-1111-8111-8111-111111111111",RevisionID:"saved-v1"};
+ previous.slots[0].recipe.Quote.Quality="low";
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes(scene.planKey)||String(url).endsWith(runId)?
+  Promise.resolve(respond(previous)):base(url,init));
+ open();await screen.findByRole("alert");
+ expect(screen.queryByRole("button",{name:"确认生成场景图"})).toBeNull();
+ expect(posts).toEqual([]);
+});
 it("does not send again after a lost reply",async()=>{
  prepared=true;lose=true;open();await click("确认生成场景图");await screen.findByRole("alert");await click("查看原进度");
  await screen.findByAltText("生成的使用场景图");expect(posts).toEqual(["confirm"]);
