@@ -200,6 +200,12 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 	} {
 		policy := planning
 		policy.Profile = candidate.policy
+		if usesFormalAcquisitionTitleFixture(t) && candidate.limit.Operation == aicapability.OperationProductContentDecision {
+			// This round includes route resolution and live checks on both sides
+			// of the independently bounded 3s payer transaction. The generic
+			// fixture's 3s round deadline can expire before the last check.
+			policy.Profile.DeadlineBound = 15 * time.Second
+		}
 		purposes = append(purposes, candidate.limit.Operation)
 		limits = append(limits, candidate.limit)
 		definitions = append(definitions, qualified.Definition{

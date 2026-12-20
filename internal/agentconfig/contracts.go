@@ -151,7 +151,15 @@ type Receipt struct {
 	Noop           bool      `json:"noop"`
 	CommittedAt    time.Time `json:"committedAt"`
 }
+
+// ActivationPrecondition binds a new start to the enabled configuration
+// observed when the proposal or quote was issued.
+type ActivationPrecondition struct {
+	Epoch, Revision string
+}
+
 type StartCommand struct {
+	ExpectedActivation                     *ActivationPrecondition     `json:"-"`
 	ImageAnalysis                          *ImageAnalysisConfiguration `json:",omitempty"`
 	MemberID, ExpectedModeRevision         string
 	Scope                                  agent.Scope

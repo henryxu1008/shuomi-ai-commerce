@@ -51,10 +51,17 @@ func commercialPostgres(t *testing.T, imageOption ...string) (*gorm.DB, *config.
 	if len(imageOption) == 1 {
 		image = imageOption[0]
 	}
+	return startCommercialPostgres(t, image)
+}
+
+func startCommercialPostgres(t *testing.T, image string, runOptions ...string) (*gorm.DB, *config.DatabaseConfig) {
+	t.Helper()
 	name := "issue347-commercial-" + uuid.NewString()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "docker", "run", "--rm", "-d", "--name", name, "-e", "POSTGRES_USER=issue347", "-e", "POSTGRES_PASSWORD=issue347-fixture", "-e", "POSTGRES_DB=issue347", "-p", "127.0.0.1::5432", image).CombinedOutput()
+	args := []string{"run", "--rm", "-d", "--name", name, "-e", "POSTGRES_USER=issue347", "-e", "POSTGRES_PASSWORD=issue347-fixture", "-e", "POSTGRES_DB=issue347", "-p", "127.0.0.1::5432"}
+	args = append(args, runOptions...)
+	output, err := exec.CommandContext(ctx, "docker", append(args, image)...).CombinedOutput()
 	require.NoError(t, err, string(output))
 	t.Cleanup(func() {
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 30*time.Second)

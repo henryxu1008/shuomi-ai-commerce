@@ -349,9 +349,11 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		} else {
 			a, ae = findAgent(tx, c.Scope.OrganizationID, c.AgentID, true)
 		}
+		expected := c.ExpectedActivation
 		var old snapshotRow
 		e := snapshotQuery(tx, c.Scope, c.Request, c.AgentID).Take(&old).Error
-		if e == nil {
+		prepared := e == nil
+		if prepared {
 			if old.Fingerprint != fp {
 				return agentconfig.ErrConflict
 			}
@@ -363,19 +365,28 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 				return agentconfig.ErrUnavailable
 			}
 			result = matched
-			return nil
-		}
-		if !errors.Is(e, gorm.ErrRecordNotFound) {
+			if expected == nil {
+				return nil
+			}
+			// Prepare can commit before task creation. A pending confirmation
+			// must still match both the snapshot and the current locked configuration.
+			if expected.Epoch != matched.Epoch || expected.Revision != matched.AgentRevision {
+				return agentconfig.ErrChanged
+			}
+		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
 		}
-		if errors.Is(ae, agentconfig.ErrNotFound) {
+		if errors.Is(ae, agentconfig.ErrNotFound) || ae == nil && a.Activation != "ENABLED" {
+			if expected != nil {
+				return agentconfig.ErrChanged
+			}
 			return agentconfig.ErrNotEnabled
 		}
 		if ae != nil {
 			return ae
 		}
-		if a.Activation != "ENABLED" {
-			return agentconfig.ErrNotEnabled
+		if expected != nil && (expected.Epoch != decimal(a.ActivationEpoch) || expected.Revision != decimal(a.Revision)) {
+			return agentconfig.ErrChanged
 		}
 		if c.Template != nil {
 			t, e := findTemplate(tx, c.Scope.OrganizationID, c.AgentID, c.Template.TemplateID, true)
@@ -383,12 +394,22 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 				return e
 			}
 			if t.Lifecycle != "ACTIVE" {
+				if expected != nil {
+					return agentconfig.ErrChanged
+				}
 				return agentconfig.ErrArchived
 			}
 			v, _ := version(c.Template.Revision)
 			if _, e := templateView(tx, t, v); e != nil {
 				return e
 			}
+		}
+		if prepared {
+			mode, err := loadModeSnapshot(tx, identity, result.Request.ModeSnapshotRef)
+			if err != nil {
+				return err
+			}
+			return checkModeInTransaction(tx, mode)
 		}
 		mode, err := prepareModeInTransaction(tx, agentconfig.ModeStartCommand{Identity: identity,
 			Subject: agentconfig.ResolvedModeSubject{Subject: agentconfig.ModeSubject{Kind: agentconfig.RegisteredAgentSubject, ID: c.AgentID}, Definition: commercetool.AgentRef{ID: c.AgentID, Version: c.AgentVersion}},
@@ -449,7 +470,10 @@ func (s *Store) Prepare(ctx context.Context, c agentconfig.StartCommand) (agentc
 		result.Digest = row.Digest
 		return nil
 	})
-	return result, e
+	if e != nil {
+		return agentconfig.Snapshot{}, e
+	}
+	return result, nil
 }
 
 func unifiedADKConfiguration(id, version string, analysis *agentconfig.ImageAnalysisConfiguration) bool {

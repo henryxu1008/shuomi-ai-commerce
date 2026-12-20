@@ -126,6 +126,14 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.True(t, command.DirectContentAccepted())
 	require.Empty(t, command.PlannerInvocationID)
 	credentials := app.agent.config.ChannelCredentials.(*dualTenantTitleSecrets)
+	requireSettled := func(task workbenchTaskView) {
+		t.Helper()
+		require.Len(t, task.UsageReceipts, 1, "task %s/%s/%s, %d SDK calls, %d secret reads",
+			task.State, task.AgentPhase, task.Reason, calls.Load(), credentials.reads.Load())
+		receipt := task.UsageReceipts[0]
+		require.True(t, receipt.SettlementConfirmed, "task %s/%s/%s, notSent=%t, usageKnown=%t, %d SDK calls, %d secret reads",
+			task.State, task.AgentPhase, task.Reason, receipt.NotSent, receipt.UsageKnown, calls.Load(), credentials.reads.Load())
+	}
 	before := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
 	require.Contains(t, string(call("GET", chat, "", "", 200)), command.AssistantMessageID)
 	require.Zero(t, calls.Load())
@@ -160,8 +168,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 	require.NoError(t, json.Unmarshal(call("POST", confirmPath(firstID), firstKey, "", 200), &firstResult))
 	require.NotEmpty(t, firstResult.Task.ID)
 	require.NoError(t, json.Unmarshal(call("GET", workbenchTaskBase+"/"+firstResult.Task.ID, "", "", 200), &firstResult))
-	require.Len(t, firstResult.Task.UsageReceipts, 1, "task %s/%s/%s, %d SDK calls, %d secret reads", firstResult.Task.State, firstResult.Task.AgentPhase, firstResult.Task.Reason, calls.Load(), credentials.reads.Load())
-	require.True(t, firstResult.Task.UsageReceipts[0].SettlementConfirmed)
+	requireSettled(firstResult.Task)
 	require.EqualValues(t, 1, calls.Load())
 	firstReads := credentials.reads.Load()
 	require.Positive(t, firstReads)
@@ -203,8 +210,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		require.NotEmpty(t, generated.Task.ID)
 		taskPath := workbenchTaskBase + "/" + generated.Task.ID
 		require.NoError(t, json.Unmarshal(call("GET", taskPath, "", "", 200), &generated))
-		require.Len(t, generated.Task.UsageReceipts, 1)
-		require.True(t, generated.Task.UsageReceipts[0].SettlementConfirmed)
+		requireSettled(generated.Task)
 		settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
 		afterReads := credentials.reads.Load()
 		p, key, create, err := app.store.ClaimOfflineListingCopy(actor, owner, chatID, nextKey, member, uuid.NewString(), true, authorize, app.agent.store.Lookup)
@@ -315,8 +321,7 @@ func exerciseListingCopyFieldExecution(t *testing.T, ctx context.Context, f *acq
 		path := workbenchTaskBase + "/" + reply.Task.ID
 		require.NoError(t, json.Unmarshal(call("GET", path, "", "", 200), &reply))
 		t.Logf("new explicit single-field v2 request: state=%s reason=%s usageReceipts=%d sdkCalls=%d", reply.Task.State, reply.Task.Reason, len(reply.Task.UsageReceipts), calls.Load())
-		require.Len(t, reply.Task.UsageReceipts, 1)
-		require.True(t, reply.Task.UsageReceipts[0].SettlementConfirmed)
+		requireSettled(reply.Task)
 		require.EqualValues(t, 2, calls.Load())
 		settled := snapshotOrganizationResourceLedger(t, f.owner, owner.OrganizationID)
 		reads := credentials.reads.Load()

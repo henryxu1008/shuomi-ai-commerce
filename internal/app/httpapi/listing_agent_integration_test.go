@@ -58,7 +58,7 @@ func TestSupplyProductAgentDurableExecutionUsesRealOwners(t *testing.T) {
 		require.NoError(t, err)
 		t.Setenv("ISSUE398_TEST_DSN", fmt.Sprintf("host=127.0.0.1 port=%s user=issue398_owner password=isolated-supply-agent sslmode=disable", port.Port()))
 	}
-	for _, mode := range []string{"supply canonical", "supply member replaced", "supply first reconstruction", "supply private draft quality", "supply content"} {
+	for _, mode := range []string{"supply canonical", "supply member replaced", "supply reactivated", "supply first reconstruction", "supply private draft quality", "supply content"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
 	}
 }
@@ -408,6 +408,27 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		require.EqualValues(t, 3, calls.Load(), "background source/mode checks never fabricate a JWT or resend the model")
 		_, authenticated := authidentity.AuthenticatedIdentityFromContext(executionCtx)
 		require.False(t, authenticated)
+		return
+	}
+	if mode == "supply reactivated" {
+		// Change the grant after reading the configuration used to verify the quote.
+		var changed atomic.Bool
+		var changeErr error
+		queries := f.owner.Callback().Query()
+		const hook = "test:reactivate-after-title-quote-read"
+		require.NoError(t, queries.After("gorm:query").Register(hook, func(tx *gorm.DB) {
+			if _, locked := tx.Statement.Clauses["FOR"]; locked || tx.Statement.Table != "organization_agents" || tx.Error != nil || !changed.CompareAndSwap(false, true) {
+				return
+			}
+			changeErr = reactivateAgent(actor, a, agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}, config.Revision)
+		}))
+		defer func() { require.NoError(t, queries.Remove(hook)) }()
+		id, err := bridge.Optimize(ctx, operation.Operation, items.Items[0], key)
+		require.True(t, changed.Load())
+		require.NoError(t, changeErr)
+		require.ErrorIs(t, err, record.ErrConflict)
+		require.Empty(t, id)
+		require.Zero(t, calls.Load())
 		return
 	}
 	if mode == "supply member replaced" {

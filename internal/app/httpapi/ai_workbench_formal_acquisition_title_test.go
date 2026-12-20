@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	qualification "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -51,13 +52,6 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	routeStore, err := routestore.New(db)
 	require.NoError(t, err)
 	reader := acquisitionTitleFixtureReader{title: routeStore, original: fixture}
-	if strings.HasSuffix(t.Name(), "/withdrawn-after-claim") {
-		reader.withdrawn = func(ctx context.Context) (bool, error) {
-			var count int64
-			err := db.WithContext(ctx).Table("ai_invocations").Where("shared_dispatch_account=?", nativeTitleFixturePayer).Count(&count).Error
-			return count != 0, err
-		}
-	}
 	channels.Reader = reader
 	expectedRevision := qualification.NoRevision
 	approval := qualification.BailianAcquisitionTitleApproval{
@@ -143,7 +137,60 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
 	confirmPath := chatPath + "/proposals/" + planned.ProposalID + "/confirm"
 	confirmation := uuid.NewString()
-	if strings.HasSuffix(t.Name(), "/withdrawn") {
+	beforePrepare := strings.HasSuffix(t.Name(), "/reactivated-before-prepare")
+	readOnly := strings.HasSuffix(t.Name(), "/read-only-after-claim")
+	withdrawn := strings.HasSuffix(t.Name(), "/withdrawn-after-claim")
+	var claimObserved, changed atomic.Bool
+	if beforePrepare || readOnly || withdrawn || strings.HasSuffix(t.Name(), "/reactivated-after-claim") {
+		proposal, err := app.store.GetProposal(ctx, org, planned.ProposalID)
+		require.NoError(t, err)
+		identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+		require.True(t, ok)
+		// The route is read after the proposal's initial configuration check,
+		// and again after the payer claim, before handing off to the transport.
+		reader.beforeRead = func(gate context.Context) error {
+			if changed.Load() && !withdrawn {
+				return nil
+			}
+			if !beforePrepare {
+				var claims int64
+				if err := db.WithContext(gate).Table("ai_invocations").Where("shared_dispatch_account=?", nativeTitleFixturePayer).Count(&claims).Error; err != nil || claims == 0 {
+					return err
+				}
+				claimObserved.Store(true)
+			}
+			if readOnly {
+				revision, err := strconv.ParseUint(proposal.ObservedModeRevision, 10, 64)
+				if err != nil {
+					return err
+				}
+				_, err = app.agent.configuration.ExecuteMode(gate, agentconfig.ModeCommand{
+					Identity: agent.ExecutionIdentity{OrganizationID: org.OrganizationID, ActorID: org.ActorID, MemberID: identity.EffectiveMemberID},
+					Subject:  app.agent.modeSubject(), Key: uuid.NewString(), ExpectedRevision: revision, Mode: agent.ModeReadOnly,
+				})
+				if err != nil {
+					return err
+				}
+			} else if !withdrawn {
+				if err := reactivateAgent(gate, app.agent, agent.Scope{OrganizationID: org.OrganizationID, ActorID: org.ActorID}, proposal.ObservedAgentRevision); err != nil {
+					return err
+				}
+			}
+			if err := gate.Err(); err != nil {
+				return err
+			}
+			changed.Store(true)
+			if withdrawn {
+				return qualification.ErrNotFound
+			}
+			return nil
+		}
+		channels.Reader = reader
+	}
+	if beforePrepare {
+		require.Contains(t, string(call("POST", confirmPath, confirmation, "", 409)), "PROPOSAL_STALE")
+		require.True(t, changed.Load())
+	} else if strings.HasSuffix(t.Name(), "/withdrawn") {
 		approve(qualification.BailianAcquisitionTitleApproval{})
 		var page struct{ Proposals []workbenchProposalCard }
 		current := call("GET", chatPath, "", "", 200)
@@ -153,6 +200,8 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 		require.False(t, page.Proposals[0].ExecutionAuthorized)
 		require.Equal(t, "TITLE_GENERATION_UNAVAILABLE", page.Proposals[0].ModeUnavailableReason)
 		call("POST", confirmPath, confirmation, "", 503)
+	}
+	if beforePrepare || strings.HasSuffix(t.Name(), "/withdrawn") {
 		_, found, err := app.store.LookupTask(ctx, org, opened.Conversation.ID, planned.ProposalID, confirmation)
 		require.NoError(t, err)
 		require.False(t, found)
@@ -163,10 +212,10 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	}
 	var confirmed struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(call("POST", confirmPath, confirmation, "", 200), &confirmed))
-	if reader.withdrawn != nil {
-		claimed, err := reader.withdrawn(ctx)
-		require.NoError(t, err)
-		require.True(t, claimed)
+	if reader.beforeRead != nil {
+		require.True(t, claimObserved.Load(), "payer claim not observed: task=%s/%s/%s, SDK calls=%d",
+			confirmed.Task.State, confirmed.Task.AgentPhase, confirmed.Task.Reason, calls.Load())
+		require.True(t, changed.Load(), "observed payer claim but failed to change the grant")
 		require.NotEmpty(t, confirmed.Task.ID)
 		require.False(t, confirmed.Task.CanReview)
 		require.Zero(t, calls.Load())
@@ -174,6 +223,20 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
 		require.Contains(t, string(call("POST", confirmPath, confirmation, "", 200)), confirmed.Task.ID)
 		require.Zero(t, calls.Load())
+		require.Equal(t, initial, snapshotOwnedChannelPointLedger(t, db))
+		var claims []struct {
+			Outcome     aicapability.InvocationOutcome
+			ErrorCode   string
+			UsageKnown  bool
+			TotalTokens int
+		}
+		require.NoError(t, db.Table("ai_invocations").Select("outcome, error_code, usage_known, total_tokens").
+			Where("shared_dispatch_account = ?", nativeTitleFixturePayer).Scan(&claims).Error)
+		require.Len(t, claims, 1, "same-key replay must not claim another invocation")
+		require.Equal(t, aicapability.InvocationFailed, claims[0].Outcome)
+		require.Equal(t, "rejected_before_dispatch", claims[0].ErrorCode)
+		require.True(t, claims[0].UsageKnown)
+		require.Zero(t, claims[0].TotalTokens)
 		return
 	}
 	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
@@ -224,21 +287,34 @@ func testFormalAcquisitionTitleHTTP(t *testing.T, ctx context.Context, db *gorm.
 	require.Equal(t, after, snapshotOwnedChannelPointLedger(t, db))
 }
 
+func reactivateAgent(ctx context.Context, app *productAgentApplication, scope agent.Scope, revision string) error {
+	for _, op := range []string{"disable", "enable"} {
+		expected, err := strconv.ParseUint(revision, 10, 64)
+		if err != nil {
+			return err
+		}
+		receipt, err := app.configuration.Execute(ctx, agentconfig.Command{
+			Scope: scope, Key: uuid.NewString(), AgentID: app.definition.ID, Operation: op, Expected: expected,
+		})
+		if err != nil {
+			return err
+		}
+		revision = receipt.Revision
+	}
+	return nil
+}
+
 type acquisitionTitleFixtureReader struct {
-	title     qualification.CurrentReader
-	original  qualification.CurrentReader
-	withdrawn func(context.Context) (bool, error)
+	beforeRead func(context.Context) error
+	title      qualification.CurrentReader
+	original   qualification.CurrentReader
 }
 
 func (r acquisitionTitleFixtureReader) Current(ctx context.Context, scope qualification.Scope) (qualification.Revision, error) {
 	if scope == qualification.BailianAcquisitionTitleScope() {
-		if r.withdrawn != nil {
-			stopped, err := r.withdrawn(ctx)
-			if err != nil {
+		if r.beforeRead != nil {
+			if err := r.beforeRead(ctx); err != nil {
 				return qualification.Revision{}, err
-			}
-			if stopped {
-				return qualification.Revision{}, qualification.ErrNotFound
 			}
 		}
 		return r.title.Current(ctx, scope)

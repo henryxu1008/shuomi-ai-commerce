@@ -339,7 +339,8 @@ func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbe
 	}
 	snapshot, err := a.configuration.Prepare(ctx, agentconfig.StartCommand{
 		Scope: scope, MemberID: member.MemberID, ExpectedModeRevision: p.ObservedModeRevision,
-		AgentID: p.AgentID, AgentVersion: p.AgentVersion, Request: request, ExecutionModelProfile: profile,
+		ExpectedActivation: proposalActivation(p),
+		AgentID:            p.AgentID, AgentVersion: p.AgentVersion, Request: request, ExecutionModelProfile: profile,
 	})
 	if err != nil {
 		return aiworkbench.PreparedTask{}, err
@@ -451,8 +452,17 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 		if err != nil || binding != in.Binding {
 			return aiworkbench.ErrRevisionMismatch
 		}
-		_, err = a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true)
-		return err
+		if _, err = a.readContentWorkbenchContext(sendCtx, member, in.WorkbenchContextRef, snap.Request.Key, binding, true); err != nil {
+			return err
+		}
+		mode, err := a.configuration.CheckRegisteredTextExecutionMode(sendCtx, member, in.ConfigurationSnapshotRef, in.ModeSnapshotRef)
+		if err != nil {
+			return err
+		}
+		if mode.Mode != agent.ModeDefault {
+			return agentconfig.ErrForbidden
+		}
+		return nil
 	}
 	if snap.ExecutionModelProfile.IsSharedProductTitle() {
 		return a.generateManagedAcquisitionTitle(ctx, executor, in, member, snap, task, messages, validateTerminal, beforeSend)

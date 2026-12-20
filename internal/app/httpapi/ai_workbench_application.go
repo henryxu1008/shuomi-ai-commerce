@@ -1521,6 +1521,10 @@ func (x workbenchExecution) AdmitConfirmation(ctx context.Context, owner aiworkb
 	return x.workbench.authorizeProjectProposal(ctx, owner, proposal, key)
 }
 
+func proposalActivation(p aiworkbench.ExecutionProposal) *agentconfig.ActivationPrecondition {
+	return &agentconfig.ActivationPrecondition{Epoch: p.ObservedActivationEpoch, Revision: p.ObservedAgentRevision}
+}
+
 func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.ExecutionProposal, key string, manualOnly, managedProject bool) (aiworkbench.PreparedTask, error) {
 	var frozen aiworkbench.FrozenScope
 	if !p.WorkbenchContextRef.Absent() {
@@ -1788,8 +1792,9 @@ func (x workbenchExecution) prepareTask(ctx context.Context, p aiworkbench.Execu
 	if manualOnly {
 		manual = []bool{true}
 	}
+	approval := textExecutionApproval{Profile: profile, ModeRevision: p.ObservedModeRevision, Activation: proposalActivation(p)}
 	request, err := a.prepareTextRequest(requestCtx, binding, key, p.KnowledgeBaseID,
-		p.KnowledgeRevisionSetDigest, template, profile, p.GoalSummary, p.ObservedModeRevision, p.ContentSelection, p.WorkbenchContextRef, nil, manual...)
+		p.KnowledgeRevisionSetDigest, template, approval, p.GoalSummary, p.ContentSelection, p.WorkbenchContextRef, nil, manual...)
 	if err != nil {
 		return aiworkbench.PreparedTask{}, err
 	}

@@ -300,13 +300,60 @@ func TestRuntimePrivilegesRejectInheritedWriteAuthority(t *testing.T) {
 		})
 	}
 }
+func titleSnapshotStart(scope agent.Scope) agentconfig.StartCommand {
+	limits := agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 100, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
+	profile := aicapability.ModelProfile{ClientName: "title", ProviderID: "synthetic", AdapterKind: "openai-compatible", ModelID: "model", EndpointIdentityDigest: "endpoint", CredentialVersion: "credential", RoutingPolicyVersion: "routing", AdapterPolicyVersion: "adapter", PromptVersion: "prompt", OutputSchemaVersion: "schema", UsageMappingVersion: "usage", CostPricingVersion: "cost", OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "points", FXVersion: "fixture-fx-identity", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: "model", Channel: "fixture-channel", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 10000, OutputText: 10000}}, Currency: "CNY", InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaximumPromptTokens: 1000, MaximumCompletionTokens: 100, MaximumInputBytes: 4096, MaximumOutputBytes: 4096, DeadlineBound: time.Minute}
+	return agentconfig.StartCommand{Scope: scope, MemberID: "member-a", ExpectedModeRevision: "0", AgentID: "product.title.agent", AgentVersion: agentconfig.TitleAgentVersion, ExecutionModelProfile: profile, Request: agent.Request{Key: uuid.NewString(), Binding: agent.Binding{ContextKind: "acquisition", ContextID: uuid.NewString(), ProductKey: "p", CatalogVersion: "1", PublicationID: "pub", TargetPlatform: "shein"}, PolicyVersion: "title-review-v1", PromptVersion: agentconfig.TitlePromptVersion, Limits: limits}}
+}
+
+func TestPendingConfirmationRechecksPreparedSnapshot(t *testing.T) {
+	for _, change := range []string{"archive-template", "change-mode"} {
+		t.Run(change, func(t *testing.T) {
+			_, s, _ := fixture(t)
+			ctx := t.Context()
+			scope := agent.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+			enable := command(scope, "enable", 0)
+			enable.Absent = true
+			_, err := s.Execute(ctx, enable)
+			require.NoError(t, err)
+			create := command(scope, "create-template", 0)
+			create.Input = agentconfig.TemplateInput{Name: "optional", TargetPlatform: "shein"}
+			template, err := s.Execute(ctx, create)
+			require.NoError(t, err)
+			start := titleSnapshotStart(scope)
+			start.Template = &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}
+			start.ExpectedActivation = &agentconfig.ActivationPrecondition{Epoch: "1", Revision: "1"}
+			original, err := s.Prepare(ctx, start)
+			require.NoError(t, err)
+			// The snapshot committed but no task or run exists yet.
+			if change == "archive-template" {
+				archive := command(scope, change, 1)
+				archive.TemplateID = template.TemplateID
+				_, err = s.Execute(ctx, archive)
+			} else {
+				subject := modeSubject(false)
+				subject.Definition.Version = start.AgentVersion
+				_, err = s.ExecuteMode(ctx, agentconfig.ModeCommand{Key: uuid.NewString(), Subject: subject, Mode: agent.ModeReadOnly,
+					Identity: agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: start.MemberID}})
+			}
+			require.NoError(t, err)
+			rejected, err := s.Prepare(ctx, start)
+			require.ErrorIs(t, err, agentconfig.ErrChanged)
+			require.Empty(t, rejected.ID)
+			start.ExpectedActivation = nil
+			replay, err := s.Prepare(ctx, start)
+			require.NoError(t, err)
+			require.Equal(t, original, replay)
+		})
+	}
+}
+
 func TestSnapshotAdmissionAndDisableABA(t *testing.T) {
 	db, s, runs := fixture(t)
 	ctx := context.Background()
 	scope := agent.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
-	limits := agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 100, CostMicros: 100, Currency: "CNY", Runtime: time.Minute}
-	profile := aicapability.ModelProfile{ClientName: "title", ProviderID: "synthetic", AdapterKind: "openai-compatible", ModelID: "model", EndpointIdentityDigest: "endpoint", CredentialVersion: "credential", RoutingPolicyVersion: "routing", AdapterPolicyVersion: "adapter", PromptVersion: "prompt", OutputSchemaVersion: "schema", UsageMappingVersion: "usage", CostPricingVersion: "cost", OfficialTariff: aicapability.OfficialModelTariff{UnitVersion: aicapability.AIPointMicrounitV1, PriceVersion: "points", FXVersion: "fixture-fx-identity", Currency: "CNY", CNYMicrosPerCurrencyUnit: 1000000, Model: "model", Channel: "fixture-channel", UsageVersion: "openai-text-v1", Rates: aicapability.OfficialModelRates{InputText: 10000, OutputText: 10000}}, Currency: "CNY", InputMicrosPerMillion: 1000000, OutputMicrosPerMillion: 1000000, MaximumPromptTokens: 1000, MaximumCompletionTokens: 100, MaximumInputBytes: 4096, MaximumOutputBytes: 4096, DeadlineBound: time.Minute}
-	start := agentconfig.StartCommand{Scope: scope, MemberID: "member-a", ExpectedModeRevision: "0", AgentID: "product.title.agent", AgentVersion: agentconfig.TitleAgentVersion, ExecutionModelProfile: profile, Request: agent.Request{Key: uuid.NewString(), Binding: agent.Binding{ContextKind: "acquisition", ContextID: uuid.NewString(), ProductKey: "p", CatalogVersion: "1", PublicationID: "pub", TargetPlatform: "shein"}, PolicyVersion: "title-review-v1", PromptVersion: agentconfig.TitlePromptVersion, Limits: limits}}
+	start := titleSnapshotStart(scope)
+	limits := start.Request.Limits
 	_, e := s.Prepare(ctx, start)
 	require.ErrorIs(t, e, agentconfig.ErrNotEnabled)
 	enable := command(scope, "enable", 0)
@@ -315,6 +362,21 @@ func TestSnapshotAdmissionAndDisableABA(t *testing.T) {
 	require.NoError(t, e)
 	snap, e := s.Prepare(ctx, start)
 	require.NoError(t, e)
+	approved := start
+	approved.ExpectedActivation = &agentconfig.ActivationPrecondition{Epoch: snap.Epoch, Revision: snap.AgentRevision}
+	admitted, e := s.Prepare(ctx, approved)
+	require.NoError(t, e)
+	require.Equal(t, snap, admitted, "the precondition must not change the request fingerprint")
+	for _, stale := range []agentconfig.ActivationPrecondition{
+		{Epoch: "0", Revision: snap.AgentRevision},
+		{Epoch: snap.Epoch, Revision: "0"},
+	} {
+		freshKey := start
+		freshKey.Request.Key = uuid.NewString()
+		freshKey.ExpectedActivation = &stale
+		_, e = s.Prepare(ctx, freshKey)
+		require.ErrorIs(t, e, agentconfig.ErrChanged)
+	}
 	start.Request.Limits.Tokens++
 	adopted, e := s.Prepare(ctx, start)
 	require.NoError(t, e)
@@ -347,6 +409,16 @@ func TestSnapshotAdmissionAndDisableABA(t *testing.T) {
 	require.NoError(t, e)
 	_, e = s.Execute(ctx, command(scope, "enable", 2))
 	require.NoError(t, e)
+	_, e = s.Prepare(ctx, approved)
+	require.ErrorIs(t, e, agentconfig.ErrChanged, "a stale approval cannot reuse a prepared snapshot")
+	current, e := s.ReadAgent(ctx, scope, start.AgentID)
+	require.NoError(t, e)
+	approved.ExpectedActivation = &agentconfig.ActivationPrecondition{Epoch: current.ActivationEpoch, Revision: current.Revision}
+	_, e = s.Prepare(ctx, approved)
+	require.ErrorIs(t, e, agentconfig.ErrChanged, "a new approval cannot adopt a snapshot from a prior activation")
+	admitted, e = s.Prepare(ctx, start)
+	require.NoError(t, e)
+	require.Equal(t, snap, admitted, "unconditional receipt replay remains bound to the original snapshot")
 	_, acquired, e = guard.Claim(ctx, initial, 0)
 	require.ErrorIs(t, e, agentconfig.ErrChanged)
 	require.False(t, acquired)

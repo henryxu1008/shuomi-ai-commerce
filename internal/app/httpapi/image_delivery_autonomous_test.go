@@ -75,7 +75,7 @@ func (c *testImageRetryConfiguration) ReadTemplate(context.Context, agent.Scope,
 	return c.template, nil
 }
 
-func TestImagePlanningContinuationRequiresSameExecutionModeAndActiveStyle(t *testing.T) {
+func TestImagePlanningChecksModeBeforeFirstSendAndRetry(t *testing.T) {
 	ref := agentconfig.TemplateRef{TemplateID: "0aa2f89e-1261-4db0-9221-c522a4893dc0", Revision: "7"}
 	current := &testImageRetryConfiguration{
 		mode: agentconfig.ExecutionModeRecord{Mode: agent.ModeFullAccess, Revision: "1"},
@@ -92,12 +92,17 @@ func TestImagePlanningContinuationRequiresSameExecutionModeAndActiveStyle(t *tes
 	scope := aiworkbench.Scope{OrganizationID: "tenant", ActorID: "actor"}
 	intent := aiworkbench.ImageTaskIntent{MemberID: "member", Style: &style, Autonomous: &aiworkbench.AutonomousImageExecution{ModeRevision: "1"}}
 	r := &autonomousImageRuntime{app: &fullImageApplication{memberConfiguration: current}}
-	require.NoError(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent))
+	require.NoError(t, r.checkPlanningConfiguration(t.Context(), scope, intent, true))
+	require.NoError(t, r.checkPlanningConfiguration(t.Context(), scope, intent, false))
 	current.mode.Revision = "2"
-	require.ErrorIs(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent), aiworkbench.ErrUnavailable)
+	require.ErrorIs(t, r.checkPlanningConfiguration(t.Context(), scope, intent, true), aiworkbench.ErrUnavailable)
+	require.ErrorIs(t, r.checkPlanningConfiguration(t.Context(), scope, intent, false), aiworkbench.ErrUnavailable, "first planning send must respect the original mode revision even after a switch back")
 	current.mode.Revision = "1"
 	current.template.Lifecycle = "ARCHIVED"
-	require.ErrorIs(t, r.checkPlanningRetryConfiguration(t.Context(), scope, intent), aiworkbench.ErrUnavailable)
+	require.ErrorIs(t, r.checkPlanningConfiguration(t.Context(), scope, intent, true), aiworkbench.ErrUnavailable)
+	require.NoError(t, r.checkPlanningConfiguration(t.Context(), scope, intent, false))
+	intent.Autonomous.SettlementVersion = imageagent.ImageGenerationDirectSettlementV1
+	require.ErrorIs(t, r.checkPlanningConfiguration(t.Context(), scope, intent, false), aiworkbench.ErrUnavailable)
 }
 
 type testPlanningReceiptStore struct {

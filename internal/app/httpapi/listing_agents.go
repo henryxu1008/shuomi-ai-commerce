@@ -423,11 +423,15 @@ func (s *listingProductAgent) Optimize(ctx context.Context, op preparation.Opera
 		return "", err
 	}
 	selected := agentconfig.TemplateRef{TemplateID: op.Input.TitleTemplateID, Revision: op.Input.TitleTemplateRevision}
-	profile, err := s.validateTitleSelection(executionCtx, agent.Scope{OrganizationID: op.Owner.OrganizationID, ActorID: op.Owner.ActorID}, selected, op.Input.TitleQuoteHash)
+	approval, err := s.validateTitleSelection(executionCtx, agent.Scope{OrganizationID: op.Owner.OrganizationID, ActorID: op.Owner.ActorID}, selected, op.Input)
 	if err != nil {
 		return "", err
 	}
-	request, err := s.agent.startRequestWithProfile(executionCtx, current.binding, key, "", "", &selected, profile, "", op.Input.TitleModeRevision)
+	request, err := s.agent.prepareTextRequest(executionCtx, current.binding, key, "", "", &selected, approval, "",
+		reviewproposal.ContentSelection{}, agent.WorkbenchContextRef{}, nil)
+	if errors.Is(err, agentconfig.ErrChanged) {
+		return "", record.ErrConflict
+	}
 	if err != nil {
 		return "", err
 	}
