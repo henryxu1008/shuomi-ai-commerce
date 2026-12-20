@@ -2,6 +2,8 @@
 .page h1{font-size: var(--page-title-size)}
 
 .views { margin-bottom: 16px; }
+.original { display: grid; min-width: 0; gap: 8px; overflow-wrap: anywhere; }
+.notice > button { flex-shrink: 0; }
 .areas > h2 { margin-bottom: 12px; }
 @media (max-width: 700px) {
   .hero aside { padding: 12px 0 0; border-inline-start: 0; border-top: 1px solid var(--border); }
