@@ -204,6 +204,29 @@ it("hides a pending analysis while evidence access is lost and after switching m
 });
 
 
+it.each(["post","verify"])("does not rebuild a prepared pointer after another tab clears the pending %s",async stage=>{
+ let finish!: (value:unknown)=>void;
+ const response=new Promise(resolve=>{finish=resolve});
+ if(stage==="post")mock.prepare.mockReturnValueOnce(response);
+ else{
+  mock.prepare.mockRejectedValueOnce(new MarketAPIError("OUTCOME_UNKNOWN",503,true));
+  mock.preparation.mockReturnValueOnce(response);
+ }
+ open();await prepare();
+ if(stage==="verify"){
+  fireEvent.click(await screen.findByRole("button",{name:"查询本次分析结果"}));
+  await waitFor(()=>expect(mock.preparation).toHaveBeenCalled());
+ }
+ const intent=mock.prepare.mock.calls[0][1];
+ const commandKey=Object.keys(localStorage).find(k=>!k.includes("prepared"))!;
+ localStorage.removeItem(commandKey);
+ await act(async()=>{finish({...prepared,requestKey:intent.key,input:intent.body});await response;});
+ expect(localStorage.length).toBe(0);
+ expect(screen.queryByRole("heading",{name:"确认本次AI分析"})).toBeNull();
+ expect(mock.execute).not.toHaveBeenCalled();
+});
+
+
 it("shows market research comparison only on its own step and keeps the chosen products", async () => {
  vi.stubGlobal("crypto",webcrypto);
  mock.page.mockResolvedValue({items:selected,incomplete:false});

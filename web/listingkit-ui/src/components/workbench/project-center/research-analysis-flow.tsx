@@ -145,6 +145,21 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
    return !!saved&&!pending.read()&&current?.projectId===projectId&&current.key===saved.key;
   } catch {return false;}
  }
+ function requireCurrent(intent:ResearchAnalysisIntent){
+  if(JSON.stringify(pending.read())!==JSON.stringify(researchAnalysisIntent.parse(intent))||
+    JSON.stringify(preparation.read())!==JSON.stringify(cached)){
+   throw new Error("其他页面已更改原操作，请刷新后核对。");
+  }
+ }
+ function acceptPreparation(intent:PrepareIntent,prepared:Prepared){
+  if(!active.current)return;
+  if(!matchesPreparation(intent,prepared))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
+  requireCurrent(intent);
+  preparation.persist({key:intent.key,projectId});
+  pending.clear(intent);
+  queries.setQueryData(receiptQueryKey(intent.key),prepared);
+  setChosen(intent.key);
+ }
  async function send(intent:ResearchAnalysisIntent){
  if(flight.current||!active.current||!pending.ready||intent.projectId!==projectId||archived||!settingsReady||!evidenceReadable)return;
  if(original){
@@ -156,21 +171,19 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  let freshStart=false;
  try{
  if(original){
-  if(JSON.stringify(pending.read())!==JSON.stringify(original)||JSON.stringify(preparation.read())!==JSON.stringify(cached)){
-   throw new Error("其他页面已更改原操作，请刷新后核对。");
-  }
+  requireCurrent(intent);
   if(intent.kind==="start"&&!cached)preparation.persist({key:intent.key,projectId});
  }else{
   freshStart=intent.kind==="start"&&!pending.read();
   pending.persist(intent);
  }
  if(intent.kind==="prepare"){
- const prepared=await prepareResearch(scope,intent,abort.signal);if(!matchesPreparation(intent,prepared))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){queries.setQueryData(receiptQueryKey(intent.key),prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
+ const prepared=await prepareResearch(scope,intent,abort.signal);
+ acceptPreparation(intent,prepared);
  }else{
  const result=await executeResearch(scope,intent,abort.signal);
  if(!matchesDecisionRequest(intent,result)||intent.kind==="resume"&&BigInt(result.revision)<=BigInt(intent.body.revision))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);pending.clear(intent);void recent.refetch();}
+ if(active.current){pending.clear(intent);setChosen(intent.key);queries.setQueryData([...keys,"run",intent.key,evidenceReadKey],result);void recent.refetch();}
  }
  }catch(e){
   if(!active.current)return;
@@ -193,11 +206,12 @@ export function ResearchAnalysisFlow({scope,projectId,selected,archived,view,sho
  }
  async function verify(leave=false){const intent=pending.command;if(!intent||intent.projectId!==projectId||flight.current)return;flight.current=true;setBusy(true);setFailure(undefined);setAbsentKey(undefined);const abort=new AbortController();controller.current=abort;
  try{if(intent.kind==="prepare"){
- const prepared=await readResearchPreparation(scope,projectId,intent.key,abort.signal);if(!matchesPreparation(intent,prepared))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
- if(active.current){queries.setQueryData(receiptQueryKey(intent.key),prepared);preparation.persist({key:intent.key,projectId});pending.clear(intent);setChosen(intent.key);}
+ const prepared=await readResearchPreparation(scope,projectId,intent.key,abort.signal);
+ acceptPreparation(intent,prepared);
  }else{
  const {data:result}=await run.refetch({throwOnError:true});if(!active.current)return;
  if(!result||!matchesDecisionRequest(intent,result))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
+ requireCurrent(intent);
  setChosen(intent.key);
  if(intent.kind==="start"&&!cached&&originalPreparation)preparation.persist({key:intent.key,projectId});
  if(intent.kind==="start"||BigInt(result.revision)>BigInt(intent.body.revision)||(leave&&canLeaveResumeVerification(intent,result)))pending.clear(intent);
