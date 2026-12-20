@@ -15,7 +15,7 @@ import {automaticFXStatus,categorySelection} from "../contracts/model-route-pric
 import {directoryConnectionID,providerInput,providerResult,isCredentialSetupTemplate,matchesPresetCreateResult,credentialConnections,credentialInput,credentialReceipt,matchesCredentialReceipt,modelQueryInput,modelQueryResult,matchesModelQuery} from "../contracts/channel-credentials";
 import {withoutPublicationVersion,canonicalPriceFacts,routeFact,routeOptions,routeInput,priceInput,pricePreview,routeCurrent,routeReceipt,routePreview,routeHistory,routeCapabilities,type RouteRevision} from "../contracts/model-route-pricing";
 import {readBoundedStrictJSON} from "../api/strict-json-response";
-import {managedChannelsResponseBytes,textDirectoryResponseBytes} from "../api/model-route-pricing";
+import {channelListResponseBytes,isChannelList,textDirectoryResponseBytes} from "../api/model-route-pricing";
 import {parseCommercialReadFailure} from "../api/commercial";
 import {hasTrustedSameOriginRecovery,hasTrustedSameOriginWrite} from "./same-origin-write";
 import {WORKBENCH_COOKIE_NAME} from "./workbench-proxy";
@@ -148,8 +148,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
   const response=await fetch(origin+(publicSearch?.path??"/api/v1/model-route-pricing"+path)+url.search,{method:request.method,headers,body,signal:controller.signal,cache:"no-store",redirect:"manual"});
   if(sellerRead&&!requestedVerification&&response.status===404)return routeFailure(404,"NOT_FOUND");
 
-  const list=request.method==="GET"&&path==="/managed-channels";
-  const payload=await readBoundedStrictJSON(response,textDirectory?textDirectoryResponseBytes(body,256*1024):bailianDirectory?16*1024:provider?256*1024:modelQuery?16*1024:list?managedChannelsResponseBytes:512*1024,controller.signal);controller.signal.throwIfAborted();
+  const list=isChannelList(request.method,path);
+  const payload=await readBoundedStrictJSON(response,textDirectory?textDirectoryResponseBytes(body,256*1024):bailianDirectory?16*1024:provider?256*1024:modelQuery?16*1024:list?channelListResponseBytes:512*1024,controller.signal);controller.signal.throwIfAborted();
   if(response.status!==200){
    // The shared Workbench middleware uses four fields, unlike this module's
    // {code} failures. Reuse its existing envelope and code/status validation;

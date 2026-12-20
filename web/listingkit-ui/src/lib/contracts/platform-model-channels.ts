@@ -32,7 +32,7 @@ const textCurrency=z.enum(["USD","CNY"]);
 const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
 export const mediaAbility=z.enum(["vision","generation","editing"]);
 export type MediaAbility=z.infer<typeof mediaAbility>;
-const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
+export const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
 const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 const tokenRate=z.number().int().positive();
 export const imageTokenRates=z.strictObject({textInput:tokenRate,imageInput:tokenRate,imageOutput:tokenRate});
@@ -129,6 +129,7 @@ export const platformChannelList = z.strictObject({...context, providerOperation
  }).optional(), publication: publication.optional(), revision: routeFact, sellingPointsConfigured:z.array(routeFact).max(32).optional(), sellingPointsAvailable:z.array(routeFact).max(32).optional(), planningConfigured:z.array(routeFact).max(32).optional(), planningAvailable:z.array(routeFact).max(32).optional(), verifiedTextModels:z.array(routeFact).max(32).optional(),
  verifiedPurposes:z.array(z.strictObject({model:routeFact,purposes:z.array(routeFact).min(1).max(128)})).max(32).optional(),
  plainChatVerificationAvailable:z.boolean().optional(),
+ modelAbilities:z.array(z.strictObject({model:routeFact,abilities:modelAbilities})).max(128).refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length).optional(),
  verifiedOpenAITextProbes:z.array(platformTextModelId).max(32).optional(),modelDraft:platformModelDraftView.optional(),registeredText:registeredTextView.optional(),
  bailianChatDrafts:bailianChatDraftView.optional(),bailianEnterpriseText:z.boolean().optional()})).max(128),
  organizations: z.array(routeFact).max(128),

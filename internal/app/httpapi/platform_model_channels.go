@@ -418,7 +418,8 @@ func (m modelRoutePricingModule) servePlatformChannel(c *gin.Context, id authide
 		out["revision"], out["result"] = r.ID, r.Payload.PublishedProductImage(scope)
 		c.JSON(http.StatusOK, out)
 	case "list":
-		rows, err := service.List(ctx)
+		scoped := m.channelDirectoryHints(service, id, platformUnified)
+		rows, err := scoped.List(ctx)
 		if err != nil {
 			credentialHTTPFailure(c, err)
 			return

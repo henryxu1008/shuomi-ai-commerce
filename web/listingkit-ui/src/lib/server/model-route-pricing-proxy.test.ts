@@ -105,6 +105,31 @@ it.each(["platform-channels","managed-channels"])("bounds %s text-test quotes, s
  }
 });
 
+it("keeps large classified platform lists readable without lifting detail limits",async()=>{
+ const path="/platform-channels";
+ const models=Array.from({length:32},(_,i)=>({model:"next-"+"x".repeat(95)+i,priceId:"",organizations:[],version:"v1",publicationVersion:"v1"}));
+ const channels=Array.from({length:64},(_,i)=>{
+  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-"+String(i).padStart(12,"0");
+  const organizationId="platform-model-channel-owner";
+  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+   revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",
+   registration:{organizationId,connectionId,template:"openai-mini-v1",name:"OpenAI "+i,revision:"1"}};
+  return {connection,revision:"first",publication:{connectionId,priceId:"",organizations:[],textModels:models},
+   modelAbilities:models.map(({model})=>({model,abilities:["generation","editing"]}))};
+ });
+ const list={organizationId:"org-a",canWrite:false,channels,organizations:[]};
+ expect(JSON.stringify(list).length).toBeGreaterThan(512*1024);
+ expect(JSON.stringify({...list,channels:channels.map(row=>({...row,modelAbilities:undefined}))}).length).toBeLessThan(512*1024);
+ const fetch=vi.fn().mockResolvedValueOnce(Response.json(list));vi.stubGlobal("fetch",fetch);
+ const response=await proxyModelRoutePricing(request(undefined,{},path,"GET"),"token","maintainer");
+ expect(response.status).toBe(200);
+ const {modelRouteRequest}=await import("../api/model-route-pricing");
+ const {platformChannelList}=await import("../contracts/platform-model-channels");
+ fetch.mockResolvedValueOnce(response);
+ const data=await modelRouteRequest({userId:"maintainer",organizationId:list.organizationId},path,platformChannelList);
+ expect(data.channels[63].modelAbilities).toHaveLength(32);
+});
+
 it("reads a large managed channel list without lifting unrelated limits",async()=>{
  const organizationId="org-a",template="openai-mini-v1";
  const channels=Array.from({length:128},(_,i)=>{

@@ -154,7 +154,8 @@ func (m modelRoutePricingModule) serveManagedChannel(c *gin.Context, action stri
 		}
 		projectPresetRegistrationTemplates(response, manager, org, canSave)
 		if m.ownedTextAllowed(ctx, id) && m.organizationResolver != nil {
-			accounts, e := m.services.PlatformChannels.Service.OwnedTextProviders(ctx, org, channels)
+			scoped := m.channelDirectoryHints(m.services.PlatformChannels.Service, id, enterpriseUnified)
+			accounts, e := scoped.OwnedTextProviders(ctx, org, channels)
 			if e != nil {
 				modelRouteFailure(c, e)
 				return

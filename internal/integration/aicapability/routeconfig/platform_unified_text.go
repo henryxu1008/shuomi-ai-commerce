@@ -41,6 +41,11 @@ func (s *PlatformChannels) presetEnabled(template string) bool {
 	return ok && s.PresetEnterpriseOrganization() != ""
 }
 
+func platformAccountMetadata(row credential.ManagedConnection) credential.Metadata {
+	m := credential.Metadata{OrganizationID: row.OrganizationID, ConnectionID: row.ConnectionID, Provider: row.Provider, Account: row.Account, Channel: row.Channel, Region: row.Region, BaseURL: row.BaseURL, Revision: row.Revision, Enabled: row.Enabled, KeyPresent: row.KeyPresent}
+	return m.WithIdentity()
+}
+
 func (s *PlatformChannels) textProvider(row credential.ManagedConnection) *PlatformTextProvider {
 	if s.PresetEnterpriseOrganization() == "" || row.Registration == nil {
 		return nil
@@ -49,8 +54,7 @@ func (s *PlatformChannels) textProvider(row credential.ManagedConnection) *Platf
 	if reg.Template != credential.OfficialMiniTemplate && reg.Template != providerpreset.PlatformBailianTextSetup && !s.presetEnabled(reg.Template) {
 		return nil
 	}
-	m := credential.Metadata{OrganizationID: row.OrganizationID, ConnectionID: row.ConnectionID, Provider: row.Provider, Account: row.Account, Channel: row.Channel, Region: row.Region, BaseURL: row.BaseURL, Revision: row.Revision, Enabled: row.Enabled, KeyPresent: row.KeyPresent}
-	m = m.WithIdentity()
+	m := platformAccountMetadata(row)
 	if !reg.Matches(m) || !s.TextTests.cfg.unifiedAccount(m, time.Now()) {
 		return nil
 	}

@@ -5,24 +5,29 @@ import Link from "next/link";
 import {ChevronRight,Plus,Search,X} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {ProviderMark} from "./common-model-providers";
+import {ModelCategoryFilter,matchesCategory,type ModelCategory} from "./model-category";
 import styles from "./platform-provider-directory.module.css";
 
-type Row={id:string;name:string;accessibleName:string;template?:string;channel:string;tail?:string;enabled:boolean;hasKey:boolean;models:string[];imageService:boolean};
+type Row={id:string;name:string;accessibleName:string;template?:string;channel:string;tail?:string;enabled:boolean;hasKey:boolean;
+ models:{name:string;abilities?:readonly string[]}[];imageService:boolean};
 type SearchAccount={description:string;href?:string};
-type Props={channels:Row[];searchAccount:SearchAccount;busy:boolean;addDisabled:boolean;headingRef:Ref<HTMLHeadingElement>;onSelect:(id:string)=>void;onAdd?:()=>void};
+type Props={channels:Row[];searchAccount:SearchAccount;busy:boolean;addDisabled:boolean;headingRef:Ref<HTMLHeadingElement>;onSelect:(id:string)=>void;onAdd?:()=>void;
+ category?:ModelCategory;onCategoryChange?:(value:ModelCategory)=>void};
 
-export function PlatformProviderAccounts({channels,searchAccount,busy,addDisabled,headingRef,onSelect,onAdd}:Props){
+export function PlatformProviderAccounts({channels,searchAccount,busy,addDisabled,headingRef,onSelect,onAdd,category="all",onCategoryChange}:Props){
  const [search,setSearch]=useState("");
  const input=useRef<HTMLInputElement>(null);
  const term=search.trim().toLowerCase();
- const filtered=channels.filter(row=>[row.name,row.tail,row.channel,...row.models].join(" ").toLowerCase().includes(term));
- const showSearchAccount="brave search 联网搜索".includes(term);
+ const filtered=channels.map(row=>({...row,models:row.models.filter(model=>matchesCategory(model.abilities,category))}))
+  .filter(row=>(category==="all"||row.models.length)&&[row.name,row.tail,row.channel,...row.models.map(m=>m.name)].join(" ").toLowerCase().includes(term));
+ const showSearchAccount=category==="all"&&"brave search 联网搜索".includes(term);
  function clear(){setSearch("");input.current?.focus();}
  return <>
   <header className={styles.pageHeader}>
    <div><h1 ref={headingRef} tabIndex={-1}>提供方模型</h1><p>选择账号查看已登记的型号，并管理密钥与连接设置。</p></div>
    {onAdd&&<Button type="button" className={styles.addAction} disabled={busy||addDisabled} onClick={onAdd}><Plus size={16} aria-hidden/>添加平台渠道</Button>}
   </header>
+  {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={channels.flatMap(row=>row.models.map(m=>m.abilities??[]))}/>}
   <div className={styles.accountSurface}>
    <div className={styles.accountTools}>
     <label className={styles.accountSearch}><Search size={17} aria-hidden/><input ref={input} type="search" aria-label="搜索平台账号"
@@ -46,7 +51,7 @@ export function PlatformProviderAccounts({channels,searchAccount,busy,addDisable
          <span className={styles.accountState} id={"platform-account-state-"+row.id} data-ready={row.enabled&&row.hasKey}>
           {!row.enabled?"已停用":row.hasKey?"密钥已保存":"尚未保存密钥"}</span>
          <span className={styles.accountModels}>{row.models.length?<>
-          <span>已登记 {row.models.length} 个型号</span><small>{row.models.slice(0,2).join("、")}{row.models.length>2?" 等":""}</small>
+          <span>{category==="all"?"已登记":"符合分类"} {row.models.length} 个型号</span><small>{row.models.slice(0,2).map(model=>model.name).join("、")}{row.models.length>2?" 等":""}</small>
          </>:<span>{row.imageService?"图片服务":"尚未登记型号"}</span>}</span>
          <span className={styles.rowNext} aria-hidden><span>查看详情</span><ChevronRight size={16}/></span>
         </button>

@@ -5,7 +5,8 @@ import {disabledSearch,usePlatformSearchCredential} from "./search-service-setti
 
 import {Fragment,useId,useEffect,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
-import {modelServicesPath,platformModelPricesPath,platformModelServicesPath} from "@/lib/contracts/model-services-navigation";
+import {abilityLabel,categoryLabel,changePlatformCategory,matchesCategory,type ModelCategory} from "./model-category";
+import {modelServicesPath,platformModelPricesPath,platformModelServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
 import {readWorkspace,useTextChoice} from "./model-workspace-data";
 import {preferenceOrigin} from "./platform-model-preference-origin";
@@ -1127,6 +1128,10 @@ function accountDisplayTextModels(row:PlatformChannelRow):DisplayedTextModel[]{
  return displayedTextModels(row);
 }
 
+function platformAbilities(channel:PlatformChannelRow,model:string){
+ return channel.modelAbilities?.find(row=>row.model===model)?.abilities;
+}
+
 function EnterpriseAccessFields({current,available,organizations,canAdd,checked,setChecked}:{
  checked:Set<string>;setChecked:(next:Set<string>)=>void;
  current:string[];available:string[];organizations:{id:string;name:string}[];canAdd:boolean;
@@ -1174,8 +1179,8 @@ function UnavailablePlatformProvider(){
   <Button asChild variant="outline"><Link href={providerWorkspaceHref("platform",{step:"list"})} prefetch={false}>返回提供方列表</Link></Button>
  </Card>;
 }
-export function PlatformChannelConfiguration({scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false,providerRoute,activeChannelId,imageAccount,imageService,imagePricesHref,imageProviderHref}:{
- activeChannelId?:string;scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;
+export function PlatformChannelConfiguration({category="all",scope,member,organizations=[],onSaved,imagePurpose,onManageImagePrices,renderTextPrice,disabled=false,initialTextView="models",workspace=false,providerRoute,activeChannelId,imageAccount,imageService,imagePricesHref,imageProviderHref}:{
+ category?:ModelCategory;activeChannelId?:string;scope:ModelRouteScope;member:string;organizations?:{id:string;name:string}[];onSaved:()=>Promise<unknown>;
  imageAccount?:string;imageService?:PlatformImageService;imagePricesHref?:string;imageProviderHref?:string;
  imagePurpose?:"generation"|"planning";onManageImagePrices?:()=>void;disabled?:boolean;initialTextView?:"models"|"channels";workspace?:boolean;providerRoute?:ProviderWorkspaceRoute;
  renderTextPrice?:(target:PlatformTextPriceTarget|null,onSaved:()=>Promise<void>,onClose:()=>void,channelName?:string)=>ReactNode;
@@ -1215,11 +1220,48 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const [opened,setOpened]=useState<{id:string;revision:string;credentialRevision:string;at:number;model?:string;priceRevision?:string;
   draftOption?:{model:string;revision:string};registeredText?:true;bailianDraft?:true;directoryOnly?:boolean}>();
  const textTests=list.data?.textTestAvailable===true;
+ const overviewTextModels=textTests?accountDisplayTextModels:displayedTextModels;
+ const inCategory=(channel:PlatformChannelRow,model:string)=>matchesCategory(platformAbilities(channel,model),category);
+ const [lastCategory,setLastCategory]=useState(category);
+ if(lastCategory!==category){
+  setLastCategory(category);
+  setAddingPrice(false);
+  setClosedDefault(false);
+  setEditor(undefined);
+  setAccountSelection(undefined);
+  setShownUsage(undefined);
+  if(!providerRoute&&workspace&&!imagePurpose)setTextView("models");
+ }
  const defaultTextModels=textTests?accountDisplayTextModels:listedTextModels;
- const initialModel=workspace&&!closedDefault&&!imagePurpose&&textView==="models"&&!detail&&!modelSearch.trim()
-  ?list.data?.channels.filter(channel=>!activeChannelId||activeChannelId===channel.connection.connectionId).flatMap(channel=>defaultTextModels(channel).map(model=>({connectionId:channel.connection.connectionId,model:model.model})))[0]
+ const channelLabels=new Map<string,string[]>();
+ for(const {connection:channel} of list.data?.channels??[]) {
+  const label=modelChannelLabel(channel.channel,channel.registration?.name);
+  const matches=channelLabels.get(label)??[];
+  matches.push(channel.connectionId);
+  channelLabels.set(label,matches);
+ }
+ function shortChannelNumber(channel:PlatformChannelRow["connection"]) {
+  const label=modelChannelLabel(channel.channel,channel.registration?.name);
+  const matches=channelLabels.get(label)??[];
+  if(matches.length<2)return undefined;
+  const tail=channel.connectionId.slice(-6);
+  const matchingTails=matches.filter(id=>id.slice(-6)===tail).sort();
+  return matchingTails.length>1?`${tail}（${matchingTails.indexOf(channel.connectionId)+1}）`:tail;
+ }
+ function channelLabel(channel:PlatformChannelRow["connection"]) {
+  const label=modelChannelLabel(channel.channel,channel.registration?.name);
+  const number=shortChannelNumber(channel);
+  if(!number)return label;
+  return `${label} · 渠道尾号 ${number}`;
+ }
+ const detailChannel=detail&&list.data?.channels.find(channel=>channel.connection.connectionId===detail.connectionId);
+ const filteredOut=detail&&detailChannel&&overviewTextModels(detailChannel).some(item=>item.model===detail.model)&&!inCategory(detailChannel,detail.model);
+ const pinned=filteredOut||detail&&detailChannel&&!matchesSearch(modelSearch,detail.model,channelLabel(detailChannel.connection))?undefined:detail;
+ const initialModel=workspace&&!closedDefault&&!imagePurpose&&textView==="models"&&!pinned&&!modelSearch.trim()
+  ?list.data?.channels.filter(channel=>!activeChannelId||activeChannelId===channel.connection.connectionId).flatMap(channel=>defaultTextModels(channel)
+   .filter(model=>inCategory(channel,model.model)).map(model=>({connectionId:channel.connection.connectionId,model:model.model})))[0]
   :undefined;
- const activeDetail=textView==="models"?detail??initialModel:undefined;
+ const activeDetail=textView==="models"?pinned??initialModel:undefined;
  const channelWorkspace=workspace&&!imagePurpose&&textView==="channels";
  const route=providerRoute?.location;
  const inSetup=route?.step==="add"||route?.step==="setup";
@@ -1366,12 +1408,11 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
  const textModelName=editingText?.model??"";
  const detailName=providerRoute&&editor==="organizations"?opened?.model:activeDetail?.model;
  const detailModel=detailName&&row?listedTextModels(row).find(item=>item.model===detailName):undefined;
- const overviewTextModels=textTests?accountDisplayTextModels:displayedTextModels;
  const draftDetail=!detailModel&&activeDetail&&row?overviewTextModels(row).find(item=>item.draftOnly&&item.model===activeDetail.model):undefined;
  const detailResponses=!!row&&!!detailModel&&isResponsesModel(row,detailModel.model);
  // Never carry a draft price or model across accounts or credential revisions.
  const selectedAccountModel=row&&accountSelection?.connectionId===row.connection.connectionId&&accountSelection.credentialRevision===row.connection.revision?
-   accountDisplayTextModels(row).find(item=>item.model===accountSelection.model):undefined;
+   accountDisplayTextModels(row).find(item=>item.model===accountSelection.model&&inCategory(row,item.model)):undefined;
  const pricingModel=providerRoute&&editor!=="organizations"?(selectedAccountModel?.draftOnly?undefined:selectedAccountModel):detailModel;
  const priceSnapshot=price.data?.revision?.payload.platformPrices;
  const publishedPrices=priceSnapshot?.prices??[];
@@ -1451,28 +1492,8 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   return currency==="CNY"||!!currentExchangeRate(fx,currency,at);
  }
  const missingFX=!!linkedPrice&&!hasExchangeRate(linkedPrice.currency,readTime);
- const textRows=list.data.channels.flatMap(channel=>overviewTextModels(channel).map(model=>({channel,model})));
- const channelLabels=new Map<string,string[]>();
- for(const {connection:channel} of list.data.channels) {
-  const label=modelChannelLabel(channel.channel,channel.registration?.name);
-  const matches=channelLabels.get(label)??[];
-  matches.push(channel.connectionId);
-  channelLabels.set(label,matches);
- }
- function shortChannelNumber(channel:PlatformChannelRow["connection"]) {
-  const label=modelChannelLabel(channel.channel,channel.registration?.name);
-  const matches=channelLabels.get(label)??[];
-  if(matches.length<2)return undefined;
-  const tail=channel.connectionId.slice(-6);
-  const matchingTails=matches.filter(id=>id.slice(-6)===tail).sort();
-  return matchingTails.length>1?`${tail}（${matchingTails.indexOf(channel.connectionId)+1}）`:tail;
- }
- function channelLabel(channel:PlatformChannelRow["connection"]) {
-  const label=modelChannelLabel(channel.channel,channel.registration?.name);
-  const number=shortChannelNumber(channel);
-  if(!number)return label;
-  return `${label} · 渠道尾号 ${number}`;
- }
+ const allRows=list.data.channels.flatMap(channel=>overviewTextModels(channel).map(model=>({channel,model})));
+ const textRows=allRows.filter(({channel,model})=>inCategory(channel,model.model));
  const visibleModels=textRows.filter(({model,channel})=>matchesSearch(modelSearch,model.model,channelLabel(channel.connection)));
  const addChannels=list.data.channels.filter(channel=>channel.connection.enabled&&channel.connection.keyPresent&&canRegisterTextModels(channel)&&
   textRegistrationRows(channel).length<32);
@@ -1536,6 +1557,10 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
   if(selectedModel&&connection&&!matchesSearch(value,selectedModel.model,channelLabel(connection)))setDetail(undefined);
  }
  function listStatus(channel:PlatformChannelRow,model:(typeof textRows)[number]["model"]) {
+  const abilities=platformAbilities(channel,model.model);
+  if(abilities&&channel.connection.enabled&&channel.connection.keyPresent&&(category!=="text"||!abilities.includes("text"))){
+   if(!abilities.includes("text")||category!=="all")return abilityLabel(abilities);
+  }
   const status=modelStatus(channel,model);
   if(!separateAbilitySummary(channel)||!channel.connection.enabled||!channel.connection.keyPresent)return status;
   // This list has only text receipts. Media eligibility is intentionally
@@ -1742,12 +1767,16 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    unavailable={unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)}/>{legacy}</>;
  };
  function renderAbilities(model:string,body:ReactNode,heading?:ReactNode){
+  const capabilities=row&&platformAbilities(row,model);
+  const mediaOnly=category==="vision"||category==="generation"||category==="editing"||
+   !!capabilities?.length&&!capabilities.includes("text");
+  const unavailable=mediaOnly?<>{heading}<p className={styles.modelCard}>当前无法查看此型号的能力详情，请核对账号状态和权限。</p></>:<Fragment key="body">{body}</Fragment>;
   if(!row?.textProvider||!textTests||!member||!connection?.enabled||!connection.keyPresent||
-   !list.data?.canWrite||!id)return <Fragment key="body">{body}</Fragment>;
+   !list.data?.canWrite||!id)return unavailable;
   const origin=selectedModelOrigin(row,model);
-  if(!origin)return <Fragment key="body">{body}</Fragment>;
+  if(!origin)return unavailable;
   return <ModelAbilities key={JSON.stringify([scope,member,id,connection.revision,connection.registration?.revision,model])}
-   scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision}
+   scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision} category={category}
    currency={row.textProvider.currency} provider={connection.provider} model={model} modelVersion={origin.testVersion} heading={heading}
    disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
    renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{body}</ModelAbilities>;
@@ -1851,12 +1880,12 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    </div>}
    <div data-empty={workspace&&!textRows.length||undefined} className={workspace?platformStyles.grid:detailModel?styles.modelWorkspace:styles.form}>
     <div ref={modelList} tabIndex={-1} className={workspace?platformStyles.catalog:styles.modelList}>
-     {workspace&&<><div className={platformStyles.line}><h2>文本模型 <small className={platformStyles.count}>{textRows.length}</small></h2>
+     {workspace&&<><div className={platformStyles.line}><h2>{categoryLabel(category)} <small className={platformStyles.count}>{textRows.length}</small></h2>
       {list.data.canWrite&&addChannels.length>0&&<Button variant="ghost" size="sm" disabled={blocked||inlinePriceEditor} onClick={()=>changeTextView("add")}><Plus size={15} aria-hidden/>添加型号</Button>}</div>
       {textRows.length>0&&(inlinePriceEditor?<p>返回型号后可继续查找。</p>:<ModelSearch value={modelSearch} onChange={changeModelSearch}/>)}</>}
      {workspace&&textRows.length>0&&<Button className={platformStyles.accountPeek} disabled={inlinePriceEditor} variant="link" onClick={()=>changeTextView("channels")}>查看平台服务账号</Button>}
           {!visibleModels.length&&<p role="status">{textRows.length?"未找到匹配的型号或渠道。":!workspace?"还没有可显示的文字模型。请先添加服务账号，再从该账号添加型号。":
-      !list.data.canWrite?"目前没有向你展示的文本型号。":!list.data.channels.length?"添加平台账号后，就能在这里维护型号价格和企业开放范围。":
+      allRows.length?"这个分类下还没有型号。":!list.data.canWrite?"目前没有向你展示的型号。":!list.data.channels.length?"添加平台账号后，就能在这里维护型号价格和企业开放范围。":
        addChannels.length?"为已有账号添加型号后，即可在这里配置价格。":"还没有可以定价的型号。请检查已保存账号的模型状态。"}</p>}
      {visibleModels.map(({channel,model})=>{
       const name=channelLabel(channel.connection);
@@ -1865,28 +1894,29 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
        disabled={inlinePriceEditor} aria-label={model.model+" · "+name} aria-pressed={channel===row&&(detailModel??draftDetail)?.model===model.model}
        onClick={()=>{command.clearFeedback();openDetail(channel,model.model)}}>
        {workspace&&<ProviderMark template={channel.connection.registration?.template} size={24}/>}
-       <span><strong>{model.model}</strong><small>{name}</small></span>
+       <span><strong>{model.model}</strong><small>{name}</small>
+        {workspace&&category==="all"&&status!==abilityLabel(platformAbilities(channel,model.model))&&<small>{abilityLabel(platformAbilities(channel,model.model))}</small>}</span>
        {workspace?<span className={platformStyles.status} data-open={status.startsWith("已开放")}>{status}</span>:
         <span className={styles.modelState}>{status}<small>开放 {model.organizations.length} 家</small></span>}
       </button>;
      })}
-     {workspace&&!textRows.length&&<Button asChild variant="outline"><Link href={providerWorkspaceHref("platform",{step:!list.data.channels.length&&list.data.canWrite?"add":"list"})}
+     {workspace&&!textRows.length&&<Button asChild variant="outline"><Link href={withPlatformServiceType(providerWorkspaceHref("platform",{step:!list.data.channels.length&&list.data.canWrite?"add":"list"}),category)}
        prefetch={false}>{!list.data.channels.length&&list.data.canWrite?"先添加服务账号":"查看平台服务账号"}</Link></Button>}
      {workspace&&!detailModel&&<Link className={panel.link} href={platformModelPricesPath} prefetch={false}>参考价格与汇率</Link>}
     </div>
     {detailModel&&row&&connection&&target?<div className={workspace?platformStyles.detail:styles.form}>
    {workspace?<><button type="button" className={platformStyles.back} disabled={inlinePriceEditor}
-    onClick={()=>{changeTextView("models");focusHeading.current=false;modelList.current?.focus()}}><ArrowLeft size={15} aria-hidden/>返回文本型号</button>
+    onClick={()=>{changeTextView("models");focusHeading.current=false;modelList.current?.focus()}}><ArrowLeft size={15} aria-hidden/>返回型号列表</button>
    <header className={platformStyles.heading}>
     <ProviderMark template={presetTemplate} size={30}/>
     <div><h2 ref={focusTitle} tabIndex={-1}>{detailModel.model}</h2>
-    <p>{channelLabel(connection)} · {modelStatus(row,detailModel)}</p></div>
+    <p>{channelLabel(connection)} · {listStatus(row,detailModel)}</p></div>
     <Button variant="ghost" disabled={inlinePriceEditor} onClick={()=>changeTextView("channels",connection.connectionId)}>
      <Settings2 size={16} aria-hidden/>{overviewTest?"账号设置":"配置与测试"}</Button>
    </header></>:<>
    <h2 ref={focusTitle} tabIndex={-1}>{detailModel.model}</h2>
    <div className={styles.actions}>
-    <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
+    <Button variant="ghost" onClick={()=>changeTextView("models")}>返回型号列表</Button>
     <Button variant="ghost" onClick={()=>changeTextView("channels",connection.connectionId)}>{workspace?"配置与测试":"管理此渠道"}</Button>
    </div>
    <p>{channelLabel(connection)} · {!connection.enabled?"渠道已停用":connection.keyPresent?"服务密钥已保存":"尚未保存服务密钥"}</p>
@@ -1964,34 +1994,34 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
    </>)}
     </div>:draftDetail&&connection?<div className={workspace?platformStyles.detail:styles.form}>
      <h2 ref={focusTitle} tabIndex={-1}>{draftDetail.model}</h2>
-     <p>{channelLabel(connection)} · {modelStatus(row,draftDetail)}</p>
+     <p>{channelLabel(connection)} · {listStatus(row,draftDetail)}</p>
      {renderAbilities(draftDetail.model,<>
      {detailPriceInfo&&<p>{detailPriceInfo}</p>}
      {enterpriseBailian&&enterpriseAccess(draftDetail.model)}
      {textTests?<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{directTextTest(draftDetail.model,false)}</section>:
       <p>当前账号的调用能力尚未核验。这个型号不参与企业选用，不调用模型，也不会产生费用。</p>}
      </>)}
-    </div>:detail?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>
+    </div>:pinned?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>
      :workspace&&visibleModels.length>0?<p role="status">{activeChannelId&&!modelSearch?"该渠道下没有可定价的型号，请从列表中选择。":"请选择要查看的型号。"}</p>:null}
    </div>
   </>:textView==="add"?<>
-   <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
+   <Button variant="ghost" onClick={()=>changeTextView("models")}>返回型号列表</Button>
    {addChannels.length===0&&<p>暂无可继续添加型号的渠道。请先检查或添加渠道。</p>}
    {addChannels.map(channel=><Button key={channel.connection.connectionId} variant="outline" disabled={blocked}
     onClick={()=>openTextModel(channel,Date.now)}>{channelLabel(channel.connection)}</Button>)}
    {workspace?<Button variant="outline" asChild><Link prefetch={false} href={providerWorkspaceHref("platform",{step:"list"})}>管理渠道</Link></Button>:
      <Button variant="outline" onClick={()=>changeTextView("channels")}>管理渠道</Button>}
   </>:providerRoute&&route?.step==="list"?<>
-   <PlatformProviderAccounts headingRef={focusTitle} busy={blocked} addDisabled={!member} onSelect={selectProviderAccount}
+   <PlatformProviderAccounts category={category} onCategoryChange={changePlatformCategory} headingRef={focusTitle} busy={blocked} addDisabled={!member} onSelect={selectProviderAccount}
     onAdd={list.data.canWrite?openCreate:undefined} searchAccount={searchAccount}
     channels={list.data.channels.map(channel=>{
      const entry=channel.connection;
      return {...accountSummary(entry),name:modelChannelLabel(entry.channel,entry.registration?.name),accessibleName:channelLabel(entry),
-      channel:entry.channel,tail:shortChannelNumber(entry),models:[...new Set(accountDisplayTextModels(channel).map(model=>model.model))],
+      channel:entry.channel,tail:shortChannelNumber(entry),models:accountDisplayTextModels(channel).map(({model})=>({name:model,abilities:platformAbilities(channel,model)})),
       imageService:accountImageServices(channel).length>0};
     })}/>
   </>:providerRoute&&row&&connection&&id?<>
-   <PlatformAccountWorkspace key={id+":"+connection.revision} onAccountList={backToProviderList}
+   <PlatformAccountWorkspace category={category} onCategoryChange={changePlatformCategory} key={id+":"+connection.revision} onAccountList={backToProviderList}
     renderDirectTest={model=>directTextTest(model.name,model.hasPrice)} textTests={textTests}
     renderEnterpriseAccess={enterpriseAccess} renderAbilities={renderAbilities}
     renderLocalModelCheck={(model,actions)=>{
@@ -2021,7 +2051,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     selectedModel={selectedAccountModel?.model} renderPrice={renderAccountPrice}
     onSelectModel={model=>{setAddingPrice(false);setAccountSelection({connectionId:id,credentialRevision:connection.revision,model})}}
     onSwitch={selectProviderAccount}
-    models={imageOnly?[]:accountDisplayTextModels(row).map(item=>({name:item.model,bailianDraft:item.bailianDraft,
+    models={imageOnly?[]:accountDisplayTextModels(row).map(item=>({name:item.model,abilities:platformAbilities(row,item.model),bailianDraft:item.bailianDraft,
      status:textTests?listStatus(row,item):undefined,byAbility:textTests&&separateAbilitySummary(row),
      accountVersionChanged:item.bailianDraft&&item.credentialRevision!==connection.revision,
      purposes:row.verifiedPurposes?.find(proof=>proof.model===item.model)?.purposes.map(purpose=>operationLabels[purpose]??"其他文本用途"),
@@ -2066,7 +2096,7 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
       disabled={blocked||!connection.enabled||!connection.keyPresent} onClick={()=>setServiceSetup({id,service})}>配置{platformImageServiceLabel[service]}</Button>)}
     </div>}/>
   </>:<div className={channelWorkspace&&!providerRoute?styles.prototypePlatformGrid:styles.form}>
-   {channelWorkspace&&!providerRoute&&initialTextView==="models"&&<Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>}
+   {channelWorkspace&&!providerRoute&&initialTextView==="models"&&<Button variant="ghost" onClick={()=>changeTextView("models")}>返回型号列表</Button>}
    {channelWorkspace&&(!providerRoute||!row)&&<div className={styles.prototypePlatformList}>
     {!providerRoute&&<strong>服务提供方</strong>}
     {(route?.step==="unavailable"||route?.step==="detail"&&!row)&&<p role="status">这个渠道不在当前范围，请重新选择。</p>}
@@ -2111,14 +2141,14 @@ export function PlatformChannelConfiguration({scope,member,organizations=[],onSa
     {list.data.canWrite&&<>
      {(!preset||textPreset)&&canRegisterHere&&<Button disabled={blocked||!canAddModel} onClick={()=>openTextModel(row,Date.now)}>添加型号</Button>}
      {!preset&&!responsesText&&<Button disabled={blocked||!connection.enabled} onClick={()=>openEdit("publish",row,Date.now)}>设置开放企业与价目</Button>}
-     {workspace?<Button asChild variant="outline"><Link href={providerWorkspaceHref("platform",{step:"detail",connectionId:id})} prefetch={false}>管理此账号</Link></Button>:<>
+     {workspace?<Button asChild variant="outline"><Link href={withPlatformServiceType(providerWorkspaceHref("platform",{step:"detail",connectionId:id}),category)} prefetch={false}>管理此账号</Link></Button>:<>
       {(!preset||presetWritable)&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("rotate",row,Date.now)}>{connection.enabled?"更换服务密钥":"重新填写密钥"}</Button>}
       {connection.enabled&&<Button variant="outline" disabled={command.blocked} onClick={()=>openEdit("disable",row,Date.now)}>停用渠道</Button>}
      </>}
     </>}
    </div>
   </div>:channelWorkspace?null:<>
-    <Button variant="ghost" onClick={()=>changeTextView("models")}>返回文本型号</Button>
+    <Button variant="ghost" onClick={()=>changeTextView("models")}>返回型号列表</Button>
     {list.data.canWrite&&<Button disabled={blocked||!member} onClick={openCreate}>添加平台渠道</Button>}
     {list.data.channels.length===0&&<p>暂无平台渠道。</p>}
     {list.data.channels.map(({connection,publication})=><div className={styles.history} key={connection.connectionId}>

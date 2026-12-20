@@ -47,7 +47,7 @@ describe("one platform settings sidebar",()=>{
   ["","",false],["section=providers&serviceType=editing","?serviceType=editing",true],
   ["section=multimodal","?serviceType=vision",false],["setup=product-images","?serviceType=generation",false],
   ["section=prices&serviceType=vision","?serviceType=vision",false],["section=search","?serviceType=search",false],
-  ["section=chat-features","",false],["serviceType=vision&serviceType=search","",false],
+  ["section=chat-features","?serviceType=text",false],["section=providers&serviceType=unknown","?serviceType=unknown",true],["serviceType=vision&serviceType=search","",false],
  ])("keeps two platform sidebar entries on %s and preserves the contextual return", (query,homeQuery,providers)=>{
   state.query=query;
   render(<ModelSettingsNavigation platform permissions={["listingkit.platform_admin"]}/>);
@@ -95,7 +95,10 @@ describe("one platform settings sidebar",()=>{
   });
   workspace(kind);
   const tabs=within(screen.getByRole("group",{name:"平台服务类型"}));
-  expect(tabs.getAllByRole("button")).toHaveLength(5);
+  expect(tabs.getAllByRole("button")).toHaveLength(7);
+  expect(tabs.getByRole("button",{name:"全部模型"})).toBeVisible();
+  expect(tabs.getByRole("button",{name:"类型待确认"})).toBeVisible();
+  if(kind!=="search")expect(screen.getByText("文本列表")).toBeVisible();
   expect(tabs.getByRole("button",{name,pressed:true})).toBeVisible();
   const service=within(screen.getByRole("article",{name:name+"详情"}));
   expect(await within(service.getByRole("region",{name:line})).findByText(status)).toBeVisible();

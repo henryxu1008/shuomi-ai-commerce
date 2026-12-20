@@ -1,0 +1,147 @@
+package routeconfiguration
+
+import (
+	"context"
+	"slices"
+
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+)
+
+// ModelAbilities is a list filter only. It carries no quote, readiness,
+// test receipt or organization scope and cannot authorize any action.
+type ModelAbilities struct {
+	Model     string   `json:"model"`
+	Abilities []string `json:"abilities"`
+}
+
+type categoryModel struct {
+	target textTestTarget
+	text   bool
+}
+
+func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v PlatformChannelView) []ModelAbilities {
+	c := v.Connection
+	if c.OrganizationID != cred.PlatformOwner || c.Registration == nil {
+		return nil
+	}
+	m := platformAccountMetadata(c)
+	// Both the draft and the historical "text models" collection may hold
+	// image-only IDs. Only an actual text price link or text receipt is evidence.
+	models := []categoryModel{}
+	positions := map[string]int{}
+	verifiedText := func(id string) bool {
+		return slices.Contains(v.VerifiedTextModels, id) || slices.Contains(v.VerifiedOpenAITextProbes, id) ||
+			slices.ContainsFunc(v.VerifiedPurposes, func(e VerifiedPlatformPurpose) bool {
+				return e.Model == id && len(e.Purposes) > 0
+			})
+	}
+	add := func(id, version, source string, text bool) {
+		if i, found := positions[id]; found {
+			models[i].text = models[i].text || text
+			return
+		}
+		positions[id] = len(models)
+		t := textTestTarget{meta: m, registration: c.Registration.Revision, source: source, model: id, version: version}
+		models = append(models, categoryModel{target: t, text: text || verifiedText(id)})
+	}
+	if drafts := v.BailianChatDrafts; drafts != nil {
+		for _, item := range drafts.Models {
+			add(item.Model, item.Version, c.Registration.Template, false)
+		}
+	}
+	if registered := v.RegisteredText; registered != nil {
+		for _, item := range registered.Models {
+			add(item.Model, item.Version, "registered-text", item.PriceID != "")
+		}
+	}
+	if p := v.Publication; p != nil {
+		for _, item := range p.TextModels {
+			add(item.Model, item.Version, c.Registration.Template, item.PriceID != "")
+		}
+	}
+	if c.Registration.Template == cred.OfficialMiniTemplate || c.Registration.Template == cred.CompatibleMiniTemplate {
+		// The fixed model has its own publication, outside TextModels.
+		// The template identifies the ID, never its capabilities.
+		add(miniModel, v.Revision, c.Registration.Template, v.Publication != nil && v.Publication.PriceID != "")
+	}
+	if draft := v.ModelDraft; draft != nil && draft.Saved != nil {
+		add(draft.Saved.Model, draft.Saved.Version, "model-draft", false)
+	}
+	var categories map[string][]string
+	if v.TextProvider != nil {
+		categories = s.modelCategories(ctx, models)
+	}
+	var out []ModelAbilities
+	for _, row := range models {
+		a := categories[row.target.model]
+		if v.TextProvider == nil && row.text {
+			a = []string{"text"}
+		}
+		if len(a) > 0 {
+			out = append(out, ModelAbilities{Model: row.target.model, Abilities: a})
+		}
+	}
+	return out
+}
+
+// Each call is scoped to a single registered account. Only the public,
+// credential-free source documents can be shared across accounts.
+func (s *PlatformChannels) modelCategories(ctx context.Context, models []categoryModel) map[string][]string {
+	out := map[string][]string{}
+	if len(models) == 0 || s.TextTests == nil {
+		return out
+	}
+	m := models[0].target.meta
+	var publication d.ModelAbilityPublication
+	if m.OrganizationID == cred.PlatformOwner {
+		publication, _, _ = currentAbilities(ctx, s.Reader, m.ConnectionID)
+	}
+	ids := make([]string, 0, len(models))
+	for _, row := range models {
+		ids = append(ids, row.target.model)
+	}
+	hints := s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
+	for _, row := range models {
+		t := row.target
+		if t.meta != m || ctx.Err() != nil {
+			continue
+		}
+		h := hints[t.model]
+		if s.DirectoryHint != nil {
+			h = h.Merge(s.DirectoryHint(m.ConnectionID, m.Revision, t.model))
+		}
+		h.Text = h.Text || row.text
+		for _, g := range publication.Grants {
+			if g.Model != t.model {
+				continue
+			}
+			h = h.Merge(DirectoryHint{Generation: g.Ability == "generation", Editing: g.Ability == "editing", Vision: g.Ability == "vision"})
+		}
+		// A matching local success can classify an item even after restart.
+		// This preliminary evidence does not prove that current pricing or
+		// publication still allows use. The detail operation checks both.
+		proof := func(kind string) bool {
+			if s.TextTests.ledger == nil {
+				return false
+			}
+			p, e := s.TextTests.abilityProof(ctx, s.withAbility(t, kind), nil)
+			return e == nil && p != ""
+		}
+		if m.Provider == "openai" || m.Provider == "bailian" {
+			h.Vision = h.Vision || proof("vision")
+		}
+		if m.Provider == "openai" || m.Provider == "bailian" || ai.PresetImageProvider(m.Provider) {
+			h.Generation = h.Generation || proof("generation")
+			h.Editing = h.Editing || proof("editing")
+		}
+		if m.OwnedGRSaiImageAccount() {
+			h.Text, h.Vision = false, false
+		} else {
+			h.Text = h.Text || proof("")
+		}
+		out[t.model] = directoryAbilities(h.Text, h.Vision, h.Generation, h.Editing)
+	}
+	return out
+}

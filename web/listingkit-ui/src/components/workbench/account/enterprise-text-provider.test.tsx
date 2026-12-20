@@ -32,6 +32,92 @@ it("keeps the draft version on rotation and uses current proof only on an enable
  ])expect(managedChannels.safeParse(invalid).success).toBe(false);
 });
 
+it("accepts the shared per-model abilities only once each, separately from readiness",()=>{
+ const parse=(abilities:string[])=>managedChannels.safeParse({...list,textProviders:{[connectionId]:{
+  ...provider,models:[{...entry,abilities}],
+ }}}).success;
+ expect(parse(["text","vision","generation","editing"])).toBe(true);
+ expect(parse([])).toBe(true);
+ expect(parse(["generation","generation"])).toBe(false);
+ expect(parse(["search"])).toBe(false);
+});
+
+it.each([true,false])("filters enterprise account and model detail by ability, including the direct model page (directory %s)",async directory=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),next="future-mixed",unknown="future-other",version="version-3";
+ const models=[{...entry,abilities:["text"]},{...entry,model:unknown,version:"version-2",abilities:[]},
+  {...entry,model:next,version,abilities:["text","generation","editing"]}];
+ const read=vi.fn<(url:string,init?:RequestInit)=>Promise<Response>>(async url=>{
+  if(url.endsWith("/managed-channels"))return Response.json({...list,textProviders:{[connectionId]:{...provider,revision:version,models}}});
+  const name=new URL(url,"https://example.invalid").searchParams.get("model");
+  return Response.json({organizationId,actorId:scope.userId,memberId,connectionId,model:name,
+   modelVersion:models.find(m=>m.model===name)?.version,credentialRevision:"1",revision:"NONE",text:true,
+   abilities:name===next?["generation","editing"].map(ability=>({ability,verified:false,organizations:[],imageMicros:120000,currency:"CNY"})):[]});
+ });
+ vi.stubGlobal("fetch",read);
+ render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+  directoryOrganization={directory?"企业甲":undefined} providerWorkspace={!directory} activeChannelId={directory?undefined:connectionId}
+  blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:/^图片编辑/}));
+ if(directory)await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
+ expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试图片生成"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(screen.queryByRole("article",{name:model})).toBeNull();
+ expect(screen.queryByRole("article",{name:unknown})).toBeNull();
+ await user.click(screen.getByRole("button",{name:/^图片生成/}));
+ expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试图片编辑"})).toBeNull();
+ await user.click(screen.getByRole("button",{name:/^类型待确认/}));
+ expect(await screen.findByRole("article",{name:unknown})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+ expect(screen.queryByRole("article",{name:next})).toBeNull();
+ expect(read.mock.calls.every(([url,init])=>(init?.method??"GET")==="GET"&&(/managed-channels$/.test(url)||url.includes("/abilities?")))).toBe(true);
+});
+
+it("keeps a pending editing receipt bound to its own ability and account across category and account switches",async()=>{
+ const client=new QueryClient();clients.push(client);
+ const user=userEvent.setup(),other="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d2";
+ const image="future-art",abilities=["generation","editing"];
+ const images={...provider,models:[{...entry,model:image,abilities}]};
+ const second={...connection,connectionId:other,registration:{...registration,connectionId:other,name:"第二账号"}};
+ const key=crypto.randomUUID(),slot=JSON.stringify(["enterprise-editing-test",organizationId,scope.userId,memberId,connectionId,"1",image,entry.version]);
+ localStorage.setItem(slot,key);
+ const requests:string[]=[];
+ vi.stubGlobal("fetch",async(url:string,init?:RequestInit)=>{
+  requests.push((init?.method??"GET")+" "+url);
+  if(url.endsWith("/managed-channels"))return Response.json({...list,channels:[connection,second],textProviders:{[connectionId]:images,[other]:images}});
+  const target={organizationId,actorId:scope.userId,memberId,connectionId:url.includes(other)?other:connectionId,model:image,modelVersion:entry.version,credentialRevision:"1"};
+  if(url.includes("/abilities?"))return Response.json({...target,revision:"NONE",text:false,
+   abilities:abilities.map(ability=>({ability,verified:false,organizations:[],imageMicros:120000,currency:"CNY"}))});
+  return Response.json({organizationId,actorId:scope.userId,memberId,requestKey:key,result:{connectionId,model:image,
+   modelVersion:entry.version,credentialRevision:"1",ability:"editing",status:"unknown",reason:"not-recorded"}});
+ });
+ const initial=window.location.href;
+ try{
+  render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
+   providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
+  await user.click(await screen.findByRole("button",{name:"图片生成"}));
+  expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  await user.click(screen.getByRole("button",{name:"图片编辑"}));
+  expect(await screen.findByRole("button",{name:"查看图片编辑测试结果"})).toBeVisible();
+  const selector=screen.getByRole("combobox",{name:"选择企业渠道"});
+  await user.selectOptions(selector,other);
+  expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  await user.selectOptions(selector,connectionId);
+  const recover=await screen.findByRole("button",{name:"查看图片编辑测试结果"});
+  expect(requests.filter(url=>url.includes("text-test"))).toEqual([]);
+  await user.click(recover);
+  expect(await screen.findByText(/暂未查到原请求/)).toBeVisible();
+  expect(requests.filter(url=>url.includes("text-test"))).toEqual([
+   "GET /api/model-route-pricing/managed-channels/"+connectionId+"/text-test?model="+image+"&requestKey="+key+"&ability=editing",
+  ]);
+  expect(localStorage.getItem(slot)).toBe(key);
+ }finally{window.history.replaceState(null,"",initial)}
+});
+
 function setup({create=false,permitted=true,unknown=false,vision=false}={}){
  const client=new QueryClient();clients.push(client);
  let saved=!create,added=!create,ready=false;

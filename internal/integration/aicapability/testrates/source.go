@@ -42,15 +42,17 @@ const untieredInputLimit int64 = 1_000_000_000
 // Keep a tentative parser result private until the entire observation
 // (including the model page and the final authorization check) is valid.
 type priceScope struct {
+	inputs     openAIInputs
 	maxInput   int64
 	sharedMode bool
 	vision     bool
 }
 
 type book struct {
+	openAIInputs map[string]openAIInputs
 	images       imageDirectory
 	fetching     sync.Mutex
-	mediaSheet   []byte // Public price document only. Protected by fetching.
+	mediaSheet   []byte // Immutable public document. Writers hold fetching and mu.
 	mediaAt      time.Time
 	mu           sync.RWMutex
 	rows         map[string]Observation
@@ -133,6 +135,7 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	delete(b.openAIInputs, model)
 	for k, old := range b.rows {
 		if old.PublicModel == model && old.Detail != digest {
 			delete(b.rows, k)
@@ -192,7 +195,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		if why != "" {
 			return r, why
 		}
-		b.mediaSheet, b.mediaAt = doc, start
+		b.keepSheet(doc, start)
 	}
 	r.Document = sha256.Sum256(doc)
 	b.reset(r.Document)
@@ -276,6 +279,12 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		return r, "price-unavailable"
 	}
 	r.EnterpriseMaxInput, r.EnterpriseSharedMode = scope.maxInput, scope.sharedMode
+	if scope.inputs.snapshot != "" {
+		if b.openAIInputs == nil {
+			b.openAIInputs = make(map[string]openAIInputs)
+		}
+		b.openAIInputs[r.PublicModel] = scope.inputs
+	}
 	b.rows[rateKey(model, ability)] = r
 	return r, ""
 }

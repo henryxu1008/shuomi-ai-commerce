@@ -11,6 +11,7 @@ import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {fixedProviderModel} from "./provider-models";
 import {ServiceSummary} from "./provider-directory";
+import {ModelCategoryFilter,matchesCategory,type ModelCategory} from "./model-category";
 import styles from "./common-model-providers.module.css";
 import platformUI from "./platform-provider-directory.module.css";
 
@@ -132,25 +133,38 @@ function directoryProvider(channel:ManagedConnection) {
  return {name:preset?.[1]??provider?.name??"自有渠道",image:provider?.tags.includes("商品生图"),preset:!!preset};
 }
 
-export function ProviderAccountSummary({channel:c,textProvider}:{channel:ManagedConnection;textProvider?:EnterpriseTextProvider}){
+export function ProviderAccountSummary({channel:c,textProvider,matching}:{channel:ManagedConnection;textProvider?:EnterpriseTextProvider;matching?:number}){
  const {name,image,preset}=directoryProvider(c);
  return <>
   <span className={styles.heading}><ProviderMark template={c.registration?.template} size={30}/>
     <span><strong>{c.registration?.name??"未命名渠道"}</strong><small>{name} · {textProvider?"型号与能力":image?"商品生图":"文本模型"}</small></span>
     <ChevronRight size={18} aria-hidden/></span>
   <span className={styles.status}><span><KeyRound size={14} aria-hidden/>{!c.enabled?"已停用":c.keyPresent?"密钥已保存":"尚未保存密钥"}</span>
-    <span>{textProvider?"已添加 "+textProvider.models.length+" 个型号 · 按能力查看测试结果":
+    <span>{matching!==undefined?"符合分类 "+matching+" 个型号":textProvider?"已添加 "+textProvider.models.length+" 个型号 · 按能力查看测试结果":
      image?"在商品图片中选用":preset?"模型尚未核验":c.models.length?"已关联文本模型":"待关联文本模型"}</span></span>
  </>;
 }
 
-export function ProviderDirectory({organization,channels,disabled,add,select,query,onQuery,addRef,overviewLink=false,searchHref,textProviders}:{
+export function ProviderDirectory({organization,channels,disabled,add,select,query,onQuery,addRef,overviewLink=false,searchHref,textProviders,bindings,category,onCategoryChange}:{
  textProviders?:Record<string,EnterpriseTextProvider>;
+ bindings:readonly {connectionId:string;template:string;enabled:boolean}[];
+ category:ModelCategory;onCategoryChange:(category:ModelCategory)=>void;
  organization:string;channels:ManagedConnection[];disabled:boolean;add?:()=>void;select:(id:string)=>void;
  query:string;onQuery:(query:string)=>void;addRef:Ref<HTMLButtonElement>;overviewLink?:boolean;searchHref?:string;
 }){
- const entries=channels.filter(channel=>[channel.registration?.name,directoryProvider(channel).name,channel.account]
-  .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+ const accounts=channels.map(channel=>{
+  const {connectionId,registration}=channel;
+  const models=(textProviders?.[connectionId]?.models??[]).map(({model,abilities})=>({model,abilities}));
+  // A fixed binding is a text fact. The connection's generic catalog is not.
+  if((registration?.template==="openai-mini-v1"||registration?.template==="openai-compatible-mini-v1")&&
+   bindings.some(binding=>binding.enabled&&binding.connectionId===connectionId&&binding.template===registration.template)&&
+   !models.some(item=>item.model===openAIQueryModel))models.push({model:openAIQueryModel,abilities:["text"]});
+  return {channel,models};
+ });
+ const entries=accounts.map(({channel,models})=>({channel,matching:models.filter(m=>matchesCategory(m.abilities,category))}))
+  .filter(({channel,matching})=>(category==="all"||matching.length)&&
+   [channel.registration?.name,directoryProvider(channel).name,channel.account,...matching.map(item=>item.model)]
+   .join(" ").toLowerCase().includes(query.trim().toLowerCase()));
  return <section className={styles.page} data-provider-page="">
   {overviewLink&&<Link className={styles.back} href={modelServicesPath} prefetch={false}><ArrowLeft size={15}/>模型与服务</Link>}
   <header className={styles.header}>
@@ -159,12 +173,13 @@ export function ProviderDirectory({organization,channels,disabled,add,select,que
     {add&&<button ref={addRef} className={styles.primary} type="button" disabled={disabled} onClick={add}><Plus size={17}/>添加提供方</button>}
    </div>
   </header>
-  <Filter label="查找渠道" placeholder="查找渠道名称、提供方或账号备注" value={query} onChange={onQuery}/>
-  {entries.length?<div className={styles.accounts}>{entries.map(channel=>
+  <ModelCategoryFilter value={category} onChange={onCategoryChange} items={accounts.flatMap(account=>account.models.map(m=>m.abilities))}/>
+  <Filter label="查找渠道" placeholder="查找渠道名称、型号、提供方或账号备注" value={query} onChange={onQuery}/>
+  {entries.length?<div className={styles.accounts}>{entries.map(({channel,matching})=>
     <button type="button" key={channel.connectionId} className={styles.account} onClick={()=>select(channel.connectionId)}>
-     <ProviderAccountSummary channel={channel} textProvider={textProviders?.[channel.connectionId]}/>
+     <ProviderAccountSummary channel={channel} textProvider={textProviders?.[channel.connectionId]} matching={category==="all"?undefined:matching.length}/>
     </button>)}</div>:<p role="status" className={styles.panel}>{channels.length?"没有找到匹配的渠道。":"尚未添加自有渠道。"}</p>}
-  {searchHref&&<Link className={styles.button} href={searchHref} prefetch={false}>管理企业 Brave 搜索账号<ChevronRight size={16} aria-hidden/></Link>}
+  {searchHref&&category==="all"&&<Link className={styles.button} href={searchHref} prefetch={false}>管理企业 Brave 搜索账号<ChevronRight size={16} aria-hidden/></Link>}
   <p className={styles.note}><Info size={17}/>{add?"保存密钥不等于启用模型。符合该用途条件后，可到「模型配置」选择。":"当前无法保存账号，请核对权限或联系维护人员。"}</p>
  </section>;
 }
