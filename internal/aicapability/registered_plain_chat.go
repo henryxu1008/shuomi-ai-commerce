@@ -13,7 +13,7 @@ import (
 const (
 	RegisteredPlainChatPolicy       = "registered-plain-chat-completions-v1"
 	RegisteredPlainResponsesPolicy  = "registered-plain-openai-responses-v1"
-	RegisteredPlainChatPrompt       = "registered-plain-roles-v1"
+	RegisteredPlainChatPrompt       = "registered-plain-roles-v2"
 	RegisteredPlainChatOutput       = "registered-plain-text-v1"
 	RegisteredPlainChatAllocationV1 = "registered-plain-chat-tokens-v1"
 	RegisteredPlainChatInputCap     = 16384
@@ -46,6 +46,15 @@ func ValidRegisteredPlainChatModel(model string) bool {
 }
 
 func (p ModelProfile) RegisteredPlainChatProfile() bool {
+	return p.PromptVersion == RegisteredPlainChatPrompt && p.registeredPlainChatSnapshot()
+}
+
+// Frozen receipts can be inspected after a prompt update. Only the current
+// profile is eligible for a new quote, dispatch or conversation window.
+func (p ModelProfile) registeredPlainChatSnapshot() bool {
+	if p.PromptVersion != RegisteredPlainChatPrompt && p.PromptVersion != "registered-plain-roles-v1" {
+		return false
+	}
 	const secretPrefix = "channel-credential-v1:"
 	_, digestErr := hex.DecodeString(p.EndpointIdentityDigest)
 	ref, ok := strings.CutPrefix(p.CredentialVersion, secretPrefix)
@@ -54,7 +63,7 @@ func (p ModelProfile) RegisteredPlainChatProfile() bool {
 	if p.AdapterPolicyVersion == RegisteredPlainResponsesPolicy {
 		protocolOK = p.hasRegisteredOfficialEndpoint()
 	}
-	return protocolOK && p.PromptVersion == RegisteredPlainChatPrompt && p.OutputSchemaVersion == RegisteredPlainChatOutput &&
+	return protocolOK && p.OutputSchemaVersion == RegisteredPlainChatOutput &&
 		p.AdapterKind == "openai-compatible" && (p.hasRegisteredOfficialEndpoint() || p.ProviderID == "openai-compatible") &&
 		p.BillingMode == ModelUsageOnly && p.UsageMappingVersion == ReferenceTextTotalsV1 &&
 		IsScopedCommandID("um-", p.ClientName) && IsScopedCommandID("uc-", p.ConnectionID) && ValidRegisteredPlainChatModel(p.ModelID) &&
@@ -95,6 +104,11 @@ func RegisteredPlainChatBudget(tokens int64) TextBudgetRequest {
 
 // Keep only exact registered owner, model and credential history across an explicit protocol change.
 func (p ModelProfile) AcceptsPlainReplyHistory(prior ModelProfile) bool {
+	// A retired registered profile must never match a Mini's empty history key.
+	if RegisteredPlainReplyPolicy(prior.AdapterPolicyVersion) && !prior.RegisteredPlainChatProfile() ||
+		RegisteredPlainReplyPolicy(p.AdapterPolicyVersion) && !p.RegisteredPlainChatProfile() {
+		return false
+	}
 	if p.hasOwnedTextBinding() || prior.hasOwnedTextBinding() {
 		return p.OwnedEnterpriseText() && p == prior
 	}

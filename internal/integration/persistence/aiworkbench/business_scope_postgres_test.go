@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 )
 
@@ -22,6 +23,23 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
 	scope := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
 	c, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{Selection: &aiworkbench.ScopeSelection{Kind: "general"}, MemberID: "member-a"}, &scope, nil)
+	require.NoError(t, err)
+	// History is admitted only for decodable snapshots from the same route.
+	// The generic planner fixture supplies an opaque placeholder.
+	profile := aicapability.ModelProfile{
+		BillingMode: aicapability.ModelUsageOnly, ClientName: aicapability.ScopedCommandID("um-", "test", "org-a", "actor-a", "model"),
+		ConnectionID: aicapability.ScopedCommandID("uc-", "test", "org-a", "actor-a", "model"),
+		ProviderID:   "openai-compatible", AdapterKind: "openai-compatible", ModelID: "fixture-chat",
+		EndpointIdentityDigest: strings.Repeat("a", 64), CredentialVersion: "channel-credential-v1:" + strings.Repeat("b", 64),
+		RoutingPolicyVersion: "test", AdapterPolicyVersion: aicapability.RegisteredPlainChatPolicy,
+		PromptVersion: aicapability.RegisteredPlainChatPrompt, OutputSchemaVersion: aicapability.RegisteredPlainChatOutput,
+		UsageMappingVersion: aicapability.ReferenceTextTotalsV1, MaximumPromptTokens: aicapability.RegisteredPlainChatInputCap,
+		MaximumCompletionTokens: aicapability.RegisteredPlainChatOutputCap, MaximumInputBytes: aicapability.RegisteredPlainChatWireCap,
+		MaximumOutputBytes: aicapability.RegisteredPlainChatResponseCap, DeadlineBound: aicapability.RegisteredPlainChatDeadline,
+	}
+	task := aicapability.TextTaskBudget{Tokens: profile.MaximumPromptTokens + profile.MaximumCompletionTokens, ModelCalls: 1}
+	raw, err := (aicapability.TextProfileSnapshot{Profile: profile, AllocationVersion: aicapability.RegisteredPlainChatAllocationV1,
+		Budget: aicapability.RegisteredPlainChatBudget(task.Tokens), TaskBudget: task}).Encode()
 	require.NoError(t, err)
 	send := func(text, member string, skill bool) aiworkbench.PlanningCommand {
 		t.Helper()
@@ -36,6 +54,7 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 			p.MemberID = member
 			p.FrozenScope = &aiworkbench.FrozenScope{Owner: owner, ConversationID: c.ID, MemberID: member, Scope: scope}
 			if !skill {
+				p.ModelProfile = raw
 				p.HistoryStartSequence = h[0].Sequence
 			}
 			return p, err
@@ -130,6 +149,28 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	hints, err = store.PlainSuggestions(ctx, owner, c.ID, member, ids)
 	require.NoError(t, err)
 	require.Empty(t, hints)
+	// An earlier registered prompt remains readable when inspecting the
+	// conversation for product dependencies, without dispatching it again.
+	c, _, err = store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{Selection: &aiworkbench.ScopeSelection{Kind: "general"}, MemberID: member}, &scope, nil)
+	require.NoError(t, err)
+	registered := send("who are you?", member, false)
+	finish(registered, "prior reply", false)
+	require.NoError(t, db.Exec(`UPDATE ai_workbench.commands SET planner_model_profile =
+		jsonb_set(planner_model_profile,'{Profile,PromptVersion}','"registered-plain-roles-v1"')
+		WHERE idempotency_key=?`, registered.IdempotencyKey).Error)
+	deps, err := store.ProductDependencies(ctx, owner, c.ID, registered.SourceSequence+1)
+	require.NoError(t, err)
+	require.Empty(t, deps)
+	replayed, found, err := store.ReplayCommand(ctx, owner, c.ID, registered.IdempotencyKey, aiworkbench.MessageInput{PlainReply: aiworkbench.PlainReplyVersion, Content: "who are you?"})
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, aiworkbench.PlanningComplete, replayed.State)
+	require.Equal(t, []string{"new question"}, contents(send("new question", member, false)))
+	require.NoError(t, db.Exec(`UPDATE ai_workbench.commands SET planner_model_profile =
+		jsonb_set(planner_model_profile,'{Profile,PromptVersion}','"invalid"')
+		WHERE idempotency_key=?`, registered.IdempotencyKey).Error)
+	_, err = store.ProductDependencies(ctx, owner, c.ID, registered.SourceSequence+1)
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
 }
 
 func TestTextSkillReplyKeepsExactVersionAndOriginalReceipt(t *testing.T) {

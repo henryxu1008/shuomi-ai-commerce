@@ -4,7 +4,10 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -57,6 +60,92 @@ func TestPlainReplyClosedAnswer(t *testing.T) {
 func TestPlainReplyHTTP(t *testing.T) {
 	exercisePlainReplyHTTP(t, nil)
 }
+
+func TestPlainReplySixTurnIdentity(t *testing.T) {
+	turns := plainIdentityTurns()
+	type wire struct {
+		Messages []aicapability.PlainReplyMessage
+		Format   json.RawMessage `json:"response_format"`
+		Tools    json.RawMessage
+	}
+	sent := make(chan wire, len(turns))
+	startIsolatedChatPostgres(t)
+	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
+		plainReply: true,
+		transport: func(t *testing.T, calls *atomic.Int32) http.RoundTripper {
+			return acquisitionHTTPTransport(func(req *http.Request) (*http.Response, error) {
+				i := int(calls.Add(1)) - 1
+				if i >= len(turns) || req.URL.Path != "/v1/chat/completions" {
+					return nil, fmt.Errorf("unexpected dispatch %d to %s", i+1, req.URL.Path)
+				}
+				var body wire
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+					return nil, err
+				}
+				sent <- body
+				content, err := json.Marshal(map[string]any{"answer": turns[i].Assistant, "listingRequest": false, "revisionHint": "none"})
+				if err != nil {
+					return nil, err
+				}
+				res := httptest.NewRecorder()
+				res.Header().Set("Content-Type", "application/json")
+				_, err = fmt.Fprintf(res, `{"id":"fixture","model":%q,"choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, aicapability.SingleImageMiniModel, content)
+				return res.Result(), err
+			})
+		},
+		exercise: func(t *testing.T, ctx context.Context, _ *acquisitionHTTPFixture, app *aiWorkbenchApplication, server *httptest.Server, _ *collection.Service, calls, plans *atomic.Int32) {
+			call := func(method, path, key, body string) []byte {
+				code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+				require.NoError(t, err)
+				require.Equal(t, http.StatusOK, code, string(raw))
+				return raw
+			}
+			var created struct{ Conversation aiworkbench.Conversation }
+			create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			require.NoError(t, json.Unmarshal(call("POST", workbenchChatBase, uuid.NewString(), create), &created))
+			path := workbenchChatBase + "/" + created.Conversation.ID
+			want := []aicapability.PlainReplyMessage{{Role: "system", Content: plainReplySystem}}
+			for i, turn := range turns {
+				key := uuid.NewString()
+				body, err := json.Marshal(map[string]string{"plainReply": aiworkbench.PlainReplyVersion, "content": turn.User})
+				require.NoError(t, err)
+				receipt := call("POST", path+"/messages", key, string(body))
+				require.Contains(t, string(receipt), `"state":"COMPLETE"`)
+				require.JSONEq(t, string(receipt), string(call("POST", path+"/messages", key, string(body))))
+				require.EqualValues(t, i+1, calls.Load())
+				require.Len(t, sent, 1)
+				got := <-sent
+				want = append(want, aicapability.PlainReplyMessage{Role: "user", Content: turn.User})
+				require.Equal(t, want, got.Messages)
+				require.Contains(t, got.Messages[0].Content, "硕米智能引擎")
+				require.NotContains(t, got.Messages[0].Content, "OpenAI")
+				require.Empty(t, got.Tools)
+				require.JSONEq(t, aicapability.PlainReplyFormat, string(got.Format))
+				cmd, err := app.store.GetCommand(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+				require.NoError(t, err)
+				usage, err := app.agent.config.Ledger.ReadModelInvocation(ctx, "B", cmd.PlannerInvocationID)
+				require.NoError(t, err)
+				raw, err := json.Marshal(got.Messages)
+				require.NoError(t, err)
+				hash := sha256.Sum256(raw)
+				require.Equal(t, hex.EncodeToString(hash[:]), usage.PromptHash)
+				require.Equal(t, aicapability.PlainReplyPrompt, usage.PromptVersion)
+				require.Equal(t, cmd.InputHash, usage.InputHash)
+				require.Empty(t, usage.BusinessTaskID)
+				want = append(want, aicapability.PlainReplyMessage{Role: "assistant", Content: turn.Assistant})
+			}
+			var view struct {
+				Messages  []aiworkbench.Message
+				Proposals []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(call("GET", path, "", ""), &view))
+			require.Len(t, view.Messages, len(turns)*2)
+			require.Empty(t, view.Proposals)
+			require.Zero(t, plans.Load())
+		},
+	})
+}
+
 func exercisePlainReplyHTTP(t *testing.T, platform *governed.OrganizationRouteResolver) {
 	exercisePlainProvider(t, platform, "")
 }
