@@ -55,6 +55,10 @@ const stateLabels:Record<string,string>={ADMITTED:"等待保存",OBJECT_STORED:"
 const reasons:Record<string,string>={UPLOAD_INCOMPLETE:"上传未完成，请重试原上传。",OBJECT_INTEGRITY_FAILURE:"文件校验失败，请重新上传。",CORRUPT_OR_UNSUPPORTED_DOCUMENT:"文件损坏或无法解析，请重新上传。",DOCUMENT_TYPE_MISMATCH:"文件内容与格式不符。",NO_EXTRACTABLE_TEXT:"未提取到正文；扫描件不支持 OCR。",PARSER_RETRIES_EXHAUSTED:"解析服务多次失败，请重新上传。",PARSER_UNAVAILABLE:"解析服务暂时不可用。",TEXT_TRUNCATED:"正文超过 2 MiB，已保留前部分。",INCOMPLETE_EXTRACTION:"部分内容未能完整提取，请检查预览。"};
 function date(value:string){return new Date(value).toLocaleString("zh-CN",{year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit"});}
 type Intent={path:string;init:RequestInit;key:string;unconfirmed?:boolean};
+type ReplacementTarget = {id:string; version:number; revisionId?:string};
+function processingRevision(source:KnowledgeSource) {
+ return !!source.latestRevision && ["ADMITTED","OBJECT_STORED","PROCESSING"].includes(source.latestRevision.state);
+}
 function isAuthorityFailure(error:unknown):error is KnowledgeError{return error instanceof KnowledgeError && ([401,403].includes(error.status) || ["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(error.code));}
 function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) {
  const client=useQueryClient(),context=useWorkbenchContext();
@@ -63,7 +67,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  // server still authorizes every write with a fresh organization grant.
  const canManage=context.permissions.includes("workbench.knowledge.manage");
  const canRead=context.permissions.includes("workbench.knowledge.read");
- const [page,setPage]=useState(1),[name,setName]=useState(""),[editing,setEditing]=useState(false),[file,setFile]=useState<File|null>(null),[sourceName,setSourceName]=useState(""),[replacement,setReplacement]=useState<KnowledgeSource|null>(null),[preview,setPreview]=useState<KnowledgeSource|null>(null),[intent,setIntent]=useState<Intent|null>(null),[message,setMessage]=useState("");
+ const [page,setPage]=useState(1),[name,setName]=useState(""),[editing,setEditing]=useState(false),[file,setFile]=useState<File|null>(null),[sourceName,setSourceName]=useState(""),[preview,setPreview]=useState<KnowledgeSource|null>(null),[intent,setIntent]=useState<Intent|null>(null),[message,setMessage]=useState("");
+ const [replacement,setReplacement]=useState<ReplacementTarget|null>(null);
  const fileInput=useRef<HTMLInputElement>(null);
  const clearFile=()=>{setFile(null);if(fileInput.current)fileInput.current.value="";};
  const key=["knowledge",scope.userId,scope.organizationId];
@@ -84,7 +89,14 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const result=await read("knowledge-bases/"+baseId+"/sources",sourcesSchema,signal);
  if(result.items.some(source=>source.knowledgeBaseId!==baseId))throw new KnowledgeError("INVALID_UPSTREAM_RESPONSE");return result;
  },enabled:readable && !!baseId && base.data?.state==="ACTIVE",retry:false,gcTime:0,refetchInterval:5000});
- const currentPreview=!sources.error && preview ? sources.data?.items.find(s=>s.id===preview.id && s.state==="ACTIVE" && s.currentReadableRevision?.id===preview.currentReadableRevision?.id) : undefined;
+ const active=base.data?.state==="ACTIVE";
+ const currentSources=readable && active && !base.error && !sources.error ? sources.data?.items : undefined;
+ const currentPreview=preview ? currentSources?.find(s=>s.id===preview.id && s.state==="ACTIVE" && s.currentReadableRevision?.id===preview.currentReadableRevision?.id) : undefined;
+ // Keep replacement mode even if the target disappears. A pending retry owns its original request.
+ const currentReplacement=replacement && currentSources?.find(source=>
+  source.id===replacement.id && source.version===replacement.version &&
+  source.latestRevision?.id===replacement.revisionId && source.state==="ACTIVE" && !processingRevision(source)
+ );
  const text=useQuery({queryKey:[...readKey,"preview",currentPreview?.id,currentPreview?.currentReadableRevision?.id],queryFn:async({signal})=>{
  const revision=currentPreview!.currentReadableRevision!.id;
  const result=await read("knowledge-sources/"+currentPreview!.id+"/revisions/"+revision+"/preview",previewSchema,signal);
@@ -103,13 +115,18 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  if(busy || !canManage)return;const id=crypto.randomUUID();const headers:Record<string,string>={"Idempotency-Key":id};if(version)headers["If-Match"]='"'+version+'"';if(typeof body==="string")headers["Content-Type"]="application/json";
  const command={path,init:{method,headers,body},key:id};setIntent(command);setMessage("");mutation.mutate(command);
  };
- const selectedCount=sources.data?.items.filter(s=>s.state==="ACTIVE").length??0;
+ const selectedCount=currentSources?.filter(s=>s.state==="ACTIVE").length;
+ const canAdd=selectedCount!==undefined && selectedCount<4;
+ const uploadName=replacement ? currentReplacement?.name : sourceName;
+ const uploadDisabled=busy || uploadName===undefined || (!replacement && !canAdd);
  const upload=()=>{
- if(!file || !baseId || file.size===0 || file.size>maxUploadFileBytes)return;
- const body=new FormData();body.set("name",(replacement?.name??sourceName).trim());body.set("file",file);
+ if(uploadDisabled || !file || !baseId || file.size===0 || file.size>maxUploadFileBytes)return;
+ const body=new FormData();
+ body.set("name",uploadName.trim());
+ body.set("file",file);
  run(replacement?"knowledge-sources/"+replacement.id+"/revisions":"knowledge-bases/"+baseId+"/sources","POST",body,replacement?.version);
  };
- const active=base.data?.state==="ACTIVE";
+
  const listError=!baseId && list.error, detailError=baseId && base.error;
  const notice=message?<Card className="knowledge-notice" role={mutation.isError?"alert":"status"}><p>{message}</p>{intent && !mutation.isPending && readable?<Button onClick={()=>mutation.mutate(intent)}>重试同一次操作</Button>:null}</Card>:null;
  const refreshAccess=async()=>{const next=await context.retry();if(next?.user.id===scope.userId && next.effectiveOrganizationId===scope.organizationId){setReadAttempt(value=>value+1);setAuthorityError(null);}};
@@ -136,14 +153,15 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  {base.data && !active?<ConsoleState kind="unavailable" title="知识库已停用">资料正文已停止读取。</ConsoleState>:null}
  {base.data && canManage?<OriginalFileHistory baseId={baseId} active={active} scope={scope} readKey={readKey}
  onAuthorityError={error=>{if(isAuthorityFailure(error))setAuthorityError(error);}} />:null}
- {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">有效资料 {selectedCount}/4 · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用知识库后将无法读取资料正文，且无法恢复。是否继续？"))run("knowledge-bases/"+baseId+"/disable","POST",undefined,base.data!.version);}}>停用知识库</Button><Button disabled={busy || selectedCount>=4 || sources.isPending || !!sources.error} onClick={()=>{setReplacement(null);clearFile();setEditing(false);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
- {canManage?<div className="knowledge-upload"><label htmlFor="knowledge-upload">{replacement?"替换："+replacement.name:"上传新资料"}</label><input id="knowledge-upload" ref={fileInput} type="file" accept=".txt,.md,.markdown,.pdf,.docx" disabled={busy || (!replacement && selectedCount>=4)} onChange={e=>{const selected=e.target.files?.[0]??null;setFile(selected);if(!replacement)setSourceName([...selected?.name??""].slice(0,120).join(""));}} />
+ {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">{selectedCount===undefined?"有效资料数量待确认":`有效资料 ${selectedCount}/4`} · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用知识库后将无法读取资料正文，且无法恢复。是否继续？"))run("knowledge-bases/"+baseId+"/disable","POST",undefined,base.data!.version);}}>停用知识库</Button><Button disabled={busy || !canAdd} onClick={()=>{setReplacement(null);clearFile();setEditing(false);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
+ {canManage?<div className="knowledge-upload"><label htmlFor="knowledge-upload">{currentReplacement?"替换："+currentReplacement.name:replacement?"替换资料":"上传新资料"}</label><input id="knowledge-upload" ref={fileInput} type="file" accept=".txt,.md,.markdown,.pdf,.docx" disabled={uploadDisabled} onChange={e=>{const selected=e.target.files?.[0]??null;setFile(selected);if(!replacement)setSourceName([...selected?.name??""].slice(0,120).join(""));}} />
+ {replacement && !currentReplacement && !busy?<p className="knowledge-reason" role="status">原资料已更新或暂时无法替换。请核对列表后重新选择资料，或取消替换。</p>:null}
  {!replacement?<><label htmlFor="knowledge-source-name">资料名称</label><Input id="knowledge-source-name" disabled={busy} value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="最多 120 个字符" /></>:null}
- <span className="console-description">文件与请求总大小不超过 10 MiB，每次一份资料。</span>{file && file.size>maxUploadFileBytes?<p className="knowledge-reason" role="alert">文件接近大小上限，请缩小一点后上传。</p>:null}<div className="knowledge-actions"><Button disabled={busy || !file || file.size===0 || file.size>maxUploadFileBytes || !replacement && (!sourceName.trim() || [...sourceName.trim()].length>120)} onClick={upload}>{replacement?"提交新版本":"上传并处理"}</Button>{replacement?<Button variant="outline" disabled={busy} onClick={()=>{setReplacement(null);clearFile();}}>取消替换</Button>:null}</div></div>:null}
+ <span className="console-description">文件与请求总大小不超过 10 MiB，每次一份资料。</span>{file && file.size>maxUploadFileBytes?<p className="knowledge-reason" role="alert">文件接近大小上限，请缩小一点后上传。</p>:null}<div className="knowledge-actions"><Button disabled={uploadDisabled || !file || file.size===0 || file.size>maxUploadFileBytes || !replacement && (!sourceName.trim() || [...sourceName.trim()].length>120)} onClick={upload}>{replacement?"提交新版本":"上传并处理"}</Button>{replacement?<Button variant="outline" disabled={busy} onClick={()=>{setReplacement(null);clearFile();}}>取消替换</Button>:null}</div></div>:null}
  {sources.isPending?<ConsoleState kind="loading" title="正在读取资料" />:sources.error?<ConsoleState kind="error" title={errorMessage(sources.error)}><Button onClick={()=>void sources.refetch()}>重新读取</Button></ConsoleState>:sources.data?.items.length===0?<ConsoleState kind="empty" title="尚未上传资料" />:null}
- <div className="knowledge-source-list">{sources.data?.items.map(source=>{
- const latest=source.latestRevision,readable=source.currentReadableRevision,isActive=source.state==="ACTIVE",processing=latest && ["ADMITTED","OBJECT_STORED","PROCESSING"].includes(latest.state);
- return <article className="knowledge-source" key={source.id}><div className="knowledge-source-row"><div className="knowledge-source-copy"><h3>{isActive?source.name:"已停用资料"}</h3>{isActive && latest?<><p className="console-description">最新版本 v{latest.number} · {latest.filename} · {date(latest.updatedAt)}</p>{readable && readable.id!==latest.id?<p className="console-description">当前仍可读取 v{readable.number}，新版本尚未替换旧正文。</p>:null}<span className="knowledge-status" data-state={latest.state}>{stateLabels[latest.state]}</span>{latest.failure || latest.warning?<p className="knowledge-reason">{reasons[latest.failure??latest.warning??""]??"文件处理未完成，请检查资料后重试。"}</p>:null}</>:null}</div><div className="knowledge-actions">{isActive?<><Button variant="outline" disabled={!readable} onClick={()=>setPreview(source)}>预览{readable && latest && readable.id!==latest.id?"旧版本":""}</Button>{canManage?<><Button variant="outline" disabled={busy || !!processing} onClick={()=>{setReplacement(source);clearFile();document.getElementById("knowledge-upload")?.focus();}}>重新上传</Button><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用后将无法读取此资料正文，且无法恢复。是否继续？"))run("knowledge-sources/"+source.id+"/disable","POST",undefined,source.version);}}>停用</Button></>:null}</>:<span className="knowledge-status">已停用</span>}</div></div></article>;
+ <div className="knowledge-source-list">{currentSources?.map(source=>{
+ const latest=source.latestRevision,readable=source.currentReadableRevision,isActive=source.state==="ACTIVE";
+ return <article className="knowledge-source" key={source.id}><div className="knowledge-source-row"><div className="knowledge-source-copy"><h3>{isActive?source.name:"已停用资料"}</h3>{isActive && latest?<><p className="console-description">最新版本 v{latest.number} · {latest.filename} · {date(latest.updatedAt)}</p>{readable && readable.id!==latest.id?<p className="console-description">当前仍可读取 v{readable.number}，新版本尚未替换旧正文。</p>:null}<span className="knowledge-status" data-state={latest.state}>{stateLabels[latest.state]}</span>{latest.failure || latest.warning?<p className="knowledge-reason">{reasons[latest.failure??latest.warning??""]??"文件处理未完成，请检查资料后重试。"}</p>:null}</>:null}</div><div className="knowledge-actions">{isActive?<><Button variant="outline" disabled={!readable} onClick={()=>setPreview(source)}>预览{readable && latest && readable.id!==latest.id?"旧版本":""}</Button>{canManage?<><Button variant="outline" disabled={busy || processingRevision(source)} onClick={()=>{setReplacement({id:source.id,version:source.version,revisionId:latest?.id});clearFile();document.getElementById("knowledge-upload")?.focus();}}>重新上传</Button><Button variant="outline" disabled={busy} onClick={()=>{if(window.confirm("停用后将无法读取此资料正文，且无法恢复。是否继续？"))run("knowledge-sources/"+source.id+"/disable","POST",undefined,source.version);}}>停用</Button></>:null}</>:<span className="knowledge-status">已停用</span>}</div></div></article>;
  })}</div></Card>:null}
  {active && currentPreview?<Card className="knowledge-preview" role="region" aria-label="资料正文预览"><div className="knowledge-panel-header"><h2>{currentPreview.name} · v{currentPreview.currentReadableRevision!.number}</h2><Button variant="outline" onClick={()=>setPreview(null)}>关闭预览</Button></div>{text.isPending?<p role="status">正在读取正文</p>:text.error?<p role="alert">{errorMessage(text.error)}</p>:text.data?<>{text.data.warning?<p className="knowledge-reason">{reasons[text.data.warning]??"正文部分提取，请检查内容。"}</p>:null}<pre>{text.data.text}</pre></>:null}</Card>:null}
  </>}
