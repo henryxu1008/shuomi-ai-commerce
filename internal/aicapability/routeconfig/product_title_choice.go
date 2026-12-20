@@ -30,6 +30,22 @@ func (s SharedModelSelection) modelChoice(p string) (PurposeSelection, bool) {
 	return item, ok
 }
 
+// A saved title choice can still be removed after the last consumer closes.
+func (s *SharedModelService) HasModelPurposeSettings(org string, selection *SharedModelSelection) bool {
+	if selection != nil {
+		if _, pinned := selection.ModelPurposes[ProductTitlePurpose]; pinned {
+			return true
+		}
+	}
+	return len(s.EnabledPurposes(org)) != 0
+}
+
+// Reading a saved reference cannot reopen a consumer removed after selection.
+func (s *SharedModelService) titleConsumerClosed(org, p string, saved SharedModelSelection) bool {
+	_, pinned := saved.ModelPurposes[ProductTitlePurpose]
+	return pinned && isTitleConsumer(p) && !slices.Contains(s.EnabledPurposes(org), p)
+}
+
 // Keep the individual consumers in the execution catalog. Narrowing a
 // deployment must not allow an existing joint pin to be edited from one side.
 func (s SharedModelSelection) choicePurposes(enabled []string) ([]string, bool) {

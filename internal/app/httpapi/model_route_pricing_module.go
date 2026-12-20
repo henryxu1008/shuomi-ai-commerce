@@ -293,7 +293,7 @@ func (m modelRoutePricingModule) serve(c *gin.Context, op string, platform bool)
 			if m.services.Shared.RegisteredChat.Enabled(org) {
 				out["registeredChatEnabled"] = true
 			}
-			if len(m.services.Shared.EnabledPurposes(org)) > 0 {
+			if m.services.Shared.HasModelPurposeSettings(org, revision.Payload.SharedModels) {
 				out["modelPurposesEnabled"] = true
 			}
 			if catalog, ok := m.services.Shared.Catalog.(interface{ ImagePurposeChoiceEnabled() bool }); ok && catalog.ImagePurposeChoiceEnabled() {

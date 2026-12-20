@@ -10,8 +10,8 @@ import (
 
 type pairedTitlesFixture struct {
 	titleOnlyBindingFixture
-	contentVersion                       string
-	noContent, mismatched, contentClosed bool
+	contentVersion                                  string
+	noContent, mismatched, contentClosed, allClosed bool
 }
 
 func (c *pairedTitlesFixture) QualifyTitle(ctx context.Context, org string, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
@@ -24,6 +24,9 @@ func (c *pairedTitlesFixture) QualifyTitle(ctx context.Context, org string, ref 
 }
 
 func (c *pairedTitlesFixture) ModelOperations(string) []ai.Operation {
+	if c.allClosed {
+		return nil
+	}
 	if c.contentClosed {
 		return []ai.Operation{ai.OperationProductAgentDecision}
 	}
@@ -60,7 +63,7 @@ func TestProductTitleOneChoiceKeepsExecutionPurposes(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expected, q.Reference.ID)
 		if p == ai.ContentTitle {
-			ref, err := ReadEnterprisePurposeChoice(ctx, repo, org, p)
+			ref, err := ReadEnterprisePurposeChoice(ctx, repo, cat, org, p)
 			require.NoError(t, err)
 			require.Equal(t, q.Reference, ref)
 		}
@@ -143,13 +146,23 @@ func TestProductTitleOneChoiceKeepsExecutionPurposes(t *testing.T) {
 	require.False(t, view().Rows[0].Current.Ready)
 	cat.noContent = false
 	cat.contentClosed = true
+	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentTitle)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	read(optimize, opt.Model)
+	_, err = ReadEnterprisePurposeChoice(ctx, repo, cat, org, ai.ContentTitle)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
 	require.Empty(t, view().Options)
 	input.ExpectedRevision = repo.current.ID
 	require.Error(t, choose(input))
 	old := input
 	old.Purpose = optimize
 	require.Error(t, choose(old))
+	cat.allClosed = true
+	require.True(t, s.HasModelPurposeSettings(org, repo.current.Payload.SharedModels))
+	require.Empty(t, view().Options)
 	require.NoError(t, choose(ModelPurposeInput{ExpectedRevision: repo.current.ID, Purpose: unified, Clear: true}))
+	require.False(t, s.HasModelPurposeSettings(org, repo.current.Payload.SharedModels))
+	cat.allClosed = false
 	read(optimize, "initial")
 	cat.contentClosed = false
 	read(ai.ContentTitle, "initial")

@@ -434,6 +434,9 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if r.Scope != scope || !validSharedRevision(r) {
 		return ModelQualification{}, "", ErrInvalid
 	}
+	if s.titleConsumerClosed(org, purpose, *p.SharedModels) {
+		return ModelQualification{}, "", ErrNeedsConfiguration
+	}
 	choice := p.SharedModels.effective(purpose, category)
 	ref, err := choice.reference(category)
 	if err != nil {

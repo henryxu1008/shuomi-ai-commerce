@@ -137,7 +137,7 @@ func (s *PlatformChannels) platformText(ctx context.Context, org string, purpose
 	if key == "" {
 		return stopped(d.ErrInvalid)
 	}
-	chosen, err := d.ReadEnterprisePurposeChoice(ctx, s.Reader, org, key)
+	chosen, err := d.ReadEnterprisePurposeChoice(ctx, s.Reader, s.Catalog, org, key)
 	if err != nil {
 		return stopped(err)
 	}
