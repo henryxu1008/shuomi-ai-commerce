@@ -26,6 +26,7 @@ func BuildConfig(v *viper.Viper) *Config {
 				UnitVersion:                   v.GetString("imageagent.generation.unitVersion"),
 				OwnedOpenAIOrganization:       v.GetString("imageagent.generation.ownedOpenAIOrganization"),
 				MaximumMicropoints:            v.GetInt64("imageagent.generation.maximumMicropoints"),
+				AbilityMaximumMicropoints:     v.GetInt64("imageagent.generation.abilityMaximumMicropoints"),
 				OwnedToAPIsProductImage:       v.GetBool("imageagent.generation.ownedToapisProductImage"),
 				OwnedGRSaiProductImage:        v.GetBool("imageagent.generation.ownedGrsaiProductImage"),
 				PlatformDefaultProductImage:   v.GetBool("imageagent.generation.platformDefaultProductImage"),
