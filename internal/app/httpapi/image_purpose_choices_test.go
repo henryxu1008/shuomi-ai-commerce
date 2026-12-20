@@ -146,7 +146,8 @@ func TestModelPurposeHTTP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(read.Body.Bytes(), &opened))
 	require.Len(t, opened.View.Rows, 5)
 	require.Empty(t, opened.View.Options)
-	options := get(base + "/options/" + aicapability.ContentCombined)
+	require.Equal(t, 404, get(base+"/options/"+aicapability.ContentCombined).Code)
+	options := get(base + "/options/product.content.default")
 	require.Equal(t, 200, options.Code, options.Body.String())
 	require.NoError(t, json.Unmarshal(options.Body.Bytes(), &opened))
 	require.Len(t, opened.View.Rows, 1)
@@ -160,7 +161,7 @@ func TestModelPurposeHTTP(t *testing.T) {
 		require.NoError(t, err)
 		return string(b)
 	}
-	pin := body(d.ModelPurposeInput{ExpectedRevision: opened.View.Revision, Purpose: aicapability.ContentCombined, Reference: &opt.Reference, Quote: opt.Quote})
+	pin := body(d.ModelPurposeInput{ExpectedRevision: opened.View.Revision, Purpose: "product.content.default", Reference: &opt.Reference, Quote: opt.Quote})
 	post := func(key, b string) *httptest.ResponseRecorder {
 		return request("POST", base+"/select", "org-a", key, b)
 	}
@@ -185,7 +186,7 @@ func TestModelPurposeHTTP(t *testing.T) {
 	require.ErrorIs(t, err, d.ErrNotFound)
 	var receipt struct{ Revision string }
 	require.NoError(t, json.Unmarshal(saved.Body.Bytes(), &receipt))
-	clear := body(d.ModelPurposeInput{Purpose: aicapability.ContentCombined, Clear: true, ExpectedRevision: receipt.Revision})
+	clear := body(d.ModelPurposeInput{Purpose: "product.content.default", Clear: true, ExpectedRevision: receipt.Revision})
 	require.Equal(t, 409, post("pin", clear).Code)
 	restored := post("clear", clear)
 	require.Equal(t, 200, restored.Code, restored.Body.String())

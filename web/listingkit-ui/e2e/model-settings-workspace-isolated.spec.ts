@@ -14,7 +14,7 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await page.setViewportSize(mode==="desktop"?{width:1440,height:960}:{width:390,height:844});
  const path="/workbench/account/organization/model-route-pricing";
  const model={category:"text",reference:{id:"fixture-model",version:"v1"},channel:"openai-direct",channelName:"Fixture OpenAI",model:"fixture-mini",ready:false,reason:"OFFICIAL_PRICE_MISSING"};
- const base={purpose:"product.content.combined",category:"text",current:model,default:model,specified:false};
+ const base={purpose:"product.content.default",category:"text",current:model,default:model,specified:false};
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",organizationId="platform-model-channel-owner";
  const connection={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",revision:"1",enabled:true,keyPresent:true,models:[],baseUrl:"https://api.openai.com/v1",registration:{organizationId,connectionId,template:"openai-mini-v1",name:"Fixture OpenAI",revision:"1"}};
  const writes:string[]=[];
@@ -82,7 +82,7 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await search.fill("unmatched");
  await expect(page.getByText(/\u672a\u627e\u5230\u5339\u914d\u7684\u4e1a\u52a1\u7528\u9014/)).toBeVisible();
  await search.clear();
- await expect(page.getByRole("button",{name:/^\u8bbe\u7f6e\u7ec4\u5408/})).toBeVisible();
+ await expect(page.getByRole("button",{name:"设置商品内容智能体默认模型"})).toBeVisible();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("purposes.png"),animations:"disabled"});
  await page.goto(path+"?view=text");

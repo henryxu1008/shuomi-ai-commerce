@@ -42,7 +42,7 @@ export const productContentPurpose=z.enum([
  "product.content.title","product.content.description","product.content.selling_points","product.content.seo_keywords","product.content.combined",
 ]);
 // The shared title setting is never a Chat or content execution purpose.
-export const modelPurpose=z.enum([...productContentPurpose.options,"product.title",
+export const modelPurpose=z.enum([...productContentPurpose.options,"product.title","product.content.default",
  "product_agent_decision","listing.materials.decision","product.research.decision","product.selection.decision","shop.operations-diagnosis.decision",
  "product.image.analysis","product.own.intake.generate","aiworkbench_chat_plan","aiworkbench_store_route","aiworkbench_chat_intent",
  "aiworkbench_chat_image_question","aiworkbench_skill_authoring","aiworkbench_project_plan",

@@ -79,7 +79,7 @@ func ReadEnterprisePurposeChoice(ctx context.Context, reader CurrentReader, cata
 		return ModelBindingReference{}, ErrInvalid
 	}
 	service := SharedModelService{Catalog: catalog}
-	if service.titleConsumerClosed(org, purpose, *rev.Payload.SharedModels) {
+	if service.titleConsumerClosed(org, purpose, *rev.Payload.SharedModels) || service.combinedBlocked(org, purpose, *rev.Payload.SharedModels) {
 		return ModelBindingReference{}, ErrNeedsConfiguration
 	}
 	return rev.Payload.SharedModels.effective(purpose, ModelCategoryText).reference(ModelCategoryText)

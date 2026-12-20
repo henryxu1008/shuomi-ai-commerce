@@ -70,7 +70,7 @@ const operationLabels:Record<string,string>={
  aiworkbench_store_route:"Chat 店铺范围判断",
  product_agent_decision:"商品处理",
  "product.content.decision":"商品内容",
- "product.content.combined":"组合生成商品文案",
+ "product.content.default":"商品内容智能体默认模型",
  "product.title":"商品标题",
  "product.content.title":"生成商品标题",
  "product.content.description":"生成商品描述",
@@ -798,7 +798,7 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved,workspace=fal
 type PurposeRow = z.infer<typeof currentModelPurposes>["view"]["rows"][number];
 const purposeGroups = [
  {label:"对话与任务", items:["aiworkbench_chat_plan","aiworkbench_chat_intent","product_agent_decision","aiworkbench_store_route","aiworkbench_project_plan"]},
- {label:"商品文案", items:["product.title","product.content.title","product.content.selling_points","product.content.description","product.content.seo_keywords","product.content.combined","product.content.decision"]},
+ {label:"商品文案", items:["product.title","product.content.default","product.content.title","product.content.selling_points","product.content.description","product.content.seo_keywords","product.content.decision"]},
  {label:"经营与刊登",items:["product.research.decision","product.selection.decision","shop.operations-diagnosis.decision","listing.materials.decision"]},
  {label:"技能",items:["aiworkbench_skill_authoring"]},
  {label:"图片理解",items:["aiworkbench_chat_image_question","product.image.analysis","product.own.intake.generate"]},
@@ -819,7 +819,7 @@ const purposeHelp:Record<string,string>={
  "product.content.selling_points":"提炼核心优势与使用场景",
  "product.content.description":"撰写商品详情文案",
  "product.content.seo_keywords":"整理商品的搜索关键词",
- "product.content.combined":"同时生成多个字段时独立选用，不改变单项设置",
+ "product.content.default":"同时生成多项商品文案时使用，单项沿用各自的设置",
  "product.research.decision":"分析市场资料与竞争情况",
  "product.selection.decision":"比较候选商品与选品依据",
  "shop.operations-diagnosis.decision":"分析店铺表现并提出建议",
@@ -868,14 +868,14 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const chatState=plainChat&&!disabled&&!chatQuery.isError?chatQuery.data?.view:undefined;
  const hasPlan=rows.some(item=>item.purpose===chatPlan);
  const sharedChat=hasPlan&&plainChat&&!!chatState&&!chatState.current;
- const purposeLabel=(purpose:PurposeRow["purpose"])=>purpose===chatPlan&&sharedChat?chatLabel:operationLabels[purpose]??purpose;
+ const purposeLabel=(purpose:string)=>purpose==="product.content.combined"?"多项商品文案":purpose===chatPlan&&sharedChat?chatLabel:operationLabels[purpose]??purpose;
  const pending=command.pendingChoice;
  const feedback=<>
   {pending&&!command.busy&&<p role="status" className={purposeStyles.notice}>{purposeLabel(pending.purpose)} · {pending.reference?"指定模型":"恢复跟随"}的结果待核实。请先查询本次结果。</p>}
   {command.message&&<p role="status">{command.message}</p>}
   {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
  </>;
- const unchanged=choice===undefined||(choice===null?!row?.specified:row?.specified&&sameModel(choice,row.current));
+ const unchanged=choice===undefined||!row?.combinedNeedsConfirmation&&(choice===null?!row?.specified:row?.specified&&sameModel(choice,row.current));
  const chatChannel=chatState?.channels.find(channel=>channel.connectionId===chatState.current?.connectionId);
  const chatMatches=(key:PurposeFilter)=>dedicatedControls&&!sharedChat&&(key==="all"||key==="pinned"&&!!chatState?.current||
   key==="follow"&&!!chatState&&!chatState.current||key==="unavailable"&&!chatState?.current?.ready);
@@ -909,6 +909,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   }
   return <section key={item.purpose} id={item.purpose===chatPlan?"chat":undefined} className={workspace?styles.prototypePurposeRow:styles.purposeRow} aria-label={label}>
    <div><h3>{label}</h3>{workspace?useChat?<small>选择一次，用于日常问答和任务规划</small>:purposeHelp[item.purpose]&&<small>{purposeHelp[item.purpose]}</small>:<span className={item.specified?styles.pinned:styles.follow}>{mode}</span>}
+    {item.combinedNeedsConfirmation&&<p>多项文案生成已暂停，请确认使用的模型。</p>}
     {useChat&&dedicatedControls&&editing?.purpose!==chatPlan&&<EnterpriseRegisteredChat inline inPurpose pendingOnly sharedEnabled scope={scope} member={member} disabled={disabled} onSaved={onSaved}/>}
    </div>
    <div className={workspace?styles.modelIdentity:undefined}>
@@ -965,14 +966,15 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    !view?<p role="status">正在读取业务用途…</p>:!rows.length?<p>当前企业尚未启用可设置的业务用途。</p>:<div>{rows.map(renderPurpose)}</div>}
   {editing&&<AccountDialog title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
    <div className={styles.form}>
-    {editing.purpose==="product.content.combined"&&<p>一次生成标题、描述、卖点或 SEO 关键词中的两类及以上时，使用此处的模型。仅生成多条卖点仍使用卖点模型。</p>}
-    {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题与其他字段一起生成时，使用「组合生成商品文案」的模型。</p>}
+    {editing.purpose==="product.content.default"&&<p>一次生成标题、描述、卖点或搜索关键词中的两类及以上时，使用这个模型。未单独指定时跟随企业文本模型。</p>}
+    {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题和其他文案一起生成时，跟随商品内容智能体。智能体未指定时使用企业文本模型。</p>}
      {plainChat&&editing.purpose===chatPlan&&<p>{sharedChat?"普通聊天和任务规划共用所选型号。选择仅支持任务规划的型号后，普通聊天将不可用。":
       chatState?.current?"普通聊天已单独指定自有账号。此处只更改任务规划，恢复共用后普通聊天才会使用此选择。":
       "暂未确认普通聊天是否单独指定了账号。未单独指定时，普通聊天和任务规划共用所选型号。"}</p>}
     {dedicatedControls&&editing.purpose===chatPlan&&sharedChat&&<EnterpriseRegisteredChat inline inPurpose sharedEnabled scope={scope} member={member} disabled={disabled||command.blocked}
      onSaved={()=>{setEditing(undefined);return onSaved()}}/>}
     {options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
+     {row.combinedNeedsConfirmation&&<p>多项文案原来单独指定了模型。请选择并保存，解除原指定并改用这里的模型。请核对付费账号。</p>}
      {row.separateTitleSettings&&<p>原有设置仍分别生效。保存后，两项标题业务将统一使用这里的选择。</p>}
      {dedicated&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">
       {(choice===null||choice===undefined&&!row.specified)?
@@ -982,7 +984,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      <fieldset className={styles.form}>
       <legend>使用方式</legend>
       <label className={styles.option}>
-       <input type="radio" name="purpose-choice" checked={choice===null||choice===undefined&&!row.specified}
+       <input type="radio" name="purpose-choice" checked={choice===null||choice===undefined&&!row.specified&&!row.combinedNeedsConfirmation}
         onChange={()=>setChoice(null)}/>
        <span>跟随企业设置{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default?<ChoiceDetails option={row.default}/>:<span className="block">尚未设置默认模型</span>}
         {plainChat&&row.purpose===chatPlan&&row.default?.ready&&<small>{row.default.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}
@@ -995,7 +997,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
        <div className={styles.optionList}>
         {!visible.length&&<p role="status">未找到匹配的型号或渠道。</p>}
         <SourceChoiceGroups options={visible} render={option=>{
-         const selected=choice===undefined&&row.specified?row.current:choice;
+         const selected=choice===undefined&&row.specified&&!row.combinedNeedsConfirmation?row.current:choice;
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
            onChange={()=>setChoice(option)}/>
@@ -1015,7 +1017,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      {(options.isError||query.isError||stale||command.message)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setEditing(undefined);void query.refetch()}}>重新读取</Button>}
      <Button disabled={blocked||options.isFetching||options.isError||stale||!row||unchanged}
       onClick={()=>choice!==undefined&&void command.send(purposePath+"/select",purposePath+"/receipts/",{
-       purpose:editing.purpose,expectedRevision:editing.revision,...(choice?{reference:choice.reference,quote:choice.quote}:{reference:null,clear:true}),
+       purpose:editing.purpose,expectedRevision:editing.revision,...(row?.combinedNeedsConfirmation?{confirmCombined:true}:{}),
+       ...(choice?{reference:choice.reference,quote:choice.quote}:{reference:null,clear:true}),
       })}>{!dedicated?"保存选择":unchanged?"确认选择":choice===null?"恢复跟随企业设置":"确认指定"}</Button>
     </div>
    </div>
