@@ -20,6 +20,7 @@ import (
 // SharedCatalog resolves admission metadata and published official price facts.
 // It neither reads keys nor owns a second current selection or resource balance.
 type SharedCatalog struct {
+	ManualImageOrganization   string
 	ContentTitleOnly          bool
 	ExplicitTitleOrganization string
 	TitleMaximumTokens        int64

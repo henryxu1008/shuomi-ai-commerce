@@ -14,6 +14,7 @@ import (
 
 // ContentAgentDefault is a configuration key only. Inference still uses ContentCombined.
 const ContentAgentDefault = "product.content.default"
+const ManualProductImagePurpose = "product.image.manual"
 
 func choiceOperation(p string) ai.Operation {
 	if p == ContentAgentDefault {
@@ -39,6 +40,7 @@ func (s *SharedModelService) combinedBlocked(org, p string, saved SharedModelSel
 }
 
 type ModelPurposeInput struct {
+	ConfirmArtwork   bool                   `json:"confirmArtwork,omitempty"`
 	ConfirmCombined  bool                   `json:"confirmCombined,omitempty"`
 	ExpectedRevision string                 `json:"expectedRevision"`
 	Purpose          string                 `json:"purpose"`
@@ -47,6 +49,7 @@ type ModelPurposeInput struct {
 	Clear            bool                   `json:"clear,omitempty"`
 }
 type ModelPurposeRow struct {
+	ArtworkNeedsConfirmation  bool          `json:"artworkNeedsConfirmation,omitempty"`
 	CombinedNeedsConfirmation bool          `json:"combinedNeedsConfirmation,omitempty"`
 	SeparateTitleSettings     bool          `json:"separateTitleSettings,omitempty"`
 	Purpose                   string        `json:"purpose"`
@@ -74,6 +77,12 @@ func (s *SharedModelService) EnabledPurposes(org string) []string {
 				result = append(result, p)
 			}
 		}
+	}
+	if c, ok := s.Catalog.(manualImageCatalog); ok && c.ManualProductImagesEnabled(org) {
+		result = append(result, ManualProductImagePurpose)
+	}
+	if s.generation(org) != nil {
+		result = append(result, GenerationDefault)
 	}
 	if contentFieldsOpen(result) {
 		result = append(result, ContentAgentDefault)
@@ -288,6 +297,36 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			result.Rows = append(result.Rows, row)
 			continue
 		}
+		if generationPurpose(key) {
+			images, e := s.generation(org).GenerationImages(ctx, org, p != "")
+			if e != nil {
+				return result, e
+			}
+			generation := make([]ModelOption, 0, len(images))
+			for _, image := range images {
+				option, e := generationOption(org, image)
+				if e != nil {
+					return result, e
+				}
+				generation = append(generation, option)
+			}
+			result.Rows = append(result.Rows, generationChoice(choice, generation))
+			if p == key {
+				result.Options = generation
+			}
+			continue
+		}
+		if key == ManualProductImagePurpose {
+			row, opts, e := s.manualImageChoices(ctx, org, choice)
+			if e != nil {
+				return result, e
+			}
+			result.Rows = append(result.Rows, row)
+			if p == key {
+				result.Options = opts
+			}
+			continue
+		}
 		cat := purposeCategory(choiceOperation(key))
 		item, specified := choice.ModelPurposes[key]
 		row := ModelPurposeRow{Purpose: key, Category: cat, Specified: specified}
@@ -346,7 +385,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		}
 		result.Rows = append(result.Rows, row)
 	}
-	if p == "" || p == ProductTitlePurpose && !bothTitles || p == ContentAgentDefault && !fullContent {
+	if p == "" || p == ProductTitlePurpose && !bothTitles || generationPurpose(p) || p == ManualProductImagePurpose || p == ContentAgentDefault && !fullContent {
 		return result, nil
 	}
 	cat := result.Rows[0].Category
@@ -452,7 +491,11 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 		if !slices.Contains(purposes, input.Purpose) && !(input.Clear && input.Purpose == ContentAgentDefault && old.hasContentSettings()) {
 			return Payload{}, ErrNotFound
 		}
-		// An older form could change the content agent without ever showing the old override.
+		// Older forms must not release an override they never displayed.
+		_, artwork := old.ModelPurposes[ArtworkPurpose]
+		if input.ConfirmArtwork != (input.Purpose == GenerationDefault && artwork) {
+			return Payload{}, ErrConflict
+		}
 		_, separate := old.ModelPurposes[ai.ContentCombined]
 		if input.ConfirmCombined != (input.Purpose == ContentAgentDefault && separate) {
 			return Payload{}, ErrConflict
@@ -463,10 +506,24 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 				return Payload{}, err
 			}
 		} else if input.Clear {
-			if _, ok := old.ModelPurposes[input.Purpose]; !ok && !input.ConfirmCombined {
+			if _, ok := old.ModelPurposes[input.Purpose]; !ok && !input.ConfirmCombined && !input.ConfirmArtwork {
 				return Payload{}, ErrNotFound
 			}
 			delete(old.ModelPurposes, input.Purpose)
+		} else if generationPurpose(input.Purpose) || input.Purpose == ManualProductImagePurpose {
+			var selected PurposeSelection
+			if generationPurpose(input.Purpose) {
+				selected, err = s.lockGenerationChoice(ctx, tx, org, input)
+			} else {
+				selected, err = s.lockManualImageChoice(ctx, tx, org, input)
+			}
+			if err != nil {
+				return Payload{}, err
+			}
+			if old.ModelPurposes == nil {
+				old.ModelPurposes = make(map[string]PurposeSelection)
+			}
+			old.ModelPurposes[input.Purpose] = selected
 		} else {
 			if err := lockModelChoice(ctx, tx, org, *input.Reference); err != nil {
 				return Payload{}, err
@@ -486,6 +543,9 @@ func (s *SharedModelService) ChooseModelPurpose(ctx context.Context, org, actor,
 				old.ModelPurposes = make(map[string]PurposeSelection)
 			}
 			old.ModelPurposes[input.Purpose] = PurposeSelection{Reference: q.Reference, Model: q.Model, ChannelName: q.ChannelName}
+		}
+		if input.ConfirmArtwork {
+			delete(old.ModelPurposes, ArtworkPurpose)
 		}
 		if input.ConfirmCombined {
 			delete(old.ModelPurposes, ai.ContentCombined)

@@ -48,7 +48,9 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"Synthetic",roles:["listingkit_admin"],permissions:inspectorOnly?["workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"]:limited?["workbench.agent.configure"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
   if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true,...(detailCase?{textChoiceEnabled:true}:{})});
   if(path.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:"r1",options:[active]}});
-  if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"r1",rows:[base,{...base,purpose:"product.content.title",specified:true}],options:[]}});
+  if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"r1",rows:[base,{...base,purpose:"product.content.title",specified:true},
+   {purpose:"image.generation.default",category:"image-generation",specified:false},
+   {purpose:"product.image.manual",category:"image-generation",specified:false}],options:[]}});
   if(path.startsWith("/api/model-route-pricing/search/"))return json({code:"SEARCH_NOT_ENABLED"},503);
   if(path.endsWith("/enterprise/history"))return json({revisions:[],nextCursor:""});
   // Directory-only deployments have no credential writer.
@@ -84,6 +86,17 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
  await search.clear();
  await expect(page.getByRole("button",{name:"设置商品内容智能体默认模型"})).toBeVisible();
  await expect(page.getByRole("button",{name:"设置组合生成商品文案"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"设置图片生成"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"设置图片编辑"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"设置POD 原创图案"})).toHaveCount(0);
+ await search.fill("POD");
+ const generation=page.getByRole("region",{name:"图片生成",exact:true});
+ await expect(generation).toBeVisible();
+ await expect.poll(()=>generation.evaluate(row=>Array.from(row.children).every(cell=>cell.scrollWidth<=cell.clientWidth+1))).toBe(true);
+ await generation.scrollIntoViewIfNeeded();
+ await page.screenshot({path:info.outputPath("generation.png"),animations:"disabled"});
+ await expect(page.getByRole("region",{name:"图片编辑",exact:true})).toHaveCount(0);
+ await search.clear();
  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("purposes.png"),animations:"disabled"});
  await page.goto(path+"?view=text");

@@ -64,8 +64,8 @@ export function countableImageChoice(choice:{selected?:unknown;option?:unknown})
  return !!(choice.selected||choice.option);
 }
 
-export function purposeNeedsAttention(row:{purpose:string;combinedNeedsConfirmation?:boolean;current?:Pick<ModelOption,"ready"|"plainChatReady">},sharedChat:boolean) {
- return !!row.combinedNeedsConfirmation || !row.current?.ready || (sharedChat && row.purpose==="aiworkbench_chat_plan" && !row.current.plainChatReady);
+export function purposeNeedsAttention(row:{purpose:string;combinedNeedsConfirmation?:boolean;artworkNeedsConfirmation?:boolean;current?:Pick<ModelOption,"ready"|"plainChatReady">},sharedChat:boolean) {
+ return !!row.artworkNeedsConfirmation || !!row.combinedNeedsConfirmation || !row.current?.ready || (sharedChat && row.purpose==="aiworkbench_chat_plan" && !row.current.plainChatReady);
 }
 
 type PurposeScope = {
@@ -79,19 +79,20 @@ type PurposeScope = {
 export function PurposeShortcut({scope,text,image,category,plainChat}:PurposeScope) {
  // Reuse the verified read models and cache keys of the two editors. No count
  // is inferred from the catalogue, or shown while either response is missing.
- const useText=!!text&&category!=="image-generation";
+ // Manual reference-image editing is published with the general business purposes.
+ const usePurposes=!!text;
  const useImages=!!image&&category!=="text";
  const normal=useQuery({queryKey:["model-services",scope,"model-purposes"],
   queryFn:({signal})=>readWorkspace(scope,"/enterprise/model-purposes",currentModelPurposes,{signal}),
-  enabled:useText,retry:false,gcTime:0,refetchOnWindowFocus:false});
+  enabled:usePurposes,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const images=useQuery({queryKey:["model-services",scope,"image-purpose-choices"],
   queryFn:({signal})=>readWorkspace(scope,"/enterprise/image-purpose-choices",currentImagePurposeChoices,{signal}),
   enabled:useImages,retry:false,gcTime:0,refetchOnWindowFocus:false});
  const chat=useQuery({queryKey:["model-services",scope,"registered-chat"],
   queryFn:({signal})=>readWorkspace(scope,"/enterprise/registered-chat",currentRegisteredChat,{signal}),
   enabled:!!plainChat,retry:false,gcTime:0,refetchOnWindowFocus:false});
- if(!useText&&!useImages&&!plainChat)return null;
- const rows=useText?normal.data?.view.rows.filter(row=>!category||category===row.category)??[]:[];
+ if(!usePurposes&&!useImages&&!plainChat)return null;
+ const rows=usePurposes?normal.data?.view.rows.filter(row=>!category||category===row.category)??[]:[];
  const selections=useImages?images.data?.view.choices.filter(row=>
   (!category||(row.purpose==="product.image.planning"?"multimodal":"image-generation")===category)
   &&countableImageChoice(row))??[]:[];
@@ -99,15 +100,16 @@ export function PurposeShortcut({scope,text,image,category,plainChat}:PurposeSco
  const hasPlan=rows.some(row=>row.purpose==="aiworkbench_chat_plan");
  const separate=plainChat&&(!!override||!hasPlan);
  const pinned=rows.filter(row=>row.specified).length+selections.filter(row=>row.selected).length+Number(!!override);
+ const generation=rows.find(row=>row.purpose==="image.generation.default"&&!row.specified);
  const total=rows.length+selections.length+Number(!!separate);
  const attention=rows.filter(row=>purposeNeedsAttention(row,!!plainChat&&!override)).length+
   selections.filter(row=>row.unavailable).length+Number(!!separate&&!override?.ready);
- const loaded=(!useText||normal.isSuccess&&!normal.isFetching)&&(!useImages||images.isSuccess&&!images.isFetching)&&
+ const loaded=(!usePurposes||normal.isSuccess&&!normal.isFetching)&&(!useImages||images.isSuccess&&!images.isFetching)&&
   (!plainChat||chat.isSuccess&&!chat.isFetching);
- const failed=useText&&normal.isError||useImages&&images.isError||plainChat&&chat.isError;
+ const failed=usePurposes&&normal.isError||useImages&&images.isError||plainChat&&chat.isError;
  return <Link aria-label="按业务选模型" className={panel.shortcut} href={modelServicesPath+"?view=purposes"} prefetch={false}>
   <SlidersHorizontal size={16} aria-hidden/><strong>按业务选模型</strong>
-  {loaded&&total>0?<span>{total-pinned} 项跟随默认 · {pinned} 项单独指定{attention>0&&<span className={panel.attention}> · {attention} 项待处理</span>}</span>:
+  {loaded&&total>0?<span>{total-pinned-Number(!!generation)} 项跟随默认 · {pinned} 项单独指定{generation&&<span> · 图片生成{generation.artworkNeedsConfirmation?"待确认":generation.current?.ready?"自动选用":"未设置"}</span>}{attention>0&&<span className={panel.attention}> · {attention} 项待处理</span>}</span>:
    failed?<span>用途状态待确认，前往查看</span>:null}
   <ChevronRight size={16} aria-hidden/>
  </Link>;

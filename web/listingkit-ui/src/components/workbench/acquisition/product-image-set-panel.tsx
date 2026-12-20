@@ -75,6 +75,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  useEffect(()=>{savedCallback.current=onSaved},[onSaved]);
  const [entry,setEntry]=useState<z.infer<typeof catalogEntrySchema>>(),[templates,setTemplates]=useState<ImageAgentTemplate[]>([]),[cursor,setCursor]=useState("");
  const [template,setTemplate]=useState<ImageAgentTemplate>(),[sources,setSources]=useState<z.infer<typeof imageSetSourcesSchema>>(),[run,setRun]=useState<ImageSetRun>();
+ const [freshPlan,setFreshPlan]=useState(false);
  const [routeDraft,setRouteDraft]=useState<ImageRouteSelection|null|undefined>(),[routeValid,setRouteReady]=useState(false),[routeNonce,setRouteNonce]=useState(0);
  const [outdatedReferencePlans,setOutdatedReferencePlans]=useState<ReadonlySet<string>>(()=>new Set());
  const outdatedReferencePlan=!!run&&outdatedReferencePlans.has(run.planDigest);
@@ -294,6 +295,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     // Recover the known run before optional template or recent-run discovery.
     const savedRunId=restoredIntent?.action==="regenerate"?undefined:restoredIntent?.runId;
     const id=initialRunId??localStorage.getItem(storageKey+":run")??savedRunId;
+    // A failed read of an existing plan or pending command is not a new plan.
+    setFreshPlan(!id&&!saved);
     if(id){try{await readRun(id,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}}
     if(controller.signal.aborted)return;
     const defaultRef=agent?.agent.defaultTemplate;
@@ -658,7 +661,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
    <p>原任务仍待核实，GRSai 仍可能扣费。另建的计划需要单独确认。</p>
    <Button disabled={locked} variant="outline" onClick={()=>editSeparatePlan(!editingSeparatePlan)}>{editingSeparatePlan?"取消另建":"另建生成计划"}</Button>
   </section>:null}
-  {showRoutePicker?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} ownProduct={ownProduct} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
+  {showRoutePicker?<ImagePlanRoutePicker key={routeNonce} scope={stableScope} value={intent&&(intent.action==="prepare"||intent.action==="regenerate")?(intent.body as ImageSetPrepare).route??null:routeDraft===undefined?run?.plan.Route??null:routeDraft} disabled={locked||unresolvedRun&&!editingSeparatePlan} onChange={selectRoute} onValidity={setRouteReady} ownProduct={ownProduct} allowOwned={platform==="product"&&kind==="supply"} grsaiOnly={editingSeparatePlan} preferPlatformDefault={!run&&!intent&&routeDraft===undefined}
+   preferManualPlan={freshPlan&&ownProduct&&imageWriteAllowed&&!initialImageTaskId&&!initialRunId&&!run&&!intent&&routeDraft===undefined} onOwnedSelection={onOwnedSelection} modelSettings={executionDisabled?undefined:<ModelServicesLink category="image-generation"/>}/>:null}
   {!loading&&memberRead&&activation==="ENABLED"&&!templates.length&&!template?<p className="text-sm text-muted-foreground">暂无可用的商品图片模板，请联系企业管理员添加。</p>:null}
   {!loading&&sources&&!sources.originals.length?<p className="text-sm text-muted-foreground">当前商品没有原始图片，补充真实素材后才能准备生成计划。</p>:null}
   {available&&sources?<>

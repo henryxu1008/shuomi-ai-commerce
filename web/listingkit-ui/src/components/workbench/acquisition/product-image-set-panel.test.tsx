@@ -64,6 +64,36 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();localStorage.clear()});
 
+it.each(["fresh","not-owned","restored","missing-run"])("applies a manual OpenAI preference only to a fresh own-product plan (%s)",async mode=>{
+ calls.context.permissions=["listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read"];
+ const original={BindingID:sha,RevisionID:digest},preferred={BindingID:digest,RevisionID:sha};
+ const option={unitVersion:"provider-image-count-v1",provider:"openai",model:"gpt-image-2.5-flare-2026-09-08",quality:"auto",resolution:"1024x1024",points:"0",maximumReferences:3};
+ const listingSource={...source,ContextKind:"supply"};
+ const real=fetch.getMockImplementation()!;
+ if(mode==="missing-run"||mode==="restored")localStorage.setItem(`product-image-set:actor:org:supply:${operation}:run`,runId);
+ fetch.mockImplementation((input,init)=>{
+  const path=new URL(String(input),"https://app.test").pathname;
+  if(path.endsWith("/images/sources"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,source:listingSource,
+   manualReplacementAvailable:false,perSlotReferencesAvailable:true,evidence:{},originals:[{id:"original",displayUrl:"https://images.test/original.png",width:1024,height:1024}]}));
+  if(path.endsWith("/model-options"))return Promise.resolve(Response.json({contextKind:"supply",contextId:operation,options:[
+   {...option,route:original,channelName:"原渠道"},{...option,route:preferred,channelName:"预选渠道",recommendedForPlan:true},
+  ]}));
+  if(path.endsWith(`/runs/${runId}`))return Promise.resolve(mode==="missing-run"?new Response(null,{status:404}):
+   Response.json({...state,plan:{...state.plan,Source:listingSource,Route:original}}));
+  return real(input,init);
+ });
+ render(<ProductImageSetPanel kind="supply" contextId={operation} ownProduct={mode!=="not-owned"}/>);
+ const picker=await screen.findByRole("combobox",{name:"企业图片模型"});
+ const first=`${sha}/${digest}`,second=`${digest}/${sha}`;
+ await waitFor(()=>expect(picker).toHaveValue(mode==="fresh"?second:mode==="restored"?first:""));
+ if(mode==="fresh"){
+  expect(await screen.findByText(/厂商向企业计费/)).toBeVisible();
+  fireEvent.change(picker,{target:{value:first}});
+  fireEvent.click(screen.getByRole("button",{name:"重新读取图片模型"}));
+  await waitFor(()=>expect(screen.getByRole("combobox",{name:"企业图片模型"})).toHaveValue(first));
+ }
+ expect(fetch.mock.calls.some(([url])=>/\/(prepare|confirm|regenerate)$/.test(String(url)))).toBe(false);
+});
 it.each([true,false])("keeps a tested editing option separate from default image generation, owned=%s",async owned=>{
  const base=fetch.getMockImplementation()!;
  const route={BindingID:"editing-11111111-1111-8111-8111-111111111111",RevisionID:"future-v1"};

@@ -45,8 +45,9 @@ export const imageGenerationOptionSchema=z.strictObject({
  referencePriceVersion:id.optional(),route:imageRouteSelectionSchema.optional(),model:id,
  provider:z.enum(Object.keys(providerLabels) as (keyof typeof providerLabels)[]).optional(),quality:z.enum(["auto","medium","high","low"]),
  resolution:z.literal("1024x1024"),unitVersion:imageUnits,points:micropoints,channelName:id.optional(),
- maximumReferences:positive.min(2).max(8).optional(),
+ maximumReferences:positive.min(2).max(8).optional(),recommendedForPlan:z.literal(true).optional(),
 }).refine(option=>{
+ if(option.recommendedForPlan&&(option.provider!=="openai"||option.ability))return false;
  if(option.ability){
   const route=option.route;
   if(!route||option.maximumReferences!==undefined||!option.channelName)return false;
@@ -72,7 +73,8 @@ export const imageGenerationOptionSchema=z.strictObject({
 });
 // 128 enterprise connections (up to two original models each), three platform or default
 // routes, and the server's sixteen additional configured models per enterprise.
-export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply","own_product"]),contextId:uuid,options:z.array(imageGenerationOptionSchema.refine(o=>o.ability!=="generation")).min(1).max(275)});
+export const imageGenerationOptionsSchema=z.strictObject({contextKind:z.enum(["acquisition","supply","own_product"]),contextId:uuid,options:z.array(imageGenerationOptionSchema.refine(o=>o.ability!=="generation")).min(1).max(275)})
+ .refine(({contextKind,options})=>options.filter(option=>option.recommendedForPlan).length<=(contextKind==="supply"?1:0));
 export const imageCompositionSchema=z.string().refine(value=>new TextEncoder().encode(value).length<=2048&&!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value));
 const orderedOriginalIds=z.array(id).min(2).max(8).refine(ids=>new Set(ids).size===ids.length);
 const originalSelectionFields={originalId:id.optional(),originalIds:orderedOriginalIds.optional()};

@@ -119,7 +119,7 @@ export function ModelRoutePricingPage({expectedUserId,navigation,surface="enterp
   enterpriseSection==="purposes"?"单独指定的用途不会随默认模型切换。更改只影响新任务。":
   enterpriseSection==="provider-models"?"按企业自有渠道管理型号。关联型号不会改变企业默认设置。":
   enterpriseSection==="text"?"调整企业默认文本模型。仅影响跟随企业设置的用途。":
-  enterpriseSection==="images"?"分别设置图片理解和图片生成的企业默认模型。":
+  enterpriseSection==="images"?"设置商品图片与图片理解的默认模型。文生图请在「按业务选模型」中设置「图片生成」。":
   enterpriseSection==="search"?"管理 Chat 查询公开资料时使用的搜索服务。":
   enterpriseSection==="history"?"查看企业模型配置的发布记录，最新版本排在前面。":
   "查看企业正在使用的模型、服务和费用来源。";
@@ -389,9 +389,9 @@ function EnterpriseImageDefaultAction({scope,category,disabled,onSaved,card}:{
 }) {
  const [open,setOpen]=useState(false);
  const trigger=useRef<HTMLButtonElement>(null);
- const title=category==="multimodal"?"更换默认看图模型":"更换默认生图模型";
+ const title=category==="multimodal"?"更换默认看图模型":"更换默认商品图片模型";
  return <>{card?<button ref={trigger} type="button" disabled={disabled} className={styles.prototypeDefaultCard}
-   aria-label={category==="multimodal"?"修改图片分析模型":"修改图片生成模型"} onClick={()=>setOpen(true)}>{card}</button>:
+   aria-label={category==="multimodal"?"修改图片分析模型":"修改商品图片模型"} onClick={()=>setOpen(true)}>{card}</button>:
    <Button ref={trigger} variant="link" disabled={disabled} aria-label={title} onClick={()=>setOpen(true)}>更换</Button>}
   {open&&<AccountDialog title={title} returnFocusRef={trigger} onClose={()=>setOpen(false)}>
    <EnterpriseModelEditor scope={scope} imageOnly workspace compactImage={category} disabled={disabled} onSaved={onSaved}/>
@@ -564,7 +564,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
      <div className={styles.sectionHeader}>
        <div>
          <h2 ref={sectionHeading} tabIndex={-1}>{imageOnly?"图片模型配置":"企业共用模型"}</h2>
-         <p>{imageOnly?"管理当前的图片生成和图片理解模型。":"为企业成员选择文本、图片生成和图片理解模型。"}</p>
+         <p>{imageOnly?"管理当前的商品图片和图片理解模型。":"为企业成员选择文本、商品图片和图片理解模型。"}</p>
        </div>
        <Button variant="outline" disabled={disabled||state.busy} onClick={reload}>重新读取当前配置</Button>
      </div>
