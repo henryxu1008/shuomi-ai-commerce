@@ -26,6 +26,7 @@ import type { CollectionIntent } from "@/lib/api/product-collection";
 import { loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
 import type { SupplyIntent } from "@/lib/api/supply-chain";
 import { loadSupplyIntent, saveSupplyIntent } from "@/lib/api/supply-intent";
+import { clearTemplateReceipts, reconcileTemplateAuthority, templateAuthority } from "@/components/workbench/agents/template-receipt-scope";
 
 type WorkbenchContextValue = {
   user: WorkbenchContext["user"] | null;
@@ -165,6 +166,30 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   const queryError = contextQuery.error
     ? normalizeWorkbenchError(contextQuery.error)
     : null;
+  const templateScope = currentContext && effectiveOrganization
+    ? templateAuthority(currentContext.user.id, effectiveOrganization.id, currentContext.effectiveMemberId,
+        effectiveOrganization.roles, effectiveOrganization.permissions)
+    : null;
+  const previousScope = useRef<string | null>(null);
+  useEffect(() => {
+    const lostAccess = currentContext && !effectiveOrganization?.permissions.includes("workbench.agent.configure");
+    const changed = currentContext && previousScope.current && previousScope.current !== templateScope;
+    if (lostAccess || changed || [401, 403].includes((blockingError ?? queryError)?.status ?? 0)) {
+      clearTemplateReceipts();
+    } else if (templateScope && !previousScope.current) {
+      void reconcileTemplateAuthority(templateScope);
+    }
+    if (currentContext) previousScope.current = templateScope;
+  }, [currentContext, effectiveOrganization, templateScope, blockingError, queryError]);
+  useEffect(() => {
+    const logout = (event: MouseEvent) => {
+      const link = event.target instanceof Element && event.target.closest("a");
+      if (link && new URL(link.href, window.location.href).pathname === "/api/zitadel-auth/logout")
+        clearTemplateReceipts();
+    };
+    document.addEventListener("click", logout, true);
+    return () => document.removeEventListener("click", logout, true);
+  }, []);
   const storeMutationsPending = useIsMutating({
     predicate: isPendingStoreMutation,
   });

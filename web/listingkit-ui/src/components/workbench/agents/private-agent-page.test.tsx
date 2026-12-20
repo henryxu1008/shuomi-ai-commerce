@@ -4,7 +4,7 @@ import { AgentPage } from "./agent-page";
 import { PrivateAgentPage } from "./private-agent-page";
 const permissions=["workbench.agent.read","workbench.agent.use","workbench.collection.read","workbench.supply.read","workbench.store.read"];
 const state=vi.hoisted(()=>({permissions:[] as string[]}));
-vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({user:{id:"actor"},effectiveOrganization:{id:"org",name:"测试企业"},permissions:state.permissions,registerOrganizationSwitchGuard:()=>()=>{}})}));
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({user:{id:"actor"},effectiveOrganization:{id:"org",name:"测试企业"},roles:[],permissions:state.permissions,registerOrganizationSwitchGuard:()=>()=>{}})}));
 const id="b510c346-54e7-4cbd-91b2-05f7c0149b42",recordId="11111111-1111-4111-8111-111111111111";
 const at="2026-10-09T00:00:00Z",hash="a".repeat(64);
 const delivery={id,requestId:id,organizationId:"org",definition:"product.quality.check",version:"2.0.0",name:"平台草稿资料质检",createdBy:"staff",createdAt:at};

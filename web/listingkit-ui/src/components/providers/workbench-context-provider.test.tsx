@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
+import { webcrypto } from "node:crypto";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +10,8 @@ import {
   WorkbenchContextProvider,
 } from "@/components/providers/workbench-context-provider";
 import { WORKBENCH_CONTEXT_QUERY_KEY } from "@/lib/api/workbench-context";
+import { templateAuthority, templateReceiptSlot } from "@/components/workbench/agents/template-receipt-scope";
+import { pendingPayloadDigest } from "@/components/workbench/resources/pending-payload";
 import {unresolvedLocalTargetFixture,importIds} from "@/test/shein-import-fixture";
 
 const ORG_A_CONTEXT = {
@@ -106,6 +109,75 @@ function createQueryClient() {
 }
 
 describe("WorkbenchContextProvider", () => {
+  it.each(["same", "organization", "role", "user", "new key"])("reconciles the persisted template scope on first load: %s", async change => {
+    vi.stubGlobal("crypto", webcrypto);
+    const permissions = ["workbench.agent.configure"];
+    const context = {
+      ...ORG_A_CONTEXT,
+      user: {id: change === "user" ? "user-2" : "user-1"},
+      effectiveOrganizationId: ["organization", "new key"].includes(change) ? "org-b" : "org-a",
+      organizations: ORG_A_CONTEXT.organizations.map(org => ({
+        ...org, permissions, roles: change === "role" ? ["viewer"] : org.roles,
+      })),
+    };
+    const authority = await pendingPayloadDigest(templateAuthority("user-1", "org-a", undefined, ["org-a-admin"], permissions));
+    const old = JSON.stringify({ authority, scope: "a".repeat(64), keys: {["c".repeat(64)]: "8fc227bb-b572-4138-8e2a-5f1a0be98617"} });
+    const next = JSON.stringify({ authority: await pendingPayloadDigest(templateAuthority("user-1", "org-b", undefined, ["org-b-viewer"], permissions)),
+      scope: "b".repeat(64), keys: {["d".repeat(64)]: "45a227bb-b572-4138-8e2a-5f1a0be98617"} });
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(context)));
+    let resume!: () => void;
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    const digest = vi.fn(async (algorithm: string, input: Uint8Array<ArrayBuffer>) => {
+      if (change === "new key") await paused;
+      return webcrypto.subtle.digest(algorithm, input);
+    });
+    vi.stubGlobal("crypto", {subtle: {digest}});
+    try {
+      sessionStorage.setItem(templateReceiptSlot, old);
+      renderProvider();
+      await screen.findByText("user:" + context.user.id);
+      if (change === "new key" || change === "same") await waitFor(() => expect(digest).toHaveBeenCalled());
+      if (change === "new key") sessionStorage.setItem(templateReceiptSlot, next);
+      resume();
+      await digest.mock.results[0]?.value;
+      await Promise.resolve();
+      await waitFor(() => expect(sessionStorage.getItem(templateReceiptSlot)).toBe(
+        change === "same" ? old : change === "new key" ? next : null));
+    } finally {
+      resume();
+      sessionStorage.removeItem(templateReceiptSlot);
+    }
+  });
+  it.each(["organization", "permission", "logout"])("clears template markers outside the editor on %s", async (change) => {
+    const withAccess = {
+      ...ORG_A_CONTEXT,
+      organizations: ORG_A_CONTEXT.organizations.map(org => ({ ...org, permissions: ["workbench.agent.configure"] })),
+    };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(withAccess))
+      .mockResolvedValueOnce(Response.json({ ...withAccess, effectiveOrganizationId: "org-b" })));
+    const client = renderProvider();
+    await screen.findByText("organization:硕米科技");
+    const link = document.createElement("a");
+    try {
+      sessionStorage.setItem(templateReceiptSlot, "pending");
+      if (change === "organization") {
+        await userEvent.click(screen.getByRole("button", { name: "switch" }));
+        await screen.findByText("organization:星海贸易");
+      } else if (change === "permission") {
+        client.setQueryData(WORKBENCH_CONTEXT_QUERY_KEY, ORG_A_CONTEXT);
+      } else {
+        link.href = "/api/zitadel-auth/logout";
+        link.onclick = event => event.preventDefault();
+        document.body.append(link);
+        await userEvent.click(link);
+      }
+      await waitFor(() => expect(sessionStorage.getItem(templateReceiptSlot)).toBeNull());
+    } finally {
+      link.remove();
+      sessionStorage.removeItem(templateReceiptSlot);
+    }
+  });
   it("hydrates an unresolved local save and refuses a replacement operation",async()=>{
     const prior=unresolvedLocalTargetFixture().intent,raw=JSON.stringify(prior);
     sessionStorage.setItem("listingkit.supply.intent",raw);

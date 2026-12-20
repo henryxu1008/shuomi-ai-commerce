@@ -12,6 +12,8 @@ import {PODArtworkFlow} from "./pod-artwork-flow";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
+import { clearTemplateReceipts, templateAuthority } from "./template-receipt-scope";
+import { forgetTemplateSave, prepareTemplateSave, type TemplateSave } from "./pending-template";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -58,14 +60,7 @@ const labels: Record<string, string> = {
   human_review_required: "待人工审核",
   stopped: "已停止",
 };
-type Intent = {
-  path: string;
-  payload: unknown;
-  method: "POST" | "PUT";
-  key: string;
-  revision?: string;
-  absent?: boolean;
-};
+type Intent = TemplateSave & { absent?: boolean };
 export function AgentPage({
   mode,
   id,
@@ -90,6 +85,8 @@ export function AgentPage({
     return <ConsoleState kind="loading" title="正在确认当前企业" />;
   if (!ctx.user || !ctx.effectiveOrganization || ctx.selectionRequired)
     return <ConsoleState kind="unavailable" title="请先选择企业" />;
+  const authority = templateAuthority(ctx.user.id, ctx.effectiveOrganization.id, ctx.effectiveMemberId,
+    ctx.roles, ctx.permissions);
   return (
     id === "product.image.agent" ? <ImageAgentPage
       key={`${ctx.user.id}:${ctx.effectiveOrganization.id}:${[...ctx.permissions].sort().join(":")}`}
@@ -97,7 +94,8 @@ export function AgentPage({
       organization={ctx.effectiveOrganization.name}
     /> :
     <ScopedPage
-      key={`${ctx.user.id}:${ctx.effectiveOrganization.id}:${[...ctx.permissions].sort().join(":")}:${mode}:${id ?? ""}`}
+      key={JSON.stringify([authority,mode,id])}
+      authority={authority}
       scope={{
         userId: ctx.user.id,
         organizationId: ctx.effectiveOrganization.id,
@@ -114,6 +112,7 @@ export function AgentPage({
   );
 }
 function ScopedPage({
+  authority,
   scope,
   organization,
   mode,
@@ -124,6 +123,7 @@ function ScopedPage({
   researchEnabled,
   permissions,
 }: {
+  authority: string;
   scope: ConfigurationScope;
   organization: string;
   mode: "market" | "mine";
@@ -145,6 +145,7 @@ function ScopedPage({
     [recentAfter, setRecentAfter] = useState("");
   const [disable, setDisable] = useState<CatalogEntry | null>(null),
     [editor, setEditor] = useState<AgentTemplate | "new" | null>(null),
+    [templateDenied, setTemplateDenied] = useState(false),
     [chosen, setChosen] = useState<AgentTemplate | null>(null),
     [history, setHistory] = useState("");
   const active = useRef(true),
@@ -203,28 +204,44 @@ function ScopedPage({
     nonce,
     !!chosen && !!history && configVersion.safeParse(history).success,
   );
-  async function send(command: Intent) {
+  async function send(original: Intent, template = original.marker !== undefined) {
     if (flight.current || !active.current) return;
     flight.current = true;
     setBusy(true);
     setFailure(null);
-    setIntent(command);
     const controller = new AbortController();
     abort.current = controller;
-    const headers = new Headers({
-      "Content-Type": "application/json",
-      "Idempotency-Key": command.key,
-    });
-    if (command.absent) headers.set("If-None-Match", "*");
-    else if (command.revision) headers.set("If-Match", `"${command.revision}"`);
+    let command = original;
+    let verifying = original.marker !== undefined;
+    let dispatched = false;
     try {
-      await configurationRequest(scope, command.path, configReceiptSchema, {
+      if (template) {
+        command = await prepareTemplateSave(original, scope.userId, authority, controller.signal);
+        if (!active.current || controller.signal.aborted) return;
+        verifying ||= command.key !== original.key;
+      }
+      setIntent(command);
+      const headers = new Headers({
+        "Content-Type": "application/json",
+        "Idempotency-Key": command.key,
+      });
+      if (command.absent) headers.set("If-None-Match", "*");
+      else if (command.revision) headers.set("If-Match", `"${command.revision}"`);
+      dispatched = true;
+      const receipt = await configurationRequest(scope, command.path, configReceiptSchema, {
         method: command.method,
         headers,
         body: JSON.stringify(command.payload),
         signal: controller.signal,
       });
       if (!active.current) return;
+      if (template && (receipt.agentId !== agentId || !receipt.templateId || !receipt.version ||
+          (command.method === "POST" ? receipt.operation !== "create-template" :
+            receipt.operation !== "update-template" || receipt.beforeRevision !== command.revision ||
+            command.path !== `${agentId}/templates/${receipt.templateId}`))) {
+        throw new ConfigurationError("OUTCOME_UNKNOWN");
+      }
+      forgetTemplateSave(command);
       setIntent(null);
       setEditor(null);
       setDisable(null);
@@ -234,13 +251,29 @@ function ScopedPage({
       setNonce((n) => n + 1);
     } catch (error) {
       if (!active.current) return;
-      setFailure(error);
+      setFailure(!dispatched && !(error instanceof ConfigurationError)
+        ? new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED") : error);
       setMessage("");
-      if (
-        !(error instanceof ConfigurationError) ||
-        error.code !== "OUTCOME_UNKNOWN"
-      )
+      if (template && error instanceof ConfigurationError &&
+          ["IDENTITY_CONTEXT_CHANGED", "ORGANIZATION_CONTEXT_CHANGED"].includes(error.code)) {
+        clearTemplateReceipts();
+        setEditor(null);
         setIntent(null);
+      } else if (template) {
+        if (error instanceof ConfigurationError && [401, 403].includes(error.status)) setTemplateDenied(true);
+        // The store replays committed receipts before checking If-Match. Only
+        // a definite stale update resolves a pending check, never a denial.
+        const stale = command.method === "PUT" && error instanceof ConfigurationError &&
+          error.status === 412 && error.code === "REVISION_MISMATCH";
+        if (dispatched && (stale || (!verifying && error instanceof ConfigurationError &&
+            error.code !== "OUTCOME_UNKNOWN" && error.status < 500))) {
+          forgetTemplateSave(command);
+          setIntent(null);
+          if (stale) setNonce(n => n + 1);
+        }
+      } else if (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN") {
+        setIntent(null);
+      }
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);
@@ -252,6 +285,7 @@ function ScopedPage({
     revision?: string,
     absent = false,
     method: "POST" | "PUT" = "POST",
+    template = false,
   ) {
     if (intent || busy) return;
     void send({
@@ -261,9 +295,21 @@ function ScopedPage({
       absent,
       method,
       key: crypto.randomUUID(),
-    });
+    }, template);
   }
   const mutationDisabled = busy || !!intent;
+  const templateFailure = failure != null && (editor || intent?.marker !== undefined) ? (
+    <div role="alert" className={styles.notice}>
+      <span>{configurationError(failure)}</span>
+      {intent && <>
+        {failure instanceof ConfigurationError && failure.code !== "TEMPLATE_SESSION_UNVERIFIED" &&
+          <span>{intent.marker
+            ? "刷新后，只有在本次登录中对同一版本手动保存相同内容，才会沿用原请求编号。"
+            : "请在本页核实原保存操作。刷新后无法找回本次请求编号。"}</span>}
+        <Button type="button" disabled={busy} onClick={() => void send(intent)}>核实原保存操作</Button>
+      </>}
+    </div>
+  ) : null;
   const nextCursor = !id && data && "nextCursor" in data ? data.nextCursor : "";
   const pageScoped = Boolean(after || nextCursor);
   const operations = detail ? [detail] : entries;
@@ -307,7 +353,8 @@ function ScopedPage({
       </Button>}
     >
 
-      {failure != null && (
+      {!editor && templateFailure}
+      {failure != null && !templateFailure && (
         <div role="alert" className={styles.notice}>
           {configurationError(failure)}
           {intent && (
@@ -455,7 +502,7 @@ function ScopedPage({
                     mutationDisabled ||
                     detail.agent.activation === "NOT_ENABLED"
                   }
-                  onClick={() => setEditor("new")}
+                  onClick={() => { setTemplateDenied(false); setFailure(null); setEditor("new"); }}
                 >
                   新建模板
                 </Button>
@@ -499,7 +546,7 @@ function ScopedPage({
                           <Button
                             variant="outline"
                             disabled={mutationDisabled}
-                            onClick={() => setEditor(t)}
+                            onClick={() => { setTemplateDenied(false); setFailure(null); setEditor(t); }}
                           >
                             编辑
                           </Button>
@@ -690,8 +737,11 @@ function ScopedPage({
           scope={scope}
           agentId={agentId}
           template={editor === "new" ? undefined : editor}
-          busy={mutationDisabled}
-          onCancel={() => setEditor(null)}
+          busy={mutationDisabled || templateDenied}
+          saving={busy}
+          feedback={templateFailure}
+          denied={templateDenied}
+          onCancel={() => { if (!busy) { setEditor(null); if (!intent) setFailure(null); } }}
           onSave={(payload) =>
             mutate(
               editor === "new"
@@ -701,6 +751,7 @@ function ScopedPage({
               editor === "new" ? undefined : editor.revision,
               false,
               editor === "new" ? "POST" : "PUT",
+              true,
             )
           }
         />
@@ -753,6 +804,9 @@ function TemplateEditor({
   agentId,
   template,
   busy,
+  saving,
+  feedback,
+  denied,
   onSave,
   onCancel,
 }: {
@@ -760,6 +814,9 @@ function TemplateEditor({
   agentId: string;
   template?: AgentTemplate;
   busy: boolean;
+  saving: boolean;
+  feedback: React.ReactNode;
+  denied: boolean;
   onSave: (v: unknown) => void;
   onCancel: () => void;
 }) {
@@ -785,7 +842,7 @@ function TemplateEditor({
     const e = dialog.current;
     e?.showModal();
     const controller = new AbortController();
-    if(materials||artwork) return ()=>{e?.close();controller.abort()};
+    if(materials||artwork||denied) return ()=>{e?.close();controller.abort()};
     knowledgeRequest(
       scope,
       `knowledge-bases?pageSize=100&page=${basePage}`,
@@ -806,7 +863,7 @@ function TemplateEditor({
       e?.close();
       controller.abort();
     };
-  }, [scope, basePage,materials,artwork]);
+  }, [scope, basePage,materials,artwork,denied]);
   return (
     <dialog
       ref={dialog}
@@ -824,9 +881,9 @@ function TemplateEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (base !== "unresolved" && validSelection)
+          if (!busy && !denied && base !== "unresolved" && validSelection)
             onSave({
-              name,
+              name: name.trim(),
               targetPlatform: platform,
               ...(!materials&&!artwork?{defaultKnowledgeBaseId:base||null}:{}),
               ...(artwork?{artwork:{schema:"pod-artwork-config-v1",style:artStyle,constraints:artConstraints}}:{}),
@@ -840,6 +897,7 @@ function TemplateEditor({
             required
             maxLength={120}
             value={name}
+            disabled={busy}
             onChange={(e) => setName(e.target.value)}
             placeholder={materials ? "例如：SHEIN 美国站资料" : content ? "例如：英文商品内容" : "例如：品牌标题优化"}
           />
@@ -848,6 +906,7 @@ function TemplateEditor({
           {materials?"目标平台":"素材平台"}
           <select
             value={platform}
+            disabled={busy}
             onChange={(e) => setPlatform(e.target.value as typeof platform)}
           >
             {content && <option value="product">标准商品（不指定平台）</option>}
@@ -858,9 +917,9 @@ function TemplateEditor({
         </label>
         {artwork&&<><label>默认创作风格<Input maxLength={512} value={artStyle} disabled={busy} onChange={e=>setArtStyle(e.target.value)}/></label><label>创作约束<textarea className="min-h-24 rounded-md border bg-background p-3" maxLength={4096} value={artConstraints} disabled={busy} onChange={e=>setArtConstraints(e.target.value)}/></label></>}
         {content && <ContentSelectionFields value={selection} onChange={setSelection} disabled={busy} />}
-        {!materials&&!artwork&&<label>
+        {!materials&&!artwork&&!denied&&<label>
           默认企业知识
-          <select value={base} onChange={(e) => setBase(e.target.value)}>
+          <select disabled={busy} value={base} onChange={(e) => setBase(e.target.value)}>
             {base === "unresolved" && (
               <option value="unresolved">
                 原默认知识不可用，请明确重新选择
@@ -880,12 +939,12 @@ function TemplateEditor({
             ))}
           </select>
         </label>}
-        {!materials&&baseTotal > 100 && (
+        {!materials&&!denied&&baseTotal > 100 && (
           <nav aria-label="模板知识库分页" className={styles.actions}>
             <Button
               type="button"
               variant="outline"
-              disabled={basePage === 1}
+              disabled={busy || basePage === 1}
               onClick={() => {
                 setBase("unresolved");
                 setBases([]);
@@ -898,7 +957,7 @@ function TemplateEditor({
             <Button
               type="button"
               variant="outline"
-              disabled={basePage * 100 >= baseTotal}
+              disabled={busy || basePage * 100 >= baseTotal}
               onClick={() => {
                 setBase("unresolved");
                 setBases([]);
@@ -913,18 +972,19 @@ function TemplateEditor({
         <p className={styles.notice}>
           保存新版本不会移动企业默认版本；“设为默认”需单独确认。
         </p>
+        {feedback}
         <div className={styles.actions}>
           <Button
             type="button"
             variant="outline"
-            disabled={busy}
+            disabled={saving}
             onClick={onCancel}
           >
-            取消
+            {busy && !saving ? "关闭" : "取消"}
           </Button>
           <Button
             type="submit"
-            disabled={busy || base === "unresolved" || !name.trim() || !validSelection}
+            disabled={busy || denied || base === "unresolved" || !name.trim() || !validSelection}
           >
             保存模板
           </Button>
