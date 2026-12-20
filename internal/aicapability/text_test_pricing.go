@@ -11,6 +11,8 @@ const TextTestVersion = "platform-text-reply-test-v1"
 
 const QwenImageCountV1 = "qwen-image-count-v1"
 
+const OpenAIImageTestOverrun = "probe_image_budget_exceeded"
+
 const (
 	OwnedTextTestVersion                       = "enterprise-text-reply-test-v1"
 	OperationOwnedTextVerification  Operation  = "enterprise_text_verification"
@@ -94,10 +96,16 @@ type TextTestEvidence struct {
 	VisionSnapshot       string                 `json:"visionSnapshot,omitempty"`
 	Ability              string                 `json:"ability,omitempty"`
 	ImageMicros          int64                  `json:"imageMicros,omitempty"`
+	ImageSnapshot        string                 `json:"imageSnapshot,omitempty"`
+	ImageRates           OfficialModelRates     `json:"imageRates,omitzero"`
+}
+
+func (q *TextTestEvidence) ImageTest() bool {
+	return q != nil && (q.Ability == "generation" || q.Ability == "editing")
 }
 
 // TestReceiptCost prices observed usage only, including chargeable failures.
-// The frozen single-image protocol has no other billable dimensions.
+// A token-priced Images receipt never uses the reservation as its cost.
 func TestReceiptCost(f InvocationRecord) (int64, bool) {
 	if !f.UsageKnown || f.BillableUsage == nil || f.PlatformVerification == nil || !f.PlatformVerification.Sent ||
 		f.PlatformVerification.TextTest == nil || f.Outcome != InvocationSucceeded && f.Outcome != InvocationUsageObservedFailed {
@@ -111,6 +119,17 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 		}
 		return TextTestCost(int64(f.PromptTokens), int64(f.CompletionTokens), q.CachedTokens, q.InputMicros, q.OutputMicros, q.CachedMicros)
 	case "generation", "editing":
+		if f.ProviderID == "openai" && f.Currency == "USD" && q.ImageMicros == 0 && q.InputMicros == 0 && q.OutputMicros == 0 &&
+			q.CachedMicros == 0 && q.CachedTokens == 0 && q.WorstMicros == TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&
+			ValidRegisteredPlatformTextModel(q.ImageSnapshot) {
+			u := *f.BillableUsage
+			if (u.InputImage > 0) != (q.Ability == "editing") || int64(f.PromptTokens) != u.InputText+u.InputImage ||
+				f.PromptTokens > 1<<30 || int64(f.CompletionTokens) != u.OutputImage ||
+				int64(f.TotalTokens) != int64(f.PromptTokens)+int64(f.CompletionTokens) {
+				return 0, false
+			}
+			return OpenAIImageCost(q.ImageRates, u)
+		}
 		if f.ProviderID == "bailian" && f.Currency == "CNY" && q.ImageMicros > 0 && q.ImageMicros == q.WorstMicros &&
 			q.ImageMicros <= TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&
 			q.InputMicros == 0 && q.OutputMicros == 0 && q.CachedMicros == 0 && q.CachedTokens == 0 &&

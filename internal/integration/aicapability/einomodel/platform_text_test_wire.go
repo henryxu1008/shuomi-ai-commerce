@@ -42,7 +42,7 @@ func NewPlatformTestWire(provider, base, model, responseModel string, output int
 
 func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string, gate func(context.Context) bool, transport http.RoundTripper) (int64, string) {
 	p := w.wire
-	if p.fixedVersion != aicapability.TextTestVersion || p.plain || p.bailianEndpoint != "" || key == "" || gate == nil || transport == nil {
+	if p.fixedVersion != aicapability.TextTestVersion || p.plain || p.bailianEndpoint != "" || p.ability == "generation" || p.ability == "editing" || key == "" || gate == nil || transport == nil {
 		return 0, "input-count-failed"
 	}
 	var count OpenAISolCountWire

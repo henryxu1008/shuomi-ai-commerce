@@ -22,6 +22,7 @@ type SourceImageAdapterConfig struct {
 	BailianEdit              bool
 	OwnedBailianEdit         bool
 	OwnedFlare               bool
+	OpenAILowEdit            bool
 	ReferenceEstimate        SourceImageReferenceQuote
 	ImageClient              ai.RouteBoundImageEditor
 	Provider                 string
@@ -54,16 +55,23 @@ func NewSourceImageAdapter(config SourceImageAdapterConfig) (*SourceImageAdapter
 	if config.OwnedBailianEdit && !config.BailianEdit || config.BailianEdit && (config.Provider != "bailian" || config.OwnedFlare || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 || config.OwnedBailianEdit != (config.PricingVersion == "")) {
 		return nil, fmt.Errorf("invalid Bailian editing authorization")
 	}
-	if config.OwnedFlare {
+	if config.OpenAILowEdit && (config.Provider != "openai" || config.OwnedFlare || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 || config.PricingVersion != "" && config.PricingVersion != config.ConfigurationVersion) {
+		return nil, fmt.Errorf("invalid OpenAI editing authorization")
+	}
+	if config.OpenAILowEdit && config.PricingVersion == "" {
+		if config.ReferenceEstimate != (SourceImageReferenceQuote{}) {
+			return nil, fmt.Errorf("unexpected enterprise point charge")
+		}
+	} else if config.OwnedFlare {
 		if config.Provider != "openai" || config.ImageModel != FlareImageModel || config.PricingVersion != "" || config.ReferenceEstimate != (SourceImageReferenceQuote{}) || config.CostUpperBoundKnown || config.ImageCostMicrosPerOutput != 0 {
 			return nil, fmt.Errorf("invalid enterprise Flare authorization")
 		}
 	} else if !config.OwnedBailianEdit && !canonicalProductImageString(config.PricingVersion) {
 		return nil, fmt.Errorf("source image pricing version is required")
-	} else if config.Provider == "openai" && config.ImageModel == FlareImageModel {
+	} else if config.OpenAILowEdit || config.Provider == "openai" && config.ImageModel == FlareImageModel {
 		digest, err := hex.DecodeString(config.ReferenceEstimate.ProfileDigest)
 		if err != nil || len(digest) != 32 || strings.ToLower(config.ReferenceEstimate.ProfileDigest) != config.ReferenceEstimate.ProfileDigest || config.ReferenceEstimate.PriceVersion != config.PricingVersion || config.ReferenceEstimate.MaximumCostMicros <= 0 || config.ImageCostMicrosPerOutput != 0 || config.CostUpperBoundKnown {
-			return nil, fmt.Errorf("Flare reference quote is required")
+			return nil, fmt.Errorf("OpenAI image reference quote is required")
 		}
 	} else if config.ReferenceEstimate != (SourceImageReferenceQuote{}) {
 		return nil, fmt.Errorf("reference image quote does not match route")
@@ -89,7 +97,7 @@ func (a *SourceImageAdapter) EditSourceWhiteBackground(ctx context.Context, requ
 	return candidate, err
 }
 func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, operation string, maximumOutputs int64) error {
-	if (a.config.OwnedFlare || a.config.BailianEdit) && (operation != productimage.SourceEditOperation || authorization == nil) {
+	if (a.config.OwnedFlare || a.config.BailianEdit || a.config.OpenAILowEdit) && (operation != productimage.SourceEditOperation || authorization == nil) {
 		return productimage.ErrCapabilityUnsupported
 	}
 	if authorization == nil {
@@ -105,6 +113,7 @@ func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, o
 	if quote.Provider != provider || quote.RouteReference != routeReference || quote.Model != model ||
 		quote.CredentialReference != credentialReference || quote.ConfigurationVersion != configurationVersion ||
 		quote.BailianEdit != a.config.BailianEdit || quote.OwnedBailianEdit != a.config.OwnedBailianEdit ||
+		quote.OpenAILowEdit != a.config.OpenAILowEdit || quote.OpenAILowEdit && quote.MaximumCostMicros != a.config.ReferenceEstimate.MaximumCostMicros ||
 		quote.OwnedFlare != a.config.OwnedFlare || quote.PricingVersion != a.config.PricingVersion {
 		return productimage.ErrCapabilityUnsupported
 	}
@@ -112,7 +121,7 @@ func (a *SourceImageAdapter) authorize(authorization *productimage.UsageQuote, o
 	return nil
 }
 func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.UsageQuoteRequest) (productimage.UsageQuote, error) {
-	if (a.config.OwnedFlare || a.config.BailianEdit) && request.Operation != productimage.SourceEditOperation {
+	if (a.config.OwnedFlare || a.config.BailianEdit || a.config.OpenAILowEdit) && request.Operation != productimage.SourceEditOperation {
 		return productimage.UsageQuote{}, productimage.ErrCapabilityUnsupported
 	}
 	if !canonicalProductImageString(request.Operation) || !canonicalProductImageString(request.InputFingerprint) {
@@ -138,7 +147,7 @@ func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.
 	}
 	maximumCost := costPerOutput * maximumOutputs
 	var referenceVersion string
-	if a.isFlareImageRoute() {
+	if a.isFlareImageRoute() || a.config.OpenAILowEdit {
 		maximumCost = a.config.ReferenceEstimate.MaximumCostMicros
 		referenceVersion = a.config.ReferenceEstimate.PriceVersion
 	}
@@ -164,7 +173,7 @@ func (a *SourceImageAdapter) QuoteUsage(_ context.Context, request productimage.
 	digest := sha256.Sum256(encoded)
 	return productimage.UsageQuote{
 		BailianEdit: a.config.BailianEdit, OwnedBailianEdit: a.config.OwnedBailianEdit,
-		OwnedFlare: a.config.OwnedFlare, ReferencePriceVersion: referenceVersion,
+		OwnedFlare: a.config.OwnedFlare, OpenAILowEdit: a.config.OpenAILowEdit, ReferencePriceVersion: referenceVersion,
 		Operation: request.Operation, Provider: provider, RouteReference: routeReference, Model: model,
 		CredentialReference: credentialReference, ConfigurationVersion: configurationVersion,
 		PricingVersion: a.config.PricingVersion, Fingerprint: hex.EncodeToString(digest[:]),
@@ -258,7 +267,7 @@ func (a *SourceImageAdapter) imageCandidates(ctx context.Context, response *ai.I
 				Values: map[string]string{"provider": a.config.Provider, "configuration_version": a.config.ConfigurationVersion},
 			},
 		}
-		if a.isFlareImageRoute() {
+		if a.isFlareImageRoute() || a.config.OpenAILowEdit {
 			candidates[index].Metadata.InvocationID = response.UpstreamJobID
 		}
 	}
@@ -271,6 +280,9 @@ func consumeProductImageArtifactBudget(used, size int) (int, error) {
 	return used + size, nil
 }
 func (a *SourceImageAdapter) generatedImageBytes(ctx context.Context, item ai.ImageData) ([]byte, error) {
+	if a.config.OpenAILowEdit && (item.URL != "" || item.B64JSON == "") {
+		return nil, productimage.ErrOutputValidation
+	}
 	encoded := strings.TrimSpace(item.B64JSON)
 	if encoded != "" {
 		if base64.StdEncoding.DecodedLen(len(encoded)) > productimage.MaxInlineArtifactBytes {

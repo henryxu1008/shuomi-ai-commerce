@@ -25,7 +25,7 @@ func (e *ArtworkSlotExecutor) QuoteSlot(_ context.Context, input imageagent.Slot
 		return imageagent.SlotUsageQuote{}, imageagent.ErrValidation
 	}
 	// This fixed consumer has a point tariff, not a fabricated money quote.
-	if policy.CostMicros.Enabled && !input.Artwork.Quote.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if policy.CostMicros.Enabled && !input.Artwork.Quote.UsesEstimatedImageCost() {
 		return imageagent.SlotUsageQuote{}, imageagent.ErrBudgetQuoteUnavailable
 	}
 	pricing := input.Artwork.Quote
@@ -34,7 +34,7 @@ func (e *ArtworkSlotExecutor) QuoteSlot(_ context.Context, input imageagent.Slot
 		return imageagent.SlotUsageQuote{}, err
 	}
 	maximum := imageagent.UsageVector{Images: 1, AgentSteps: 1, ModelCalls: 1}
-	if pricing.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if pricing.UsesEstimatedImageCost() {
 		maximum.CostMicros = aicapability.ReferenceImageCNYMicros(pricing.Points)
 	}
 	return imageagent.SlotUsageQuote{Maximum: maximum, PricingVersion: pricing.PriceVersion, Fingerprint: fingerprint, Operations: []imageagent.SlotUsageOperation{{Name: "generate_artwork", Provider: pricing.Provider, Model: pricing.Model, PricingVersion: pricing.PriceVersion, Fingerprint: fingerprint, Maximum: maximum, MaximumOutputs: 1}}}, nil
@@ -56,7 +56,7 @@ func (e *ArtworkSlotExecutor) GenerateQuotedSlot(ctx context.Context, input imag
 		return imageagent.SlotGeneratedOutput{}, imageagent.ErrProviderContractViolation
 	}
 	basis := imageagent.UsageCostUnavailable
-	if input.Artwork.Quote.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if input.Artwork.Quote.UsesEstimatedImageCost() {
 		basis = imageagent.UsageCostReferenceEstimate
 	}
 	return imageagent.SlotGeneratedOutput{SlotID: input.Slot.ID, Attempt: input.Attempt, Assets: []imageagent.GeneratedAsset{asset}, UsageReceipt: imageagent.SlotUsageReceipt{Actual: quote.Maximum, ProviderRequestIDs: []string{asset.ProviderReceiptID}, CostBasis: basis}}, nil

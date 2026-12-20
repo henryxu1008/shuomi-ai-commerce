@@ -48,17 +48,18 @@ func (v *AccountAbilities) projectHints(h DirectoryHint) {
 }
 
 type AccountAbility struct {
-	Ability            string   `json:"ability"`
-	Verified           bool     `json:"verified"`
-	PublicationBlocked bool     `json:"publicationBlocked,omitempty"`
-	Stale              bool     `json:"stale,omitempty"`
-	Organizations      []string `json:"organizations"`
-	Proof              string   `json:"proof,omitempty"`
-	Reason             string   `json:"reason,omitempty"`
-	Input              int64    `json:"inputText,omitempty"`
-	Output             int64    `json:"outputText,omitempty"`
-	Image              int64    `json:"imageMicros,omitempty"`
-	Currency           string   `json:"currency,omitempty"`
+	ImageTokens        *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
+	Ability            string                    `json:"ability"`
+	Verified           bool                      `json:"verified"`
+	PublicationBlocked bool                      `json:"publicationBlocked,omitempty"`
+	Stale              bool                      `json:"stale,omitempty"`
+	Organizations      []string                  `json:"organizations"`
+	Proof              string                    `json:"proof,omitempty"`
+	Reason             string                    `json:"reason,omitempty"`
+	Input              int64                     `json:"inputText,omitempty"`
+	Output             int64                     `json:"outputText,omitempty"`
+	Image              int64                     `json:"imageMicros,omitempty"`
+	Currency           string                    `json:"currency,omitempty"`
 }
 type AbilityChange struct {
 	Model                      string   `json:"model"`
@@ -110,9 +111,26 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *te
 	// Only a current, successful receipt reaches this point. Retesting the
 	// same wire does not silently withdraw the enterprise's existing grant.
 	identity, _ := json.Marshal([]any{m.Reference, m.EndpointDigest, m.Revision, t.registration, t.source, t.model, t.version, t.ability, op.Project, p.cfg.Version, f.InputHash, f.PromptVersion, snapshot})
+	if t.openAIImageTest() {
+		e := f.PlatformVerification.TextTest
+		if e.ImageSnapshot == "" || rate != nil && (!rate.ImageCandidate || e.ImageSnapshot != rate.Snapshot || e.ImageRates != openAIImageRates(*rate)) {
+			return "", nil
+		}
+		frozen, _ := json.Marshal([]any{e.ImageRates, e.ImageSnapshot, d.OpenAIAbilityImageProtocol})
+		return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)+string(frozen)), nil
+	}
 	return ai.ScopedCommandID("ability-", "ability-proof-v1", m.OrganizationID, m.ConnectionID, string(identity)), nil
 }
-func (s *PlatformChannels) permitsAbilityPublication(kind string, rate testrates.Observation) bool {
+func (s *PlatformChannels) permitsAbilityPublication(ctx context.Context, kind string, rate testrates.Observation) bool {
+	if rate.ImageCandidate {
+		p, ok := lowImageTariff(rate, s.publishedImageFX(ctx), true)
+		if !ok || s.AbilityMaximumMicropoints < ai.OpenAIImageMaxMicropoints {
+			return false
+		}
+		p.PriceVersion = "eligibility"
+		est, err := p.ReservationMicropoints(ai.OpenAIImageEstimate(kind == "editing"))
+		return err == nil && est <= ai.OpenAIImageMaxMicropoints
+	}
 	if kind == "vision" {
 		return true
 	}
@@ -184,25 +202,38 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 				continue
 			}
 			rate, why := p.rates.ResolveAbility(ctx, m.Provider, model, kind, live)
-			if why != "" {
-				if rate.ImageCandidate {
-					v.Text = false
+			if rate.ImageCandidate {
+				v.Text = false
+				if rate.ImageTokens != (testrates.ImageTokenRate{}) {
+					a.ImageTokens = &rate.ImageTokens
+					a.Currency = "USD"
 				}
-				if len(a.Organizations) == 0 && why == "unsupported-protocol" {
+			}
+			if why != "" {
+				if len(a.Organizations) == 0 && why == "unsupported-protocol" && !rate.ImageCandidate {
 					continue
 				}
 				if len(a.Organizations) == 0 && kind != "vision" && !rate.ImageCandidate {
 					continue
 				}
 				a.Reason = "price-missing"
+				if why == "unsupported-protocol" {
+					a.Reason = why
+				}
 			} else {
 				if rate.ImageMicros > 0 {
 					v.Text = false
 				}
 				q, reason := p.quoteFor(candidate, "preview", rate, op, owned)
 				a.Input, a.Output, a.Image, a.Currency = rate.Input, rate.Output, rate.ImageMicros, q.currency
+				if candidate.openAIImageTest() && s.openAIImageStopped(ctx, m) {
+					reason = "image-spend-stopped"
+				}
 				a.Reason = reason
-				a.PublicationBlocked = !owned && !s.permitsAbilityPublication(kind, rate)
+				a.PublicationBlocked = !owned && !s.permitsAbilityPublication(ctx, kind, rate)
+				if reason == "" && rate.ImageCandidate && a.PublicationBlocked {
+					a.Reason = "image-fx-unavailable"
+				}
 				if reason == "" {
 					a.Proof, err = p.abilityProof(ctx, candidate, &rate)
 					if err != nil {
@@ -303,7 +334,7 @@ func (s *PlatformChannels) PublishAbility(ctx context.Context, op PlatformOpenAI
 			if !valid || current != rate || proof != in.ExpectedProof {
 				return z, d.ErrConflict
 			}
-			if _, why := p.quoteFor(t, key, rate, op, false); why != "" || !s.permitsAbilityPublication(t.ability, rate) {
+			if _, why := p.quoteFor(t, key, rate, op, false); why != "" || !s.permitsAbilityPublication(ctx, t.ability, rate) || t.openAIImageTest() && s.openAIImageStopped(ctx, m) {
 				return z, d.ErrNeedsConfiguration
 			}
 			next.Grants = append(next.Grants, d.ModelAbilityGrant{Model: t.model, Ability: t.ability, Organization: org, Version: id, Proof: proof})

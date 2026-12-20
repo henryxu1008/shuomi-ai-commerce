@@ -7,11 +7,33 @@ import (
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 )
 
-func (q ImageGenerationQuote) UsesAbilityImage() bool { return q.Protocol == d.AbilityImageProtocol }
+func (q ImageGenerationQuote) UsesAbilityImage() bool {
+	return q.Protocol == d.AbilityImageProtocol || q.Protocol == d.OpenAIAbilityImageProtocol
+}
+
+func (q ImageGenerationQuote) UsesEstimatedImageCost() bool {
+	return q.Billing.OfficialTariff.IsReferenceImageEstimate() || q.Protocol == d.OpenAIAbilityImageProtocol && q.BillingMode == ai.ModelPlatformPoints
+}
 
 func (q ImageGenerationQuote) validAbilityQuote() bool {
-	if q.Provider != "bailian" || !ai.ValidRegisteredPlatformTextModel(q.Model) || q.Quality != "auto" || !ai.IsScopedCommandID("media-", q.ConfigurationVersion) ||
+	if !ai.ValidRegisteredPlatformTextModel(q.Model) || !ai.IsScopedCommandID("media-", q.ConfigurationVersion) ||
 		!cred.IsRegisteredConnection(q.ConnectionID) || q.ConfiguredMaximumReferences != 0 || d.ImageBindingAbility(q.RouteReference) == "" {
+		return false
+	}
+	if q.Protocol == d.OpenAIAbilityImageProtocol {
+		editing := d.ImageBindingAbility(q.RouteReference) == "editing"
+		t := q.Billing.OfficialTariff
+		if q.Provider != "openai" || q.Quality != "low" || t.UsageVersion != ai.OpenAIImageTokensV1 || t.PriceVersion != q.ConfigurationVersion ||
+			q.Billing.UsageBound != ai.OpenAIImageEstimate(editing) {
+			return false
+		}
+		if q.UsesProviderUsage() {
+			return q.PriceVersion == "" && q.Points == 0 && q.Billing.ValidOwnedOpenAIImage(q.Model, editing)
+		}
+		return q.BillingMode == ai.ModelPlatformPoints && q.PriceVersion == q.ConfigurationVersion && q.Points == ai.OpenAIImageMaxMicropoints &&
+			validImageBilling(q.Billing, q.Model, q.PriceVersion, q.Points)
+	}
+	if q.Provider != "bailian" || q.Quality != "auto" {
 		return false
 	}
 	if q.UsesProviderUsage() {
@@ -26,6 +48,34 @@ func (q ImageGenerationQuote) validAbilityQuote() bool {
 
 func singleImageUsage() ai.BillableModelUsage {
 	return ai.BillableModelUsage{MappingVersion: ai.QwenImageCountV1, Complete: true, OutputImageItems: 1}
+}
+
+func (f GenerationFact) openAIImageOverage() (bool, error) {
+	i := f.Intent
+	if i.Protocol != d.OpenAIAbilityImageProtocol || f.State != GenerationSucceeded {
+		return false, nil
+	}
+	t := i.Billing.OfficialTariff
+	if !i.UsesProviderUsage() {
+		actual, err := t.SettlementMicropoints(f.Success.BillableUsage)
+		return actual > i.Points, err
+	}
+	actual, ok := ai.OpenAIImageCost(t.Rates, f.Success.BillableUsage)
+	bound, valid := ai.OpenAIImageCost(t.Rates, i.Billing.UsageBound)
+	if !ok || !valid {
+		return false, ErrValidation
+	}
+	return actual > bound, nil
+}
+
+func (i GenerationIntent) OpenAIImageOwner() string {
+	if i.Protocol != d.OpenAIAbilityImageProtocol {
+		return ""
+	}
+	if i.UsesProviderUsage() {
+		return i.Identity.TenantID
+	}
+	return cred.PlatformOwner
 }
 
 func (i GenerationIntent) validAbilityIntent() bool {
@@ -53,7 +103,14 @@ func (i GenerationIntent) validAbilityIntent() bool {
 	return err == nil && i.InputProtocol == ArtworkSchema && i.PromptVersion == ArtworkSchema && i.CatalogHash == catalog.Manifest.Hash && i.SourceDigest == i.InputDigest
 }
 
-func validAbilityImageSuccess(s GenerationSuccess) bool {
+func (i GenerationIntent) validAbilityImageSuccess(s GenerationSuccess) bool {
+	if i.Protocol == d.OpenAIAbilityImageProtocol {
+		u := s.BillableUsage
+		return s.ProviderImageCount == 0 && s.ResultURL == "" && s.UsageKnown && u.MappingVersion == ai.OpenAIImageTokensV1 &&
+			u.Complete && (u.InputImage > 0) == (i.InputProtocol == ImageSetSchema) &&
+			(s.RequestID != "" && s.ResponseID == s.RequestID || s.RequestID == "" && s.ResponseID == "sha256:"+s.ResultDigest) &&
+			validGenerationSuccess(s)
+	}
 	return s.BillableUsage == singleImageUsage() && s.ProviderImageCount == 0 && !s.UsageKnown &&
 		s.RequestID != "" && s.RequestID == s.ResponseID && validGenerationSuccess(s)
 }

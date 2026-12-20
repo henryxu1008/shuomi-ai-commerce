@@ -74,6 +74,32 @@ func TestSourceEditRejectsPassThroughOfAnyOriginal(t *testing.T) {
 	require.ErrorIs(t, err, ErrOutputValidation)
 }
 
+func TestOpenAILowEditRequiresOneInlinePNGOrJPEGAndBoundPricing(t *testing.T) {
+	for _, owned := range []bool{true, false} {
+		request := validSourceEditRequest()
+		q := request.Authorization
+		q.OpenAILowEdit, q.Provider, q.Model = true, "openai", "gpt-image-2"
+		q.PricingVersion = ""
+		if !owned {
+			q.ReferencePriceVersion, q.PricingVersion, q.MaximumCostMicros = q.ConfigurationVersion, q.ConfigurationVersion, 700000
+		}
+		_, err := CloneSourceEditRequest(request)
+		require.ErrorIs(t, err, ErrInputInvalid)
+		request.Sources, request.ReferenceBytes = request.Sources[:1], request.ReferenceBytes[:1]
+		source := &request.Sources[0]
+		source.URL, source.SourceURL, source.ManagedSourceDigest = "", "", strings.Repeat("a", 64)
+		_, err = CloneSourceEditRequest(request)
+		require.NoError(t, err)
+		source.MediaType = "image/webp"
+		_, err = CloneSourceEditRequest(request)
+		require.ErrorIs(t, err, ErrInputInvalid)
+		source.MediaType = "image/jpeg"
+		q.PricingVersion = "different"
+		_, err = CloneSourceEditRequest(request)
+		require.ErrorIs(t, err, ErrInputInvalid)
+	}
+}
+
 func TestSourceEditAcceptsAConfirmedPrivateOriginalWithoutURL(t *testing.T) {
 	request := validSourceEditRequest()
 	source := &request.Sources[0]

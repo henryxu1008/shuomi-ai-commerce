@@ -47,10 +47,29 @@ func (f generationProviderFactory) abilityMetadata(org string, row d.AbilityImag
 	var empty imageagent.GenerationProviderMetadata
 	m, p := row.Credential, row.Profile
 	if org == "" || org == cred.PlatformOwner || row.CredentialOwner != m.OrganizationID || m != m.WithIdentity() || m.Revision < 1 || !m.Enabled || !m.KeyPresent ||
-		m.Provider != "bailian" || m.Region != "cn-beijing" || p.Provider != m.Provider || p.Protocol != d.AbilityImageProtocol || p.EndpointDigest != m.EndpointDigest ||
+		p.Provider != m.Provider || p.EndpointDigest != m.EndpointDigest ||
 		p.ConnectionID != m.ConnectionID || p.CredentialReference != m.Reference || row.RevisionID != p.ConfigurationVersion || p.DeadlineSeconds < 1 || p.DeadlineSeconds > 300 ||
-		row.BindingID != d.AbilityImageBinding(row.Ability, m.OrganizationID, m.ConnectionID, p.Model) || row.BaseURL == "" || cred.BailianResponsesBaseURL(row.BaseURL) != row.BaseURL ||
+		row.BindingID != d.AbilityImageBinding(row.Ability, m.OrganizationID, m.ConnectionID, p.Model) || row.BaseURL == "" ||
 		!(imageagent.ImageRouteSelection{BindingID: row.BindingID, RevisionID: row.RevisionID}).Valid() {
+		return empty, false
+	}
+	platform := m.OrganizationID == cred.PlatformOwner
+	if !platform && m.OrganizationID != org {
+		return empty, false
+	}
+	switch p.Protocol {
+	case d.OpenAIAbilityImageProtocol:
+		if f.price.OwnedOpenAIOrganization != org || m.Provider != "openai" || m.Channel != cred.OfficialOpenAIChannel || m.Region != "global" ||
+			m.BaseURL != cred.OfficialOpenAIBaseURL || m.BaseURL != row.BaseURL || !platform && !m.OwnedTextAccount() {
+			return empty, false
+		}
+	case d.AbilityImageProtocol:
+		if m.Provider != "bailian" || m.Region != "cn-beijing" || cred.BailianResponsesBaseURL(row.BaseURL) != row.BaseURL ||
+			platform && (m.Channel != providerpreset.PlatformBailianTextSetup || m.BaseURL != row.BaseURL) ||
+			!platform && (!m.EnterpriseBailianCatalogAccount() || cred.EnterpriseBailianInferenceBase(m.BaseURL) != row.BaseURL) {
+			return empty, false
+		}
+	default:
 		return empty, false
 	}
 	meta := imageagent.GenerationProviderMetadata{Provider: p.Provider, Model: p.Model, Protocol: p.Protocol, RouteReference: row.BindingID,
@@ -59,15 +78,12 @@ func (f generationProviderFactory) abilityMetadata(org string, row d.AbilityImag
 	if row.Ability == "generation" {
 		meta.PromptVersion = imageagent.ArtworkSchema
 	}
-	if m.OrganizationID == cred.PlatformOwner {
-		if m.Channel != providerpreset.PlatformBailianTextSetup || m.BaseURL != row.BaseURL || p.Points <= 0 || p.Points > f.price.AbilityMaximumMicropoints {
+	if platform {
+		if p.Points <= 0 || p.Points > f.price.AbilityMaximumMicropoints {
 			return empty, false
 		}
 		meta.BillingMode = ac.ModelPlatformPoints
 	} else {
-		if m.OrganizationID != org || !m.EnterpriseBailianCatalogAccount() || cred.EnterpriseBailianInferenceBase(m.BaseURL) != row.BaseURL {
-			return empty, false
-		}
 		meta.BillingMode = ac.ModelUsageOnly
 	}
 	return meta, meta.ImageQuote().Valid()
@@ -102,6 +118,9 @@ func (f generationProviderFactory) resolveAbilityImage(ctx context.Context, sele
 		return invalid()
 	}
 	cfg := &openai.ClientConfig{Model: meta.Model, APIStyle: "dashscope", BaseURL: strings.TrimSuffix(selected.BaseURL, "/compatible-mode/v1"), Timeout: time.Duration(selected.Profile.DeadlineSeconds) * time.Second}
+	if meta.Protocol == d.OpenAIAbilityImageProtocol {
+		cfg.APIStyle, cfg.BaseURL = "openai", selected.BaseURL
+	}
 	if send {
 		reader, ok := f.credentials.(abilitySecretReader)
 		if !ok {
@@ -121,27 +140,51 @@ func (f generationProviderFactory) resolveAbilityImage(ctx context.Context, sele
 type abilityImageClient struct {
 	factory   generationProviderFactory
 	meta      imageagent.GenerationProviderMetadata
+	input     imageagent.SlotExecutionInput
 	selection imageagent.ImageRouteSelection
 	observe   func(context.Context, imageagent.GenerationSuccess) error
 }
 
-func (a abilityImageClient) client(ctx context.Context, ability string) (*bailian.Client, error) {
+type abilityClient interface {
+	ai.RouteBoundImageEditor
+	GenerateImageWithRoute(context.Context, *ai.ImageGenerateRequest, ai.ImageRouteSelection) (*ai.ImageResponse, error)
+}
+
+func (a abilityImageClient) refusal() error {
+	if a.meta.Protocol == d.OpenAIAbilityImageProtocol {
+		return &openai.FlareImagePreflightError{Digest: generationConfigDigest(a.meta)}
+	}
+	return bailian.ErrAbilityChanged
+}
+
+func (a abilityImageClient) client(ctx context.Context, ability string) (abilityClient, error) {
 	if d.ImageBindingAbility(a.selection.BindingID) != ability || a.observe == nil {
-		return nil, bailian.ErrAbilityChanged
+		return nil, a.refusal()
 	}
 	cfg, meta, err := a.factory.resolveForSend(ctx, &a.selection)
 	if err != nil || meta != a.meta {
-		return nil, bailian.ErrAbilityChanged
+		return nil, a.refusal()
 	}
 	transport := a.factory.providerHTTPClient
 	if transport == nil {
 		transport = &http.Client{Transport: governed.NewRegisteredChannelTransport()}
 	}
-	return bailian.NewAbilityClient(bailian.Config{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: meta.Model, CredentialReference: meta.CredentialReference,
-		ConfigurationVersion: meta.ConfigurationVersion, Timeout: cfg.Timeout, HTTPClient: transport}, ability, func(c context.Context) bool {
+	gate := func(c context.Context) bool {
 		_, current, err := a.factory.resolve(c, &a.selection)
 		return err == nil && current == meta && c.Err() == nil
-	}, func(c context.Context, o bailian.Observation) error {
+	}
+	if meta.Protocol == d.OpenAIAbilityImageProtocol {
+		client, err := openai.NewLowImageClient(openai.FlareImageConfig{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: meta.Model, CredentialReference: meta.CredentialReference,
+			ConfigurationVersion: meta.ConfigurationVersion, Timeout: cfg.Timeout, HTTPClient: transport}, meta.Billing.OfficialTariff.WireModel, gate, func(c context.Context, o openai.FlareImageObservation) error {
+			return a.factory.observeFlare(c, a.input, o, a.observe)
+		})
+		if err != nil {
+			return nil, a.refusal()
+		}
+		return client, nil
+	}
+	return bailian.NewAbilityClient(bailian.Config{APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Model: meta.Model, CredentialReference: meta.CredentialReference,
+		ConfigurationVersion: meta.ConfigurationVersion, Timeout: cfg.Timeout, HTTPClient: transport}, ability, gate, func(c context.Context, o bailian.Observation) error {
 		return a.observe(c, imageagent.GenerationSuccess{ResponseID: o.RequestID, RequestID: o.RequestID, ResultDigest: o.ResultDigest, BillableUsage: o.BillableUsage}.WithResultLocator(o.ResultURL, ""))
 	})
 }
@@ -156,7 +199,7 @@ func (a abilityImageClient) generate(ctx context.Context, input *ai.ImageGenerat
 
 func (a abilityImageClient) EditImageWithRoute(ctx context.Context, input *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
 	if route.CredentialReference != a.meta.CredentialReference || route.ConfigurationVersion != a.meta.ConfigurationVersion {
-		return nil, bailian.ErrAbilityChanged
+		return nil, a.refusal()
 	}
 	c, err := a.client(ctx, "editing")
 	if err != nil {

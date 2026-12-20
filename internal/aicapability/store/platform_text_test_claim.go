@@ -112,7 +112,7 @@ var ErrTextTestCountRejected = errors.New("text test no longer authorized after 
 func (r *GormInvocationRecorder) CommitTextTestCount(ctx context.Context, fact ai.InvocationRecord, n int64, current func(context.Context) bool) error {
 	p := fact.PlatformVerification
 	if r == nil || r.db == nil || !r.sharedPlatformDispatch || ctx == nil || current == nil ||
-		fact.ProviderID != "openai" || fact.Outcome != ai.InvocationDispatched || p == nil || p.TextTest == nil ||
+		fact.ProviderID != "openai" || fact.Outcome != ai.InvocationDispatched || p == nil || p.TextTest == nil || p.TextTest.ImageTest() ||
 		p.Sent || p.TextTest.InputCount != 0 || n < 1 || n > fact.MaximumPromptTokens || validateTextTestUsage(fact) != nil {
 		return ai.ErrSharedPlatformSendStopped
 	}
@@ -161,8 +161,44 @@ func commitTextTestCountRow(tx *gorm.DB, fact ai.InvocationRecord, n int64) erro
 	return nil
 }
 
+// OpenAIImageTestStopped reads the original overrun fact across all models,
+// abilities and key revisions of the same registered account. A platform
+// operator's tenant is not the owner of the platform credential.
+func (r *GormInvocationRecorder) OpenAIImageTestStopped(ctx context.Context, owner, connection string) (bool, error) {
+	if r == nil || r.db == nil || ctx == nil || !credential.ValidID(owner) || !credential.IsRegisteredConnection(connection) {
+		return false, ai.ErrInvalidInvocationUsage
+	}
+	return imageTestStopped(r.db.WithContext(ctx), owner, connection)
+}
+
+func imageTestStopped(db *gorm.DB, owner, connection string) (bool, error) {
+	query := db.Model(&invocationRow{}).Where("provider_id=? AND error_code=?", "openai", ai.OpenAIImageTestOverrun)
+	if owner == credential.PlatformOwner {
+		query = query.Where("billing_mode=? AND operation=?", ai.ModelPlatformVerification, ai.OperationPlatformModelVerification)
+	} else {
+		query = query.Where("tenant_id=? AND billing_mode=? AND operation=?", owner, ai.ModelUsageOnly, ai.OperationOwnedTextVerification)
+	}
+	if db.Dialector.Name() == "sqlite" {
+		query = query.Where("json_extract(official_tariff_json, '$.probe.connectionId') = ?", connection)
+	} else {
+		query = query.Where("official_tariff_json::jsonb #>> '{probe,connectionId}' = ?", connection)
+	}
+	var hit []string
+	err := query.Limit(1).Pluck("invocation_id", &hit).Error
+	return len(hit) != 0, err
+}
+
 func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) error {
 	p := fact.PlatformVerification
+	if fact.ProviderID == "openai" && p.TextTest.ImageTest() {
+		owner := credential.PlatformOwner
+		if p.TextTest.Owned != nil {
+			owner = fact.TenantID
+		}
+		if stopped, err := imageTestStopped(tx, owner, p.ConnectionID); err != nil || stopped {
+			return ai.ErrSharedPlatformSendStopped
+		}
+	}
 	// Older Beijing probes may have an individually named payer. Do not
 	// lose an unresolved supplier call when enabling protocol-based tests.
 	payer := tx.Model(&invocationRow{}).Where("shared_dispatch_account=?", p.Account)
@@ -197,11 +233,10 @@ func checkTextTestBudget(tx *gorm.DB, fact ai.InvocationRecord, now time.Time) e
 			fact.Operation == ai.OperationOwnedTextVerification && (old.Operation != fact.Operation || old.ProviderID != fact.ProviderID || old.TenantID != fact.TenantID || old.PlatformVerification.Account != p.Account) {
 			return ai.ErrPlatformVerificationPayerBusy
 		}
-		// An uncertain or over-bound dispatch blocks the payer across all
-		// abilities. Only after validating the prior fact may we split the
-		// rolling allowance between tokens and single-image charges.
+		// An uncertain dispatch or text bound violation blocks the payer.
+		// Split text/vision and generation/editing only after validation.
 		previous := old.PlatformVerification.TextTest
-		if (previous != nil && previous.ImageMicros > 0) != (p.TextTest.ImageMicros > 0) {
+		if previous.ImageTest() != p.TextTest.ImageTest() {
 			continue
 		}
 		switch {

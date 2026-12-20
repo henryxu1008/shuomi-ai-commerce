@@ -390,8 +390,11 @@ func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOpera
 		}
 		v.Status, v.Currency, v.CostMicros = "failed", f.Currency, cost
 		v.LatencyMs = f.FinishedAt.Sub(f.StartedAt).Milliseconds()
-		if ability == "generation" || ability == "editing" {
+		if e.ImageTest() {
 			v.Images = f.BillableUsage.OutputImageItems
+			if f.ProviderID == "openai" && ev.Passed {
+				v.Images = 1
+			}
 		} else {
 			v.Usage = &PlatformOpenAITextProbeUsage{Input: f.PromptTokens, Output: f.CompletionTokens, Total: f.TotalTokens}
 		}
@@ -467,6 +470,13 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		v.Reason = reason
 		return v, nil
 	}
+	stopped := func(c context.Context) bool {
+		return t.openAIImageTest() && s.openAIImageStopped(c, t.meta)
+	}
+	if stopped(ctx) {
+		v.Reason = "image-spend-stopped"
+		return v, nil
+	}
 	liveTarget := func(c context.Context) bool {
 		if !allowed(c) || s.TextTests != p {
 			return false
@@ -484,6 +494,10 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		rate = observation
 		if !liveTarget(ctx) {
 			v.Reason = "account-changed"
+			return v, nil
+		}
+		if stopped(ctx) {
+			v.Reason = "image-spend-stopped"
 			return v, nil
 		}
 	} else {
@@ -540,6 +554,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return ok && currentRate == rate && at.Before(expiry)
 	}
 	e := &ai.TextTestEvidence{VisionSnapshot: t.visionSnapshot(rate), Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
+	if t.openAIImageTest() {
+		e.ImageSnapshot, e.ImageRates = rate.Snapshot, openAIImageRates(rate)
+	}
 	fact := ai.InvocationRecord{
 		PlatformVerification: &ai.PlatformVerificationEvidence{Reference: q.id, ClaimRevision: q.id, PriceID: q.id, Account: ai.TextTestAccount(t.meta.Provider), ConnectionID: conn, EndpointSHA: t.meta.EndpointDigest, TextTest: e},
 		InvocationID:         ai.TextTestInvocationID(key), TenantID: op.Organization, UserID: op.Actor, MemberID: op.Member, InputHash: q.wire.Digest(), StartedAt: now,
@@ -566,12 +583,15 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 			v.Reason = "test-budget-exhausted"
 		case errors.Is(err, ai.ErrSharedPlatformSendStopped):
 			v.Reason = "account-changed"
+			if stopped(ctx) {
+				v.Reason = "image-spend-stopped"
+			}
 		default:
 			v.Status = "unknown"
 		}
 		return v, nil
 	}
-	canRecord := p.send(ctx, t, q, &fact, current)
+	canRecord := p.send(ctx, t, q, &fact, func(c context.Context) bool { return current(c) && !stopped(c) })
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	// Only the durable receipt may report completion to the caller.
@@ -633,7 +653,7 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 			secret, err = p.resolve(ctx, t.meta)
 		}
 		if err == nil && secret.Metadata == t.meta && secret.APIKey != "" {
-			if t.meta.Provider == "openai" {
+			if t.meta.Provider == "openai" && !t.openAIImageTest() {
 				count, why := governed.CountPlatformTestInput(ctx, q.wire, secret.APIKey, pass, p.transport)
 				if why != "" {
 					reason = why
@@ -652,7 +672,7 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 					}
 				}
 			}
-			if t.preset || t.meta.Provider == "bailian" || e.InputCount > 0 {
+			if t.preset || t.meta.Provider == "bailian" || t.openAIImageTest() || e.InputCount > 0 {
 				tr := p.transport
 				if t.preset && e.Owned != nil {
 					tr = p.ownedTransport()
@@ -681,7 +701,19 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 	f.Outcome, f.UsageKnown, f.FinishedAt = ai.InvocationUsageObservedFailed, true, time.Now().UTC()
 	f.PromptTokens, f.CompletionTokens, f.TotalTokens, f.BillableUsage = u.PromptTokens, u.CompletionTokens, u.TotalTokens, u.BillableUsage
 	e.CachedTokens = observed.CachedTokens
-	if int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output {
+	if t.openAIImageTest() {
+		cost, ok := ai.TestReceiptCost(*f)
+		if !ok {
+			return false
+		}
+		if cost > e.WorstMicros {
+			f.ErrorCode = ai.OpenAIImageTestOverrun
+		} else if observed.Passed && observed.ResponseModel == e.ImageSnapshot {
+			f.Outcome, f.PlatformVerification.Passed = ai.InvocationSucceeded, true
+		} else {
+			f.ErrorCode = "probe_reply_unverified"
+		}
+	} else if int64(u.PromptTokens) > q.input || int64(u.CompletionTokens) > q.output {
 		f.ErrorCode = "probe_usage_bound_exceeded"
 	} else if e.Owned != nil && t.enterpriseOpenAI && observed.Passed && observed.ResponseModel != e.Owned.Snapshot {
 		// An alias echoed by the provider is not proof of the quoted snapshot.

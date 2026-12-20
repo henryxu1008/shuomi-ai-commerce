@@ -24,8 +24,9 @@ const (
 // The price limit is not a model capacity or permission to send.
 type Observation struct {
 	Price
-	ImageMicros          int64 `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
-	ImageCandidate       bool  `json:"-"`                     // Public image I/O evidence without a verifiable upper cost bound.
+	ImageMicros          int64          `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
+	ImageTokens          ImageTokenRate `json:"-"`
+	ImageCandidate       bool           `json:"-"` // Public image model, never a text offer.
 	EnterpriseMaxInput   int64
 	EnterpriseSharedMode bool
 	Source, PublicModel  string
@@ -125,6 +126,16 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	return data, ""
 }
 
+func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for k, old := range b.rows {
+		if old.PublicModel == model && old.Detail != digest {
+			delete(b.rows, k)
+		}
+	}
+}
+
 // Resolve is only for the explicitly requested offer, never page loads.
 // Serialize refreshes per public source; a changed price document invalidates
 // every previous row (including aliases) before any more offers are issued.
@@ -181,15 +192,26 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 	var ok bool
 	scope := priceScope{vision: vision}
 	if provider == "openai" && image {
-		if !openAIImageCandidates(doc)[model] {
+		name, tokens := imagePriceRow(openAIImageCandidates(doc), model)
+		if name == "" {
 			return r, "unsupported-protocol"
 		}
-		if !allow(ctx) {
-			return Observation{}, "account-changed"
-		}
 		r.ImageCandidate = true
-		r.Provider, r.Model = provider, model
-		return r, "price-missing"
+		r.Provider, r.Model, r.PublicModel = provider, model, name
+		if name == model {
+			r.ImageTokens = tokens
+		}
+		detail, why := c.fetch(ctx, "https://developers.openai.com/api/docs/models/"+name+".md", 256<<10, allow)
+		if why != "" {
+			return r, why
+		}
+		r.Detail = sha256.Sum256(detail)
+		b.invalidateOpenAI(name, r.Detail)
+		snapshot, supported := parseOpenAI(detail).imageSnapshot(name, ability, tokens)
+		if !supported || model != name && model != snapshot {
+			return r, "unsupported-protocol"
+		}
+		r.Snapshot, r.ImageTokens, ok = snapshot, tokens, true
 	} else if provider == "openai" {
 		row, found := scope.openAIPrice(doc, model)
 		if !found || !openAISlug.MatchString(row.Model) {
@@ -202,13 +224,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 			return r, why
 		}
 		r.Detail = sha256.Sum256(detail)
-		b.mu.Lock()
-		for k, old := range b.rows {
-			if old.PublicModel == row.Model && old.Detail != r.Detail {
-				delete(b.rows, k)
-			}
-		}
-		b.mu.Unlock()
+		b.invalidateOpenAI(row.Model, r.Detail)
 		r.Price, ok = scope.verifyOpenAI(row, detail, model)
 	} else if image {
 		if amount := bailianImages(doc)[model]; amount > 0 {

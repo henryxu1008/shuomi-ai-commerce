@@ -40,6 +40,7 @@ import (
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -1310,6 +1311,15 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				}
 				if !ledger.SharedPlatformDispatchPrepared(startupContext) {
 					return errors.New("platform test ledger unavailable")
+				}
+				if imageDB != nil {
+					platformChannels.OpenAIImageStop = func(ctx context.Context, owner, connection string) (bool, error) {
+						stopped, err := ledger.OpenAIImageTestStopped(ctx, owner, connection)
+						if stopped || err != nil {
+							return stopped, err
+						}
+						return imagestore.OpenAIImageBusinessStopped(ctx, imageDB, owner, connection)
+					}
 				}
 				platformChannels.TextTests, e = qualified.NewTextTests(*tests, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewPinnedDocumentTransport(tests.OpenAIDocsIP, tests.DocumentPins, tests.MiniMaxDocumentSet))
 				if e != nil {

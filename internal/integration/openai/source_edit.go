@@ -19,7 +19,7 @@ func (a *SourceImageAdapter) EditSources(ctx context.Context, request productima
 	}
 	zero := 0
 	input := &ai.ImageEditRequest{Model: a.config.ImageModel, Prompt: cloned.Prompt, Image: cloned.ReferenceBytes[0], ImageContentType: cloned.Sources[0].MediaType, MaxRetries: &zero, N: 1, Size: "1024x1024", Quality: a.sourceEditQuality(), ResponseFormat: "url"}
-	if a.isFlareImageRoute() {
+	if a.isFlareImageRoute() || a.config.OpenAILowEdit {
 		input.ResponseFormat = ""
 	}
 	for i := 1; i < len(cloned.Sources); i++ {
@@ -48,6 +48,9 @@ func (a *SourceImageAdapter) EditSources(ctx context.Context, request productima
 }
 
 func (a *SourceImageAdapter) supportsSourceEdit() bool {
+	if a.config.OpenAILowEdit {
+		return a.config.Provider == "openai"
+	}
 	if a.config.BailianEdit {
 		return a.config.Provider == "bailian"
 	}
@@ -55,10 +58,13 @@ func (a *SourceImageAdapter) supportsSourceEdit() bool {
 }
 
 func (a *SourceImageAdapter) isFlareImageRoute() bool {
-	return a.config.Provider == "openai" && a.config.ImageModel == FlareImageModel
+	return !a.config.OpenAILowEdit && a.config.Provider == "openai" && a.config.ImageModel == FlareImageModel
 }
 
 func (a *SourceImageAdapter) sourceEditQuality() string {
+	if a.config.OpenAILowEdit {
+		return "low"
+	}
 	if a.isVIPImageRoute() {
 		return "medium"
 	}

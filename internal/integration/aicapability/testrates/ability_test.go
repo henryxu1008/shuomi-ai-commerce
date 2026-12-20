@@ -10,8 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const imageDetailFixture = "# Future\n\nModel ID: `some-picture`\n\n## Model details\n\n- Default snapshot: `some-picture-2026-01-01`\n- Input modalities: text, image\n- Output modalities: image\n\n" +
+	"## Pricing\n\n### Text tokens\n\n| Metric | Price | Unit |\n|---|---|---|\n| Input | $5 | 1M tokens |\n| Cached input | $1.25 | 1M tokens |\n\n" +
+	"### Image tokens\n\n| Metric | Price | Unit |\n|---|---|---|\n| Input | $8 | 1M tokens |\n| Output | $30 | 1M tokens |\n| Cached input | $2 | 1M tokens |\n\n" +
+	"## Endpoints\n\n| Endpoint | Route | Support |\n|---|---|---|\n| Image generation | `v1/images/generations` | Supported |\n| Image edit | `v1/images/edits` | Supported |\n"
+
 func TestImageCandidateHasNoTextPriceOrDispatchToken(t *testing.T) {
 	doc := openAIStandardFixture + `
+Prices per 1M tokens unless noted.
+
 <a id="image-generation"></a>
 
 Images
@@ -30,22 +37,48 @@ Standard
 	calls := 0
 	c := New(publicTransport(func(req *http.Request) (*http.Response, error) {
 		calls++
+		if req.URL.String() == "https://developers.openai.com/api/docs/models/some-picture.md" {
+			return publicReply(imageDetailFixture), nil
+		}
 		require.Equal(t, openAIURL, req.URL.String())
 		return publicReply(doc), nil
 	}))
 	allow := func(context.Context) bool { return true }
 	preview := c.Preview(t.Context(), "openai", []string{"some-picture", "gpt-5.4-mini", "some-picture-v2"}, allow)
 	require.True(t, preview["some-picture"].ImageCandidate)
+	want := ImageTokenRate{TextInput: 5_000_000, ImageInput: 8_000_000, ImageOutput: 30_000_000}
+	require.Equal(t, want, preview["some-picture"].ImageTokens)
+	for _, bad := range []string{
+		strings.ReplaceAll(doc, "$8.00", "$0"),
+		strings.ReplaceAll(doc, "$30.00", "$30.00 per call"),
+		strings.ReplaceAll(doc, "Prices per 1M tokens unless noted.", "Prices per 1K tokens."),
+		strings.ReplaceAll(doc, "Speed\n\nStandard", "Speed\n\nBatch"),
+		doc + "| some-picture | Text | $1.00 | - | $0.10 |\n",
+		strings.ReplaceAll(doc, "some-picture | Text", "other | Text"),
+		doc + doc,
+	} {
+		require.Empty(t, openAIImageCandidates([]byte(bad))["some-picture"])
+	}
 	require.False(t, preview["gpt-5.4-mini"].ImageCandidate)
 	require.NotContains(t, preview, "some-picture-v2")
 	for _, kind := range []string{"generation", "editing"} {
 		v, why := c.ResolveAbility(t.Context(), "openai", "some-picture", kind, allow)
 		require.True(t, v.ImageCandidate)
-		require.Equal(t, "price-missing", why)
+		require.Empty(t, why)
+		require.Equal(t, "some-picture-2026-01-01", v.Snapshot)
+		require.Equal(t, want, v.ImageTokens)
+		require.Zero(t, v.Input)
+		require.Zero(t, v.ImageMicros)
 		_, ok := c.CurrentAbility("openai", "some-picture", kind, time.Now())
+		require.True(t, ok)
+	}
+	require.Equal(t, 3, calls)
+	_, current := c.Current("openai", "some-picture", time.Now())
+	require.False(t, current)
+	for _, bad := range []string{strings.Replace(imageDetailFixture, "$30", "$3", 1), strings.Replace(imageDetailFixture, "Image edit", "Wrong", 1), strings.Replace(imageDetailFixture, "Output modalities: image", "Output modalities: text", 1), strings.Replace(imageDetailFixture, "1M tokens", "each", 1), strings.Replace(imageDetailFixture, "Model ID:", "Status: Retired\n\nModel ID:", 1)} {
+		_, ok := parseOpenAI([]byte(bad)).imageSnapshot("some-picture", "editing", want)
 		require.False(t, ok)
 	}
-	require.Equal(t, 1, calls)
 	_, why := c.ResolveAbility(t.Context(), "openai", "some-picture", "", allow)
 	require.Equal(t, "price-missing", why)
 }

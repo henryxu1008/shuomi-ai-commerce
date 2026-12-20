@@ -8,7 +8,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -16,6 +15,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 )
 
 // Synthetic, anonymous content. No object store access or user files.
@@ -39,6 +39,10 @@ func NewAbilityProbe(provider, base, model, snapshot, ability string) (PlatformT
 	if sample == "" {
 		return PlatformTestWire{}, false
 	}
+	imagePrompt, reference := "Draw a blue circle on a white background.", ""
+	if ability == "editing" {
+		imagePrompt, reference = "Change the red square to blue.", sample
+	}
 	var err error
 	switch {
 	case provider == "bailian" && credential.BailianResponsesBaseURL(base) == base && snapshot == "":
@@ -53,16 +57,16 @@ func NewAbilityProbe(provider, base, model, snapshot, ability string) (PlatformT
 			if err != nil {
 				return PlatformTestWire{}, false
 			}
-			prompt := "Draw a blue circle on a white background."
 			var images []string
-			if ability == "editing" {
-				prompt = "Change the red square to blue."
-				images = []string{sample}
+			if reference != "" {
+				images = []string{reference}
 			}
-			w.body, err = bailian.SingleImageBody(model, prompt, images)
+			w.body, err = bailian.SingleImageBody(model, imagePrompt, images)
 		default:
 			return PlatformTestWire{}, false
 		}
+	case provider == "openai" && base == credential.OfficialOpenAIBaseURL && snapshot != "" && (ability == "generation" || ability == "editing"):
+		w.body, err = openai.LowImageBody(snapshot, imagePrompt, reference)
 	case provider == "openai" && base == credential.OfficialOpenAIBaseURL && ability == "vision":
 		w.output = 32
 		parts := []any{map[string]string{"type": "input_image", "image_url": sample, "detail": "low"}, map[string]string{"type": "input_text", "text": ask}}
@@ -102,5 +106,22 @@ func observeSingleImageProbe(raw []byte, out OpenAITextProbeObservation) OpenAIT
 		return out
 	}
 	out.Passed, out.Status = true, ""
+	return out
+}
+
+func observeOpenAIImageProbe(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeObservation) OpenAITextProbeObservation {
+	out.Status = "probe_usage_unverified"
+	result, err := openai.ObserveLowImage(raw, w.responseModel, w.ability == "editing")
+	if err != nil {
+		return out
+	}
+	u := result.Usage
+	out.Usage = ObservedUsage{Known: true, PromptTokens: int(u.InputTokens), CompletionTokens: int(u.OutputTokens), TotalTokens: int(u.TotalTokens),
+		BillableUsage: &ai.BillableModelUsage{Complete: true, MappingVersion: ai.OpenAIImageTokensV1,
+			InputText: u.InputTextTokens, InputImage: u.InputImageTokens, OutputImage: u.OutputTokens}}
+	out.Status = "probe_reply_unverified"
+	if result.ResultUnavailable == "" && len(result.ImageBytes) > 0 {
+		out.ResponseModel, out.Passed, out.Status = w.responseModel, true, ""
+	}
 	return out
 }

@@ -8,6 +8,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
 type DirectoryRate struct {
@@ -17,10 +18,11 @@ type DirectoryRate struct {
 	Cached   int64  `json:"cachedInputText,omitempty"`
 }
 type DirectoryEntry struct {
-	Model       string         `json:"model"`
-	Rate        *DirectoryRate `json:"rate,omitempty"`
-	Abilities   []string       `json:"abilities,omitempty"`
-	ImageMicros int64          `json:"imageMicros,omitempty"`
+	ImageTokens *testrates.ImageTokenRate `json:"imageTokens,omitempty"`
+	Model       string                    `json:"model"`
+	Rate        *DirectoryRate            `json:"rate,omitempty"`
+	Abilities   []string                  `json:"abilities,omitempty"`
+	ImageMicros int64                     `json:"imageMicros,omitempty"`
 }
 type TextDirectoryResult struct {
 	Status    string           `json:"status"`
@@ -194,6 +196,7 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		row := DirectoryEntry{Model: model, Abilities: abilities[model]}
 		if r, found := rates[model]; found && r.Provider == m.Provider && r.Model == model {
 			if m.Provider == "openai" && r.ImageCandidate {
+				row.ImageTokens = &r.ImageTokens
 				row.Abilities = []string{"generation", "editing"}
 			} else if bailian && r.ImageMicros > 0 && (slices.Contains(row.Abilities, "generation") || slices.Contains(row.Abilities, "editing")) {
 				row.ImageMicros = r.ImageMicros
@@ -217,10 +220,10 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "empty"
 	}
 	slices.SortStableFunc(result.Models, func(a, b DirectoryEntry) int {
-		if (a.Rate != nil || a.ImageMicros > 0) && b.Rate == nil && b.ImageMicros == 0 {
+		if (a.Rate != nil || a.ImageMicros > 0 || a.ImageTokens != nil) && b.Rate == nil && b.ImageMicros == 0 && b.ImageTokens == nil {
 			return -1
 		}
-		if a.Rate == nil && a.ImageMicros == 0 && (b.Rate != nil || b.ImageMicros > 0) {
+		if a.Rate == nil && a.ImageMicros == 0 && a.ImageTokens == nil && (b.Rate != nil || b.ImageMicros > 0 || b.ImageTokens != nil) {
 			return 1
 		}
 		return 0

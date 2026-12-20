@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 
@@ -182,7 +183,7 @@ func (r *gormRepository) mutateGenerationFactWithEffect(ctx context.Context, int
 			}
 		}
 		if checkDispatch && binding != "" && prior != nil && prior.State == imageagent.GenerationPrepared {
-			stopped, err := referenceImageBindingStopped(tx, intent, binding)
+			stopped, err := referenceImageBindingStopped(ctx, tx, intent, binding)
 			if err != nil {
 				return err
 			}
@@ -223,10 +224,13 @@ func (r *gormRepository) PlatformProductImageDispatchStopped(ctx context.Context
 	if !d.IsPlatformProductImageRouteReference(intent.RouteReference) || intent.ReferenceImageBindingDigest() == "" {
 		return false, imageagent.ErrValidation
 	}
-	return referenceImageBindingStopped(r.db.WithContext(ctx), intent, intent.ReferenceImageBindingDigest())
+	return referenceImageBindingStopped(ctx, r.db.WithContext(ctx), intent, intent.ReferenceImageBindingDigest())
 }
 
-func referenceImageBindingStopped(db *gorm.DB, intent imageagent.GenerationIntent, binding string) (bool, error) {
+func referenceImageBindingStopped(ctx context.Context, db *gorm.DB, intent imageagent.GenerationIntent, binding string) (bool, error) {
+	if owner := intent.OpenAIImageOwner(); owner != "" {
+		return OpenAIImageBusinessStopped(ctx, db, owner, intent.ConnectionID)
+	}
 	query := db.Select("generation_fact_json").Where("length(generation_fact_json) > 0")
 	if d.IsPlatformProductImageRouteReference(intent.RouteReference) {
 		// Match marshaled keys before decoding so unrelated facts stay outside this lookup.
@@ -252,6 +256,43 @@ func referenceImageBindingStopped(db *gorm.DB, intent imageagent.GenerationInten
 		}
 	}
 	return false, nil
+}
+
+// OpenAIImageBusinessStopped reads the existing validated generation facts.
+// It remains effective across model, route, tariff and credential revisions
+// and before a delayed point settlement acknowledgement.
+func OpenAIImageBusinessStopped(ctx context.Context, db *gorm.DB, owner, connection string) (bool, error) {
+	if db == nil || ctx == nil || !cred.ValidID(owner) || !cred.IsRegisteredConnection(connection) {
+		return false, imageagent.ErrValidation
+	}
+	field := "CAST(generation_fact_json AS TEXT)"
+	if db.Dialector.Name() == "postgres" {
+		field = "encode(generation_fact_json, 'escape')"
+	}
+	query := db.WithContext(ctx).Model(&slotExternalEffectV3Record{}).Select("generation_fact_json").
+		Where(field+" LIKE ? AND "+field+" LIKE ?", `%"OpenAIImageOverage":true%`, `%"ConnectionID":"`+connection+`"%`)
+	if owner != cred.PlatformOwner {
+		query = query.Where("tenant_id = ?", owner)
+	}
+	rows, err := query.Rows()
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var encoded []byte
+		if err := rows.Scan(&encoded); err != nil {
+			return false, err
+		}
+		fact, err := decodeGenerationFact(encoded)
+		if err != nil {
+			return false, err
+		}
+		if fact.OpenAIImageOverage && fact.Intent.OpenAIImageOwner() == owner && fact.Intent.ConnectionID == connection {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func decodeGenerationFact(encoded []byte) (imageagent.GenerationFact, error) {

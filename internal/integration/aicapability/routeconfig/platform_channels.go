@@ -17,6 +17,7 @@ import (
 )
 
 type PlatformChannels struct {
+	OpenAIImageStop func(context.Context, string, string) (bool, error)
 	// Bound to the authenticated requester for each write, never a client field.
 	DirectorySelection                func(template, connection string, credentialRevision int64, model string) bool
 	DirectoryHint                     func(connection string, credentialRevision int64, model string) DirectoryHint

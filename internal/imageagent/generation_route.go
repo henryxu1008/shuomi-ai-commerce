@@ -14,6 +14,9 @@ func validGenerationRoute(provider, model, protocol string) bool {
 // The existing quote and intent fields freeze this value without changing
 // historical metadata serialization or allowing a client-selected quality.
 func GenerationRouteQuality(provider, model, protocol string) string {
+	if provider == "openai" && protocol == d.OpenAIAbilityImageProtocol && aicapability.ValidRegisteredPlatformTextModel(model) {
+		return "low"
+	}
 	if provider == "bailian" && protocol == d.AbilityImageProtocol && aicapability.ValidRegisteredPlatformTextModel(model) {
 		return "auto"
 	}
@@ -69,7 +72,7 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 		}
 		return nil
 	}
-	if m.Provider != "bailian" {
+	if m.Provider != "bailian" && m.Protocol != d.OpenAIAbilityImageProtocol {
 		return nil
 	}
 	var prompt string
@@ -85,6 +88,9 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 			}
 		}
 		refs := input.Slot.Recipe.References
+		if m.Protocol == d.OpenAIAbilityImageProtocol {
+			return validateOpenAIAbilityEdit(prompt, refs)
+		}
 		if len(refs) < 1 || len(refs) > 3 {
 			return ErrValidation
 		}
@@ -96,10 +102,17 @@ func validateGenerationRouteInput(m GenerationProviderMetadata, input SlotExecut
 			}
 		}
 	}
-	if len(prompt) > 16<<10 {
+	if len(prompt) > 16<<10 || m.Protocol == d.OpenAIAbilityImageProtocol && (len(prompt) == 0 || len(prompt) > 4096) {
 		return ErrValidation
 	}
 	return nil
+}
+
+func validateOpenAIAbilityEdit(prompt string, refs []ImageSourceObservation) error {
+	if len(prompt) == 0 || len(prompt) > 4096 || len(refs) != 1 || refs[0].MediaType != "image/jpeg" && refs[0].MediaType != "image/png" {
+		return ErrValidation
+	}
+	return validateFlareLimits(1, 10<<20, 16<<20, refs)
 }
 
 func validateFlareImageReferences(estimate aicapability.ReferenceImageEstimate, refs []ImageSourceObservation) error {

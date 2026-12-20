@@ -161,14 +161,23 @@ func parseOpenAI(doc []byte) openAIDoc {
 	return openAIDoc{doc, openAIMarkdown.Parse(text.NewReader(doc))}
 }
 
-// These public rows establish input and output modalities only. Token
-// prices with no guaranteed maximum output are not a single-image price.
-func openAIImageCandidates(doc []byte) map[string]bool {
+// ImageTokenRate is the Standard direct Images rate in micro-USD per
+// million tokens. Never treat any dimension as a fixed per-image price.
+type ImageTokenRate struct {
+	TextInput   int64 `json:"textInput"`
+	ImageInput  int64 `json:"imageInput"`
+	ImageOutput int64 `json:"imageOutput"`
+}
+
+func openAIImageCandidates(doc []byte) map[string]ImageTokenRate {
 	const marker = `<a id="image-generation"></a>`
 	if bytes.Count(doc, []byte(marker)) != 1 {
 		return nil
 	}
-	_, body, _ := bytes.Cut(doc, []byte(marker))
+	prefix, body, _ := bytes.Cut(doc, []byte(marker))
+	if !strings.HasSuffix(strings.TrimSpace(string(prefix)), "\nPrices per 1M tokens unless noted.") {
+		return nil
+	}
 	body, _, _ = bytes.Cut(body, []byte(`<a id="`))
 	md := parseOpenAI(body)
 	n := md.root.FirstChild()
@@ -178,7 +187,10 @@ func openAIImageCandidates(doc []byte) map[string]bool {
 		}
 		n = n.NextSibling()
 	}
-	type modalities struct{ text, image, conflict bool }
+	type modalities struct {
+		rate     ImageTokenRate
+		conflict bool
+	}
 	candidates := make(map[string]modalities)
 	for _, row := range md.rows(n, "Model", "Modality", "Input", "Output", "Cached input") {
 		id := row["Model"]
@@ -186,22 +198,26 @@ func openAIImageCandidates(doc []byte) map[string]bool {
 			continue
 		}
 		m := candidates[id]
-		_, in := dollars(row["Input"])
-		_, out := dollars(row["Output"])
+		in, okIn := dollars(row["Input"])
+		out, okOut := dollars(row["Output"])
+		cached, okCached := dollars(row["Cached input"])
+		if !okIn || !okCached || cached > in {
+			m.conflict = true
+		}
 		switch {
-		case row["Modality"] == "Image" && in && out && !m.image:
-			m.image = true
-		case row["Modality"] == "Text" && in && row["Output"] == "-" && !m.text:
-			m.text = true
+		case row["Modality"] == "Image" && okOut && m.rate.ImageInput == 0:
+			m.rate.ImageInput, m.rate.ImageOutput = in, out
+		case row["Modality"] == "Text" && row["Output"] == "-" && m.rate.TextInput == 0:
+			m.rate.TextInput = in
 		default:
 			m.conflict = true
 		}
 		candidates[id] = m
 	}
-	out := make(map[string]bool)
+	out := make(map[string]ImageTokenRate)
 	for id, v := range candidates {
-		if v.image && v.text && !v.conflict {
-			out[id] = true
+		if v.rate.ImageInput > 0 && v.rate.TextInput > 0 && !v.conflict {
+			out[id] = v.rate
 		}
 	}
 	return out
@@ -279,6 +295,10 @@ func (md openAIDoc) rows(n ast.Node, fields ...string) []map[string]string {
 }
 
 func (md openAIDoc) textModel(slug string, vision bool) (string, bool) {
+	return md.modelSnapshot(slug, vision, "text")
+}
+
+func (md openAIDoc) modelSnapshot(slug string, vision bool, output string) (string, bool) {
 	found := false
 	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Status:") {
@@ -310,13 +330,16 @@ func (md openAIDoc) textModel(slug string, vision bool) (string, bool) {
 		}
 		details[key] = value
 	}
-	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != "text" {
+	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != output {
 		return "", false
 	}
 	if vision && !slices.Contains(strings.Split(details["Input modalities"], ", "), "image") {
 		return "", false
 	}
 	raw := details["Default snapshot"]
+	if raw == "" && output == "image" {
+		return "", false
+	}
 	if raw == "" || raw == "`"+slug+"`" {
 		return slug, true
 	}
@@ -325,14 +348,18 @@ func (md openAIDoc) textModel(slug string, vision bool) (string, bool) {
 }
 
 func (md openAIDoc) responses() bool {
+	return md.endpoint("Responses", "`v1/responses`")
+}
+
+func (md openAIDoc) endpoint(name, route string) bool {
 	h := md.heading(2, "Endpoints")
 	if h == nil {
 		return false
 	}
 	supported := false
 	for _, row := range md.rows(h.NextSibling(), "Endpoint", "Route", "Support") {
-		byName := row["Endpoint"] == "Responses"
-		byRoute := row["Route"] == "`v1/responses`"
+		byName := row["Endpoint"] == name
+		byRoute := row["Route"] == route
 		if byName || byRoute {
 			if supported || !byName || !byRoute || row["Support"] != "Supported" {
 				return false

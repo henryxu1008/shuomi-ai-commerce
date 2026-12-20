@@ -335,7 +335,7 @@ func (e *GenerationExecution) GenerateQuotedSlot(ctx context.Context, input Slot
 	if dispatchErr != nil {
 		return generationUnknown(dispatchErr)
 	}
-	if intent.Billing.OfficialTariff.IsReferenceImageEstimate() {
+	if intent.imageQuote().UsesEstimatedImageCost() {
 		settled, err := e.dependencies.Facts.ReadGenerationFact(finalCtx, id)
 		if err != nil {
 			return generationUnknown(err)

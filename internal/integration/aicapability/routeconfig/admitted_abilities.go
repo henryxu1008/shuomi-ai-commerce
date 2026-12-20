@@ -44,7 +44,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				return nil, d.ErrUnavailable
 			}
 			conn := reg.ConnectionID
-			if !(reg.Template == cred.OfficialMiniTemplate && kind == "vision" || owned && reg.Template == cred.EnterpriseBailianCatalog || !owned && reg.Template == providerpreset.PlatformBailianTextSetup) {
+			if !(reg.Template == cred.OfficialMiniTemplate || owned && reg.Template == cred.EnterpriseBailianCatalog || !owned && reg.Template == providerpreset.PlatformBailianTextSetup) {
 				continue
 			}
 			var grants []d.ModelAbilityGrant
@@ -78,7 +78,7 @@ func (s *PlatformChannels) admittedAbilities(ctx context.Context, org, kind stri
 				if e != nil {
 					return nil, e
 				}
-				if proof == "" || !owned && g.Proof != proof {
+				if proof == "" || !owned && g.Proof != proof || t.openAIImageTest() && s.openAIImageStopped(ctx, t.meta) {
 					continue
 				}
 				valid := func(c context.Context) bool {
@@ -172,6 +172,16 @@ func (c *SharedCatalog) ReadAbilityImages(ctx context.Context, org string) ([]d.
 			return nil, err
 		}
 		for _, a := range options {
+			if a.Target.openAIImageTest() {
+				var fx []d.PublishedFXRate
+				if a.Owner == cred.PlatformOwner {
+					fx = c.Platform.publishedImageFX(ctx)
+				}
+				if row, ok := a.openAIOption(c.Platform.AbilityMaximumMicropoints, fx); ok {
+					out = append(out, row)
+				}
+				continue
+			}
 			if row, ok := a.imageOption(c.Platform.AbilityMaximumMicropoints); ok {
 				out = append(out, row)
 			}

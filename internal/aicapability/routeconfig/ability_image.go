@@ -7,6 +7,7 @@ import (
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
+const OpenAIAbilityImageProtocol = "openai-ability-image-low-v1"
 const AbilityImageProtocol = "dashscope-image-count-v1"
 
 // Server-only projection. Only the binding and revision identify a user choice.

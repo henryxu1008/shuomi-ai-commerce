@@ -76,12 +76,16 @@ func CloneSourceEditRequest(request SourceEditRequest) (SourceEditRequest, error
 	if err != nil || authorization == nil || authorization.MaximumModelCalls != 1 || authorization.MaximumOutputs != 1 {
 		return SourceEditRequest{}, ErrInputInvalid
 	}
+	if authorization.OpenAILowEdit && (len(request.Sources) != 1 || len(request.Prompt) > 4096 || len(request.ReferenceBytes[0]) > 10<<20 ||
+		request.Sources[0].MediaType != "image/png" && request.Sources[0].MediaType != "image/jpeg") {
+		return SourceEditRequest{}, ErrInputInvalid
+	}
 	sources := make([]Asset, len(request.Sources))
 	references := make([][]byte, len(request.Sources))
 	seen := map[string]bool{}
 	total := 0
 	for i, source := range request.Sources {
-		validated, err := validateSourceAssetForEdit(source, authorization.ReferencePriceVersion != "" || authorization.OwnedFlare || authorization.BailianEdit)
+		validated, err := validateSourceAssetForEdit(source, authorization.ReferencePriceVersion != "" || authorization.OwnedFlare || authorization.BailianEdit || authorization.OpenAILowEdit)
 		if err != nil || seen[source.SourceAssetID] || len(request.ReferenceBytes[i]) == 0 || len(request.ReferenceBytes[i]) > 16<<20 {
 			return SourceEditRequest{}, ErrInputInvalid
 		}
