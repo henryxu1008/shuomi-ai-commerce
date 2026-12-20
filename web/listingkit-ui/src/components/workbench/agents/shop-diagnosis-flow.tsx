@@ -292,7 +292,8 @@ export function ShopDiagnosisFlow({
           prepared.modeRevision !== intent.body.expectedModeRevision
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
-        if (active.current) {
+        // Another tab can abandon this free preparation while its POST is in flight.
+        if (active.current && currentIntent(intent)) {
           savePreparation({ input: intent.body, prepared });
           setChosenRun({
             contextId: prepared.contextId,
@@ -308,7 +309,7 @@ export function ShopDiagnosisFlow({
           (intent.kind === "resume" && BigInt(result.revision) <= BigInt(intent.body.revision))
         )
           throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
-        if (active.current) {
+        if (active.current && currentIntent(intent)) {
           queries.setQueryData(
             [...keys, "run", intent.contextId, intent.key],
             result,
@@ -324,7 +325,7 @@ export function ShopDiagnosisFlow({
         if (
           e instanceof MarketAPIError &&
           e.code !== "OUTCOME_UNKNOWN" &&
-          !verifying &&
+          !verifying && currentIntent(intent) &&
           [400, 403, 404, 409, 412, 422].includes(e.status)
         )
           pending.clear(intent);
@@ -360,9 +361,9 @@ export function ShopDiagnosisFlow({
       if (active.current) setBusy(false);
     }
   }
-  function currentIntent() {
+  function currentIntent(expected: DiagnosisIntent | null = pending.command) {
     try {
-      return JSON.stringify(pending.read()) === JSON.stringify(pending.command) &&
+      return JSON.stringify(pending.read()) === JSON.stringify(expected && diagnosisIntentSchema.parse(expected)) &&
         (localStorage.getItem(cacheKey) ?? "") === cacheRaw;
     } catch {
       return false;
@@ -513,7 +514,12 @@ export function ShopDiagnosisFlow({
         <p>AI 分析需要当前企业的独立模型配置；可以先读取经营事实。</p>
       ) : null}
       {saved && !pending.command && !preparedShop ? (
-        <p role="status">暂时无法核实原店铺的读取权限，已保留原准备。</p>
+        <>
+          <p role="status">暂时无法核实原店铺的读取权限，已保留原准备。</p>
+          {actions.canClear && <Button variant="outline" disabled={locked} onClick={clearPreparation}>
+            准备另一项诊断
+          </Button>}
+        </>
       ) : null}
       {showPreparation && saved && preparedShop ? (
         <section className="space-y-3 rounded-xl border p-4">
@@ -589,7 +595,7 @@ export function ShopDiagnosisFlow({
               <p>权限模式已变化，请放弃本页准备后重新选择。</p>}
           </> : <>
             {decision?.kind === "start" && !showPreparation &&
-              <p>无法核实原店铺或准备依据，请保留原请求并继续核实。</p>}
+              <p>无法核实原店铺或准备依据。未查到运行也不能确定未执行，请保留原请求并继续核实。</p>}
             {decision?.kind === "resume" && originalRun && <>
               {resumeShop && resumeRef && <p className="break-all">
                 原店铺 {resumeShop.name} · {resumeShop.platform} · {resumeShop.id} · 周期 {resumeRef.StartDate} 至 {resumeRef.EndDate}

@@ -461,6 +461,61 @@ it("never recreates an original request resolved in another tab before the stora
   expect(localStorage.getItem(pendingKey)).toBeNull();
 });
 
+it.each(["released", "cache", "replaced"])("ignores a late prepare after another tab changed the %s slot", async change => {
+  const base = fetch;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let next = "";
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const response = await base(url, init);
+    if (String(url).endsWith("/prepare")) {
+      const prepared = await response.clone().json();
+      const input = JSON.parse(String(init?.body));
+      next = JSON.stringify({
+        input:{...input, requestKey:other, goalSummary:"另一个标签页的诊断"},
+        prepared:{...prepared, requestKey:other},
+      });
+      await held;
+    }
+    return response;
+  }));
+  show();
+  await choose();
+  await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await waitFor(() => expect(next).not.toBe(""));
+  if (change === "released") localStorage.removeItem(pendingKey);
+  if (change !== "released") localStorage.setItem(preparationKey, next);
+  if (change === "replaced") {
+    const {prepared} = JSON.parse(next);
+    localStorage.setItem(pendingKey, JSON.stringify({kind:"start",key:other,contextId:prepared.contextId,
+      body:{configurationSnapshotRef:prepared.configurationSnapshotRef}}));
+  }
+  const before = localStorage.getItem(pendingKey);
+  await act(async () => { release(); await held; });
+  await waitFor(() => expect(screen.queryByText("正在处理原请求…")).toBeNull());
+  expect(localStorage.getItem(preparationKey)).toBe(change === "released" ? null : next);
+  expect(localStorage.getItem(pendingKey)).toBe(before);
+  expect(writes).toHaveLength(2);
+});
+
+it("can discard only an inactive shop preparation without revealing its details", async () => {
+  show();
+  await choose();
+  await viewFacts();
+  fireEvent.click(screen.getByRole("button", {name:"准备分析"}));
+  await screen.findByRole("heading", {name:"确认本次分析"});
+  cleanup();
+  shopAvailable = false;
+  show();
+  const clear = await screen.findByRole("button", {name:"准备另一项诊断"});
+  await waitFor(() => expect(clear).toBeEnabled());
+  expect(document.body).not.toHaveTextContent("请根据本店");
+  fireEvent.click(clear);
+  expect(localStorage.getItem(preparationKey)).toBeNull();
+  expect(writes).toHaveLength(2);
+});
+
 it("requires viewed facts before preparing an analysis", async () => {
   show();
   await choose();
