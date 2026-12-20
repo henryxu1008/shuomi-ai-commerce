@@ -71,6 +71,7 @@ const operationLabels:Record<string,string>={
  product_agent_decision:"商品处理",
  "product.content.decision":"商品内容",
  "product.content.combined":"组合生成商品文案",
+ "product.title":"商品标题",
  "product.content.title":"生成商品标题",
  "product.content.description":"生成商品描述",
  "product.content.selling_points":"生成商品卖点",
@@ -797,7 +798,7 @@ export function EnterpriseTextChoice({scope,member,focusId,onSaved,workspace=fal
 type PurposeRow = z.infer<typeof currentModelPurposes>["view"]["rows"][number];
 const purposeGroups = [
  {label:"对话与任务", items:["aiworkbench_chat_plan","aiworkbench_chat_intent","product_agent_decision","aiworkbench_store_route","aiworkbench_project_plan"]},
- {label:"商品文案", items:["product.content.title","product.content.selling_points","product.content.description","product.content.seo_keywords","product.content.combined","product.content.decision"]},
+ {label:"商品文案", items:["product.title","product.content.title","product.content.selling_points","product.content.description","product.content.seo_keywords","product.content.combined","product.content.decision"]},
  {label:"经营与刊登",items:["product.research.decision","product.selection.decision","shop.operations-diagnosis.decision","listing.materials.decision"]},
  {label:"技能",items:["aiworkbench_skill_authoring"]},
  {label:"图片理解",items:["aiworkbench_chat_image_question","product.image.analysis","product.own.intake.generate"]},
@@ -813,6 +814,7 @@ const purposeHelp:Record<string,string>={
  "product.content.decision":"根据商品资料判断要生成的内容",
  "product.image.analysis":"分析图片中的商品信息",
  "product.own.intake.generate":"从图片中提取录入商品所需的信息",
+ "product.title":"用于商品标题优化和单独生成商品标题，默认跟随企业文本模型",
  "product.content.title":"根据商品资料拟定标题",
  "product.content.selling_points":"提炼核心优势与使用场景",
  "product.content.description":"撰写商品详情文案",
@@ -900,7 +902,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  function renderPurpose(item:PurposeRow) {
   const label=purposeLabel(item.purpose),current=item.current;
   const useChat=item.purpose===chatPlan&&sharedChat;
-  const mode=item.specified?"单独指定":"跟随企业设置";
+  const mode=item.separateTitleSettings?"分别设置":item.specified?"单独指定":"跟随企业设置";
   function open(element:HTMLButtonElement,restore=false){
    if(!view)return;
    trigger.current=element;command.clearFeedback();setChoice(restore?null:undefined);setSearch("");setEditing({purpose:item.purpose,revision:view.revision});
@@ -914,10 +916,11 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
     <div>{current?<><strong>{current.model==="UNKNOWN"?"原型号暂不可用":current.ready?current.model:"原配置 · "+current.model}</strong>
     <div className={workspace?styles.prototypeModelMeta:undefined}>
      {(current.channelName||current.channel!=="UNKNOWN")&&<p>{modelChannelLabel(current.channel,current.channelName)}</p>}
-     <p>{serviceSourceLabel(current.source)} · {current.ready?businessFeeLabel(current):"配置未生效"}</p>
+     <p>{serviceSourceLabel(current.source)} · {current.ready?businessFeeLabel(current):item.purpose==="product.title"?"两项标题业务尚未全部可用":"配置未生效"}</p>
       {useChat&&current.ready&&!current.plainChatReady&&<p>仅任务规划可用，请更换支持普通聊天的型号。</p>}
      {!current.ready&&<p>{explanation[current.reason??""]??"当前模型不可用，请重新选择。"}</p>}
-    </div></>:<p>尚未设置企业{item.category==="text"?"文本":"图片理解"}模型</p>}</div></div>
+    </div></>:item.separateTitleSettings?<p>保留原设置，可统一指定模型或恢复跟随企业设置。</p>:
+     <p>尚未设置企业{item.category==="text"?"文本":"图片理解"}模型</p>}</div></div>
    <div className={workspace?purposeStyles.actions:undefined}>
     <Button variant="outline" className={workspace?styles.prototypeMode:undefined} data-specified={workspace&&item.specified||undefined}
      aria-label={"设置"+label} disabled={blocked} onClick={event=>open(event.currentTarget)}>{workspace?<>{mode}<ChevronDown size={14} aria-hidden="true"/></>:"设置"}</Button>
@@ -963,13 +966,15 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   {editing&&<AccountDialog title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
    <div className={styles.form}>
     {editing.purpose==="product.content.combined"&&<p>一次生成标题、描述、卖点或 SEO 关键词中的两类及以上时，使用此处的模型。仅生成多条卖点仍使用卖点模型。</p>}
+    {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题与其他字段一起生成时，使用「组合生成商品文案」的模型。</p>}
      {plainChat&&editing.purpose===chatPlan&&<p>{sharedChat?"普通聊天和任务规划共用所选型号。选择仅支持任务规划的型号后，普通聊天将不可用。":
       chatState?.current?"普通聊天已单独指定自有账号。此处只更改任务规划，恢复共用后普通聊天才会使用此选择。":
       "暂未确认普通聊天是否单独指定了账号。未单独指定时，普通聊天和任务规划共用所选型号。"}</p>}
     {dedicatedControls&&editing.purpose===chatPlan&&sharedChat&&<EnterpriseRegisteredChat inline inPurpose sharedEnabled scope={scope} member={member} disabled={disabled||command.blocked}
      onSaved={()=>{setEditing(undefined);return onSaved()}}/>}
     {options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
-     {dedicated&&<p className={purposeStyles.preview} aria-live="polite">
+     {row.separateTitleSettings&&<p>原有设置仍分别生效。保存后，两项标题业务将统一使用这里的选择。</p>}
+     {dedicated&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">
       {(choice===null||choice===undefined&&!row.specified)?
         row.default?.ready?"企业默认模型变更时，此用途会一起切换。" :"当前默认模型暂不能用于这项业务。可以单独指定可用型号。":
         sameModel(choice??row.current,row.default)?"与企业默认相同，指定后不会随企业设置切换。":"单独指定后，此用途不会随企业默认模型切换。"}
@@ -984,7 +989,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
         {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??"跟随后，此用途需先配置可用的企业默认模型。"}</small>}</span>
       </label>
       <h3>单独指定模型</h3>
-      {!row.current?.ready&&row.specified&&<p>原指定模型已失效。请重新选择，或恢复跟随企业设置。</p>}
+      {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或恢复跟随企业设置。</p>}
       {!offer.options.length?<p>此用途暂无可选模型，请检查渠道和使用权限。</p>:<>
        <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
        <div className={styles.optionList}>
@@ -1133,7 +1138,13 @@ function ModelPurposeEvidence({channel,model}:{channel:PlatformChannelRow;model:
  const proof=active?channel.verifiedPurposes?.find(item=>item.model===model):undefined;
  const labels=new Set<string>();
  if(proof?.plainChatReady)labels.add("普通聊天");
- for(const purpose of proof?.purposes??[])labels.add(operationLabels[purpose]??"其他文本用途");
+ const purposes=proof?.purposes??[];
+ const bothTitles=purposes.includes("product_agent_decision")&&purposes.includes("product.content.title");
+ for(const purpose of purposes){
+  if(purpose==="product.title")continue;
+  const combined=bothTitles&&(purpose==="product_agent_decision"||purpose==="product.content.title");
+  labels.add(operationLabels[combined?"product.title":purpose]??"其他文本用途");
+ }
  if(active&&channel.planningAvailable?.includes(model))labels.add("商品规划");
  if(active&&channel.sellingPointsAvailable?.includes(model))labels.add("项目卖点");
  return <section className={styles.modelCard} aria-label="用途核验">
