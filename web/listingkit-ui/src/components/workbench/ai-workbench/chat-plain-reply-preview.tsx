@@ -73,7 +73,14 @@ function useReplyScroll(detailId?:string) {
     else box.scrollTop+=start+height*paused.fraction;
   },[handoff,detailId]);
   function commit(conversation:string,message:string){
-    if(reading.current)handoff?.stage(conversation,message,reading.current);
+    if(reading.current){
+      handoff?.stage(conversation,message,reading.current);
+      // A focus refresh may have mounted this message before the receipt.
+      if(detailId===conversation){
+        const row=document.querySelector<HTMLDivElement>(`[data-chat-conversation="${CSS.escape(conversation)}"] [data-chat-assistant-id="${CSS.escape(message)}"]`);
+        if(row)messageRef(row);
+      }
+    }
   }
   return {previewRef,messageRef,commit};
 }
