@@ -240,6 +240,30 @@ it("does not clear another pending operation when an older rejection arrives", a
     expect(screen.getByRole("button", { name: "提交定制需求" })).toBeDisabled();
 });
 
+it("does not reveal a rejected request when the workbench still has a cached grant on return", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({code:"CUSTOMIZATION_FORBIDDEN"}, {status:403}));
+    vi.stubGlobal("fetch", fetch);
+    const page = render(<CustomizationPage mode="new"/>);
+    fill();
+    fireEvent.click(screen.getByLabelText(/我同意平台专员/));
+    fireEvent.click(screen.getByRole("button", {name:"提交定制需求"}));
+    await screen.findByRole("button", {name:"重新确认身份与权限"});
+    const marker = sessionStorage.getItem(enterpriseSlot);
+    page.rerender(<CustomizationPage mode="intro"/>);
+    const fresh = Promise.withResolvers<unknown>();
+    ctx.retry.mockReturnValueOnce(fresh.promise);
+    page.rerender(<CustomizationPage mode="new"/>);
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("标题需求");
+    await act(async () => fresh.resolve({user:ctx.user,effectiveOrganizationId:"org-a",organizations:[{id:"org-a",permissions:["workbench.agent.read"]}]}));
+    expect(document.body).not.toHaveTextContent("标题需求");
+    expect(screen.queryByRole("button", retryName)).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(enterpriseSlot)).toBe(marker);
+    fireEvent.click(await screen.findByRole("button", {name:"重新确认身份与权限"}));
+    expect((await screen.findByRole("button", retryName)).closest('[role="status"]')).toHaveTextContent("标题需求");
+    expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("fails closed without exposing an invalid stored contact consent", async () => {
     const record = await freezeCustomization(enterpriseSlot, {key: id, path: "", body: JSON.stringify(delivery.input)});
     sessionStorage.setItem(enterpriseSlot, JSON.stringify({...record, body: JSON.stringify({...delivery.input, consent: false})}));

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -37,29 +37,47 @@ export function CustomizationPage({ mode }: {
     const scope = { userId: c.user.id, organizationId: mode === "admin" ? "" : c.effectiveOrganization!.id, admin: mode === "admin" };
     return <ScopedPage key={JSON.stringify([mode, scope.userId, scope.organizationId, c.permissions])} mode={mode} scope={scope} canSubmit={canSubmit} organizationName={c.effectiveOrganization?.name ?? ""}/>;
 }
-function useCommands(scope: CustomScope) {
+function useCommands(scope: CustomScope, submission = false) {
     const context = useWorkbenchContext(), mounted = useRef(true), running = useRef(false), controllers = useRef(new Set<AbortController>());
     const pending = useResourcePending({ expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId }, ["agent-customization", scope.admin ? "platform" : "enterprise"], customizationPending, { storage: "session", maxLength: 300000 });
     const intent = restoreCustomization(pending.storageKey, pending.command), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
-    const [denied, setDenied] = useState(false);
+    const [denied, setDenied] = useState(false), [checkedKey, setCheckedKey] = useState("");
+    const restoredKey = submission && intent?.path === "" ? intent.key : "";
+    const checking = !!restoredKey && restoredKey !== checkedKey && !denied;
     useEffect(() => { mounted.current = true; const active = controllers.current; return () => { mounted.current = false; active.forEach(c => c.abort()); }; }, []);
     const guard = context.registerOrganizationSwitchGuard;
     const locked = !pending.ready || !!pending.command || busy;
     useEffect(() => guard?.(() => (!locked || denied) && !running.current), [guard, locked, denied]);
+    async function verifyAccess() {
+        const current = await context.retry().catch(() => null);
+        if (current?.user.id !== scope.userId) return false;
+        if (scope.admin) return true;
+        const permissions = current.organizations.find(org => org.id === scope.organizationId)?.permissions;
+        return !current.selectionRequired && current.effectiveOrganizationId === scope.organizationId &&
+            !!permissions?.includes("workbench.agent.read") && permissions.includes("workbench.agent.use");
+    }
+    // The workbench context can outlive this form, including a rejected write.
+    // Verify a restored submission before revealing it. Never retry the write here.
+    const verifyRestored = useEffectEvent(verifyAccess);
+    useEffect(() => {
+        if (!checking) return;
+        let active = true;
+        void verifyRestored().then(allowed => {
+            if (!active) return;
+            if (allowed) setCheckedKey(restoredKey);
+            else setDenied(true);
+        });
+        return () => { active = false; };
+    }, [checking, restoredKey]);
     async function recheck(refresh?: () => void) {
         if (running.current || !denied) return;
         running.current = true;
         setBusy(true);
         try {
-            const current = await context.retry();
-            if (!mounted.current || current?.user.id !== scope.userId) return;
-            if (!scope.admin) {
-                const permissions = current.organizations.find(org => org.id === scope.organizationId)?.permissions;
-                if (current.selectionRequired || current.effectiveOrganizationId !== scope.organizationId ||
-                    !permissions?.includes("workbench.agent.read") || !permissions.includes("workbench.agent.use")) return;
-            }
+            if (!await verifyAccess() || !mounted.current) return;
             // A platform user still needs a fresh, authorized read of the same request.
             refresh?.();
+            setCheckedKey(restoredKey);
             setMessage("");
             setDenied(false);
         } finally {
@@ -68,7 +86,7 @@ function useCommands(scope: CustomScope) {
         }
     }
     async function execute(i: Intent) {
-        if (running.current || denied || !pending.ready || scope.admin !== !!i.path)
+        if (running.current || denied || checking || !pending.ready || scope.admin !== !!i.path)
             return null;
         running.current = true;
         setBusy(true);
@@ -86,6 +104,7 @@ function useCommands(scope: CustomScope) {
                 return null;
             }
             pending.persist(record);
+            if (submission) setCheckedKey(i.key);
             const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": i.key });
             if (i.version)
                 headers.set("If-Match", '"' + i.version + '"');
@@ -125,7 +144,7 @@ function useCommands(scope: CustomScope) {
         }
     }
     const notice = pending.error ? "无法读取原操作记录，已暂停新的提交。请保留浏览器数据并联系平台核实。" : pending.command && !intent ? "原操作尚未确认，附件载荷已无法恢复。已暂停新的提交，请在定制进度中查看并联系平台核实。" : message || (pending.command && !busy ? "原操作尚未确认，请核实同一次操作。" : "");
-    return { intent, busy, locked, message: notice, setMessage, execute, denied, recheck };
+    return { intent: checking ? null : intent, busy, locked, message: checking ? "正在确认原申请的查看权限。" : notice, setMessage, execute, denied, recheck };
 }
 type Commands = ReturnType<typeof useCommands>;
 function AccessRequired({ commands, refresh }: { commands: Commands; refresh?: () => void }) {
@@ -237,7 +256,7 @@ function RequestForm({ scope, organizationName }: {
     scope: CustomScope;
     organizationName: string;
 }) {
-    const commands = useCommands(scope), [files, setFiles] = useState<File[]>([]), [fileError, setFileError] = useState(""), [preparing, setPreparing] = useState(false), preparingRef = useRef(false), active = useRef(true), [saved, setSaved] = useState("");
+    const commands = useCommands(scope, true), [files, setFiles] = useState<File[]>([]), [fileError, setFileError] = useState(""), [preparing, setPreparing] = useState(false), preparingRef = useRef(false), active = useRef(true), [saved, setSaved] = useState("");
     useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
     async function send(i: Intent) { const receipt = await commands.execute(i); if (receipt)
         setSaved(receipt.requestId); }
