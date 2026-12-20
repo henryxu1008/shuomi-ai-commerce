@@ -9,7 +9,7 @@ import { Select } from "@/components/ui/select";
 import { useResourcePending } from "../resources/resource-pending";
 import { CustomizationError, type CustomScope } from "@/lib/api/agent-customization";
 import { privateAgentRequest, qualityPending, qualityRun, type QualityRun } from "@/lib/api/private-agent";
-import { listSupplyPreparations, listSupplyStages, readSupplyTarget } from "@/lib/api/supply-chain";
+import { listSupplyPreparations, listSupplyStages, readSupplyTarget, readSupplyRecord } from "@/lib/api/supply-chain";
 import type { SupplyPreparation, SupplyTarget } from "@/lib/contracts/supply-chain";
 import { listWorkbenchStores, type WorkbenchStore } from "@/lib/api/workbench-stores";
 import styles from "./agents.module.css";
@@ -17,6 +17,32 @@ import qualityStyles from "./private-agent.module.css";
 import {useConfigurationRead} from "./agent-configuration-hooks";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {executionModeLabels} from "./execution-mode-settings";
+
+type Inspection=z.infer<typeof qualityPending>;
+function DraftRecovery({scope,command,retry}:{scope:CustomScope;command:Inspection;retry:()=>void}){
+  const {userId,organizationId}=scope;
+  const {recordId,expectedRevision,expectedModeRevision}=command.input;
+  const [title,setTitle]=useState<string|null>();
+  const [reload,refresh]=useState(0);
+  useEffect(()=>{
+    const c=new AbortController();
+    void readSupplyRecord({userId,organizationId},recordId,c.signal).then(row=>{
+      if(c.signal.aborted)return;
+      if(row.id!==recordId||row.revision!==expectedRevision){
+        setTitle(null);return;
+      }
+      setTitle(row.result.product.multi_language_name_list[0]?.name||row.source.source.productKey);
+    }).catch(()=>{if(!c.signal.aborted)setTitle(null)});
+    return ()=>c.abort();
+  },[userId,organizationId,recordId,expectedRevision,reload]);
+  return <div role="status">
+    <p>原检查的结果尚未确认。草稿 {recordId} · v{expectedRevision} · 执行模式版本 {expectedModeRevision}</p>
+    {title===undefined?<p>正在核对原草稿…</p>:title===null?<><p>无法确认原草稿版本，请恢复访问后重新读取。原请求已保留。</p>
+      <Button variant="outline" onClick={()=>{setTitle(undefined);refresh(v=>v+1)}}>重新读取原草稿</Button></>:<>
+      <p>检查「{title}」并保存报告。核实会使用原请求编号重新提交，若此前未完成，本次可能生效。</p>
+      <Button variant="outline" onClick={retry}>核实同一次检查</Button></>}
+  </div>;
+}
 
 export function PrivateDraftForm({scope,id,canUse,saved,offlineTrial=false}:{scope:CustomScope;id:string;canUse:boolean;offlineTrial?:boolean;saved:(run:QualityRun)=>void}) {
   const context=useWorkbenchContext();
@@ -66,7 +92,9 @@ export function PrivateDraftForm({scope,id,canUse,saved,offlineTrial=false}:{sco
   return <Card className={`${styles.panel} ${qualityStyles.form}`}><h2>选择上传前的平台草稿</h2><p>直接检查保存的草稿，无需重填商品资料。当前支持 SHEIN 美国站。</p>
     {!canUse?<p>当前身份没有执行权限。</p>:null}{!canSelect?<p role="alert">需要当前商品资料、供应链和店铺读取权限，才能选择自己的草稿。</p>:null}
     {pending.error?<p role="alert">原检查记录无法读取，请保留浏览器数据并联系平台。</p>:null}{failure?<p role="alert">{failure}</p>:null}{choices.key===key&&choices.error?<p role="alert">{choices.error}</p>:null}{message?<p role="status">{message}</p>:null}
-    {pending.command?<div role="status"><p>有一次检查尚未确认，核实会复用原草稿编号、版本和请求编号。</p><Button disabled={busy||!canUse||!canSelect} variant="outline" onClick={()=>pending.command&&void execute(pending.command,true)}>核实同一次检查</Button></div>:null}
+    {pending.command&&!busy?canUse&&canSelect&&pending.command.deliveryId===id
+      ?<DraftRecovery key={pending.command.key} scope={scope} command={pending.command} retry={()=>pending.command&&void execute(pending.command,true)}/>
+      :<p role="status">原检查已保留，请恢复原智能体和草稿的访问权限后核实。</p>:null}
     <fieldset disabled={locked||!canSelect||!canUse}>
       <label>供应链批次<Select value={prep} onChange={e=>{setPrep(e.target.value);setAfter(undefined)}}><option value="">请选择批次</option>{preparations.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</Select></label>
       <div className={styles.actions}>{prepNext?<Button type="button" variant="outline" onClick={()=>setPrepAfter(prepNext)}>更多批次</Button>:null}{prepAfter?<Button type="button" variant="outline" onClick={()=>setPrepAfter(undefined)}>批次首页</Button>:null}</div>
