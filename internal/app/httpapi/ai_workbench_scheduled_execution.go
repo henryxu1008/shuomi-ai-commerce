@@ -320,6 +320,9 @@ func (a *aiWorkbenchApplication) ReconcileScheduled(ctx context.Context, planID 
 		_ = a.store.NoteScheduledOccurrence(ctx, owner, occurrence.ID, "UNKNOWN", "ORIGINAL_RUN_OUTCOME_UNRESOLVED")
 		return false, nil
 	}
+	invocations, canCheckClaim := a.agent.config.Ledger.(interface {
+		HasInvocationID(context.Context, string) (bool, error)
+	})
 	for _, observation := range state.History {
 		if observation.InvocationID == "" {
 			continue
@@ -327,11 +330,29 @@ func (a *aiWorkbenchApplication) ReconcileScheduled(ctx context.Context, planID 
 		if observation.ObservedUsage == nil || !observation.ObservedUsage.Known {
 			return false, nil
 		}
+		// The runtime records the step before admission. Only its terminal
+		// zero-use rejection and the invocation owner's authoritative absence
+		// together prove there was no claim or reservation for this step.
+		if canCheckClaim && state.Phase == agent.Stopped && state.StopReason == agent.StopDependency &&
+			observation.NotDispatched && observation.Step == state.Usage.Steps &&
+			observation.CallID == observation.InvocationID && observation.InvocationID == agent.StepCallID(state.RunID, observation.Step) &&
+			*observation.ObservedUsage == (agent.ObservedUsage{Known: true, Currency: request.Limits.Currency}) {
+			claimed, err := invocations.HasInvocationID(ctx, observation.InvocationID)
+			if err != nil {
+				return false, err
+			}
+			if !claimed {
+				continue
+			}
+		}
 		fact, err := a.agent.config.Ledger.ReadModelInvocation(ctx, i.OrganizationID, observation.InvocationID)
 		if err != nil {
 			return false, err
 		}
-		if fact.InvocationID != observation.InvocationID || fact.AgentRunID != state.RunID || fact.TenantID != i.OrganizationID || fact.UserID != i.ActorID || fact.MemberID != i.MemberID || fact.Outcome == aicapability.InvocationDispatched || fact.FinishedAt.IsZero() || int64(fact.TotalTokens) != observation.ObservedUsage.Tokens {
+		if fact.InvocationID != observation.InvocationID || fact.AgentRunID != state.RunID ||
+			fact.TenantID != i.OrganizationID || fact.UserID != i.ActorID || fact.MemberID != i.MemberID ||
+			fact.Outcome == aicapability.InvocationDispatched || fact.FinishedAt.IsZero() ||
+			int64(fact.TotalTokens) != observation.ObservedUsage.Tokens || observation.NotDispatched && !fact.NotSent() {
 			return false, nil
 		}
 		if fact.BillingMode == aicapability.ModelUsageOnly {

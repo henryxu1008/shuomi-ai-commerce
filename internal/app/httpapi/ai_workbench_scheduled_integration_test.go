@@ -31,7 +31,7 @@ import (
 )
 
 func TestScheduledContentUsesOriginalOwnersWithoutBrowserToken(t *testing.T) {
-	for _, mode := range []string{"default", "read_only", "auto_approve", "full_access", "revoked-before-send", "unknown"} {
+	for _, mode := range []string{"default", "read_only", "auto_approve", "full_access", "before-claim", "before-next-claim", "revoked-before-send", "unknown"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, "own content scheduled "+mode) })
 	}
 }
@@ -149,7 +149,7 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 	require.NoError(t, err)
 	_, err = configuration.Execute(ctx, agentconfig.Command{Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, Key: uuid.NewString(), AgentID: agentconfig.ContentAgentID, Operation: "enable", Absent: true})
 	require.NoError(t, err)
-	if scenario != "default" && scenario != "revoked-before-send" && scenario != "unknown" {
+	if scenario == "read_only" || scenario == "auto_approve" || scenario == "full_access" {
 		_, err = configuration.ExecuteMode(ctx, agentconfig.ModeCommand{Identity: agent.ExecutionIdentity{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}, Subject: a.modeSubject(), Key: uuid.NewString(), Mode: agent.ExecutionMode(scenario)})
 		require.NoError(t, err)
 	}
@@ -209,9 +209,18 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 	require.Zero(t, calls.Load(), "status dependency failure must fail closed")
 	status.failed = false
 	plan.ID = uuid.NewString()
+	beforeClaim := scenario == "before-claim" || scenario == "before-next-claim"
+	slot := plan.Rule.AtUTC
+	if beforeClaim {
+		slot = now.Truncate(time.Minute)
+		plan.CreatedAt = slot.Add(-time.Minute)
+		plan.Rule = aiworkbench.ScheduleRule{Frequency: aiworkbench.ScheduleDaily, TimeZone: "UTC", Hour: slot.Hour(), Minute: slot.Minute()}
+		plan.Budget, err = aiworkbench.BudgetForScheduledExecution(profile, p.ExecutionLimits, 2)
+		require.NoError(t, err)
+	}
 	require.NoError(t, store.CreateScheduledPlan(ctx, plan))
 	require.NoError(t, store.MarkScheduleRegistered(ctx, plan.Scope, plan.ID, 1))
-	executionCtx := context.WithValue(worker, scheduledExecutionKey{}, scheduledExecutionCommand{workbench: w, planID: plan.ID, slot: plan.Rule.AtUTC})
+	executionCtx := context.WithValue(worker, scheduledExecutionKey{}, scheduledExecutionCommand{workbench: w, planID: plan.ID, slot: slot})
 	// A selected store uses the scheduled principal rather than a browser token.
 	w.attachStoreConnectionScope(nil, nil)
 	w.scopes.scheduledConnectionRead = func(_ context.Context, org, id string) (aiworkbench.StoreConnectionFacts, error) {
@@ -232,17 +241,34 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 	revoked.Store(false)
 	_, err = (productAgentSourceGateway{application: a}).ReadEffectiveSource(context.WithValue(executionCtx, productAgentSourceBindingKey{}, item.Binding), commercetool.Principal{TenantID: "B", UserID: "admin", Roles: []string{"listingkit_admin"}}, item.Effective)
 	require.NoError(t, err, "source evidence must authorize the same tokenless original owner")
-	err = w.DispatchScheduled(worker, plan.ID, plan.Rule.AtUTC)
+	var sent int32
+	if scenario == "before-next-claim" {
+		sent = 1
+	}
+	if beforeClaim {
+		// Make the original task unavailable once during authorizeScheduledSend,
+		// before the executor can claim this invocation or reserve any points.
+		var failed atomic.Bool
+		const callback = "scheduled-task-unavailable-at-admission"
+		require.NoError(t, f.owner.Callback().Query().After("gorm:query").Register(callback, func(tx *gorm.DB) {
+			if tx.Statement.Table == "business_tasks" && calls.Load() == sent &&
+				strings.Contains(tx.Statement.SQL.String(), "execution_request_key =") && failed.CompareAndSwap(false, true) {
+				_ = tx.AddError(aiworkbench.ErrUnavailable)
+			}
+		}))
+		t.Cleanup(func() { _ = f.owner.Callback().Query().Remove(callback) })
+	}
+	err = w.DispatchScheduled(worker, plan.ID, slot)
 	if scenario == "auto_approve" || scenario == "full_access" {
 		require.NoError(t, err)
-		blocked, err = store.ReadScheduledOccurrence(worker, plan.Scope, plan.ID, plan.Rule.AtUTC)
+		blocked, err = store.ReadScheduledOccurrence(worker, plan.Scope, plan.ID, slot)
 		require.NoError(t, err)
 		require.Equal(t, "BLOCKED", blocked.State)
 		require.Zero(t, calls.Load(), "automatic modes are never scheduled")
 		return
 	}
 	require.NoError(t, err)
-	occurrence, err := store.ReadScheduledOccurrence(worker, plan.Scope, plan.ID, plan.Rule.AtUTC)
+	occurrence, err := store.ReadScheduledOccurrence(worker, plan.Scope, plan.ID, slot)
 	require.NoError(t, err)
 	require.NotEmpty(t, occurrence.BusinessTaskID)
 	task, err := store.GetTask(worker, plan.Scope, occurrence.BusinessTaskID)
@@ -253,9 +279,73 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 	run, found, err := a.store.Lookup(worker, agent.Scope{OrganizationID: "B", ActorID: "admin"}, request.Binding, request.Key)
 	require.NoError(t, err)
 	require.True(t, found)
-	if scenario == "revoked-before-send" {
+	if beforeClaim || scenario == "revoked-before-send" {
 		require.Equal(t, agent.Stopped, run.State.Phase)
-		require.Zero(t, calls.Load(), "revocation after reservation must stop the final provider send")
+		require.Equal(t, agent.StopDependency, run.State.StopReason)
+		require.Empty(t, run.State.PendingInvocationID)
+		require.Equal(t, sent, calls.Load())
+		require.NotEmpty(t, run.State.History)
+		last := run.State.History[len(run.State.History)-1]
+		require.True(t, last.NotDispatched)
+		require.Equal(t, &agent.ObservedUsage{Known: true, Currency: request.Limits.Currency}, last.ObservedUsage)
+		var records int64
+		require.NoError(t, f.owner.Table("ai_invocations").Where("invocation_id = ?", last.InvocationID).Count(&records).Error)
+		if beforeClaim {
+			require.Zero(t, records)
+			ledger := a.config.Ledger
+			for _, probe := range []ProductAgentInvocationLedger{
+				struct{ ProductAgentInvocationLedger }{ledger},
+				scheduledInvocationProbe{ledger, false, aiworkbench.ErrUnavailable},
+				scheduledInvocationProbe{ledger, true, nil},
+			} {
+				a.config.Ledger = probe
+				done, err := w.ReconcileScheduled(worker, plan.ID, slot)
+				require.Error(t, err)
+				require.False(t, done)
+				current, err := store.ReadScheduledPlan(worker, plan.Scope, plan.ID)
+				require.NoError(t, err)
+				require.Equal(t, occurrence.ID, current.ActiveOccurrenceID)
+			}
+			a.config.Ledger = ledger
+		} else {
+			require.EqualValues(t, 1, records)
+			f.grants.revoked.Store(false)
+			fact, err := a.config.Ledger.ReadModelInvocation(worker, plan.Scope.OrganizationID, last.InvocationID)
+			require.NoError(t, err)
+			require.True(t, fact.NotSent())
+		}
+		charged := func() int64 {
+			var amount int64
+			require.NoError(t, f.owner.Table("saas_organization_resource_events").Where("source_type = ?", "model_invocation_v1").
+				Select("COALESCE(SUM(consumed_delta), 0)").Scan(&amount).Error)
+			return amount
+		}
+		original := charged()
+		if sent == 0 {
+			require.Zero(t, original)
+		} else {
+			require.Positive(t, original)
+		}
+		for range 2 {
+			done, err := w.ReconcileScheduled(worker, plan.ID, slot)
+			require.NoError(t, err)
+			require.True(t, done)
+		}
+		current, err := store.ReadScheduledPlan(worker, plan.Scope, plan.ID)
+		require.NoError(t, err)
+		require.Empty(t, current.ActiveOccurrenceID)
+		require.EqualValues(t, 1, current.ConsumedOccurrences)
+		require.NoError(t, w.DispatchScheduled(worker, plan.ID, slot))
+		require.Equal(t, sent, calls.Load())
+		require.Equal(t, original, charged())
+		if beforeClaim {
+			next, err := plan.Rule.NextAfter(slot)
+			require.NoError(t, err)
+			following, replay, err := store.ClaimScheduledOccurrence(worker, plan.Scope, plan.ID, next, next)
+			require.NoError(t, err)
+			require.False(t, replay)
+			require.Equal(t, "CLAIMED", following.State)
+		}
 		return
 	}
 	if scenario == "default" {
@@ -263,7 +353,7 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 		testScheduledTaskListing(t, w, deps, task.ID, "all", true)
 		testScheduledTaskListing(t, w, deps, task.ID, "unrecorded", true)
 	}
-	complete, err := w.ReconcileScheduled(worker, plan.ID, plan.Rule.AtUTC)
+	complete, err := w.ReconcileScheduled(worker, plan.ID, slot)
 	require.NoError(t, err)
 	if scenario == "unknown" {
 		require.False(t, complete)
@@ -273,7 +363,7 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 		require.EqualValues(t, 1, current.ConsumedOccurrences)
 		before := calls.Load()
 		require.Positive(t, before)
-		require.NoError(t, w.DispatchScheduled(worker, plan.ID, plan.Rule.AtUTC))
+		require.NoError(t, w.DispatchScheduled(worker, plan.ID, slot))
 		require.Equal(t, before, calls.Load(), "unknown cannot repeat the paid send")
 		return
 	}
@@ -284,11 +374,21 @@ func testScheduledContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, 
 	require.Equal(t, agent.HumanReviewRequired, run.State.Phase, "stop=%s history=%+v unresolved=%v calls=%d", run.State.StopReason, run.State.History, run.State.Unresolved, calls.Load())
 	before := calls.Load()
 	require.Positive(t, before)
-	require.NoError(t, w.DispatchScheduled(worker, plan.ID, plan.Rule.AtUTC))
+	require.NoError(t, w.DispatchScheduled(worker, plan.ID, slot))
 	require.Equal(t, before, calls.Load(), "same occurrence cannot redispatch a paid model call")
 	revoked.Store(true)
-	require.Error(t, w.DispatchScheduled(worker, plan.ID, plan.Rule.AtUTC))
+	require.Error(t, w.DispatchScheduled(worker, plan.ID, slot))
 	require.Equal(t, before, calls.Load())
+}
+
+type scheduledInvocationProbe struct {
+	ProductAgentInvocationLedger
+	found bool
+	err   error
+}
+
+func (p scheduledInvocationProbe) HasInvocationID(context.Context, string) (bool, error) {
+	return p.found, p.err
 }
 
 // A future edit cannot reinterpret a task's already frozen intent or hide its
