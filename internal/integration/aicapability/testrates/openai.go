@@ -187,6 +187,15 @@ func openAIImageCandidates(doc []byte) map[string]ImageTokenRate {
 		}
 		n = n.NextSibling()
 	}
+	// The separate Batch table is never an alternative Standard price.
+	if n == nil || extraTable(n.NextSibling()) {
+		return nil
+	}
+	for section := n.NextSibling(); section != nil; section = section.NextSibling() {
+		if md.raw(section) == "Standard" {
+			return nil
+		}
+	}
 	type modalities struct {
 		rate     ImageTokenRate
 		conflict bool

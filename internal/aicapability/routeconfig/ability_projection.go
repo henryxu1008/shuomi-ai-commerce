@@ -2,6 +2,23 @@ package routeconfig
 
 import "context"
 
+// An immediate pre-send check must never start another directory scan or
+// refresh remote prices after qualifying the selected binding.
+type ImageDispatchReader interface {
+	ReadImageDispatch(context.Context, string, string) (AbilityImageOption, error)
+}
+
+func (s *SharedModelService) ReadImageDispatch(ctx context.Context, org, binding string) (AbilityImageOption, error) {
+	if s == nil {
+		return AbilityImageOption{}, ErrUnavailable
+	}
+	reader, ok := s.Catalog.(ImageDispatchReader)
+	if !ok {
+		return AbilityImageOption{}, ErrUnavailable
+	}
+	return reader.ReadImageDispatch(ctx, org, binding)
+}
+
 func (s *SharedModelService) ReadAbilityImages(ctx context.Context, org string) ([]AbilityImageOption, error) {
 	if s == nil {
 		return nil, ErrUnavailable

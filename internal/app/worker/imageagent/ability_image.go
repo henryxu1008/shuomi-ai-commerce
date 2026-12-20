@@ -170,6 +170,22 @@ func (a abilityImageClient) client(ctx context.Context, ability string) (ability
 		transport = &http.Client{Transport: governed.NewRegisteredChannelTransport()}
 	}
 	gate := func(c context.Context) bool {
+		if meta.Protocol == d.OpenAIAbilityImageProtocol {
+			identity, ok := authidentity.AuthenticatedIdentityFromContext(c)
+			if !ok || identity.TenantID == "" || identity.EffectiveOrganizationID != identity.TenantID || identity.UserID == "" || identity.EffectiveMemberID == "" {
+				return false
+			}
+			reader, ok := a.factory.current.(d.ImageDispatchReader)
+			if !ok {
+				return false
+			}
+			option, err := reader.ReadImageDispatch(c, identity.TenantID, a.selection.BindingID)
+			if err != nil || option.BindingID != a.selection.BindingID || option.RevisionID != a.selection.RevisionID {
+				return false
+			}
+			current, ok := a.factory.abilityMetadata(identity.TenantID, option)
+			return ok && current == meta && c.Err() == nil
+		}
 		_, current, err := a.factory.resolve(c, &a.selection)
 		return err == nil && current == meta && c.Err() == nil
 	}

@@ -107,7 +107,7 @@ func (i GenerationIntent) validAbilityImageSuccess(s GenerationSuccess) bool {
 	if i.Protocol == d.OpenAIAbilityImageProtocol {
 		u := s.BillableUsage
 		return s.ProviderImageCount == 0 && s.ResultURL == "" && s.UsageKnown && u.MappingVersion == ai.OpenAIImageTokensV1 &&
-			u.Complete && (u.InputImage > 0) == (i.InputProtocol == ImageSetSchema) &&
+			u.Complete && u.Validate() == nil && (s.ResultUnavailable != "" || u.OutputImage > 0 && u.InputText > 0) &&
 			(s.RequestID != "" && s.ResponseID == s.RequestID || s.RequestID == "" && s.ResponseID == "sha256:"+s.ResultDigest) &&
 			validGenerationSuccess(s)
 	}

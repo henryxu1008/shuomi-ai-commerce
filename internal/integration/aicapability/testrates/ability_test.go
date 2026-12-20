@@ -56,6 +56,8 @@ Standard
 		doc + "| some-picture | Text | $1.00 | - | $0.10 |\n",
 		strings.ReplaceAll(doc, "some-picture | Text", "other | Text"),
 		doc + doc,
+		doc + "\nStandard\n\n### Grouped Pricing Table data\n\n" + strings.Split(doc, "### Grouped Pricing Table data\n\n")[1],
+		doc + "\n" + strings.Split(doc, "### Grouped Pricing Table data\n\n")[1],
 	} {
 		require.Empty(t, openAIImageCandidates([]byte(bad))["some-picture"])
 	}

@@ -68,7 +68,7 @@ func TestOpenAIImageAbilitySingleSendAndBundle(t *testing.T) {
 					}
 					require.Equal(t, m.BaseURL+path, r.URL.String())
 					payload := fmt.Sprintf(`{"model":%q,"quality":"low","size":"1024x1024","data":[{"b64_json":%q}],"usage":{"input_tokens":%d,"output_tokens":196,"total_tokens":%d,"input_tokens_details":{"text_tokens":100,"image_tokens":%d}}}`, wire, encoded, 100+inImg, 296+inImg, inImg)
-					return &http.Response{StatusCode: status, Header: http.Header{"X-Request-Id": []string{"req-test"}, "Location": []string{"https://example.com/forbidden"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
+					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": []string{"req-test"}, "Location": []string{"https://example.com/forbidden"}}, Body: io.NopCloser(strings.NewReader(payload))}, nil
 				})}}
 				selected := imageagent.ImageRouteSelection{BindingID: fixture.row.BindingID, RevisionID: p.ConfigurationVersion}
 				_, meta, err := factory.resolve(ctx, &selected)

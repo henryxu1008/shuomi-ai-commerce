@@ -35,6 +35,7 @@ func TestOpenAIImageProbeUsesOnlyFrozenImagesEndpoint(t *testing.T) {
 		image      int
 	}{
 		{"generation", "/images/generations", 0},
+		{"generation", "/images/generations", 40},
 		{"editing", "/images/edits", 321},
 	} {
 		w, ok := NewAbilityProbe("openai", base, model, snapshot, tc.kind)
@@ -44,6 +45,7 @@ func TestOpenAIImageProbeUsesOnlyFrozenImagesEndpoint(t *testing.T) {
 		_, ok = NewAbilityProbe("openai", "https://other.example/v1", model, snapshot, tc.kind)
 		require.False(t, ok)
 		sends := 0
+		code := 200
 		body := fmt.Sprintf(`{"model":%q,"quality":"low","size":"1024x1024","data":[{"b64_json":%q}],"usage":{"input_tokens":%d,"output_tokens":824,"total_tokens":%d,"input_tokens_details":{"text_tokens":12,"image_tokens":%d}}}`, snapshot, encoded, 12+tc.image, 836+tc.image, tc.image)
 		tr := openAIProbeTransport(func(r *http.Request) (*http.Response, error) {
 			sends++
@@ -68,7 +70,7 @@ func TestOpenAIImageProbeUsesOnlyFrozenImagesEndpoint(t *testing.T) {
 				require.NotContains(t, req, "store")
 				require.NotContains(t, req, "images")
 			}
-			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+			return &http.Response{StatusCode: code, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		})
 		allow := func(context.Context) bool { return true }
 		_, why := CountPlatformTestInput(t.Context(), w, "fake", allow, tr)
@@ -84,6 +86,11 @@ func TestOpenAIImageProbeUsesOnlyFrozenImagesEndpoint(t *testing.T) {
 		require.Equal(t, 1, sends)
 		require.Equal(t, ObservedUsage{Known: true, PromptTokens: 12 + tc.image, CompletionTokens: 824, TotalTokens: 836 + tc.image,
 			BillableUsage: &ai.BillableModelUsage{MappingVersion: ai.OpenAIImageTokensV1, Complete: true, InputText: 12, InputImage: int64(tc.image), OutputImage: 824}}, o.Usage)
+		code = 500
+		failed := run(true)
+		require.False(t, failed.Passed)
+		require.True(t, failed.Usage.Known)
+		code = 200
 		body = strings.Replace(body, encoded, "bad", 1)
 		o = run(true)
 		require.False(t, o.Passed)
@@ -95,7 +102,7 @@ func TestOpenAIImageProbeUsesOnlyFrozenImagesEndpoint(t *testing.T) {
 		require.False(t, o.Passed)
 		require.False(t, o.Usage.Known)
 		require.Equal(t, "probe_usage_unverified", o.Status)
-		require.Equal(t, 3, sends)
+		require.Equal(t, 4, sends)
 	}
 }
 

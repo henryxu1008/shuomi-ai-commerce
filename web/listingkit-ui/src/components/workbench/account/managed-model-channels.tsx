@@ -332,11 +332,11 @@ export function ManagedModelChannels({scope,memberId,testMemberId,focusModelId,p
     {providerRoute?<div className={providerStyles.page}>
      <button className={providerStyles.back} type="button" onClick={backToDirectory}><ArrowLeft size={15} aria-hidden/>返回提供方</button>
      <div className={providerStyles.header}><div><h1 ref={detail} tabIndex={-1}>{selectedChannel.registration?.name}</h1>
-       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {isProductImageChannel(presetTemplate)?"商品生图":"文本模型"}</p></div>
+       <p>{presetProviderName(presetTemplate)??names[selectedChannel.registration!.template as keyof typeof names]} · {isProductImageChannel(presetTemplate)?"商品生图":textProvider?"型号与能力":"文本模型"}</p></div>
       {query.data?.canRename&&<Button variant="outline" disabled={locked} onClick={()=>open("name",selectedChannel)}><PencilLine size={15} aria-hidden/>修改名称</Button>}
      </div>
      <Card className={styles.panel}>
-     <h2>{textProvider?"文本模型":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
+     <h2>{textProvider?"型号与能力":isBailian?"型号草稿":preset?"模型状态":isProductImageChannel(presetTemplate)?"商品图片模型":"企业可关联型号"}</h2>
      {modelDetails}
      {tools}
      </Card>

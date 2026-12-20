@@ -208,11 +208,20 @@ qwen-image-2.0 系列按张计费，支持文生图与图生图/图像编辑，�
 		if provider == "openai" {
 			require.NotNil(t, view.Abilities[1].ImageTokens)
 			require.Equal(t, d.OpenAIAbilityImageProtocol, rows[0].Profile.Protocol)
+			dispatch, err := s.Catalog.ReadImageDispatch(ctx, org, rows[0].BindingID)
+			require.NoError(t, err)
+			require.Equal(t, rows[0], dispatch)
+			_, err = s.Catalog.ReadImageDispatch(ctx, "another", rows[0].BindingID)
+			require.Error(t, err)
 			changed := *s
 			changed.OpenAIImageStop = func(context.Context, string, string) (bool, error) { return true, nil }
 			stopped, err := changed.admittedAbilities(ctx, org, "editing")
 			require.NoError(t, err)
 			require.Empty(t, stopped)
+			stoppedCatalog := *s.Catalog
+			stoppedCatalog.Platform = &changed
+			_, err = stoppedCatalog.ReadImageDispatch(ctx, org, rows[0].BindingID)
+			require.Error(t, err)
 			blocked, err := changed.AccountAbilities(ctx, op, conn, model, owned, allow)
 			require.NoError(t, err)
 			require.Equal(t, "image-spend-stopped", blocked.Abilities[1].Reason)

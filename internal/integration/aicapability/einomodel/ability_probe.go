@@ -109,9 +109,9 @@ func observeSingleImageProbe(raw []byte, out OpenAITextProbeObservation) OpenAIT
 	return out
 }
 
-func observeOpenAIImageProbe(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeObservation) OpenAITextProbeObservation {
+func observeOpenAIImageProbe(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeObservation, receivedOK bool) OpenAITextProbeObservation {
 	out.Status = "probe_usage_unverified"
-	result, err := openai.ObserveLowImage(raw, w.responseModel, w.ability == "editing")
+	result, err := openai.ObserveLowImage(raw, w.responseModel, receivedOK)
 	if err != nil {
 		return out
 	}

@@ -260,6 +260,17 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		hash := sha256.Sum256([]byte(v))
 		out.RequestHash = hex.EncodeToString(hash[:])
 	}
+	// An error response can carry complete, billable usage. Preserve it
+	// without treating a failed request as a successful capability test.
+	if openAIImage && resp.StatusCode >= 400 && fixedMiniResponseJSON(resp.Header) {
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, (48<<20)+1))
+		if readErr == nil && len(raw) <= 48<<20 {
+			if failed := observeOpenAIImageProbe(w, raw, out, false); failed.Usage.Known {
+				return failed
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
 		out.Status = "probe_authentication"
@@ -314,7 +325,7 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		return observePresetTest(w, raw, out)
 	}
 	if openAIImage {
-		return observeOpenAIImageProbe(w, raw, out)
+		return observeOpenAIImageProbe(w, raw, out, true)
 	}
 	if test && image {
 		return observeSingleImageProbe(raw, out)

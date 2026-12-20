@@ -12,6 +12,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
@@ -114,6 +115,10 @@ func (p *TextTests) abilityProof(ctx context.Context, t textTestTarget, rate *te
 	if t.openAIImageTest() {
 		e := f.PlatformVerification.TextTest
 		if e.ImageSnapshot == "" || rate != nil && (!rate.ImageCandidate || e.ImageSnapshot != rate.Snapshot || e.ImageRates != openAIImageRates(*rate)) {
+			return "", nil
+		}
+		wire, ok := governed.NewAbilityProbe(m.Provider, m.BaseURL, t.model, e.ImageSnapshot, t.ability)
+		if !ok || f.InputHash != wire.Digest() {
 			return "", nil
 		}
 		frozen, _ := json.Marshal([]any{e.ImageRates, e.ImageSnapshot, d.OpenAIAbilityImageProtocol})

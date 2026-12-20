@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -218,7 +219,7 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, (48<<20)+1))
-	if err != nil || len(raw) > 48<<20 || resp.StatusCode != http.StatusOK {
+	if err != nil || len(raw) > 48<<20 || resp.StatusCode != http.StatusOK && c.lowSnapshot == "" {
 		return nil, ErrFlareImageOutcomeUnknown
 	}
 	requestID := resp.Header.Get("X-Request-Id")
@@ -226,7 +227,11 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 		requestID = ""
 	}
 	if c.lowSnapshot != "" {
-		o, err := ObserveLowImage(raw, c.lowSnapshot, path == "/images/edits")
+		media, _, parseErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if parseErr != nil || media != "application/json" || resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, ErrFlareImageOutcomeUnknown
+		}
+		o, err := ObserveLowImage(raw, c.lowSnapshot, resp.StatusCode == http.StatusOK)
 		if err != nil {
 			return nil, ErrFlareImageOutcomeUnknown
 		}

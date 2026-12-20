@@ -123,7 +123,7 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 			q.CachedMicros == 0 && q.CachedTokens == 0 && q.WorstMicros == TestAbilityLimit(f.ProviderID, f.ModelID, q.Ability) &&
 			ValidRegisteredPlatformTextModel(q.ImageSnapshot) {
 			u := *f.BillableUsage
-			if (u.InputImage > 0) != (q.Ability == "editing") || int64(f.PromptTokens) != u.InputText+u.InputImage ||
+			if int64(f.PromptTokens) != u.InputText+u.InputImage ||
 				f.PromptTokens > 1<<30 || int64(f.CompletionTokens) != u.OutputImage ||
 				int64(f.TotalTokens) != int64(f.PromptTokens)+int64(f.CompletionTokens) {
 				return 0, false

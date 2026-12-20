@@ -137,7 +137,7 @@ type BillableModelUsage struct {
 }
 
 func (u BillableModelUsage) Validate() error {
-	if u.MappingVersion == OpenAIImageTokensV1 && (u.InputText <= 0 || u.OutputImage <= 0 || u.CachedInputImage != 0 || u.CachedInputText != 0 || u.OutputText != 0 || u.OutputImageItems != 0) {
+	if u.MappingVersion == OpenAIImageTokensV1 && (u.InputText == 0 && u.InputImage == 0 && u.OutputImage == 0 || u.CachedInputImage != 0 || u.CachedInputText != 0 || u.OutputText != 0 || u.OutputImageItems != 0) {
 		return ErrOfficialModelPrice
 	}
 	if u.MappingVersion == BailianSystemOneChoiceUsageV1 &&
@@ -375,9 +375,8 @@ func (b OfficialModelBilling) ActualMicropoints(model string, u BillableModelUsa
 		return 0, ErrOfficialModelPrice
 	}
 	if b.OfficialTariff.UsageVersion == OpenAIImageTokensV1 {
-		if (u.InputImage > 0) != (b.UsageBound.InputImage > 0) {
-			return 0, ErrOfficialModelPrice
-		}
+		// Supplier partitions determine cost. The frozen operation comes
+		// from the verified request, never from nonzero token counters.
 		actual, err := b.OfficialTariff.SettlementMicropoints(u)
 		return min(actual, maximum), err
 	}

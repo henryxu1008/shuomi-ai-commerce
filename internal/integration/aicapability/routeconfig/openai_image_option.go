@@ -11,6 +11,33 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
+func (c *SharedCatalog) ReadImageDispatch(ctx context.Context, org, binding string) (d.AbilityImageOption, error) {
+	var empty d.AbilityImageOption
+	kind := d.ImageBindingAbility(binding)
+	if c == nil || c.Platform == nil || kind == "" || binding == "" {
+		return empty, d.ErrUnavailable
+	}
+	rows, err := c.Platform.selectAbilities(ctx, org, kind, binding)
+	if err != nil || len(rows) != 1 {
+		return empty, d.ErrUnavailable
+	}
+	a := rows[0]
+	var fx []d.PublishedFXRate
+	if a.Owner == cred.PlatformOwner {
+		fx = c.Platform.publishedImageFX(ctx)
+	}
+	row, ok := a.openAIOption(c.Platform.AbilityMaximumMicropoints, fx)
+	if !ok || row.BindingID != binding || c.Platform.openAIImageStopped(ctx, a.Target.meta) {
+		return empty, d.ErrUnavailable
+	}
+	now := time.Now()
+	current, ok := c.Platform.TextTests.rates.CurrentAbility("openai", a.Target.model, kind, now)
+	if !ok || current != a.Rate || !now.Before(c.Platform.TextTests.cfg.Until) {
+		return empty, d.ErrUnavailable
+	}
+	return row, nil
+}
+
 func (s *PlatformChannels) openAIImageStopped(ctx context.Context, m cred.Metadata) bool {
 	if s == nil || s.OpenAIImageStop == nil || m.Provider != "openai" || ctx.Err() != nil {
 		return true

@@ -48,13 +48,26 @@ func LowImageBody(model, prompt, reference string) ([]byte, error) {
 
 // Missing or contradictory billing evidence is unknown. A malformed image
 // with trustworthy counters still needs to be metered, never delivered.
-func ObserveLowImage(raw []byte, model string, editing bool) (FlareImageObservation, error) {
+func ObserveLowImage(raw []byte, model string, receivedOK bool) (FlareImageObservation, error) {
 	if !utf8.Valid(raw) {
 		return FlareImageObservation{}, ErrFlareUsageUnknown
 	}
 	u, err := ObserveFlareImageUsage(raw)
-	if err != nil || !u.InputImageKnown || !u.InputTextKnown || u.InputTextTokens == 0 || u.OutputTokens == 0 {
+	if err != nil || !u.InputImageKnown || !u.InputTextKnown || u.TotalTokens == 0 {
 		return FlareImageObservation{}, ErrFlareUsageUnknown
+	}
+	var counts struct {
+		Usage struct {
+			Details map[string]json.RawMessage `json:"input_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &counts) != nil {
+		return FlareImageObservation{}, ErrFlareUsageUnknown
+	}
+	for key, count := range counts.Usage.Details {
+		if key != "image_tokens" && key != "text_tokens" && string(count) != "0" {
+			return FlareImageObservation{}, ErrFlareUsageUnknown
+		}
 	}
 	var body struct {
 		Error   json.RawMessage `json:"error"`
@@ -65,24 +78,16 @@ func ObserveLowImage(raw []byte, model string, editing bool) (FlareImageObservat
 			B64 string          `json:"b64_json"`
 			URL json.RawMessage `json:"url"`
 		} `json:"data"`
-		Usage struct {
-			Details map[string]json.RawMessage `json:"input_tokens_details"`
-		} `json:"usage"`
-	}
-	violations, err := strict.UnmarshalStrict(raw, &body, strict.DisallowDuplicateFields)
-	if err != nil || len(violations) != 0 {
-		return FlareImageObservation{}, ErrFlareUsageUnknown
-	}
-	for key, count := range body.Usage.Details {
-		if key != "image_tokens" && key != "text_tokens" && string(count) != "0" {
-			return FlareImageObservation{}, ErrFlareUsageUnknown
-		}
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
 	v := FlareImageObservation{Usage: u, ResultDigest: digest, ResponseID: "sha256:" + digest, ResultUnavailable: "invalid_result"}
-	if (u.InputImageTokens > 0) != editing {
-		return FlareImageObservation{}, ErrFlareUsageUnknown
+	if !receivedOK || u.OutputTokens == 0 || u.InputTextTokens == 0 {
+		return v, nil
+	}
+	violations, err := strict.UnmarshalStrict(raw, &body, strict.DisallowDuplicateFields)
+	if err != nil || len(violations) != 0 {
+		return v, nil
 	}
 	if len(body.Error) != 0 && string(body.Error) != "null" || body.Model != nil && *body.Model != model || body.Size != nil && *body.Size != "1024x1024" || body.Quality != nil && *body.Quality != "low" ||
 		len(body.Data) != 1 || len(body.Data[0].URL) > 0 || len(body.Data[0].B64) > base64.StdEncoding.EncodedLen(32<<20) {

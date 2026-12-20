@@ -126,7 +126,8 @@ func TestOpenAIImageProbeValidatesFrozenRatesAndChargesInvalidResults(t *testing
 			}
 			require.Equal(t, want, cost)
 			f.PlatformVerification.TextTest.Ability = map[string]string{"editing": "generation", "generation": "editing"}[kind]
-			require.Error(t, validateUsage(f), "invalid output cannot excuse contradictory input usage")
+			require.NoError(t, validateUsage(f), "input partitions are provider usage, not proof of an operation")
+			require.False(t, samePointDispatchMetadata(reserved, invocationRowFromRecord(f)), "an operation cannot change under the same reservation")
 			f.PlatformVerification.TextTest.Ability = kind
 			f.PlatformVerification.TextTest.ImageRates.InputText++
 			require.False(t, samePointDispatchMetadata(reserved, invocationRowFromRecord(f)))
@@ -140,7 +141,7 @@ func TestOpenAIImageProbeValidatesFrozenRatesAndChargesInvalidResults(t *testing
 		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.WorstMicros-- },
 		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.ImageMicros = 1 },
 		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.InputCount = 1 },
-		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Ability = "generation" },
+		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Ability = "unknown" },
 		func(f *ai.InvocationRecord) { f.PlatformVerification.TextTest.Ability = "vision" },
 		func(f *ai.InvocationRecord) { f.BillableUsage.Complete = false },
 		func(f *ai.InvocationRecord) { f.BillableUsage.InputImage = 0 },

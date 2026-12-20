@@ -149,6 +149,9 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 			return bad
 		}
 		if q.ImageTest() {
+			if f.ProviderID == "openai" && p.Passed && (f.BillableUsage.InputText == 0 || f.BillableUsage.OutputImage == 0) {
+				return bad
+			}
 			if cost > q.WorstMicros {
 				if f.ProviderID == "openai" && !p.Passed && f.ErrorCode == ai.OpenAIImageTestOverrun {
 					return nil

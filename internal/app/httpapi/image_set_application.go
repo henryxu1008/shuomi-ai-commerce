@@ -94,6 +94,14 @@ func (p productImagePolicies) ReadPlatformGRSaiAutoFill(ctx context.Context, org
 	return p.autoFill.ReadPlatformGRSaiAutoFill(ctx, org)
 }
 
+func (p productImagePolicies) ReadImageDispatch(ctx context.Context, org, binding string) (d.AbilityImageOption, error) {
+	reader, ok := p.SharedCategoryReader.(d.ImageDispatchReader)
+	if !ok {
+		return d.AbilityImageOption{}, d.ErrUnavailable
+	}
+	return reader.ReadImageDispatch(ctx, org, binding)
+}
+
 func (p productImagePolicies) ReadAbilityImages(ctx context.Context, org string) ([]d.AbilityImageOption, error) {
 	reader, ok := p.SharedCategoryReader.(d.AbilityImageReader)
 	if !ok {
