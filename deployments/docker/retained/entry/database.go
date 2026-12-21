@@ -10,6 +10,8 @@ import (
 	"runtime"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 )
 
 type dbConfig struct {
@@ -100,13 +102,30 @@ func noRows(ctx context.Context, tx pgx.Tx, capability string, queries ...string
 	return nil
 }
 
+func checkListingAttempts(ctx context.Context, tx pgx.Tx) error {
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+	    SELECT 1 FROM public.listing_submission_execution_attempts
+	    WHERE (status = ANY($1::text[]) AND finished_at IS NOT NULL) IS NOT TRUE
+	)`, submission.TerminalExecutionStatuses()).Scan(&pending)
+	if err != nil {
+		return errors.New("listing and acquisition guard unavailable")
+	}
+	if pending {
+		return errors.New("listing and acquisition has unfinished work")
+	}
+	return nil
+}
+
 func (c trialConfig) checkDatabases(ctx context.Context, a appPolicy) error {
 	if err := c.ProductAcquisitionDatabase.check(ctx, a.Databases.Acquisition, "source_acquisition_runtime", a.DatabasePort, func(tx pgx.Tx) error {
 		if err := requireVisible(ctx, tx, "SELECT NOT row_security_active('public.listing_submission_execution_attempts') AND NOT row_security_active('public.listing_preparation_operations') AND NOT row_security_active('public.product_acquisition_operations') AND NOT row_security_active('public.product_acquisition_charge_intents')", "listing and acquisition"); err != nil {
 			return err
 		}
+		if err := checkListingAttempts(ctx, tx); err != nil {
+			return err
+		}
 		return noRows(ctx, tx, "listing and acquisition",
-			"SELECT count(*) FROM public.listing_submission_execution_attempts WHERE status NOT IN ('succeeded','not_sent')",
 			"SELECT count(*) FROM public.listing_preparation_operations WHERE status<>'completed'",
 			"SELECT count(*) FROM public.product_acquisition_operations WHERE state NOT IN ('published','failed')",
 			"SELECT count(*) FROM public.product_acquisition_charge_intents WHERE terminal_kind=''")
