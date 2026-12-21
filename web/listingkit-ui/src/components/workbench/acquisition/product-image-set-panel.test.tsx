@@ -643,7 +643,7 @@ it.each(["prepare","regenerate"])("preserves restored %s bytes when the original
 
 it("requires a freshly confirmed Review after a definite initial preparation rejection",async()=>{
  const fixture=contentProposalFixture(),reviewId=fixture.proposal_id,selection={targetLanguage:"en",title:true,sellingPoints:true},values=[{field:"title",value:"Women's organizer"},{field:"selling_points",value:'["Size: 13\\\" × 15\\\""]'}];
- const accepted={...fixture,input:{product_key:"p",base_version:"1"},state:"accepted",content:{...fixture.content,selection,before:values,after:values},execution:{...fixture.execution,binding:{...fixture.execution.binding,ProductKey:"p"},ContentSelection:selection}};
+ const accepted={...fixture,input:{product_key:"p",base_version:"1"},state:"accepted",content:{...fixture.content,selection,before:values,after:values},execution:{...fixture.execution,scope:{...fixture.execution.scope,OrganizationID:"org"},binding:{...fixture.execution.binding,ProductKey:"p"},ContentSelection:selection}};
  let reviewRevision="2",preparations=0;const real=fetch.getMockImplementation()!;
  fetch.mockImplementation((url,init)=>String(url).endsWith(`/text-proposals/${reviewId}`)?Promise.resolve(Response.json({...accepted,revision:reviewRevision})):String(url).endsWith("/prepare")?Promise.resolve(++preparations===1?Response.json({code:"IMAGE_TEXT_REVIEW_CHANGED"},{status:409}):Response.json(state,{status:201})):real(url,init));
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
@@ -688,7 +688,7 @@ it.each(["fresh","restored","no-text"])("uses explicitly corrected copy for %s r
  const restoredRaw=JSON.stringify(rejected,null,2);
  localStorage.setItem(storage+":run",runId);if(scenario==="restored")localStorage.setItem(storage+":intent",restoredRaw);
  const fixture=contentProposalFixture(),selection={targetLanguage:"fr",title:true,sellingPoints:true},values=[{field:"title",value:"Boîte de rangement"},{field:"selling_points",value:'["Pour les objets du quotidien"]'}];
- const reviewed={...fixture,proposal_id:reviewId,input:{product_key:"p",base_version:"1"},state:"accepted",revision:"3",content:{...fixture.content,selection,before:values,after:values},execution:{...fixture.execution,binding:{...fixture.execution.binding,ProductKey:"p"},ContentSelection:selection}};
+ const reviewed={...fixture,proposal_id:reviewId,input:{product_key:"p",base_version:"1"},state:"accepted",revision:"3",content:{...fixture.content,selection,before:values,after:values},execution:{...fixture.execution,scope:{...fixture.execution.scope,OrganizationID:"org"},binding:{...fixture.execution.binding,ProductKey:"p"},ContentSelection:selection}};
  let regenerations=0;
  fetch.mockImplementation((url,init)=>String(url).includes(`/templates/${parentTemplateId}/revisions/2`)?Promise.resolve(Response.json(parentTemplate)):String(url).endsWith(`/text-proposals/${reviewId}`)?Promise.resolve(Response.json(reviewed)):String(url).endsWith("/regenerate")?Promise.resolve(++regenerations===1?Response.json({code:"IMAGE_TEXT_REVIEW_CHANGED"},{status:409}):Response.json(projection(),{status:201})):real(url,init));
  let view=render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
