@@ -186,9 +186,9 @@ func (r *autonomousImageRuntime) imageTrialContext(ctx context.Context, task aiw
 	return context.WithValue(ctx, imagePlanningTrialContextKey{}, imagePlanningTrialRequest{scope: trial, taskID: task.ID}), nil
 }
 
-func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent) (aiworkbench.ImageTaskIntent, error) {
+func (r *autonomousImageRuntime) prepareIntent(ctx context.Context, scope aiworkbench.Scope, source asset.SourceSelection, intent aiworkbench.ImageTaskIntent, request deliveryRequestBody) (aiworkbench.ImageTaskIntent, error) {
 	trial := r.newImageTrial(ctx, scope, source)
-	if intent.Input.Consent == nil || !matchesImagePlanningAuthorization(*intent.Input.Consent, trial) {
+	if !request.matchesTrial(trial) || intent.Input.Consent == nil || !matchesImagePlanningAuthorization(*intent.Input.Consent, trial) {
 		return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
 	}
 	if trial != nil {

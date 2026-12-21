@@ -77,12 +77,14 @@ const (
 
 type offlineImagePlanningQueue struct {
 	productImagePlanningQueue
+	starts          atomic.Int32
 	lostStartAck    atomic.Bool
 	failBeforeStart atomic.Bool
 	unsubmitted     atomic.Pointer[imagetemporal.ProductImagePlanningJob]
 }
 
 func (q *offlineImagePlanningQueue) Start(ctx context.Context, job imagetemporal.ProductImagePlanningJob) error {
+	q.starts.Add(1)
 	if q.failBeforeStart.CompareAndSwap(true, false) {
 		q.unsubmitted.Store(&job)
 		return errors.New("fixture could not reach Temporal")
@@ -921,7 +923,27 @@ func runOfflineProductImageDelivery(t *testing.T, address, organization string, 
 		t.FailNow()
 	}
 	require.Equal(t, http.StatusServiceUnavailable, request(http.MethodPost, "/start", start).Code)
+	// An uncertain handoff must be recoverable without queuing or planning.
+	beforeLookup := planningQueue.starts.Load()
+	require.Equal(t, http.StatusNotFound, request(http.MethodGet, "/starts/"+uuid.NewString(), deliveryRequestBody{}).Code)
+	status := request(http.MethodGet, "/starts/"+taskKey, deliveryRequestBody{})
+	require.Equal(t, http.StatusOK, status.Code, status.Body.String())
+	var recovered struct {
+		TaskID    string              `json:"taskId"`
+		ContextID string              `json:"contextId"`
+		Request   deliveryRequestBody `json:"request"`
+	}
+	require.NoError(t, json.Unmarshal(status.Body.Bytes(), &recovered))
+	require.NotEmpty(t, recovered.TaskID)
+	require.Equal(t, source.ItemID, recovered.ContextID)
+	expected := start
+	expected.Source = deliverySourceBody{PublicationID: "publication", OriginalVersion: "1", EffectiveVersion: "1"}
+	require.Equal(t, expected, recovered.Request)
+	require.Equal(t, beforeLookup, planningQueue.starts.Load())
+	require.Zero(t, fixture.vision.Load())
+	require.Zero(t, fixture.sends.Load())
 	started := readView(request(http.MethodPost, "/start", start))
+	require.Equal(t, recovered.TaskID, started.TaskID)
 	require.NotEmpty(t, started.TaskID)
 	require.Equal(t, "planning", started.Progress)
 	require.Zero(t, fixture.vision.Load(), "the HTTP request must not execute vision while the worker is offline")

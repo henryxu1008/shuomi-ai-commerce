@@ -2,7 +2,7 @@ import { ImageSetError, imageSetBase, imageSetRequest, type ImageSetScope } from
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {
   deliveryArchiveLimitFor, deliveryDigest, deliveryFileLimit, deliveryPreviewSchema, deliveryReceiptSchema,
-  deliveryResponseSpec, deliveryReusePlanSchema, deliveryTaskSchema,
+  deliveryResponseSpec, deliveryReusePlanSchema, deliveryTaskSchema, deliveryStartReceiptSchema, deliveryTaskStartSchema,
   type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySource, type DeliveryTask, type DeliveryTaskStart,
 } from "../contracts/image-delivery";
 import { isAcquisitionUUID } from "../contracts/product-acquisition";
@@ -41,6 +41,17 @@ export async function startDeliveryTask(scope: ImageSetScope, body: DeliveryTask
     throw new ImageSetError("INVALID_UPSTREAM_RESPONSE", 502);
   }
   return task;
+}
+
+export async function readDeliveryStart(scope: ImageSetScope, body: DeliveryTaskStart, signal: AbortSignal) {
+  const receipt = await imageSetRequest(scope, "delivery-start-status", deliveryStartReceiptSchema,
+    { query: query(body.source), signal, deliveryActionId: body.taskKey });
+  // The fixed trial selector is a precondition on creation. The stored key is authoritative on read.
+  const expected = deliveryTaskStartSchema.parse({ ...body, fixedTrial: undefined });
+  if (JSON.stringify(receipt.request) !== JSON.stringify(expected)) {
+    throw new ImageSetError("CONTEXT_CHANGED", 409);
+  }
+  return receipt.taskId;
 }
 
 export async function readDeliveryTask(scope: ImageSetScope, taskId: string, source: DeliverySource, signal: AbortSignal) {

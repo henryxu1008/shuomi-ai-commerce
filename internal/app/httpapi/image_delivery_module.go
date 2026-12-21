@@ -59,6 +59,7 @@ func (a *fullImageApplication) deliveryOptions(ctx context.Context, identity ima
 					}
 					if trial := a.autonomous.newImageTrial(ctx, aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, source); trial != nil {
 						options["fixedTrialGoal"] = true
+						options["fixedTrialTaskKey"] = trial.TaskKey
 						if trial.ExistingFill != nil {
 							options["existingFillTrial"] = true
 						}
@@ -82,6 +83,7 @@ func (m fullImageModule) deliveryRoutes() []httproute.Descriptor {
 		for _, spec := range []struct{ method, path, name string }{
 			{http.MethodPost, "/delivery/plan", "delivery-plan"},
 			{http.MethodPost, "/delivery/start", "delivery-start"},
+			{http.MethodGet, "/delivery/starts/:task_key", "delivery-start-status"},
 			{http.MethodGet, "/delivery/tasks/:task_id", "delivery-task"},
 			{http.MethodPost, "/delivery/tasks/:task_id/advance", "delivery-task-advance"},
 			{http.MethodPost, "/delivery/tasks/:task_id/review", "delivery-task-review"},
@@ -129,19 +131,21 @@ func (s deliverySourceBody) selection(kind imageagent.ImageSourceContextKind, co
 }
 
 type deliveryRequestBody struct {
-	RetryPlanning  bool                                `json:"retryPlanning,omitempty"`
-	AcceptPartial  bool                                `json:"acceptPartial,omitempty"`
-	Consent        *aiworkbench.AutonomousImageConsent `json:"consent,omitempty"`
-	Spec           string                              `json:"spec,omitempty"`
-	Source         deliverySourceBody                  `json:"source"`
-	Slots          []asset.DeliverySlot                `json:"slots,omitempty"`
-	PreviewDigests []string                            `json:"previewDigests,omitempty"`
-	ActionID       string                              `json:"actionId,omitempty"`
-	Slot           *int                                `json:"slot,omitempty"`
-	Basis          *asset.DeliveryReuseSource          `json:"basis,omitempty"`
-	Count          *int                                `json:"count,omitempty"`
-	TaskKey        string                              `json:"taskKey,omitempty"`
-	ExistingTaskID string                              `json:"existingTaskId,omitempty"`
+	ExistingFillOnly bool                                `json:"existingFillOnly,omitempty"`
+	FixedTrial       bool                                `json:"fixedTrial,omitempty"`
+	RetryPlanning    bool                                `json:"retryPlanning,omitempty"`
+	AcceptPartial    bool                                `json:"acceptPartial,omitempty"`
+	Consent          *aiworkbench.AutonomousImageConsent `json:"consent,omitempty"`
+	Spec             string                              `json:"spec,omitempty"`
+	Source           deliverySourceBody                  `json:"source"`
+	Slots            []asset.DeliverySlot                `json:"slots,omitempty"`
+	PreviewDigests   []string                            `json:"previewDigests,omitempty"`
+	ActionID         string                              `json:"actionId,omitempty"`
+	Slot             *int                                `json:"slot,omitempty"`
+	Basis            *asset.DeliveryReuseSource          `json:"basis,omitempty"`
+	Count            *int                                `json:"count,omitempty"`
+	TaskKey          string                              `json:"taskKey,omitempty"`
+	ExistingTaskID   string                              `json:"existingTaskId,omitempty"`
 }
 
 func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSourceContextKind, contextID, action string) {
@@ -182,7 +186,7 @@ func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSou
 		return
 	}
 	if (action != "delivery-plan" && action != "delivery-start" && (body.Basis != nil || body.Count != nil)) ||
-		(action != "delivery-start" && (body.TaskKey != "" || body.Consent != nil)) ||
+		(action != "delivery-start" && (body.TaskKey != "" || body.Consent != nil || body.FixedTrial || body.ExistingFillOnly)) ||
 		(action != "delivery-task-review" && body.AcceptPartial) {
 		writeDeliveryError(c, asset.ErrDeliveryInput)
 		return
@@ -205,7 +209,7 @@ func (m fullImageModule) handleDelivery(c *gin.Context, kind imageagent.ImageSou
 	}
 	selection := asset.DeliverySelection{Source: source, Slots: body.Slots, Spec: body.Spec}
 	switch action {
-	case "delivery-start", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume":
+	case "delivery-start", "delivery-start-status", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume":
 		m.handleImageDeliveryTask(c, ctx, source, body, action)
 	case "delivery-plan":
 		if body.Basis == nil || body.Count == nil || body.Slot != nil || body.Spec != "" || body.ActionID != "" || body.Slots != nil || body.PreviewDigests != nil {
