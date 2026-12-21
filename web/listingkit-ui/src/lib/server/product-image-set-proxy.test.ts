@@ -125,3 +125,17 @@ it("limits picture settings to the listing source and binds the response to that
  expect((await buildWorkbenchBrowserResponse(Response.json(payload),"image-set-member-settings",binding)).status).toBe(200);
  expect((await buildWorkbenchBrowserResponse(Response.json({...payload,contextId:run}),"image-set-member-settings",binding)).status).toBe(502);
 });
+
+it.each([["collections","items"],["supply-preparations","sources"]])("reads the exact %s delivery start receipt",async(root,owner)=>{
+ const path=[root,owner,context,"images","delivery","starts",action];
+ const source={publicationId:"p",originalVersion:"1",effectiveVersion:"1"};
+ const req=new Request("http://localhost:3000/api/workbench/"+path.join("/")+"?"+new URLSearchParams(source),{headers:request("GET","").headers});
+ const result=await buildWorkbenchUpstreamRequest(req,path,"token","actor");
+ expect(result).not.toBeInstanceOf(Response);
+ if(result instanceof Response)return;
+ expect(result.sourceMutation).toBe(false);
+ const receipt={taskId:run,contextId:context,request:{source,basis:"originals",count:2,taskKey:action}};
+ const read=(value:unknown)=>buildWorkbenchBrowserResponse(Response.json(value),result.responseContract,result.expectedStoreId);
+ expect((await read(receipt)).status).toBe(200);
+ expect((await read({...receipt,request:{...receipt.request,taskKey:run}})).status).toBe(502);
+});

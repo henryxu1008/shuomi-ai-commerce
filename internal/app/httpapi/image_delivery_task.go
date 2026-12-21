@@ -13,9 +13,17 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
+
+func (b deliveryRequestBody) matchesTrial(trial *imageagent.ProductImageTrialScope) bool {
+	if trial == nil {
+		return !b.FixedTrial && !b.ExistingFillOnly
+	}
+	return b.FixedTrial && b.TaskKey == trial.TaskKey && b.ExistingFillOnly == (trial.ExistingFill != nil)
+}
 
 type imageDeliveryTaskView struct {
 	TaskID         string                  `json:"taskId"`
@@ -65,7 +73,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	store := app.imageTasks.store
 	var task aiworkbench.BusinessTask
 	if action == "delivery-start" {
-		if !acquisitionHTTPUUID(body.TaskKey) || body.Count == nil || body.Basis == nil {
+		if !acquisitionHTTPUUID(body.TaskKey) || body.Count == nil || body.Basis == nil || (body.FixedTrial && body.Consent == nil) || (body.ExistingFillOnly && !body.FixedTrial) {
 			writeDeliveryError(c, asset.ErrDeliveryInput)
 			return
 		}
@@ -74,7 +82,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		taskKey := body.TaskKey
 		if input.Consent != nil {
 			trial := app.autonomous.newImageTrial(ctx, scope, selected)
-			if trial != nil && publicStart {
+			if !body.matchesTrial(trial) || trial != nil && publicStart {
 				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 				return
 			}
@@ -87,7 +95,6 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 					writeDeliveryError(c, asset.ErrDeliveryInput)
 					return
 				}
-				taskKey = trial.TaskKey
 			}
 		}
 		var replay bool
@@ -117,7 +124,7 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 				if reuse, ok, err := app.autonomous.confirmedOriginalIntent(ctx, scope, selected, intent); err != nil || ok {
 					return reuse, err
 				}
-				prepared, err := app.autonomous.prepareIntent(ctx, scope, selected, intent)
+				prepared, err := app.autonomous.prepareIntent(ctx, scope, selected, intent, body)
 				if err == nil && publicStart && !prepared.Autonomous.PlatformPlanningDefault {
 					return aiworkbench.ImageTaskIntent{}, aiworkbench.ErrUnavailable
 				}
@@ -129,6 +136,13 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 		if replay && (!publicStart || !app.deliveryTaskStartEnabled) {
 			action = "delivery-task"
 		}
+	} else if action == "delivery-start-status" {
+		key := c.Param("task_key")
+		if !acquisitionHTTPUUID(key) {
+			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+			return
+		}
+		task, err = store.ReadTaskByExecution(ctx, scope, key)
 	} else {
 		taskID := c.Param("task_id")
 		if !acquisitionHTTPUUID(taskID) {
@@ -151,6 +165,22 @@ func (m fullImageModule) handleImageDeliveryTask(c *gin.Context, ctx context.Con
 	if err != nil || task.Kind != aiworkbench.ImageTaskKind || intent.Input.Source != source ||
 		intent.MemberID != selected.MemberID || intent.ProductKey != selected.ProductKey {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	// Reusing a trial key may never turn a reuse-only authorization into generation.
+	if body.TaskKey != "" && body.ExistingFillOnly != (intent.Autonomous != nil && intent.Autonomous.ExistingFill != nil) {
+		writeAIWorkbenchError(c, aiworkbench.ErrIdempotencyConflict)
+		return
+	}
+	// Lookup only returns the frozen start receipt. Even a replay through
+	// the normal start handler may enqueue an interrupted handoff.
+	if action == "delivery-start-status" {
+		if intent.Key != c.Param("task_key") {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"contextId": source.ItemID, "taskId": task.ID,
+			"request": deliveryRequestBody{ExistingFillOnly: intent.Autonomous != nil && intent.Autonomous.ExistingFill != nil, TaskKey: intent.Key, Source: body.Source, Count: &intent.Input.Count, Basis: &intent.Input.Basis, Consent: intent.Input.Consent}})
 		return
 	}
 	view := imageDeliveryTaskView{TaskID: task.ID, Source: body.Source, ContextID: source.ItemID, Plan: intent.Plan}

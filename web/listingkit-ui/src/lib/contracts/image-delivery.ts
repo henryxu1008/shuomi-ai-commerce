@@ -35,6 +35,7 @@ export const deliveryAvailabilitySchema = z.strictObject({
   taskStartSupported: z.literal(true).optional(),
   autonomousSupported: z.boolean().optional(),
   singleFillSupported: z.literal(true).optional(),
+  fixedTrialTaskKey: uuid.optional(),
   fixedTrialGoal: z.boolean().optional(),
   existingFillTrial: z.literal(true).optional(),
   planningContinuationTrial: z.literal(true).optional(),
@@ -94,11 +95,16 @@ export const deliveryReusePlanSchema = z.strictObject({
 }).refine(validReusePlan);
 export const deliveryTaskStartSchema = deliveryReuseRequestSchema.extend({
   taskKey: uuid,
+  existingFillOnly: z.literal(true).optional(),
+  fixedTrial: z.literal(true).optional(),
   consent: z.union([
     z.strictObject({ useAvailablePoints: z.literal(true), reusePriorPlanning: z.literal(true).optional(), brief: z.string().max(500).optional(), singleFill: z.literal(true).optional() }),
     z.strictObject({ maximumMicropoints: z.string().regex(/^[1-9][0-9]{0,14}$/), brief: z.string().max(500).optional() }),
   ]).optional(),
 }).refine(({ basis, consent }) => !consent || basis === "originals");
+export const deliveryStartReceiptSchema = z.strictObject({
+  taskId: uuid, contextId: uuid, request: deliveryTaskStartSchema,
+});
 export type DeliveryTaskStart = z.infer<typeof deliveryTaskStartSchema>;
 export const deliveryTaskReviewSchema = z.strictObject({
   source: deliverySourceSchema,
@@ -178,7 +184,7 @@ export const deliveryTaskSchema = z.strictObject({
   (!reviewChanged || reviewRecorded && !delivery));
 export type DeliveryTask = z.infer<typeof deliveryTaskSchema>;
 
-export const deliveryRoutes = ["delivery-plan", "delivery-start", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume", "delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
+export const deliveryRoutes = ["delivery-plan", "delivery-start", "delivery-start-status", "delivery-task", "delivery-task-advance", "delivery-task-review", "delivery-task-resume", "delivery-preview", "delivery-confirm", "delivery-status", "delivery-download", "delivery-close"] as const;
 type DeliveryRoute = (typeof deliveryRoutes)[number];
 
 export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
@@ -186,6 +192,9 @@ export function imageDeliveryPath(path: string[], action: DeliveryRoute) {
   const ownProduct = path[0] === "collections" && path[1] === "items";
   if ((!supplying && !ownProduct) || !isAcquisitionUUID(path[2] ?? "") ||
       path[3] !== "images" || path[4] !== "delivery") return null;
+  if (action === "delivery-start-status") {
+    return path.length === 7 && path[5] === "starts" && isAcquisitionUUID(path[6]) ? path.join("/") : null;
+  }
   if (action === "delivery-plan" || action === "delivery-start" || action === "delivery-preview" || action === "delivery-confirm") {
     return path.length === 6 && path[5] === action.slice(9) ? path.join("/") : null;
   }

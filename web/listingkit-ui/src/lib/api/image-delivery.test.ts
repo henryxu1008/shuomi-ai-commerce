@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
-import { previewDeliveryImage, startDeliveryTask } from "./image-delivery";
+import { previewDeliveryImage, startDeliveryTask, readDeliveryStart } from "./image-delivery";
 import { deliveryFileLimit, type DeliverySlot } from "../contracts/image-delivery";
 
 const scope = { kind: "supply" as const, contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org" };
@@ -54,4 +54,24 @@ it("accepts a zero-model confirmed originals result from a balance-authorized st
   await expect(startDeliveryTask(scope, {
     taskKey, source: body.source, basis: "originals", count: 1, consent: { useAvailablePoints: true },
   }, new AbortController().signal)).resolves.toEqual(response);
+});
+
+it.each(["supply", "own_product"] as const)("binds the %s start lookup to the entire saved authorization without a POST", async (kind) => {
+  const taskKey = "22222222-2222-4222-8222-222222222222", taskId = "33333333-3333-4333-8333-333333333333";
+  const request = { taskKey, source: body.source, basis: "originals" as const, count: 2,
+    consent: {useAvailablePoints: true as const, brief: "原要求"} };
+  const lookup = () => readDeliveryStart({...scope, kind}, request, new AbortController().signal);
+  const fetcher = vi.fn().mockImplementation(async () => Response.json({contextId:scope.contextId,taskId,request}));
+  vi.stubGlobal("fetch",fetcher);
+  expect(await lookup()).toBe(taskId);
+  const [url, init] = fetcher.mock.calls[0];
+  expect(url).toContain("/delivery/starts/"+taskKey+"?");
+  expect(url).not.toContain(encodeURIComponent(request.consent.brief));
+  expect(init.method).toBe("GET");
+  expect(init.body).toBeUndefined();
+  for(const mismatch of [{taskKey: taskId}, {source:{...request.source, publicationId:"other"}}, {count: 3},
+    {consent:{useAvailablePoints:true,brief:"另一项"}}]){
+    fetcher.mockResolvedValueOnce(Response.json({contextId:scope.contextId,taskId,request:{...request,...mismatch}}));
+    await expect(lookup()).rejects.toThrow();
+  }
 });

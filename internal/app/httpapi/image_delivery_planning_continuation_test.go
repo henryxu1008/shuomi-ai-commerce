@@ -60,3 +60,14 @@ func TestStaleImagePlanningContinuationDoesNotAuthorizeVision(t *testing.T) {
 	require.False(t, matchesImagePlanningAuthorization(ordinary, prior))
 	require.True(t, matchesImagePlanningAuthorization(ordinary, nil))
 }
+
+func TestDeliveryTrialCannotChangeReuseOnlyAuthorization(t *testing.T) {
+	reuse := &imageagent.ProductImageTrialScope{TaskKey: "fixed", ExistingFill: &imageagent.ProductImageExistingFill{}}
+	input := deliveryRequestBody{TaskKey: "fixed", FixedTrial: true, ExistingFillOnly: true}
+	require.True(t, input.matchesTrial(reuse))
+	require.False(t, input.matchesTrial(nil))
+	require.False(t, input.matchesTrial(&imageagent.ProductImageTrialScope{TaskKey: "fixed"}))
+	require.False(t, input.matchesTrial(&imageagent.ProductImageTrialScope{TaskKey: "another", ExistingFill: reuse.ExistingFill}))
+	input.ExistingFillOnly = false
+	require.False(t, input.matchesTrial(reuse))
+}

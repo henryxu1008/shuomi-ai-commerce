@@ -2,15 +2,16 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useDeliveryStart } from "./use-delivery-start";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
-import { advanceDeliveryTask, closeDelivery, confirmDelivery, confirmDeliveryTask, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery, readDeliveryTask, startDeliveryTask } from "@/lib/api/image-delivery";
+import { advanceDeliveryTask, closeDelivery, confirmDelivery, confirmDeliveryTask, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery, readDeliveryTask } from "@/lib/api/image-delivery";
 import {
-  deliveryBatchMaxFiles, deliveryBatchSpec, deliveryConfirmSchema,
-  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource, type DeliveryTask, type DeliveryTaskStart,
+  deliveryBatchMaxFiles, deliveryBatchSpec, deliveryTemplateSpec, deliveryConfirmSchema,
+  type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource, type DeliveryTask,
 } from "@/lib/contracts/image-delivery";
 
 type MaterialOption = {
@@ -39,12 +40,56 @@ const errors: Record<string,string> = {
   IMAGE_DELIVERY_PENDING: "正在核实保存结果，可继续查询这次请求。",
   IMAGE_DELIVERY_FILE_UNAVAILABLE: "无法读取这次确认的文件，请稍后重试。",
   OUTCOME_UNKNOWN: "暂未收到保存结果，可继续查询这次请求。",
+  IMAGE_SELECTION_CHANGED: "原操作已变化，请核实当前任务后再继续。",
+  INVALID_REQUEST: "图片要求未被接受，请调整内容后重新提交。",
+  STORAGE_REQUIRED: "当前浏览器无法安全保存原任务，请使用支持跨标签页锁的浏览器。",
   IMAGE_BLOCKED: "当前无法保存新文件，请核对图片功能设置。",
   FORBIDDEN: "当前身份无法处理或读取这套图片。",
 };
 
 function blankSlot(id: number): SlotDraft {
   return { id, material: "", operation: "direct", x: "0", y: "0", side: "", task: "" };
+}
+
+function recoverMaterial(slot:DeliverySlot,materials:MaterialOption[]) {
+  const found=materials.filter(({material})=>{
+    const original=slot.material;
+    if ("sourceId" in original) return "sourceId" in material && original.sourceId===material.sourceId;
+    if ("assetId" in original) return "assetId" in material && original.assetId===material.assetId &&
+      original.approvalActionId===material.approvalActionId;
+    if (!("candidate" in original) || !("candidate" in material)) return false;
+    const a=original.candidate,b=material.candidate;
+    return a.run_id===b.run_id && a.plan_revision===b.plan_revision && a.slot_id===b.slot_id &&
+      a.attempt===b.attempt && a.asset_id===b.asset_id && a.result_digest===b.result_digest;
+  });
+  if (found.length!==1 || materials.some(item=>item!==found[0] && item.id===found[0].id)) return;
+  return found[0];
+}
+
+function originalDraft(request:DeliveryConfirm,materials:MaterialOption[]) {
+  return request.slots.map((slot,index)=>{
+    const edit=slot.edit;
+    return {...blankSlot(index),material:recoverMaterial(slot,materials)?.id ?? "",operation:edit.operation,
+      ...(edit.operation==="crop"?{x:String(edit.x),y:String(edit.y),side:String(edit.side)}:{})};
+  });
+}
+
+function checkConfirmation(key:string, request:DeliveryConfirm) {
+  const raw=localStorage.getItem(key);
+  if (!raw || JSON.stringify(deliveryConfirmSchema.parse(JSON.parse(raw)))!==JSON.stringify(deliveryConfirmSchema.parse(request))) {
+    throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+  }
+}
+
+function checkedReceipt(key:string,request:DeliveryConfirm,receipt:DeliveryReceipt) {
+  checkConfirmation(key,request);
+  const spec="spec" in request ? request.spec : deliveryTemplateSpec;
+  if (receipt.actionId!==request.actionId || receipt.manifest.spec!==spec ||
+      receipt.manifest.files.length!==request.previewDigests.length ||
+      receipt.manifest.files.some((file,index)=>file.previewDigest!==request.previewDigests[index])) {
+    throw new ImageSetError("OUTCOME_UNKNOWN",503);
+  }
+  return receipt;
 }
 
 export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration, guidedReuse = false, initialImageTaskId }: {
@@ -58,6 +103,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   initialImageTaskId?: string;
   onGeneration: (taskIds: string[], mode?: "whole-set") => void;
 }) {
+  const [request, setRequest] = useState<DeliveryConfirm>();
   const [manual, setManual] = useState(false);
   const [goalCount, setGoalCount] = useState("");
   const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
@@ -67,31 +113,48 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [singleFill, setSingleFill] = useState(false);
   const scopedSingleFill = autoFill && spec.singleFillSupported && singleFill;
   const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
-  const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
+  const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual && !request;
   const [imageTaskId, setImageTaskId] = useState(initialImageTaskId);
   const [reviewRecorded, setReviewRecorded] = useState(false);
   const [submittedReview, setSubmittedReview] = useState(false);
   const [reviewChanged, setReviewChanged] = useState(false);
-  const [startIntent, setStartIntent] = useState<DeliveryTaskStart>();
-  const [batch, setBatch] = useState(false);
+  const start = useDeliveryStart(scope, source, spec, canWrite);
+  const [selectBatch, setBatch] = useState(false);
+  const batch = request ? "spec" in request : selectBatch;
   const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
   const [batchDraft, setBatchDraft] = useState<SlotDraft[]>(() => [blankSlot(3)]);
   const nextSlot = useRef(4);
-  const draft = batch ? batchDraft : templateDraft;
+  const draft = request ? originalDraft(request, materials) : batch ? batchDraft : templateDraft;
+  const materialsMissing = !!request && draft.some(row=>!row.material);
+  const [originals,setOriginals]=useState<Record<number,{key:string;visible:boolean}>>({});
+  const originalKeys=request ? draft.map(row=>JSON.stringify([request.actionId,row.material,
+    materials.find(option=>option.id===row.material)?.url])) : [];
+  const visible=originalKeys.every((key,i)=>originals[i]?.key===key && originals[i].visible);
+  const broken=originalKeys.some((key,i)=>originals[i]?.key===key && !originals[i].visible);
+  function recordImage(index:number,loaded:boolean) {
+    const key=originalKeys[index];
+    if (key) setOriginals(previous=>({...previous,[index]:{key,visible:loaded}}));
+  }
   const setDraft = batch ? setBatchDraft : setTemplateDraft;
   const [previews, setPreviews] = useState<Preview[]>([]);
   const previewURLs = useRef<string[]>([]);
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [request, setRequest] = useState<DeliveryConfirm>();
   const [receipt, setReceipt] = useState<DeliveryReceipt>();
+  // Keep a concurrent start saved while the user checks a manual receipt.
+  const startIntent = !initialImageTaskId && !imageTaskId && !request && !receipt && !manual ? start.input : undefined;
   const [error, setError] = useState("");
   const [lookupID, setLookupID] = useState("");
   const storageKey = JSON.stringify([scope.kind === "own_product" ? "own-product-image-delivery" : "product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
 
+  const currentManual=useRef({storageKey,canWrite,materials,spec,visible,imageTaskId});
+  useLayoutEffect(()=>{currentManual.current={storageKey,canWrite,materials,spec,visible,imageTaskId};});
+  const restoring=useRef<AbortController | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
-    const stored = initialImageTaskId && !manual ? null : localStorage.getItem(storageKey);
+    restoring.current=controller;
+    const stored = (initialImageTaskId && !manual) || currentManual.current.imageTaskId ? null : localStorage.getItem(storageKey);
     if (stored) {
       try {
         const parsed = deliveryConfirmSchema.safeParse(JSON.parse(stored));
@@ -101,11 +164,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           const cached = parsed.data;
           queueMicrotask(() => { if (!controller.signal.aborted) setRequest(cached); });
           void readDelivery(scope, cached, controller.signal).then((data) => {
-            if (!controller.signal.aborted) setReceipt(data);
+            if (!controller.signal.aborted) setReceipt(checkedReceipt(storageKey,cached,data));
           }).catch(() => undefined);
         }
       } catch {
-        localStorage.removeItem(storageKey);
+        queueMicrotask(()=>{ if (!controller.signal.aborted) setError("本机记录无法读取，请按确认编号找回文件。"); });
       }
     }
     return () => {
@@ -149,6 +212,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
 
   async function execute(action: (signal: AbortSignal) => Promise<void>) {
     if (pending.current) return;
+    // A later explicit operation supersedes an outstanding restore read.
+    restoring.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -160,8 +225,6 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       const code = cause instanceof ImageSetError ? cause.code : "";
       if (code === "IMAGE_DELIVERY_PREVIEW_CHANGED" || code === "IMAGE_DELIVERY_BATCH_DISABLED") {
         clearPreview();
-        localStorage.removeItem(storageKey);
-        setRequest(undefined);
       }
       setError(errors[code] ?? "暂时无法完成图片操作，请重试。");
     } finally {
@@ -185,7 +248,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const generationReady = selectedTasks.length > 0 && new Set(selectedTasks).size === selectedTasks.length &&
     selectedTasks.every((id) => tasks.some((task) => task.id === id));
   const editable = canWrite && (!batch || Boolean(spec.batchSpec)) && !busy && !request;
-  const awaiting = receipt && ["ready", "closed", "quota_rejected"].includes(receipt.state) ? undefined : request;
+  const awaiting = imageTaskId || receipt && (receipt.actionId!==request?.actionId ||
+    ["ready", "closed", "quota_rejected"].includes(receipt.state)) ? undefined : request;
   const names = batch ? draft.map((_, index) => `第 ${index + 1} 张`) : slots;
   const completeSelection = selection.length > 0 && selection.length === draft.length;
   const selectionBody: DeliverySelectionBody = { source, slots: selection, ...(batch ? { spec: deliveryBatchSpec } : {}) };
@@ -243,6 +307,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
 
   async function showTask(task: DeliveryTask, signal: AbortSignal) {
     signal.throwIfAborted();
+    setRequest(undefined);
     setImageTaskId(task.taskId);
     setReviewRecorded(task.reviewRecorded);
     setReviewChanged(Boolean(task.reviewChanged));
@@ -274,14 +339,15 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }, [initialImageTaskId, manual, spec.taskSupported]);
 
   function advanceAutonomous(taskId: string, retryPlanning = false) {
+    if (!canWrite || !spec.taskSupported || taskId !== imageTaskId) return;
     void execute(async (signal) => showTask(await advanceDeliveryTask(scope, taskId, source, signal, retryPlanning), signal));
   }
   const followAutonomous = useEffectEvent(advanceAutonomous);
   useEffect(() => {
-    if (!canWrite || !imageTaskId || busy || error || (autonomous?.progress !== "planning" && autonomous?.progress !== "generating")) return;
+    if (!canWrite || !spec.taskSupported || !imageTaskId || busy || error || (autonomous?.progress !== "planning" && autonomous?.progress !== "generating")) return;
     const timer = setTimeout(() => followAutonomous(imageTaskId), 2200);
     return () => clearTimeout(timer);
-  }, [autonomous, busy, canWrite, error, imageTaskId]);
+  }, [autonomous, busy, canWrite, error, imageTaskId, spec.taskSupported]);
 
   function prepareExisting(count: number) {
     void execute(async (signal) => {
@@ -296,10 +362,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           ...(scopedSingleFill ? { singleFill: true as const } : {}),
           ...(brief.trim() ? { brief: brief.trim() } : {}),
         } : undefined;
-        const intent = startIntent ?? { source, basis: withAI ? "originals" as const : basis, count, taskKey: crypto.randomUUID(), ...(consent ? { consent } : {}) };
-        setStartIntent(intent);
-        const task = await startDeliveryTask(scope, intent, signal);
-        setStartIntent(undefined);
+        const trial = withAI && spec.fixedTrialGoal;
+        const task = await start.start({
+          source, basis: withAI ? "originals" : basis, count,
+          taskKey: trial ? spec.fixedTrialTaskKey! : crypto.randomUUID(),
+          ...(trial && spec.existingFillTrial ? {existingFillOnly:true as const} : {}),
+          ...(trial ? {fixedTrial:true as const} : {}), ...(consent ? { consent } : {}),
+        },signal);
         await showTask(task, signal);
       } else {
         const plan = await planReusableDelivery(scope, { source, basis, count }, signal);
@@ -341,11 +410,42 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       });
       return;
     }
-    const next = { ...selectionBody, actionId: crypto.randomUUID(), previewDigests: previewsToReview };
-    void execute(async (signal) => {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      setRequest(next);
-      setReceipt(await confirmDelivery(scope, next, signal));
+    const next = deliveryConfirmSchema.parse({ ...selectionBody, actionId: crypto.randomUUID(), previewDigests: previewsToReview });
+    submitManual(next,"create");
+  }
+
+  function submitManual(saved:DeliveryConfirm, action:"create"|"repeat"|"close") {
+    if (!canWrite || imageTaskId || (receipt && receipt.actionId!==saved.actionId) || (action==="repeat" && (materialsMissing || batch && !spec.batchSpec))) return;
+    void execute(async (signal)=>{
+      if (!navigator.locks) throw new ImageSetError("STORAGE_REQUIRED");
+      await navigator.locks.request(storageKey,{ifAvailable:true},async lock=>{
+        signal.throwIfAborted();
+        const latest=currentManual.current;
+        if (!lock || latest.imageTaskId || (action==="repeat" && !latest.visible) || latest.storageKey!==storageKey || !latest.canWrite || !latest.spec.writeEnabled ||
+            (action!=="close" && (("spec" in saved && !latest.spec.batchSpec) ||
+              saved.slots.some(slot=>!recoverMaterial(slot,latest.materials))))) {
+          throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+        }
+        if (action==="create") {
+          if (localStorage.getItem(storageKey)!==null) throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+          localStorage.setItem(storageKey,JSON.stringify(saved));
+          setRequest(saved);
+        }
+        checkConfirmation(storageKey,saved);
+        try {
+          const result=action==="close" ? await closeDelivery(scope,saved,signal) : await confirmDelivery(scope,saved,signal);
+          signal.throwIfAborted();
+          setReceipt(checkedReceipt(storageKey,saved,result));
+        } catch (cause) {
+          if (action==="create" && !signal.aborted && cause instanceof ImageSetError &&
+              (cause.code==="IMAGE_DELIVERY_PREVIEW_CHANGED" || cause.code==="IMAGE_DELIVERY_BATCH_DISABLED")) {
+            checkConfirmation(storageKey,saved);
+            localStorage.removeItem(storageKey);
+            setRequest(undefined);
+          }
+          throw cause;
+        }
+      });
     });
   }
 
@@ -369,12 +469,21 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }
 
   function startAgain() {
-    localStorage.removeItem(storageKey);
+    if (request) {
+      try {
+        checkConfirmation(storageKey,request);
+        localStorage.removeItem(storageKey);
+      } catch {
+        setError(errors.IMAGE_SELECTION_CHANGED);
+        return;
+      }
+    }
     setRequest(undefined);
     setReceipt(undefined);
     setReviewRecorded(false);
     setReviewChanged(false);
     setSubmittedReview(false);
+    if (!initialImageTaskId && start.input) setManual(false);
     setImageTaskId(manual ? undefined : initialImageTaskId);
     setAutonomous(undefined);
     setRequestedCount(undefined);
@@ -387,14 +496,37 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       <h3 className="font-semibold">准备下载图片</h3>
       <p className="text-sm text-muted-foreground">{spec.width} × {spec.height} PNG，每张最多 {spec.maxBytes / (1024 * 1024)} MiB</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {guided && canWrite && !request && !receipt && <>
+      {request && start.input && !initialImageTaskId &&
+        <p className="text-sm">已保留另一笔图片任务。处理完当前确认后，返回选材即可核实该任务。</p>}
+      {startIntent && <div className="grid gap-2 text-sm">
+        <p className="break-words">原任务 · {startIntent.count} 张 · {startIntent.consent
+          ? (startIntent.existingFillOnly ? "检查原图，复用已有成图" : "reusePriorPlanning" in startIntent.consent && startIntent.consent.reusePriorPlanning ? "沿用上次判断，只补缺图"
+            : "singleFill" in startIntent.consent && startIntent.consent.singleFill ? "只补指定的一张"
+            : "检查原图并按授权处理缺图")
+          : startIntent.basis === "approved" ? "使用已保存的成图" : "整理原图"}</p>
+        {startIntent.consent?.brief && <p className="break-words">原图片要求 · {startIntent.consent.brief}</p>}
+        <p className="break-all">原请求编号 {startIntent.taskKey}</p>
+        <p role="status">{start.taskId ? "已查到原任务，尚未继续执行。" : start.missing ?
+          "暂未查到原任务，仍可能已受理。已保留原请求。" : "正在等待确认启动结果。核实只查询原任务。"}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy} onClick={()=>void execute(start.verify)}>核实原任务</Button>
+          {start.taskId && canWrite && spec.taskSupported &&
+            <Button disabled={busy} onClick={()=>void execute(async signal=>showTask(await start.open(signal),signal))}>打开并继续原任务</Button>}
+          {start.retry && <Button disabled={busy}
+            onClick={()=>void execute(async signal=>showTask(await start.start(startIntent,signal),signal))}>重试原启动</Button>}
+        </div>
+        {!canWrite && <p>当前仅可核实原任务。</p>}
+        {canWrite && startIntent.consent && (start.retry || start.taskId) && <p>继续或重试会沿用原授权，可能按实际用量扣点。</p>}
+      </div>}
+      {start.blocked && !initialImageTaskId && <p role="status">无法核实本机记录，已暂停新任务。</p>}
+      {guided && canWrite && !request && !receipt && !startIntent && !start.blocked && <>
         {requestedCount === undefined && !recognizingTask && <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
           event.preventDefault();
           const count = Number(goalCount);
-          if (!busy && Number.isInteger(count) && count >= 1 && count <= (autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles)) prepareExisting(count);
+          if (!busy && !(autoFill && spec.fixedTrialGoal && !spec.fixedTrialTaskKey) && Number.isInteger(count) && count >= 1 && count <= (autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles)) prepareExisting(count);
         }}>
           <label className="grid max-w-40 gap-1 text-sm">图片张数
-            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(startIntent) || Boolean(autoFill && spec.fixedTrialGoal)} />
+            <Input type="number" required min={1} max={autoFill ? spec.autonomousMaxImages ?? deliveryBatchMaxFiles : deliveryBatchMaxFiles} step={1} value={goalCount} onChange={(event) => setGoalCount(event.target.value)} disabled={busy || Boolean(autoFill && spec.fixedTrialGoal)} />
           </label>
           {spec.autonomousSupported && <label className="flex items-center gap-2 self-center text-sm">
             <input type="checkbox" checked={autoFill} onChange={(event) => {
@@ -403,7 +535,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 setGoalCount(String(spec.autonomousMaxImages));
                 setBrief("");
               }
-            }} disabled={busy || Boolean(startIntent)} />
+            }} disabled={busy} />
             {spec.planningContinuationTrial ? "沿用上次判断，只补缺图"
               : spec.existingFillTrial ? "检查原图，复用已有成图" : "检查原图，仅补缺图"}
           </label>}
@@ -413,21 +545,21 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               : spec.existingFillTrial ? "指定图位缺图时使用这款商品的已有成图。"
                 : "本次试用按已确认的图位整理，缺图时只补一张。"}</p> : <>
               <label className="grid grow gap-1 text-sm">{scopedSingleFill ? "要补的场景" : "图片要求（选填）"}
-                <Input required={Boolean(scopedSingleFill)} maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy || Boolean(startIntent)} />
+                <Input required={Boolean(scopedSingleFill)} maxLength={500} value={brief} onChange={(event) => setBrief(event.target.value)} disabled={busy} />
               </label>
               {spec.singleFillSupported && <label className="flex items-center gap-2 self-center text-sm">
-                <input type="checkbox" checked={singleFill} onChange={(event) => setSingleFill(event.target.checked)} disabled={busy || Boolean(startIntent)} />
+                <input type="checkbox" checked={singleFill} onChange={(event) => setSingleFill(event.target.checked)} disabled={busy} />
                 只补指定的一张
               </label>}
             </>}
           </> : <label className="grid gap-1 text-sm">整理哪些图片
-            <Select value={basis} disabled={busy || Boolean(startIntent)} onChange={(event) => setBasis(event.target.value as typeof basis)}>
+            <Select value={basis} disabled={busy} onChange={(event) => setBasis(event.target.value as typeof basis)}>
               <option value="originals">按商品原图顺序</option>
               <option value="approved">使用已保存的成图</option>
             </Select>
           </label>}
-          <Button type="submit" disabled={busy || !goalCount || Boolean(scopedSingleFill && !brief.trim())}>{startIntent ? "核实原任务" : autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
-          <Button type="button" variant="ghost" disabled={busy || Boolean(startIntent)}
+          <Button type="submit" disabled={busy || Boolean(autoFill && spec.fixedTrialGoal && !spec.fixedTrialTaskKey) || !goalCount || Boolean(scopedSingleFill && !brief.trim())}>{autoFill && spec.autonomousSupported ? (spec.planningContinuationTrial ? "授权补图" : "授权并准备图片") : "同意并准备已有图片"}</Button>
+          <Button type="button" variant="ghost" disabled={busy}
             onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
             ? spec.planningContinuationTrial
@@ -443,7 +575,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         </p>}
         <div className="flex flex-wrap gap-2">
           {(!initialImageTaskId || autonomous?.progress === "attention" || autonomous?.progress === "generating") &&
-            <Button variant="ghost" disabled={busy || Boolean(startIntent) || reviewPending} onClick={switchToManual}>手动选图</Button>}
+            <Button variant="ghost" disabled={busy || reviewPending} onClick={switchToManual}>手动选图</Button>}
           {requestedCount !== undefined && !initialImageTaskId && !reviewPending && <Button variant="ghost" disabled={busy} onClick={() => {
             clearPreview();
             setImageTaskId(undefined);
@@ -470,10 +602,10 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         <p role="status" className="text-sm">{autonomous.progress === "planning" ? "正在检查原图和本次用量。" :
           autonomous.progress === "generating" ? "正在准备缺少的图片。" : `目标 ${autonomous.plan.requested} 张，${reviewedCount} 张可审核。`}</p>
         {autonomous.needsAttention?.map((message, index) => <p key={message + index} className="text-sm text-muted-foreground">{message}</p>)}
-        {canWrite && imageTaskId && autonomous.progress === "retry_ready" &&
+        {canWrite && spec.taskSupported && imageTaskId && autonomous.progress === "retry_ready" &&
           <Button disabled={busy} onClick={() => advanceAutonomous(imageTaskId, true)}>继续检查原图</Button>}
-        {error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
-          <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续核实任务</Button>}
+        {canWrite && spec.taskSupported && error && imageTaskId && (autonomous.progress === "planning" || autonomous.progress === "generating") &&
+          <Button variant="outline" disabled={busy} onClick={() => advanceAutonomous(imageTaskId)}>继续执行原任务</Button>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {previews.map((preview, index) => {
             const material = autonomous.plan.slots[index]?.material;
@@ -492,7 +624,9 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         {autonomous.progress === "ready" && canWrite && reviewedCount === autonomous.plan.requested &&
           <Button disabled={busy} onClick={confirm}>审核通过并准备下载</Button>}
       </div>}
-      {!autonomous && canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
+      {awaiting && broken && <p role="status" className="text-sm">原图暂时无法显示，请刷新后核实。仍可查询原保存结果。</p>}
+      {awaiting && <p className="text-sm">原确认共 {draft.length} 张，按提交顺序显示。{materialsMissing && "无法核实原素材，请保留原确认并查询保存结果。"}</p>}
+      {!autonomous && (awaiting || (canWrite && !receipt && (!guided || requestedCount !== undefined))) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {
           const name = names[index];
           const chosen = materials.find((item) => item.id === row.material);
@@ -504,7 +638,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 update(index, { material: e.target.value, operation: option?.width === spec.width && option.height === spec.height ? "direct" : "pad",
                   x: "0", y: "0", side: option?.width && option.height ? String(Math.min(option.width, option.height)) : "", task: "" });
               }}>
-                <option value="">选择素材</option>
+                <option value="">{request ? "原素材不可用" : "选择素材"}</option>
                 {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 {!batch && !initialImageTaskId && <option value="generate">生成图片</option>}
               </Select>
@@ -529,7 +663,9 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               </div>}
               <div className={previews[index] ? "grid grid-cols-2 gap-2" : ""}>
                 <figure>
-                  <Image src={chosen.url} alt={name + "原素材"} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
+                  <Image key={originalKeys[index]} src={chosen.url} alt={name + "原素材"}
+                    onLoad={awaiting ? ()=>recordImage(index,true) : undefined}
+                    onError={awaiting ? ()=>recordImage(index,false) : undefined} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
                   <figcaption className="text-xs text-muted-foreground">原素材</figcaption>
                 </figure>
                 {previews[index] && <figure>
@@ -538,7 +674,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 </figure>}
               </div>
             </>}
-            {!guided && batch && <div className="flex flex-wrap gap-1">
+            {!guided && batch && !request && <div className="flex flex-wrap gap-1">
               <Button variant="outline" size="sm" aria-label={`上移第 ${index + 1} 张`} disabled={index === 0} onClick={() => move(index, index - 1)}>上移</Button>
               <Button variant="outline" size="sm" aria-label={`下移第 ${index + 1} 张`} disabled={index === draft.length - 1} onClick={() => move(index, index + 1)}>下移</Button>
               <Button variant="ghost" size="sm" aria-label={`移除第 ${index + 1} 张`} disabled={draft.length === 1} onClick={() => editDraft((current) => current.filter((item) => item.id !== row.id))}>移除</Button>
@@ -585,9 +721,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             ? <Button disabled={!editable} onClick={confirm}>确认交付文件</Button>
             : <Button disabled={!editable || !completeSelection} onClick={prepare}>准备所选图片</Button>)}
         {awaiting && <>
-          <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await readDelivery(scope, awaiting, signal)))}>核实保存结果</Button>
-          {canWrite && <Button disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await confirmDelivery(scope, awaiting, signal)))}>继续原确认</Button>}
-          {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await closeDelivery(scope, awaiting, signal)))}>取消这次确认</Button>}
+          <Button variant="outline" disabled={busy} onClick={() => void execute(async signal => {
+            const data=await readDelivery(scope,awaiting,signal);
+            signal.throwIfAborted();
+            setReceipt(checkedReceipt(storageKey,awaiting,data));
+          })}>核实保存结果</Button>
+          {canWrite && !materialsMissing && (!batch || spec.batchSpec) && <Button disabled={busy || !visible} onClick={()=>submitManual(awaiting,"repeat")}>继续原确认</Button>}
+          {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={()=>submitManual(awaiting,"close")}>取消这次确认</Button>}
         </>}
         {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载{batchReceipt ? " " : ""}{deliveredImages}</Button>}
         {receipt && !awaiting && (!initialImageTaskId || manual) && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
