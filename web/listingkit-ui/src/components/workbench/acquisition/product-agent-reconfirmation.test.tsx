@@ -3,13 +3,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEffect } from "react";
 import { ProductAgentPanel } from "./product-agent-panel";
 import { ProductAgentError } from "@/lib/api/product-agent";
-const fixture = vi.hoisted(() => ({ read: vi.fn(), start: vi.fn(), context: { user: { id: "actor" }, effectiveOrganization: { id: "org" }, roles: [], permissions: [], registerOrganizationSwitchGuard: () => () => {} } }));
+const fixture = vi.hoisted(() => ({ read: vi.fn(), start: vi.fn(), context: { user: { id: "actor" }, effectiveOrganization: { id: "org" }, roles: [], permissions: ["local_agent.write","workbench.agent.use"], registerOrganizationSwitchGuard: () => () => {} } }));
 vi.mock("@/lib/api/agent-configuration", async original => ({ ...await original<typeof import("@/lib/api/agent-configuration")>(), configurationRequest: fixture.read }));
 vi.mock("@/lib/api/product-agent", async original => ({ ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: fixture.start }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("./title-agent-templates", () => ({ TitleAgentTemplates: ({ onReady }: { onReady: (ready: boolean) => void }) => { useEffect(() => onReady(true), [onReady]); return null; } }));
 const mode = { subject: { kind: "registered_agent", id: "product.title.agent" }, definition: { id: "product.title.agent", version: "v1.0.0" }, mode: "default", revision: "0", policyVersion: "agent-execution-policy-v1", canConfigure: false, updatedAt: "0001-01-01T00:00:00Z", updatedBy: "" };
+beforeEach(()=>{
+  localStorage.clear();
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{
+    request: async (_name:string,_options:unknown,callback:(lock:object)=>unknown)=>callback({}),
+  }});
+});
+afterEach(()=>{localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 beforeEach(() => {
   fixture.read.mockReset(); fixture.start.mockReset(); window.history.replaceState(null, "", "/");
   fixture.read.mockResolvedValueOnce(mode);

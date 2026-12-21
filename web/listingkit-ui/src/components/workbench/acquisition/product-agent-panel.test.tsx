@@ -7,13 +7,107 @@ const fixture = vi.hoisted(() => ({ request: vi.fn(), knowledge:vi.fn(), params:
 vi.mock("@/lib/api/knowledge",async original=>({...await original<typeof import("@/lib/api/knowledge")>(),knowledgeRequest:fixture.knowledge}));
 vi.mock("@/lib/api/product-agent", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/api/product-agent")>(), requestProductAgent: fixture.request }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => fixture.params }));
-vi.mock("../agents/agent-configuration-hooks",()=>({useConfigurationRead:()=>({data:{subject:{kind:"registered_agent",id:"product.title.agent"},definition:{id:"product.title.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:false,updatedAt:"2026-10-12T00:00:00Z",updatedBy:""}})}));
+vi.mock("../agents/agent-configuration-hooks",()=>({useConfigurationRead:(_scope:unknown,path:string)=>({data:{subject:{kind:"registered_agent",id:path.split("/").at(-1)},definition:{id:path.split("/").at(-1),version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:false,updatedAt:"2026-10-12T00:00:00Z",updatedBy:""}})}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("./title-agent-templates",()=>({TitleAgentTemplates:({onReady}:{onReady:(v:boolean)=>void})=>{useEffect(()=>onReady(true),[onReady]);return null}}));
+beforeEach(()=>{
+  localStorage.clear();
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{
+    request: async (_name:string,_options:unknown,callback:(lock:object)=>unknown)=>callback({}),
+  }});
+});
+afterEach(()=>{localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 beforeEach(() => { fixture.context.roles=["listingkit_operator"];fixture.request.mockReset();fixture.knowledge.mockReset(); fixture.params = new URLSearchParams(); window.history.replaceState(null, "", "/"); Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}}); });
 afterEach(cleanup);
 const op = "11111111-1111-4111-8111-111111111111";
 const props = { enabled: true, operationId: op, productKey: "product", catalogVersion: "1" };
+
+async function lostStart(own=false){
+  fixture.request.mockRejectedValue(new ProductAgentError("OUTCOME_UNKNOWN"));
+  const source=own?{ownSource:{catalogVersion:"1",publicationId:"original"}}:{};
+  const view=render(<ProductAgentPanel {...props} {...source}/>);
+  if(!own)fireEvent.change(screen.getByLabelText("素材查询平台"),{target:{value:"shein"}});
+  fireEvent.click(screen.getByText(own?"生成内容建议":"生成标题建议"));
+  fireEvent.click(screen.getByText("确认生成"));
+  await screen.findByRole("alert");
+  const first=fixture.request.mock.calls[0];
+  expect(first[0]).toBe("start");
+  view.unmount();
+  window.history.replaceState(null,"","/");
+  return first;
+}
+
+it.each([true,false])("ordinary reopen after a lost start is read-only until exact missing receipt, own=%s",async own=>{
+  const first=await lostStart(own);
+  render(<ProductAgentPanel {...props} ownSource={own?{catalogVersion:"1",publicationId:"original"}:undefined}/>);
+  expect(screen.getByText(new RegExp(first[2]))).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:/生成(标题|内容)建议/})).toBeNull();
+  for(const code of ["DEPENDENCY_UNAVAILABLE","NOT_FOUND","AGENT_CONFLICT","AGENT_RUN_NOT_FOUND","FORBIDDEN","AGENT_RUN_NOT_FOUND"]){
+    fixture.request.mockRejectedValueOnce(new ProductAgentError(code));
+    fireEvent.click(screen.getByText("读取当前结果"));
+    await waitFor(()=>expect(screen.getByText("读取当前结果")).toBeEnabled());
+    expect(fixture.request.mock.calls.at(-1)?.slice(0,3)).toEqual(["read",op,first[2]]);
+    expect(!!screen.queryByText("重试原启动")).toBe(code==="AGENT_RUN_NOT_FOUND");
+  }
+  fireEvent.click(screen.getByText("重试原启动"));
+  await waitFor(()=>expect(fixture.request.mock.calls.filter(c=>c[0]==="start")).toHaveLength(2));
+  const last=fixture.request.mock.calls.at(-1)!;
+  expect(last.slice(0,4)).toEqual(first.slice(0,4));
+  expect(last.slice(7)).toEqual(first.slice(7));
+  expect(screen.queryByText("重试原启动")).toBeNull();
+});
+
+it.each([
+  ["execution_outcome_unknown","observed"],["usage_unknown","unknown_reserved"],
+  ["model_outcome_unknown","unknown_reserved"],["tool_error","unknown_reserved"],
+])("keeps a stopped receipt with uncertain outcome %s/%s across normal entry",async(stopReason,usageStatus)=>{
+  const first=await lostStart();
+  fixture.request.mockResolvedValueOnce({runId:op,requestKey:first[2],operationId:op,productKey:"product",catalogVersion:"1",targetPlatform:"shein",
+    phase:"stopped",revision:"2",stopReason,canSubmitReview:false,candidate:{Changes:[]},confidence:[],unresolved:[],steps:[],tokens:0,estimatedCostMicros:0,currency:"CNY",usageStatus});
+  const view=render(<ProductAgentPanel {...props}/>);
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2));
+  expect(screen.getByText(/状态：.*待核实/)).toBeVisible();
+  expect(screen.queryByText(/已观测 0/)).toBeNull();
+  view.unmount();
+  render(<ProductAgentPanel {...props}/>);
+  expect(screen.getByText(new RegExp(first[2]))).toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"生成标题建议"})).toBeNull();
+});
+
+it("does not resubmit when the original permission changes after the missing lookup",async()=>{
+  await lostStart();
+  const view=render(<ProductAgentPanel {...props}/>);
+  fixture.request.mockRejectedValueOnce(new ProductAgentError("AGENT_RUN_NOT_FOUND"));
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText("重试原启动");
+  const permissions=fixture.context.permissions;
+  try{
+    fixture.context.permissions=permissions.filter(p=>p!=="local_agent.write");
+    view.rerender(<ProductAgentPanel {...props}/>);
+    expect(screen.queryByText("重试原启动")).toBeNull();
+    expect(screen.getByText("读取当前结果")).toBeEnabled();
+  } finally {fixture.context.permissions=permissions}
+  expect(fixture.request.mock.calls.map(c=>c[0])).toEqual(["start","read"]);
+});
+
+it("does not overwrite a different pending command while acquiring the start lock",async()=>{
+  const first=await lostStart();
+  const storageKey=Object.keys(localStorage).find(k=>k.startsWith("resource.pending:"))!;
+  const saved=localStorage.getItem(storageKey)!;
+  localStorage.clear();
+  navigator.locks.request=vi.fn(async (_key:string,_options:unknown,callback:(lock:object)=>unknown)=>{
+    localStorage.setItem(storageKey,saved);
+    return callback({});
+  }) as unknown as LockManager["request"];
+  render(<ProductAgentPanel {...props}/>);
+  fireEvent.change(screen.getByLabelText("素材查询平台"),{target:{value:"shein"}});
+  fireEvent.click(screen.getByText("生成标题建议"));fireEvent.click(screen.getByText("确认生成"));
+  await screen.findByRole("alert");
+  expect(fixture.request).toHaveBeenCalledOnce();
+  expect(localStorage.getItem(storageKey)).toContain(first[2]);
+});
+
 
 it.each([
     ["succeeded", "技能处理完成", "Portable storage bag"],
@@ -101,13 +195,14 @@ it("keeps the full translation preview when preparing image text for an own prod
 
 it("reconfirms a restored manual-only rejection only after preserving the original request",async()=>{
  const start={expectedModeRevision:"0",targetPlatform:"product" as const,manualReviewOnly:true as const,contentSelection:{targetLanguage:"en",title:true,sellingPoints:true}};
- const reset=vi.fn(),persist=vi.fn();fixture.request.mockRejectedValue(new ProductAgentError("MANUAL_REVIEW_REQUIRED"));
+ const reset=vi.fn(),persist=vi.fn();fixture.request.mockRejectedValueOnce(new ProductAgentError("AGENT_RUN_NOT_FOUND")).mockRejectedValueOnce(new ProductAgentError("MANUAL_REVIEW_REQUIRED"));
  render(<ProductAgentPanel {...props} imageTranslation={{language:"en",original:{key:op,start},reset,persist,onReview:vi.fn()}}/>);
- fireEvent.click(screen.getByRole("button",{name:"使用原请求核实启动"}));
+ fireEvent.click(screen.getByRole("button",{name:"读取当前结果"}));
+ fireEvent.click(await screen.findByText("重试原启动"));
  await screen.findByText(/本次没有开始模型调用/);
  expect(fixture.request.mock.calls[0][2]).toBe(op);expect(fixture.request.mock.calls[0][11]).toEqual(start.contentSelection);expect(fixture.request.mock.calls[0][15]).toBe(true);
  fireEvent.click(screen.getByRole("button",{name:"重新确认配置"}));
- expect(reset).toHaveBeenCalledOnce();expect(persist).not.toHaveBeenCalled();expect(fixture.request).toHaveBeenCalledOnce();
+ expect(reset).toHaveBeenCalledOnce();expect(persist).toHaveBeenCalledWith(op,start);expect(fixture.request.mock.calls.map(c=>c[0])).toEqual(["read","start"]);
  expect(screen.getByRole("button",{name:"生成内容建议"})).toBeEnabled();
 });
 it("restores an image translation with its exact language and manual-only flag, preserving general Agent URL intent",async()=>{
@@ -116,8 +211,8 @@ it("restores an image translation with its exact language and manual-only flag, 
  fixture.request.mockRejectedValue(new ProductAgentError("OUTCOME_UNKNOWN"));
  const start={expectedModeRevision:"0",targetPlatform:"product" as const,manualReviewOnly:true as const,contentSelection:{targetLanguage:"en",title:true,sellingPoints:true}};
  render(<ProductAgentPanel {...props} imageTranslation={{language:"en",original:{key:op,start},persist:vi.fn(),onReview:vi.fn()}}/>);
- fireEvent.click(screen.getByText("使用原请求核实启动"));await screen.findByRole("alert");
- expect(fixture.request.mock.calls[0][2]).toBe(op);
+ fireEvent.click(screen.getByText("读取当前结果"));await screen.findByRole("alert");
+ expect(fixture.request.mock.calls[0].slice(0,3)).toEqual(["read",op,op]);
  expect(fixture.request.mock.calls[0][11]).toEqual(start.contentSelection);
  expect(fixture.request.mock.calls[0][15]).toBe(true);
  expect(new URL(window.location.href).searchParams.get("agent_platform")).toBe("shein");
@@ -127,8 +222,9 @@ it("restores an own run's original sealed version instead of the latest preview"
  fixture.params=new URLSearchParams({agent_key:op,agent_actor:"actor",agent_org:"org",agent_kind:"content",agent_mode_revision:"0",agent_platform:"product",agent_content:JSON.stringify({targetLanguage:"zh-CN",title:true}),agent_own_version:"1",agent_own_publication:"original-publication"});
  fixture.request.mockRejectedValue(new ProductAgentError("OUTCOME_UNKNOWN"));
  render(<ProductAgentPanel {...props} catalogVersion="3" ownSource={{catalogVersion:"3",publicationId:"later-apply"}}/>);
- fireEvent.click(screen.getByText("使用原请求核实启动"));
+ fireEvent.click(screen.getByText("读取当前结果"));
  await screen.findByRole("alert");
+ expect(fixture.request.mock.calls[0][0]).toBe("read");
  expect(fixture.request.mock.calls[0][14]).toEqual({source:{catalogVersion:"1",publicationId:"original-publication"}});
  expect(fixture.request.mock.calls[0][13]).toBeUndefined();
  expect(screen.queryByRole("option",{name:"标题优化"})).toBeNull();
@@ -203,17 +299,20 @@ it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("preserves an
 });
 
 it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE", "CONTENT_QUOTE_LIMIT"])("allows reconfirmation after an original restored Start receives a definite zero-Claim response: %s", async code => {
-    fixture.params = new URLSearchParams({agent_key:op,agent_mode_revision:"0",agent_platform:"shein",agent_actor:"actor",agent_org:"org"});
+    const first=await lostStart();
+    fixture.request.mockClear();
+    fixture.params = new URLSearchParams({agent_key:first[2],agent_mode_revision:"0",agent_platform:"shein",agent_actor:"actor",agent_org:"org"});
     window.history.replaceState(null,"",`/?${fixture.params}`);
-    fixture.request.mockRejectedValueOnce(new ProductAgentError(code));
+    fixture.request.mockRejectedValueOnce(new ProductAgentError("AGENT_RUN_NOT_FOUND")).mockRejectedValueOnce(new ProductAgentError(code));
     render(<ProductAgentPanel {...props}/>);
-    fireEvent.click(screen.getByText("使用原请求核实启动"));
+    fireEvent.click(screen.getByText("读取当前结果"));
+    fireEvent.click(await screen.findByText("重试原启动"));
     const alert = await screen.findByRole("alert");
     if (code === "CONTENT_QUOTE_LIMIT") expect(alert).toHaveTextContent("本次预计费用超过任务预算，尚未开始生成");
-    expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(op);
+    expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(first[2]);
     fireEvent.click(screen.getByRole("button", {name:"重新确认配置"}));
     expect(new URL(window.location.href).searchParams.has("agent_key")).toBe(false);
-    expect(fixture.request).toHaveBeenCalledTimes(1);
+    expect(fixture.request.mock.calls.map(c=>c[0])).toEqual(["read","start"]);
     expect(screen.getByText("生成标题建议")).toBeInTheDocument();
 });
 it("only admits a validated candidate to existing human review", async () => {
@@ -253,11 +352,11 @@ it("restores the original normalized Start after refresh and explicitly retries 
  const first=fixture.request.mock.calls[0];expect(first[8]).toBe(op);
  expect(window.location.href).not.toContain("Private");view.unmount();fixture.params=new URL(window.location.href).searchParams;
  render(<ProductAgentPanel {...props} knowledgeAvailable/>);expect(fixture.request).toHaveBeenCalledTimes(1);expect(screen.queryByText("Private guide")).toBeNull();
- fixture.request.mockRejectedValueOnce(new ProductAgentError("KNOWLEDGE_DISABLED"));fireEvent.click(screen.getByText("使用原请求核实启动"));await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2));await screen.findByRole("alert");
- expect(fixture.request.mock.calls[1].slice(0,4)).toEqual(first.slice(0,4));expect(fixture.request.mock.calls[1][7]).toBe("shein");expect(fixture.request.mock.calls[1][8]).toBe(op);expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(first[2]);expect(screen.queryByText("生成标题建议")).toBeNull();expect(screen.getByRole("alert")).not.toHaveTextContent("本次未启动");
+ fixture.request.mockRejectedValueOnce(new ProductAgentError("KNOWLEDGE_DISABLED"));fireEvent.click(screen.getByText("读取当前结果"));await waitFor(()=>expect(fixture.request).toHaveBeenCalledTimes(2));await screen.findByRole("alert");
+ expect(fixture.request.mock.calls[1].slice(0,4)).toEqual(["read",...first.slice(1,4)]);expect(fixture.request.mock.calls[1][7]).toBe("shein");expect(fixture.request.mock.calls[1][8]).toBe(op);expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(first[2]);expect(screen.queryByText("生成标题建议")).toBeNull();expect(screen.getByRole("alert")).not.toHaveTextContent("本次未启动");
 });
 it.each(["other actor","other org","invalid selection"])("does not restore Start intent from another scope or malformed URL: %s",variant=>{
- fixture.params=new URLSearchParams({agent_key:op,agent_mode_revision:"0",agent_platform:"shein",agent_actor:variant==="other actor"?"other":"actor",agent_org:variant==="other org"?"other":"org",agent_knowledge_base:variant==="invalid selection"?"invalid":op});render(<ProductAgentPanel {...props}/>);expect(screen.queryByText("使用原请求核实启动")).toBeNull();expect(screen.getByText("读取当前结果")).toBeInTheDocument();expect(fixture.request).not.toHaveBeenCalled();
+ fixture.params=new URLSearchParams({agent_key:op,agent_mode_revision:"0",agent_platform:"shein",agent_actor:variant==="other actor"?"other":"actor",agent_org:variant==="other org"?"other":"org",agent_knowledge_base:variant==="invalid selection"?"invalid":op});render(<ProductAgentPanel {...props}/>);expect(screen.queryByText("重试原启动")).toBeNull();expect(screen.getByText("读取当前结果")).toBeInTheDocument();expect(fixture.request).not.toHaveBeenCalled();
 });
 it("only rereads the same run when opening citations after a source was disabled",async()=>{
  const response={runId:op,requestKey:op,operationId:op,productKey:"product",catalogVersion:"1",targetPlatform:"shein",phase:"human_review_required",revision:"2",canSubmitReview:true,candidate:{Changes:[]},confidence:[],unresolved:[],steps:[],tokens:30,estimatedCostMicros:20,currency:"CNY",usageStatus:"observed",knowledge:{status:"available",originAgentRunId:op,citations:[{id:op,sourceId:op,revisionId:op,name:"Protected company guide",location:"text",excerpt:"Private wording",state:"AVAILABLE"}]}};

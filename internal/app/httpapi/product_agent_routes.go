@@ -114,6 +114,13 @@ type productAgentStepDTO struct {
 	InvocationID string `json:"invocationId,omitempty"`
 	AuditStatus  string `json:"auditStatus,omitempty"`
 }
+
+func productAgentUsagePending(state agent.State) bool {
+	return state.PendingInvocationID != "" || state.Phase == agent.Running ||
+		state.StopReason == agent.StopUsageUnknown || state.StopReason == agent.StopModelUnknown ||
+		state.StopReason == agent.StopExecutionOutcomeUnknown
+}
+
 type productAgentResultDTO struct {
 	ScriptReceipt         *agent.ScriptReceipt            `json:"scriptReceipt,omitempty"`
 	ScriptOriginalTitle   string                          `json:"scriptOriginalTitle,omitempty"`
@@ -314,10 +321,21 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					}
 				}
 			} else {
-				if own {
+				if own || spec.action == "read" {
+					kind := "acquisition"
+					if own {
+						kind = contentagent.OwnProductContext
+					}
 					var found bool
-					record, found, err = a.store.LookupContext(ctx, agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, contentagent.OwnProductContext, operationID, key)
+					record, found, err = a.store.LookupContext(ctx, agent.Scope{OrganizationID: i.TenantID, ActorID: i.UserID}, kind, operationID, key)
 					if err == nil && !found {
+						if spec.action == "read" {
+							// Only a successful scoped lookup can distinguish a missing
+							// start receipt from a failed read or disabled route.
+							c.Header("Cache-Control", "no-store")
+							c.JSON(http.StatusNotFound, gin.H{"code": "AGENT_RUN_NOT_FOUND"})
+							return
+						}
 						err = agent.ErrConflict
 					}
 				} else {
@@ -441,7 +459,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 			if content {
 				result.Unresolved = contentRunDiagnostics(state)
 			}
-			if state.PendingInvocationID != "" || state.StopReason == agent.StopUsageUnknown || state.StopReason == agent.StopModelUnknown || state.Phase == agent.Running {
+			if productAgentUsagePending(state) {
 				result.UsageStatus = "unknown_reserved"
 			}
 			result.Knowledge = a.projectKnowledge(ctx, provenance)
