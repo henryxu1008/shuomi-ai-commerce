@@ -474,6 +474,7 @@ it.each(["create","edit"] as const)("offers explicit %s continuation only after 
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
  const button=await screen.findByRole("button",{name});
  expect(within(screen.getByRole("region",{name:"原操作"})).getByText("日报合成店 · 店铺经营日报",{selector:"p:not(details p)"})).toBeVisible();
+ expect(screen.getByRole("region",{name:"原操作"})).toHaveTextContent("每天 09:00");
  expect(writes()).toEqual([]);
  await userEvent.click(button);
  expect(writes()).toHaveLength(1);
@@ -502,4 +503,20 @@ it("will not resend a stale command after another request replaced it",async()=>
  await screen.findByRole("alert");
  expect(writes()).toEqual([]);
  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(replacement);
+});
+it("shows the edited weekly rule rather than the existing daily rule before retrying",async()=>{
+ const rule={...plan.rule,frequency:"weekly",hour:16,minute:5,weekday:3};
+ const changes={selection:{subject:{kind:"own_product",id,catalogVersion:"1",publicationId:id},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true}},goalSummary:"新目标",maxOccurrences:"3"};
+ const confirmation="a".repeat(64);
+ restore({action:"edit",path:"schedules/"+id,key:otherID,body:{rule,expectedRevision:"2",confirmation,changes}});
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>input.route==="schedule-quote"?{...plan,rule,...changes,nextAt:"2030-11-20T08:05:00Z",confirmation,executionMode:"default"} as never:current(input));
+ mount();
+ await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("button",{name:"继续保存原修改"});
+ const recovery=screen.getByRole("region",{name:"原操作"});
+ expect(recovery).toHaveTextContent("新目标");
+ expect(recovery).toHaveTextContent("每周三 16:05");
+ expect(recovery).not.toHaveTextContent("每天 09:00");
+ expect(writes()).toEqual([]);
 });

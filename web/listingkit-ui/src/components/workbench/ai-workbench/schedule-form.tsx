@@ -100,6 +100,10 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
 }
 
 export function ScheduleQuoteSummary({value,report,editing}:{value:AIScheduleQuote;report:boolean;editing:boolean}){
+ const {rule}=value;
+ const schedule=rule.frequency==="once"?"仅一次":
+  (rule.frequency==="daily"?"每天":"每周"+"日一二三四五六"[rule.weekday])+
+  " "+String(rule.hour).padStart(2,"0")+":"+String(rule.minute).padStart(2,"0");
  const quotedConsumed=value.consumedOccurrences??"0";
  const remaining=BigInt(value.maxOccurrences)-BigInt(quotedConsumed);
  const futureUpperBound=(BigInt(value.perRunUpperBoundMicros)*remaining).toString();
@@ -109,6 +113,7 @@ export function ScheduleQuoteSummary({value,report,editing}:{value:AIScheduleQuo
      {value.selection?<p className={styles.hint}>{contentSelectionLabel(value.selection.parameters)}</p>:<p className={styles.hint}>统计 UTC+8 前一天的已保存资料；缺少数据时会明确说明，不会显示成零。</p>}
      {value.selection?<details className={styles.request}><summary>查看所选商品资料</summary><p>商品标识 {value.selection.subject.id}</p><p>资料版本 {value.selection.subject.catalogVersion}</p></details>:null}
      <dl className={styles.confirmFacts}>
+      <div><dt>执行安排</dt><dd>{schedule}</dd></div>
       <div className={styles.nextExecution}><dt>下一次执行</dt><dd>{scheduleTime(value.nextAt,value.rule.timeZone)}</dd><dd className={styles.hint}>{value.rule.timeZone}</dd></div>
       <div><dt>最多执行</dt><dd>{value.maxOccurrences} 次</dd>{editing?<dd className={styles.hint}>已执行 {quotedConsumed} 次，后续可执行 {remaining.toString()} 次</dd>:null}</div>
       {report&&value.rule.frequency==="daily"?<div><dt>结束条件</dt>{value.rule.untilUtc?<><dd>截止至 {scheduleTime(value.rule.untilUtc,value.rule.timeZone)}</dd><dd className={styles.hint}>先达到次数上限或截止时间时结束</dd></>:<dd>执行到次数上限后结束</dd>}</div>:null}
