@@ -640,6 +640,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"POST", workbenchTaskBase + "/:task_id/start", authz.PermissionWorkbenchAgentUse, "task-start", 2 * time.Minute},
 		{"POST", workbenchTaskBase + "/:task_id/resume", authz.PermissionWorkbenchAgentUse, "task-resume", 2 * time.Minute},
 		{"POST", workbenchTaskBase + "/:task_id/restore-copy", authz.PermissionWorkbenchAgentUse, "task-restore-copy", 30 * time.Second},
+		{"POST", workbenchTaskBase + "/:task_id/restore-copy-receipt", authz.PermissionWorkbenchAgentUse, "task-restore-copy-receipt", 30 * time.Second},
 		{"POST", workbenchTaskBase + "/:task_id/review", authz.PermissionWorkbenchAgentUse, "task-review", 2 * time.Minute},
 	}
 	if shopTitleReceipts {
@@ -758,8 +759,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.taskCockpitMetrics(c, ctx, scope)
 				case "get-task":
 					a.getTask(c, ctx, scope)
-				case "task-restore-copy":
-					a.restoreCopy(c, ctx, scope)
+				case "task-restore-copy", "task-restore-copy-receipt":
+					a.restoreCopy(c, ctx, scope, spec.action == "task-restore-copy-receipt")
 				case "task-start", "task-resume", "task-review":
 					a.taskAction(c, ctx, scope, spec.action)
 				}

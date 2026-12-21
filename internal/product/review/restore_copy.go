@@ -157,6 +157,16 @@ func checkPointHead(ctx context.Context, tx Tx, org string, in CreateInput, pub 
 // RestoreCopy creates a human-only proposal. An already committed operation
 // can still be identified when its publication is no longer current.
 func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, current bool) (string, error) {
+	return s.restoreCopy(ctx, key, src, current, false)
+}
+
+// ReadCopyReceipt checks the same source chain and operation fingerprint as
+// RestoreCopy. An empty ID means that no completed receipt was visible.
+func (s *Service) ReadCopyReceipt(ctx context.Context, key string, src CopySource) (string, error) {
+	return s.restoreCopy(ctx, key, src, false, true)
+}
+
+func (s *Service) restoreCopy(ctx context.Context, key string, src CopySource, current, lookupOnly bool) (string, error) {
 	if !src.Valid() || !validID(key) {
 		return "", ErrInvalid
 	}
@@ -204,6 +214,9 @@ func (s *Service) RestoreCopy(ctx context.Context, key string, src CopySource, c
 				return View{}, ErrConflict
 			}
 			return v, nil
+		}
+		if lookupOnly {
+			return View{}, nil
 		}
 		if proof.Mode == agent.ModeReadOnly {
 			return View{}, ErrForbidden

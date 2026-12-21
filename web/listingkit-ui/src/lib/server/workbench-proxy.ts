@@ -369,7 +369,7 @@ const workbenchRouteAllowlist = [
     ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
     ["GET", "shop-title-receipts"], ["GET", "shop-title-receipt"],
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
-    ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-restore-copy"],
+    ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
     ["POST","schedule-quote"],["POST","schedule-receipt"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
   ] as const).map(([method, name]) => routeDefinition(method, `ai-${name}`, `ai-${name}`,
@@ -831,7 +831,7 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -860,7 +860,7 @@ export async function buildWorkbenchUpstreamRequest(
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema=action==="task-restore-copy"?restoreCopyBody:action==="message-listing-delivery"?deliveryQuery:action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
+            const schema=action==="task-restore-copy"||action==="task-restore-copy-receipt"?restoreCopyBody:action==="message-listing-delivery"?deliveryQuery:action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
               : action === "listing-recheck" ? stoppedListingRecheckInput
               : action === "message-listing-confirm-content-main" ? recheckedMainConfirmationInput
               : action === "own-intake-proposal" ? proposalBody
@@ -1286,7 +1286,7 @@ export async function buildWorkbenchUpstreamRequest(
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
       (supplyContract && route.requestContract!=="supply-prepare-walmart-copy-review" && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
       route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" || route.requestContract === "collection-save-adopted-shein-draft" ||
-      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
+      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-task-restore-copy-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
       (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read")) ||

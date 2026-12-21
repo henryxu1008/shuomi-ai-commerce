@@ -103,7 +103,7 @@ func (b restoreCopyBody) references(src *review.CopySource) bool {
 	return src.Valid()
 }
 
-func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
+func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, lookupOnly bool) {
 	id := c.Param("task_id")
 	key, err := workbenchKey(c)
 	if e := reviewBodyDeadline(c); e != nil {
@@ -202,13 +202,22 @@ func (a *aiWorkbenchApplication) restoreCopy(c *gin.Context, ctx context.Context
 		writeAIWorkbenchError(c, aiworkbench.ErrProposalStale)
 		return
 	}
-	choice := view.ChatOrigin.AppliedContent
-	child, err := a.agent.reviews.RestoreCopy(ctx, key, src, !conversation.Archived && choice != nil && choice.Subject == after)
+	var child string
+	if lookupOnly {
+		child, err = a.agent.reviews.ReadCopyReceipt(ctx, key, src)
+	} else {
+		choice := view.ChatOrigin.AppliedContent
+		child, err = a.agent.reviews.RestoreCopy(ctx, key, src, !conversation.Archived && choice != nil && choice.Subject == after)
+	}
 	if err != nil {
 		if errors.Is(err, review.ErrConflict) || errors.Is(err, review.ErrInvalid) || errors.Is(err, review.ErrTooLarge) {
 			err = aiworkbench.ErrProposalStale
 		}
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	if lookupOnly && child == "" {
+		workbenchReply(c, 200, gin.H{"reviewId": nil})
 		return
 	}
 	workbenchReply(c, 200, gin.H{"reviewId": child})

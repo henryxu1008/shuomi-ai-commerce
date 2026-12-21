@@ -57,7 +57,8 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
   const member=useWorkbenchContext();
   const storage="chat:restore-copy:"+JSON.stringify([scope.organizationId,scope.userId,member.effectiveMemberId,conversation,messageId,hint]);
   const [intent,setIntent]=useState(()=>savedIntent(storage));
-  const [busy,setBusy]=useState(false);
+  const [busy,setBusy]=useState<"submit"|"check">();
+  const [missing,setMissing]=useState<number>();
   const [error,setError]=useState("");
   const writing=useRef(false);
   const live=useRef(true);
@@ -65,16 +66,36 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
   const allowed=member.permissions.includes("workbench.agent.use")&&member.permissions.includes("workbench.chat.use")&&
     (member.permissions.includes("local_agent.write")||member.permissions.includes("listingkit.admin.write"));
 
-  async function submit(request:Intent){
-    if(!fresh||locked||!allowed||writing.current||request.child)return;
-    try{sessionStorage.setItem(storage,JSON.stringify(request))}catch{
-      setError("无法保存本次送审记录，请允许浏览器保存会话后再试。");return;
+  const retryable=!archived && missing===historyReadAt;
+  async function submit(request:Intent,check=false){
+    if(!fresh||locked||!allowed||writing.current||request.child||(!check&&(archived||intent&&!retryable)))return;
+    const encoded=JSON.stringify(request);
+    const matches=()=>JSON.stringify(savedIntent(storage))===encoded;
+    setMissing(undefined);
+    if(intent?!matches():savedIntent(storage)!==undefined){
+      setError("原送审记录已变化，请重新打开会话核对。");return;
     }
-    setIntent(request);writing.current=true;setBusy(true);onLocked(true);setError("");
+    if(!intent){
+      try{
+        sessionStorage.setItem(storage,encoded);
+        if(!matches())throw new Error("storage unavailable");
+      }catch{
+        setError("无法保存本次送审记录，请允许浏览器保存会话后再试。");return;
+      }
+    }
+    setIntent(request);writing.current=true;setBusy(check?"check":"submit");onLocked(true);setError("");
     try{
-      const {reviewId}=await requestAIWorkbench({route:"task-restore-copy",path:"tasks/"+request.task+"/restore-copy",
-        method:"POST",scope,key:request.key,body:request.body});
-      if(reviewId===request.body.reviewId||!productTitleIDSchema.safeParse(reviewId).success)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+      const {reviewId}=await requestAIWorkbench({route:check?"task-restore-copy-receipt":"task-restore-copy",
+        path:"tasks/"+request.task+(check?"/restore-copy-receipt":"/restore-copy"),method:"POST",scope,key:request.key,body:request.body});
+      if(!matches()){
+        if(live.current)setError("原送审记录已变化，请重新打开会话核对。");
+        return;
+      }
+      if(check&&reviewId===null){
+        if(live.current)setMissing(historyReadAt);
+        return;
+      }
+      if(!reviewId||reviewId===request.body.reviewId||!productTitleIDSchema.safeParse(reviewId).success)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
       const saved={...request,child:reviewId};
       try{sessionStorage.setItem(storage,JSON.stringify(saved))}catch{/* the same key can recover the new ID */}
       if(live.current)setIntent(saved);
@@ -83,14 +104,14 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
       if(e instanceof AIWorkbenchError&&["PROPOSAL_STALE","INVALID_REQUEST","IDEMPOTENCY_CONFLICT","FORBIDDEN","PERMISSION_DENIED","NOT_FOUND"].includes(e.code)){
         // A rejected first request has no receipt. A previously unknown request
         // must keep its key even if a later permission check fails.
-        if(!intent){
+        if(!intent&&matches()){
           try{sessionStorage.removeItem(storage);setIntent(undefined)}catch{/* retain the key */}
         }
         setError(e.code==="FORBIDDEN"||e.code==="PERMISSION_DENIED"?"当前没有送审权限，请重新核对权限。":"无法恢复所选内容。请刷新后核对商品版本、原文和是否有重复卖点。");
-      }
+      }else if(check)setError("暂时无法核实原送审，已保留原请求，请稍后重新查询。");
     }finally{
       writing.current=false;
-      if(live.current){setBusy(false);onLocked(false)}
+      if(live.current){setBusy(undefined);onLocked(false)}
     }
   }
 
@@ -129,11 +150,15 @@ export function CopyRestoreSlot({scope,conversation,messageId,hint,anchors,locke
           src.publication_id===body.publicationId&&sameCopyTargets(src.targets,targets)&&
           JSON.stringify([src.history,src.generated])===JSON.stringify([body.history,body.generated]);
       }}/>:
-      !verified?null:busy?<p role="status">正在提交新的审核建议，商品尚未变更。</p>:
+      !verified?null:busy?<p role="status">{busy==="check"?"正在查询原送审回执，不会提交新建议。":"正在提交新的审核建议，商品尚未变更。"}</p>:
       <>
         {error&&<p role="alert">{error}</p>}
-        <p role="status">送审结果待核实。请核对原请求，避免重复提交。</p>
-        <Button variant="outline" type="button" disabled={locked||!allowed} onClick={()=>void submit(intent)}>核实本次送审</Button>
+        <p role="status">{missing===historyReadAt?"暂未查到原送审回执，仍可能已受理。":"送审结果待核实。"}核实只查询原回执。</p>
+        <Button variant="outline" type="button" disabled={locked||!allowed} onClick={()=>void submit(intent,true)}>核实本次送审</Button>
+        {retryable&&allowed&&<>
+          <p>重试会按原编号和原选择再次送审，若此前未受理，将新建待审核建议。商品不会自动变更。</p>
+          <Button type="button" disabled={locked} onClick={()=>void submit(intent)}>重试原送审</Button>
+        </>}
       </>}
   </section>;
 }
