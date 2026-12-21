@@ -664,7 +664,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               <div className={previews[index] ? "grid grid-cols-2 gap-2" : ""}>
                 <figure>
                   <Image key={originalKeys[index]} src={chosen.url} alt={name + "原素材"}
-                    onLoad={()=>recordImage(index,true)} onError={()=>recordImage(index,false)} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
+                    onLoad={awaiting ? ()=>recordImage(index,true) : undefined}
+                    onError={awaiting ? ()=>recordImage(index,false) : undefined} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
                   <figcaption className="text-xs text-muted-foreground">原素材</figcaption>
                 </figure>
                 {previews[index] && <figure>
