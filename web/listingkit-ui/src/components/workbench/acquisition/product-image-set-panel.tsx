@@ -23,7 +23,7 @@ import {imageTemplatesPageSchema,imageTemplateSchema,carouselTasks,detailTasks,t
 import {genericImagePresetForSkill,matchesGenericImagePreset} from "@/lib/image-template-presets";
 import {ImageSetError,imageSetRequest,type ImageSetScope} from "@/lib/api/product-image-set";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
-import {imageMemberDefaultTemplateSchema,imageMemberSettingsSchema,imageMemberTemplatesSchema,imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,imageAbilityCharge,imageProviderName,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageSetRoute,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
+import {imageMemberDefaultTemplateSchema,imageMemberSettingsSchema,imageMemberTemplatesSchema,imageSetApprovalSchema,imageSetRunSchema,imageSetSourcesSchema,imageSetRecentSchema,imageSetInventorySchema,imageSetPreviewSchema,imageSetAcceptedSchema,imageSetRequirementsSchema,imageSetRequestSchema,imageCompositionSchema,managedImageSetOriginalPath,maxImageSetImages,imageAbilityCharge,imageProviderName,providerImageUsageUnit,type ImageSetRun,type ImageSetPrepare,type ImageSetChoice,type ImageSetSelection,type ImageSetRequirements,type ImageSetInventory,type ImageRouteSelection} from "@/lib/contracts/product-image-set";
 
 import {ImagePlanRoutePicker} from "./image-plan-route-picker";
 import {ImageTextCopy,imageTextLanguageNames} from "./image-text-copy";
@@ -33,7 +33,46 @@ import {ModelServicesLink} from "../account/model-services-link";
 
 type Props={initialImageTaskId?:string;guidedReuse?:boolean;ownProduct?:boolean;colorGroupsAvailable?:boolean;translationItemId?:string;kind:ImageSetScope["kind"];contextId:string;target?:ImageSetPrepare["target"];originalVersion?:string;effectiveVersion?:string;applyReceiptId?:string;onSaved?:()=>void;initialRunId?:string;initialSkill?:SkillSelection};
 type RunImageTemplate=Pick<ImageAgentTemplate,"image"|"targetPlatform"|"templateId"|"version">&{name?:string};
-type Intent={action:ImageSetRoute;runId?:string;requestKey?:string;body:unknown};
+const imageActions={
+ prepare:"准备图片计划",regenerate:"重新准备图片计划",confirm:"确认生成图片",
+ approve:"批准并保存素材",cancel:"取消剩余工作",recover:"核实原调用",
+ resume:"继续原任务的待处理操作",restart:"恢复原失败任务",
+};
+type Intent={action:keyof typeof imageActions;runId?:string;requestKey?:string;body:unknown};
+const changedIntent="其他页面已更新原操作，请刷新后核实。";
+
+// A product can have many runs. Only the exact displayed target can be acted upon.
+function matchesImageCommand(command:Intent,run:ImageSetRun|undefined){
+ if(command.action==="prepare")return !command.runId;
+ if(!run||run.runId!==command.runId||imageIntentTargetsReleasedRun(command,run))return false;
+ const body=command.body as {actionId:string;planRevision:number;planDigest:string;quoteDigest:string;resultDigest:string;slotId:string;attempt:number};
+ if(command.action==="regenerate"){
+  const plan=command.body as ImageSetPrepare;
+  return run.generationAllowed&&run.executionMode!=="read_only"&&!run.pendingCommand&&
+   (plan.colorRework?run.colorReworkAvailable:run.regenerationAvailable)&&
+   plan.target.Platform===run.plan.Target.Platform&&
+   (!plan.template||plan.template.templateId===run.template?.templateId&&plan.template.revision===run.template.revision)&&
+   (!plan.effectiveCatalogVersion||plan.effectiveCatalogVersion===run.plan.Source.EffectiveVersion)&&
+   plan.applyReceiptId===run.plan.Source.ApplyReceiptID&&
+   (!plan.selectedTaskIds||plan.selectedTaskIds.every(id=>run.slots.some(slot=>slot.slotId===id)));
+ }
+ if(command.action==="resume")return run.pendingCommand?.ActionID===body.actionId&&
+  run.pendingCommand.Phase!=="approval.not_saved"&&run.pendingCommand.Phase!=="cancel.recovery";
+ if(run.planRevision!==body.planRevision)return false;
+ switch(command.action){
+  case "cancel":return !run.pendingCommand&&!["completed","failed","cancelled"].includes(run.status);
+  case "restart":return run.status==="failed"&&run.generationAdmitted&&!run.regenerationAvailable&&!run.pendingCommand&&
+   run.planDigest===body.planDigest&&run.quoteDigest===body.quoteDigest;
+  case "confirm":return run.planDigest===body.planDigest&&run.quoteDigest===body.quoteDigest&&
+   (!run.confirmationActionId||run.confirmationActionId===body.actionId)&&
+   !["completed","cancelled"].includes(run.status)&&(run.generationAdmitted||run.generationAllowed&&run.executionMode!=="read_only");
+  case "approve":return run.generationAllowed&&run.executionMode!=="read_only"&&run.approvalAvailable&&body.resultDigest===run.resultDigest&&
+   (!run.pendingCommand||run.pendingCommand.ActionID===body.actionId);
+  case "recover":return run.status==="blocked"&&hasRecoveryEffect(run,body.slotId,body.attempt)&&
+   !run.outputRecoverySummary?.slots.some(slot=>slot.slotId===body.slotId&&slot.attempt===body.attempt&&slot.unavailable)&&
+   !run.outputRecoverySummary?.releasedSlots?.some(slot=>slot.slotId===body.slotId&&slot.attempt===body.attempt);
+ }
+}
 type RetainedRequest={key:string;raw:string;intent:Intent;reason?:"IMAGE_ROUTE_CHANGED"};
 type PhotoView={url:string;label:string;width?:number;height?:number};
 type ChoiceView={key:string;url:string;label:string;choice:ImageSetChoice};
@@ -54,7 +93,7 @@ export function ProductImageSetPanel(props:Props){
  const permissions=context.permissions??[];
  const memberRead=props.kind!=="acquisition"&&!!props.ownProduct&&props.target?.Platform!=="shein"&&
   !permissions.includes("workbench.agent.read")&&!permissions.includes("workbench.agent.configure");
- return <div className="space-y-4">{!props.guidedReuse&&<ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>}{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
+ return <div className="space-y-4">{!props.guidedReuse&&<ProductImageAnalysisPanel kind={props.kind} contextId={props.contextId}/>}{permissions.includes("listingkit.image_agent.read")&&<ScopedImageSetPanel key={`${userId}:${organizationId}:${props.kind}:${props.contextId}:${props.initialRunId}:${permissions.join(",")}`} {...props} memberRead={memberRead} imageWriteAllowed={permissions.includes("listingkit.image_agent.write")} scope={{userId,organizationId,kind:props.kind,contextId:props.contextId}}/>}</div>;
 }
 
 function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=false,scope,memberRead,imageWriteAllowed,colorGroupsAvailable,target,originalVersion,effectiveVersion,applyReceiptId,onSaved,initialRunId,initialSkill,translationItemId}:Props&{scope:ImageSetScope;memberRead:boolean;imageWriteAllowed:boolean}){
@@ -123,6 +162,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const [selected,setSelected]=useState<ChoiceView[]>([]),[regenerate,setRegenerate]=useState<string[]>([]);
  const [intent,setIntent]=useState<Intent|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(""),[message,setMessage]=useState("");
  const savedIntentRaw=useRef<string|null>(null);
+ const [unreadableRun,setUnreadableRun]=useState(false);
  const [retainedRequests,setRetainedRequests]=useState<RetainedRequest[]>([]);
  const routeRejectedPlan=!!run&&retainedRequests.some(record=>{const body=record.intent.body as {planRevision?:number;planDigest?:string;quoteDigest?:string};return record.reason==="IMAGE_ROUTE_CHANGED"&&record.intent.action==="confirm"&&record.intent.runId===run.runId&&body.planRevision===run.planRevision&&body.planDigest===run.planDigest&&body.quoteDigest===run.quoteDigest});
  const rejectedPreparations=retainedRequests.filter(record=>record.reason!=="IMAGE_ROUTE_CHANGED"&&record.intent.action==="prepare");
@@ -185,9 +225,18 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   !!run.recoverableEffects?.some(effect=>effect.Code==="slot_provider_outcome_unknown");
  const editingSeparatePlan=mayStartSeparatePlan&&separatePlanFrom===run?.runId;
  const canPrepareFromCurrentRun=!unresolvedRun||editingSeparatePlan&&!!routeDraft&&managedRoute==="grsai";
- const readOnlyIntent=releasedIntent||executionDisabled;
- // Execution availability is global to the runtime, even when the selected run differs.
- const canReplayIntent=!!intent&&!readOnlyIntent&&(!intent.runId||intent.action==="regenerate"||!!run);
+ const differentRun=!!intent?.runId&&!!run&&intent.runId!==run.runId;
+ function maySubmit(command:Intent,current:ImageSetRun|undefined){
+  if(!imageWriteAllowed||current?.modeUnavailableReason==="EXECUTION_DISABLED"||command.runId&&unreadableRun)return false;
+  if(command.action==="prepare"||command.action==="regenerate"){
+   const plan=command.body as ImageSetPrepare;
+   if(!canReadQuote||activation!=="ENABLED"||!executionMode||executionMode.mode==="read_only"||
+      executionMode.revision!==plan.expectedModeRevision)return false;
+  }
+  return matchesImageCommand(command,current);
+ }
+ const canReplayIntent=!!intent&&maySubmit(intent,run);
+ const readOnlyIntent=!canReplayIntent;
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current),[context]);
  useEffect(()=>{active.current=true;return()=>{active.current=false;abort.current?.abort()}},[]);
  const fail=useCallback((value:unknown)=>{setError(value instanceof ImageSetError?value.code:value instanceof Error?value.message:"IMAGE_UNAVAILABLE")},[]);
@@ -197,18 +246,23 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   if(!active.current||signal?.aborted)return;
   setRecent(page.items);setRecentCursor(page.nextCursor);setRecentUnavailable(page.unavailableCount??0);
  },[stableScope]);
- const clearIntent=useCallback(()=>{localStorage.removeItem(storageKey+":intent");savedIntentRaw.current=null;setIntent(null)},[storageKey]);
- function retainOriginalRequest(command:Intent,reason?:"IMAGE_ROUTE_CHANGED"){
-  const raw=savedIntentRaw.current;
+ const checkPending=useCallback((expected:string|null)=>{
+  if(savedIntentRaw.current!==expected||localStorage.getItem(storageKey+":intent")!==expected)throw new Error(changedIntent);
+ },[storageKey]);
+ const clearIntent=useCallback((raw:string)=>{
+  checkPending(raw);
+  localStorage.removeItem(storageKey+":intent");savedIntentRaw.current=null;setIntent(null);
+ },[storageKey,checkPending]);
+ function retainOriginalRequest(command:Intent,raw:string,reason?:"IMAGE_ROUTE_CHANGED"){
   try{
-   if(!raw||localStorage.getItem(storageKey+":intent")!==raw)throw new Error("changed");
+   checkPending(raw);
    const key=retainedImageRequestKey(storageKey,command,reason),existing=localStorage.getItem(key);
    if(existing!==null&&existing!==raw)throw new Error("conflict");
    localStorage.setItem(key,raw);
    if(localStorage.getItem(key)!==raw)throw new Error("not retained");
    // Retain the exact verified request before releasing its pending slot.
    const retained=readRetainedImageRequests(storageKey);
-   clearIntent();setRetainedRequests(retained);
+   clearIntent(raw);setRetainedRequests(retained);
   }catch{throw new Error("原请求未能完整保留，请继续核实；任务切换和新计划暂未解锁。")}
  }
  function installTemplate(t:ImageAgentTemplate,evidence?:Record<string,string>){
@@ -216,7 +270,13 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  }
  const readRun=useCallback(async(id:string,signal?:AbortSignal,onVerifiedRead?:(p:ImageSetRun)=>boolean)=>{
   const version=++readVersion.current,isCurrent=()=>active.current&&!signal?.aborted&&version===readVersion.current;
-  const p=await imageSetRequest(stableScope,"read",imageSetRunSchema,{runId:id,signal});if(!isCurrent())return;remember(p);
+  const pendingRaw=savedIntentRaw.current;
+  let p:ImageSetRun;
+  try{p=await imageSetRequest(stableScope,"read",imageSetRunSchema,{runId:id,signal})}
+  catch(e){if(isCurrent())setUnreadableRun(true);throw e}
+  if(!isCurrent())return;
+  if(pendingRaw)checkPending(pendingRaw);
+  setUnreadableRun(false);remember(p);
   if(restoredRun.current!==p.runId){
    restoredRun.current=p.runId;setPhoto(undefined);rulesBinding.current="";setRequirements(undefined);setInventory(undefined);setPriorRuns([]);setPreview(null);setSelected([]);setRegenerate([]);setRegenerationTextDraft(undefined);setColorReworkDraft(undefined);
    setPlatform(p.plan.Target.Platform);setRestoredTarget(p.plan.Target.Platform==="shein"?p.plan.Target:undefined);
@@ -224,8 +284,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
    setRunTemplate(undefined);runTemplateBinding.current="";
   }
   if(onVerifiedRead?.(p))return p;
-  const pending=savedIntentRaw.current?parseImageIntent(savedIntentRaw.current):undefined;
-  if(pending&&cancellationObserved(pending,p))clearIntent();
+  const pending=pendingRaw?parseImageIntent(pendingRaw):undefined;
+  if(pendingRaw&&pending&&cancellationObserved(pending,p))clearIntent(pendingRaw);
   const sourceBinding=JSON.stringify([p.runId,sourceIdentity(p.plan.Source)]);
   if(runSourceBinding.current!==sourceBinding){
    runSourceBinding.current="";setRunSources(undefined);setPreview(null);setSelected([]);
@@ -267,7 +327,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   if(p.pendingCommand?.Phase==="approval.not_saved")setMessage("商品素材已更新，本次图片未保存。");
   if(p.status==="completed"){setMessage("本次批准已保存为正式商品素材。");if(notified.current!==p.runId){notified.current=p.runId;savedCallback.current?.()}}
   return p;
- },[stableScope,memberRead,remember,fail,clearIntent,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
+ },[stableScope,scope.kind,memberRead,remember,fail,clearIntent,checkPending,setPhoto,setPreview,setSelected,setRegenerate,setRegenerationTextDraft,setColorReworkDraft,setPositions]);
  useEffect(()=>{
   const controller=new AbortController();abort.current=controller;
   void (async()=>{
@@ -293,7 +353,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     let source:z.infer<typeof imageSetSourcesSchema>|undefined;setSources(undefined);
     try{source=await imageSetRequest(stableScope,"sources",imageSetSourcesSchema,{...request,query:sourcesQuery});if(controller.signal.aborted)return;setSources(source)}catch(e){if(controller.signal.aborted)return;fail(e)}
     // Recover the known run before optional template or recent-run discovery.
-    const savedRunId=restoredIntent?.action==="regenerate"?undefined:restoredIntent?.runId;
+    const savedRunId=restoredIntent?.runId;
     const id=initialRunId??localStorage.getItem(storageKey+":run")??savedRunId;
     // A failed read of an existing plan or pending command is not a new plan.
     setFreshPlan(!id&&!saved);
@@ -347,62 +407,96 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   const controller=new AbortController();const timer=setTimeout(()=>{void readRun(run.runId,controller.signal).catch(e=>{if(!controller.signal.aborted)fail(e)})},5000);
   return()=>{clearTimeout(timer);controller.abort()};
  },[run,locked,running,busy,refreshingCancellation,readRun,fail]);
- function acceptPreparation(p:ImageSetRun){
+ function acceptPreparation(p:ImageSetRun,raw:string){
   ++readVersion.current;
-  remember(p);clearIntent();setInventory(undefined);setSelected([]);setPreview(null);setRegenerate([]);
+  remember(p);clearIntent(raw);setInventory(undefined);setSelected([]);setPreview(null);setRegenerate([]);
   if(mayStartSeparatePlan&&p.runId!==run?.runId)void readRecentRuns().catch(fail);
  }
  async function send(command:Intent,replay=false){
-  if(flight.current||!active.current||executionDisabled)return;
-  if(command.runId&&command.action!=="regenerate"&&!run)return;
+  if(flight.current||!active.current||!maySubmit(command,run)||(replay?command!==intent:!!intent))return;
+  const saved=replay?savedIntentRaw.current:null;
+  if(replay&&!saved)return;
   const controller=new AbortController();abort.current=controller;flight.current=true;setBusy(true);setError("");setMessage("");
+  const version=readVersion.current;
   try{
-   const raw=replay&&savedIntentRaw.current?savedIntentRaw.current:JSON.stringify(command);localStorage.setItem(storageKey+":intent",raw);savedIntentRaw.current=raw;setIntent(command);
+   if(!navigator.locks)throw new Error("请在支持安全提交的浏览器中操作。");
+   await navigator.locks.request(storageKey+":intent",{ifAvailable:true},async lock=>{
+    if(!lock)throw new Error("其他页面正在处理套图操作，请稍后核实。");
+    if(!active.current||controller.signal.aborted)return;
+    if(version!==readVersion.current)throw new Error("任务状态已更新，请重新核实。");
+    checkPending(saved);
+    if(replay&&command.runId){
+     const current=await readRun(command.runId,controller.signal,()=>true);
+     if(!current||controller.signal.aborted)return;
+     checkPending(saved);
+     if(!maySubmit(command,current))throw new Error("原任务已变化，请重新核实。");
+    }
+    const raw=saved??JSON.stringify(command);
+    if(!saved){
+     localStorage.setItem(storageKey+":intent",raw);
+     savedIntentRaw.current=raw;setIntent(command);
+     checkPending(raw);
+    }
+    await dispatch(command,controller,raw,replay);
+   });
+  }catch(e){if(!controller.signal.aborted)fail(e)}
+  finally{flight.current=false;if(!controller.signal.aborted)setBusy(false)}
+ }
+ async function dispatch(command:Intent,controller:AbortController,raw:string,replay:boolean){
+  try{
    if(command.action==="prepare"||command.action==="regenerate"){
-    const p=await imageSetRequest(stableScope,command.action,imageSetRunSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;acceptPreparation(p);
+    const p=await imageSetRequest(stableScope,command.action,imageSetRunSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;checkPending(raw);acceptPreparation(p,raw);
     if(p.plan.Regeneration?.ColorRework)await readRun(p.runId,controller.signal);
    }else{
-    await imageSetRequest(stableScope,command.action,imageSetAcceptedSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;
+    await imageSetRequest(stableScope,command.action,imageSetAcceptedSchema,{...command,signal:controller.signal});if(controller.signal.aborted)return;checkPending(raw);
     if(command.action==="cancel"){
      setAcceptedCancellation(imageIntentRequestId(command));
      setPreview(null);
      try{await readRun(command.runId!,controller.signal)}catch(e){if(!controller.signal.aborted)fail(e)}
      return;
     }
-    clearIntent();setPreview(null);await readRun(command.runId!,controller.signal);
+    clearIntent(raw);setPreview(null);await readRun(command.runId!,controller.signal);
    }
   }catch(e){if(!controller.signal.aborted){
-   fail(e);
+   if(!savedIntentRaw.current){fail(e);return}
+   checkPending(raw);fail(e);
    if(command.action==="confirm"&&e instanceof ImageSetError&&e.code==="COLOR_IMAGE_REWORK_CONFIRMED"){
-    clearIntent();
+    clearIntent(raw);
     if(e.winnerRunId){try{await readRun(e.winnerRunId,controller.signal);if(!controller.signal.aborted){setError("");setMessage("已打开这个图位原来确认的返工。")}}catch(readError){if(!controller.signal.aborted)fail(readError)}}
    }else if(e instanceof ImageSetError&&e.capacityRetry){
     setError("当前图片任务较多，请稍后继续原操作。");
    }else if(e instanceof ImageSetError&&e.status===409&&(command.action==="prepare"||command.action==="regenerate"?e.code==="IMAGE_TEXT_REVIEW_CHANGED"||e.code==="IMAGE_ROUTE_CHANGED":command.action==="confirm"&&e.code==="IMAGE_ROUTE_CHANGED")){
-    try{if(e.code==="IMAGE_ROUTE_CHANGED"){setRouteDraft(command.action==="confirm"?undefined:(command.body as ImageSetPrepare).route??null);retainOriginalRequest(command,"IMAGE_ROUTE_CHANGED");setRouteReady(false);setRouteNonce(v=>v+1)}else retainOriginalRequest(command)}catch(retentionError){fail(retentionError)}
+    try{if(e.code==="IMAGE_ROUTE_CHANGED"){setRouteDraft(command.action==="confirm"?undefined:(command.body as ImageSetPrepare).route??null);retainOriginalRequest(command,raw,"IMAGE_ROUTE_CHANGED");setRouteReady(false);setRouteNonce(v=>v+1)}else retainOriginalRequest(command,raw)}catch(retentionError){fail(retentionError)}
    }else if(!replay&&e instanceof ImageSetError&&e.code!=="OUTCOME_UNKNOWN"){
-    clearIntent();if((command.action==="prepare"||command.action==="regenerate")&&e.code==="IMAGE_CONFIGURATION_CHANGED")setModeNonce(v=>v+1);
+    clearIntent(raw);if((command.action==="prepare"||command.action==="regenerate")&&e.code==="IMAGE_CONFIGURATION_CHANGED")setModeNonce(v=>v+1);
    }
   }}
-  finally{flight.current=false;if(!controller.signal.aborted)setBusy(false)}
  }
  async function verify(){
-  if(!intent||flight.current)return;flight.current=true;setBusy(true);setError("");const controller=new AbortController();abort.current=controller;
+  if(!intent||flight.current||!savedIntentRaw.current)return;
+  const raw=savedIntentRaw.current;
+  flight.current=true;setBusy(true);setError("");setMessage("");const controller=new AbortController();abort.current=controller;
   try{
+   checkPending(raw);
+   if((intent.action==="regenerate"||intent.action==="approve")&&intent.runId!==run?.runId){
+    await readRun(intent.runId!,controller.signal);
+    if(controller.signal.aborted)return;
+    checkPending(raw);
+   }
    if(intent.action==="prepare"||intent.action==="regenerate"){
-    const p=await imageSetRequest(stableScope,"verify-prepare",imageSetRunSchema,{requestKey:intent.requestKey,signal:controller.signal});if(controller.signal.aborted)return;acceptPreparation(p);
+    const p=await imageSetRequest(stableScope,"verify-prepare",imageSetRunSchema,{requestKey:intent.requestKey,signal:controller.signal});if(controller.signal.aborted)return;checkPending(raw);acceptPreparation(p,raw);
     if(p.plan.Regeneration?.ColorRework)await readRun(p.runId,controller.signal);
    }else{
     if(intent.action==="approve"&&!releasedIntent){const body=intent.body as ImageSetSelection;
      if(run?.plan.Regeneration?.ColorRework){
       const current=await readRun(intent.runId!,controller.signal);
       if(controller.signal.aborted)return;
-      if(current?.pendingCommand?.Phase==="approval.not_saved"&&current.pendingCommand.ActionID===body.actionId){clearIntent();return}
+      if(current?.pendingCommand?.Phase==="approval.not_saved"&&current.pendingCommand.ActionID===body.actionId){clearIntent(raw);return}
      }
-     const receipt=await imageSetRequest(stableScope,"approval",imageSetApprovalSchema,{runId:intent.runId,approvalId:body.actionId,signal:controller.signal});if(controller.signal.aborted)return;if(receipt.selectionDigest!==body.selectionDigest)throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);clearIntent();setMessage("原批准已核实，正在读取任务状态。");await readRun(intent.runId!,controller.signal);return}
+     const receipt=await imageSetRequest(stableScope,"approval",imageSetApprovalSchema,{runId:intent.runId,approvalId:body.actionId,signal:controller.signal});if(controller.signal.aborted)return;if(receipt.selectionDigest!==body.selectionDigest)throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);clearIntent(raw);setMessage("原批准已核实，正在读取任务状态。");await readRun(intent.runId!,controller.signal);return}
     const p=await readRun(intent.runId!,controller.signal,current=>{
      if(!imageIntentTargetsReleasedRun(intent,current)||!isRetainableImageIntent(intent))return false;
-     retainOriginalRequest(intent);setMessage("核实结果：未生成，点数已释放。原请求与编号已保留，可切换任务或准备新计划。");return true;
+     retainOriginalRequest(intent,raw);setMessage("核实结果：未生成，点数已释放。原请求与编号已保留，可切换任务或准备新计划。");return true;
     });if(!p||controller.signal.aborted)return;
     if(imageIntentTargetsReleasedRun(intent,p)){
      if(!isRetainableImageIntent(intent))setMessage("核实结果：未生成，点数已释放。原请求和编号保留，仅支持只读核实。");
@@ -410,10 +504,10 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     }
     const body=intent.body as {actionId:string;planRevision?:number;slotId?:string;attempt?:number;planDigest?:string;quoteDigest?:string};
     if(intent.action==="resume"&&p.pendingCommand?.Phase==="approval.not_saved"&&p.pendingCommand.ActionID===body.actionId){
-     clearIntent();setMessage("商品素材已更新，本次图片未保存。");return;
+     clearIntent(raw);setMessage("商品素材已更新，本次图片未保存。");return;
     }
     if(intent.action==="resume"&&p.status==="completed"){
-     await imageSetRequest(stableScope,"approval",imageSetApprovalSchema,{runId:intent.runId,approvalId:body.actionId,signal:controller.signal});if(controller.signal.aborted)return;clearIntent();setMessage("原保存动作已由不可变批准回执核实。");return;
+     await imageSetRequest(stableScope,"approval",imageSetApprovalSchema,{runId:intent.runId,approvalId:body.actionId,signal:controller.signal});if(controller.signal.aborted)return;clearIntent(raw);setMessage("原保存动作已由不可变批准回执核实。");return;
     }
     const slot=p.slots.find(value=>value.slotId===body.slotId&&value.attempt===body.attempt);
     const recovered=intent.action==="recover"&&p.planRevision===body.planRevision&&slot&&["accepted","blocked","rejected"].includes(slot.status)&&slot.closure&&["settled","no_generation","provider_usage","provider_failed","paid_provider_failed","provider_no_generation"].includes(slot.closure.Kind)&&!p.recoverableEffects?.some(effect=>effect.SlotID===body.slotId&&effect.Attempt===body.attempt);
@@ -421,7 +515,8 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     const confirmed=intent.action==="confirm"&&p.generationAdmitted&&p.confirmationActionId===body.actionId&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&confirmationObserved;
     const restarted=intent.action==="restart"&&p.generationAdmitted&&p.planRevision===body.planRevision&&p.planDigest===body.planDigest&&p.quoteDigest===body.quoteDigest&&!["failed","planning","awaiting_plan_approval"].includes(p.status);
     const pendingObserved=intent.action==="resume"&&p.pendingCommand?.ActionID===body.actionId;
-    if(recovered||confirmed||restarted||cancellationObserved(intent,p)||pendingObserved||intent.action==="resume"&&p.status==="cancelled")clearIntent();
+    if(cancellationObserved(intent,p))return;
+    if(recovered||confirmed||restarted||pendingObserved||intent.action==="resume"&&p.status==="cancelled")clearIntent(raw);
     else setMessage(intent.action==="confirm"&&p.modeUnavailableReason!=="EXECUTION_DISABLED"?(p.unitVersion===providerImageUsageUnit?"任务是否启动仍待核实。请继续核实同一请求编号。":"读取任务状态不能确认工作流已启动，请继续原确认；请求编号、计划和点数均沿用原值。"):"原操作尚未得到明确回执，请继续核实同一编号。");
    }
   }catch(e){if(!controller.signal.aborted)fail(e)}finally{flight.current=false;if(!controller.signal.aborted)setBusy(false)}
@@ -562,7 +657,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const {OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID}=sources?.source??{};
  const deliverySource=useMemo(()=>OriginalPublicationID&&OriginalVersion&&EffectiveVersion?{publicationId:OriginalPublicationID,originalVersion:OriginalVersion,effectiveVersion:EffectiveVersion,...ApplyReceiptID?{applyReceiptId:ApplyReceiptID}:{}}:undefined,[OriginalPublicationID,OriginalVersion,EffectiveVersion,ApplyReceiptID]);
  const generation=entry?.capabilities.find(capability=>capability.id==="image.generate");
- const available=!executionDisabled&&imageWriteAllowed&&activation==="ENABLED"&&canReadQuote&&(memberRead?routeReady&&!!executionMode&&executionMode.mode!=="read_only":generation?.readiness==="AVAILABLE"||(selectedOwnedRoute||selectedPlatformDefault)&&routeReady);
+ const available=executionMode?.mode!=="read_only"&&!executionDisabled&&imageWriteAllowed&&activation==="ENABLED"&&canReadQuote&&(memberRead?routeReady&&!!executionMode:generation?.readiness==="AVAILABLE"||(selectedOwnedRoute||selectedPlatformDefault)&&routeReady);
  const allTasks=template?[...template.image.carousel.map(t=>({...t,group:"carousel" as const})),...template.image.detail.map(t=>({...t,group:"detail" as const}))]:[];
  const individualReferences=!!sources?.perSlotReferencesAvailable&&(!!managedRoute||selectedPlatformDefault)&&platform==="product";
  const pickScope=JSON.stringify([sources?.source.OriginalPublicationID,sources?.source.EffectiveVersion,template?.templateId,template?.version,groupByColor?colorOption:null]);
@@ -627,12 +722,25 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
   {loading?<p className="text-sm text-muted-foreground">正在读取企业配置与真实商品素材…</p>:!available&&!executionDisabled?<p className="text-sm text-muted-foreground">{activation==="DISABLED"?"商品生图已停用，已有任务仍可核实。":memberRead&&activation==="NOT_ENABLED"?"请联系企业管理员启用商品生图。":memberRead&&canReadQuote&&!imageWriteAllowed?"可查看模型和报价。生成图片需要企业授予生图权限。":generation?.reason||"当前无法生成商品图片。"}</p>:null}
   {!loading&&!executionDisabled&&entry?.agent.activation==="ENABLED"&&generation?.readiness==="NEEDS_CONFIGURATION"&&!(sources&&entry.canUse)&&<ModelServicesLink category="image-generation"/>}
   {checkingCancellation&&acceptedCancellation===imageIntentRequestId(intent)?<p role="status" className="text-sm">已提交取消</p>:null}
-  {intent?<div className={readOnlyIntent?"rounded-lg border border-border bg-muted p-4 text-sm":"rounded-lg border border-warning-foreground bg-warning p-4 text-sm"}><p>保留原请求：{intent.requestKey??(intent.action==="restart"?intent.runId:(intent.body as {actionId:string}).actionId)}</p><p className="mt-1 text-xs">{releasedIntent?"该任务未生成，点数已释放。原请求和编号保留，仅支持只读核实。":executionDisabled?"原请求和编号保留，仅支持只读核实。":"继续操作沿用原编号与参数；暂未找到不能视为未执行。"}</p><Button className="mt-3" variant="outline" disabled={busy} onClick={()=>void verify()}>核实原请求</Button>{canReplayIntent&&intent.action==="confirm"&&run&&run.runId===intent.runId&&(!run.confirmationActionId||run.confirmationActionId===(intent.body as {actionId:string}).actionId)&&run.status!=="completed"&&run.status!=="cancelled"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>继续原确认</Button>:null}{canReplayIntent&&intent.action!=="confirm"?<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>{checkingCancellation?"继续原取消":"继续原操作"}</Button>:null}</div>:null}
+  {intent?<section aria-label="待核实的套图操作" className={readOnlyIntent?"rounded-lg border border-border bg-muted p-4 text-sm":"rounded-lg border border-warning-foreground bg-warning p-4 text-sm"}>
+   <p className="font-medium">待核实操作 · {imageActions[intent.action]}</p>
+   {intent.runId?<p className="wrap-anywhere">原任务编号：{intent.runId}</p>:null}
+   <p className="wrap-anywhere">保留原请求：{imageIntentRequestId(intent)}</p>
+   <p className="mt-1 text-xs">{differentRun?"当前查看的是其他任务。核实后将打开原任务，核实不会提交操作。":
+    releasedIntent?"该任务未生成，点数已释放。原请求和编号保留，仅支持只读核实。":
+    !imageWriteAllowed?"当前没有操作权限，仅支持只读核实。":
+    readOnlyIntent?"原请求和编号保留，仅支持只读核实。":
+    "继续操作沿用原编号与参数。暂未找到不能视为未执行。"}</p>
+   <div className="mt-3 flex flex-wrap gap-2">
+    <Button variant="outline" disabled={busy} onClick={()=>void verify()}>核实原请求</Button>
+    {canReplayIntent?<Button variant="outline" disabled={busy} onClick={()=>void send(intent,true)}>{intent.action==="confirm"?"继续原确认":checkingCancellation?"继续原取消":"继续原操作"}</Button>:null}
+   </div>
+  </section>:null}
   {!loading&&sources&&retainedRequests.length?<section className="space-y-2 rounded-lg border border-border p-4 text-sm">
    <h3 className="font-semibold">已核实的原请求</h3>
    <p>{intent?"原请求与编号已保留。请先核实当前待处理请求。":"原请求与编号已保留，可切换任务或准备新计划。"}</p>
    <p className="text-muted-foreground">此处仅读取保留记录，原请求不会再次发送。</p>
-   {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{({prepare:"准备图片计划",regenerate:"重新准备图片计划",recover:"核实原调用",cancel:"取消剩余工作",restart:"恢复原失败任务",confirm:"确认生成图片",resume:"核实原保存"} as Partial<Record<ImageSetRoute,string>>)[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
+   {retainedRequests.map(record=><details key={record.key} className="break-all text-muted-foreground"><summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">原请求编号：{imageIntentRequestId(record.intent)}</summary><div className="mt-2 space-y-2"><p>原任务：{record.intent.runId??"尚未创建"} · 操作：{imageActions[record.intent.action]}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all text-xs">{record.raw}</pre></div></details>)}
   </section>:null}
   {!loading&&sources?.delivery&&deliverySource&&platform==="product"&&<ProductImageDelivery key={JSON.stringify(deliverySource)} scope={stableScope} source={deliverySource} spec={context.permissions.includes("workbench.task.read")?sources.delivery:{...sources.delivery,taskSupported:undefined,taskStartSupported:undefined}} guidedReuse={guidedReuse} initialImageTaskId={initialImageTaskId} canWrite={sources.delivery.writeEnabled&&imageWriteAllowed&&!!executionMode&&executionMode.mode!=="read_only"&&(!guidedReuse||context.permissions.includes("workbench.supply.manage"))} materials={deliveryMaterials} tasks={allTasks.map(task=>({id:task.id,label:labels.get(task.purpose)??task.brief??task.id}))} onGeneration={(chosen, mode) => {
     if (manualControls.current) manualControls.current.open = true;
@@ -797,19 +905,19 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     const recoveryOffered=!executionDisabled&&!released&&!paid?.unavailable;
     return <div key={`${effect.SlotID}:${effect.Attempt}`} className="rounded-lg bg-warning p-3 text-sm">
      {effect.SlotID}：{run.unitVersion===providerImageUsageUnit?`${imageRunProvider(run)} 原任务待核实。查询只读取这次任务。`:released?`未生成，点数已释放 ${formatMicropoints(released.points)} 点。`:paid?(paid.unavailable?"已结算，原结果不可用。":`已生成，已结算 ${formatMicropoints(paid.points)} 点。${executionDisabled?"":"原结果待恢复。"}`):"原调用待核实，点数预留保留。"}
-     {recoveryOffered?<Button className="ml-3" variant="outline" size="sm" disabled={locked||run.status==="failed"} onClick={()=>void send({action:"recover",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision,slotId:effect.SlotID,attempt:effect.Attempt}})}>{paid?"恢复原结果":"核实原调用"}</Button>:null}
+     {recoveryOffered&&imageWriteAllowed?<Button className="ml-3" variant="outline" size="sm" disabled={locked||run.status==="failed"} onClick={()=>void send({action:"recover",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision,slotId:effect.SlotID,attempt:effect.Attempt}})}>{paid?"恢复原结果":"核实原调用"}</Button>:null}
     </div>;
    })}
    {colorReworkNotSaved?<p role="status" className="text-sm">商品素材已更新，本次图片未保存。</p>:null}
    {cancellationReceipt?<p role="status" className="text-sm">{cancellationReconciling?"已停止派发，原结果待核实":cancellationReceipt.FailureCode?"取消尚未完成，可继续原取消":"正在取消"}</p>:null}
-   {!executionDisabled&&run.pendingCommand&&!colorReworkNotSaved&&!cancellationReconciling&&(!cancellationReceipt||cancellationReceipt.FailureCode)?<Button variant="outline" disabled={locked} onClick={()=>void send({action:"resume",runId:run.runId,body:{actionId:run.pendingCommand!.ActionID}})}>{cancellationReceipt?"继续原取消":"继续核实原保存操作"}</Button>:null}
-   {!executionDisabled&&run.status==="failed"&&run.generationAdmitted&&!run.regenerationAvailable&&!run.pendingCommand?<div className="rounded-lg bg-warning p-3 text-sm"><p>{run.unitVersion===providerImageUsageUnit?"任务未完成。恢复会沿用原任务和期限，先核实已提交的生成请求。":"工作流未完成。恢复沿用原任务、点数预算和期限；原调用未明时先核实，超期后不派发新图片。"}</p><Button className="mt-2" variant="outline" disabled={locked} onClick={()=>void send({action:"restart",runId:run.runId,body:{planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>恢复原失败任务</Button></div>:null}
+   {imageWriteAllowed&&!executionDisabled&&run.pendingCommand&&!colorReworkNotSaved&&!cancellationReconciling&&(!cancellationReceipt||cancellationReceipt.FailureCode)?<Button variant="outline" disabled={locked} onClick={()=>void send({action:"resume",runId:run.runId,body:{actionId:run.pendingCommand!.ActionID}})}>{cancellationReceipt?"继续原取消":"继续核实原保存操作"}</Button>:null}
+   {imageWriteAllowed&&!executionDisabled&&run.status==="failed"&&run.generationAdmitted&&!run.regenerationAvailable&&!run.pendingCommand?<div className="rounded-lg bg-warning p-3 text-sm"><p>{run.unitVersion===providerImageUsageUnit?"任务未完成。恢复会沿用原任务和期限，先核实已提交的生成请求。":"工作流未完成。恢复沿用原任务、点数预算和期限；原调用未明时先核实，超期后不派发新图片。"}</p><Button className="mt-2" variant="outline" disabled={locked} onClick={()=>void send({action:"restart",runId:run.runId,body:{planRevision:run.planRevision,planDigest:run.planDigest,quoteDigest:run.quoteDigest}})}>恢复原失败任务</Button></div>:null}
    {run.regenerationAvailable?<div><p className="mb-2 text-xs text-muted-foreground">{runTemplate?`重新生成沿用原任务模板${runTemplate.name?` ${runTemplate.name}`:""} v${runTemplate.version} 和原始素材。${run.unitVersion===providerImageUsageUnit?`另行确认 ${imageRunProvider(run)} 调用次数。`:"请核对本次需要重新生成的图片。"}`:"原任务模板尚不可读取，暂不能重新生成。"}</p>{correctingRegeneration&&runTemplate&&runSources?<section aria-label="重新生成文案纠正" className="mb-4 space-y-3"><p className="text-sm text-warning-foreground">原审核译文已被明确拒绝。请按原任务模板和来源重新读取并确认文案，或明确选择不加文字；原计划、准确技能和原请求保留。取消重新生成勾选后可准备整套新计划。</p><ImageTextCopy key={regenerationTextKey} scope={scope} source={run.plan.Source} language={runTemplate.image.language} templateKey={`${runTemplate.templateId}:${runTemplate.version}`} taskIds={regenerate} taskLabels={Object.fromEntries([...runTemplate.image.carousel,...runTemplate.image.detail].map(t=>[t.id,labels.get(t.purpose)??t.brief??t.id]))} ownItemId={translationItemId} initialMode="reviewed" disabled={locked} onChange={value=>setRegenerationTextDraft({key:regenerationTextKey,value})}/></section>:null}{official&&requirements&&regenerate.length>0&&!regeneratePositionsReady?<p className="mb-2 text-sm text-warning-foreground">{positionHint}</p>:null}<Button variant="outline" disabled={locked||!canRegenerate} onClick={()=>newPreparation(run)}>准备所选 {regenerate.length} 项的新计划</Button></div>:null}
-   {!executionDisabled&&run.status!=="completed"&&run.status!=="cancelled"&&run.status!=="failed"&&!run.pendingCommand?<Button variant="ghost" disabled={locked} onClick={()=>void send({action:"cancel",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision}})}>{colorRework?run.status==="awaiting_plan_approval"?"取消本次重做计划":run.status==="awaiting_final_approval"?"保留当前图片":"取消剩余工作":"取消剩余工作"}</Button>:null}
+   {imageWriteAllowed&&!executionDisabled&&run.status!=="completed"&&run.status!=="cancelled"&&run.status!=="failed"&&!run.pendingCommand?<Button variant="ghost" disabled={locked} onClick={()=>void send({action:"cancel",runId:run.runId,body:{actionId:crypto.randomUUID(),planRevision:run.planRevision}})}>{colorRework?run.status==="awaiting_plan_approval"?"取消本次重做计划":run.status==="awaiting_final_approval"?"保留当前图片":"取消剩余工作":"取消剩余工作"}</Button>:null}
    {originRunId&&(["cancelled","failed","completed"].includes(run.status)||colorReworkNotSaved)?<Button variant="outline" disabled={locked} onClick={()=>void backToOriginalImages()}>返回当前图片</Button>:null}
-   {run.approvalAvailable&&inventory?<section className="space-y-4"><h3 className="font-semibold">选择本次完整正式素材集合</h3><p className="text-sm text-muted-foreground">仅保存下面明确采用的图片，按组内顺序保存。未选择的结果保留在原任务中。</p>{!run.plan.ColorImages&&<><div className="flex flex-wrap gap-2">{runSources?.originals.filter(image=>!image.managed).map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`source:${image.id}`,url:image.displayUrl,label:`原图 ${image.originalPosition??i+1}`,choice:{kind:"source",source_id:image.id,presentation:{group:"carousel",order:1}}})}>选择原图 {image.originalPosition??i+1}</Button>)}</div>{([inventory.target,inventory.generic] as const).map((pool,poolIndex)=>pool?.assets.length?<div key={poolIndex} className="space-y-2"><p className="text-xs text-muted-foreground">{poolIndex?"已批准的通用素材（采用到当前平台）":"当前正式素材"}</p><div className="flex flex-wrap gap-2">{pool.assets.map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`approved:${pool.approval_action_id}:${image.id}`,url:image.url,label:`${poolIndex?"通用":"正式"}素材 ${i+1}`,choice:{kind:"approved",approval_action_id:pool.approval_action_id,asset_id:image.id,...poolIndex?{generic_head:pool.head}:{},presentation:image.presentation??{group:"carousel",order:1},...image.official_placement?{official_placement:image.official_placement}:{}}})}>采用素材 {i+1}</Button>)}</div></div>:null)}
+   {imageWriteAllowed&&run.approvalAvailable&&inventory?<section className="space-y-4"><h3 className="font-semibold">选择本次完整正式素材集合</h3><p className="text-sm text-muted-foreground">仅保存下面明确采用的图片，按组内顺序保存。未选择的结果保留在原任务中。</p>{!run.plan.ColorImages&&<><div className="flex flex-wrap gap-2">{runSources?.originals.filter(image=>!image.managed).map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`source:${image.id}`,url:image.displayUrl,label:`原图 ${image.originalPosition??i+1}`,choice:{kind:"source",source_id:image.id,presentation:{group:"carousel",order:1}}})}>选择原图 {image.originalPosition??i+1}</Button>)}</div>{([inventory.target,inventory.generic] as const).map((pool,poolIndex)=>pool?.assets.length?<div key={poolIndex} className="space-y-2"><p className="text-xs text-muted-foreground">{poolIndex?"已批准的通用素材（采用到当前平台）":"当前正式素材"}</p><div className="flex flex-wrap gap-2">{pool.assets.map((image,i)=><Button key={image.id} variant="outline" size="sm" disabled={locked} onClick={()=>choose({key:`approved:${pool.approval_action_id}:${image.id}`,url:image.url,label:`${poolIndex?"通用":"正式"}素材 ${i+1}`,choice:{kind:"approved",approval_action_id:pool.approval_action_id,asset_id:image.id,...poolIndex?{generic_head:pool.head}:{},presentation:image.presentation??{group:"carousel",order:1},...image.official_placement?{official_placement:image.official_placement}:{}}})}>采用素材 {i+1}</Button>)}</div></div>:null)}
     {runSources?.manualReplacementAvailable?<div className="space-y-2"><h4 className="text-sm font-medium">人工文件替换</h4><SourceImageUploader scope={stableScope} disabled={busy||!!intent} onBlocked={blockMedia} onImage={()=>undefined} onMedia={image=>{if(busy||intent)return;setPreview(null);const view:ChoiceView={key:`manual:${image.hash}`,url:image.url,label:"人工上传图片",choice:{kind:"manual",manual_media:{hash:image.hash,bytes:image.bytes},presentation:{group:"carousel",order:1}}};setSelected(old=>old.some(v=>v.key===view.key)?old:old.length<40?[...old,view]:old)}}/><p className="text-xs text-muted-foreground">上传后的图片仍需加入完整选择并人工批准，替换不会调用生成模型。</p></div>:null}</>}{!colorRework?<ol className="space-y-3">{selected.map((item,index)=><li key={item.key} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-[80px_1fr]"><ImageSetPhoto photo={{url:item.url,label:`拟采用：${item.label}`}} alt={`拟采用：${item.label}`} className="h-20 w-20 object-contain" onPreview={setPhoto}/><div className="space-y-2"><p className="text-sm">{index+1}. {item.label}</p><div className="flex flex-wrap gap-2"><Select aria-label={`${item.label} 素材组`} disabled={locked||!!item.choice.presentation.color} value={item.choice.presentation.group} onChange={e=>updateChoice(index,c=>{c.presentation.group=e.target.value as "carousel"|"detail"})}><option value="carousel">主图 / 轮播</option><option value="detail">详情图</option></Select><Button size="sm" variant="ghost" disabled={locked||index===0} onClick={()=>{setPreview(null);setSelected(old=>{const next=[...old];[next[index-1],next[index]]=[next[index]!,next[index-1]!];return next})}}>上移</Button><Button size="sm" variant="ghost" disabled={locked||index===selected.length-1} onClick={()=>{setPreview(null);setSelected(old=>{const next=[...old];[next[index+1],next[index]]=[next[index]!,next[index+1]!];return next})}}>下移</Button><Button size="sm" variant="ghost" disabled={locked} onClick={()=>choose(item)}>移除</Button></div>{official?<OfficialPosition value={item.choice.official_placement?fromPosition(item.choice.official_placement):undefined} requirements={requirements} generated={false} disabled={locked} onChange={value=>updateChoice(index,c=>{c.official_placement=toPosition(value)})}/>:null}</div></li>)}</ol>:null}<Button variant="outline" disabled={locked||!selected.length||!selectedPositionsReady||
-    !!colorRework&&!matchesReworkHead||!!run.plan.ColorImages&&!colorRework&&selected.length!==run.slots.length} onClick={()=>void previewSelection()}>预览完整选择</Button>{preview?<div className="rounded-xl bg-success p-4 text-sm"><p>将按以上顺序保存 {preview.command.choices.length} 张图片，更新当前正式素材集合。</p><Button className="mt-3" disabled={locked} onClick={()=>void send({action:"approve",runId:run.runId,body:{...preview.command,selectionDigest:preview.digest}})}>人工批准并保存素材</Button></div>:null}
+    !!colorRework&&!matchesReworkHead||!!run.plan.ColorImages&&!colorRework&&selected.length!==run.slots.length} onClick={()=>void previewSelection()}>预览完整选择</Button>{preview?<div className="rounded-xl bg-success p-4 text-sm"><p>将按以上顺序保存 {preview.command.choices.length} 张图片，更新当前正式素材集合。</p><Button className="mt-3" disabled={locked||!imageWriteAllowed} onClick={()=>void send({action:"approve",runId:run.runId,body:{...preview.command,selectionDigest:preview.digest}})}>人工批准并保存素材</Button></div>:null}
    </section>:null}
    {(run.status==="completed"||colorRework)&&inventory?<section aria-label="当前正式图片" className="space-y-2"><h4 className="font-medium">当前正式图片</h4><div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{inventory.target.assets.map((image,i)=><figure key={image.id}><ImageSetPhoto photo={{url:image.url,label:image.id===colorRework?.ReplacedAssetID?"正在返工的原正式图":`正式素材 ${i+1}`,width:image.width,height:image.height}} alt={image.id===colorRework?.ReplacedAssetID?"正在返工的原正式图":`正式素材 ${i+1}`} className="h-32 w-full object-contain" onPreview={setPhoto}/><figcaption className="mt-2 text-xs text-muted-foreground">{image.presentation?.color?`${image.presentation.color} · `:""}{image.presentation?.group==="detail"?"详情":"主图 / 轮播"} · {image.presentation?.order??i+1}</figcaption></figure>)}</div></section>:null}
   </>}</section>:null}

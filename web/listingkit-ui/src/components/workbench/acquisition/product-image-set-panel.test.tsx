@@ -39,6 +39,7 @@ function projection(status="awaiting_plan_approval",confirmationActionId=""){
 }
 let state:ReturnType<typeof projection>,approved:boolean,fetch:ReturnType<typeof vi.fn<(input:unknown,init?:RequestInit)=>Promise<Response>>>;
 beforeEach(()=>{
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async (_key:string,_opts:LockOptions,action:LockGrantedCallback<unknown>)=>action({} as Lock)}});
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
  calls.mode.mockReset();calls.mode.mockResolvedValue({subject:{kind:"registered_agent",id:"product.image.agent"},definition:{id:"product.image.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:false,updatedAt:"2026-10-12T00:00:00Z",updatedBy:""});
@@ -598,6 +599,7 @@ it("freezes the white structural image requirement and previews a one-position r
 });
 
 it.each(["prepare","regenerate"])("preserves restored %s bytes when the original replay gets a definite review rejection",async action=>{
+ if(action==="regenerate")state=projection("awaiting_final_approval",operation);
  const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
  const raw=JSON.stringify({action,...action==="regenerate"?{runId}:{},requestKey:templateId,body:{expectedModeRevision:"0",target:{Platform:"product"},skill:{skillId:operation,version:2,digest:sha},text:{mode:"none"}}},null,2);
  localStorage.setItem(key,raw);const real=fetch.getMockImplementation()!;
@@ -883,7 +885,8 @@ it.each(["another_run","new_regeneration"])("does not suppress an independent pe
  localStorage.setItem(key,saved);
  render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
  await screen.findByRole("heading",{name:"未生成，点数已释放"});
- expect(screen.getByRole("button",{name:"继续原操作"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:/继续原/})).toBeNull();
+ expect(screen.getByRole("button",{name:"核实原请求"})).toBeEnabled();
  expect(localStorage.getItem(key)).toBe(saved);
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
@@ -1892,11 +1895,12 @@ it("keeps an UNKNOWN parent's successful-looking candidates unavailable for reus
 
 for (const action of ["prepare","regenerate"]) {
 it(`can replay an unresolved ${action} with its original key and frozen body after not-found`,async()=>{
+ if(action==="regenerate")state=projection("awaiting_final_approval",operation);
  const requestKey=templateId,body={expectedModeRevision:"0",target:{Platform:"product"},sharedOriginalIds:["original"],selectedTaskIds:["main","detail"],template:{templateId,revision:"1"}};
- const intent={action,...action==="regenerate"?{runId:operation}:{},requestKey,body};
+ const intent={action,...action==="regenerate"?{runId}:{},requestKey,body};
  localStorage.setItem(`product-image-set:actor:org:acquisition:${operation}:intent`,JSON.stringify(intent));
  const real=fetch.getMockImplementation()!;
- fetch.mockImplementation((url,init)=>String(url).includes("/by-key/")?Promise.resolve(Response.json({code:"IMAGE_NOT_FOUND"},{status:404})):String(url).endsWith(`/${action}`)?Promise.resolve(Response.json(state,{status:201})):real(url,init));
+ fetch.mockImplementation((url,init)=>String(url).includes("/by-key/")?Promise.resolve(Response.json({code:"IMAGE_NOT_FOUND"},{status:404})):String(url).endsWith(`/${action}`)?Promise.resolve(Response.json(projection(),{status:201})):real(url,init));
  const view=render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));await screen.findByRole("alert");
  expect(localStorage.getItem(`product-image-set:actor:org:acquisition:${operation}:intent`)).not.toBeNull();
@@ -1925,7 +1929,7 @@ it("clears lost recovery intent only when its exact original effect has a known 
 });
 
 for(const mismatch of ["unknown","attempt","revision","closure"]){
-it(`keeps a recovery intent with ${mismatch} unresolved and replays its exact action`,async()=>{
+it(`keeps a recovery intent with ${mismatch} unresolved and only replays an active effect`,async()=>{
  const body={actionId:operation,planRevision:1,slotId:"main",attempt:1};
  state=projection("blocked",templateId);state.slots[0].closure={UnitVersion:"ai-micropoint-v1",Kind:"settled",Points:"10000000"};
  const raw={...state,recoverableEffects:mismatch==="unknown"?[{SlotID:"main",Attempt:1,Code:"provider_outcome_unknown"}]:null};
@@ -1940,6 +1944,11 @@ it(`keeps a recovery intent with ${mismatch} unresolved and replays its exact ac
  fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"核实原请求"})).toBeEnabled());
  expect(localStorage.getItem(`product-image-set:actor:org:acquisition:${operation}:intent`)).not.toBeNull();
+ if(mismatch!=="unknown"){
+  expect(screen.queryByRole("button",{name:"继续原操作"})).toBeNull();
+  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+  return;
+ }
  fireEvent.click(screen.getByRole("button",{name:"继续原操作"}));await screen.findByRole("alert");
  const requests=fetch.mock.calls.filter(([url])=>String(url).endsWith("/recover"));expect(requests).toHaveLength(1);
  expect(JSON.parse(String(requests[0][1]!.body))).toEqual(body);
@@ -2404,6 +2413,164 @@ it("accepts a proved zero-micropoint settlement without treating it as UNKNOWN o
  expect(imageSetRunSchema.safeParse(payload).success).toBe(true);
  expect(imageSetRunSchema.safeParse({...payload,unitVersion:undefined}).success).toBe(false);
  expect(imageSetRunSchema.safeParse({...payload,outputRecoverySummary:{...payload.outputRecoverySummary,settledPoints:"1"}}).success).toBe(false);
+});
+
+it.each([true,false])("shows pending cancellation A on B and checks A before replay, write access %s",async canWrite=>{
+ if(!canWrite)calls.context.permissions=["listingkit.image_agent.read"];
+ const {key}=savedReleasedRequest();
+ const body={actionId:templateId,planRevision:1};
+ const raw=JSON.stringify({action:"cancel",runId:operation,body});
+ localStorage.setItem(key,raw);
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((url,init)=>{
+  if(String(url).endsWith("/runs/"+operation))return Promise.resolve(Response.json({...projection("executing",templateId),runId:operation}));
+  if(init?.method==="POST")return Promise.resolve(Response.json({code:"OUTCOME_UNKNOWN"},{status:503}));
+  return real(url,init);
+ });
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByRole("heading",{name:"未生成，点数已释放"});
+ const pending=screen.getByRole("region",{name:"待核实的套图操作"});
+ expect(pending).toHaveTextContent("取消剩余工作");
+ expect(pending).toHaveTextContent(operation);
+ expect(pending).toHaveTextContent(templateId);
+ expect(within(pending).queryByRole("button",{name:/继续原/})).toBeNull();
+ fireEvent.click(within(pending).getByRole("button",{name:"核实原请求"}));
+ await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/runs/"+operation))).toBe(true));
+ await waitFor(()=>expect(within(pending).getByRole("button",{name:"核实原请求"})).toBeEnabled());
+ expect(screen.getByText(new RegExp("任务 "+operation+" ·"))).toBeVisible();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ expect(localStorage.getItem(key)).toBe(raw);
+ if(!canWrite){
+  expect(within(pending).queryByRole("button",{name:/继续原/})).toBeNull();
+  return;
+ }
+ fireEvent.click(within(pending).getByRole("button",{name:"继续原取消"}));
+ await screen.findByRole("alert");
+ const writes=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
+ expect(writes).toHaveLength(1);
+ expect(String(writes[0][0])).toMatch(new RegExp("/runs/"+operation+"/cancel$"));
+ expect(JSON.parse(String(writes[0][1]?.body))).toEqual(body);
+ expect(localStorage.getItem(key)).toBe(raw);
+});
+
+it.each(["revision","pending","forbidden","readonly"])("does not cancel with a mismatched or unreadable run: %s",async scenario=>{
+ state=projection("executing",templateId);
+ if(scenario==="readonly")calls.context.permissions=["listingkit.image_agent.read"];
+ if(scenario==="revision")state.planRevision=2;
+ if(scenario==="pending")Object.assign(state,{pendingCommand:{ActionID:runId,Kind:"cancel",Phase:"cancel.persist",Status:"pending"}});
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ const original=JSON.stringify({action:"cancel",runId,body:{actionId:operation,planRevision:1}});
+ localStorage.setItem(key,original);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByText(new RegExp("任务 "+runId+" ·"));
+ if(scenario==="forbidden"){
+  const real=fetch.getMockImplementation()!;
+  fetch.mockImplementation((url,init)=>String(url).endsWith("/runs/"+runId)?Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403})):real(url,init));
+  fireEvent.click(screen.getByRole("button",{name:"核实原请求"}));
+  await screen.findByRole("alert");
+ }
+ expect(screen.queryByRole("button",{name:"继续原取消"})).toBeNull();
+ expect(localStorage.getItem(key)).toBe(original);
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it.each(["removed","replaced","late"])("protects a changed pending command across tabs: %s",async scenario=>{
+ state=projection("executing",templateId);
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ const intent={action:"cancel",runId,body:{actionId:operation,planRevision:1}};
+ localStorage.setItem(key,JSON.stringify(intent));
+ const changed=JSON.stringify({...intent,runId:operation});
+ const gate=Promise.withResolvers<Response>();
+ const real=fetch.getMockImplementation()!;
+ fetch.mockImplementation((url,init)=>String(url).endsWith("/cancel")?gate.promise:real(url,init));
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ const retry=await screen.findByRole("button",{name:"继续原取消"});
+ if(scenario==="late"){
+  fireEvent.click(retry);
+  await waitFor(()=>expect(fetch.mock.calls.some(([url])=>String(url).endsWith("/cancel"))).toBe(true));
+  localStorage.setItem(key,changed);
+  state=projection("cancelled",templateId);
+  await act(async()=>gate.resolve(Response.json({runId,status:"accepted"},{status:202})));
+ }else{
+  if(scenario==="removed")localStorage.removeItem(key);else localStorage.setItem(key,changed);
+  await act(async()=>fireEvent.click(retry));
+  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ }
+ expect(localStorage.getItem(key)).toBe(scenario==="removed"?null:changed);
+});
+
+it.each(["regenerate","resume","approve","recover","confirm","restart"])("never replays %s against a different displayed run",async action=>{
+ const body=action==="regenerate"?{expectedModeRevision:"0",target:{Platform:"product"}}:
+  action==="resume"?{actionId:templateId}:
+  action==="recover"?{actionId:templateId,planRevision:1,slotId:"main",attempt:1}:
+  action==="approve"?{actionId:templateId,planRevision:1,selectionDigest:digest,expectedHead:{action_id:"",payload_hash:""},resultDigest:sha,choices:[{kind:"source",source_id:"original",presentation:{group:"carousel",order:1}}]}:
+  {planRevision:1,planDigest:sha,quoteDigest:digest,...action==="confirm"?{actionId:templateId}:{}};
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ const raw=JSON.stringify({action,runId:operation,...action==="regenerate"?{requestKey:templateId}:{},body});
+ localStorage.setItem(key,raw);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByText(new RegExp("任务 "+runId+" ·"));
+ expect(screen.queryByRole("button",{name:/继续原/})).toBeNull();
+ expect(screen.getByRole("button",{name:"核实原请求"})).toBeEnabled();
+ expect(localStorage.getItem(key)).toBe(raw);
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it.each(["expired","replaced","locked"])("checks the original cancellation again under the browser lock: %s",async scenario=>{
+ state=projection("executing",templateId);
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ const raw=JSON.stringify({action:"cancel",runId,body:{actionId:operation,planRevision:1}});
+ localStorage.setItem(key,raw);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
+ const button=await screen.findByRole("button",{name:"继续原取消"});
+ const real=fetch.getMockImplementation()!;
+ const other=JSON.stringify({action:"cancel",runId:operation,body:{actionId:templateId,planRevision:1}});
+ if(scenario==="locked")vi.spyOn(navigator.locks,"request").mockImplementation(async(_name,_opts,action)=>action(null));
+ fetch.mockImplementation((url,init)=>{
+  if(String(url).endsWith("/runs/"+runId)){
+   if(scenario==="replaced")localStorage.setItem(key,other);
+   return Promise.resolve(Response.json({...state,planRevision:scenario==="expired"?2:1}));
+  }
+  return real(url,init);
+ });
+ fireEvent.click(button);
+ await screen.findByRole("alert");
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ expect(localStorage.getItem(key)).toBe(scenario==="replaced"?other:raw);
+});
+
+it.each(["prepare","regenerate"] as const)("does not restore %s with a replaced execution mode",async action=>{
+ state=projection("awaiting_final_approval",operation);
+ const mode=await calls.mode();
+ calls.mode.mockResolvedValue({...mode,revision:"1",mode:"read_only"});
+ const raw=JSON.stringify({action,...action==="regenerate"?{runId}:{},requestKey:templateId,body:{expectedModeRevision:"0",target:{Platform:"product"}}});
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ localStorage.setItem(key,raw);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByText(new RegExp("任务 "+runId+" ·"));
+ expect(screen.queryByRole("button",{name:"继续原操作"})).toBeNull();
+ expect(screen.getByRole("button",{name:"核实原请求"})).toBeEnabled();
+ expect(localStorage.getItem(key)).toBe(raw);
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it.each(["regenerate","confirm","approve","cancel"] as const)("respects a stale run mode on %s without blocking cancellation",async action=>{
+ state=action==="confirm"?projection():projection("awaiting_final_approval",operation);
+ Object.assign(state,{generationAllowed:false,modeUnavailableReason:"EXECUTION_MODE_CHANGED",approvalAvailable:false,regenerationAvailable:false});
+ const body=action==="regenerate"?{expectedModeRevision:"0",target:{Platform:"product"}}:
+  action==="confirm"?{actionId:templateId,planRevision:1,planDigest:sha,quoteDigest:digest}:
+  action==="cancel"?{actionId:templateId,planRevision:1}:
+  {actionId:templateId,planRevision:1,selectionDigest:digest,expectedHead:{action_id:"",payload_hash:""},resultDigest:sha,choices:[{kind:"source",source_id:"original",presentation:{group:"carousel",order:1}}]};
+ const key=`product-image-set:actor:org:acquisition:${operation}:intent`;
+ const raw=JSON.stringify({action,runId,...action==="regenerate"?{requestKey:templateId}:{},body});
+ localStorage.setItem(key,raw);
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByText(/权限配置已变化/);
+ expect(screen.getByRole("button",{name:"核实原请求"})).toBeEnabled();
+ if(action==="cancel")expect(screen.getByRole("button",{name:"继续原取消"})).toBeEnabled();
+ else expect(screen.queryByRole("button",{name:/继续原/})).toBeNull();
+ expect(localStorage.getItem(key)).toBe(raw);
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
 it("keeps the accepted cancellation until it reads the original receipt",async()=>{
