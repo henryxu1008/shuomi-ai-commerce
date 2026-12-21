@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 )
@@ -151,6 +152,61 @@ func checkPreparationBatches(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+func checkImageSlotEffects(ctx context.Context, tx pgx.Tx) error {
+	// The store serializes a zero quote for the unbudgeted provider path.
+	emptyQuote, err := json.Marshal(imageagent.SlotUsageQuote{})
+	if err != nil {
+		return errors.New("image work guard unavailable")
+	}
+	var pending bool
+	err = tx.QueryRow(ctx, `WITH facts AS (
+	    SELECT *,
+	        COALESCE(octet_length(generation_fact_json),0) = 0 AS no_generation_fact,
+	        CASE WHEN octet_length(generation_fact_json) > 0
+	            THEN convert_from(generation_fact_json,'UTF8')::jsonb->>'State' END AS generation_state,
+	        CASE WHEN octet_length(published_json) > 0
+	            THEN convert_from(published_json,'UTF8')::jsonb END AS published,
+	        (
+	            budget_status = '' AND COALESCE(usage_quote_fingerprint,'') = ''
+	            AND CASE WHEN octet_length(usage_quote_json) > 0
+	                THEN convert_from(usage_quote_json,'UTF8')::jsonb = $7::jsonb ELSE true END
+	            AND COALESCE(octet_length(usage_receipt_json),0) = 0
+	            AND budget_settled_at IS NULL AND budget_released_at IS NULL AND budget_unknown_at IS NULL
+	        ) AS unbudgeted
+	    FROM public.image_agent_v3_slot_external_effects
+	)
+	SELECT EXISTS (
+	    SELECT 1 FROM facts
+	    WHERE (
+	        (phase = $1 AND (
+	            (budget_status = $3 AND generation_state = $5) OR (
+	                unbudgeted AND (no_generation_fact OR generation_state = $5)
+	                AND published_at IS NOT NULL AND COALESCE(publication_fingerprint,'') <> ''
+	                AND length(COALESCE(result_fingerprint,'')) = 64
+	                AND published->>'slot_id' = slot_id AND published->>'attempt' = attempt::text
+	                AND CASE WHEN jsonb_typeof(published->'candidates') = 'array'
+	                    THEN jsonb_array_length(published->'candidates') > 0 ELSE false END
+	            )
+	        )) OR (phase = $2 AND (
+	            (budget_status = $4 AND generation_state = $6) OR (
+	                unbudgeted AND (no_generation_fact OR generation_state = $6)
+	                AND published_at IS NULL AND published IS NULL
+	                AND COALESCE(result_fingerprint,'') = '' AND COALESCE(publication_fingerprint,'') = ''
+	            )
+	        ))
+	    ) IS NOT TRUE
+	)`, imageagent.SlotEffectV3PublicationComplete, imageagent.SlotEffectV3ProviderNotDispatched,
+		imageagent.SlotBudgetCommitted, imageagent.SlotBudgetReleased, imageagent.GenerationSucceeded,
+		imageagent.GenerationNoEffect, string(emptyQuote)).Scan(&pending)
+	if err != nil {
+		return errors.New("image work guard unavailable")
+	}
+	if pending {
+		return errors.New("image work has unfinished work")
+	}
+	return nil
+}
+
 func (c trialConfig) checkDatabases(ctx context.Context, a appPolicy) error {
 	if err := c.ProductAcquisitionDatabase.check(ctx, a.Databases.Acquisition, "source_acquisition_runtime", a.DatabasePort, func(tx pgx.Tx) error {
 		if err := requireVisible(ctx, tx, "SELECT NOT row_security_active('public.listing_submission_execution_attempts') AND NOT row_security_active('public.listing_preparation_operations') AND NOT row_security_active('public.listing_preparation_operation_items') AND NOT row_security_active('public.product_acquisition_operations') AND NOT row_security_active('public.product_acquisition_charge_intents')", "listing and acquisition"); err != nil {
@@ -189,13 +245,11 @@ func (c trialConfig) checkDatabases(ctx context.Context, a appPolicy) error {
 		if tx.QueryRow(ctx, "SELECT NOT row_security_active('public.image_agent_v2_runs') AND NOT row_security_active('public.image_agent_v3_slot_external_effects')").Scan(&visible) != nil || !visible {
 			return errors.New("image work guard visibility unavailable")
 		}
-		return noRows(ctx, tx, "image work",
-			"SELECT count(*) FROM public.image_agent_v2_runs WHERE (status IN ('awaiting_plan_approval','awaiting_final_approval','completed','blocked','failed','cancelled')) IS NOT TRUE",
-			`SELECT count(*) FROM public.image_agent_v3_slot_external_effects
-     WHERE ((phase='publication_complete' AND budget_status='committed'
-         AND CASE WHEN octet_length(generation_fact_json)>0 THEN convert_from(generation_fact_json,'UTF8')::jsonb->>'State' END='provider_succeeded')
-       OR (phase='provider_not_dispatched' AND budget_status='released'
-         AND CASE WHEN octet_length(generation_fact_json)>0 THEN convert_from(generation_fact_json,'UTF8')::jsonb->>'State' END='no_generation')) IS NOT TRUE`)
+		if err := noRows(ctx, tx, "image work",
+			"SELECT count(*) FROM public.image_agent_v2_runs WHERE (status IN ('awaiting_plan_approval','awaiting_final_approval','completed','blocked','failed','cancelled')) IS NOT TRUE"); err != nil {
+			return err
+		}
+		return checkImageSlotEffects(ctx, tx)
 	}); err != nil {
 		return err
 	}
