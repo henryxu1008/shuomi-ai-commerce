@@ -4142,7 +4142,7 @@ it.each(["consumed","new draft","during apply","other proposal"])("handles the s
   }finally{vi.unstubAllGlobals()}
 });
 
-it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross applied","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
+it.each(["continue","previous","restore","restore unknown","restore unknown denied","restore unknown missing","restore unknown unavailable","restore stale","restore denied","restore blur","restore retry","restore permission retry","restore slow","select multiple","cross versions","cross applied","cross wrong source","cross regrow","cross read only","cross revoked","draft after blur","draft revision changes","clarify previous","wrong targets","wrong child","removed","added","previous-point-1","previous-description","unlinked","other product","fork","wrong proof","stale","history","restricted"])("links Chat copy versions by their receipts (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read");
   const original=contentProposalFixture();
@@ -4194,7 +4194,7 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     content:{...last.review.content,before:last.review.content.after,after:[{field:"selling_points",value:cross?'["Old A","Saved B"]':choose?'["Saved A","Saved B"]':'["Saved A","New B"]'}]}};
   if(scenario==="cross applied")Object.assign(child,{state:"applied",revision:"2",apply_receipt:{
     ...last.review.apply_receipt,revision:"2",proposal_id:childId,product_version:"9007199254740995",publication_id:"applied-next"}});
-  let attempts=0,reads=0,childReads=0;
+  let attempts=0,checks=0,reads=0,childReads=0;
   let hideSource=false,denyOlder=false;
   const decisionKeys:string[]=[];
   let finish=()=>{};
@@ -4204,9 +4204,14 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
     if(route==="conversation-read"){
       if(hideSource||++reads>6)throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
     }
+    if(route==="task-restore-copy-receipt"){
+      checks++;
+      if(scenario==="restore unknown denied"&&checks===1)throw new AIWorkbenchError("FORBIDDEN");
+      if(scenario==="restore unknown unavailable")throw new AIWorkbenchError("DEPENDENCY_UNAVAILABLE");
+      return {reviewId:scenario==="restore unknown missing"?null:childId};
+    }
     if(route==="task-restore-copy"){
       attempts++;
-      if(scenario==="restore unknown denied"&&attempts===2)throw new AIWorkbenchError("FORBIDDEN");
       if(scenario.startsWith("restore unknown")&&attempts===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");
       if(scenario==="restore stale")throw new AIWorkbenchError("PROPOSAL_STALE");
       return {reviewId:childId};
@@ -4366,7 +4371,25 @@ it.each(["continue","previous","restore","restore unknown","restore unknown deni
         fireEvent.click(screen.getByRole("button",{name:"核实本次送审"}));
       }
       const requests=fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r);
-      expect(requests).toHaveLength(scenario==="restore unknown denied"?3:scenario==="restore unknown"?2:1);
+      if(scenario.startsWith("restore unknown")){
+        expect(attempts).toBe(1);
+        expect(requests.slice(1).map(r=>r.route)).toEqual(scenario==="restore unknown denied"?["task-restore-copy-receipt","task-restore-copy-receipt"]:["task-restore-copy-receipt"]);
+        for(const read of requests.slice(1)){
+          expect(read.path).toBe(requests[0].path+"-receipt");
+          expect(read.body).toEqual(requests[0].body);
+        }
+        if(scenario==="restore unknown unavailable"){
+          await screen.findByRole("button",{name:"核实本次送审"});
+          expect(screen.queryByRole("button",{name:"重试原送审"})).toBeNull();
+          return;
+        }
+        if(scenario==="restore unknown missing"){
+          fireEvent.click(await screen.findByRole("button",{name:"重试原送审"}));
+          const retries=fixture.request.mock.calls.filter(([r])=>r.route==="task-restore-copy");
+          expect(retries).toHaveLength(2);
+          expect(retries[1][0]).toMatchObject({key:requests[0].key,body:requests[0].body,path:requests[0].path});
+        }
+      }else expect(requests).toHaveLength(1);
       expect(new Set(requests.map(r=>r.key)).size).toBe(1);
       expect(requests[0].path).toBe("tasks/"+last.task.id+"/restore-copy");
       expect(requests[0].key).toBeTruthy();

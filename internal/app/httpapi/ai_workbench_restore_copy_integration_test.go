@@ -34,6 +34,13 @@ func exerciseRestoredPoint(t *testing.T, server *httptest.Server, owner aiworkbe
 	key := uuid.NewString()
 	request, err := json.Marshal(in)
 	require.NoError(t, err)
+	check := func(status int) []byte {
+		t.Helper()
+		return dualTitleHTTP(t, server, owner, "POST", path+"-receipt", key, string(request), status)
+	}
+	// No prior submission. Repeated reads must not create a child or retire the key.
+	require.JSONEq(t, `{"reviewId":null}`, string(check(200)))
+	require.JSONEq(t, `{"reviewId":null}`, string(check(200)))
 	type attempt struct {
 		code int
 		data []byte
@@ -60,7 +67,9 @@ func exerciseRestoredPoint(t *testing.T, server *httptest.Server, owner aiworkbe
 		created = got
 	}
 	child := created.ReviewID
+	require.JSONEq(t, `{"reviewId":"`+child+`"}`, string(check(200)))
 	grants.revoked.Store(true)
+	require.NotContains(t, string(check(403)), child)
 	code, wireDenied, e := acquisitionHTTPRequest(server, "POST", path, owner.ActorID, owner.OrganizationID, key, string(request))
 	readCode, readDenied, readErr := titleRequest(server, "GET", titleBasePath+"/"+child, owner.ActorID, owner.OrganizationID, "", "")
 	grants.revoked.Store(false)
@@ -73,6 +82,9 @@ func exerciseRestoredPoint(t *testing.T, server *httptest.Server, owner aiworkbe
 	require.NotEqual(t, parent.ID, child)
 	require.Equal(t, child, send(key, 200))
 	in["targets"] = map[string]any{"positions": []int{1}}
+	mismatched, err := json.Marshal(in)
+	require.NoError(t, err)
+	dualTitleHTTP(t, server, owner, "POST", path+"-receipt", key, string(mismatched), 409)
 	send(key, 409)
 	send(uuid.NewString(), 409)
 	in["targets"] = map[string]any{"positions": []int{2}}

@@ -96,6 +96,22 @@ describe("AI Workbench BFF boundary", () => {
       expect(await send({...input,...invalid})).toBeInstanceOf(Response);
     }
     expect(await send(input,"")).toBeInstanceOf(Response);
+    parts[2]="restore-copy-receipt";
+    const read=await send(input);
+    expect(read).not.toBeInstanceOf(Response);
+    if(!(read instanceof Response)){
+      expect(read.sourceMutation).toBe(false);
+      expect(read.url).toContain(parts.join("/"));
+      expect(new Headers(read.init.headers).get("Idempotency-Key")).toBe(id);
+      expect(JSON.parse(String(read.init.body))).toEqual(input);
+    }
+    expect(await send(input,"")).toBeInstanceOf(Response);
+    expect(await send({...input,text:"forged"})).toBeInstanceOf(Response);
+    for (const reviewId of [null,id]){
+      const receipt=await buildWorkbenchBrowserResponse(Response.json({reviewId}),"ai-task-restore-copy-receipt");
+      expect(receipt.status).toBe(200);
+      expect(await receipt.json()).toEqual({reviewId});
+    }
     const reply=await buildWorkbenchBrowserResponse(Response.json({reviewId:id}),"ai-task-restore-copy");
     expect(reply.status).toBe(200);
     expect(await reply.json()).toEqual({reviewId:id});
