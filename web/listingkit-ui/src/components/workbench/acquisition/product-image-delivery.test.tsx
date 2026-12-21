@@ -53,7 +53,7 @@ it("confirms after actual previews and reloads the exact operation after an unce
   const hashes = ["a".repeat(64), "b".repeat(64), "c".repeat(64)];
   api.previewDeliveryImage.mockImplementation(async (_scope, request) => ({ blob: new Blob(["fixture"]), digest: hashes[request.slot] }));
   api.confirmDelivery.mockRejectedValueOnce(new Error("acknowledgement lost"));
-  api.readDelivery.mockImplementation(async (_scope, request) => ({ actionId: request.actionId, state: "ready" }));
+  api.readDelivery.mockImplementation(async (_scope, request) => ({ actionId: request.actionId, state: "ready", manifest:{spec:props.spec.spec,files:hashes.map(previewDigest=>({previewDigest}))} }));
   const first = render(<ProductImageDelivery {...props} />);
   for (const title of ["主图", "使用场景", "细节特写"]) {
     fireEvent.change(within(screen.getByRole("group", { name: title })).getByRole("combobox", { name: "素材" }), { target: { value: "original" } });
@@ -82,7 +82,7 @@ it("orders a batch by keyboard controls and invalidates an earlier preview", asy
   api.previewDeliveryImage.mockImplementation(async (_scope, request) =>
     ({ blob: new Blob(["fixture"]), digest: String(request.slot + 1).repeat(64) }));
   api.confirmDelivery.mockImplementation(async (_scope, request) => ({
-    actionId: request.actionId, state: "ready", manifest: {spec: batchSpec, files: request.slots},
+    actionId: request.actionId, state: "ready", manifest: {spec: batchSpec, files: request.previewDigests.map((previewDigest:string)=>({previewDigest}))},
   }));
   render(<ProductImageDelivery
     scope={{kind: "supply", contextId: "11111111-1111-4111-8111-111111111111", userId: "actor", organizationId: "org"}}
@@ -125,7 +125,7 @@ it.each([{ count: 2, expected: 2 }, { count: 5, expected: 4 }])(
     api.previewDeliveryImage.mockImplementation(async (_scope, { slot }) =>
       ({ blob: new Blob(["fixture"]), digest: String(slot + 1).repeat(64) }));
     api.confirmDelivery.mockImplementation(async (_scope, request) => ({
-      actionId: request.actionId, state: "ready", manifest: { spec: batchSpec, files: request.slots },
+      actionId: request.actionId, state: "ready", manifest: { spec: batchSpec, files: request.previewDigests.map((previewDigest:string)=>({previewDigest})) },
     }));
     const onGeneration = vi.fn();
     render(<ProductImageDelivery
@@ -596,4 +596,114 @@ it("首次明确拒绝的输入可以修改，结果不明时保留原授权",as
   await screen.findByRole("alert");
   expect(screen.getByRole("spinbutton",{name:"图片张数"})).toBeEnabled();
   expect(localStorage.length).toBe(0);
+});
+
+function manualFixture(batch=false) {
+  const candidate={kind:"generated" as const,run_id:taskKey,plan_revision:3,slot_id:"main",attempt:2,asset_id:"c",result_digest:"c".repeat(64)};
+  const materials=[
+    {id:"photo",label:"商品原图",material:{sourceId:"1"}},
+    {id:"approved",label:"已保存成图",material:{assetId:"a",approvalActionId:"approved-1"}},
+    {id:"choice",label:"生成结果",material:{candidate}},
+  ].map(m=>({...m,url:"https://example.test/"+m.id+".png",width:2048,height:2048}));
+  const slots=[
+    {material:materials[1].material,edit:{operation:"pad"}},
+    {material:materials[0].material,edit:{operation:"crop",x:8,y:6,side:1234}},
+    {material:materials[2].material,edit:{operation:"direct"}},
+  ];
+  if(batch) slots.reverse();
+  const saved={actionId:taskKey,source:originalSource,slots,previewDigests:["a","b","c"].map(c=>c.repeat(64)),
+    ...(batch?{spec:"product-image-square-png-batch-v2"}:{})};
+  const key=JSON.stringify(["own-product-image-delivery","actor","org",deliveryScope.contextId,"publication","1","1",null]);
+  localStorage.setItem(key,JSON.stringify(saved));
+  api.readDelivery.mockRejectedValue(new Error("unknown"));
+  api.confirmDelivery.mockRejectedValue(new Error("unknown"));
+  return {saved,key,props:{...lostStartProps,guidedReuse:batch,materials}};
+}
+
+it.each([false,true])("按原确认恢复手动选材、顺序与裁切参数（自选 %s）",async batch=>{
+  const {saved,props}=manualFixture(batch);
+  render(<ProductImageDelivery {...props}/>);
+  const retry=await screen.findByRole("button",{name:"继续原确认"});
+  const values=screen.getAllByRole("combobox",{name:"素材"}).map(option=>{
+    expect(option).toBeDisabled();
+    return (option as HTMLSelectElement).value;
+  });
+  expect(values).toEqual(batch?["choice","photo","approved"]:["approved","photo","choice"]);
+  expect(screen.getByRole("spinbutton",{name:"裁切边长"})).toHaveValue(1234);
+  expect(screen.getByRole("spinbutton",{name:"左侧"})).toHaveValue(8);
+  expect(screen.getByRole("spinbutton",{name:"上方"})).toHaveValue(6);
+  fireEvent.click(retry);
+  await waitFor(()=>expect(api.confirmDelivery).toHaveBeenCalledExactlyOnceWith(deliveryScope,saved,expect.any(AbortSignal)));
+});
+
+it.each(["approval","candidate","missing"] as const)("素材不可核实时保留回查并阻止继续原确认 %s",async change=>{
+  const {props,key}=manualFixture();
+  if (change==="approval") props.materials[1].material={assetId:"a",approvalActionId:"approved-2"};
+  if (change==="candidate") {
+    const previous=props.materials[2].material;
+    if(previous.candidate) props.materials[2].material={candidate:{...previous.candidate,attempt:3}};
+  }
+  if (change==="missing") props.materials.shift();
+  render(<ProductImageDelivery {...props}/>);
+  await screen.findByRole("button",{name:"核实保存结果"});
+  expect(screen.queryByRole("button",{name:"继续原确认"})).toBeNull();
+  expect(screen.getByText(/无法核实原素材/)).toBeVisible();
+  expect(localStorage.getItem(key)).not.toBeNull();
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+});
+
+it("当前标签页不能重发或释放被替换的手动确认",async()=>{
+  const {props,key,saved}=manualFixture();
+  render(<ProductImageDelivery {...props}/>);
+  const retry=await screen.findByRole("button",{name:"继续原确认"});
+  const next=JSON.stringify({...saved,actionId:deliveryScope.contextId});
+  localStorage.setItem(key,next);
+  fireEvent.click(retry);
+  await screen.findByRole("alert");
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).toBe(next);
+});
+
+it("回执里的文件顺序不符时不能宣告原交付已完成", async()=>{
+  const {props,key,saved}=manualFixture();
+  api.readDelivery.mockResolvedValueOnce({actionId:saved.actionId,state:"ready",
+    manifest:{spec:props.spec.spec,files:[...saved.previewDigests].reverse().map(previewDigest=>({previewDigest}))}});
+  render(<ProductImageDelivery {...props}/>);
+  await waitFor(()=>expect(api.readDelivery).toHaveBeenCalled());
+  expect(screen.queryByRole("button",{name:/下载三张/})).toBeNull();
+  expect(screen.getByRole("button",{name:"核实保存结果"})).toBeEnabled();
+  expect(localStorage.getItem(key)).not.toBeNull();
+});
+
+it.each(["permission","materials"])("等待锁时手动交付条件变化停止原确认 %s",async change=>{
+  const {props,key}=manualFixture();
+  let enter!:()=>Promise<unknown>;
+  const entered=new Promise<void>(resolve=>{
+    navigator.locks.request=vi.fn((_key:string,_options:unknown,callback:(lock:object)=>Promise<unknown>)=>
+      new Promise((done,fail)=>{
+        enter=async()=>callback({}).then(done,fail);
+        resolve();
+      })) as unknown as LockManager["request"];
+  });
+  const view=render(<ProductImageDelivery {...props}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"继续原确认"}));
+  await entered;
+  view.rerender(<ProductImageDelivery {...props} canWrite={change!=="permission"}
+    materials={change==="materials" ? [] : props.materials}/>);
+  await act(async()=>{await enter()});
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+  expect(localStorage.getItem(key)).not.toBeNull();
+});
+
+it("迟到的恢复查询不能覆盖已确认文件", async()=>{
+  const {props,saved}=manualFixture();
+  const receipt={actionId:saved.actionId,manifest:{spec:props.spec.spec,files:saved.previewDigests.map(previewDigest=>({previewDigest}))}};
+  let finish!:(value:unknown)=>void;
+  api.readDelivery.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+  api.confirmDelivery.mockResolvedValueOnce({...receipt,state:"ready"});
+  render(<ProductImageDelivery {...props}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"继续原确认"}));
+  await screen.findByRole("button",{name:"下载三张图片"});
+  await act(async()=>finish({...receipt,state:"pending"}));
+  expect(screen.getByRole("button",{name:"下载三张图片"})).toBeEnabled();
 });

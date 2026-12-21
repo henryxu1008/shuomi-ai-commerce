@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useDeliveryStart } from "./use-delivery-start";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { ImageSetError, type ImageSetScope } from "@/lib/api/product-image-set";
 import { advanceDeliveryTask, closeDelivery, confirmDelivery, confirmDeliveryTask, downloadDelivery, planReusableDelivery, previewDeliveryImage, readDelivery, readDeliveryTask } from "@/lib/api/image-delivery";
 import {
-  deliveryBatchMaxFiles, deliveryBatchSpec, deliveryConfirmSchema,
+  deliveryBatchMaxFiles, deliveryBatchSpec, deliveryTemplateSpec, deliveryConfirmSchema,
   type DeliveryAvailability, type DeliveryConfirm, type DeliveryReceipt, type DeliveryReuseRequest, type DeliverySlot, type DeliverySource, type DeliveryTask,
 } from "@/lib/contracts/image-delivery";
 
@@ -51,6 +51,47 @@ function blankSlot(id: number): SlotDraft {
   return { id, material: "", operation: "direct", x: "0", y: "0", side: "", task: "" };
 }
 
+function recoverMaterial(slot:DeliverySlot,materials:MaterialOption[]) {
+  const found=materials.filter(({material})=>{
+    const original=slot.material;
+    if ("sourceId" in original) return "sourceId" in material && original.sourceId===material.sourceId;
+    if ("assetId" in original) return "assetId" in material && original.assetId===material.assetId &&
+      original.approvalActionId===material.approvalActionId;
+    if (!("candidate" in original) || !("candidate" in material)) return false;
+    const a=original.candidate,b=material.candidate;
+    return a.run_id===b.run_id && a.plan_revision===b.plan_revision && a.slot_id===b.slot_id &&
+      a.attempt===b.attempt && a.asset_id===b.asset_id && a.result_digest===b.result_digest;
+  });
+  if (found.length!==1 || materials.some(item=>item!==found[0] && item.id===found[0].id)) return;
+  return found[0];
+}
+
+function originalDraft(request:DeliveryConfirm,materials:MaterialOption[]) {
+  return request.slots.map((slot,index)=>{
+    const edit=slot.edit;
+    return {...blankSlot(index),material:recoverMaterial(slot,materials)?.id ?? "",operation:edit.operation,
+      ...(edit.operation==="crop"?{x:String(edit.x),y:String(edit.y),side:String(edit.side)}:{})};
+  });
+}
+
+function checkConfirmation(key:string, request:DeliveryConfirm) {
+  const raw=localStorage.getItem(key);
+  if (!raw || JSON.stringify(deliveryConfirmSchema.parse(JSON.parse(raw)))!==JSON.stringify(deliveryConfirmSchema.parse(request))) {
+    throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+  }
+}
+
+function checkedReceipt(key:string,request:DeliveryConfirm,receipt:DeliveryReceipt) {
+  checkConfirmation(key,request);
+  const spec="spec" in request ? request.spec : deliveryTemplateSpec;
+  if (receipt.actionId!==request.actionId || receipt.manifest.spec!==spec ||
+      receipt.manifest.files.length!==request.previewDigests.length ||
+      receipt.manifest.files.some((file,index)=>file.previewDigest!==request.previewDigests[index])) {
+    throw new ImageSetError("OUTCOME_UNKNOWN",503);
+  }
+  return receipt;
+}
+
 export function ProductImageDelivery({ scope, source, spec, canWrite, materials, tasks, onGeneration, guidedReuse = false, initialImageTaskId }: {
   scope: ImageSetScope;
   source: DeliverySource;
@@ -62,6 +103,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   initialImageTaskId?: string;
   onGeneration: (taskIds: string[], mode?: "whole-set") => void;
 }) {
+  const [request, setRequest] = useState<DeliveryConfirm>();
   const [manual, setManual] = useState(false);
   const [goalCount, setGoalCount] = useState("");
   const [basis, setBasis] = useState<DeliveryReuseRequest["basis"]>("originals");
@@ -71,31 +113,37 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [singleFill, setSingleFill] = useState(false);
   const scopedSingleFill = autoFill && spec.singleFillSupported && singleFill;
   const [autonomous, setAutonomous] = useState<Pick<DeliveryTask, "progress" | "plan" | "needsAttention">>();
-  const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual;
+  const guided = guidedReuse && (Boolean(spec.batchSpec) || Boolean(initialImageTaskId)) && !manual && !request;
   const [imageTaskId, setImageTaskId] = useState(initialImageTaskId);
   const [reviewRecorded, setReviewRecorded] = useState(false);
   const [submittedReview, setSubmittedReview] = useState(false);
   const [reviewChanged, setReviewChanged] = useState(false);
   const start = useDeliveryStart(scope, source, spec, canWrite);
   const startIntent = !initialImageTaskId && !imageTaskId ? start.input : undefined;
-  const [batch, setBatch] = useState(false);
+  const [selectBatch, setBatch] = useState(false);
+  const batch = request ? "spec" in request : selectBatch;
   const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
   const [batchDraft, setBatchDraft] = useState<SlotDraft[]>(() => [blankSlot(3)]);
   const nextSlot = useRef(4);
-  const draft = batch ? batchDraft : templateDraft;
+  const draft = request ? originalDraft(request, materials) : batch ? batchDraft : templateDraft;
+  const materialsMissing = !!request && draft.some(row=>!row.material);
   const setDraft = batch ? setBatchDraft : setTemplateDraft;
   const [previews, setPreviews] = useState<Preview[]>([]);
   const previewURLs = useRef<string[]>([]);
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [request, setRequest] = useState<DeliveryConfirm>();
   const [receipt, setReceipt] = useState<DeliveryReceipt>();
   const [error, setError] = useState("");
   const [lookupID, setLookupID] = useState("");
   const storageKey = JSON.stringify([scope.kind === "own_product" ? "own-product-image-delivery" : "product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
 
+  const currentManual=useRef({storageKey,canWrite,materials,spec});
+  useLayoutEffect(()=>{currentManual.current={storageKey,canWrite,materials,spec};});
+  const restoring=useRef<AbortController | null>(null);
+
   useEffect(() => {
     const controller = new AbortController();
+    restoring.current=controller;
     const stored = initialImageTaskId && !manual ? null : localStorage.getItem(storageKey);
     if (stored) {
       try {
@@ -106,11 +154,11 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
           const cached = parsed.data;
           queueMicrotask(() => { if (!controller.signal.aborted) setRequest(cached); });
           void readDelivery(scope, cached, controller.signal).then((data) => {
-            if (!controller.signal.aborted) setReceipt(data);
+            if (!controller.signal.aborted) setReceipt(checkedReceipt(storageKey,cached,data));
           }).catch(() => undefined);
         }
       } catch {
-        localStorage.removeItem(storageKey);
+        queueMicrotask(()=>{ if (!controller.signal.aborted) setError("本机记录无法读取，请按确认编号找回文件。"); });
       }
     }
     return () => {
@@ -154,6 +202,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
 
   async function execute(action: (signal: AbortSignal) => Promise<void>) {
     if (pending.current) return;
+    // A later explicit operation supersedes an outstanding restore read.
+    restoring.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -165,8 +215,6 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       const code = cause instanceof ImageSetError ? cause.code : "";
       if (code === "IMAGE_DELIVERY_PREVIEW_CHANGED" || code === "IMAGE_DELIVERY_BATCH_DISABLED") {
         clearPreview();
-        localStorage.removeItem(storageKey);
-        setRequest(undefined);
       }
       setError(errors[code] ?? "暂时无法完成图片操作，请重试。");
     } finally {
@@ -350,11 +398,42 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       });
       return;
     }
-    const next = { ...selectionBody, actionId: crypto.randomUUID(), previewDigests: previewsToReview };
-    void execute(async (signal) => {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      setRequest(next);
-      setReceipt(await confirmDelivery(scope, next, signal));
+    const next = deliveryConfirmSchema.parse({ ...selectionBody, actionId: crypto.randomUUID(), previewDigests: previewsToReview });
+    submitManual(next,"create");
+  }
+
+  function submitManual(saved:DeliveryConfirm, action:"create"|"repeat"|"close") {
+    if (!canWrite || (action==="repeat" && (materialsMissing || batch && !spec.batchSpec))) return;
+    void execute(async (signal)=>{
+      if (!navigator.locks) throw new ImageSetError("STORAGE_REQUIRED");
+      await navigator.locks.request(storageKey,{ifAvailable:true},async lock=>{
+        signal.throwIfAborted();
+        const latest=currentManual.current;
+        if (!lock || latest.storageKey!==storageKey || !latest.canWrite || !latest.spec.writeEnabled ||
+            (action!=="close" && (("spec" in saved && !latest.spec.batchSpec) ||
+              saved.slots.some(slot=>!recoverMaterial(slot,latest.materials))))) {
+          throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+        }
+        if (action==="create") {
+          if (localStorage.getItem(storageKey)!==null) throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
+          localStorage.setItem(storageKey,JSON.stringify(saved));
+          setRequest(saved);
+        }
+        checkConfirmation(storageKey,saved);
+        try {
+          const result=action==="close" ? await closeDelivery(scope,saved,signal) : await confirmDelivery(scope,saved,signal);
+          signal.throwIfAborted();
+          setReceipt(checkedReceipt(storageKey,saved,result));
+        } catch (cause) {
+          if (action==="create" && !signal.aborted && cause instanceof ImageSetError &&
+              (cause.code==="IMAGE_DELIVERY_PREVIEW_CHANGED" || cause.code==="IMAGE_DELIVERY_BATCH_DISABLED")) {
+            checkConfirmation(storageKey,saved);
+            localStorage.removeItem(storageKey);
+            setRequest(undefined);
+          }
+          throw cause;
+        }
+      });
     });
   }
 
@@ -378,7 +457,15 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }
 
   function startAgain() {
-    localStorage.removeItem(storageKey);
+    if (request) {
+      try {
+        checkConfirmation(storageKey,request);
+        localStorage.removeItem(storageKey);
+      } catch {
+        setError(errors.IMAGE_SELECTION_CHANGED);
+        return;
+      }
+    }
     setRequest(undefined);
     setReceipt(undefined);
     setReviewRecorded(false);
@@ -522,7 +609,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         {autonomous.progress === "ready" && canWrite && reviewedCount === autonomous.plan.requested &&
           <Button disabled={busy} onClick={confirm}>审核通过并准备下载</Button>}
       </div>}
-      {!autonomous && canWrite && !receipt && (!guided || requestedCount !== undefined) && <div className="grid gap-4 lg:grid-cols-3">
+      {awaiting && <p className="text-sm">原确认共 {draft.length} 张，按提交顺序显示。{materialsMissing && "无法核实原素材，请保留原确认并查询保存结果。"}</p>}
+      {!autonomous && (awaiting || (canWrite && !receipt && (!guided || requestedCount !== undefined))) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {
           const name = names[index];
           const chosen = materials.find((item) => item.id === row.material);
@@ -534,7 +622,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 update(index, { material: e.target.value, operation: option?.width === spec.width && option.height === spec.height ? "direct" : "pad",
                   x: "0", y: "0", side: option?.width && option.height ? String(Math.min(option.width, option.height)) : "", task: "" });
               }}>
-                <option value="">选择素材</option>
+                <option value="">{request ? "原素材不可用" : "选择素材"}</option>
                 {materials.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 {!batch && !initialImageTaskId && <option value="generate">生成图片</option>}
               </Select>
@@ -568,7 +656,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
                 </figure>}
               </div>
             </>}
-            {!guided && batch && <div className="flex flex-wrap gap-1">
+            {!guided && batch && !request && <div className="flex flex-wrap gap-1">
               <Button variant="outline" size="sm" aria-label={`上移第 ${index + 1} 张`} disabled={index === 0} onClick={() => move(index, index - 1)}>上移</Button>
               <Button variant="outline" size="sm" aria-label={`下移第 ${index + 1} 张`} disabled={index === draft.length - 1} onClick={() => move(index, index + 1)}>下移</Button>
               <Button variant="ghost" size="sm" aria-label={`移除第 ${index + 1} 张`} disabled={draft.length === 1} onClick={() => editDraft((current) => current.filter((item) => item.id !== row.id))}>移除</Button>
@@ -615,9 +703,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             ? <Button disabled={!editable} onClick={confirm}>确认交付文件</Button>
             : <Button disabled={!editable || !completeSelection} onClick={prepare}>准备所选图片</Button>)}
         {awaiting && <>
-          <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await readDelivery(scope, awaiting, signal)))}>核实保存结果</Button>
-          {canWrite && <Button disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await confirmDelivery(scope, awaiting, signal)))}>继续原确认</Button>}
-          {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={() => void execute(async (signal) => setReceipt(await closeDelivery(scope, awaiting, signal)))}>取消这次确认</Button>}
+          <Button variant="outline" disabled={busy} onClick={() => void execute(async signal => {
+            const data=await readDelivery(scope,awaiting,signal);
+            signal.throwIfAborted();
+            setReceipt(checkedReceipt(storageKey,awaiting,data));
+          })}>核实保存结果</Button>
+          {canWrite && !materialsMissing && (!batch || spec.batchSpec) && <Button disabled={busy} onClick={()=>submitManual(awaiting,"repeat")}>继续原确认</Button>}
+          {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={()=>submitManual(awaiting,"close")}>取消这次确认</Button>}
         </>}
         {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载{batchReceipt ? " " : ""}{deliveredImages}</Button>}
         {receipt && !awaiting && (!initialImageTaskId || manual) && <Button variant="outline" disabled={busy} onClick={startAgain}>{canWrite ? "返回选材" : "返回查找"}</Button>}
