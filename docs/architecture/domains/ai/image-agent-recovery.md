@@ -322,6 +322,9 @@ Agent planning, automatic repair, database blobs, PVC storage, synchronous objec
 
 ## 15. Release-authority and drain addendum (round-4 design correction)
 
+> Historical Kubernetes release mechanics (including §16), not a deployable path. The manifests, apply helpers, and cluster canary have been retired. For current image builds and their no-deploy boundary see [application image build](../../../operations/application-image-build.md). The running application’s effect and recovery contracts are unchanged.
+
+
 Historical original rollout evidence only; the old raw/manual worker deployment and drain instructions below are not current executable authority. Follow current release authority and #994/#1001 retirement scope; no old infrastructure is recreated. Preserve the security intent (least privilege, separation, fail-closed proof) without reintroducing the old release path.
 
 Repository text and shell regexes are not a production authorization boundary.

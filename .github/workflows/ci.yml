@@ -138,11 +138,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify OIDC, workflow, and RBAC authority
-        run: scripts/verify-listingkit-release-authority-policy.sh
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
 
-      - name: Verify image-agent canary precedes production worker rollout
-        run: scripts/tests/listingkit-image-agent-canary-order-test.sh
+      - name: Verify retired API and UI release paths still fail closed
+        run: go test -count=1 ./tests/listingkit_production_release_authority_test.go
 
   backend:
     name: Backend Checks

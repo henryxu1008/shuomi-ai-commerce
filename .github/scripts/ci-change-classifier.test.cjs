@@ -103,19 +103,8 @@ test("code-health document rename preserves its dedicated policy check", () => {
 test("release policy and workflow changes run their Go-owned contract tests", () => {
   for (const changedPath of [
     ".github/workflows/listingkit-deploy.yml",
-    "policy/listingkit-release-authority/rules.yaml",
-  ]) {
-    const result = classifyChangedPaths([changedPath]);
-    assert.equal(result.release_authority, true, changedPath);
-    assert.equal(result.backend, true, changedPath);
-    assert.equal(result.frontend, false, changedPath);
-  }
-});
-
-test("workbench release documentation and manifests run release plus backend contracts", () => {
-  for (const changedPath of [
-    "deployments/kubernetes/listingkit-workbench/README.md",
-    "deployments/kubernetes/listingkit-workbench/base/image-agent-temporal-worker-deployment.yaml",
+    "tests/listingkit_production_release_authority_test.go",
+    "scripts/build-push-deploy-listingkit-workbench.ps1",
   ]) {
     const result = classifyChangedPaths([changedPath]);
     assert.equal(result.release_authority, true, changedPath);
@@ -150,7 +139,7 @@ test("a document in a mixed PR keeps the affected runtime checks", () => {
   const docsOnly = classifyChangedPaths(docs);
   assert.ok(Object.values(docsOnly).every((selected) => selected === false));
   for (const changedPath of ["go.mod", "internal/app/httpapi/server_auth.go", "web/listingkit-ui/pnpm-lock.yaml",
-    "policy/listingkit-release-authority/rules.yaml", "Makefile", "deployments/docker/Dockerfile.product-listing-api"]) {
+    "tests/listingkit_production_release_authority_test.go", "Makefile", "deployments/docker/Dockerfile.product-listing-api"]) {
     assert.deepEqual(classifyChangedPaths([...docs, changedPath]), classifyChangedPaths([changedPath]), changedPath);
     assert.ok(Object.values(classifyChangedPaths([changedPath])).some(Boolean), changedPath);
   }
