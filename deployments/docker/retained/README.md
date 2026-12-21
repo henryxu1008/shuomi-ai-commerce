@@ -44,7 +44,10 @@ go build -trimpath -o retained-entry ./deployments/docker/retained/entry
 ~~~powershell
 go test ./deployments/docker/retained/...
 python -B -m unittest discover -s deployments/docker/retained -p 'test_*.py'
+go test -tags integration ./deployments/docker/retained/entry -run '^Test(ListingAttempt|PreparationBatch)StartupGuardPostgres$'
 ~~~
+
+PostgreSQL 测试使用独立临时容器，验证刊登终态及已取消准备批次的子项、计数与不明活动判断。
 
 真正的冷启动试验使用无外网的独立内层 Docker 守护进程。显式传入本机 Docker context、和本机 Engine 版本一致的 Linux 工具目录、已缓存的 glibc 镜像和测试镜像。工具目录需要 `docker`、`dockerd`、`containerd`、`containerd-shim-runc-v2`、`runc`、`docker-init` 和 `docker-proxy`。在 Docker Desktop 上可以从已经安装的同版本 ISO 提取这些文件。依赖可以从本机 Go 缓存构建，试验不会拉取镜像或触碰现役实例。
 

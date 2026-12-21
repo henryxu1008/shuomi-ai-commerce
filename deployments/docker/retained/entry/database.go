@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 )
 
@@ -117,16 +118,51 @@ func checkListingAttempts(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
+func checkPreparationBatches(ctx context.Context, tx pgx.Tx) error {
+	// Unknown is terminal for display and progress, but it is not evidence
+	// that a cancelled operation drained without unverified external effects.
+	definiteItems := []string{
+		preparation.ItemSucceeded, preparation.ItemMissing, preparation.ItemReview,
+		preparation.ItemDenied, preparation.ItemFailed, preparation.ItemCancelled,
+	}
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+	    SELECT 1 FROM public.listing_preparation_operations op
+	    WHERE (
+	        op.status = $1 OR (
+	            op.status = $2 AND op.execution IN ('pending', 'started')
+	            AND op.item_count > 0 AND op.completed_count = op.item_count
+	            AND (
+	                SELECT count(*) = op.item_count
+	                  AND bool_and((item.member_id = op.member_id AND item.status = ANY($3::text[])) IS TRUE)
+	                FROM public.listing_preparation_operation_items item
+	                WHERE item.organization_id = op.organization_id
+	                  AND item.actor_id = op.actor_id AND item.operation_id = op.id
+	            )
+	        )
+	    ) IS NOT TRUE
+	)`, preparation.OperationCompleted, preparation.OperationCancelled, definiteItems).Scan(&pending)
+	if err != nil {
+		return errors.New("listing preparation guard unavailable")
+	}
+	if pending {
+		return errors.New("listing preparation has unfinished work")
+	}
+	return nil
+}
+
 func (c trialConfig) checkDatabases(ctx context.Context, a appPolicy) error {
 	if err := c.ProductAcquisitionDatabase.check(ctx, a.Databases.Acquisition, "source_acquisition_runtime", a.DatabasePort, func(tx pgx.Tx) error {
-		if err := requireVisible(ctx, tx, "SELECT NOT row_security_active('public.listing_submission_execution_attempts') AND NOT row_security_active('public.listing_preparation_operations') AND NOT row_security_active('public.product_acquisition_operations') AND NOT row_security_active('public.product_acquisition_charge_intents')", "listing and acquisition"); err != nil {
+		if err := requireVisible(ctx, tx, "SELECT NOT row_security_active('public.listing_submission_execution_attempts') AND NOT row_security_active('public.listing_preparation_operations') AND NOT row_security_active('public.listing_preparation_operation_items') AND NOT row_security_active('public.product_acquisition_operations') AND NOT row_security_active('public.product_acquisition_charge_intents')", "listing and acquisition"); err != nil {
 			return err
 		}
 		if err := checkListingAttempts(ctx, tx); err != nil {
 			return err
 		}
+		if err := checkPreparationBatches(ctx, tx); err != nil {
+			return err
+		}
 		return noRows(ctx, tx, "listing and acquisition",
-			"SELECT count(*) FROM public.listing_preparation_operations WHERE status<>'completed'",
 			"SELECT count(*) FROM public.product_acquisition_operations WHERE state NOT IN ('published','failed')",
 			"SELECT count(*) FROM public.product_acquisition_charge_intents WHERE terminal_kind=''")
 	}); err != nil {
