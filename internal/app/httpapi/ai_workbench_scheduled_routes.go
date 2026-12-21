@@ -23,6 +23,7 @@ func aiWorkbenchScheduleRoutes(a *aiWorkbenchApplication) []httproute.Descriptor
 	for _, spec := range []struct{ method, path, action, permission string }{
 		{http.MethodGet, workbenchScheduleBase + "/availability", "availability", authz.PermissionWorkbenchTaskRead},
 		{http.MethodGet, workbenchScheduleBase, "list", authz.PermissionWorkbenchTaskRead},
+		{http.MethodPost, workbenchScheduleBase + "/receipt", "receipt", authz.PermissionWorkbenchTaskRead},
 		{http.MethodPost, workbenchScheduleBase + "/quote", "quote", authz.PermissionWorkbenchAgentUse},
 		{http.MethodPost, workbenchScheduleBase, "create", authz.PermissionWorkbenchAgentUse},
 		{http.MethodGet, workbenchScheduleBase + "/:schedule_id", "read", authz.PermissionWorkbenchTaskRead},
@@ -56,6 +57,10 @@ func aiWorkbenchScheduleRoutes(a *aiWorkbenchApplication) []httproute.Descriptor
 				content := a.schedules != nil && a.contentSchedulesEnabled()
 				enabled := content || a.dailyReportReady()
 				workbenchReply(c, 200, gin.H{"enabled": enabled, "ready": enabled && a.schedules.Ready(), "contentEnabled": content, "storeDailyReportEnabled": a.dailyReportReady()})
+				return
+			}
+			if spec.action == "receipt" {
+				a.readScheduledReceipt(c, ctx, owner)
 				return
 			}
 			if a.schedules == nil {
@@ -120,13 +125,86 @@ func aiWorkbenchScheduleRoutes(a *aiWorkbenchApplication) []httproute.Descriptor
 	return routes
 }
 
+type scheduledControlInput struct {
+	Changes          *scheduledChanges         `json:"changes,omitempty"`
+	ExpectedRevision string                    `json:"expectedRevision"`
+	Rule             *aiworkbench.ScheduleRule `json:"rule,omitempty"`
+	Confirmation     string                    `json:"confirmation,omitempty"`
+}
+
+func (body scheduledControlInput) receiptIdentity(action string) (int64, string, error) {
+	revision, err := strconv.ParseInt(body.ExpectedRevision, 10, 63)
+	if err != nil || revision < 1 || strconv.FormatInt(revision, 10) != body.ExpectedRevision || (action == "edit") != (body.Rule != nil) || action != "edit" && (body.Confirmation != "" || body.Changes != nil) {
+		return 0, "", aiworkbench.ErrInvalid
+	}
+	commandConfirmation := body.Confirmation
+	if body.Changes != nil {
+		commandConfirmation = scheduledHash(body)
+	}
+	return revision, commandConfirmation, nil
+}
+
+func scheduledCreateID(owner aiworkbench.Scope, key string) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("workbench-scheduled-plan\x1f"+owner.OrganizationID+"\x1f"+owner.ActorID+"\x1f"+key)).String()
+}
+
+// Read the exact immutable command receipt. Unlike a save replay this must not
+// refresh registration, dispatch work or create a rejection for a missing key.
+// As for a quote, send the private plan inputs in the body, never in the URL.
+func (a *aiWorkbenchApplication) readScheduledReceipt(c *gin.Context, ctx context.Context, owner aiworkbench.Scope) {
+	var query struct {
+		Action  string                 `json:"action"`
+		PlanID  string                 `json:"planId,omitempty"`
+		Create  *scheduledInput        `json:"create,omitempty"`
+		Control *scheduledControlInput `json:"control,omitempty"`
+	}
+	key, err := workbenchKey(c)
+	if err != nil || c.Request.URL.RawQuery != "" || workbenchJSONLimit(c, &query, (16<<10)+256) != nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	var plan aiworkbench.ScheduledPlan
+	var found bool
+	switch query.Action {
+	case "create":
+		if query.Create == nil || query.Control != nil || query.PlanID != "" || query.Create.ScheduleID != "" || query.Create.ExpectedRevision != "" {
+			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+			return
+		}
+		plan, found, err = a.store.ReadScheduledCreateReceipt(ctx, owner, scheduledCreateID(owner, key), key, scheduledHash(*query.Create))
+	case "edit", "pause", "resume", "close", "delete":
+		if query.Control == nil || query.Create != nil || !acquisitionHTTPUUID(query.PlanID) {
+			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+			return
+		}
+		revision, confirmation, e := query.Control.receiptIdentity(query.Action)
+		if e != nil {
+			writeAIWorkbenchError(c, e)
+			return
+		}
+		plan, found, err = a.store.ReadScheduledControlReceipt(ctx, owner, query.PlanID, key, revision, query.Action, query.Control.Rule, confirmation)
+	default:
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	reply := gin.H{"key": key, "action": query.Action, "found": found}
+	if found {
+		reply["planId"] = plan.ID
+	}
+	workbenchReply(c, http.StatusOK, reply)
+}
+
 func (a *aiWorkbenchApplication) createScheduled(c *gin.Context, ctx context.Context, owner aiworkbench.Scope, input scheduledInput) {
 	key, err := workbenchKey(c)
 	if err != nil || input.ScheduleID != "" || input.ExpectedRevision != "" {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte("workbench-scheduled-plan\x1f"+owner.OrganizationID+"\x1f"+owner.ActorID+"\x1f"+key)).String()
+	id := scheduledCreateID(owner, key)
 	fingerprint := scheduledHash(input)
 	plan, err := a.store.ReadScheduledPlan(ctx, owner, id)
 	if err == nil {
@@ -221,24 +299,15 @@ func (a *aiWorkbenchApplication) changeScheduled(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	var body struct {
-		Changes          *scheduledChanges         `json:"changes,omitempty"`
-		ExpectedRevision string                    `json:"expectedRevision"`
-		Rule             *aiworkbench.ScheduleRule `json:"rule,omitempty"`
-		Confirmation     string                    `json:"confirmation,omitempty"`
-	}
+	var body scheduledControlInput
 	if err = workbenchJSON(c, &body); err != nil {
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	revision, err := strconv.ParseInt(body.ExpectedRevision, 10, 63)
-	if err != nil || revision < 1 || strconv.FormatInt(revision, 10) != body.ExpectedRevision || (action == "edit") != (body.Rule != nil) || action != "edit" && (body.Confirmation != "" || body.Changes != nil) {
-		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+	revision, commandConfirmation, err := body.receiptIdentity(action)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
 		return
-	}
-	commandConfirmation := body.Confirmation
-	if body.Changes != nil {
-		commandConfirmation = scheduledHash(body)
 	}
 	if saved, found, err := a.store.ReadScheduledControlReceipt(ctx, owner, plan.ID, key, revision, action, body.Rule, commandConfirmation); err != nil {
 		writeAIWorkbenchError(c, err)

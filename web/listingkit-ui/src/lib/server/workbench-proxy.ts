@@ -13,7 +13,7 @@ import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequest
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
-import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
@@ -371,7 +371,7 @@ const workbenchRouteAllowlist = [
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-restore-copy"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
-    ["POST","schedule-quote"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
+    ["POST","schedule-quote"],["POST","schedule-receipt"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
   ] as const).map(([method, name]) => routeDefinition(method, `ai-${name}`, `ai-${name}`,
     path => aiWorkbenchPath(method, path) === name ? path.join("/") : null)),
   routeDefinition("POST", "browser-capture-create", "product-acquisition", (path) =>
@@ -831,7 +831,7 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","schedule-create","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -855,7 +855,8 @@ export async function buildWorkbenchUpstreamRequest(
               : action === "own-intake-save" || action === "own-intake-shopify-preview" ? maximumOwnIntakeWire
               : action === "project-plan-generate" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
-              : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024 : 16 * 1024;
+              : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024
+              : action === "schedule-receipt" ? 16 * 1024 + 256 : 16 * 1024;
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
@@ -872,6 +873,7 @@ export async function buildWorkbenchUpstreamRequest(
               : action === "skill-authoring-save" ? aiTitleSkillDraft
               : action === "skill-authoring-validate" ? aiAuthoringValidation
 
+              : action === "schedule-receipt" ? aiScheduleReceiptInput
               : action==="schedule-quote"||action==="schedule-create"?aiScheduleInput:action==="schedule-edit"?aiScheduleEdit:action.startsWith("schedule-")?aiScheduleControl:action === "conversation-create" ? aiCreateBody : action === "message" ? aiMessageBody : action === "store-route" ? aiStoreRouteBody : action === "store-overview" ? aiStoreOverviewBody : action === "conversation-metadata" ? aiMetadataBody : aiResumeBody;
             const valid = schema.safeParse(parsed?.payload);
             if (!parsed || !valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
@@ -1284,7 +1286,7 @@ export async function buildWorkbenchUpstreamRequest(
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
       (supplyContract && route.requestContract!=="supply-prepare-walmart-copy-review" && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
       route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" || route.requestContract === "collection-save-adopted-shein-draft" ||
-      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-message-listing-delivery") ||
+      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
       (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read")) ||

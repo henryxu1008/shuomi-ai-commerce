@@ -72,6 +72,10 @@ func testScheduledHTTPManagement(t *testing.T, w *aiWorkbenchApplication, deps r
 	require.Equal(t, "UNKNOWN", saved.Plan.RegistrationState)
 	require.NotEqual(t, "ACTIVE", saved.Plan.State)
 	backend.failed = false
+	beforeLookup := backend.calls
+	check := call("POST", workbenchScheduleBase+"/receipt", key, map[string]any{"action": "create", "create": input}, 200)
+	require.Contains(t, string(check), saved.Plan.ID)
+	require.Equal(t, beforeLookup, backend.calls, "reading a saved receipt must not retry Temporal registration")
 	require.NoError(t, json.Unmarshal(call("POST", workbenchScheduleBase, key, input, 200), &saved))
 	require.Equal(t, "ACTIVE", saved.Plan.State)
 	previous := backend.calls

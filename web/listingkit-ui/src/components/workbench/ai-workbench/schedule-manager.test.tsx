@@ -25,6 +25,7 @@ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true
 Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
 function mount(){return render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><ScheduleManager scope={scope} authorizationKey="roles" canUse onBack={vi.fn()}/></QueryClientProvider>)}
 beforeEach(()=>{cleanup();sessionStorage.clear();window.history.replaceState(null,"","/?view=schedules");request.mockReset();request.mockImplementation(async input=>{
+ if(input.route==="schedule-receipt")return {key:input.key,action:(input.body as {action:string}).action,found:false} as never;
  if(input.route==="schedule-availability")return {enabled:true,ready:true,storeDailyReportEnabled:true} as never;
  if(input.route==="schedule-list")return {plans:[plan],next:""} as never;
  if(input.route==="schedule-read")return {plan} as never;
@@ -126,13 +127,16 @@ it("restores an uncertain pause after reload and retries the exact original vers
  mount();await screen.findByRole("heading",{name:"上次操作结果待核实"});
  expect(screen.getByRole("button",{name:"创建定时任务"})).toBeDisabled();
  request.mockImplementation(async input=>{
+  if(input.route==="schedule-receipt")return {key:id,action:"pause",found:false} as never;
   if(input.route==="schedule-pause"){expect(input.key).toBe(id);expect(input.body).toEqual({expectedRevision:"2"});return {plan:{...plan,state:"PAUSED"},planSaved:true} as never;}
   if(input.route==="schedule-availability")return {enabled:true,ready:true,storeDailyReportEnabled:true} as never;
   if(input.route==="schedule-list")return {plans:[plan],next:""} as never;
-  if(input.route==="schedule-read")return {plan:{...plan,state:"PAUSED"}} as never;
+  if(input.route==="schedule-read")return {plan:writes().length?{...plan,state:"PAUSED"}:plan} as never;
   return {occurrences:[],next:""} as never;
  });
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(writes()).toEqual([]);
+ await userEvent.click(await screen.findByRole("button",{name:"继续暂停原计划"}));
  await screen.findByRole("button",{name:"恢复未来执行"});expect(sessionStorage.getItem(storageKey)).toBeNull();
 });
 it("recovers an uncertain deletion with the same key after reload without losing the original command",async()=>{
@@ -148,9 +152,13 @@ it("recovers an uncertain deletion with the same key after reload without losing
   return current(input);
  });
  mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ expect(tries).toBe(0);
+ await userEvent.click(await screen.findByRole("button",{name:"继续删除原计划"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());
  expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(command);
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(tries).toBe(1);
+ await userEvent.click(await screen.findByRole("button",{name:"继续删除原计划"}));
  await screen.findByText("计划已删除，已有结果和执行记录仍保留。");expect(sessionStorage.getItem(storageKey)).toBeNull();expect(tries).toBe(2);
 });
 it.each(["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE","DEADLINE_EXCEEDED","TASK_OUTCOME_UNKNOWN"])("keeps the original command when %s cannot prove rejection",async code=>{
@@ -162,6 +170,8 @@ it.each(["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE","DEADLINE_EXCEEDED","TASK_OU
  await screen.findByRole("heading",{name:"上次操作结果待核实"});
  const saved=JSON.parse(sessionStorage.getItem(storageKey)!);expect(saved.body).toEqual({expectedRevision:"2"});
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(writes()).toHaveLength(1);
+ await userEvent.click(await screen.findByRole("button",{name:"继续暂停原计划"}));
  await waitFor(()=>expect(request.mock.calls.filter(([i])=>i.route==="schedule-pause")).toHaveLength(2));
  const sends=request.mock.calls.filter(([i])=>i.route==="schedule-pause");expect(sends[0][0].key).toBe(sends[1][0].key);
 });
@@ -178,7 +188,7 @@ it("retains an earlier unknown create through a later permission failure",async(
  const body={proposalId:id,rule:{frequency:"once",timeZone:"UTC",atUtc:"2030-11-20T00:00:00Z",hour:0,minute:0,weekday:0},maxOccurrences:"1",confirmation:"a".repeat(64)};
  const command={action:"create",path:"schedules",key:id,body};sessionStorage.setItem(storageKey,JSON.stringify(command));
  const current=request.getMockImplementation()!;let tries=0;
- request.mockImplementation(async input=>{if(input.route==="schedule-create"){expect(input.key).toBe(id);expect(input.body).toEqual(body);if(++tries===1)throw new AIWorkbenchError("FORBIDDEN");return {plan,planSaved:true} as never;}return current(input)});
+ request.mockImplementation(async input=>{if(input.route==="schedule-receipt"){expect(input.key).toBe(id);expect(input.body).toEqual({action:"create",create:body});if(++tries===1)throw new AIWorkbenchError("FORBIDDEN");return {found:true,action:"create",key:id,planId:id} as never;}return current(input)});
  mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(command);
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));await screen.findByRole("button",{name:"暂停未来执行"});expect(tries).toBe(2);expect(sessionStorage.getItem(storageKey)).toBeNull();
@@ -187,7 +197,7 @@ it("retires an unknown command only after an authoritative durable rejection",as
  const body={proposalId:id,rule:{frequency:"once",timeZone:"UTC",atUtc:"2020-11-20T00:00:00Z",hour:0,minute:0,weekday:0},maxOccurrences:"1",confirmation:"a".repeat(64)};
  const command={action:"create",path:"schedules",key:id,body};sessionStorage.setItem(storageKey,JSON.stringify(command));
  const current=request.getMockImplementation()!;let tries=0;
- request.mockImplementation(async input=>{if(input.route==="schedule-create")throw ++tries===1?new AIWorkbenchError("INVALID_REQUEST"):new AIWorkbenchError("SCHEDULE_COMMAND_REJECTED",undefined,undefined,false);return current(input)});
+ request.mockImplementation(async input=>{if(input.route==="schedule-receipt")throw ++tries===1?new AIWorkbenchError("INVALID_REQUEST"):new AIWorkbenchError("SCHEDULE_COMMAND_REJECTED",undefined,undefined,false);return current(input)});
  mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());expect(sessionStorage.getItem(storageKey)).not.toBeNull();
  await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));await waitFor(()=>expect(screen.queryByRole("heading",{name:"上次操作结果待核实"})).toBeNull());
  expect(sessionStorage.getItem(storageKey)).toBeNull();expect(screen.getByRole("button",{name:"创建定时任务"})).toBeEnabled();
@@ -364,4 +374,132 @@ it("does not read recent execution facts when the plan details are unavailable",
  request.mockImplementation(async input=>input.route==="schedule-list"?{plans:[{...dailyPlan,detailsAvailable:false,goalSummary:undefined,storeName:undefined}],next:""} as never:current(input));
  mount();expect(await screen.findByText("当前不可查看")).toBeVisible();
  expect(request.mock.calls.some(([input])=>input.route==="schedule-history")).toBe(false);
+});
+
+const otherID="22222222-2222-4222-8222-222222222222";
+const deletion={action:"delete",path:`schedules/${id}/delete`,key:otherID,body:{expectedRevision:"2"}};
+const writes=()=>request.mock.calls.map(([input])=>input).filter(input=>input.method!=="GET"&&input.path!=="schedules/receipt"&&input.path!=="schedules/quote");
+function restore(command:object=deletion){sessionStorage.setItem(storageKey,JSON.stringify(command));}
+it.each([true,false])("only reads a pending deletion of A while looking at B (canUse=%s)",async canUse=>{
+ restore();
+ window.history.replaceState(null,"",`/?view=schedules&schedule_id=${otherID}`);
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>{
+  if(input.route==="schedule-read"&&input.path===`schedules/${otherID}`)return {plan:{...plan,id:otherID,goalSummary:"另一份任务"}} as never;
+  if(input.path==="schedules/receipt")return {action:"delete",found:false,key:otherID} as never;
+  return current(input);
+ });
+ render(<QueryClientProvider client={new QueryClient()}><ScheduleManager scope={scope} authorizationKey="roles" canUse={canUse} onBack={vi.fn()}/></QueryClientProvider>);
+ await screen.findByRole("heading",{name:"另一份任务"});
+ await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ expect(writes()).toEqual([]);
+ expect(request.mock.calls.find(([input])=>input.path==="schedules/receipt")?.[0]).toMatchObject({key:otherID,body:{action:"delete",planId:id,control:deletion.body}});
+ await screen.findByRole("heading",{name:plan.goalSummary});
+ expect(screen.queryByRole("heading",{name:"另一份任务"})).toBeNull();
+ expect(screen.getByRole("region",{name:"原操作"})).toHaveTextContent(id);
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(deletion);
+ if(canUse)expect(await screen.findByRole("button",{name:"继续删除原计划"})).toBeEnabled();
+ else expect(screen.queryByRole("button",{name:"继续删除原计划"})).toBeNull();
+ expect(writes()).toEqual([]);
+});
+it.each(["delete","close","pause","resume","edit","create"])("resolves a committed %s only by matching receipt",async action=>{
+ const target=action==="create"?"schedules":action==="edit"?`schedules/${id}`:`schedules/${id}/${action}`;
+ const detail={rule:dailyPlan.rule,confirmation:"a".repeat(64)};
+ const body=action==="edit"?{...detail,expectedRevision:"2",changes:{report:dailyPlan.report,maxOccurrences:"3"}}:action==="create"?{...detail,kind:dailyPlan.kind,report:dailyPlan.report,maxOccurrences:"3"}:deletion.body;
+ restore({...deletion,path:target,action,body});
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>input.path==="schedules/receipt"?{action,found:true,key:otherID,planId:id} as never:current(input));
+ mount();
+ await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ expect(writes()).toEqual([]);
+ expect(request.mock.calls.find(([input])=>input.path==="schedules/receipt")?.[0]).toMatchObject({key:otherID,body:action==="create"?{action,create:body}:{action,planId:id,control:body}});
+ await waitFor(()=>expect(sessionStorage.getItem(storageKey)).toBeNull());
+});
+it.each([{id:otherID},{revision:"3"},{deleted:true},{detailsAvailable:false}])("cannot continue a deletion with changed or unavailable facts %j",async patch=>{
+ restore();
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>input.path==="schedules/receipt"?{action:"delete",key:otherID,found:false} as never:input.route==="schedule-read"?{plan:{...plan,...patch}} as never:current(input));
+ mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(request.mock.calls.some(([input])=>input.path===`schedules/${id}`)).toBe(true));
+ expect(screen.queryByRole("button",{name:"继续删除原计划"})).toBeNull();
+ expect(writes()).toEqual([]);
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(deletion);
+});
+it.each([{key:id},{planId:otherID},{action:"pause"}])("retains a command when the receipt does not match %j",async patch=>{
+ restore();
+ const current=request.getMockImplementation()!;
+ request.mockImplementation(async input=>input.path==="schedules/receipt"?{action:"delete",key:otherID,found:true,planId:id,...patch} as never:current(input));
+ mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("alert");
+ expect(writes()).toEqual([]);
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(deletion);
+ expect(screen.queryByRole("button",{name:"继续删除原计划"})).toBeNull();
+});
+it("does not release a different command when the old receipt arrives late",async()=>{
+ restore();
+ const current=request.getMockImplementation()!;
+ let resolve!:()=>void;
+ const gate=new Promise<void>(finish=>{resolve=finish;});
+ request.mockImplementation(async input=>{
+  if(input.path!=="schedules/receipt")return current(input);
+  await gate;return {action:"delete",key:otherID,found:true,planId:id} as never;
+ });
+ mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ const replacement={...deletion,key:id};
+ restore(replacement);resolve();
+ await screen.findByRole("alert");
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(replacement);
+ expect(writes()).toEqual([]);
+});
+it.each(["create","edit"] as const)("offers explicit %s continuation only after the original quote is matched",async action=>{
+ const settings={rule:dailyPlan.rule,confirmation:"a".repeat(64)};
+ const target={report:dailyPlan.report,maxOccurrences:"3"};
+ const body=action==="edit"?{...settings,expectedRevision:"2",changes:target}:{...settings,...target,kind:dailyPlan.kind,sourceScheduleId:id};
+ const path=action==="edit"?"schedules/"+id:"schedules";
+ restore({action,path,key:otherID,body});
+ const current=request.getMockImplementation()!;
+ let changed=true;
+ request.mockImplementation(async input=>{
+  if(input.route==="schedule-read")return {plan:dailyPlan} as never;
+  if(input.route==="schedule-quote")return {...dailyPlan,nextAt:"2030-11-20T01:00:00Z",confirmation:changed?"b".repeat(64):settings.confirmation} as never;
+  if(input.route==="schedule-"+action)return {plan:dailyPlan,planSaved:true} as never;
+  return current(input);
+ });
+ const name=action==="edit"?"继续保存原修改":"继续创建原计划";
+ mount();await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("alert");
+ expect(screen.queryByRole("button",{name})).toBeNull();
+ expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+ changed=false;
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ const button=await screen.findByRole("button",{name});
+ expect(within(screen.getByRole("region",{name:"原操作"})).getByText("日报合成店 · 店铺经营日报",{selector:"p:not(details p)"})).toBeVisible();
+ expect(writes()).toEqual([]);
+ await userEvent.click(button);
+ expect(writes()).toHaveLength(1);
+ expect(writes()[0]).toMatchObject({key:otherID,path,body});
+});
+it("requires a new lookup after write access is removed",async()=>{
+ restore();
+ const client=new QueryClient();
+ const view=(canUse:boolean)=><QueryClientProvider client={client}><ScheduleManager scope={scope} authorizationKey="roles" canUse={canUse} onBack={vi.fn()}/></QueryClientProvider>;
+ const page=render(view(true));
+ await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("button",{name:"继续删除原计划"});
+ page.rerender(view(false));
+ await screen.findByRole("button",{name:"核实原操作"});
+ expect(screen.queryByRole("button",{name:"继续删除原计划"})).toBeNull();
+ expect(writes()).toEqual([]);
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(deletion);
+});
+it("will not resend a stale command after another request replaced it",async()=>{
+ restore();mount();
+ await userEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ const retry=await screen.findByRole("button",{name:"继续删除原计划"});
+ const replacement={...deletion,key:id};
+ restore(replacement);
+ await userEvent.click(retry);
+ await screen.findByRole("alert");
+ expect(writes()).toEqual([]);
+ expect(JSON.parse(sessionStorage.getItem(storageKey)!)).toEqual(replacement);
 });

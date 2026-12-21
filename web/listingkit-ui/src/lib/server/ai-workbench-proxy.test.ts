@@ -44,6 +44,29 @@ describe("AI Workbench BFF boundary", () => {
     expect(await send(params,[...base,id,"start"])).toBeInstanceOf(Response);
   });
 
+  it("binds a schedule receipt read to its complete original command, key and response",async()=>{
+    const parts=["schedules","receipt"];
+    const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/schedules/receipt",{
+      method:"POST",headers:{...scope,Origin:"http://localhost","Idempotency-Key":key,"Content-Type":"application/json"},body:JSON.stringify(body),
+    }),parts,"server-token","user-a");
+    const lookup={action:"delete",planId:id,control:{expectedRevision:"2"}};
+    const read=await send(lookup);
+    expect(read).not.toBeInstanceOf(Response);
+    if(!(read instanceof Response)){
+      expect(read.url).toContain("/schedules/receipt");
+      expect(JSON.parse(String(read.init.body))).toEqual(lookup);
+      expect(new Headers(read.init.headers).get("Idempotency-Key")).toBe(id);
+      const reply=(body:object)=>buildWorkbenchBrowserResponse(Response.json(body),read.responseContract);
+      const saved={action:"delete",planId:id,key:id,found:true};
+      expect(await (await reply(saved)).json()).toEqual(saved);
+      expect((await reply({...saved,planId:undefined})).status).not.toBe(200);
+      expect((await reply({...saved,found:false})).status).not.toBe(200);
+    }
+    expect(await send(lookup,"")).toBeInstanceOf(Response);
+    for(const fields of [{action:"create"},{action:"edit"},{planId:undefined},{control:{expectedRevision:"0"}},{create:{}}])
+      expect(await send({...lookup,...fields})).toBeInstanceOf(Response);
+  });
+
   it("forwards the exact copy restoration intent and never forwards proposed copy",async()=>{
     const parts=["tasks",id,"restore-copy"];
     const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{
