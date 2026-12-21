@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -404,8 +405,13 @@ func sameExecutionEvidence(left, right *ExecutionEvidence) bool {
 	return *left == *right
 }
 
+// TerminalExecutionStatuses returns the outcomes that have completed an execution attempt.
+func TerminalExecutionStatuses() []ExecutionStatus {
+	return []ExecutionStatus{ExecutionSucceeded, ExecutionFailedDefinitive, ExecutionCancelled, ExecutionNotSent}
+}
+
 func isExecutionTerminal(status ExecutionStatus) bool {
-	return status == ExecutionSucceeded || status == ExecutionFailedDefinitive || status == ExecutionCancelled || status == ExecutionNotSent
+	return slices.Contains(TerminalExecutionStatuses(), status)
 }
 
 func validUnknownReason(reason UnknownReason) bool {

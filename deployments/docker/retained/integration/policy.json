@@ -1,0 +1,14 @@
+{
+  "profiles": {
+    "backend": {
+      "checks": [
+        {"kind": "http", "url": "http://127.0.0.1:8085/api/v1/account/profile", "status": 401}
+      ]
+    },
+    "frontend": {
+      "checks": [
+        {"kind": "http", "url": "http://127.0.0.1:8086/ready", "status": 200}
+      ]
+    }
+  }
+}

@@ -73,6 +73,10 @@ network namespace, commands and named volumes. Never run `down -v`, old
 initializers or generic prune as part of image building. Keep build and deploy
 as separate operations; this change does not reopen production release.
 
+For an existing local instance that already uses guarded Docker recovery, see
+[retained startup and pair cutover](../../deployments/docker/retained/README.md).
+Keep the instance adapter, credentials, backup, and approved release record local.
+
 ## 开发与试用：避免重复和无效工作
 
 复用现有实例、配置、镜像及与待验证代码/范围相符的证据，只核实际变化和风险；不机械新建环境、重建、部署、重复验收或冒称旧 PASS 是新执行。现行硬门槛有冲突时识别并处理，不绕过安全、权限或数据约束。
