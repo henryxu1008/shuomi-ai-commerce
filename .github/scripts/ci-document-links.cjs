@@ -3,10 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const DOCKER_ENTRYPOINT_INDEX = "deployments/docker/README.md";
 
 function isDocumentationMarkdown(filename) {
   return filename === "README.md" ||
     filename === "AGENTS.md" ||
+    filename === DOCKER_ENTRYPOINT_INDEX ||
     (filename.startsWith("docs/") && filename.endsWith(".md"));
 }
 
@@ -335,7 +337,7 @@ function main(argv) {
   const [base, head] = argv;
   const patch = execFileSync("git", [
     "diff", "--no-renames", "--unified=0", base + "..." + head,
-    "--", "AGENTS.md", "README.md", "docs/",
+    "--", "AGENTS.md", "README.md", "docs/", DOCKER_ENTRYPOINT_INDEX,
   ], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
   const checked = addedMarkdownLinks(patch);
   // Hunk line coordinates refer to PR HEAD, not the synthetic merge checkout.

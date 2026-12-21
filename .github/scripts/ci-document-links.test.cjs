@@ -11,6 +11,8 @@ test("only repository Markdown paths are treated as documentation link inputs", 
   assert.equal(isDocumentationMarkdown("docs/product/README.md"), true);
   assert.equal(isDocumentationMarkdown("README.md"), true);
   assert.equal(isDocumentationMarkdown("AGENTS.md"), true);
+  assert.equal(isDocumentationMarkdown("deployments/docker/README.md"), true);
+  assert.equal(isDocumentationMarkdown("deployments/docker/account-compose/README.md"), false);
   assert.equal(isDocumentationMarkdown("docs/document-inventory.csv"), false);
   assert.equal(isDocumentationMarkdown("internal/pkg/doc.go"), false);
 });
@@ -82,6 +84,7 @@ test("unrecognized and malformed relative targets fail closed, while valid encod
 });
 
 test("new document with directory links is validated without checking removed content", () => {
+  const root = path.resolve(os.tmpdir(), "example-repo");
   const patch = [
     "diff --git a/docs/product/flows/README.md b/docs/product/flows/README.md",
     "--- /dev/null",
@@ -91,11 +94,29 @@ test("new document with directory links is validated without checking removed co
     "+[platform](../../../internal/marketplace/) and [products](../README.md)",
   ].join("\n");
   assert.deepEqual(checkAddedLinks(patch, {
-    repositoryRoot: "/tmp/example-repo",
-    exists: (p) => p === "/tmp/example-repo/internal/marketplace" ||
-      p === "/tmp/example-repo/docs/product/README.md",
+    repositoryRoot: root,
+    exists: (p) => p === path.join(root, "internal", "marketplace") ||
+      p === path.join(root, "docs", "product", "README.md"),
     readFile: () => "# Flows\n[platform](../../../internal/marketplace/) and [products](../README.md)",
   }), []);
+});
+
+test("the Docker index resolves Compose and installed-instance links relative to its directory", () => {
+  const filename = "deployments/docker/README.md";
+  const line = "[new](account-compose/README.md#start) and [retained](retained/missing.md)";
+  const patch = [
+    "diff --git a/" + filename + " b/" + filename,
+    "--- /dev/null",
+    "+++ b/" + filename,
+    "@@ -0,0 +1 @@",
+    "+" + line,
+  ].join("\n");
+  const root = path.resolve(os.tmpdir(), "docker-index-fixture");
+  assert.deepEqual(checkAddedLinks(patch, {
+    repositoryRoot: root,
+    exists: (p) => p === path.join(root, "deployments", "docker", "account-compose", "README.md"),
+    readFile: () => line,
+  }), [filename + ": unresolved relative link retained/missing.md"]);
 });
 
 test("normalizes Git patch headers for spaces and C-style quoted filenames", () => {

@@ -7,7 +7,7 @@
 
 硕米智能引擎面向跨境电商卖家与运营团队，将商品采集、资料管理、AI 内容与图片处理、平台适配和店铺运营连接起来。目标是让团队围绕一个商品或业务目标协作，减少重复录入和多工具切换，并在关键操作前检查结果、作出确认。
 
-[文档导航](./docs/README.md) · [产品与设计](./docs/product/final-ui-ia-authority.md) · [本地环境](./deployments/docker/account-compose/README.md) · [前端开发](./web/listingkit-ui/README.md) · [采集插件](./extensions/product-capture/README.md) · [架构文档](./docs/architecture/README.md)
+[文档导航](./docs/README.md) · [产品与设计](./docs/product/final-ui-ia-authority.md) · [Docker 启动](./deployments/docker/README.md) · [前端开发](./web/listingkit-ui/README.md) · [采集插件](./extensions/product-capture/README.md) · [架构文档](./docs/architecture/README.md)
 
 ## 围绕商品完成工作
 
@@ -106,7 +106,7 @@ pnpm build
 | [`internal/product`](./internal/product) | 来源、商品快照、集合与素材等商品能力 |
 | [`internal/listing`](./internal/listing) / [`internal/marketplace`](./internal/marketplace) | 平台中立上架能力与平台规则 |
 | [`internal/aicapability`](./internal/aicapability) / [`internal/commercetool`](./internal/commercetool) | AI 能力治理与受控电商工具 |
-| [`deployments/docker/account-compose`](./deployments/docker/account-compose) | 本地环境与可选模块装配 |
+| [`deployments/docker`](./deployments/docker/README.md) | 新装、保留实例、镜像构建与专项环境入口 |
 | [`docs`](./docs) | 产品、架构、开发与运行文档 |
 
 更多 owner、运行入口与目录职责见[仓库结构说明](./docs/development/repository-structure.md#current-entrypoint-map)。

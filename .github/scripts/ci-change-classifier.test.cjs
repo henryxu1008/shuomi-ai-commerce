@@ -77,6 +77,12 @@ test("approved CSV documentation inventories do not select unrelated runtime CI"
   );
 });
 
+test("the Docker index uses documentation checks without relaxing Compose and build checks", () => {
+  assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md"]), classifyChangedPaths(["README.md"]));
+  const compose = "deployments/docker/account-compose/docker-compose.yml";
+  assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md", compose]), classifyChangedPaths([], { full: true }));
+});
+
 test("code-health document rename preserves its dedicated policy check", () => {
   for (const changedPath of [
     "docs/refactoring/code-health-decisions.md",

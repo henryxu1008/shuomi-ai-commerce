@@ -53,6 +53,7 @@ function classifyChangedPaths(paths, { full = false } = {}) {
     const repositoryMarkdown =
       path === "AGENTS.md" ||
       path === "README.md" ||
+      path === "deployments/docker/README.md" ||
       (matchesPrefix(path, "docs") && path.endsWith(".md")) ||
       // These are maintained documentation inventories, not CI inputs.
       path === "docs/document-inventory.csv" ||
