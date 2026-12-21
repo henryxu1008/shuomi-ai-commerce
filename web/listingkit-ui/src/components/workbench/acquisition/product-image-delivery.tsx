@@ -119,7 +119,6 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const [submittedReview, setSubmittedReview] = useState(false);
   const [reviewChanged, setReviewChanged] = useState(false);
   const start = useDeliveryStart(scope, source, spec, canWrite);
-  const startIntent = !initialImageTaskId && !imageTaskId ? start.input : undefined;
   const [selectBatch, setBatch] = useState(false);
   const batch = request ? "spec" in request : selectBatch;
   const [templateDraft, setTemplateDraft] = useState<SlotDraft[]>(() => slots.map((_, index) => blankSlot(index)));
@@ -127,24 +126,35 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const nextSlot = useRef(4);
   const draft = request ? originalDraft(request, materials) : batch ? batchDraft : templateDraft;
   const materialsMissing = !!request && draft.some(row=>!row.material);
+  const [originals,setOriginals]=useState<Record<number,{key:string;visible:boolean}>>({});
+  const originalKeys=request ? draft.map(row=>JSON.stringify([request.actionId,row.material,
+    materials.find(option=>option.id===row.material)?.url])) : [];
+  const visible=originalKeys.every((key,i)=>originals[i]?.key===key && originals[i].visible);
+  const broken=originalKeys.some((key,i)=>originals[i]?.key===key && !originals[i].visible);
+  function recordImage(index:number,loaded:boolean) {
+    const key=originalKeys[index];
+    if (key) setOriginals(previous=>({...previous,[index]:{key,visible:loaded}}));
+  }
   const setDraft = batch ? setBatchDraft : setTemplateDraft;
   const [previews, setPreviews] = useState<Preview[]>([]);
   const previewURLs = useRef<string[]>([]);
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<DeliveryReceipt>();
+  // Keep a concurrent start saved while the user checks a manual receipt.
+  const startIntent = !initialImageTaskId && !imageTaskId && !request && !receipt && !manual ? start.input : undefined;
   const [error, setError] = useState("");
   const [lookupID, setLookupID] = useState("");
   const storageKey = JSON.stringify([scope.kind === "own_product" ? "own-product-image-delivery" : "product-image-delivery", scope.userId, scope.organizationId, scope.contextId, source.publicationId, source.originalVersion, source.effectiveVersion, source.applyReceiptId]);
 
-  const currentManual=useRef({storageKey,canWrite,materials,spec});
-  useLayoutEffect(()=>{currentManual.current={storageKey,canWrite,materials,spec};});
+  const currentManual=useRef({storageKey,canWrite,materials,spec,visible,imageTaskId});
+  useLayoutEffect(()=>{currentManual.current={storageKey,canWrite,materials,spec,visible,imageTaskId};});
   const restoring=useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     restoring.current=controller;
-    const stored = initialImageTaskId && !manual ? null : localStorage.getItem(storageKey);
+    const stored = (initialImageTaskId && !manual) || currentManual.current.imageTaskId ? null : localStorage.getItem(storageKey);
     if (stored) {
       try {
         const parsed = deliveryConfirmSchema.safeParse(JSON.parse(stored));
@@ -238,7 +248,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   const generationReady = selectedTasks.length > 0 && new Set(selectedTasks).size === selectedTasks.length &&
     selectedTasks.every((id) => tasks.some((task) => task.id === id));
   const editable = canWrite && (!batch || Boolean(spec.batchSpec)) && !busy && !request;
-  const awaiting = receipt && ["ready", "closed", "quota_rejected"].includes(receipt.state) ? undefined : request;
+  const awaiting = imageTaskId || receipt && (receipt.actionId!==request?.actionId ||
+    ["ready", "closed", "quota_rejected"].includes(receipt.state)) ? undefined : request;
   const names = batch ? draft.map((_, index) => `第 ${index + 1} 张`) : slots;
   const completeSelection = selection.length > 0 && selection.length === draft.length;
   const selectionBody: DeliverySelectionBody = { source, slots: selection, ...(batch ? { spec: deliveryBatchSpec } : {}) };
@@ -296,6 +307,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
 
   async function showTask(task: DeliveryTask, signal: AbortSignal) {
     signal.throwIfAborted();
+    setRequest(undefined);
     setImageTaskId(task.taskId);
     setReviewRecorded(task.reviewRecorded);
     setReviewChanged(Boolean(task.reviewChanged));
@@ -403,13 +415,13 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
   }
 
   function submitManual(saved:DeliveryConfirm, action:"create"|"repeat"|"close") {
-    if (!canWrite || (action==="repeat" && (materialsMissing || batch && !spec.batchSpec))) return;
+    if (!canWrite || imageTaskId || (receipt && receipt.actionId!==saved.actionId) || (action==="repeat" && (materialsMissing || batch && !spec.batchSpec))) return;
     void execute(async (signal)=>{
       if (!navigator.locks) throw new ImageSetError("STORAGE_REQUIRED");
       await navigator.locks.request(storageKey,{ifAvailable:true},async lock=>{
         signal.throwIfAborted();
         const latest=currentManual.current;
-        if (!lock || latest.storageKey!==storageKey || !latest.canWrite || !latest.spec.writeEnabled ||
+        if (!lock || latest.imageTaskId || (action==="repeat" && !latest.visible) || latest.storageKey!==storageKey || !latest.canWrite || !latest.spec.writeEnabled ||
             (action!=="close" && (("spec" in saved && !latest.spec.batchSpec) ||
               saved.slots.some(slot=>!recoverMaterial(slot,latest.materials))))) {
           throw new ImageSetError("IMAGE_SELECTION_CHANGED",409);
@@ -471,6 +483,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
     setReviewRecorded(false);
     setReviewChanged(false);
     setSubmittedReview(false);
+    if (!initialImageTaskId && start.input) setManual(false);
     setImageTaskId(manual ? undefined : initialImageTaskId);
     setAutonomous(undefined);
     setRequestedCount(undefined);
@@ -483,6 +496,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
       <h3 className="font-semibold">准备下载图片</h3>
       <p className="text-sm text-muted-foreground">{spec.width} × {spec.height} PNG，每张最多 {spec.maxBytes / (1024 * 1024)} MiB</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {request && start.input && !initialImageTaskId &&
+        <p className="text-sm">已保留另一笔图片任务。处理完当前确认后，返回选材即可核实该任务。</p>}
       {startIntent && <div className="grid gap-2 text-sm">
         <p className="break-words">原任务 · {startIntent.count} 张 · {startIntent.consent
           ? (startIntent.existingFillOnly ? "检查原图，复用已有成图" : "reusePriorPlanning" in startIntent.consent && startIntent.consent.reusePriorPlanning ? "沿用上次判断，只补缺图"
@@ -609,6 +624,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
         {autonomous.progress === "ready" && canWrite && reviewedCount === autonomous.plan.requested &&
           <Button disabled={busy} onClick={confirm}>审核通过并准备下载</Button>}
       </div>}
+      {awaiting && broken && <p role="status" className="text-sm">原图暂时无法显示，请刷新后核实。仍可查询原保存结果。</p>}
       {awaiting && <p className="text-sm">原确认共 {draft.length} 张，按提交顺序显示。{materialsMissing && "无法核实原素材，请保留原确认并查询保存结果。"}</p>}
       {!autonomous && (awaiting || (canWrite && !receipt && (!guided || requestedCount !== undefined))) && <div className="grid gap-4 lg:grid-cols-3">
         {draft.map((row, index) => {
@@ -647,7 +663,8 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
               </div>}
               <div className={previews[index] ? "grid grid-cols-2 gap-2" : ""}>
                 <figure>
-                  <Image src={chosen.url} alt={name + "原素材"} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
+                  <Image key={originalKeys[index]} src={chosen.url} alt={name + "原素材"}
+                    onLoad={()=>recordImage(index,true)} onError={()=>recordImage(index,false)} width={128} height={128} unoptimized className="aspect-square w-full max-w-36 object-contain" />
                   <figcaption className="text-xs text-muted-foreground">原素材</figcaption>
                 </figure>
                 {previews[index] && <figure>
@@ -708,7 +725,7 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             signal.throwIfAborted();
             setReceipt(checkedReceipt(storageKey,awaiting,data));
           })}>核实保存结果</Button>
-          {canWrite && !materialsMissing && (!batch || spec.batchSpec) && <Button disabled={busy} onClick={()=>submitManual(awaiting,"repeat")}>继续原确认</Button>}
+          {canWrite && !materialsMissing && (!batch || spec.batchSpec) && <Button disabled={busy || !visible} onClick={()=>submitManual(awaiting,"repeat")}>继续原确认</Button>}
           {canWrite && receipt && <Button variant="outline" disabled={busy} onClick={()=>submitManual(awaiting,"close")}>取消这次确认</Button>}
         </>}
         {receipt?.state === "ready" && <Button disabled={busy} onClick={download}>下载{batchReceipt ? " " : ""}{deliveredImages}</Button>}

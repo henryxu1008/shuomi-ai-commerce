@@ -19,7 +19,9 @@ const api = vi.hoisted(() => ({
   closeDelivery: vi.fn(),
 }));
 vi.mock("@/lib/api/image-delivery", () => api);
-vi.mock("next/image", () => ({ default: ({ alt }: { alt: string }) => <span role="img" aria-label={alt} /> }));
+vi.mock("next/image", () => ({ default: ({ alt,onLoad,onError }: { alt: string; onLoad?:()=>void; onError?:()=>void }) =>
+  // eslint-disable-next-line @next/next/no-img-element -- preserve native image load/error events in jsdom
+  <img alt={alt} onLoad={onLoad} onError={onError} /> }));
 
 beforeEach(() => {
   Object.defineProperty(navigator,"locks",{configurable:true,value:{
@@ -598,6 +600,12 @@ it("首次明确拒绝的输入可以修改，结果不明时保留原授权",as
   expect(localStorage.length).toBe(0);
 });
 
+function loadOriginals() {
+  const images=screen.getAllByRole("img",{name:/原素材$/});
+  expect(images).toHaveLength(3);
+  for (const image of images) fireEvent.load(image);
+}
+
 function manualFixture(batch=false) {
   const candidate={kind:"generated" as const,run_id:taskKey,plan_revision:3,slot_id:"main",attempt:2,asset_id:"c",result_digest:"c".repeat(64)};
   const materials=[
@@ -632,6 +640,7 @@ it.each([false,true])("按原确认恢复手动选材、顺序与裁切参数（
   expect(screen.getByRole("spinbutton",{name:"裁切边长"})).toHaveValue(1234);
   expect(screen.getByRole("spinbutton",{name:"左侧"})).toHaveValue(8);
   expect(screen.getByRole("spinbutton",{name:"上方"})).toHaveValue(6);
+  loadOriginals();
   fireEvent.click(retry);
   await waitFor(()=>expect(api.confirmDelivery).toHaveBeenCalledExactlyOnceWith(deliveryScope,saved,expect.any(AbortSignal)));
 });
@@ -656,6 +665,7 @@ it("当前标签页不能重发或释放被替换的手动确认",async()=>{
   const {props,key,saved}=manualFixture();
   render(<ProductImageDelivery {...props}/>);
   const retry=await screen.findByRole("button",{name:"继续原确认"});
+  loadOriginals();
   const next=JSON.stringify({...saved,actionId:deliveryScope.contextId});
   localStorage.setItem(key,next);
   fireEvent.click(retry);
@@ -686,7 +696,9 @@ it.each(["permission","materials"])("等待锁时手动交付条件变化停止�
       })) as unknown as LockManager["request"];
   });
   const view=render(<ProductImageDelivery {...props}/>);
-  fireEvent.click(await screen.findByRole("button",{name:"继续原确认"}));
+  const retry=await screen.findByRole("button",{name:"继续原确认"});
+  loadOriginals();
+  fireEvent.click(retry);
   await entered;
   view.rerender(<ProductImageDelivery {...props} canWrite={change!=="permission"}
     materials={change==="materials" ? [] : props.materials}/>);
@@ -702,8 +714,71 @@ it("迟到的恢复查询不能覆盖已确认文件", async()=>{
   api.readDelivery.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
   api.confirmDelivery.mockResolvedValueOnce({...receipt,state:"ready"});
   render(<ProductImageDelivery {...props}/>);
-  fireEvent.click(await screen.findByRole("button",{name:"继续原确认"}));
+  const retry=await screen.findByRole("button",{name:"继续原确认"});
+  loadOriginals();
+  fireEvent.click(retry);
   await screen.findByRole("button",{name:"下载三张图片"});
   await act(async()=>finish({...receipt,state:"pending"}));
   expect(screen.getByRole("button",{name:"下载三张图片"})).toBeEnabled();
+});
+
+it("原图未加载或已失效时仅回查，替换为可见原图后可继续",async()=>{
+  const {props}=manualFixture();
+  const view=render(<ProductImageDelivery {...props}/>);
+  const retry=await screen.findByRole("button",{name:"继续原确认"});
+  expect(retry).toBeDisabled();
+  const images=screen.getAllByRole("img",{name:/原素材$/});
+  fireEvent.load(images[0]);
+  fireEvent.error(images[1]);
+  fireEvent.load(images[2]);
+  expect(retry).toBeDisabled();
+  expect(screen.getByText(/原图暂时无法显示/)).toBeVisible();
+  expect(screen.getByRole("button",{name:"核实保存结果"})).toBeEnabled();
+  fireEvent.click(retry);
+  expect(api.confirmDelivery).not.toHaveBeenCalled();
+  view.rerender(<ProductImageDelivery {...props} materials={props.materials.map(m=>({...m,url:m.url+"?refreshed"}))}/>);
+  expect(retry).toBeDisabled();
+  loadOriginals();
+  expect(retry).toBeEnabled();
+});
+
+it("手动与自动任务同时丢回执时，取消确认只对应当前展示的编号",async()=>{
+  const {first}=await lostStart();
+  first.unmount();
+  const {props,saved}=manualFixture();
+  const file={actionId:saved.actionId,manifest:{spec:props.spec.spec,files:saved.previewDigests.map(previewDigest=>({previewDigest}))}};
+  api.readDelivery.mockResolvedValueOnce({...file,state:"pending"});
+  api.closeDelivery.mockResolvedValueOnce({...file,state:"closed"});
+  render(<ProductImageDelivery {...props} guidedReuse/>);
+  const close=await screen.findByRole("button",{name:"取消这次确认"});
+  expect(screen.getByText("确认编号 "+saved.actionId)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"核实原任务"})).toBeNull();
+  fireEvent.click(close);
+  const back=await screen.findByRole("button",{name:"返回选材"});
+  expect(api.closeDelivery).toHaveBeenCalledWith(deliveryScope,saved,expect.any(AbortSignal));
+  fireEvent.click(back);
+  expect(await screen.findByRole("button",{name:"核实原任务"})).toBeVisible();
+  expect(api.startDeliveryTask).toHaveBeenCalledTimes(1);
+});
+
+it("手动页不刷新，处理完当前确认后能核实另一标签保留的启动",async()=>{
+  const {props,saved}=manualFixture();
+  const file={actionId:saved.actionId,manifest:{spec:props.spec.spec,files:saved.previewDigests.map(previewDigest=>({previewDigest}))}};
+  api.readDelivery.mockResolvedValueOnce({...file,state:"pending"});
+  api.closeDelivery.mockResolvedValueOnce({...file,state:"closed"});
+  const manualKey=localStorage.key(0)!;
+  const original=localStorage.getItem(manualKey)!;
+  localStorage.removeItem(manualKey);
+  render(<ProductImageDelivery {...props} guidedReuse/>);
+  localStorage.setItem(manualKey,original);
+  fireEvent.click(screen.getByRole("button",{name:"手动选图"}));
+  const close=await screen.findByRole("button",{name:"取消这次确认"});
+  const startKey="resource.pending:"+JSON.stringify(["actor","org","image-delivery-start",deliveryScope.kind,deliveryScope.contextId,JSON.stringify(originalSource)]);
+  localStorage.setItem(startKey,JSON.stringify({key:deliveryScope.contextId,input:{source:originalSource,basis:"originals",count:2,taskKey:deliveryScope.contextId,consent:{useAvailablePoints:true}}}));
+  act(()=>{window.dispatchEvent(new Event("storage"))});
+  expect(screen.queryByRole("button",{name:"核实原任务"})).toBeNull();
+  fireEvent.click(close);
+  fireEvent.click(await screen.findByRole("button",{name:"返回选材"}));
+  expect(await screen.findByRole("button",{name:"核实原任务"})).toBeVisible();
+  expect(api.startDeliveryTask).not.toHaveBeenCalled();
 });
