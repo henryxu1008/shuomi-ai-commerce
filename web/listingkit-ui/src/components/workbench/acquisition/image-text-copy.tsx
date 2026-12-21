@@ -11,7 +11,7 @@ import {contentAgentStartRequestSchema,ownContentStartRequestSchema,type OwnSour
 import type {ImageTextSelection,ImageSetRun} from "@/lib/contracts/product-image-set";
 import type {ImageSetScope} from "@/lib/api/product-image-set";
 import {useImageTextReview} from "./use-image-text-review";
-import {type ProductTitleDecisionInput,type ProductTitleProposal,type ContentValue} from "@/lib/api/product-title-review";
+import {type ProductTitleDecisionInput,type ContentValue} from "@/lib/api/product-title-review";
 import {TitleReviewControls} from "../task-center/title-review-detail";
 import {ContentChanges,ContentComparison} from "../task-center/content-review-presentation";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
@@ -20,10 +20,12 @@ export const imageTextLanguageNames:Record<string,string>={en:"英语",zh:"中�
 type Props={scope:ImageSetScope;source:ImageSetRun["plan"]["Source"];language:string;templateKey:string;taskIds:string[];taskLabels?:Record<string,string>;ownItemId?:string;initialMode?:"none"|"reviewed";disabled:boolean;onChange:(value:ImageTextSelection|null)=>void};
 type Original={key:string;start:StartIntent};
 
-function confirmedImageTextLines(p:ProductTitleProposal):string[]{
- if(p.policy!=="product-content-review-v1")return [];
- const title=p.content.after.find(v=>v.field==="title")?.value;
- const points=p.content.after.find(v=>v.field==="selling_points")?.value;
+const retryLabels={accept:"重试接受译文",reject:"重试拒绝译文",edit:"重试保存原编辑"};
+const stateLabels={pending:"待审核",accepted:"已接受",rejected:"已拒绝",applied:"已应用到商品"};
+
+function imageTextLines(values:ContentValue[]):string[]{
+ const title=values.find(v=>v.field==="title")?.value;
+ const points=values.find(v=>v.field==="selling_points")?.value;
  let list:unknown=[];try{if(points)list=JSON.parse(points)}catch{return []}
  return [...(title?[title]:[]),...(Array.isArray(list)&&typeof list[0]==="string"?[list[0]]:[])];
 }
@@ -109,7 +111,8 @@ function ScopedCopy(props:Props&{storage:string}){
   if(reviewing||review.busy||localStorage.getItem(storage+":review")!==null||localStorage.getItem(storage+":request")!==originalRaw.current)return;
   invalidate();review.select(id);localStorage.setItem(storage+":proposal",id);
  }
- const lines=proposal?confirmedImageTextLines(proposal):[];
+ const edit=pending&&"content" in pending.body&&review.retryable?pending.body.content:undefined;
+ const lines=proposal?.policy==="product-content-review-v1"?imageTextLines(edit??proposal.content.after):[];
  const imageTranslation={storageKey:storage+":request",language,original,persist:remember,reset:resetRejectedRequest,onReview};
  const usable=matches&&proposal?.state==="accepted"&&lines.length>0&&lines.every(line=>[...line].length<=32)&&!reviewing;
  function confirm(value:boolean){setConfirmed(value?taskKey:null);onChange(value&&usable&&proposal&&selectedTextTasks.length?{mode:"reviewed",review:{proposalId:proposal.proposal_id,revision:proposal.revision},taskIds:selectedTextTasks}:null)}
@@ -134,15 +137,23 @@ function ScopedCopy(props:Props&{storage:string}){
    </div>}
    {review.notice&&<p role="status">{review.notice}</p>}
    {proposal?.policy==="product-content-review-v1"&&<>
+    <p>当前审核状态 · {stateLabels[proposal.state]}</p>
     <ContentComparison proposal={proposal}/>
-    {pending&&"content" in pending.body&&review.retryable&&<ContentChanges before={proposal.content.after} after={pending.body.content}/>}
-    {review.retryable&&<Button disabled={busy} onClick={()=>{invalidate();void review.submit()}}>按原决定重试</Button>}
+    {edit&&<ContentChanges before={proposal.content.after} after={edit}/>}
     {!review.writable&&matches&&<p role="status">当前只能读取审核译文。提交前请核对审核权限和浏览器是否支持安全提交。</p>}
     {!reviewing&&review.writable&&matches&&<TitleReviewControls key={proposal.proposal_id+":"+proposal.revision} proposal={proposal} roles={context.roles} permissions={context.permissions} userId={scope.userId} pending={busy||disabled} allowApply={false} apply={()=>{}} decide={(action,title,content:ContentValue[]|undefined)=>{const body:ProductTitleDecisionInput=action==="edit"?{action,expected_revision:proposal.revision,content:content??[]}:{action,expected_revision:proposal.revision};invalidate();void review.submit(body)}}/>}
-    {!context.permissions.includes("listingkit.admin.write")&&proposal.state!=="accepted"&&<p>译文须由已有审核权限的成员接受后才能用于图片；本次不改变成员权限。</p>}
+    {!context.permissions.includes("listingkit.admin.write")&&proposal.state==="pending"&&<p>译文须由已有审核权限的成员接受后才能用于图片；本次不改变成员权限。</p>}
     {!matches&&<p role="alert">审核来源、目标语言或人工模式与本次模板不一致，不能带入图片。</p>}
     {lines.some(line=>[...line].length>32)&&<p role="alert">图片文案每条最多32个字符，请在审核中编辑并重新接受；不会截断或换回原文。</p>}
-    <div className="space-y-2 rounded-lg bg-accent/30 p-4"><h4 className="font-semibold">本次图片文案 · 最多两条</h4>{lines.map((line,i)=><p key={i} className="break-words">{line}</p>)}<p className="wrap-anywhere text-xs text-muted-foreground">审核 {proposal.proposal_id} · 修订 {proposal.revision}；将用于本次勾选的 {selectedTextTasks.length} 项图片任务，随计划固定。</p></div>
+    <section aria-label={edit?"待核实的图片文案":"本次图片文案"} className="space-y-2 rounded-lg bg-accent/30 p-4">
+     <h4>{edit?"待核实的图片文案":"本次图片文案"} · 最多两条</h4>
+     {lines.map((line,i)=><p key={i} className="break-words">{line}</p>)}
+     <p className="wrap-anywhere text-xs text-muted-foreground">审核 {proposal.proposal_id} · 修订 {proposal.revision}</p>
+     {pending?<p>原决定仍待核实，暂不能使用这份文案制作图片。</p>:
+       proposal.state==="rejected"?<p>这份译文已被拒绝。请读取其他已接受的译文，或选择不加文字。</p>:
+       usable&&confirmed&&selectedTextTasks.length>0?<p>已确认使用这份文案，将用于本次勾选的 {selectedTextTasks.length} 项图片任务。</p>:null}
+    </section>
+    {pending&&review.retryable&&<Button disabled={busy} onClick={()=>{invalidate();void review.submit()}}>{retryLabels[pending.body.action]}</Button>}
     <label className="flex items-start gap-2 text-sm"><input type="checkbox" aria-label="确认目标语言图片文案" checked={confirmed} disabled={!usable||busy||disabled||selectedTextTasks.length===0} onChange={e=>confirm(e.target.checked)}/>已核对目标语言、商品事实与单位，确认使用这些文案</label>
    </>}
   </>}

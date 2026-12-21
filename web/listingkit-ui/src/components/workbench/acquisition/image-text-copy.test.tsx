@@ -85,7 +85,7 @@ it("archives the exact rejected translation before allowing an explicit new conf
 const other="33333333-3333-4333-8333-333333333333";
 const command={key:"22222222-2222-4222-8222-222222222222",proposalId:p.proposal_id,body:{action:"accept",expected_revision:"2"}};
 const verify=()=>screen.findByRole("button",{name:"核实原审核操作"});
-const retry=()=>screen.findByRole("button",{name:"按原决定重试"});
+const retry=()=>screen.findByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/});
 function restore(body:unknown=command.body){
  const raw=JSON.stringify({...command,body});
  localStorage.setItem(storage+":proposal",other);
@@ -105,7 +105,8 @@ it.each(["accept","reject","edit"])("recovers %s on A instead of the last propos
  expect(screen.getAllByText("Ivory plate").length).toBeGreaterThan(0);
  expect(screen.queryByText("Navy plate")).toBeNull();
  expect(screen.getByText(new RegExp("原操作.*"+({accept:"接受",reject:"拒绝",edit:"编辑"}[action])))).toBeVisible();
- if(action==="edit")expect(screen.getByText("New plate")).toBeVisible();
+ expect(button).toHaveAccessibleName(({accept:"重试接受译文",reject:"重试拒绝译文",edit:"重试保存原编辑"}[action]));
+ if(action==="edit")expect(screen.getAllByText("New plate")[0]).toBeVisible();
  expect(f.read.mock.calls.map(([r])=>r.proposalId)).toEqual([p.proposal_id]);
  expect(f.decide).not.toHaveBeenCalled();
  fireEvent.click(button);
@@ -128,7 +129,7 @@ it.each(["read-only","busy","stale-response","wrong-language","missing","other-m
  fireEvent.click(button);
  await waitFor(()=>expect(f.read).toHaveBeenCalledTimes(1));
  await waitFor(()=>expect(button).toBeEnabled());
- expect(screen.queryByRole("button",{name:"按原决定重试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/})).toBeNull();
  expect(f.decide).not.toHaveBeenCalled();
  if(problem!=="other-member")expect(localStorage.getItem(storage+":review")).toBe(raw);
 });
@@ -189,7 +190,7 @@ it("a late decision cannot clear a replacement pending in another tab",async()=>
  const next=JSON.stringify({...command,proposalId:other});localStorage.setItem(storage+":review",next);
  await act(async()=>complete(proposal("accepted")));
  expect(localStorage.getItem(storage+":review")).toBe(next);
- expect(screen.queryByRole("button",{name:"按原决定重试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/})).toBeNull();
 });
 
 it.each(["different-org","different-publication","revoked-agent","unavailable-lock"])("blocks retry when original context is %s",async reason=>{
@@ -204,7 +205,7 @@ it.each(["different-org","different-publication","revoked-agent","unavailable-lo
  fireEvent.click(button);
  await waitFor(()=>expect(f.read).toHaveBeenCalledTimes(1));
  await waitFor(()=>expect(button).toBeEnabled());
- expect(screen.queryByRole("button",{name:"按原决定重试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/})).toBeNull();
  expect(localStorage.getItem(storage+":review")).toBe(raw);
  expect(f.decide).not.toHaveBeenCalled();
 });
@@ -218,7 +219,7 @@ it("does not retry or show a stale read if the pending request changes in flight
  localStorage.setItem(storage+":review",next);
  await act(async()=>complete(proposal("pending")));
  expect(screen.getByLabelText("文案审核编号")).toHaveValue(other);
- expect(screen.queryByRole("button",{name:"按原决定重试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/})).toBeNull();
  expect(screen.queryByText("本次图片文案 · 最多两条")).toBeNull();
  expect(localStorage.getItem(storage+":review")).toBe(next);
 });
@@ -287,8 +288,52 @@ it("can still read the new revision when another tab holds the lock",async()=>{
  vi.spyOn(navigator.locks,"request").mockImplementationOnce(async(_name,_opts,action)=>action(null));
  fireEvent.click(await verify());
  expect(await screen.findByText("本次图片文案 · 最多两条")).toBeVisible();
- expect(screen.queryByRole("button",{name:"按原决定重试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:/^重试(接受译文|拒绝译文|保存原编辑)$/})).toBeNull();
  expect(screen.getByRole("checkbox",{name:"确认目标语言图片文案"})).toBeDisabled();
  expect(localStorage.getItem(storage+":review")).toBe(raw);
  expect(f.decide).not.toHaveBeenCalled();
+});
+
+it("shows a pending rejection as unresolved even if the visible version was accepted",async()=>{
+ restore({action:"reject",expected_revision:"2"});
+ f.read.mockResolvedValue(proposal("accepted"));
+ fireEvent.click(await verify());
+ const retryReject=await screen.findByRole("button",{name:"重试拒绝译文"});
+ expect(retryReject).toBeEnabled();
+ expect(screen.getByText("当前审核状态 · 已接受")).toBeVisible();
+ expect(screen.getByText(/原决定仍待核实/)).toBeVisible();
+ expect(screen.queryByText(/将用于本次/)).toBeNull();
+ expect(screen.getByRole("checkbox",{name:"确认目标语言图片文案"})).toBeDisabled();
+ expect(f.decide).not.toHaveBeenCalled();
+});
+it("shows an authoritative rejection and does not imply it can be used for images",async()=>{
+ restore({action:"reject",expected_revision:"2"});
+ f.read.mockResolvedValue({...proposal("rejected"),revision:"3"});
+ fireEvent.click(await verify());
+ await waitFor(()=>expect(localStorage.getItem(storage+":review")).toBeNull());
+ expect(screen.getByText("当前审核状态 · 已拒绝")).toBeVisible();
+ expect(screen.getByText(/这份译文已被拒绝/)).toBeVisible();
+ expect(screen.queryByText(/将用于本次/)).toBeNull();
+ expect(screen.getByRole("checkbox",{name:"确认目标语言图片文案"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:/^重试/})).toBeNull();
+ expect(f.decide).not.toHaveBeenCalled();
+});
+it("previews the pending edit, not the current original and offers only explicit saving of that edit",async()=>{
+ restore({action:"edit",expected_revision:"2",content:[{field:"title",value:"New plate"},{field:"selling_points",value:'["New point"]'}]});
+ fireEvent.click(await verify());
+ const section=await screen.findByRole("region",{name:"待核实的图片文案"});
+ expect(section).toHaveTextContent("New plate");
+ expect(section).toHaveTextContent("New point");
+ expect(section).not.toHaveTextContent("Ivory plate");
+ expect(screen.getByText("当前审核状态 · 待审核")).toBeVisible();
+ expect(screen.queryByText(/将用于本次/)).toBeNull();
+ expect(screen.getByRole("button",{name:"重试保存原编辑"})).toBeEnabled();
+ expect(f.decide).not.toHaveBeenCalled();
+});
+it("distinguishes review acceptance from choosing to use the copy",async()=>{
+ render(<ImageTextCopy {...base} onChange={vi.fn()}/>);
+ await read();
+ expect(screen.queryByText(/将用于本次/)).toBeNull();
+ fireEvent.click(screen.getByRole("checkbox",{name:"确认目标语言图片文案"}));
+ expect(screen.getByText(/将用于本次勾选的 1 项图片任务/)).toBeVisible();
 });
