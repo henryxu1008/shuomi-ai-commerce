@@ -38,8 +38,22 @@ const template = {
   name: "旧默认",
   lifecycle: "ACTIVE",
 };
-beforeEach(() => f.read.mockReset());
+beforeEach(() => {
+  f.read.mockReset();
+  panel.context.effectiveMemberId = "member-a";
+  panel.context.permissions = ["product_sourcing.write","workbench.agent.use","local_agent.write"];
+});
 afterEach(cleanup);
+
+it("can show the configured template without granting permission to start", async () => {
+  panel.context.permissions = ["product_sourcing.write", "workbench.agent.use"];
+  f.read.mockResolvedValueOnce({ canUse: true, agent: { agentId: template.agentId, defaultTemplate: { templateId: id, revision: "1" } } })
+    .mockResolvedValueOnce({ items: [], nextCursor: "" }).mockResolvedValueOnce(template);
+  render(<ProductAgentPanel enabled operationId={id} productKey="product" catalogVersion="1"/>);
+  await waitFor(() => expect(screen.getByLabelText("素材查询平台")).toHaveValue("amazon"));
+  expect(screen.getByText("生成标题建议")).toBeDisabled();
+  expect(panel.start).not.toHaveBeenCalled();
+});
 
 it("requires fresh authorization and selection when the member changes during confirmation", async () => {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
