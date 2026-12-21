@@ -222,10 +222,22 @@ func TestScheduledDailyReportHTTPAndRecovery(t *testing.T) {
 	require.Nil(t, quote.Selection)
 	input.Confirmation = quote.Confirmation
 	key := uuid.NewString()
+	readReceipt := func(key string, body any, status int) []byte {
+		return request("POST", workbenchScheduleBase+"/receipt", key, body, status)
+	}
+	create := map[string]any{"action": "create", "create": input}
+	require.JSONEq(t, fmt.Sprintf(`{"key":%q,"action":"create","found":false}`, key), string(readReceipt(key, create, 200)))
+	var count int64
+	require.NoError(t, wbOwner.Table("ai_workbench.scheduled_plan_commands").Where("idempotency_key=?", key).Count(&count).Error)
+	require.Zero(t, count)
 	raw := request("POST", workbenchScheduleBase, key, input, 200)
 	var result struct{ Plan scheduledPlanView }
 	require.NoError(t, json.Unmarshal(raw, &result))
 	id := result.Plan.ID
+	require.JSONEq(t, fmt.Sprintf(`{"key":%q,"action":"create","found":true,"planId":%q}`, key, id), string(readReceipt(key, create, 200)))
+	changed := input
+	changed.MaxOccurrences = "2"
+	readReceipt(key, map[string]any{"action": "create", "create": changed}, 409)
 	require.Equal(t, raw, request("POST", workbenchScheduleBase, key, input, 200), "same create command replays without another plan")
 	plan, e := app.store.ReadScheduledPlan(ctx, aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}, id)
 	require.NoError(t, e)
@@ -238,8 +250,22 @@ func TestScheduledDailyReportHTTPAndRecovery(t *testing.T) {
 	current, e := app.store.ReadScheduledPlan(ctx, plan.Scope, id)
 	require.NoError(t, e)
 	deleteKey := uuid.NewString()
+	verifyDelete := map[string]any{"action": "delete", "planId": id, "control": map[string]string{"expectedRevision": fmt.Sprint(current.Revision)}}
+	require.JSONEq(t, fmt.Sprintf(`{"key":%q,"action":"delete","found":false}`, deleteKey), string(readReceipt(deleteKey, verifyDelete, 200)))
+	unmodified, e := app.store.ReadScheduledPlan(ctx, plan.Scope, id)
+	require.NoError(t, e)
+	require.False(t, unmodified.Deleted)
+	require.Equal(t, current.Revision, unmodified.Revision)
 	deleted := request("POST", workbenchScheduleBase+"/"+id+"/delete", deleteKey, map[string]string{"expectedRevision": fmt.Sprint(current.Revision)}, 200)
 	require.Contains(t, string(deleted), `"deleted":true`)
+	require.JSONEq(t, fmt.Sprintf(`{"key":%q,"action":"delete","found":true,"planId":%q}`, deleteKey, id), string(readReceipt(deleteKey, verifyDelete, 200)))
+	verifyDelete["action"] = "close"
+	readReceipt(deleteKey, verifyDelete, 409)
+	verifyDelete["action"] = "delete"
+	staleKey := uuid.NewString()
+	request("POST", workbenchScheduleBase+"/"+id+"/delete", staleKey, verifyDelete["control"], 409)
+	require.Contains(t, string(readReceipt(staleKey, verifyDelete, 409)), `"commandAccepted":false`)
+	require.Contains(t, string(readReceipt(key, create, 200)), id)
 	request("POST", workbenchScheduleBase+"/"+id+"/delete", deleteKey, map[string]string{"expectedRevision": fmt.Sprint(current.Revision)}, 200)
 	// Crash before Report call, beyond Temporal retry lifetime: the ordinary scan
 	// resumes this same frozen occurrence rather than creating a new one.
@@ -402,6 +428,10 @@ func TestScheduledDailyReportHTTPAndRecovery(t *testing.T) {
 		key := uuid.NewString()
 		require.NoError(t, json.Unmarshal(request("PATCH", workbenchScheduleBase+"/"+current.ID, key, patch, 200), &saved))
 		request("PATCH", workbenchScheduleBase+"/"+current.ID, key, patch, 200)
+		verifyEdit := map[string]any{"action": "edit", "planId": current.ID, "control": patch}
+		require.Contains(t, string(readReceipt(key, verifyEdit, 200)), current.ID)
+		patch["changes"] = map[string]any{"report": nextDay, "maxOccurrences": "4"}
+		readReceipt(key, verifyEdit, 409)
 		require.Equal(t, other.ID(), saved.Plan.Report.StoreID)
 		require.Equal(t, "3", saved.Plan.MaxOccurrences)
 		require.Equal(t, "1", saved.Plan.ConsumedOccurrences)

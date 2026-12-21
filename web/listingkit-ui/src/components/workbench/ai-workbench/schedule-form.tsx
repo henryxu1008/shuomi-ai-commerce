@@ -45,9 +45,6 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
   }catch(err){if(err instanceof AIWorkbenchError&&["REVISION_MISMATCH","PROPOSAL_STALE"].includes(err.code))onStale?.();if(!abort.current?.signal.aborted)setError(err instanceof RangeError||err instanceof Error&&err.name==="ZodError"?"请完整填写任务、时间和次数，并选择有效的时区。":errorText(err));}
   finally{if(!abort.current?.signal.aborted)setQuoting(false);}
  }
- const quotedConsumed=quote?.value.consumedOccurrences??"0";
- const remaining=quote?BigInt(quote.value.maxOccurrences)-BigInt(quotedConsumed):BigInt(0);
- const futureUpperBound=quote?(BigInt(quote.value.perRunUpperBoundMicros)*remaining).toString():"0";
  const frequencyLabel=frequency==="once"?"仅一次":frequency==="daily"?"每天":"每周";
  if(copyFrom&&kind!=="store.operating-daily-report")return <ConsoleState kind="unavailable" title="当前无法新建这类定时计划">商品内容不再提供新建定时计划，已有计划和执行记录仍可查看<Button variant="outline" onClick={onCancel}>返回定时任务</Button></ConsoleState>;
  if(!initial&&!dailyReportEnabled)return <ConsoleState kind="unavailable" title="店铺经营日报暂不可新建">请先确认店铺经营日报已开通，已有计划仍可查看和管理<Button variant="outline" onClick={onCancel}>返回定时任务</Button></ConsoleState>;
@@ -79,23 +76,7 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
   <aside className={styles.summaryRail}>
    <section className={styles.confirm} aria-label={quote?"确认定时计划":"计划摘要"}>
     <header className={styles.sectionHeading}><h2>{quote?"确认执行范围":"计划摘要"}</h2><p>{quote?"核对以下内容，确认后保存计划":"随填写更新，核对后才能保存"}</p></header>
-    {quote?<>
-     <p className={styles.confirmTitle}>{quote.value.storeName?`${quote.value.storeName} · `:""}{quote.value.goalSummary}</p>
-     <details className={styles.request}><summary>查看完整计划内容</summary><p>{quote.value.storeName?`${quote.value.storeName} · `:""}{quote.value.goalSummary}</p></details>
-     {quote.value.selection?<p className={styles.hint}>{contentSelectionLabel(quote.value.selection.parameters)}</p>:<p className={styles.hint}>统计 UTC+8 前一天的已保存资料；缺少数据时会明确说明，不会显示成零。</p>}
-     {quote.value.selection?<details className={styles.request}><summary>查看所选商品资料</summary><p>商品标识 {quote.value.selection.subject.id}</p><p>资料版本 {quote.value.selection.subject.catalogVersion}</p></details>:null}
-     <dl className={styles.confirmFacts}>
-      <div className={styles.nextExecution}><dt>下一次执行</dt><dd>{scheduleTime(quote.value.nextAt,quote.value.rule.timeZone)}</dd><dd className={styles.hint}>{quote.value.rule.timeZone}</dd></div>
-      <div><dt>最多执行</dt><dd>{quote.value.maxOccurrences} 次</dd>{plan?<dd className={styles.hint}>已执行 {quotedConsumed} 次，后续可执行 {remaining.toString()} 次</dd>:null}</div>
-      {report&&quote.value.rule.frequency==="daily"?<div><dt>结束条件</dt>{quote.value.rule.untilUtc?<><dd>截止至 {scheduleTime(quote.value.rule.untilUtc,quote.value.rule.timeZone)}</dd><dd className={styles.hint}>先达到次数上限或截止时间时结束</dd></>:<dd>执行到次数上限后结束</dd>}</div>:null}
-      {report?<div><dt>报告保存</dt><dd>每次执行自动保存一份个人报告</dd></div>:<>
-       <div><dt>单次积分上限</dt><dd>{schedulePoints(quote.value.perRunUpperBoundMicros)} AI 积分</dd></div>
-       <div><dt>{plan?"后续执行积分上限":"整个计划积分上限"}</dt><dd>{schedulePoints(plan?futureUpperBound:quote.value.totalUpperBoundMicros)} AI 积分</dd></div>
-       <div><dt>执行方式</dt><dd>{quote.value.executionMode==="read_only"?"只读建议":"生成建议 · 人工审核"}</dd></div>
-      </>}
-     </dl>
-     {!report?<p className={styles.hint}>按已确认用量扣除积分。上次结果未确认时，后续执行会跳过，避免重复启动。</p>:null}
-    </>:<>
+    {quote?<ScheduleQuoteSummary value={quote.value} report={report} editing={!!plan}/>:<>
      <dl className={styles.confirmFacts}>
       <div><dt>业务</dt><dd>{report?"店铺经营日报":"商品内容"}</dd></div>
       <div><dt>{report?"报告店铺":"任务对象"}</dt><dd>{report?storeId?(storeId===initial?.report?.storeId&&initial.storeName?initial.storeName:"已选择店铺"):"待选择":subject?"已选择商品":"待选择"}</dd></div>
@@ -116,4 +97,32 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
    </div>
   </div>
  </div>;
+}
+
+export function ScheduleQuoteSummary({value,report,editing}:{value:AIScheduleQuote;report:boolean;editing:boolean}){
+ const {rule}=value;
+ const schedule=rule.frequency==="once"?"仅一次":
+  (rule.frequency==="daily"?"每天":"每周"+"日一二三四五六"[rule.weekday])+
+  " "+String(rule.hour).padStart(2,"0")+":"+String(rule.minute).padStart(2,"0");
+ const quotedConsumed=value.consumedOccurrences??"0";
+ const remaining=BigInt(value.maxOccurrences)-BigInt(quotedConsumed);
+ const futureUpperBound=(BigInt(value.perRunUpperBoundMicros)*remaining).toString();
+ return <>
+     <p className={styles.confirmTitle}>{value.storeName?`${value.storeName} · `:""}{value.goalSummary}</p>
+     <details className={styles.request}><summary>查看完整计划内容</summary><p>{value.storeName?`${value.storeName} · `:""}{value.goalSummary}</p></details>
+     {value.selection?<p className={styles.hint}>{contentSelectionLabel(value.selection.parameters)}</p>:<p className={styles.hint}>统计 UTC+8 前一天的已保存资料；缺少数据时会明确说明，不会显示成零。</p>}
+     {value.selection?<details className={styles.request}><summary>查看所选商品资料</summary><p>商品标识 {value.selection.subject.id}</p><p>资料版本 {value.selection.subject.catalogVersion}</p></details>:null}
+     <dl className={styles.confirmFacts}>
+      <div><dt>执行安排</dt><dd>{schedule}</dd></div>
+      <div className={styles.nextExecution}><dt>下一次执行</dt><dd>{scheduleTime(value.nextAt,value.rule.timeZone)}</dd><dd className={styles.hint}>{value.rule.timeZone}</dd></div>
+      <div><dt>最多执行</dt><dd>{value.maxOccurrences} 次</dd>{editing?<dd className={styles.hint}>已执行 {quotedConsumed} 次，后续可执行 {remaining.toString()} 次</dd>:null}</div>
+      {report&&value.rule.frequency==="daily"?<div><dt>结束条件</dt>{value.rule.untilUtc?<><dd>截止至 {scheduleTime(value.rule.untilUtc,value.rule.timeZone)}</dd><dd className={styles.hint}>先达到次数上限或截止时间时结束</dd></>:<dd>执行到次数上限后结束</dd>}</div>:null}
+      {report?<div><dt>报告保存</dt><dd>每次执行自动保存一份个人报告</dd></div>:<>
+       <div><dt>单次积分上限</dt><dd>{schedulePoints(value.perRunUpperBoundMicros)} AI 积分</dd></div>
+       <div><dt>{editing?"后续执行积分上限":"整个计划积分上限"}</dt><dd>{schedulePoints(editing?futureUpperBound:value.totalUpperBoundMicros)} AI 积分</dd></div>
+       <div><dt>执行方式</dt><dd>{value.executionMode==="read_only"?"只读建议":"生成建议 · 人工审核"}</dd></div>
+      </>}
+     </dl>
+     {!report?<p className={styles.hint}>按已确认用量扣除积分。上次结果未确认时，后续执行会跳过，避免重复启动。</p>:null}
+    </>;
 }
