@@ -3,6 +3,14 @@ import { buildWorkbenchUpstreamRequest, buildWorkbenchBrowserResponse } from "./
 const op = "11111111-1111-4111-8111-111111111111", key = "22222222-2222-4222-8222-222222222222";
 const path = ["sourcing", "1688", "acquisitions", op, "product-agent", "runs"];
 const contentPath = ["sourcing", "1688", "acquisitions", op, "content-agent", "runs"];
+it.each(["product-agent-result","product-agent-content-result"] as const)("only forwards a typed absence for a scoped %s read",async route=>{
+ const response=await buildWorkbenchBrowserResponse(Response.json({code:"AGENT_RUN_NOT_FOUND"},{status:404}),route,key);
+ expect(response.status).toBe(404);
+ expect((await response.json()).code).toBe("AGENT_RUN_NOT_FOUND");
+ const unknown=await buildWorkbenchBrowserResponse(Response.json({code:"UNKNOWN"},{status:404}),route,key);
+ expect(unknown.status).toBe(503);
+ expect((await unknown.json()).code).not.toBe("AGENT_RUN_NOT_FOUND");
+});
 it("preserves a definite manual-only rejection without converting it to UNKNOWN",async()=>{
  const response=await buildWorkbenchBrowserResponse(Response.json({code:"MANUAL_REVIEW_REQUIRED"},{status:409}),"product-agent-content-result",key,{sourceMutation:true});
  expect(response.status).toBe(409);

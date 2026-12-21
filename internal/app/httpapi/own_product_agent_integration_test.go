@@ -176,6 +176,7 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 	}
 	key := uuid.NewString()
 	path := base + "/runs"
+	requireMissingAgentStart(t, server, path, key)
 	var scriptVersion skill.Version
 	if scriptCreations != nil {
 		scriptVersion = publishOwnTitleScriptFixture(t, server)

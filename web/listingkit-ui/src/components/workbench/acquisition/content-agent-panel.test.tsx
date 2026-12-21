@@ -4,13 +4,20 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { ProductAgentPanel } from "./product-agent-panel";
 import { ProductAgentError } from "@/lib/api/product-agent";
 
-const f = vi.hoisted(() => ({ request: vi.fn(), params: new URLSearchParams(), context: { user: { id: "actor" }, effectiveOrganization: { id: "org", name: "企业" }, roles: [], permissions: [], registerOrganizationSwitchGuard: () => () => {} } }));
+const f = vi.hoisted(() => ({ request: vi.fn(), params: new URLSearchParams(), context: { user: { id: "actor" }, effectiveOrganization: { id: "org", name: "企业" }, roles: [], permissions: ["local_agent.write","workbench.agent.use"], registerOrganizationSwitchGuard: () => () => {} } }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => f.context }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => f.params }));
 vi.mock("@/lib/api/product-agent", async original => ({ ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: f.request }));
 vi.mock("../agents/agent-configuration-hooks", () => ({ useConfigurationRead: (_scope: unknown, path: string) => ({ data: { subject: { kind: "registered_agent", id: path.split("/").at(-1) }, definition: { id: path.split("/").at(-1), version: "v1.0.0" }, mode: "default", revision: "0", policyVersion: "agent-execution-policy-v1", canConfigure: false, updatedAt: "2026-10-12T00:00:00Z", updatedBy: "" } }) }));
 vi.mock("./title-agent-templates", () => ({ TitleAgentTemplates: ({ onReady, onChoose }: { onReady: (ready: boolean) => void; onChoose: (value: null) => void }) => { useEffect(() => { onReady(true); onChoose(null); }, [onReady, onChoose]); return null; } }));
 const props = { enabled: true, operationId: "11111111-1111-4111-8111-111111111111", productKey: "product", catalogVersion: "1" };
+beforeEach(()=>{
+  localStorage.clear();
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{
+    request: async (_name:string,_options:unknown,callback:(lock:object)=>unknown)=>callback({}),
+  }});
+});
+afterEach(()=>{localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 beforeEach(() => {
   f.request.mockReset(); f.params = new URLSearchParams(); window.history.replaceState(null, "", "/");
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
@@ -64,9 +71,9 @@ it("confirms exact content fields and locale, and retains the same namespace and
   cleanup(); f.params = saved;
   render(<ProductAgentPanel {...props} />);
   expect(f.request).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByText("使用原请求核实启动"));
+  fireEvent.click(screen.getByText("读取当前结果"));
   await waitFor(() => expect(f.request).toHaveBeenCalledTimes(2));
-  expect(f.request.mock.calls[1].slice(0, 3)).toEqual(first.slice(0, 3));
+  expect(f.request.mock.calls[1].slice(0, 3)).toEqual(["read",first[1],first[2]]);
   expect(f.request.mock.calls[1][11]).toEqual(first[11]);
   expect(f.request.mock.calls[1][12]).toBe("content");
 });

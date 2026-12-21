@@ -445,8 +445,7 @@ func (a *productAgentApplication) readTitlePilotRun(ctx context.Context, slot *t
 
 func (a *productAgentApplication) confirmTitlePilotCosts(ctx context.Context, record agent.Record) error {
 	state := record.State
-	if state.PendingInvocationID != "" || state.StopReason == agent.StopModelUnknown || state.StopReason == agent.StopUsageUnknown ||
-		state.StopReason == agent.StopExecutionOutcomeUnknown || state.Phase == agent.Running {
+	if productAgentUsagePending(state) {
 		return errTitlePilotUnknown
 	}
 	if _, err := a.Authorize(ctx, state.Request.Binding); err != nil {

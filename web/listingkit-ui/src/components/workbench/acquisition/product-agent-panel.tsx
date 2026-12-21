@@ -1,7 +1,8 @@
 "use client";
 import {ImageAdvicePanel} from "./image-advice-panel";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import {useProductStart,sameStart,type RetainedStart} from "./product-agent-start";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,11 @@ import {skillSelectionSchema,type SkillSelection} from "@/lib/contracts/skill";
 import {SkillMethodSummary} from "../skills/skill-method-summary";
 import {ScriptExecutionDetails, ScriptExecutionSummary} from "../skills/script-execution-summary";
 const contentInputLimit = "所选资料超过商品内容生成上限。可减少本次引用的资料后再试。";
-const reasons: Record<string, string> = { content_input_limit: contentInputLimit, budget_steps: "已达到步骤上限", budget_model_calls: "已达到模型调用上限", budget_tokens: "剩余 token 预算不足", budget_cost: "剩余费用预算不足", budget_runtime: "已达到运行时限", usage_unknown: "用量尚未确认，预留额度仍保留", model_outcome_unknown: "模型结果尚未确认，请勿重新生成", unauthorized: "当前权限不可用", dependency_unavailable: "模型配置、计费策略或依赖尚未就绪", invalid_model_output: "模型输出格式无效", repair_limit: "两次修复后仍未通过校验", audit_unavailable: "调用记录保存失败", tool_error: "工具处理失败，请查看本次执行状态" };
+function awaitingReceipt(result:ProductAgentResult) {
+    return result.phase==="running" || result.usageStatus==="unknown_reserved" ||
+        ["usage_unknown","model_outcome_unknown","execution_outcome_unknown"].includes(result.stopReason??"");
+}
+const reasons: Record<string, string> = { execution_outcome_unknown:"执行结果待核实，请保留本次编号，勿重新生成。", content_input_limit: contentInputLimit, budget_steps: "已达到步骤上限", budget_model_calls: "已达到模型调用上限", budget_tokens: "剩余 token 预算不足", budget_cost: "剩余费用预算不足", budget_runtime: "已达到运行时限", usage_unknown: "用量尚未确认，预留额度仍保留", model_outcome_unknown: "模型结果尚未确认，请勿重新生成", unauthorized: "当前权限不可用", dependency_unavailable: "模型配置、计费策略或依赖尚未就绪", invalid_model_output: "模型输出格式无效", repair_limit: "两次修复后仍未通过校验", audit_unavailable: "调用记录保存失败", tool_error: "工具处理失败，请查看本次执行状态" };
 const errors: Record<string, string> = { CONTENT_INPUT_TOO_LARGE: contentInputLimit, CONTENT_QUOTE_LIMIT: "本次预计费用超过任务预算，尚未开始生成。请由管理员核对预算后再试。", MANUAL_REVIEW_REQUIRED:"本次操作需要默认或只读模式，本次没有开始模型调用。",REQUEST_NOT_RETAINED:"原请求无法完整保留，本次未发送。", PRODUCT_AGENT_UNAVAILABLE: "当前企业尚未开放标题诊断，或文本模型配置尚未就绪。", OUTCOME_UNKNOWN: "请求结果尚未确认。请保留本次编号，读取当前结果，不要重新生成。", AGENT_CONFLICT: "运行状态已经变化，请读取当前结果。", CONFIGURATION_CHANGED:"配置准入已变化，请核实当前配置与原运行状态。",AGENT_DEFINITION_UNAVAILABLE:"当前执行引用的智能体版本不可用，请核实当前版本与原运行状态。",AGENT_NOT_ENABLED:"当前企业智能体已停用，请由管理员重新启用。",TEMPLATE_ARCHIVED:"所选模板已归档，请核实当前结果和模板。",IDEMPOTENCY_CONFLICT:"本次编号已绑定其他配置，请保留编号并读取当前结果。", FORBIDDEN: "当前身份没有操作权限。", ORGANIZATION_ACCESS_REVOKED: "当前企业权限已撤销。", DEPENDENCY_UNAVAILABLE: "暂时无法读取结果，请稍后用同一编号查询。" };
 const knowledgeStartErrors:Record<string,string>={KNOWLEDGE_CONTEXT_TOO_LARGE:"所选知识完整内容超过输入上限，本次未启动。请缩小知识范围后重新确认。",KNOWLEDGE_NOT_READY:"所选知识没有完整可读版本，本次未启动。",KNOWLEDGE_DISABLED:"所选知识已停用，本次未启动。",KNOWLEDGE_NOT_FOUND:"所选知识当前不可用，本次未启动。",KNOWLEDGE_FORBIDDEN:"当前身份无权读取所选知识，本次未启动。"};
 export type StartIntent=(z.infer<typeof agentStartRequestSchema>|z.infer<typeof contentAgentStartRequestSchema>)&{ownSource?:OwnSourceSelection};
@@ -39,7 +44,7 @@ function restoredStart(params:{get:(name:string)=>string|null},userId:string,org
     const parsed=(own?ownContentStartRequestSchema:content?contentAgentStartRequestSchema:agentStartRequestSchema).safeParse({expectedModeRevision:params.get("agent_mode_revision"),...(own?{ownSource:{catalogVersion:params.get("agent_own_version"),publicationId:params.get("agent_own_publication")}}:{}),...(templateId!==null||revision!==null?{templateSelection:{templateId,revision}}:{}),targetPlatform:params.get("agent_platform"),...(baseId!==null?{knowledgeSelection:{knowledgeBaseId:baseId}}:{}),...(content?{contentSelection:selection}:{}),...(method?{skillSelection:method}:{})});
     return parsed.success?parsed.data:null;
 }
-export type ImageTranslationEntry={language:string;original?:{key:string;start:StartIntent};persist:(key:string,start:StartIntent)=>void;reset?:()=>void;onReview:(id:string)=>void};
+export type ImageTranslationEntry={language:string;storageKey?:string;original?:{key:string;start:StartIntent};persist:(key:string,start:StartIntent)=>void;reset?:()=>void;onReview:(id:string)=>void};
 const intentParams=["agent_key","agent_platform","agent_knowledge_base","agent_actor","agent_org","agent_template","agent_template_version","agent_mode_revision","agent_kind","agent_content","agent_skill","agent_own_version","agent_own_publication"];
 export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operationId, productKey, catalogVersion,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,imageTranslation }: {
     enabled: boolean;
@@ -57,16 +62,23 @@ export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operation
     const context = useWorkbenchContext();
     const params = useSearchParams();
     const [selectedKind,setKind]=useState<"title"|"content">(params.get("agent_kind")==="content"?"content":"title");
-    const kind=ownSource||imageTranslation?"content":selectedKind;
     const userId = context.user?.id, organizationId = context.effectiveOrganization?.id;
+    const pending=useProductStart(userId??"",organizationId??"",operationId,imageTranslation?"translation":ownSource?"own":"acquisition");
+    const linked=params.get("agent_key")??"";
+    const original=!imageTranslation && pending.command && (!isAcquisitionUUID(linked)||linked===pending.command.key) ? pending.command : null;
+    const kind=ownSource||imageTranslation?"content":original?("contentSelection" in original.input?"content":"title"):selectedKind;
+    if(original&&!ownSource&&kind!==selectedKind)setKind(kind);
     if (!enabled)
         return <Card><h2>标题诊断</h2><p>当前环境尚未开放 Product Agent。</p></Card>;
     if (!userId || !organizationId || context.isSwitching || context.isLoading || context.error || context.blockingError || context.selectionRequired)
         return null;
-    return <ScopedAgentPanel key={`${userId}:${organizationId}:${operationId}:${kind}`} ownSource={ownSource} kind={kind} onKindChange={setKind} knowledgeAvailable={knowledgeAvailable} userId={userId} organizationId={organizationId} operationId={operationId} productKey={productKey} catalogVersion={catalogVersion} initialKey={imageTranslation?imageTranslation.original?.key??"":ownSource&&(params.get("agent_actor")!==userId||params.get("agent_org")!==organizationId)?"":params.get("agent_key")??""} initialSkill={initialSkill} lockInitialSkill={lockInitialSkill} initialSkillReady={initialSkillReady} onRequestLocation={onRequestLocation} imageTranslation={imageTranslation} initialStart={imageTranslation?imageTranslation.original?.start??null:restoredStart(params,userId,organizationId,kind==="content",!!ownSource)}/>;
+    if(!imageTranslation&&!pending.ready&&!isAcquisitionUUID(linked))
+        return <Card><p role="status">{pending.error?"无法读取原启动记录，已暂停新启动。请检查浏览器存储后重试。":"正在核对原启动记录。"}</p></Card>;
+    return <ScopedAgentPanel pending={pending} key={JSON.stringify([userId,organizationId,operationId,productKey,kind,imageTranslation?.language,!!ownSource])} ownSource={ownSource} kind={kind} onKindChange={setKind} knowledgeAvailable={knowledgeAvailable} userId={userId} organizationId={organizationId} operationId={operationId} productKey={productKey} catalogVersion={catalogVersion} initialKey={imageTranslation?imageTranslation.original?.key??"":original?original.key:ownSource&&(params.get("agent_actor")!==userId||params.get("agent_org")!==organizationId)?"":params.get("agent_key")??""} initialSkill={initialSkill} lockInitialSkill={lockInitialSkill} initialSkillReady={initialSkillReady} onRequestLocation={onRequestLocation} imageTranslation={imageTranslation} initialStart={imageTranslation?imageTranslation.original?.start??null:original?.input??restoredStart(params,userId,organizationId,kind==="content",!!ownSource)}/>;
 }
-function ScopedAgentPanel({ userId, organizationId, operationId, productKey, initialKey,initialStart,knowledgeAvailable,kind,onKindChange,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,imageTranslation }: {
+function ScopedAgentPanel({ pending,userId, organizationId, operationId, productKey, catalogVersion, initialKey,initialStart,knowledgeAvailable,kind,onKindChange,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,imageTranslation }: {
     ownSource?:OwnSourceSelection;
+    pending:ReturnType<typeof useProductStart>;
     kind:"title"|"content";onKindChange:(kind:"title"|"content")=>void;
     knowledgeAvailable:boolean;
     userId: string;
@@ -107,9 +119,25 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     const [platform, setPlatform] = useState<string>(initialStart?.targetPlatform??(isAcquisitionUUID(initialKey)?"":content?"product":""));
     const [selection,setSelection]=useState<ContentSelection>(initialStart&&"contentSelection" in initialStart?initialStart.contentSelection:imageTranslation?{targetLanguage:imageTranslation.language,title:true,sellingPoints:true}:ownSource?{targetLanguage:"zh-CN",title:true}:{targetLanguage:"",title:true,description:true,sellingPoints:true,seoKeywords:true});
     const [busy, setBusy] = useState(false);
+    const [confirming,setConfirming]=useState(!!imageTranslation&&!initialKey);
+    const [missing,setMissing]=useState<number>();
+    const canStart=context.permissions.includes("local_agent.write") && context.permissions.includes("workbench.agent.use");
+    const retained=imageTranslation?null:pending.command;
+    if(!key&&retained&&retained.key===initialKey){
+        setKey(retained.key);setIntent(retained.input);setPlatform(retained.input.targetPlatform);setConfirming(false);
+        if("contentSelection" in retained.input)setSelection(retained.input.contentSelection);
+    }
+    const bound=!!intent && (imageTranslation
+        ? imageTranslation.original?.key===key && sameStart(imageTranslation.original.start,intent)
+        : retained?.key===key && retained.productKey===productKey && sameStart(retained.input,intent));
+    const retry=missing===generation && bound && canStart && initialSkillReady &&
+        (!intent?.ownSource || sameStart(ownSource,intent.ownSource)) &&
+        (!retained||retained.catalogVersion===catalogVersion) &&
+        (!imageTranslation||executionMode.data?.mode==="default");
+    const latest=useRef({canStart,retry,generation,ownSource,catalogVersion,imageTranslation});
+    useLayoutEffect(()=>{latest.current={canStart,retry,generation,ownSource,catalogVersion,imageTranslation}});
     const [failure, setFailure] = useState("");
     const [reconfirmable,setReconfirmable]=useState(false);
-    const [confirming,setConfirming]=useState(!!imageTranslation&&!initialKey);
     const [template,setTemplate]=useState<AgentTemplate|null>(null),[templateReady,setTemplateReady]=useState(!!imageTranslation);
     if(authority.authorizationKey!==authorizationKey) {
         setAuthority({authorizationKey,generation});
@@ -132,14 +160,50 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
             throw new ProductAgentError("AGENT_CONFLICT");
         return next;
     }
-    async function execute(action: "start" | "read" | "resume" | "review",knowledgeBaseId?:string,method?:SkillSelection) {
+    async function execute(action:"start"|"read"|"resume"|"review",knowledgeBaseId?:string,method?:SkillSelection) {
+        if(inFlight.current || !active.current)return;
+        if(action!=="start")return dispatch(action);
+        const lockName=imageTranslation?.storageKey??pending.storageKey;
+        if(!canStart || (key&&!retry) || !navigator.locks){setFailure("REQUEST_NOT_RETAINED");return}
+        inFlight.current=true;
+        setBusy(true);
+        try {
+            await navigator.locks.request(lockName,{ifAvailable:true},async lock=>{
+                const current=latest.current;
+                if(!active.current)return;
+                if(!lock || !current.canStart || current.generation!==generation || current.catalogVersion!==catalogVersion ||
+                    !sameStart(current.ownSource,ownSource) || (key&&!current.retry) ||
+                    !sameStart(imageTranslation?.original,current.imageTranslation?.original) ||
+                    (!imageTranslation&&!sameStart(pending.read(),key?retained:null)))throw new Error("Start changed");
+                await dispatch(action,knowledgeBaseId,method);
+            });
+        }catch{
+            if(active.current)setFailure("REQUEST_NOT_RETAINED");
+        }finally{
+            inFlight.current=false;
+            if(active.current)setBusy(false);
+        }
+    }
+    async function dispatch(action: "start" | "read" | "resume" | "review",knowledgeBaseId?:string,method?:SkillSelection) {
         const start:StartIntent|null|undefined=action==="start"?intent??(ownSource?ownContentStartRequestSchema:content?contentAgentStartRequestSchema:agentStartRequestSchema).safeParse({expectedModeRevision:executionMode.data?.revision,targetPlatform:platform,...(imageTranslation?{manualReviewOnly:true}:{}),...(ownSource?{ownSource}:{}),...(template?{templateSelection:{templateId:template.templateId,revision:template.version}}:{}),...(knowledgeBaseId?{knowledgeSelection:{knowledgeBaseId}}:{}),...(content?{contentSelection:selection}:{}),...(method?{skillSelection:method}:{})}).data:null;
-        if (inFlight.current || !active.current || action === "start" && !start)
+        if (!active.current || action === "start" && !start)
             return;
         const freshStart=action==="start"&&!key;
         if(freshStart&&!templateReady)return;
         const requestKey = key || crypto.randomUUID();
-        if(freshStart&&imageTranslation&&start){try{imageTranslation.persist(requestKey,start)}catch{setFailure("REQUEST_NOT_RETAINED");return}}
+        let saved:RetainedStart|null=retained?.key===requestKey && bound?retained:null;
+        if(start){
+            if(imageTranslation)imageTranslation.persist(requestKey,start);
+            else{
+                saved={key:requestKey,input:start,productKey,catalogVersion};
+                pending.persist(saved);
+            }
+        }
+        setMissing(undefined);
+        function release(){
+            if(!saved)return;
+            try{pending.clear(saved)}catch{/* Never remove another tab's newer request. */}
+        }
 
         if (!key) {
             setKey(requestKey);
@@ -170,7 +234,7 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
         setFailure("");
         setReconfirmable(false);
         try {
-            const next = await requestRun(action,requestKey,controller.signal,start);
+            const next = await requestRun(action,requestKey,controller.signal,start??(action==="read"?intent:null));
             if (!active.current)
                 return;
             if ("proposalId" in next) {
@@ -178,16 +242,22 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
                 imageTranslation?.onReview(next.proposalId);
                 return;
             }
+            if(!awaitingReceipt(next))release();
             setPlatform(next.targetPlatform);
             if(next.reviewId){setProposal(next.reviewId);imageTranslation?.onReview(next.reviewId)}
             setResult({...next,knowledgeGeneration:generation});
         }
         catch (error) {
             if (active.current) {
+                if(action==="read" && error instanceof ProductAgentError && error.code==="AGENT_RUN_NOT_FOUND" && !result){
+                    setMissing(generation);return;
+                }
                 setFailure(error instanceof ProductAgentError ? error.code : "OUTCOME_UNKNOWN");
-                setReconfirmable(action==="start"&&!result&&error instanceof ProductAgentError&&["CONFIGURATION_CHANGED","TEMPLATE_ARCHIVED","AGENT_NOT_ENABLED","AGENT_DEFINITION_UNAVAILABLE","SKILL_NOT_ENABLED","SKILL_FORBIDDEN","SKILL_NOT_FOUND","SKILL_IDEMPOTENCY_CONFLICT","MANUAL_REVIEW_REQUIRED","CONTENT_INPUT_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(error.code));
+                const rejected=action==="start"&&!result&&error instanceof ProductAgentError&&["CONFIGURATION_CHANGED","TEMPLATE_ARCHIVED","AGENT_NOT_ENABLED","AGENT_DEFINITION_UNAVAILABLE","SKILL_NOT_ENABLED","SKILL_FORBIDDEN","SKILL_NOT_FOUND","SKILL_IDEMPOTENCY_CONFLICT","MANUAL_REVIEW_REQUIRED","CONTENT_INPUT_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(error.code);
+                setReconfirmable(rejected);
+                if(rejected)release();
                 if(freshStart&&error instanceof ProductAgentError&&knowledgeStartErrors[error.code]){
-                    setKey("");setIntent(null);const url=new URL(window.location.href);for(const name of intentParams)url.searchParams.delete(name);window.history.replaceState(null,"",url);
+                    release();setKey("");setIntent(null);const url=new URL(window.location.href);for(const name of intentParams)url.searchParams.delete(name);window.history.replaceState(null,"",url);
                 }
                 if (error instanceof ProductAgentError && (error.code === "FORBIDDEN" || error.code.startsWith("ORGANIZATION_"))) {
                     setResult(null);
@@ -218,14 +288,14 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     const stopReason = result?.stopReason ? reasons[result.stopReason] ?? "本次运行已停止" : undefined;
     const unresolved = result?.unresolved?.length ? <ul>{result.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul> : null;
     const steps = result && <ol>{result.steps.map(step => <li key={step.step}>{step.step}：{step.tool || "文本模型"} · {step.callId}</li>)}</ol>;
-    const usage = result?.usageStatus === "observed"
+    const usage = result && !awaitingReceipt(result) && result.usageStatus === "observed"
         ? `已观测 ${result.tokens} tokens，预算估价 ${(result.estimatedCostMicros / 1000000).toFixed(4)} ${result.currency}`
         : "用量尚未确认，显示的预留不能当作实际账单。";
 
     if (ownSource && !imageTranslation && result) {
         const receipt = "scriptReceipt" in result ? result.scriptReceipt : undefined;
         const title = result.candidate.Changes?.find(change => change.Field === "title");
-        const nextStep = result.policyAdoption ? "已按企业规则采用。"
+        const nextStep = awaitingReceipt(result) ? "本次执行结果或用量待核实，请重新查看本次结果。" : result.policyAdoption ? "已按企业规则采用。"
             : proposal ? "可打开建议查看处理记录。"
                 : result.canSubmitReview ? (result.executionMode === "read_only" ? "可保存为内容建议。" : "可提交人工审核，审核后再采用。")
                     : result.phase === "running" ? "本次结果尚未确认，请重新查看本次结果。"
@@ -263,7 +333,7 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
                     {receipt && <ScriptExecutionDetails receipt={receipt}/>}
                     {title && <p>标题依据：{title.EvidenceIDs?.join("、") || "未提供"}</p>}
                     {result.confidence?.map(value => <p key={value.Field}>模型给出的可信度（供参考）：{value.Known ? `${Math.round(value.Value * 100)}%` : "未知"}</p>)}
-                    <p className="tabular-nums">{result.usageStatus === "observed" ? `已记录用量 ${result.tokens} tokens，费用估算 ${(result.estimatedCostMicros / 1_000_000).toFixed(4)} ${result.currency}` : "用量尚未确认，预留费用仅供参考。"}</p>
+                    <p className="tabular-nums">{!awaitingReceipt(result) && result.usageStatus === "observed" ? `已记录用量 ${result.tokens} tokens，费用估算 ${(result.estimatedCostMicros / 1_000_000).toFixed(4)} ${result.currency}` : "用量尚未确认，预留费用仅供参考。"}</p>
                     {result.steps.length > 0 && <><p className="font-medium text-foreground">调用记录</p>{steps}</>}
                 </div>
             </details>
@@ -272,14 +342,23 @@ function ScopedAgentPanel({ userId, organizationId, operationId, productKey, ini
     return <Card className="space-y-3 p-5"><h2 className="text-lg font-semibold">商品内容与本地化</h2>
   {imageTranslation?<p>目标语言：{imageTranslation.language} · 自动翻译后人工审核，不应用商品</p>:ownSource?<p>自有商品标题优化 · 无需绑定店铺</p>:<label className="block">处理内容<select className="block rounded-lg border p-2" value={kind} disabled={!!key||busy||confirming} onChange={event=>onKindChange(event.target.value as "title"|"content")}><option value="title">标题优化</option><option value="content">内容完善与本地化</option></select></label>}
   <p>从当前已保存版本读取证据，生成{content?"选中内容":"标题"}建议。最多修复两次；按本次确认的权限模式处理本地采用。</p>
-  {!key ? <>{!imageTranslation&&<TitleAgentTemplates key={authorizationKey} agentId={agentId} scope={{userId,organizationId}} onReady={setTemplateReady} onChoose={value=>{setTemplate(value);if(value){if(!ownSource)setPlatform(value.targetPlatform);if(value.agentId==="product.content.agent"&&!ownSource)setSelection(value.content.selection)}}}/>}<label htmlFor="agent-platform">素材查询平台</label><select id="agent-platform" className="block rounded-lg border p-2" value={platform} onChange={event => setPlatform(event.target.value)} disabled={!!ownSource||!!imageTranslation||busy||confirming}><option value="">请选择平台</option>{content&&<option value="product">标准商品（不指定平台）</option>}<option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></select>{content&&(ownSource&&!imageTranslation?<label className="block">目标语言<Input value={selection.targetLanguage} disabled={busy||confirming} onChange={event=>setSelection({targetLanguage:event.target.value,title:true})}/><span className="text-sm">本入口仅优化标题，其他商品资料保持原样。</span></label>:imageTranslation?<p>翻译商品名称与卖点；目标语言随当前图片模板固定。</p>:<ContentSelectionFields value={selection} onChange={setSelection} disabled={busy||confirming}/>)}<p className="text-sm">{ownSource?"读取已保存的自有商品证据；请选择标准商品、仅标题模板，或不使用模板。":"用于读取已批准的素材；本次不评估平台发布规则。"}</p><Button disabled={!initialSkillReady || busy || !!imageTranslation&&executionMode.data?.mode!=="default" || !platform || !templateReady || !!ownSource&&!!template&&(template.targetPlatform!=="product"||template.agentId!=="product.content.agent"||!template.content.selection.title||!!template.content.selection.description||!!template.content.selection.sellingPoints||!!template.content.selection.seoKeywords) || content&&!contentSelectionSchema.safeParse(selection).success} onClick={() => setConfirming(true)}>{content?"生成内容建议":"生成标题建议"}</Button></> : <><p className="break-all text-sm">本次编号：{key}</p><Button variant="outline" disabled={busy} onClick={() => void execute("read")}>读取当前结果</Button>{intent&&!result&&<><p className="text-sm">原请求平台：{intent.targetPlatform}；{intent.knowledgeSelection?`知识库编号：${intent.knowledgeSelection.knowledgeBaseId}`:"未选择企业知识"}。恢复将沿用同一编号和选择；服务端已有运行时只返回该运行，不会重新生成。</p>{"contentSelection" in intent&&<p>{contentSelectionLabel(intent.contentSelection)}</p>}<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>使用原请求核实启动</Button></>}</>}
+  {!key ? <>{!imageTranslation&&<TitleAgentTemplates key={authorizationKey} agentId={agentId} scope={{userId,organizationId}} onReady={setTemplateReady} onChoose={value=>{setTemplate(value);if(value){if(!ownSource)setPlatform(value.targetPlatform);if(value.agentId==="product.content.agent"&&!ownSource)setSelection(value.content.selection)}}}/>}<label htmlFor="agent-platform">素材查询平台</label><select id="agent-platform" className="block rounded-lg border p-2" value={platform} onChange={event => setPlatform(event.target.value)} disabled={!!ownSource||!!imageTranslation||busy||confirming}><option value="">请选择平台</option>{content&&<option value="product">标准商品（不指定平台）</option>}<option value="shein">SHEIN</option><option value="temu">Temu</option><option value="amazon">Amazon</option></select>{content&&(ownSource&&!imageTranslation?<label className="block">目标语言<Input value={selection.targetLanguage} disabled={busy||confirming} onChange={event=>setSelection({targetLanguage:event.target.value,title:true})}/><span className="text-sm">本入口仅优化标题，其他商品资料保持原样。</span></label>:imageTranslation?<p>翻译商品名称与卖点；目标语言随当前图片模板固定。</p>:<ContentSelectionFields value={selection} onChange={setSelection} disabled={busy||confirming}/>)}<p className="text-sm">{ownSource?"读取已保存的自有商品证据；请选择标准商品、仅标题模板，或不使用模板。":"用于读取已批准的素材；本次不评估平台发布规则。"}</p><Button disabled={!canStart || !initialSkillReady || busy || !!imageTranslation&&executionMode.data?.mode!=="default" || !platform || !templateReady || !!ownSource&&!!template&&(template.targetPlatform!=="product"||template.agentId!=="product.content.agent"||!template.content.selection.title||!!template.content.selection.description||!!template.content.selection.sellingPoints||!!template.content.selection.seoKeywords) || content&&!contentSelectionSchema.safeParse(selection).success} onClick={() => setConfirming(true)}>{content?"生成内容建议":"生成标题建议"}</Button></> : <><p className="break-all text-sm">本次编号：{key}</p><Button variant="outline" disabled={busy} onClick={() => void execute("read")}>读取当前结果</Button>{intent&&!result&&<>
+    <p className="break-all text-sm">原请求平台：{intent.targetPlatform} · 权限模式版本 {intent.expectedModeRevision} · {intent.knowledgeSelection?`知识库编号：${intent.knowledgeSelection.knowledgeBaseId}`:"未选择企业知识"}</p>
+    {intent.templateSelection&&<p className="break-all">原模板：{intent.templateSelection.templateId} · 版本 {intent.templateSelection.revision}</p>}
+    {"skillSelection" in intent&&intent.skillSelection&&<p className="break-all">原技能：{intent.skillSelection.skillId} · 版本 {intent.skillSelection.version}</p>}
+    {intent.ownSource&&<p className="break-all">原商品版本 {intent.ownSource.catalogVersion} · {intent.ownSource.publicationId}</p>}
+    {"contentSelection" in intent&&<p>{contentSelectionLabel(intent.contentSelection)}</p>}
+    <p className="text-sm">读取只查询原编号，不会启动任务。</p>
+    {missing===generation&&<p role="status">暂未查到原任务，仍可能已受理。{retry?"重试会用原编号和原条件提交，可能产生费用。":"请保留编号，稍后重新读取。"}</p>}
+    {retry&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原启动</Button>}
+  </>}</>}
   {imageTranslation&&executionMode.data&&executionMode.data.mode!=="default"&&<p role="status">图片文字翻译仅支持人工确认模式；当前模式不能开始翻译，可返回选择不加文字。</p>}
-  {confirming&&!key&&(!imageTranslation||executionMode.data?.mode==="default")&&<TitleAgentConfirmation lockSkill={lockInitialSkill} initialSkill={initialSkill} key={authorizationKey} executionMode={executionMode.data?.subject.id===agentId?executionMode.data:undefined} contentSelection={content?selection:undefined} scope={{userId,organizationId}} organization={context.effectiveOrganization?.name||organizationId} platform={platform} template={template??undefined} knowledgeAvailable={knowledgeAvailable} knowledgeReadable={knowledgeReadable} onCancel={()=>setConfirming(false)} onConfirm={(baseId,method)=>{setConfirming(false);void execute("start",baseId,method)}}/>}
+  {confirming&&canStart&&!key&&(!imageTranslation||executionMode.data?.mode==="default")&&<TitleAgentConfirmation lockSkill={lockInitialSkill} initialSkill={initialSkill} key={authorizationKey} executionMode={executionMode.data?.subject.id===agentId?executionMode.data:undefined} contentSelection={content?selection:undefined} scope={{userId,organizationId}} organization={context.effectiveOrganization?.name||organizationId} platform={platform} template={template??undefined} knowledgeAvailable={knowledgeAvailable} knowledgeReadable={knowledgeReadable} onCancel={()=>setConfirming(false)} onConfirm={(baseId,method)=>{setConfirming(false);void execute("start",baseId,method)}}/>}
   {result?<p>本次权限：{result.executionMode?`${executionModeLabels[result.executionMode]} · 模式版本 ${result.modeRevision}`:"历史记录未冻结权限模式，新采用不可用"}{result.policyAdoption?" · 已按策略采用，未逐项人工审阅":""}</p>:null}
   {busyNotice}
   {failureNotice}
   {reconfirmable&&<Button variant="outline" disabled={busy} onClick={()=>{if(inFlight.current)return;if(imageTranslation){try{imageTranslation.reset?.()}catch{setFailure("REQUEST_NOT_RETAINED");return}}setModeNonce(v=>v+1);setKey("");setIntent(null);setTemplate(null);setTemplateReady(!!imageTranslation);setPlatform(ownSource||imageTranslation?"product":"");setFailure("");setReconfirmable(false);if(imageTranslation)return;const url=new URL(window.location.href);for(const name of intentParams)url.searchParams.delete(name);window.history.replaceState(null,"",url)}}>重新确认配置</Button>}
-  {result && <div className="space-y-2"><SkillMethodSummary method={"skillVersionRef" in result?result.skillVersionRef:undefined}/>{"contentSelection" in result&&<p>{contentSelectionLabel(result.contentSelection)}</p>}{result.templateSelection&&<p>采用模板版本：{result.templateSelection.revision} · {result.templateSelection.templateId}</p>}<p>素材查询平台：{{ product:"标准商品",shein: "SHEIN", temu: "Temu", amazon: "Amazon" }[result.targetPlatform]}</p><p>状态：{result.policyAdoption?"已按策略采用，未经逐项人工审阅":result.phase === "human_review_required" ? (result.canSubmitReview ? "候选已通过校验，等待人工审核" : ("scriptReceipt" in result && result.scriptReceipt ? "候选结果仅可查看，当前不能提交人工审核" : "候选未通过校验，不能提交人工审核")) : result.phase === "interrupted" ? "需要补充说明" : result.phase === "running" ? "运行记录尚未完成，不能重复发送" : "已停止"}</p>
+  {result && <div className="space-y-2"><SkillMethodSummary method={"skillVersionRef" in result?result.skillVersionRef:undefined}/>{"contentSelection" in result&&<p>{contentSelectionLabel(result.contentSelection)}</p>}{result.templateSelection&&<p>采用模板版本：{result.templateSelection.revision} · {result.templateSelection.templateId}</p>}<p>素材查询平台：{{ product:"标准商品",shein: "SHEIN", temu: "Temu", amazon: "Amazon" }[result.targetPlatform]}</p><p>状态：{awaitingReceipt(result)&&result.phase!=="running"?"执行结果或用量待核实，请勿重复发送":result.policyAdoption?"已按策略采用，未经逐项人工审阅":result.phase === "human_review_required" ? (result.canSubmitReview ? "候选已通过校验，等待人工审核" : ("scriptReceipt" in result && result.scriptReceipt ? "候选结果仅可查看，当前不能提交人工审核" : "候选未通过校验，不能提交人工审核")) : result.phase === "interrupted" ? "需要补充说明" : result.phase === "running" ? "运行记录尚未完成，不能重复发送" : "已停止"}</p>
    {stopReason && <p>{stopReason}</p>}
    {"scriptReceipt" in result&&<ScriptExecutionSummary receipt={result.scriptReceipt} before={result.scriptOriginalTitle} after={result.candidate.Changes?.find(change=>change.Field==="title")?.Value}/>}
    {result.candidate.Changes?.map((change, index) => <div key={index}><p>{change.Field}：{change.Value}</p><p className="text-sm">证据：{change.EvidenceIDs?.join("、") || "未提供"}</p></div>)}

@@ -107,6 +107,23 @@ func (agentReleaseFailure) ReleaseAIInvocationUsage(context.Context, string, str
 	return errors.New("isolated unconfirmed release")
 }
 
+func TestProductAgentUsagePending(t *testing.T) {
+	for _, reason := range []agent.StopReason{agent.StopModelUnknown, agent.StopExecutionOutcomeUnknown, agent.StopUsageUnknown} {
+		require.True(t, productAgentUsagePending(agent.State{Phase: agent.Stopped, StopReason: reason}))
+	}
+	require.True(t, productAgentUsagePending(agent.State{Phase: agent.Running}))
+	require.True(t, productAgentUsagePending(agent.State{PendingInvocationID: "unresolved"}))
+	require.False(t, productAgentUsagePending(agent.State{Phase: agent.Stopped}))
+}
+
+func requireMissingAgentStart(t *testing.T, server *httptest.Server, path, key string) {
+	t.Helper()
+	status, body, err := acquisitionHTTPRequest(server, http.MethodGet, path+"/"+key, "admin", "B", "", "")
+	require.NoError(t, err)
+	require.Equal(t, http.StatusNotFound, status, string(body))
+	require.JSONEq(t, `{"code":"AGENT_RUN_NOT_FOUND"}`, string(body))
+}
+
 func TestProductAgentAcquisitionToReviewUsesRealOwners(t *testing.T) {
 	for _, mode := range []string{"observed canonical", "configuration", "guessed without tool", "asset only", "no quota", "revoked before dispatch", "release failed"} {
 		t.Run(mode, func(t *testing.T) { testProductAgentOwners(t, mode) })
@@ -1446,6 +1463,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		}
 		key := uuid.NewString()
 		path := productAcquisitionBase + "/" + op.OperationID + "/content-agent/runs"
+		requireMissingAgentStart(t, server, path, key)
 		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, `{"expectedModeRevision":"`+modeRevision+`","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true,"description":true,"sellingPoints":true,"seoKeywords":true}}`)
 		require.NoError(t, err)
 		require.Equal(t, 200, code, string(raw))
@@ -1697,6 +1715,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	}
 	key := uuid.NewString()
 	path := productAcquisitionBase + "/" + op.OperationID + "/product-agent/runs"
+	requireMissingAgentStart(t, server, path, key)
 	startBody := `{"expectedModeRevision":"0","targetPlatform":"shein"}`
 	var selectedTemplate agentconfig.Receipt
 	if mode == "configuration" {
