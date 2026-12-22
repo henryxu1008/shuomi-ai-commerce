@@ -46,7 +46,7 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 	env := []string{"DOCKER_HOST=tcp://127.0.0.1:1"}
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(strings.ToUpper(v), "=")
-		if !strings.HasPrefix(key, "ACCOUNT_") && !strings.HasPrefix(key, "COMPOSE_") && !strings.HasPrefix(key, "DOCKER_") {
+		if !strings.HasPrefix(key, "ACCOUNT_") && !strings.HasPrefix(key, "COMPOSE_") && (key == "DOCKER_CONFIG" || !strings.HasPrefix(key, "DOCKER_")) {
 			env = append(env, v)
 		}
 	}
