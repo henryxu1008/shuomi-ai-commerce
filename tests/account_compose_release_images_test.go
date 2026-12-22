@@ -16,13 +16,76 @@ func copyFullComposeTestFiles(t *testing.T, root string) {
 	// Do not enumerate a real deployment directory: it may have a private image
 	// selection, credentials and env files unrelated to this test.
 	source := filepath.Join("..", "deployments/docker/account-compose")
-	for _, name := range []string{"docker-compose.yml", "docker-compose.full.yml", "docker-compose.public-trial.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
+	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "docker-compose.public-trial.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// --env-file selects an isolated project; a colocated private daily .env must
+// not even be parsed by nested includes. Only tracked templates are copied.
+func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
+	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
+		t.Skip("Docker Compose required for offline rendering")
+	}
+	root, trialDir := t.TempDir(), t.TempDir()
+	copyFullComposeTestFiles(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("not a legal variable !=poison\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const project = "account-include-trial-fixture"
+	trial := filepath.Join(trialDir, "trial.env")
+	if err := os.WriteFile(trial, []byte("COMPOSE_PROJECT_NAME="+project+"\nACCOUNT_IDENTITY_PORT=49443\nACCOUNT_APPLICATION_PORT=49444\nACCOUNT_MAIL_PORT=49425\nACCOUNT_TOOL_RELEASE_DIRECTORY=./fixture-release\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"DOCKER_HOST=tcp://127.0.0.1:1"}
+	for _, v := range os.Environ() {
+		key, _, _ := strings.Cut(strings.ToUpper(v), "=")
+		if !strings.HasPrefix(key, "ACCOUNT_") && !strings.HasPrefix(key, "COMPOSE_") && !strings.HasPrefix(key, "DOCKER_") {
+			env = append(env, v)
+		}
+	}
+	for _, compose := range []string{"docker-compose.yml", "docker-compose.full.yml"} {
+		for _, disableDefault := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/disable-default-%v", compose, disableDefault), func(t *testing.T) {
+				cmd := exec.Command("docker", "compose", "--env-file", trial, "-f", compose, "config", "--format", "json")
+				cmd.Dir, cmd.Env = root, append([]string{}, env...)
+				if disableDefault {
+					cmd.Env = append(cmd.Env, "COMPOSE_DISABLE_ENV_FILE=1")
+				}
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("independent trial env could not render %s: %v", compose, err)
+				}
+				var doc struct {
+					Name     string
+					Volumes  map[string]struct{ Name string }
+					Services map[string]struct{ Ports []struct{ Published string } }
+				}
+				if err := json.Unmarshal(out, &doc); err != nil {
+					t.Fatal(err)
+				}
+				if doc.Name != project {
+					t.Fatalf("wrong project: %s", doc.Name)
+				}
+				for _, vol := range []string{"bootstrap-state", "business-db", "identity-db"} {
+					if doc.Volumes[vol].Name != project+"-"+vol {
+						t.Fatalf("wrong private volume identity: %s", vol)
+					}
+				}
+				ports := map[string]bool{}
+				for _, p := range doc.Services["runtime-network"].Ports {
+					ports[p.Published] = true
+				}
+				if len(ports) != 3 || !ports["49443"] || !ports["49444"] || !ports["49425"] {
+					t.Fatalf("template overrode selected ports: %v", ports)
+				}
+			})
 		}
 	}
 }

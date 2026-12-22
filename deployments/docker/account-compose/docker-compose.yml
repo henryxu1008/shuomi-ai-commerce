@@ -1,5 +1,8 @@
 name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must name a new isolated local account-center project}
-include: [account-volume-names.yml]
+# Use only the caller-selected project environment, not another private .env from this directory.
+include:
+  - path: account-volume-names.yml
+    env_file: .env.example
 
 services:
   runtime-network:

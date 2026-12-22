@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -169,23 +170,56 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 		t.Fatal("recheck the pinned Traefik version/file-provider contract")
 	}
 	for _, directory := range []string{"deployments/docker/account-compose", "deployments/docker/referrals-compose", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
-		entries, err := os.ReadDir(filepath.Join("..", filepath.FromSlash(directory)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || !(strings.HasSuffix(entry.Name(), ".yml") || strings.HasSuffix(entry.Name(), ".sh")) || entry.Name() == "traefik-browser-kernel.fragment.yml" {
-				continue
-			}
-			data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(directory), entry.Name()))
+		for _, name := range kernelIngressShippedSources(t, directory) {
+			data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(name)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, forbidden := range []string{"traefik-browser-kernel.fragment.yml", "browser-kernel-api", "/api/v1/browser/kernel-releases"} {
 				if strings.Contains(string(data), forbidden) {
-					t.Fatalf("kernel ingress must stay opt-in; found %s in %s", forbidden, entry.Name())
+					t.Fatalf("kernel ingress must stay opt-in; found %s in %s", forbidden, name)
 				}
 			}
 		}
+	}
+}
+
+func kernelIngressShippedSources(t *testing.T, directory string) []string {
+	t.Helper()
+	var files []string
+	// An installed checkout may contain a private release selection or local
+	// scripts. Only inspect versioned sources which could ship with our product.
+	for _, name := range trackedFiles(t, directory) {
+		switch filepath.Ext(name) {
+		case ".yml", ".yaml", ".sh":
+			if name != "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml" {
+				files = append(files, name)
+			}
+		}
+	}
+	return files
+}
+
+func TestAccountComposeBrowserKernelScanExcludesUntracked(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("init fixture: %v: %s", err, out)
+	}
+	const dir = "deployments/docker/account-compose"
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const tracked = dir + "/docker-compose.full.yml"
+	for _, f := range []string{tracked, dir + "/docker-compose.images.yml", dir + "/private-local.sh"} {
+		if err := os.WriteFile(f, []byte("fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := exec.Command("git", "add", "--", tracked).CombinedOutput(); err != nil {
+		t.Fatalf("add fixture: %v: %s", err, out)
+	}
+	if got := kernelIngressShippedSources(t, dir); !reflect.DeepEqual(got, []string{tracked}) {
+		t.Fatalf("wrong shipped inputs: %v", got)
 	}
 }
