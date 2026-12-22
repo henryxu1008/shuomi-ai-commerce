@@ -17,7 +17,7 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
-// Pin the same dev server as deployments/docker/chain1-acceptance. A private
+// Pin the same dev server as tests/acceptance/chain1. A private
 // instance is essential because the listing worker consumes a fixed task queue.
 func Start(t *testing.T) *Server {
 	t.Helper()

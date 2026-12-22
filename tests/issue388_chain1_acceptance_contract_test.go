@@ -83,7 +83,7 @@ func TestIssue388Chain1AcceptanceAssemblyContract(t *testing.T) {
 	require.NotContains(t, script, "ISSUE376_TEST_DSN")
 	require.NotContains(t, script, "ISSUE382_TEST_DSN")
 
-	compose := read("deployments/docker/chain1-acceptance/docker-compose.yml")
+	compose := read("tests/acceptance/chain1/docker-compose.yml")
 	require.Contains(t, compose, "chain1-postgres")
 	require.Contains(t, compose, "chain1-temporal")
 	require.Contains(t, compose, "CHAIN1_DB_PORT:-17443")
@@ -232,13 +232,13 @@ func runChain1ScriptFixture(t *testing.T, dirty string, environment map[string]s
 	repository := filepath.Join(temporaryRoot, "repository")
 	shimDirectory := filepath.Join(temporaryRoot, "shims")
 	require.NoError(t, os.MkdirAll(filepath.Join(repository, "scripts"), 0o755))
-	require.NoError(t, os.MkdirAll(filepath.Join(repository, "deployments", "docker", "chain1-acceptance"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(repository, "tests", "acceptance", "chain1"), 0o755))
 	require.NoError(t, os.MkdirAll(shimDirectory, 0o755))
 
 	sourceScript, err := os.ReadFile(filepath.Join("..", "scripts", "chain1-local-product-acceptance.ps1"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(repository, "scripts", "chain1-local-product-acceptance.ps1"), sourceScript, 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(repository, "deployments", "docker", "chain1-acceptance", "docker-compose.yml"), []byte("services: {}\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repository, "tests", "acceptance", "chain1", "docker-compose.yml"), []byte("services: {}\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(repository, "fixture.go"), []byte("package fixture\n"), 0o600))
 
 	runChain1Git(t, repository, "init", "-q")
@@ -265,6 +265,7 @@ func runChain1ScriptFixture(t *testing.T, dirty string, environment map[string]s
 	downMarker := filepath.Join(temporaryRoot, "down.marker")
 	dockerShim := `@echo off
 echo docker %*>>"%CHAIN1_TEST_CALL_LOG%"
+if not exist "%CHAIN1_COMPOSE_FILE%" exit /b 25
 set "chain1_args= %* "
 echo %chain1_args%| findstr /C:" down " >nul
 if not errorlevel 1 (

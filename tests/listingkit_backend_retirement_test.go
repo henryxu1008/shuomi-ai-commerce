@@ -5608,7 +5608,7 @@ func TestLegacyImageAgentHTTPRuntimeClosureIsRetired(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		"scripts/chain1-local-product-acceptance.ps1", "deployments/docker/chain1-acceptance/docker-compose.yml", "internal/imageagent/temporal/acceptancetest/driver.go",
+		"scripts/chain1-local-product-acceptance.ps1", "tests/acceptance/chain1/docker-compose.yml", "internal/imageagent/temporal/acceptancetest/driver.go",
 		"internal/app/httpapi/imageagent_acquisition_catalog.go", "internal/imageagent/generation_execution.go", "internal/imageagent/temporal/canary.go",
 		"internal/app/httpapi/server_test.go", "internal/authz/httpapi/route_authorization_test.go",
 	} {

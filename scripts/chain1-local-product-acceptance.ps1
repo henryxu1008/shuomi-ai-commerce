@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$composeFile = Join-Path $repoRoot "deployments\docker\chain1-acceptance\docker-compose.yml"
+$composeFile = Join-Path $repoRoot "tests\acceptance\chain1\docker-compose.yml"
 $project = "task-processor-chain1-acceptance-388"
 $password = "chain1-local-only-$([guid]::NewGuid().ToString('N'))"
 $env:CHAIN1_DB_PASSWORD = $password

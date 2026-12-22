@@ -18,6 +18,7 @@ Go command, does not clean resources it never touched, and does not emit a
 `CHAIN1_HEAD` attribution. Commit the intended acceptance changes before running
 the real chain; the runner never stashes, resets, deletes, or auto-commits them.
 
+The [Compose fixture](../../tests/acceptance/chain1/docker-compose.yml) belongs to this runner.
 The script owns only the Compose project `task-processor-chain1-acceptance-388`,
 localhost ports 17443/17333/18333, and its two named volumes. It creates a fresh
 database/Temporal history for each ordinary run and removes those resources in

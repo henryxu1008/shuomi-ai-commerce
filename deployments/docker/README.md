@@ -18,8 +18,9 @@
 | [`referrals-compose/`](referrals-compose/README.md) | 独立推荐流程试验；这里也有 Account Compose 或采集试验复用的代理和初始化资源。 |
 | [`chatwoot/`](chatwoot/README.md) | 独立部署的可选人工客服，按说明接回原实例，不替换原实例的其它覆盖文件。 |
 | [`zitadel/`](zitadel/README.md) | 单独的身份开发环境；Yudao 数据库覆盖仅用于该说明中的专项配置，不是硕米默认依赖。 |
-| [`chain1-acceptance/`](chain1-acceptance/docker-compose.yml) | 商品链路[本地验收](../../docs/development/local-product-acceptance.md)使用的专项环境，不是新装或发布入口。 |
 | [`retained/`](retained/README.md) | 已有实例的启动守卫、配对换版/回退及独立验证；没有第二份全量站点 Compose。 |
+
+商品链路的[本地验收](../../docs/development/local-product-acceptance.md)使用独立的[测试 Compose](../../tests/acceptance/chain1/docker-compose.yml)，不作为部署入口。
 
 Account Compose 的专项说明：[知识库](account-compose/knowledge.md)、[数据服务](account-compose/data-services.md)、[生态服务](account-compose/ecosystem-services.md)、[存储容量](account-compose/storage-capacity.md)、[店铺观察](account-compose/store-observations.md)、[供应链](../../docs/operations/my-supply-chain-shein.md#初始化与正常启动)、[短信](account-compose/sms.md)、[TLS 维护](account-compose/local-tls.md)、[域名试用](account-compose/public-trial.md)。这些入口的依赖及是否能在已有实例使用，仍以各自说明为准。
 
