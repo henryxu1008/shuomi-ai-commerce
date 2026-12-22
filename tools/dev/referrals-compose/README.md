@@ -16,17 +16,17 @@ their explicit loopback ports. No database port is published to the host.
 
 ## Start an empty local runtime
 
-From this directory, generate a fresh high-entropy project name. Check both
+From this trial directory in a fresh checkout, generate a unique project name. Check both
 Compose container labels and the project-prefixed named volumes before writing
 it to `.env`; a collision must stop startup. There is no default project name.
 
 ```powershell
-Copy-Item .env.example .env
+if (Test-Path -LiteralPath .env) { throw 'An environment already exists here; resume it or choose a fresh trial checkout' }
 $project = "task-processor-referrals-$([guid]::NewGuid().ToString('N'))"
 $containers = @(docker ps -aq --filter "label=com.docker.compose.project=$project" | Where-Object { $_ })
 $volumes = @(docker volume ls --format '{{.Name}}' | Where-Object { $_ -like "$project-*" })
 if ($containers.Count -ne 0 -or $volumes.Count -ne 0) { throw "Compose project name is already occupied: $project" }
-"COMPOSE_PROJECT_NAME=$project" | Set-Content -LiteralPath .env -NoNewline -Encoding ascii
+New-Item -ItemType File -Path .env -Value "COMPOSE_PROJECT_NAME=$project" -ErrorAction Stop | Out-Null
 docker compose --project-name $project --env-file .env up --build --wait
 ```
 

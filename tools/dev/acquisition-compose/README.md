@@ -39,17 +39,17 @@ not describe this Compose project as a usable acquisition delivery.
 
 ## Create a new owned instance
 
-Copy the blank environment file, generate a unique project name, and prove it
+In a fresh checkout of this trial, create a new environment for a unique project name and prove it
 does not already name containers or volumes before starting it. A missing name
 fails closed; do not substitute a fixed name.
 
 ```powershell
-Copy-Item .env.example .env
+if (Test-Path -LiteralPath .env) { throw 'An environment already exists here; resume it or choose a fresh trial checkout' }
 $project = "task-processor-acquisition-$([guid]::NewGuid().ToString('N'))"
 $containers = @(docker ps -aq --filter "label=com.docker.compose.project=$project" | Where-Object { $_ })
 $volumes = @(docker volume ls --format '{{.Name}}' | Where-Object { $_ -like "$project-*" })
 if ($containers.Count -ne 0 -or $volumes.Count -ne 0) { throw "Compose project name is already occupied: $project" }
-"COMPOSE_PROJECT_NAME=$project" | Set-Content -LiteralPath .env -NoNewline -Encoding ascii
+New-Item -ItemType File -Path .env -Value "COMPOSE_PROJECT_NAME=$project" -ErrorAction Stop | Out-Null
 docker compose --project-name $project --env-file .env up --build --wait
 ```
 

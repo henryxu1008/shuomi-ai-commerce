@@ -230,8 +230,7 @@ read's own result. An explicit identity, organization or authorization rejection
 clears both reads and cancels pending requests. Data remains in each original owner.
 Backend/BFF requests use fresh authorization and `private, no-store` responses.
 
-Use the normal new-project/private `.env` setup and startup commands below from
-this checkout; use unique project names, ports, volumes and identities. This
+For a full business installation, use [Daily start](#daily-start) from this checkout; use unique project names, ports, volumes and identities. This
 change does not update an existing retained instance or authorize deployment.
 
 ## Account operation history sources (#587)
@@ -559,13 +558,15 @@ and [database privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
 On a new, isolated project with the schemas, roles and credentials required by
 [the PostgreSQL permission check](../../../scripts/tests/account-compose-postgres-permissions.sh),
-run the following from `deployments/docker/account-compose`. The check uses actual TCP connections and
+first load the [isolated fixture environment](#isolated-fixture-setup) from `deployments/docker/account-compose`. The check uses actual TCP connections and
 rolled-back DDL to test wrong passwords, cross-database CONNECT, role escalation
 and commercial owner separation:
 
 ```powershell
-docker compose --env-file .env cp ../../../scripts/tests/account-compose-postgres-permissions.sh business-db:/tmp/permissions.sh
-docker compose --env-file .env exec -T business-db sh /tmp/permissions.sh
+if ($fixtureKind -ne 'minimal') { throw 'Select the intended minimal fixture first' }
+docker @fixtureCompose cp ../../../scripts/tests/account-compose-postgres-permissions.sh business-db:/tmp/permissions.sh
+if ($LASTEXITCODE -ne 0) { throw 'Could not stage the permission check' }
+docker @fixtureCompose exec -T business-db sh /tmp/permissions.sh
 ```
 
 This checks database permissions, not external identity, payment or image generation.
@@ -579,21 +580,68 @@ any other Compose project's database or identity data.
 
 The instance provides:
 
-- `https://localhost:19444` — normal ListingKit login and account center.
-- `https://localhost:19443` — ZITADEL issuer and official Login V2.
-- `http://localhost:19425` — this instance's Mailpit inbox for controlled local email.
+- `https://localhost:25444` — normal ListingKit login and account center.
+- `https://localhost:25443` — ZITADEL issuer and official Login V2.
+- `http://localhost:25425` — this instance's Mailpit inbox for controlled local email.
 
-The three public ports and the project name are configurable in `.env`; choose
+These are the example ports for the minimal fixture; its own saved env file pins the project and its three ports. Choose
 values not used by either retained trial. The application and identity services
 remain private to the Compose network except for those loopback endpoints.
+
+## Isolated fixture setup
+
+The following two procedures are developer fixtures, **not** the [daily business launcher](#daily-start). Use a fresh PowerShell session in `deployments/docker/account-compose` and the authorized local Docker context. Each fixture gets a unique project name and its own env file under the current user's local application data. This procedure never copies or writes the daily `.env`.
+
+For a **new** fixture only, choose the kind and verify its three ports are free. For a restart, skip creation and use the exact saved path instead.
+
+```powershell
+# Run this once from deployments/docker/account-compose in PowerShell.
+$fixtureKind = $null; $fixtureCompose = $null
+$newKind = 'issue36'  # choose 'issue36' or 'minimal' before running
+switch -CaseSensitive ($newKind) {
+    'issue36' { $ports = @(24443, 24444, 24425) }
+    'minimal' { $ports = @(25443, 25444, 25425) }
+    default { throw 'Unknown fixture' }
+}
+# If a port is occupied, choose three distinct unused loopback ports for this fixture.
+$internal = @(1025, 3000, 3001, 5432, 5433, 7233, 8025, 8080, 8085, 9000, 18080)
+if (@($ports | Sort-Object -Unique).Count -ne 3 -or @($ports | Where-Object { $_ -lt 1024 -or $_ -gt 65535 }).Count -or @($ports[0..1] | Where-Object { $internal -contains $_ }).Count) { throw 'Invalid fixture ports' }
+$used = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | Select-Object -ExpandProperty LocalPort)
+if (@($ports | Where-Object { $used -contains $_ }).Count) { throw 'Fixture port in use; nothing started' }
+$project = "shuomi-$newKind-$([guid]::NewGuid().ToString('N'))"
+$fixtureDir = Join-Path $env:LOCALAPPDATA "ListingKit/account-fixtures/$project"
+$fixtureEnv = Join-Path $fixtureDir 'compose.env'
+New-Item -ItemType Directory -Path $fixtureDir -ErrorAction Stop | Out-Null
+$values = "COMPOSE_PROJECT_NAME=$project`nACCOUNT_IDENTITY_PORT=$($ports[0])`nACCOUNT_APPLICATION_PORT=$($ports[1])`nACCOUNT_MAIL_PORT=$($ports[2])`n"
+New-Item -ItemType File -Path $fixtureEnv -Value $values -ErrorAction Stop | Out-Null
+Write-Output "Keep this private fixture path for restart: $fixtureEnv"
+```
+
+For the first start **and every new shell**, select the saved file and its matching Compose files once, from the same checkout and Compose directory. The following command only validates configuration. Stop on errors. Do not use bare `docker compose` or the daily launcher for these projects.
+
+```powershell
+# In a new PowerShell session set $fixtureEnv to the exact saved path first.
+$fixtureKind = $null; $fixtureCompose = $null
+if (@(Get-ChildItem Env:ACCOUNT_*,Env:COMPOSE_* -ErrorAction SilentlyContinue).Count) { throw 'Use a clean shell without ACCOUNT_* or COMPOSE_* overrides' }
+$record = Get-Item -LiteralPath $fixtureEnv -ErrorAction Stop
+$project = $record.Directory.Name
+$fixtureRoot = Join-Path $env:LOCALAPPDATA 'ListingKit/account-fixtures'
+if ($record.Name -ne 'compose.env' -or $record.Directory.Parent.FullName -ne [IO.Path]::GetFullPath($fixtureRoot) -or $project -cnotmatch '^shuomi-(issue36|minimal)-[0-9a-f]{32}$') { throw 'Not an isolated account fixture file' }
+$selectedKind = $project.Split('-')[1]
+if (-not ([IO.File]::ReadAllLines($record.FullName) -ccontains "COMPOSE_PROJECT_NAME=$project")) { throw 'Project and fixture file do not match' }
+$selection = @('compose', '-p', $project, '--env-file', $record.FullName, '-f', 'docker-compose.yml')
+if ($selectedKind -eq 'issue36') { $selection += @('-f', '../../../tools/dev/account-trials/docker-compose.issue36-trial.yml') }
+docker @selection config --quiet
+if ($LASTEXITCODE -ne 0) { throw 'Fixture configuration did not validate' }
+$fixtureKind = $selectedKind; $fixtureCompose = $selection
+```
 
 ## Issue #36 retained local trial
 
 Use this opt-in path only for a **new, empty, isolated loopback project**. It
 starts the normal local ZITADEL/Auth.js application with synthetic Product
 Review and completed Listing records. Do not add the overlay to an existing
-account-compose project. From `deployments/docker/account-compose` in PowerShell, choose unused ports
-and start with **both** Compose files. Only the trial overlay builds the
+account-compose project. Complete the [isolated fixture setup](#isolated-fixture-setup) with `issue36`. Its saved configuration selects **both** Compose files. Only the trial overlay builds the
 `issue36-trial-init` target for `schema-init`; the normal target neither
 compiles nor contains the #36 initializer, seed script, or listing SQL.
 An existing isolated project must keep its original overlay. When moving an
@@ -602,25 +650,16 @@ already retained trial to this layout, rebuild its dedicated image once with
 needs to be recreated.
 
 ```powershell
-Copy-Item .env.example .env
-$project = "task-processor-issue36-$([guid]::NewGuid().ToString('N').Substring(0,8))"
-$identityPort = 24443
-$applicationPort = 24444
-$mailPort = 24425
-$publicPorts = @($identityPort, $applicationPort, $mailPort)
-if (($publicPorts | Sort-Object -Unique).Count -ne $publicPorts.Count) { throw "Public ports must be distinct" }
-$fixedInternalPorts = @(1025, 3000, 3001, 5432, 5433, 7233, 8025, 8080, 8085, 9000, 18080)
-if (@($identityPort, $applicationPort) | Where-Object { $fixedInternalPorts -contains $_ }) { throw "Identity/application port collides with a fixed Compose-internal port" }
-foreach ($port in $publicPorts) { if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Host port is already in use: $port" } }
-"COMPOSE_PROJECT_NAME=$project`nACCOUNT_IDENTITY_PORT=$identityPort`nACCOUNT_APPLICATION_PORT=$applicationPort`nACCOUNT_MAIL_PORT=$mailPort" | Set-Content -LiteralPath .env -Encoding ascii
-docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml up -d --build --wait
+if ($fixtureKind -ne 'issue36') { throw 'Select the Issue #36 fixture first' }
+docker @fixtureCompose up -d --build --wait
 ```
 
-Keep that `.env`, project name, checkout and both Compose files for every
+Keep that private fixture env file, project name, checkout and both Compose files for every
 restart. Extract credentials and synthetic sample IDs into a private local
 handoff directory without printing their contents:
 
 ```powershell
+if ($fixtureKind -ne 'issue36') { throw 'Select the Issue #36 fixture first' }
 $handoff = Join-Path $env:LOCALAPPDATA "ListingKit\issue36-trial\$project\handoff"
 New-Item -ItemType Directory -Force -Path $handoff | Out-Null
 docker run --rm -v "${project}-trusted-ca:/source:ro" -v "${handoff}:/out" alpine:3.22 sh -c 'cp /source/root-ca.pem /out/root-ca.pem'
@@ -646,9 +685,10 @@ overlay. The base-only commands in **Operate and retain** below are for the
 ordinary account-center instance and must not be used for an Issue #36 trial:
 
 ```powershell
-docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml stop
-docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml up -d --no-build --wait
-docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml ps
+if ($fixtureKind -ne 'issue36') { throw 'Select the Issue #36 fixture first' }
+docker @fixtureCompose stop
+docker @fixtureCompose up -d --no-build --wait
+docker @fixtureCompose ps
 ```
 
 Do not run `down -v`: it deletes the retained identity and business data.
@@ -658,27 +698,17 @@ This isolated path does not connect real providers or platform publication.
 
 This section is only for a newly authorized, isolated test of the minimal account installation. For the ordinary business environment, use [Daily start](#daily-start) instead. Do not overwrite another project's `.env`.
 
-From `deployments/docker/account-compose`, copy the example environment, choose a new lowercase
-project name, and verify the ports are free before starting. The bootstrap
+Complete the [isolated fixture setup](#isolated-fixture-setup) with `minimal`. It uses a different project and file from the daily installation and the #36 trial. The bootstrap
 container keeps the operator/viewer/insufficient-role passwords and public CA
 in project-named volumes; the extraction commands below create the private
 handoff files for that exact project without printing any value:
 
 ```powershell
-Copy-Item .env.example .env
-$project = "task-processor-account-center-$([guid]::NewGuid().ToString('N'))"
-$identityPort = 19443
-$applicationPort = 19444
-$mailPort = 19425
-"COMPOSE_PROJECT_NAME=$project`nACCOUNT_IDENTITY_PORT=$identityPort`nACCOUNT_APPLICATION_PORT=$applicationPort`nACCOUNT_MAIL_PORT=$mailPort" | Set-Content -LiteralPath .env -Encoding ascii
-$publicPorts = @($identityPort, $applicationPort, $mailPort)
-if (($publicPorts | Sort-Object -Unique).Count -ne $publicPorts.Count) { throw "Public ports must be distinct" }
-$fixedInternalPorts = @(1025, 3000, 3001, 5432, 5433, 7233, 8025, 8080, 8085, 9000, 18080)
-$internalConflicts = @($identityPort, $applicationPort) | Where-Object { $fixedInternalPorts -contains $_ }
-if ($internalConflicts.Count -gt 0) { throw "Identity/application port collides with a fixed Compose-internal port" }
-foreach ($port in $publicPorts) { if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Host port is already in use: $port" } }
-docker compose --env-file .env up --build --wait
-docker compose --env-file .env --profile acceptance run --rm acceptance-fixture
+if ($fixtureKind -ne 'minimal') { throw 'Select the minimal fixture first' }
+docker @fixtureCompose up --build --wait
+if ($LASTEXITCODE -ne 0) { throw 'Minimal fixture did not start' }
+docker @fixtureCompose --profile acceptance run --rm acceptance-fixture
+if ($LASTEXITCODE -ne 0) { throw 'Minimal fixture acceptance did not finish' }
 $handoff = Join-Path $env:LOCALAPPDATA "ListingKit\account-center\$project"
 New-Item -ItemType Directory -Force -Path $handoff | Out-Null
 docker run --rm -v "${project}-trusted-ca:/source:ro" -v "${handoff}:/out" alpine:3.22 sh -c 'cp /source/root-ca.pem /out/root-ca.pem'
@@ -688,7 +718,7 @@ Write-Output "Private handoff directory: $handoff"
 ```
 
 If a retained trial already uses one of the example ports, select another
-three-port set and put the same values in `.env`. Do not remove or reuse an
+three-port set before creating a new fixture file. Never repurpose another project’s saved port settings. Do not remove or reuse an
 existing project's volumes.
 
 For a newly created instance, the private handoff files are at
@@ -721,10 +751,11 @@ the Mailpit UI is not a substitute for the normal login or verification flow.
 These commands apply only to the minimal account-only setup above. Use the same launcher options for a full installation; an older instance retains its own original release and files.
 
 ```powershell
-docker compose --env-file .env stop
-docker compose --env-file .env up --no-build --wait
-docker compose --env-file .env ps
-docker compose --env-file .env logs --tail=100 current-application listingkit-ui
+if ($fixtureKind -ne 'minimal') { throw 'Select the minimal fixture first' }
+docker @fixtureCompose stop
+docker @fixtureCompose up --no-build --wait
+docker @fixtureCompose ps
+docker @fixtureCompose logs --tail=100 current-application listingkit-ui
 ```
 
 Stopping is separate from destruction. Keep the project, named volumes and

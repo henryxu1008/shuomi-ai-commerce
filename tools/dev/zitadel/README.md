@@ -4,10 +4,10 @@ Local development stack based on the official ZITADEL Docker Compose setup.
 
 ## Self-contained local database
 
-Start ZITADEL with the included Postgres service:
+In a fresh checkout of this isolated development environment, prepare the local configuration once. To restart an existing authorized instance, keep its original `.env`:
 
 ```powershell
-Copy-Item .env.example .env
+New-Item -ItemType File -Path .env -Value ([IO.File]::ReadAllText((Resolve-Path -LiteralPath .env.example -ErrorAction Stop).Path)) -ErrorAction Stop | Out-Null
 # Edit .env and set local-only ZITADEL_MASTERKEY / POSTGRES_ADMIN_PASSWORD.
 docker compose --env-file .env -f docker-compose.yml up -d --wait
 ```
