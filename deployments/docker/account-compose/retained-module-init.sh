@@ -54,11 +54,16 @@ private_hex() {
  printf '%s' "$value" > "$2"
  unset value
 }
-staged=$(mktemp /runtime/.manifest.XXXXXX)
-trap 'rm -f "$staged"' EXIT
-install_chat() {
- psql -X -v ON_ERROR_STOP=1 -d product_agent -At -c "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname='ai_workbench')+(SELECT count(*) FROM pg_roles WHERE rolname='ai_workbench_runtime')" | grep -qx 0
+begin_empty_install() {
+ # Check both the client's exit status and the complete scalar; no pipeline.
+ count=$(psql -X -v ON_ERROR_STOP=1 -d "$1" -At -c "$2") || { echo "$role: database preflight failed" >&2; exit 1; }
+ [ "$count" = 0 ] || { echo "$role: expected an empty installation target" >&2; exit 1; }
+ staged=$(mktemp /runtime/.manifest.XXXXXX)
+ trap 'rm -f "$staged"' EXIT
  touch /state/.started
+}
+install_chat() {
+ begin_empty_install product_agent "SELECT (SELECT count(*) FROM pg_namespace WHERE nspname='ai_workbench')+(SELECT count(*) FROM pg_roles WHERE rolname='ai_workbench_runtime')"
  private_hex 24 /state/runtime-password
  test -s /state/runtime-password
  {
@@ -78,8 +83,7 @@ SQL
 }
 
 install_ecoservices() {
- psql -X -v ON_ERROR_STOP=1 -d postgres -At -c "SELECT count(*) FROM pg_database WHERE datname='ecoservices'" | grep -qx 0
- touch /state/.started
+ begin_empty_install postgres "SELECT count(*) FROM pg_database WHERE datname='ecoservices'"
  private_hex 24 /state/owner-password
  private_hex 24 /state/runtime-password
  test -s /state/owner-password

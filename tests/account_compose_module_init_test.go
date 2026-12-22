@@ -127,7 +127,16 @@ printf '%s\n' "$name" >> "$ROOT/calls"
 case "$name" in
  psql)
   test "$PGHOST:$PGPORT:$PGUSER:$PGPASSWORD" = "127.0.0.1:5433:business_cluster_admin:synthetic-admin"
-  case " $* " in *" -At "*) printf '0\n' ;; *" -c "*) : ;; *) cat > "$ROOT/role.sql" ;; esac ;;
+  case " $* " in
+   *" -At "*) case "${PREFLIGHT_MODE:-}" in
+    preflight-exit) printf '0\n'; exit 19 ;;
+    preflight-mixed) printf '1\n0\n' ;;
+    preflight-nonempty) printf '1\n' ;;
+    *) printf '0\n' ;;
+   esac ;;
+   *" -c "*) : ;;
+   *) cat > "$ROOT/role.sql" ;;
+  esac ;;
  ai-workbench-schema-init)
   test -z "${PGPASSWORD:-}"
   case "$AI_WORKBENCH_SCHEMA_DSN" in *'user=product_agent_owner password=synthetic-product-owner dbname=product_agent'*) : ;; *) exit 3 ;; esac
@@ -197,8 +206,8 @@ func (f moduleFixture) privateManifest() map[string]any {
 
 func TestRetainedModuleOwnerLifecycle(t *testing.T) {
 	for _, role := range []string{"chat", "ecoservices"} {
-		for _, fail := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/fail=%t", role, fail), func(t *testing.T) {
+		for _, mode := range []string{"ready", "schema-failure", "preflight-exit", "preflight-mixed", "preflight-nonempty"} {
+			t.Run(role+"/"+mode, func(t *testing.T) {
 				f := newModuleFixture(t, "retained-module-init.sh", role+"-init")
 				f.write("secrets/admin/admin-password", "synthetic-admin", 0600)
 				f.write("runtime/current-application.json", "original", 0600)
@@ -216,7 +225,26 @@ func TestRetainedModuleOwnerLifecycle(t *testing.T) {
 					f.write("object-runtime/.scope", "", 0600)
 				}
 				f.write("base/current-application.json", base, 0600)
-				if fail {
+				if strings.HasPrefix(mode, "preflight-") {
+					f.run(false, "PREFLIGHT_MODE="+mode)
+					if f.read("calls") != "psql\n" || f.read("runtime/current-application.json") != "original" {
+						t.Fatal("unverified preflight continued to provisioning or published a manifest")
+					}
+					for _, dir := range []string{"state", "object-root", "object-runtime"} {
+						if role == "chat" && dir != "state" {
+							continue
+						}
+						entries, err := os.ReadDir(filepath.Join(f.root, dir))
+						if err != nil || len(entries) != 1 || (entries[0].Name() != "fixture" && entries[0].Name() != ".scope") {
+							t.Fatalf("preflight wrote markers or credentials in %s: %v (%v)", dir, entries, err)
+						}
+					}
+					if _, err := os.Stat(filepath.Join(f.root, "role.sql")); !os.IsNotExist(err) {
+						t.Fatal("preflight executed role SQL")
+					}
+					return
+				}
+				if mode == "schema-failure" {
 					f.run(false, "FAIL_OWNER="+schema)
 					if f.read("runtime/current-application.json") != "original" {
 						t.Fatal("owner failure published metadata")
