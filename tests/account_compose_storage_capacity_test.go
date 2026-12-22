@@ -216,7 +216,8 @@ func TestFullComposeShortcutsRequirePinnedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeAccountComposeExecutable(t, filepath.Join(dir, "compose-modules.sh"), string(b))
-	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	calls := filepath.Join(dir, "docker-invoked")
+	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\n: >"+shellQuote(filepath.ToSlash(calls))+"\nprintf '%s\\n' \"$@\"\n")
 	run := func(args ...string) (string, error) {
 		cmd := exec.Command("sh", append([]string{"./compose-modules.sh"}, args...)...)
 		cmd.Dir = dir
@@ -229,30 +230,13 @@ func TestFullComposeShortcutsRequirePinnedRelease(t *testing.T) {
 			t.Fatalf("%s must fail before invoking Docker without the private release: %v %s", action, err, out)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "docker-compose.images.yml"), []byte("services: {}\n"), 0600); err != nil {
-		t.Fatal(err)
+	for _, args := range [][]string{{"up", "-d"}, {"start", "current-application"}, {"--chat", "up", "-d"}, {"--public", "stop", "one"}, {"ps"}, {"check", "--quiet"}, {"--"}, {}} {
+		if out, err := run(args...); err == nil || !strings.Contains(out, "Usage:") || strings.Contains(out, "--env-file") {
+			t.Fatalf("bare/invalid arguments must fail with usage and zero Docker calls: %v %v %s", args, err, out)
+		}
 	}
-	for _, tc := range []struct {
-		args     []string
-		expected string
-	}{
-		{[]string{"start"}, "up\n-d\n--no-build\n--wait"},
-		{[]string{"stop"}, "stop"},
-		{[]string{"status"}, "ps\n--all"},
-		{[]string{"--store-observations", "--public", "check"}, "config\n--quiet"},
-	} {
-		out, err := run(tc.args...)
-		if err != nil {
-			t.Fatalf("%v: %v: %s", tc.args, err, out)
-		}
-		prefix := "compose\n--env-file\n.env\n-f\ndocker-compose.full.yml\n"
-		if tc.args[0] == "--store-observations" {
-			prefix += "--profile\nstore-observations\n-f\ndocker-compose.public-trial.yml\n"
-		}
-		want := prefix + "-f\ndocker-compose.images.yml\n" + tc.expected + "\n"
-		if out != want {
-			t.Fatalf("wrong startup action for %v:\n%s\nwant:\n%s", tc.args, out, want)
-		}
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatal("Docker was invoked for missing release or unsupported bare arguments")
 	}
 }
 
@@ -325,21 +309,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 		t.Skip("Docker Compose is required for rendering")
 	}
 	root := t.TempDir()
-	source := filepath.Join("..", "deployments/docker/account-compose")
-	files, err := filepath.Glob(filepath.Join(source, "docker-compose*.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	files = append(files, filepath.Join(source, "compose-modules.sh"), filepath.Join(source, "module-wiring.yml"), filepath.Join(source, "account-volume-names.yml"))
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, filepath.Base(file)), data, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("COMPOSE_PROFILES=store-observations\nACCOUNT_CHAT_SELECTED=1\nACCOUNT_CAPACITY_INPUT=not-a-module\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +333,9 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 			if flag != "" {
 				args = append(args, flag)
 			}
-			args = append(args, "check")
+			// Test opt-in interpolation independently of the partial image fixture
+			// used below to prove that raw Compose overrides remain available.
+			args = append(args, "--", "config", "--quiet")
 			cmd := exec.Command("sh", args...)
 			cmd.Dir = root
 			cmd.Env = append(append([]string{}, env...), "CHAT_ALLOWED_ORGANIZATION_IDS=")

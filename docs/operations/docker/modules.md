@@ -8,6 +8,8 @@ serving. Keep the original options, project, environment and pinned release on e
 
 ## Build and start
 
+Host prerequisites for the daily entry: Docker Compose with `config --no-env-resolution`, a POSIX shell (Git Bash on Windows), and Node.js 18+ for the offline image check. No npm packages are needed by the launcher. See [image selection](storage-capacity.md) for the per-role release map.
+
 In `deployments/docker/account-compose`, use [`.env.example`](../../../deployments/docker/account-compose/.env.example) as the starting point for the new project's private `.env` (never overwrite an existing one). Set `COMPOSE_PROJECT_NAME`, three unused loopback ports (`ACCOUNT_IDENTITY_PORT`, `ACCOUNT_APPLICATION_PORT`, `ACCOUNT_MAIL_PORT`), and `ACCOUNT_TOOL_RELEASE_DIRECTORY` (the absolute path to this installation's capture plugin release). Do not put credentials in `.env`.
 `ACCOUNT_COMMERCIAL_DATABASE` defaults to `commercial`; custom names must use
 at most 63 lowercase letters, digits or underscores and begin with a letter.

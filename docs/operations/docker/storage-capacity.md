@@ -32,6 +32,10 @@ Map every selected build-only service in that same image-only overlay:
 Leave unselected services out of the image overlay; an image entry itself adds
 that service to Compose. Keep source bind paths from the same selected release.
 
+Each selected build service must have an explicit release tag (not implicit or `latest`) or content digest.
+The offline daily preflight compares the selected graph and the private image-only override. It accepts versioned private registry images and optional pull policies other than `build`; it will not infer old project-local images or let the override change privileges, commands, mounts or the service graph. It does not check registry availability, tag immutability, local image presence or image provenance. Keep the release receipt.
+
+
 ```sh
 sh ./compose-modules.sh start
 # Optional authorized model-free conversations; requires CHAT_ALLOWED_ORGANIZATION_IDS.
@@ -56,7 +60,7 @@ Use the same entry from POSIX or Windows Git Bash. The daily command selects
 `docker-compose.full.yml`, then the public override only when requested, and always the project's private pinned-image override.
 Native Compose profiles select optional services. The wrapper also selects the matching
 private manifest and app/UI wiring, so do not enable optional profiles through `COMPOSE_PROFILES` or raw `--profile`.
-For an authorized custom override, use `sh ./compose-modules.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
+Bare Docker arguments are rejected. Explicit `--` is the expert passthrough and does **not** perform the four short commands’ private-release validation. Use it only with reviewed arguments and the intended project. For an authorized custom override, use `sh ./compose-modules.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
 Existing retained installations keep their original release and complete file set.
 
 ## Installation and retention

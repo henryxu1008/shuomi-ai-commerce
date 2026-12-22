@@ -59,3 +59,6 @@ tools/dev/**/.env.*.local
 
 .DS_Store
 Thumbs.db
+
+# Private release image selection; leave examples and other deployments visible.
+deployments/docker/account-compose/docker-compose.images.yml
