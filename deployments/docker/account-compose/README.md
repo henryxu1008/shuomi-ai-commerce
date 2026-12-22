@@ -5,3 +5,5 @@
 首次启动新空项目，先按[启动手册](../../../docs/operations/docker/modules.md#build-and-start)准备独立项目、端口、插件和私有镜像配置。完整的[账户与模块说明](../../../docs/operations/docker/account-compose.md#daily-start)集中在 `docs/operations/docker/`。
 
 已有实例沿用原项目、发行版、配置和卷，参见[保留实例说明](../retained/README.md)。不要用新安装命令升级旧实例。
+
+`cmd/supply-asset-init` 是供应链 Asset 数据库的独立维护程序，不随日常启动自动运行；见[供应链初始化与正常启动](../../../docs/operations/my-supply-chain-shein.md#初始化与正常启动)。
