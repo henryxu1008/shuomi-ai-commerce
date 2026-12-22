@@ -109,7 +109,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM schema-init AS issue36-trial-init
 COPY --from=issue36-trial-builder /out/issue36-local-trial-init /usr/local/bin/issue36-local-trial-init
 COPY internal/app/listingrecordstore/schema.sql /etc/issue36-listing-schema.sql
-COPY deployments/docker/account-compose/issue36-trial-init.sh /usr/local/lib/account-compose/issue36-trial-init.sh
+COPY tools/dev/account-trials/issue36-trial-init.sh /usr/local/lib/account-compose/issue36-trial-init.sh
 
 # Account acceptance fixtures are built only for the opt-in acceptance target.
 FROM go-modules AS account-acceptance-builder

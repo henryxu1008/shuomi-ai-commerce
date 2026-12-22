@@ -81,7 +81,7 @@ digest, command identity/fingerprint and entries are immutable to `knowledge_run
 permit UPDATE is limited to its state, excluding invocation binding and lease.
 Serving construction verifies all tables/grants and performs no DDL.
 
-Use the existing [Knowledge startup instructions](../../deployments/docker/account-compose/knowledge.md)
+Use the existing [Knowledge startup instructions](../operations/docker/knowledge.md)
 with a new empty Compose project. Schema-init installs the complete current schema.
 An older initialized Slice A project is not upgraded in place; its serving
 constructor will reject missing Slice B tables. Keep retained trial volumes and

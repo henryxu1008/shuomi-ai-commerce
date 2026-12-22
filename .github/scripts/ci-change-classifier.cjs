@@ -49,6 +49,11 @@ function classifyChangedPaths(paths, { full = false } = {}) {
       return fullSelection;
     }
 
+    // The isolated Docker stacks exercise multiple runtimes, just like their former deployment paths.
+    if (matchesPrefix(path, "tools/dev") ||
+        matchesPrefix(path, "cmd/retained-entry") ||
+        path === "tests/acceptance/retained/test_version_pair.py") return fullSelection;
+
     // Architecture Contract Guards run for every PR and cover the document contracts.
     const repositoryMarkdown =
       path === "AGENTS.md" ||

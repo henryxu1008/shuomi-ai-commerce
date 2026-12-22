@@ -120,6 +120,19 @@ type composeTofuFixture struct {
 
 func newComposeTofuFixture(t *testing.T, profile string) composeTofuFixture {
 	t.Helper()
+	// Resolve the actual installer before the platform skip, even on Windows.
+	scriptPath := map[string]string{
+		"account":     "../deployments/docker/account-compose/tofu-init.sh",
+		"acquisition": "../tools/dev/acquisition-compose/tofu-init.sh",
+		"referrals":   "../tools/dev/referrals-compose/tofu-init.sh",
+	}[profile]
+	if scriptPath == "" {
+		t.Fatalf("unknown Compose fixture profile %q", profile)
+	}
+	script, err := os.ReadFile(filepath.FromSlash(scriptPath))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX filesystem/permissions required; executed on Linux CI")
 	}
@@ -172,10 +185,6 @@ case "$1" in
  *) exit 99 ;;
 esac
 `)
-	script, err := os.ReadFile(filepath.Join("..", "deployments", "docker", profile+"-compose", "tofu-init.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	origin, err := filepath.Abs(filepath.Join("..", "deployments", "docker", "account-compose", "deployment-origins.sh"))
 	if err != nil {
 		t.Fatal(err)

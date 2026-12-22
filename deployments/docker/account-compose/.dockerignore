@@ -1,0 +1,2 @@
+# Private release image selection; leave examples and other deployments visible.
+docker-compose.images.yml

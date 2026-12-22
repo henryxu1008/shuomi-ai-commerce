@@ -1,0 +1,46 @@
+# Fixed per-tier wiring only: each capability adds exactly its authorized producer and private mounts.
+# These extends templates are not standalone services or user entrypoints.
+services:
+  ecoservices:
+    volumes: ['ecoservices-runtime:/base:ro']
+  chat:
+    volumes: ['chat-runtime:/base:ro']
+    depends_on: &after-chat
+      chat-init: {condition: service_completed_successfully}
+  acquisition-plans:
+    volumes: ['acquisition-plans-runtime:/base:ro']
+    depends_on: &after-acquisition
+      <<: *after-chat
+      acquisition-plans-init: {condition: service_completed_successfully}
+  store-observations:
+    volumes: ['store-observations-runtime:/base:ro']
+    depends_on:
+      <<: *after-acquisition
+      store-observations-init: {condition: service_completed_successfully}
+  app-ecoservices:
+    extends: {file: docker-compose.yml, service: current-application}
+  ui-ecoservices:
+    extends: {file: docker-compose.yml, service: listingkit-ui}
+  app-chat:
+    volumes: ['chat-runtime:/private/chat:ro']
+    depends_on: {chat-init: {condition: service_completed_successfully}}
+    extends: {service: app-ecoservices}
+  ui-chat:
+    extends: {service: ui-ecoservices}
+  app-acquisition-plans:
+    volumes: ['acquisition-plans-runtime:/private/acquisition-plans:ro']
+    depends_on:
+      acquisition-plans-init: {condition: service_completed_successfully}
+      browser-collector: {condition: service_started}
+    extends: {service: app-chat}
+  ui-acquisition-plans:
+    environment:
+      LISTINGKIT_ACQUISITION_PLANS_ENABLED: "true"
+    extends: {service: ui-chat}
+  app-store-observations:
+    volumes: ['store-observations-runtime:/private/store-observations:ro']
+    depends_on:
+      store-observations-init: {condition: service_completed_successfully}
+    extends: {service: app-acquisition-plans}
+  ui-store-observations:
+    extends: {service: ui-acquisition-plans}

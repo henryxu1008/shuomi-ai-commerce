@@ -98,3 +98,6 @@ docs/refactoring/dependency-baseline-output.txt
 .local/sds/
 data/sds/
 config/*local*.yaml
+
+# Private release image selection; leave examples and other deployments visible.
+/deployments/docker/account-compose/docker-compose.images.yml

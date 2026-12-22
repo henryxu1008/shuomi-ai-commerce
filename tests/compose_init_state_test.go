@@ -14,7 +14,7 @@ func TestComposeInitStateMarkerRejectsStaleAndAcceptsCurrent(t *testing.T) {
 	if err != nil {
 		t.Skip("POSIX shell is required to exercise the Compose initializer helper")
 	}
-	helper, err := filepath.Abs("../deployments/docker/compose-init-state.sh")
+	helper, err := filepath.Abs("../tools/dev/compose-init-state.sh")
 	if err != nil {
 		t.Fatal(err)
 	}

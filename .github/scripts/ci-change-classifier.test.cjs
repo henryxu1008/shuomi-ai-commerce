@@ -81,6 +81,11 @@ test("the Docker index uses documentation checks without relaxing Compose and bu
   assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md"]), classifyChangedPaths(["README.md"]));
   const compose = "deployments/docker/account-compose/docker-compose.yml";
   assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md", compose]), classifyChangedPaths([], { full: true }));
+  for (const path of ["tools/dev/acquisition-compose/Dockerfile", "tools/dev/referrals-compose/init.sh",
+    "tools/dev/zitadel/docker-compose.yml", "tools/dev/account-trials/docker-compose.source-media-trial.yml",
+    "tools/dev/compose-init-state.sh", "cmd/retained-entry/policy.go", "tests/acceptance/retained/test_version_pair.py"]) {
+    assert.deepEqual(classifyChangedPaths([path]), classifyChangedPaths([], { full: true }), path);
+  }
 });
 
 test("code-health document rename preserves its dedicated policy check", () => {

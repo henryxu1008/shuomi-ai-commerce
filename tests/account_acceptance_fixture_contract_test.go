@@ -78,7 +78,7 @@ func TestAccountComposePlatformAdminCallerUsesBootstrapUserOutput(t *testing.T) 
 		t.Fatal("account-compose must not print the bootstrap user ID")
 	}
 	for _, compose := range []string{"referrals-compose", "acquisition-compose"} {
-		contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", compose, "init.sh"))
+		contents, err := os.ReadFile(filepath.Join("..", "tools", "dev", compose, "init.sh"))
 		if err != nil {
 			t.Fatal(err)
 		}

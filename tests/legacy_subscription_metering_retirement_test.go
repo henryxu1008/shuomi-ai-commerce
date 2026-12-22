@@ -62,7 +62,7 @@ func TestLegacySubscriptionMeteringClosureIsRetired(t *testing.T) {
 			return true
 		})
 	}
-	for _, path := range []string{"Makefile", "scripts/test-fast.ps1", "internal/core/config/loader_builder.go", "deployments/docker/account-compose/bootstrap.sh", "deployments/docker/account-compose/init.sh", "deployments/docker/account-compose/business-db-init.sh", "deployments/docker/acquisition-compose/bootstrap.sh", "deployments/docker/acquisition-compose/init.sh", "deployments/docker/referrals-compose/bootstrap.sh", "deployments/docker/referrals-compose/init.sh", "deployments/docker/acquisition-compose/docker-compose.yml", "go.mod"} {
+	for _, path := range []string{"Makefile", "scripts/test-fast.ps1", "internal/core/config/loader_builder.go", "deployments/docker/account-compose/bootstrap.sh", "deployments/docker/account-compose/init.sh", "deployments/docker/account-compose/business-db-init.sh", "tools/dev/acquisition-compose/bootstrap.sh", "tools/dev/acquisition-compose/init.sh", "tools/dev/referrals-compose/bootstrap.sh", "tools/dev/referrals-compose/init.sh", "tools/dev/acquisition-compose/docker-compose.yml", "go.mod"} {
 		data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatal(err)
@@ -80,7 +80,7 @@ func TestLegacySubscriptionMeteringClosureIsRetired(t *testing.T) {
 	}
 	// Removing the old SQL mount must preserve the current initializer's
 	// credential, generated configuration, and completion-state mounts.
-	data, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "acquisition-compose", "docker-compose.yml"))
+	data, err := os.ReadFile(filepath.Join("..", "tools", "dev", "acquisition-compose", "docker-compose.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

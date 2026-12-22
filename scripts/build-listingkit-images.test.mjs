@@ -209,12 +209,12 @@ test('#36 trial artifacts are reachable only from its schema-init target', () =>
   assert.match(stages.get('issue36-trial-init').block, /issue36-local-trial-init[\s\S]+issue36-listing-schema\.sql[\s\S]+issue36-trial-init\.sh/);
   const composeDir=path.join(deployments,'account-compose');
   const compose=readFileSync(path.join(composeDir,'docker-compose.yml'),'utf8');
-  const overlay=readFileSync(path.join(composeDir,'docker-compose.issue36-trial.yml'),'utf8');
+  const overlay=readFileSync(path.join(repo,'tools/dev/account-trials/docker-compose.issue36-trial.yml'),'utf8');
   assert.match(compose, /^  schema-init:\s+build: \{[^}]+target: schema-init \}/m);
   assert.match(overlay, /^  schema-init:\s+build:\s+target: issue36-trial-init\s+environment:\s+ACCOUNT_ISSUE36_LOCAL_TRIAL: ISOLATED_TRIAL_ONLY/m);
   assert.doesNotMatch(overlay, /(?:bootstrap|business-db|listingkit-ui):\s+build:/);
   const init=readFileSync(path.join(composeDir,'init.sh'),'utf8');
-  const helper=readFileSync(path.join(composeDir,'issue36-trial-init.sh'),'utf8');
+  const helper=readFileSync(path.join(repo,'tools/dev/account-trials/issue36-trial-init.sh'),'utf8');
   assert.doesNotMatch(init, /-mode (?:schema|seed)|GRANT[^\n]+issue36_trial_runtime/);
   assert.match(helper, /if \[ -f "\$state\/\.init-complete" \]; then return; fi[\s\S]+-mode schema[\s\S]+-mode seed/);
 });
@@ -228,7 +228,7 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
     .replaceAll('/usr/local/bin/issue36-local-trial-init','./issue36-binary.exe')
     .replaceAll('/etc/issue36-listing-schema.sql','./issue36.sql')
     .replaceAll('/secrets/issue36-trial-runtime','./trial-secret');
-  const helper = readFileSync(path.join(repo,'deployments/docker/account-compose/issue36-trial-init.sh'),'utf8');
+  const helper = readFileSync(path.join(repo,'tools/dev/account-trials/issue36-trial-init.sh'),'utf8');
   assert.match(guard, /case "\$\{ACCOUNT_ISSUE36_LOCAL_TRIAL:-\}"/);
   try {
     mkdirSync(path.join(dir,'state'));

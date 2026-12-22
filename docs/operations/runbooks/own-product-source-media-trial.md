@@ -4,7 +4,7 @@
 
 复用当前正常登录、Product collections、商业/资金owner及原容量schema/权限。先只读核实该独立实例实际六表/ACL，再继续；缺失时报告原owner，不能重跑非空Product初始化、重置schema/价格/权益或改变授权。来源上传开启后必须使用`storageCapacity:true`，默认每企业5GiB沿原合同；本轮不购买扩容。
 
-保留原`trial.env`、base与本项目原overlay，再加入`deployments/docker/account-compose/docker-compose.source-media-trial.yml`。先构建该overlay使用的官方固定MinIO/mc服务，以及包含新合同的current-application/UI；不能用不识别新flag的旧程序启用上传。API/UI正常配置和私有登录文件不改变。
+保留原`trial.env`、base与本项目原overlay，再加入`tools/dev/account-trials/docker-compose.source-media-trial.yml`。先构建该overlay使用的官方固定MinIO/mc服务，以及包含新合同的current-application/UI；不能用不识别新flag的旧程序启用上传。API/UI正常配置和私有登录文件不改变。
 
 首次显式准备本项目来源图片：
 

@@ -111,7 +111,7 @@ Console 的现有 `LISTINGKIT_SERVICE_API_BASE` 设为上述当前 application �
 
 可选企业知识（#559）复用同一 manifest 中当前 Knowledge owner 的已有配置与专用池；
 Console 设置 `LISTINGKIT_KNOWLEDGE_ENABLED=true` 仅显示选择入口，不授予读取或执行权限。
-新空环境按 [Knowledge 启动说明](../../deployments/docker/account-compose/knowledge.md)
+新空环境按 [Knowledge 启动说明](docker/knowledge.md)
 准备完整当前 schema；已有 #557 保留实例继续使用匹配镜像，不能就地重建或追加 schema。
 已打开标题诊断的用户在确认框主动勾选知识、查看每份实际可读版本后确认生成。
 完整内容超限或不可读时明确拒绝，本次不启动；不自动截断或换库。

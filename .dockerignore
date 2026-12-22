@@ -52,6 +52,13 @@ web/listingkit-ui/node_modules
 web/listingkit-ui/coverage
 web/listingkit-ui/.turbo
 tools/**/node_modules
+tools/dev/**/.env
+tools/dev/**/*.env
+tools/dev/**/.env.local
+tools/dev/**/.env.*.local
 
 .DS_Store
 Thumbs.db
+
+# Private release image selection; leave examples and other deployments visible.
+deployments/docker/account-compose/docker-compose.images.yml

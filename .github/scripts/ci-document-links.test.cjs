@@ -103,7 +103,7 @@ test("new document with directory links is validated without checking removed co
 
 test("the Docker index resolves Compose and installed-instance links relative to its directory", () => {
   const filename = "deployments/docker/README.md";
-  const line = "[new](account-compose/README.md#start) and [retained](retained/missing.md)";
+  const line = "[new](account-compose/README.md) and [retained](retained/missing.md)";
   const patch = [
     "diff --git a/" + filename + " b/" + filename,
     "--- /dev/null",

@@ -513,7 +513,7 @@ Legacy decision: **EXTRACT** 合格的当前 Registry、Run、Skill、配置/授
 
 ## 16. D-IT1 设计收敛记录（2026-11-14）
 
-用户要求明确后端专用入口的限制和验证、复用现有能力、不新增认证平台。本次新增只读证据为当前 Account Compose 的共享 namespace、Traefik v3.6.8/file provider 和官方 SDK Headers/HTTPClient；并核对准确版 Traefik BasicAuth 源码、TLS/entryPoint/流式配置。依据：[当前 Compose](../../deployments/docker/account-compose/docker-compose.yml)、[当前运行说明](../../deployments/docker/account-compose/README.md)、§3 官方资料。
+用户要求明确后端专用入口的限制和验证、复用现有能力、不新增认证平台。本次新增只读证据为当前 Account Compose 的共享 namespace、Traefik v3.6.8/file provider 和官方 SDK Headers/HTTPClient；并核对准确版 Traefik BasicAuth 源码、TLS/entryPoint/流式配置。依据：[当前 Compose](../../deployments/docker/account-compose/docker-compose.yml)、[当前运行说明](../operations/docker/account-compose.md)、§3 官方资料。
 
 据此将含糊的“受信管理链路”收敛为 §8.3.1–8.3.4：现有业务拓扑保留，沙箱宿主复用同工具的独立私有实例，外层 BasicAuth/TLS 区分共享 IP 的不同进程，回环绑定/INPUT 阻止 raw 服务绕行。这里的独立服务凭据只保护基础设施调用入口，不新增用户/租户 fact owner、认证平台或 API；原 Skill/use gate/Commerce/Run/Review 与 UNKNOWN 合同保持。
 

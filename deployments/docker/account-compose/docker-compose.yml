@@ -1,4 +1,8 @@
 name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must name a new isolated local account-center project}
+# Use only the caller-selected project environment, not another private .env from this directory.
+include:
+  - path: account-volume-names.yml
+    env_file: .env.example
 
 services:
   runtime-network:
@@ -270,42 +274,3 @@ services:
       retries: 20
       start_period: 5s
     depends_on: { current-application: { condition: service_healthy } }
-
-volumes:
-  bootstrap-state: { name: "${COMPOSE_PROJECT_NAME}-bootstrap-state" }
-  trusted-ca: { name: "${COMPOSE_PROJECT_NAME}-trusted-ca" }
-  traefik-tls: { name: "${COMPOSE_PROJECT_NAME}-traefik-tls" }
-  identity-db-secret: { name: "${COMPOSE_PROJECT_NAME}-identity-db-secret" }
-  source-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-source-db-owner-secret" }
-  source-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-source-runtime-secret" }
-  commercial-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-commercial-db-owner-secret" }
-  commercial-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-commercial-runtime-secret" }
-  referral-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-referral-db-owner-secret" }
-  referral-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-referral-runtime-secret" }
-  membership-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-membership-db-owner-secret" }
-  role-policy-reader-secret: { name: "${COMPOSE_PROJECT_NAME}-role-policy-reader-secret" }
-  membership-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-membership-runtime-secret" }
-  zitadel-api-secrets: { name: "${COMPOSE_PROJECT_NAME}-zitadel-api-secrets" }
-  tofu-inputs: { name: "${COMPOSE_PROJECT_NAME}-tofu-inputs" }
-  zitadel-iac-pat: { name: "${COMPOSE_PROJECT_NAME}-zitadel-iac-pat" }
-  zitadel-login-pat: { name: "${COMPOSE_PROJECT_NAME}-zitadel-login-pat" }
-  tofu-state: { name: "${COMPOSE_PROJECT_NAME}-tofu-state" }
-  schema-state: { name: "${COMPOSE_PROJECT_NAME}-schema-state" }
-  runtime-secrets: { name: "${COMPOSE_PROJECT_NAME}-runtime-secrets" }
-  frontend-secrets: { name: "${COMPOSE_PROJECT_NAME}-frontend-secrets" }
-  acceptance-state: { name: "${COMPOSE_PROJECT_NAME}-acceptance-state" }
-  identity-db: { name: "${COMPOSE_PROJECT_NAME}-identity-db" }
-  mailpit: { name: "${COMPOSE_PROJECT_NAME}-mailpit" }
-  business-db: { name: "${COMPOSE_PROJECT_NAME}-business-db" }
-  business-db-admin-secret: { name: "${COMPOSE_PROJECT_NAME}-business-db-admin-secret" }
-  image-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-image-db-owner-secret" }
-  product-agent-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-product-agent-db-owner-secret" }
-  image-audit-reader-secret: { name: "${COMPOSE_PROJECT_NAME}-image-audit-reader-secret" }
-  product-audit-reader-secret: { name: "${COMPOSE_PROJECT_NAME}-product-audit-reader-secret" }
-  image-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-image-runtime-secret" }
-  image-worker-secret: { name: "${COMPOSE_PROJECT_NAME}-image-worker-secret" }
-  acquisition-db-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-acquisition-db-owner-secret" }
-  acquisition-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-acquisition-runtime-secret" }
-
-  store-owner-secret: { name: "${COMPOSE_PROJECT_NAME}-store-owner-secret" }
-  store-runtime-secret: { name: "${COMPOSE_PROJECT_NAME}-store-runtime-secret" }

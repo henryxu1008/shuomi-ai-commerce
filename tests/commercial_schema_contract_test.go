@@ -13,7 +13,7 @@ func TestAccountComposeCommercialSchemaUsesGORMUniqueConstraintNames(t *testing.
 		t.Fatalf("retired commercial DDL remains: %v", err)
 	}
 	for _, name := range []string{"acquisition-compose", "referrals-compose"} {
-		source, err := os.ReadFile(filepath.Join("..", "deployments/docker", name, "init.sh"))
+		source, err := os.ReadFile(filepath.Join("..", "tools/dev", name, "init.sh"))
 		if err != nil {
 			t.Fatal(err)
 		}
