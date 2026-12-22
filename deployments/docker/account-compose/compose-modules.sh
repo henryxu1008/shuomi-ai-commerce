@@ -60,16 +60,16 @@ export ACCOUNT_CAPACITY_INPUT COMPOSE_PROFILES ACCOUNT_CHAT_SELECTED
 
 # These options change existing services, not standalone services that a profile could select.
 # Always use the same sequence for the release check and the final command.
-if test "$public" = 1; then set -- -f docker-compose.public-trial.yml "$@"; fi
-if test "$crl" = 1; then set -- -f docker-compose.local-tls-crl.yml "$@"; fi
-if test "$support" = 1; then set -- -f docker-compose.chatwoot.yml "$@"; fi
-if test "$enterprise" = 1; then set -- -f docker-compose.verification.yml "$@"; fi
-if test "$personal" = 1; then set -- -f docker-compose.personal-verification.yml "$@"; fi
+if test "$public" = 1; then set -- -f ../ingress/docker-compose.public-trial.yml "$@"; fi
+if test "$crl" = 1; then set -- -f ../ingress/docker-compose.local-tls-crl.yml "$@"; fi
+if test "$support" = 1; then set -- -f ../chatwoot/docker-compose.chatwoot.yml "$@"; fi
+if test "$enterprise" = 1; then set -- -f ../integrations/docker-compose.verification.yml "$@"; fi
+if test "$personal" = 1; then set -- -f ../integrations/docker-compose.personal-verification.yml "$@"; fi
 case "$sms" in
     file) export ACCOUNT_SMS_VOLUME_SUFFIX= ;;
     volume) export ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE= ;;
 esac
-if test -n "$sms"; then set -- -f docker-compose.sms.yml "$@"; fi
+if test -n "$sms"; then set -- -f ../integrations/docker-compose.sms.yml "$@"; fi
 if test "$depth" -gt 0; then set -- --profile "$ACCOUNT_CAPACITY_INPUT" "$@"; fi
 if test "$raw" = 1; then exec docker compose --env-file .env -f docker-compose.full.yml "$@"; fi
 

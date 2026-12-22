@@ -69,7 +69,7 @@ Dockerfile 校验各架构已固定的官方 SHA256；首次构建需要访问 G
 当前 [#1103 架构](../../architecture/domains/workbench/knowledge-original-file-deletion.md)定义资格、存储证明和续行合同。
 
 1. 由环境负责人核对桶及私有前缀无版本化、对象锁、保留、生命周期或复制路径。启用和未结操作期间固定原桶与部署身份，并限制同一前缀的写删身份。
-2. 停止旧 writer，撤销其写凭据，并用旧凭据确认 PUT 被拒绝。为支持当前协议的 writer 使用独立新凭据。为删除端创建单独身份并仅绑定 [V1 删除策略](../../../deployments/docker/account-compose/knowledge-original-delete-policy.json)。
+2. 停止旧 writer，撤销其写凭据，并用旧凭据确认 PUT 被拒绝。为支持当前协议的 writer 使用独立新凭据。为删除端创建单独身份并仅绑定 [V1 删除策略](../../../deployments/docker/knowledge/knowledge-original-delete-policy.json)。
 3. 由 Knowledge schema owner 在空安装的 `public.knowledge_original_generation` 写入 `(singleton=true, generation=<新 UUID>)`。运行账户只读该记录。使用相同 UUID 配置服务私密配置中的 `knowledge.originalDeletion.generation`。把删除身份凭据放入该配置段的 `accessKeyId`、`secretAccessKey`，并设 `allowNew: true`。
 4. 关闭新增入口用 `allowNew: false`。保留原代际配置、支持该代际的 writer 和删除核验身份，以便核实已受理操作。需要停用且没有支持此合同的回滚镜像时，停止相关 writer，由当前协议修复前进。
 

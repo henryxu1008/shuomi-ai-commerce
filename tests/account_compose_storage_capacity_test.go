@@ -324,7 +324,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose is required for rendering")
 	}
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "account-compose")
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("COMPOSE_PROFILES=store-observations\nACCOUNT_CHAT_SELECTED=1\nACCOUNT_CAPACITY_INPUT=not-a-module\n"), 0600); err != nil {
 		t.Fatal(err)

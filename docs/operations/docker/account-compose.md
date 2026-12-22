@@ -395,7 +395,7 @@ acceptance are implied by local tests. Preparing an authorized trial requires:
    limits are 100 and daily cannot exceed total. Changes never reset usage.
 4. Direct API launch: set `ALIYUN_PERSONAL_VERIFICATION_CONFIG_FILE` to that file.
    Compose: set `ALIYUN_PERSONAL_VERIFICATION_CONFIG_HOST_FILE` to the host's
-   private file. On a full installation add `--personal-verification` before `check` or `start`. A separately authorized base-only trial keeps its approved file list and adds `-f docker-compose.personal-verification.yml` instead. Preserve the existing env file, project name and volumes. Tencent is independent. No public callback route is needed.
+   private file. On a full installation add `--personal-verification` before `check` or `start`. A separately authorized base-only trial keeps its approved file list and adds `-f ../integrations/docker-compose.personal-verification.yml` instead. Preserve the existing env file, project name and volumes. Tencent is independent. No public callback route is needed.
 5. Log in, verify the account's own mainland mobile in account settings, open the
    personal tab, enter name/18-character ID, read consent and submit. The page
    loads Aliyun's official device SDK only after consent/submission. Continue at
@@ -445,7 +445,7 @@ This feature is **disabled by default**. To prepare an authorized isolated trial
 3. For a directly launched API, set `TENCENT_ESIGN_VERIFICATION_CONFIG_FILE` to
    that file, then use the normal `go run ./cmd/current-application -config
    <private-runtime-manifest>` command. For Compose, set
-   `TENCENT_ESIGN_VERIFICATION_CONFIG_HOST_FILE` and add `--enterprise-verification` to the full launcher's `check` or `start`. A separately authorized base-only trial keeps its original file list and adds `-f docker-compose.verification.yml` instead.
+   `TENCENT_ESIGN_VERIFICATION_CONFIG_HOST_FILE` and add `--enterprise-verification` to the full launcher's `check` or `start`. A separately authorized base-only trial keeps its original file list and adds `-f ../integrations/docker-compose.verification.yml` instead.
    No credentials belong in the UI or its environment.
 4. Configure Tencent's encrypted, signed callback to the API's HTTPS endpoint
    `/api/v1/callbacks/tencent-esign/verification`. The current local Compose

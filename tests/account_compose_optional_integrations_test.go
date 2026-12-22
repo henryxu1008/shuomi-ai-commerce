@@ -18,7 +18,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose required for offline rendering")
 	}
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "account-compose")
 	copyFullComposeTestFiles(t, dir)
 	const envFile = "COMPOSE_PROJECT_NAME=account-optional-fixture\nACCOUNT_IDENTITY_PORT=48443\nACCOUNT_APPLICATION_PORT=48444\nACCOUNT_MAIL_PORT=48425\nACCOUNT_TOOL_RELEASE_DIRECTORY=./synthetic-release\n" +
 		"CHAT_ALLOWED_ORGANIZATION_IDS='[\"org-fixture\"]'\nACCOUNT_PUBLIC_APPLICATION_ORIGIN=https://site.example.test\nACCOUNT_PUBLIC_APPLICATION_HOST=site.example.test\nACCOUNT_PUBLIC_IDENTITY_ORIGIN=https://id.example.test\nACCOUNT_PUBLIC_IDENTITY_HOST=id.example.test\n" +
@@ -37,7 +37,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 				break
 			}
 		}
-		if !strip {
+		if !strip || key == "DOCKER_CONFIG" {
 			env = append(env, v)
 		}
 	}
@@ -124,6 +124,26 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 			if (doc.Services["bootstrap"].Environment["ACCOUNT_PUBLIC_TRIAL"] == "1") != has("--public") {
 				t.Fatal("unexpected public origin selection")
 			}
+			if has("--public") {
+				// Compose resolves the override's binds from the first (account)
+				// Compose file, not from the relocated override directory.
+				want := filepath.Clean(filepath.Join(dir, "..", "ingress", "traefik-public-trial.yml"))
+				found := false
+				for _, m := range doc.Services["traefik"].Volumes {
+					if m.Target == "/etc/traefik/dynamic.yml" {
+						if m.Type != "bind" || !m.ReadOnly || filepath.Clean(m.Source) != want {
+							t.Fatalf("public routing source did not follow grouped layout: %+v", m)
+						}
+						if _, err := os.Stat(want); err != nil {
+							t.Fatalf("grouped public routing source missing: %v", err)
+						}
+						found = true
+					}
+				}
+				if !found {
+					t.Fatal("public routing bind missing")
+				}
+			}
 		})
 	}
 	for _, tc := range []struct{ flag, unset string }{
@@ -140,7 +160,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 	// Native callers using the base-only expert path cannot accidentally combine
 	// a host file with a private volume; neither input is also invalid.
 	for _, overrides := range [][]string{nil, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX="}, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX=0"}, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX=business-db"}} {
-		cmd := exec.Command("docker", "compose", "--env-file", ".env", "-f", "docker-compose.yml", "-f", "docker-compose.sms.yml", "config", "--quiet")
+		cmd := exec.Command("docker", "compose", "--env-file", ".env", "-f", "docker-compose.yml", "-f", "../integrations/docker-compose.sms.yml", "config", "--quiet")
 		cmd.Dir = dir
 		cmd.Env = append(append([]string{}, env...), overrides...)
 		if err := cmd.Run(); err == nil {

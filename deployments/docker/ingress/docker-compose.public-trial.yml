@@ -27,7 +27,7 @@ services:
    CUSTOM_REQUEST_HEADERS: "Host:${ACCOUNT_PUBLIC_IDENTITY_HOST},X-Forwarded-Proto:https"
  traefik:
   environment: *public-origins
-  volumes: [./traefik-public-trial.yml:/etc/traefik/dynamic.yml:ro]
+  volumes: [../ingress/traefik-public-trial.yml:/etc/traefik/dynamic.yml:ro]
  listingkit-ui:
   environment:
    AUTH_URL: "${ACCOUNT_PUBLIC_APPLICATION_ORIGIN}"

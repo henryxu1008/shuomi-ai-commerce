@@ -14,7 +14,7 @@ import (
 )
 
 func TestAccountComposeLocalTLSPublicationBoundary(t *testing.T) {
-	dir := filepath.Join("..", "deployments", "docker", "account-compose")
+	dir := filepath.Join("..", "deployments", "docker", "ingress")
 	readYAML := func(name string) map[string]any {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(dir, name))
@@ -80,7 +80,7 @@ func TestAccountComposeLocalTLSPublicationBoundary(t *testing.T) {
 }
 
 func TestAccountComposeLocalTLSEntry(t *testing.T) {
-	path := filepath.Join("..", "deployments", "docker", "account-compose", "local-tls-maintain.sh")
+	path := filepath.Join("..", "deployments", "docker", "ingress", "local-tls-maintain.sh")
 	if _, err := os.ReadFile(path); err != nil {
 		t.Fatalf("independent TLS maintenance entry is unavailable: %v", err)
 	}
@@ -269,7 +269,7 @@ func newLocalTLSFixture(t *testing.T) *localTLSFixture {
 	}
 	f := &localTLSFixture{t: t, state: filepath.Join(dir, "state"), log: filepath.Join(dir, "calls")}
 	var err error
-	f.script, err = filepath.Abs(filepath.Join("..", "deployments", "docker", "account-compose", "local-tls-maintain.sh"))
+	f.script, err = filepath.Abs(filepath.Join("..", "deployments", "docker", "ingress", "local-tls-maintain.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

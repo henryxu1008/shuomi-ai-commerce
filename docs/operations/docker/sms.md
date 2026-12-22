@@ -131,12 +131,12 @@ sh deployments/docker/account-compose/compose-modules.sh --sms-volume check
 # Use the same options with start only after runtime-update authorization.
 ```
 
-An isolated **base-only** trial must not start the full stack. Keep its own selected env file, release and complete approved file list. In a POSIX shell (including Git Bash), add the same `docker-compose.sms.yml` to that list. For the volume mode use `ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE=` for that command only; for file mode use `ACCOUNT_SMS_VOLUME_SUFFIX=` and supply its private host file. Example of a volume-mode config check for a base-only sandbox:
+An isolated **base-only** trial must not start the full stack. Keep its own selected env file, release and complete approved file list. In a POSIX shell (including Git Bash), add the same `../integrations/docker-compose.sms.yml` to that list. For the volume mode use `ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE=` for that command only; for file mode use `ACCOUNT_SMS_VOLUME_SUFFIX=` and supply its private host file. Example of a volume-mode config check for a base-only sandbox:
 
 ```sh
 cd deployments/docker/account-compose
 ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE= docker compose \
-  --env-file /absolute/private/isolated-trial.env -f docker-compose.yml -f docker-compose.sms.yml config --quiet
+  --env-file /absolute/private/isolated-trial.env -f docker-compose.yml -f ../integrations/docker-compose.sms.yml config --quiet
 ```
 
 The external volume must already exist; Compose does not silently create or

@@ -31,7 +31,7 @@ Traefik 的有 `tls` router 只处理 TLS；一个 entrypoint 可以分别匹配
 
 ## 3. 维护合同与调用路径
 
-新增 POSIX shell 运维入口 `deployments/docker/account-compose/local-tls-maintain.sh`，只依赖既有 shell/coreutils/OpenSSL，不自建密码学实现。命令显式为 `init STATE PORT`、`issue STATE`、`refresh-crl STATE`、`revoke STATE SERIAL`。没有默认动作、远程下载、Docker/Compose、trust-store、API 或 bootstrap 调用，也没有 TLS bypass/test-key 开关。
+新增 POSIX shell 运维入口 `deployments/docker/ingress/local-tls-maintain.sh`，只依赖既有 shell/coreutils/OpenSSL，不自建密码学实现。命令显式为 `init STATE PORT`、`issue STATE`、`refresh-crl STATE`、`revoke STATE SERIAL`。没有默认动作、远程下载、Docker/Compose、trust-store、API 或 bootstrap 调用，也没有 TLS bypass/test-key 开关。
 
 `init` 只允许不存在的绝对新路径：创建 0700 state、0600 私有材料；生成新 root、OpenSSL 原生 CA index/serial/crlnumber 和首次空 CRL。根 basicConstraints CA:true/pathlen:0，keyUsage keyCertSign+cRLSign；根期限十年，服务器证书三十天，CRL 七天。旧根没有签名 key 的场景不猜测、不扫描、不复用：后续实际切换必须单独审批新根信任及所有消费者证书，并保留原工件。
 

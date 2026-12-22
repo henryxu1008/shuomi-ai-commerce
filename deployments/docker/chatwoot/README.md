@@ -58,7 +58,7 @@ $env:CHATWOOT_NETWORK_NAME = 'platform-support-trial_support-api'
 & "$env:ProgramFiles\Git\bin\sh.exe" ./deployments/docker/account-compose/compose-modules.sh --chatwoot check
 ```
 
-overlay 给既有 `runtime-network` 加专用内部网络，UI 保留其共享网络命名空间，仅 BFF 读取专用令牌只读挂载。DB/Redis 不加入该网络。仅使用基础账户栈的授权试验仍在自己的完整文件清单中加入 `docker-compose.chatwoot.yml`；不要拿全功能命令重建保留实例。重建 network namespace 需按原完整实例启动路径。HTTPS 校验问题须修正证书，不能绕过。独立 Compose 仅发布 loopback 坐席端口；客户图片通过已登录 BFF 读取。
+overlay 给既有 `runtime-network` 加专用内部网络，UI 保留其共享网络命名空间，仅 BFF 读取专用令牌只读挂载。DB/Redis 不加入该网络。仅使用基础账户栈的授权试验仍在自己的完整文件清单中加入 `../chatwoot/docker-compose.chatwoot.yml`；不要拿全功能命令重建保留实例。重建 network namespace 需按原完整实例启动路径。HTTPS 校验问题须修正证书，不能绕过。独立 Compose 仅发布 loopback 坐席端口；客户图片通过已登录 BFF 读取。
 
 平台用户登录 → 工作台右上角 **联系客服** → 描述问题/添加截图 → 发送。人工登录 Chatwoot → 专用 API inbox 查看和回复。打开窗口约每 5 秒读取回复，也可点“刷新记录”。关闭重开显示个人历史，更多消息可点“查看更早消息”。切换用户/企业清空旧窗口。记录不向企业成员共享，不自动附带页面 URL/业务事实。发送超时后保留草稿，显示结果未确认；先看记录，再决定是否手动重新发送，不自动重发。
 
