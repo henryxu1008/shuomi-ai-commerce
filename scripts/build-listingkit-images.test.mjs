@@ -296,8 +296,12 @@ test('#36 init opt-in fails closed and retained rehearsals do not reseed', () =>
     denied(run(''),/require the original overlay/);
     denied(run('ISOLATED_TRIAL_ONLY'),/runtime role credential unavailable/);
     writeFileSync(path.join(dir,'trial-secret','password'),'synthetic');
-    for(const mode of ['ACCOUNT_PUBLIC_TRIAL','ACCOUNT_IMAGE_AGENT_TRIAL','ACCOUNT_DATA_SERVICES_ENABLED']){
+    for(const mode of ['ACCOUNT_PUBLIC_TRIAL','ACCOUNT_DATA_SERVICES_ENABLED']){
       denied(run('ISOLATED_TRIAL_ONLY','missing',{[mode]:'1'}),/without other trial profiles/);
+    }
+    // An old overlay must fail before either ordinary or #36 initialization.
+    for(const trial of ['', 'ISOLATED_TRIAL_ONLY']){
+      denied(run(trial,'missing',{ACCOUNT_IMAGE_AGENT_TRIAL:'ISOLATED_TRIAL_ONLY'}),/image trial is retired/);
     }
     assert.match(run('ISOLATED_TRIAL_ONLY').stdout,/admitted/);
     denied(run('ISOLATED_TRIAL_ONLY','malformed'),/missing or invalid current application manifest/);

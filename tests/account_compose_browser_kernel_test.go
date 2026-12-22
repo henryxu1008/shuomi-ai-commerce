@@ -133,7 +133,7 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 	// Each shipped full dynamic variant can be the final Compose mount. Never
 	// replace one with a kernel-only dynamic file or discard an earlier overlay.
 	for _, name := range []string{"referrals-compose/traefik-dynamic.yml", "account-compose/traefik-data-services.yml",
-		"account-compose/traefik-image-trial.yml", "account-compose/traefik-source-media-trial.yml"} {
+		"account-compose/traefik-source-media-trial.yml"} {
 		t.Run(name, func(t *testing.T) {
 			original := kernelIngressYAML(t, name)
 			before, _ := yaml.Marshal(original)

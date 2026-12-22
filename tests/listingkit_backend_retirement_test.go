@@ -6141,7 +6141,7 @@ func TestLegacySchemaCLIClosureIsRetired(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"deployments/docker/Dockerfile.account-compose", "deployments/docker/Dockerfile.product-listing-api", "deployments/docker/account-compose/image-trial-init.sh"} {
+	for _, path := range []string{"deployments/docker/Dockerfile.account-compose", "deployments/docker/Dockerfile.product-listing-api", "deployments/docker/account-compose/init.sh"} {
 		data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatal(err)
@@ -6151,8 +6151,10 @@ func TestLegacySchemaCLIClosureIsRetired(t *testing.T) {
 				t.Errorf("%s retains retired executable %q", path, old)
 			}
 		}
-		if !strings.Contains(string(data), "image-agent-schema-init") {
-			t.Errorf("%s lacks current image maintenance entry", path)
+		// Only the product image ships the ImageAgent owner CLI. The base
+		// account initializer must not need an obsolete scope to build it.
+		if path == "deployments/docker/Dockerfile.product-listing-api" && !strings.Contains(string(data), "COPY --from=builder /out/image-agent-schema-init /app/image-agent-schema-init") {
+			t.Errorf("%s does not ship the current image maintenance entry", path)
 		}
 	}
 }

@@ -30,7 +30,6 @@ image_runtime_secret=/image-runtime-secret
 image_worker_secret=/image-worker-secret
 acquisition_db_owner_secret=/acquisition-db-owner-secret
 acquisition_runtime_secret=/acquisition-runtime-secret
-image_minio_secret=/image-minio-secret
 store_owner_secret=/store-owner-secret
 store_runtime_secret=/store-runtime-secret
 issue36_trial_runtime_secret=/issue36-trial-runtime-secret
@@ -45,17 +44,17 @@ fi
 if [ "${ACCOUNT_NATIVE_MODULES_ENABLED:-}" = 1 ]; then
   test "${ACCOUNT_DATA_SERVICES_ENABLED:-}" = 1 && test "${ACCOUNT_KNOWLEDGE_ENABLED:-}" = 1 || { echo 'native modules require the data services and knowledge overlays' >&2; exit 1; }
 fi
-case "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" in
-  ''|ISOLATED_TRIAL_ONLY) ;;
-  *) echo 'invalid image trial confirmation' >&2; exit 1 ;;
-esac
+if [ -n "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" ]; then
+  echo '#487 image trial is retired; use its original checkout for retained trial data' >&2
+  exit 1
+fi
 case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
   ''|ISOLATED_TRIAL_ONLY) ;;
   *) echo 'invalid #36 local trial opt-in' >&2; exit 1 ;;
 esac
 
 if [ "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" = ISOLATED_TRIAL_ONLY ]; then
-  if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_IMAGE_AGENT_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
+  if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
     echo '#36 local trial requires the isolated loopback overlay without other trial profiles' >&2
     exit 1
   fi
@@ -106,7 +105,6 @@ if [ -f "$marker" ]; then
   for path in "$product_agent_db_owner_secret/product-agent-db-password" "$image_audit_reader_secret/password" "$product_audit_reader_secret/password"; do
     test -s "$path" || { echo 'Account Audit sources require a new empty project' >&2; exit 1; }
   done
-  if [ "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" = ISOLATED_TRIAL_ONLY ]; then test -s "$image_minio_secret/minio-root-password"; fi
   exit 0
 fi
 
@@ -160,7 +158,7 @@ write_random 24 "$role_policy_reader_secret/password"
 chown 70:70 "$role_policy_reader_secret/password"
 write_random 32 "$frontend_secrets/auth-secret"
 if [ "${ACCOUNT_DATA_SERVICES_ENABLED:-}" = 1 ]; then
-  test -z "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" && test -z "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" || { echo 'data services profile excludes isolated legacy trial profiles' >&2; exit 1; }
+  test -z "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" || { echo 'data services profile excludes isolated legacy trial profiles' >&2; exit 1; }
   mkdir -p /data-services-runtime-secret
   write_random 24 /data-services-runtime-secret/password
   chown 70:70 /data-services-runtime-secret/password
@@ -171,7 +169,7 @@ if [ "${ACCOUNT_NATIVE_MODULES_ENABLED:-}" = 1 ]; then
   touch "$state/.native-modules-enabled"
   chmod 600 "$state/.native-modules-enabled"
 fi
-mkdir -p "$image_db_owner_secret" "$image_runtime_secret" "$image_worker_secret" "$acquisition_db_owner_secret" "$acquisition_runtime_secret" "$image_minio_secret"
+mkdir -p "$image_db_owner_secret" "$image_runtime_secret" "$image_worker_secret" "$acquisition_db_owner_secret" "$acquisition_runtime_secret"
 mkdir -p "$product_agent_db_owner_secret" "$image_audit_reader_secret" "$product_audit_reader_secret"
 write_random 24 "$image_db_owner_secret/image-db-password"
 write_random 24 "$product_agent_db_owner_secret/product-agent-db-password"
@@ -192,9 +190,6 @@ chown 70:70 "$source_db_owner_secret/source-db-password" "$source_runtime_secret
   "$product_agent_db_owner_secret/product-agent-db-password" "$image_audit_reader_secret/password" "$product_audit_reader_secret/password" \
   "$image_runtime_secret/image-runtime-password" "$image_worker_secret/image-worker-password" \
   "$acquisition_db_owner_secret/acquisition-db-password" "$acquisition_runtime_secret/acquisition-runtime-password"
-if [ "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" = ISOLATED_TRIAL_ONLY ]; then
-  write_random 24 "$image_minio_secret/minio-root-password"
-fi
 { printf 'Local!'; openssl rand -hex 18; } > "$tofu_inputs/operator-password.tmp"
 chmod 600 "$tofu_inputs/operator-password.tmp"
 mv "$tofu_inputs/operator-password.tmp" "$tofu_inputs/operator-password"

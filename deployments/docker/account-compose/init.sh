@@ -33,6 +33,10 @@ if [ -n "${ACCOUNT_ISOLATED_TRIAL_CATALOG:-}" ]; then
   exit 1
 fi
 # Select the isolated installer before doing any schema or runtime writes.
+if [ -n "${ACCOUNT_IMAGE_AGENT_TRIAL:-}" ]; then
+  echo '#487 image trial is retired; use its original checkout for retained trial data' >&2
+  exit 1
+fi
 issue36_helper=/usr/local/lib/account-compose/issue36-trial-init.sh
 issue36_trial_runtime_secret=/secrets/issue36-trial-runtime
 manifest="$runtime/current-application.json"
@@ -72,7 +76,7 @@ case "${ACCOUNT_ISSUE36_LOCAL_TRIAL:-}" in
       { echo 'retained #36 trial requires its original overlay' >&2; exit 1; }
     ;;
   ISOLATED_TRIAL_ONLY)
-    if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_IMAGE_AGENT_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
+    if [ -n "${ACCOUNT_PUBLIC_TRIAL:-}${ACCOUNT_DATA_SERVICES_ENABLED:-}" ]; then
       echo '#36 local trial requires the isolated loopback overlay without other trial profiles' >&2
       exit 1
     fi
