@@ -96,7 +96,7 @@ services:
     image: traefik:v3.6.8
     network_mode: service:runtime-network
     command: [--entrypoints.identity.address=:18443, --entrypoints.application.address=:18444, --entrypoints.application-secure.address=:443, --providers.file.directory=/etc/traefik/dynamic, --providers.file.watch=false, --api.dashboard=false, --accesslog=false, --log.level=WARN]
-    volumes: [../../../deployments/docker/referrals-compose/traefik-dynamic.yml:/etc/traefik/dynamic/10-base.yml:ro, ./traefik-public-origin.yml:/etc/traefik/dynamic/20-public-origin.yml:ro, traefik-tls:/private/tls:ro]
+    volumes: [../../../deployments/docker/ingress/traefik-account.yml:/etc/traefik/dynamic/10-base.yml:ro, ./traefik-public-origin.yml:/etc/traefik/dynamic/20-public-origin.yml:ro, traefik-tls:/private/tls:ro]
     depends_on: { bootstrap: { condition: service_completed_successfully }, zitadel-api: { condition: service_healthy }, zitadel-login: { condition: service_healthy } }
   tofu-init:
     image: ghcr.io/opentofu/opentofu:1.12.6

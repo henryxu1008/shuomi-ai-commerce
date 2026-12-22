@@ -7,7 +7,7 @@ services:
     command: ['umask 077; if [ -e /private/root-password ]; then test -s /private/root-password; else head -c 32 /dev/urandom | base64 | tr -d "\n" > /private/root-password; fi']
     volumes: [source-media-storage-secret:/private]
   source-media-objects:
-    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: server}
+    build: {context: ../knowledge, dockerfile: Dockerfile.knowledge-storage, target: server}
     network_mode: service:runtime-network
     entrypoint: [/bin/sh, -ec]
     command: ['export MINIO_ROOT_USER=source_media_local_root; export MINIO_ROOT_PASSWORD="$$(cat /private/root-password)"; exec minio server /data --address 127.0.0.1:9103 --console-address 127.0.0.1:9104']
@@ -15,7 +15,7 @@ services:
     depends_on: {source-media-secret-init: {condition: service_completed_successfully}}
     healthcheck: {test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9103/minio/health/live], interval: 3s, timeout: 3s, retries: 40}
   source-media-init:
-    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: client}
+    build: {context: ../knowledge, dockerfile: Dockerfile.knowledge-storage, target: client}
     profiles: [setup]
     network_mode: service:runtime-network
     entrypoint: [/bin/sh, /init/source-media-storage-init.sh]

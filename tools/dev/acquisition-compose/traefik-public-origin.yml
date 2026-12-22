@@ -9,7 +9,7 @@
 #
 # This file only adds a router. It deliberately does not redefine the
 # `listingkit-ui` service or the `tls` certificates section that already live
-# in the shared `referrals-compose/traefik-dynamic.yml` (mounted as
+# in the shared `ingress/traefik-account.yml` (mounted as
 # `10-base.yml`); re-declaring them in a second provider file would be a
 # duplicate definition and a second source of truth. Traefik merges every file
 # in `--providers.file.directory`, so the router below resolves the service

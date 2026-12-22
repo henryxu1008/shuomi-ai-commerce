@@ -8,7 +8,7 @@ import (
 )
 
 func TestAccountAcceptanceViewerHasNoHomeOrganizationGrant(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "terraform", "main.tf"))
+	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account", "terraform", "main.tf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestAccountAcceptanceViewerHasNoHomeOrganizationGrant(t *testing.T) {
 }
 
 func TestAccountMembershipDirectoryReaderHasReadOnlyInstanceScope(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "terraform", "main.tf"))
+	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account", "terraform", "main.tf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,21 +49,21 @@ func TestAccountMembershipDirectoryReaderHasReadOnlyInstanceScope(t *testing.T) 
 func TestAccountComposePlatformAdminCallerUsesBootstrapUserOutput(t *testing.T) {
 	read := func(relative string) string {
 		t.Helper()
-		contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", relative))
+		contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", relative))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(contents)
 	}
-	terraform := read(filepath.Join("terraform", "main.tf"))
+	terraform := read("account/terraform/main.tf")
 	if !strings.Contains(terraform, `output "bootstrap_user_id" { value = zitadel_human_user.operator.id }`) {
 		t.Fatal("account-compose must source the configured caller from Terraform's authoritative bootstrap user output")
 	}
-	tofuInit := read("tofu-init.sh")
+	tofuInit := read("account/tofu-init.sh")
 	if !strings.Contains(tofuInit, `write_output bootstrap_user_id "$runtime/bootstrap-user-id"`) {
 		t.Fatal("account-compose must persist the Terraform bootstrap user ID in the private runtime volume")
 	}
-	initScript := read("init.sh")
+	initScript := read("database/init.sh")
 	for _, required := range []string{
 		`tr -d '\r\n' < "$runtime/bootstrap-user-id"`,
 		`"listingKitAuthorization": {"platformAdminUsers": ["${bootstrap_user_id}"], "platformAdminRoles": []}`,
@@ -89,7 +89,7 @@ func TestAccountComposePlatformAdminCallerUsesBootstrapUserOutput(t *testing.T) 
 }
 
 func TestAccountComposeBackfillsBootstrapUserFromCompletedOpenTofuState(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "tofu-init.sh"))
+	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account", "tofu-init.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestAccountComposeBackfillsBootstrapUserFromCompletedOpenTofuState(t *testi
 }
 
 func TestAccountComposeCommercialOverviewUsesCurrentApplication(t *testing.T) {
-	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "docker-compose.yml"))
+	contents, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account", "base.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestAccountComposeCommercialOverviewUsesCurrentApplication(t *testing.T) {
 }
 
 func TestAccountComposeMigratesCommercialOwnerSchemaBeforeApplicationStartup(t *testing.T) {
-	initScript, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "init.sh"))
+	initScript, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "database", "init.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

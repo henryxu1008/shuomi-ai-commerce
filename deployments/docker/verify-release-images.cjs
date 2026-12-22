@@ -1,4 +1,4 @@
-// Internal filter for the offline Compose renders from compose-modules.sh.
+// Internal filter for the offline Compose renders from start.sh.
 // Never print the private models, environment, image references, or their contents.
 'use strict';
 const { readFileSync } = require('node:fs');

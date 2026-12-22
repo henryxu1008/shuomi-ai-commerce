@@ -10,7 +10,7 @@ serving. Keep the original options, project, environment and pinned release on e
 
 Host prerequisites for the daily entry: Docker Compose with `config --no-env-resolution`, a POSIX shell (Git Bash on Windows), and Node.js 18+ for the offline image check. No npm packages are needed by the launcher. See [image selection](storage-capacity.md) for the per-role release map.
 
-In `deployments/docker/account-compose`, use [`.env.example`](../../../deployments/docker/account-compose/.env.example) as the starting point for the new project's private `.env` (never overwrite an existing one). Set `COMPOSE_PROJECT_NAME`, three unused loopback ports (`ACCOUNT_IDENTITY_PORT`, `ACCOUNT_APPLICATION_PORT`, `ACCOUNT_MAIL_PORT`), and `ACCOUNT_TOOL_RELEASE_DIRECTORY` (the absolute path to this installation's capture plugin release). Do not put credentials in `.env`.
+In `deployments/docker`, use [`.env.example`](../../../deployments/docker/.env.example) as the starting point for the new project's private `.env` (never overwrite an existing one). Set `COMPOSE_PROJECT_NAME`, three unused loopback ports (`ACCOUNT_IDENTITY_PORT`, `ACCOUNT_APPLICATION_PORT`, `ACCOUNT_MAIL_PORT`), and `ACCOUNT_TOOL_RELEASE_DIRECTORY` (the absolute path to this installation's capture plugin release). Do not put credentials in `.env`.
 `ACCOUNT_COMMERCIAL_DATABASE` defaults to `commercial`; custom names must use
 at most 63 lowercase letters, digits or underscores and begin with a letter.
 The existing owner names and the native names `notification_center`,
@@ -30,8 +30,7 @@ old instance's package is not reused under a different receiver origin.
 Prepare the selected-Git images and the private `docker-compose.images.yml` first, following the [capacity guide](storage-capacity.md). Then, from the repository root, start the new full business environment (including non-payment Ecoservices and enterprise storage capacity):
 
 ```sh
-cd deployments/docker/account-compose
-sh ./compose-modules.sh start
+sh deployments/docker/start.sh start
 ```
 
 The [capacity deployment guide](storage-capacity.md) explains automatic trusted
@@ -39,9 +38,9 @@ identity/policy installation and final manifest selection, including optional
 Chat, acquisition plans and Store preparation. Use the same options to stop and
 restart. Public trials append `--public` as in [public-trial.md](public-trial.md).
 
-Use `sh ./compose-modules.sh check` to validate the complete configuration without starting anything.
+Use `sh deployments/docker/start.sh check` to validate the complete configuration without starting anything.
 An explicitly authorized developer may verify the separate fixture using
-`sh ./compose-modules.sh -- -f docker-compose.images.yml --profile acceptance run --rm acceptance-fixture` in the isolated project.
+`sh deployments/docker/start.sh -- -f docker-compose.images.yml --profile acceptance run --rm acceptance-fixture` in the isolated project.
 An old partial installation remains pinned to its original source and files; never run the new full entry as its upgrade.
 
 The [account guide](account-compose.md) covers normal local TLS and private login handoff. No certificate
@@ -50,7 +49,7 @@ Local IAM identities/roles are separate from business acceptance.
 
 ## Optional integrations
 
-A normal `start` does not attach the integrations below, even if matching variables are present in the private `.env`. For an authorized **full installation**, add only the options it needs before `check`, then use the same options with `start`, `status` and `stop`. For example: `sh ./compose-modules.sh --sms-volume --personal-verification check`.
+A normal `start` does not attach the integrations below, even if matching variables are present in the private `.env`. For an authorized **full installation**, add only the options it needs before `check`, then use the same options with `start`, `status` and `stop`. For example: `sh deployments/docker/start.sh --sms-volume --personal-verification check`.
 
 | Option | What it attaches |
 | --- | --- |
@@ -160,8 +159,8 @@ For the new capacity-enabled installation described above, use the same fixed
 entrypoint and **exact original options**. For example, when Chat was selected:
 
 ```sh
-sh ./compose-modules.sh --chat stop
-sh ./compose-modules.sh --chat start
+sh deployments/docker/start.sh --chat stop
+sh deployments/docker/start.sh --chat start
 ```
 
 Keep `--public`, `--acquisition-plans` or `--store-observations` if originally

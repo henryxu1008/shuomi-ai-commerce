@@ -133,7 +133,7 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 	fragment := kernelIngressYAML(t, "deployments/docker/ingress/traefik-browser-kernel.fragment.yml")["http"].(map[string]any)
 	// Each shipped full dynamic variant can be the final Compose mount. Never
 	// replace one with a kernel-only dynamic file or discard an earlier overlay.
-	for _, name := range []string{"deployments/docker/referrals-compose/traefik-dynamic.yml", "deployments/docker/account-compose/traefik-data-services.yml",
+	for _, name := range []string{"deployments/docker/ingress/traefik-account.yml", "deployments/docker/ingress/traefik-data-services.yml",
 		"tools/dev/account-trials/traefik-source-media-trial.yml"} {
 		t.Run(name, func(t *testing.T) {
 			original := kernelIngressYAML(t, name)
@@ -164,12 +164,12 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 			}
 		})
 	}
-	base := kernelIngressYAML(t, "deployments/docker/account-compose/docker-compose.yml")
+	base := kernelIngressYAML(t, "deployments/docker/account/base.yaml")
 	traefik := base["services"].(map[string]any)["traefik"].(map[string]any)
 	if traefik["image"] != "traefik:v3.6.8" || !strings.Contains(fmt.Sprint(traefik["command"]), "--providers.file.filename=/etc/traefik/dynamic.yml") {
 		t.Fatal("recheck the pinned Traefik version/file-provider contract")
 	}
-	for _, directory := range []string{"deployments/docker/account-compose", "deployments/docker/referrals-compose", "deployments/docker/integrations", "deployments/docker/ingress", "deployments/docker/chatwoot", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
+	for _, directory := range []string{"deployments/docker", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
 		for _, name := range kernelIngressShippedSources(t, directory) {
 			data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(name)))
 			if err != nil {
@@ -206,11 +206,11 @@ func TestAccountComposeBrowserKernelScanExcludesUntracked(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("init fixture: %v: %s", err, out)
 	}
-	const dir = "deployments/docker/account-compose"
+	const dir = "deployments/docker"
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	const tracked = dir + "/docker-compose.full.yml"
+	const tracked = dir + "/compose.yaml"
 	for _, f := range []string{tracked, dir + "/docker-compose.images.yml", dir + "/private-local.sh"} {
 		if err := os.WriteFile(f, []byte("fixture\n"), 0600); err != nil {
 			t.Fatal(err)

@@ -43,6 +43,23 @@ func TestNewInstallRejectsRetainedResourcesBeforeDispatch(t *testing.T) {
 	require.ErrorIs(t, validateNew(setupcontrol.Request{Mode: "fresh", Project: "new-project", Profile: "base", ApplicationPort: 35444, IdentityPort: 35444, MailPort: 35425}, false), setupcontrol.ErrInvalid)
 	require.NoError(t, validateNew(setupcontrol.Request{Mode: "fresh", Project: "new-project", Profile: "base", ApplicationPort: 45444, IdentityPort: 45443, MailPort: 45425}, false))
 }
+func TestFreshInstallSelectsOneExistingManifestFromReleaseSource(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	require.NoError(t, err)
+	for profile, relative := range map[string]string{
+		"base":    "deployments/docker/account/base.yaml",
+		"unified": "deployments/docker/compose.yaml",
+	} {
+		file, err := freshComposeFile(root, profile)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(root, filepath.FromSlash(relative)), file)
+		require.FileExists(t, file)
+	}
+	for _, profile := range []string{"", "chat", "retained", "../../other"} {
+		_, err := freshComposeFile(root, profile)
+		require.ErrorIs(t, err, setupcontrol.ErrInvalid)
+	}
+}
 func TestUnifiedRejectsInternalObjectStoragePorts(t *testing.T) {
 	for _, port := range []int{9101, 9102} {
 		for _, identity := range []bool{false, true} {

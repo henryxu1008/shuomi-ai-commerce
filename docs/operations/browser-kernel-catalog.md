@@ -93,7 +93,7 @@ forward-auth 或其他 middleware；原始 query 和 Authorization 交给后端�
 尾斜杠/相邻路径、platform 发布/下架/推荐均不进入新路由，也没有 `/api/v1/*` 泛转发。
 未匹配的请求继续沿既有路由处理；这不承诺它们在既有 Web BFF 上返回某个新状态码。
 
-基础栈挂 `referrals-compose/traefik-dynamic.yml`；data-services、image trial、source-media
+基础栈挂 `ingress/traefik-account.yml`；data-services、image trial、source-media
 等 overlay 会按相同容器 target 替换完整 dynamic 文件。不能假设基础文件就是 A 当前文件，
 也不能用 fragment 或某一个旧 overlay 文件覆盖最终组合。保留全部原 router、service、
 middleware、TLS、entrypoint 和 mount/command 设置，包括 Web BFF、Store、身份、已有

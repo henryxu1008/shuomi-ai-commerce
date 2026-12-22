@@ -207,13 +207,13 @@ test('#36 trial artifacts are reachable only from its schema-init target', () =>
   assert.ok(closure('issue36-trial-init').has('schema-init'));
   assert.ok(closure('issue36-trial-init').has('issue36-trial-builder'));
   assert.match(stages.get('issue36-trial-init').block, /issue36-local-trial-init[\s\S]+issue36-listing-schema\.sql[\s\S]+issue36-trial-init\.sh/);
-  const composeDir=path.join(deployments,'account-compose');
-  const compose=readFileSync(path.join(composeDir,'docker-compose.yml'),'utf8');
+  const composeDir=path.join(deployments,'account');
+  const compose=readFileSync(path.join(composeDir,'base.yaml'),'utf8');
   const overlay=readFileSync(path.join(repo,'tools/dev/account-trials/docker-compose.issue36-trial.yml'),'utf8');
   assert.match(compose, /^  schema-init:\s+build: \{[^}]+target: schema-init \}/m);
   assert.match(overlay, /^  schema-init:\s+build:\s+target: issue36-trial-init\s+environment:\s+ACCOUNT_ISSUE36_LOCAL_TRIAL: ISOLATED_TRIAL_ONLY/m);
   assert.doesNotMatch(overlay, /(?:bootstrap|business-db|listingkit-ui):\s+build:/);
-  const init=readFileSync(path.join(composeDir,'init.sh'),'utf8');
+  const init=readFileSync(path.join(deployments,'database/init.sh'),'utf8');
   const helper=readFileSync(path.join(repo,'tools/dev/account-trials/issue36-trial-init.sh'),'utf8');
   assert.doesNotMatch(init, /-mode (?:schema|seed)|GRANT[^\n]+issue36_trial_runtime/);
   assert.match(helper, /if \[ -f "\$state\/\.init-complete" \]; then return; fi[\s\S]+-mode schema[\s\S]+-mode seed/);
@@ -222,7 +222,7 @@ test('#36 trial artifacts are reachable only from its schema-init target', () =>
 test('#36 init opt-in fails closed and retained rehearsals do not reseed', () => {
   const dir = mkdtempSync(path.join(tmpdir(),'issue36-init-gate-'));
   const sh = process.env.ACCOUNT_TEST_SH ?? (process.platform==='win32' ? path.join(process.env.ProgramFiles ?? 'C:/Program Files','Git','bin','sh.exe') : 'sh');
-  const source = readFileSync(path.join(repo,'deployments/docker/account-compose/init.sh'),'utf8');
+  const source = readFileSync(path.join(repo,'deployments/docker/database/init.sh'),'utf8');
   const guard = source.slice(source.indexOf('# Select the isolated installer'),source.indexOf('read_bootstrap_user_id()'))
     .replaceAll('/usr/local/lib/account-compose/issue36-trial-init.sh','./issue36-helper')
     .replaceAll('/usr/local/bin/issue36-local-trial-init','./issue36-binary.exe')
@@ -396,7 +396,7 @@ test('account acceptance fixture is built only for the opt-in acceptance target'
     'referral-schema-init', 'report-center-schema-init', 'source-account-registry-schema-init', 'store-center-schema-init',
   ]);
 
-  const compose = readFileSync(path.join(deployments, 'account-compose/docker-compose.yml'), 'utf8');
+  const compose = readFileSync(path.join(deployments, 'account/base.yaml'), 'utf8');
   assert.match(compose, /^  acceptance-fixture:\s+build: \{[^}]+target: acceptance \}\s+profiles: \[acceptance\]/m);
 });
 

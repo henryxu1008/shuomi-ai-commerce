@@ -15,8 +15,8 @@ func copyFullComposeTestFiles(t *testing.T, root string) {
 	t.Helper()
 	// Do not enumerate a real deployment directory: it may have a private image
 	// selection, credentials and env files unrelated to this test.
-	source := filepath.Join("..", "deployments/docker/account-compose")
-	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "../ingress/docker-compose.public-trial.yml", "../ingress/traefik-public-trial.yml", "../integrations/docker-compose.sms.yml", "../integrations/docker-compose.verification.yml", "../integrations/docker-compose.personal-verification.yml", "../chatwoot/docker-compose.chatwoot.yml", "../ingress/docker-compose.local-tls-crl.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
+	source := filepath.Join("..", "deployments/docker")
+	for _, name := range []string{".env.example", "account/base.yaml", "compose.yaml", "ingress/docker-compose.public-trial.yml", "ingress/traefik-public-trial.yml", "integrations/docker-compose.sms.yml", "integrations/docker-compose.verification.yml", "integrations/docker-compose.personal-verification.yml", "chatwoot/docker-compose.chatwoot.yml", "ingress/docker-compose.local-tls-crl.yml", "account/volumes.yml", "modules/module-wiring.yml", "start.sh", "verify-release-images.cjs"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
 			t.Fatal(err)
@@ -36,10 +36,12 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose required for offline rendering")
 	}
-	root, trialDir := filepath.Join(t.TempDir(), "account-compose"), t.TempDir()
+	root, trialDir := filepath.Join(t.TempDir(), "docker"), t.TempDir()
 	copyFullComposeTestFiles(t, root)
-	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("not a legal variable !=poison\n"), 0600); err != nil {
-		t.Fatal(err)
+	for _, path := range []string{".env", "account/.env", "modules/.env"} {
+		if err := os.WriteFile(filepath.Join(root, path), []byte("not a legal variable !=poison\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	const project = "account-include-trial-fixture"
 	trial := filepath.Join(trialDir, "trial.env")
@@ -53,7 +55,7 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 			env = append(env, v)
 		}
 	}
-	for _, compose := range []string{"docker-compose.yml", "docker-compose.full.yml"} {
+	for _, compose := range []string{"account/base.yaml", "compose.yaml"} {
 		for _, disableDefault := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/disable-default-%v", compose, disableDefault), func(t *testing.T) {
 				cmd := exec.Command("docker", "compose", "--env-file", trial, "-f", compose, "config", "--format", "json")
@@ -68,7 +70,14 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 				var doc struct {
 					Name     string
 					Volumes  map[string]struct{ Name string }
-					Services map[string]struct{ Ports []struct{ Published string } }
+					Services map[string]struct {
+						Ports   []struct{ Published string }
+						Volumes []struct {
+							Type, Source, Target string
+							ReadOnly             bool `json:"read_only"`
+						}
+						Build struct{ Context, Dockerfile string }
+					}
 				}
 				if err := json.Unmarshal(out, &doc); err != nil {
 					t.Fatal(err)
@@ -88,6 +97,50 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 				if len(ports) != 3 || !ports["49443"] || !ports["49444"] || !ports["49425"] {
 					t.Fatalf("template overrode selected ports: %v", ports)
 				}
+				// Both the daily root and isolated base must resolve these exact
+				// tracked host files, while preserving their in-container targets.
+				type expectedMount struct{ service, target, relative string }
+				mounts := []expectedMount{
+					{"business-db", "/docker-entrypoint-initdb.d/10-business-databases.sh", "database/business-db-init.sh"},
+					{"business-db", "/usr/local/lib/account-compose/commercial-database-name.sh", "database/commercial-database-name.sh"},
+					{"tofu-init", "/terraform-source", "account/terraform"},
+					{"tofu-init", "/usr/local/bin/account-tofu-init", "account/tofu-init.sh"},
+					{"tofu-init", "/usr/local/lib/account-compose/deployment-origins.sh", "account/deployment-origins.sh"},
+					{"schema-init", "/terraform-source", "database/referrals"},
+				}
+				if compose == "compose.yaml" {
+					mounts = append(mounts, expectedMount{"traefik", "/etc/traefik/dynamic.yml", "ingress/traefik-data-services.yml"})
+					for _, role := range []string{"knowledge", "qualification", "ecoservices"} {
+						mounts = append(mounts, expectedMount{role + "-storage-init", "/init/private-storage-init.sh", "modules/private-storage-init.sh"})
+					}
+				} else {
+					mounts = append(mounts, expectedMount{"traefik", "/etc/traefik/dynamic.yml", "ingress/traefik-account.yml"})
+				}
+				for _, want := range mounts {
+					count := 0
+					for _, got := range doc.Services[want.service].Volumes {
+						if got.Target == want.target {
+							count++
+							if got.Type != "bind" || !got.ReadOnly || filepath.Clean(got.Source) != filepath.Join(root, want.relative) {
+								t.Fatalf("%s: wrong host path or access for %s: %+v", want.service, want.target, got)
+							}
+						}
+					}
+					if count != 1 {
+						t.Fatalf("%s: expected one mount for %s, got %d", want.service, want.target, count)
+					}
+					if _, err := os.Stat(filepath.Join("..", "deployments/docker", want.relative)); err != nil {
+						t.Fatalf("%s: shipped source missing: %v", want.service, err)
+					}
+				}
+				if compose == "compose.yaml" {
+					for _, role := range []string{"knowledge", "qualification", "ecoservices"} {
+						build := doc.Services[role+"-objects"].Build
+						if filepath.Clean(build.Context) != filepath.Join(root, "knowledge") || build.Dockerfile != "Dockerfile.knowledge-storage" {
+							t.Fatalf("%s: wrong private storage build source: %+v", role, build)
+						}
+					}
+				}
 			})
 		}
 	}
@@ -106,7 +159,7 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, bin := filepath.Join(t.TempDir(), "account-compose"), t.TempDir()
+	root, bin := filepath.Join(t.TempDir(), "docker"), t.TempDir()
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("RELEASE_REGISTRY=registry.example.test:5000\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -117,7 +170,7 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), shim)
 	env := append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_HOST=tcp://127.0.0.1:1", "COMPOSE_PROJECT_NAME=test-full-private-pins", "ACCOUNT_IDENTITY_PORT=39443", "ACCOUNT_APPLICATION_PORT=39444", "ACCOUNT_MAIL_PORT=39425", "ACCOUNT_TOOL_RELEASE_DIRECTORY="+root, `CHAT_ALLOWED_ORGANIZATION_IDS=["fixture-org"]`)
 	run := func(args ...string) (string, error) {
-		cmd := exec.Command("sh", append([]string{"./compose-modules.sh"}, args...)...)
+		cmd := exec.Command("sh", append([]string{"./start.sh"}, args...)...)
 		cmd.Dir = root
 		cmd.Env = env
 		b, e := cmd.CombinedOutput()
@@ -226,12 +279,12 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 }
 
 func TestFullComposePrivateImageSelectionIgnoredExactly(t *testing.T) {
-	const dir = "deployments/docker/account-compose/"
+	const dir = "deployments/docker/"
 	const name = "docker-compose.images.yml"
 	for _, tc := range []struct {
 		path    string
 		ignored bool
-	}{{dir + name, true}, {dir + "docker-compose.images.example.yml", false}, {"examples/" + name, false}} {
+	}{{dir + name, true}, {dir + "account-compose/" + name, true}, {dir + "docker-compose.images.example.yml", false}, {"examples/" + name, false}} {
 		e := exec.Command("git", "-C", "..", "check-ignore", "--no-index", "--quiet", "--", tc.path).Run()
 		if (e == nil) != tc.ignored {
 			t.Fatalf("git ignore %s: %v", tc.path, e)

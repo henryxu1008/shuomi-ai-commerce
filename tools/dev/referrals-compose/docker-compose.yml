@@ -211,7 +211,7 @@ services:
       - --accesslog=false
       - --log.level=WARN
     volumes:
-      - ../../../deployments/docker/referrals-compose/traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ../../../deployments/docker/ingress/traefik-account.yml:/etc/traefik/dynamic.yml:ro
       - traefik-tls:/private/tls:ro
     depends_on:
       bootstrap:
@@ -258,7 +258,7 @@ services:
       - runtime-secrets:/runtime
       - frontend-secrets:/frontend
       # Account and retained installs use the same SQL bind; never copy or relocate it.
-      - ../../../deployments/docker/referrals-compose/terraform:/terraform-source:ro
+      - ../../../deployments/docker/database/referrals:/terraform-source:ro
     depends_on:
       tofu-init:
         condition: service_completed_successfully

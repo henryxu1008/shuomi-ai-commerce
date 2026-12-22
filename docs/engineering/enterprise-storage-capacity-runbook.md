@@ -41,7 +41,7 @@ go run ./cmd/commercial-owner-schema-migrate -config <原commercial-schema-owner
 
 仅允许 aws/path-style 与明确端口的 canonical loopback IP、knowledge-objects 或 ecoservices-objects endpoint；不支持其它 MinIO/远程 host、localhost别名、user/path/query/fragment。运行时以原窄凭据签名只读 ServerInfo，部署 UUID 必须与 pin 相同，10秒内/1MiB上限/不跟redirect、不走代理或cookie。失败拒绝启动；同一部署换凭据不换namespace，部署变化不静默接受。原41444/42444 source-only trial 的配置、URL/身份hash与云 provider 规则保持。
 
-保留原 GetObject/PutObject policy，另按对应 [Knowledge](../../deployments/docker/account-compose/knowledge-capacity-read-policy.json) 或 [Ecoservices](../../deployments/docker/account-compose/ecoservices-capacity-read-policy.json) 容量只读 policy 给同一 runtime 用户增补 ServerInfo、原 bucket versioning 和限定原计量 prefix 的 listing。`admin:ServerInfo` 的 `Resource:*` 仅是该只读供应商 API 的资源语义，不授予 admin:* 或任何管理写入/对象删除/跨bucket对象访问。不要运行会重建 bucket/用户/价格的旧全量初始化脚本。
+保留原 GetObject/PutObject policy，另按对应 [Knowledge](../../deployments/docker/knowledge/knowledge-capacity-read-policy.json) 或 [Ecoservices](../../deployments/docker/modules/ecoservices-capacity-read-policy.json) 容量只读 policy 给同一 runtime 用户增补 ServerInfo、原 bucket versioning 和限定原计量 prefix 的 listing。`admin:ServerInfo` 的 `Resource:*` 仅是该只读供应商 API 的资源语义，不授予 admin:* 或任何管理写入/对象删除/跨bucket对象访问。不要运行会重建 bucket/用户/价格的旧全量初始化脚本。
 
 先用实际窄 runtime 凭据复核两个部署及空 prefix/版本条件。短暂停止原应用及其内置processor、确认没有其它未计量 writer，再复查为空并原位启用 true 配置，保留其它配置/密钥/实例。只更新本轮已授权本地主程序，不能用 Compose init 或更新无关UI/worker。任一未计量文件先反馈，不清理/换桶绕过；一旦 namespace/容量事实已写入，不切回 false 或旧未计量程序，保留 true 原身份修复前进。
 

@@ -18,7 +18,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose required for offline rendering")
 	}
-	dir := filepath.Join(t.TempDir(), "account-compose")
+	dir := filepath.Join(t.TempDir(), "docker")
 	copyFullComposeTestFiles(t, dir)
 	const envFile = "COMPOSE_PROJECT_NAME=account-optional-fixture\nACCOUNT_IDENTITY_PORT=48443\nACCOUNT_APPLICATION_PORT=48444\nACCOUNT_MAIL_PORT=48425\nACCOUNT_TOOL_RELEASE_DIRECTORY=./synthetic-release\n" +
 		"CHAT_ALLOWED_ORGANIZATION_IDS='[\"org-fixture\"]'\nACCOUNT_PUBLIC_APPLICATION_ORIGIN=https://site.example.test\nACCOUNT_PUBLIC_APPLICATION_HOST=site.example.test\nACCOUNT_PUBLIC_IDENTITY_ORIGIN=https://id.example.test\nACCOUNT_PUBLIC_IDENTITY_HOST=id.example.test\n" +
@@ -42,7 +42,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 		}
 	}
 	run := func(flags, extra []string) ([]byte, error) {
-		args := append([]string{"./compose-modules.sh"}, flags...)
+		args := append([]string{"./start.sh"}, flags...)
 		args = append(args, "--", "config", "--format", "json")
 		cmd := exec.Command("sh", args...)
 		cmd.Dir = dir
@@ -125,9 +125,9 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 				t.Fatal("unexpected public origin selection")
 			}
 			if has("--public") {
-				// Compose resolves the override's binds from the first (account)
+				// Compose resolves the override's binds from the first (root)
 				// Compose file, not from the relocated override directory.
-				want := filepath.Clean(filepath.Join(dir, "..", "ingress", "traefik-public-trial.yml"))
+				want := filepath.Clean(filepath.Join(dir, "ingress", "traefik-public-trial.yml"))
 				found := false
 				for _, m := range doc.Services["traefik"].Volumes {
 					if m.Target == "/etc/traefik/dynamic.yml" {
@@ -160,7 +160,7 @@ func TestFullComposeOptionalIntegrations(t *testing.T) {
 	// Native callers using the base-only expert path cannot accidentally combine
 	// a host file with a private volume; neither input is also invalid.
 	for _, overrides := range [][]string{nil, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX="}, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX=0"}, {"ZITADEL_SMS_CONFIG_HOST_FILE=", "ACCOUNT_SMS_VOLUME_SUFFIX=business-db"}} {
-		cmd := exec.Command("docker", "compose", "--env-file", ".env", "-f", "docker-compose.yml", "-f", "../integrations/docker-compose.sms.yml", "config", "--quiet")
+		cmd := exec.Command("docker", "compose", "--env-file", ".env", "-f", "account/base.yaml", "-f", "integrations/docker-compose.sms.yml", "config", "--quiet")
 		cmd.Dir = dir
 		cmd.Env = append(append([]string{}, env...), overrides...)
 		if err := cmd.Run(); err == nil {

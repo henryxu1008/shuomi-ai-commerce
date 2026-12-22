@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 
 # Render only: do not contact a running service or create Compose resources.
-$compose = Join-Path $PSScriptRoot '../../deployments/docker/account-compose/docker-compose.yml'
-$envFile = Join-Path $PSScriptRoot '../../deployments/docker/account-compose/.env.example'
+$compose = Join-Path $PSScriptRoot '../../deployments/docker/account/base.yaml'
+$envFile = Join-Path $PSScriptRoot '../../deployments/docker/.env.example'
 $project = 'task-processor-local-login-header-contract'
 $previousProject = $env:COMPOSE_PROJECT_NAME
 

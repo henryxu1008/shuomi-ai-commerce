@@ -66,14 +66,14 @@ ENTRYPOINT ["/usr/local/bin/current-application"]
 
 FROM alpine:3.22 AS bootstrap
 RUN apk add --no-cache openssl
-COPY deployments/docker/account-compose/commercial-database-name.sh /usr/local/lib/account-compose/commercial-database-name.sh
-COPY deployments/docker/account-compose/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
-COPY --chmod=0755 deployments/docker/account-compose/bootstrap.sh /usr/local/bin/account-bootstrap
+COPY deployments/docker/database/commercial-database-name.sh /usr/local/lib/account-compose/commercial-database-name.sh
+COPY deployments/docker/account/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
+COPY --chmod=0755 deployments/docker/account/bootstrap.sh /usr/local/bin/account-bootstrap
 ENTRYPOINT ["/usr/local/bin/account-bootstrap"]
 
 FROM alpine:3.22 AS schema-init
 RUN apk add --no-cache jq openssl postgresql17-client tzdata
-COPY deployments/docker/account-compose/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
+COPY deployments/docker/account/deployment-origins.sh /usr/local/lib/account-compose/deployment-origins.sh
 COPY --from=go-builder /out/store-center-schema-init /usr/local/bin/store-center-schema-init
 COPY --from=go-builder /out/knowledge-schema-init /usr/local/bin/knowledge-schema-init
 COPY --from=go-builder /out/ecoservices-schema-init /usr/local/bin/ecoservices-schema-init
@@ -85,17 +85,17 @@ COPY --from=go-builder /out/notification-center-schema-init /usr/local/bin/notif
 COPY --from=go-builder /out/project-center-schema-init /usr/local/bin/project-center-schema-init
 COPY --from=go-builder /out/report-center-schema-init /usr/local/bin/report-center-schema-init
 COPY internal/integration/persistence/toolmarket/schema.sql /etc/tool-market-schema.sql
-COPY --chmod=0755 deployments/docker/account-compose/native-modules-init.sh /usr/local/bin/native-modules-init
-COPY --chmod=0755 deployments/docker/account-compose/retained-module-init.sh /usr/local/bin/ecoservices-init
+COPY --chmod=0755 deployments/docker/modules/native-modules-init.sh /usr/local/bin/native-modules-init
+COPY --chmod=0755 deployments/docker/modules/retained-module-init.sh /usr/local/bin/ecoservices-init
 RUN ln -s ecoservices-init /usr/local/bin/chat-init
-COPY --chmod=0755 deployments/docker/account-compose/storage-capacity-init.sh /usr/local/bin/storage-capacity-init
+COPY --chmod=0755 deployments/docker/modules/storage-capacity-init.sh /usr/local/bin/storage-capacity-init
 COPY --from=go-builder /out/referral-schema-init /usr/local/bin/referral-schema-init
 COPY --from=go-builder /out/organization-membership-schema-init /usr/local/bin/organization-membership-schema-init
 COPY --from=go-builder /out/source-account-registry-schema-init /usr/local/bin/source-account-registry-schema-init
 COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init
-COPY --chmod=0755 deployments/docker/account-compose/product-module-init.sh /usr/local/bin/data-services-init
+COPY --chmod=0755 deployments/docker/modules/product-module-init.sh /usr/local/bin/data-services-init
 COPY --from=go-builder /out/commercial-owner-schema-migrate /usr/local/bin/commercial-owner-schema-migrate
-COPY --chmod=0755 deployments/docker/account-compose/init.sh /usr/local/bin/account-schema-init
+COPY --chmod=0755 deployments/docker/database/init.sh /usr/local/bin/account-schema-init
 ENTRYPOINT ["/usr/local/bin/account-schema-init"]
 
 # #36 is an isolated reproduction, never a dependency of the shared builder.

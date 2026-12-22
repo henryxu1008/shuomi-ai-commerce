@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $script = @'
 set -eu
-. /src/deployments/docker/account-compose/deployment-origins.sh
+. /src/deployments/docker/account/deployment-origins.sh
 unset ACCOUNT_PUBLIC_TRIAL ACCOUNT_PUBLIC_APPLICATION_ORIGIN ACCOUNT_PUBLIC_IDENTITY_ORIGIN
 account_resolve_origins
 test -z "$account_public_app"
@@ -45,7 +45,7 @@ $script.Replace("`r`n", "`n") | & docker run --rm -i --mount "type=bind,src=$roo
 if ($LASTEXITCODE -ne 0) { throw 'Public origin contract failed' }
 
 # Render without creating or inspecting any running Compose project.
-$directory = Join-Path $root 'deployments/docker/account-compose'
+$directory = Join-Path $root 'deployments/docker'
 $settings = @{
     COMPOSE_PROJECT_NAME = 'public-origin-contract'
     ACCOUNT_TOOL_RELEASE_DIRECTORY = $root
@@ -61,7 +61,7 @@ try {
         [Environment]::SetEnvironmentVariable($key, $settings[$key])
     }
     $arguments = @('compose', '--env-file', (Join-Path $directory '.env.example'))
-    foreach ($file in @('docker-compose.full.yml','../ingress/docker-compose.public-trial.yml')) {
+    foreach ($file in @('compose.yaml','ingress/docker-compose.public-trial.yml')) {
         $arguments += @('-f', (Join-Path $directory $file))
     }
     $rendered = & docker @arguments config --format json

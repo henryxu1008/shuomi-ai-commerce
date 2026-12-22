@@ -1,8 +1,9 @@
+# Internal account foundation for isolated trials and the full project; not a daily startup entry.
 name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must name a new isolated local account-center project}
 # Use only the caller-selected project environment, not another private .env from this directory.
 include:
-  - path: account-volume-names.yml
-    env_file: .env.example
+  - path: volumes.yml
+    env_file: ../.env.example
 
 services:
   runtime-network:
@@ -69,8 +70,8 @@ services:
     volumes:
       - business-db-admin-secret:/private:ro
       - business-db:/var/lib/postgresql/data
-      - ./business-db-init.sh:/docker-entrypoint-initdb.d/10-business-databases.sh:ro
-      - ./commercial-database-name.sh:/usr/local/lib/account-compose/commercial-database-name.sh:ro
+      - ../database/business-db-init.sh:/docker-entrypoint-initdb.d/10-business-databases.sh:ro
+      - ../database/commercial-database-name.sh:/usr/local/lib/account-compose/commercial-database-name.sh:ro
       - store-owner-secret:/secrets/store-owner:ro
       - store-runtime-secret:/secrets/store-runtime:ro
       - source-db-owner-secret:/secrets/source-owner:ro
@@ -164,7 +165,7 @@ services:
     image: traefik:v3.6.8
     network_mode: service:runtime-network
     command: ["--entrypoints.identity.address=:${ACCOUNT_IDENTITY_PORT}", "--entrypoints.application.address=:${ACCOUNT_APPLICATION_PORT}", --providers.file.filename=/etc/traefik/dynamic.yml, --providers.file.watch=false, --api.dashboard=false, --accesslog=false, --log.level=WARN]
-    volumes: [../referrals-compose/traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro, traefik-tls:/private/tls:ro]
+    volumes: [../ingress/traefik-account.yml:/etc/traefik/dynamic.yml:ro, traefik-tls:/private/tls:ro]
     depends_on:
       bootstrap: { condition: service_completed_successfully }
       zitadel-api: { condition: service_healthy }
@@ -208,7 +209,7 @@ services:
       - product-audit-reader-secret:/secrets/product-audit-reader:ro
       - runtime-secrets:/runtime
       - frontend-secrets:/frontend
-      - ../referrals-compose/terraform:/terraform-source:ro
+      - ../database/referrals:/terraform-source:ro
     depends_on:
       tofu-init: { condition: service_completed_successfully }
       business-db: { condition: service_healthy }

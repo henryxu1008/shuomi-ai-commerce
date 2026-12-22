@@ -7,7 +7,7 @@ modules + non-payment Ecoservices. Runtime still owns empty-prefix admission,
 namespace registration, accounting and the existing 5 GiB entitlement. No new
 schema, price, wallet funding or storage purchase is added by this layer.
 
-In `deployments/docker/account-compose`, prepare the ordinary private `.env` and exact-origin plugin
+In `deployments/docker`, prepare the ordinary private `.env` and exact-origin plugin
 as in [modules.md](modules.md). The recommended POSIX entrypoint includes capacity:
 
 First prepare the backend/UI with the repository's
@@ -25,8 +25,8 @@ Map every selected build-only service in that same image-only overlay:
 | Standard selected-Git Backend image (`data-services-runtime`) / UI image | `current-application` / `listingkit-ui` |
 | `Dockerfile.account-compose`, `bootstrap` | `bootstrap` |
 | `Dockerfile.account-compose`, `schema-init` | `schema-init`, `native-modules-init`, `ecoservices-init`, `storage-capacity-init`; selected `chat-init`, `acquisition-plans-init`, `store-observations-init` |
-| `Dockerfile.knowledge-storage`, `server` | `knowledge-objects`, `qualification-objects`, `ecoservices-objects` |
-| `Dockerfile.knowledge-storage`, `client` | `knowledge-storage-init`, `qualification-storage-init`, `ecoservices-storage-init` |
+| `knowledge/Dockerfile.knowledge-storage`, `server` | `knowledge-objects`, `qualification-objects`, `ecoservices-objects` |
+| `knowledge/Dockerfile.knowledge-storage`, `client` | `knowledge-storage-init`, `qualification-storage-init`, `ecoservices-storage-init` |
 | `deployments/docker/Dockerfile.browser-collector`, `runtime` (same selected-Git clean source; only with acquisition plans or Store observations) | `browser-collector` |
 
 Leave unselected services out of the image overlay; an image entry itself adds
@@ -37,11 +37,11 @@ The offline daily preflight compares the selected graph and the private image-on
 
 
 ```sh
-sh ./compose-modules.sh start
+sh ./start.sh start
 # Optional authorized model-free conversations; requires CHAT_ALLOWED_ORGANIZATION_IDS.
-sh ./compose-modules.sh --chat start
+sh ./start.sh --chat start
 # Only with explicit public origin authorization (see public-trial.md).
-sh ./compose-modules.sh --chat --public start
+sh ./start.sh --chat --public start
 ```
 
 Reuse the same flags with `status`, `stop`, `check` and `start`. Image-only release overrides must retain the command,
@@ -49,7 +49,7 @@ entrypoint, environment and mounts selected by these layers. Never use `down -v`
 The entrypoint does not create `.env`, run acceptance fixtures, perform provider
 calls, publish images, or authorize deployment by itself.
 
-The entrypoint selects the read-only input in [module-wiring.yml](../../../deployments/docker/account-compose/module-wiring.yml)
+The entrypoint selects the read-only input in [module-wiring.yml](../../../deployments/docker/modules/module-wiring.yml)
 from the module flags. `--store-observations` implies acquisition plans and Chat;
 `--acquisition-plans` implies Chat. The capacity initializer must wait for every
 selected producer to finish successfully. It always publishes the backend's final
@@ -57,10 +57,10 @@ manifest. These options retain their original installation authority, provider
 restrictions and preparation-only behavior.
 
 Use the same entry from POSIX or Windows Git Bash. The daily command selects
-`docker-compose.full.yml`, then the public override only when requested, and always the project's private pinned-image override.
+`compose.yaml`, then the public override only when requested, and always the project's private pinned-image override.
 Native Compose profiles select optional services. The wrapper also selects the matching
 private manifest and app/UI wiring, so do not enable optional profiles through `COMPOSE_PROFILES` or raw `--profile`.
-Bare Docker arguments are rejected. Explicit `--` is the expert passthrough and does **not** perform the four short commands’ private-release validation. Use it only with reviewed arguments and the intended project. For an authorized custom override, use `sh ./compose-modules.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
+Bare Docker arguments are rejected. Explicit `--` is the expert passthrough and does **not** perform the four short commands’ private-release validation. Use it only with reviewed arguments and the intended project. For an authorized custom override, use `sh ./start.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
 Existing retained installations keep their original release and complete file set.
 
 ## Installation and retention

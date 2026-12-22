@@ -1177,7 +1177,7 @@ Delete, restore, generic search/retrieval and external-URL ingestion are Later.
 ### 15.1 Current database reality at the inspected baseline
 
 The latest main already has a dedicated `store_center` database owner in
-`business-db-init.sh`, even though the account-compose README database-count paragraph is
+`business-db-init.sh`, even though the then-current account-compose README database-count paragraph is
 temporarily stale. That Store documentation drift belongs to #552 and is not repaired by
 this PR.
 

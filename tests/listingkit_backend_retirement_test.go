@@ -88,7 +88,7 @@ func TestLegacyListingKitInputConfigurationClosureIsRetired(t *testing.T) {
 			t.Errorf("UI launcher must retain current behavior %s", current)
 		}
 	}
-	if strings.Contains(read("deployments/docker/account-compose/docker-compose.yml"), "LISTINGKIT_API_BASE:") {
+	if strings.Contains(read("deployments/docker/account/base.yaml"), "LISTINGKIT_API_BASE:") {
 		t.Error("Compose retains retired Task API input")
 	}
 	current := read("internal/app/runtime/currentapplication/config.go")
@@ -6088,7 +6088,7 @@ func TestLegacyBrowserInstallClosureIsRetired(t *testing.T) {
 	for _, path := range []string{
 		"go.mod", "go.sum", "scripts/build-listingkit-images.ps1", "scripts/build-listingkit-images.test.mjs",
 		"scripts/1688-batch-import.ps1", "cmd/1688-batch-import/main.go", "internal/batchcapture/driver.go",
-		"cmd/1688-public-browser-collector/main.go", "deployments/docker/account-compose/browser-collector-start.sh",
+		"cmd/1688-public-browser-collector/main.go", "deployments/docker/modules/browser-collector-start.sh",
 	} {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(path))); err != nil {
 			t.Fatalf("current browser installation or capture owner must remain: %s: %v", path, err)
@@ -6141,7 +6141,7 @@ func TestLegacySchemaCLIClosureIsRetired(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"deployments/docker/Dockerfile.account-compose", "deployments/docker/Dockerfile.product-listing-api", "deployments/docker/account-compose/init.sh"} {
+	for _, path := range []string{"deployments/docker/Dockerfile.account-compose", "deployments/docker/Dockerfile.product-listing-api", "deployments/docker/database/init.sh"} {
 		data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatal(err)

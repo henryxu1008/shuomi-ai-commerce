@@ -55,7 +55,7 @@ $env:CHATWOOT_INBOX_ID = '<专用 API inbox ID>'
 $env:CHATWOOT_API_TOKEN_HOST_FILE = 'C:\private\support\api-token'
 $env:CHATWOOT_NETWORK_NAME = 'platform-support-trial_support-api'
 # 保留同一项目、私有环境、发布镜像及其他已选项；这里只校验，不启动服务。
-& "$env:ProgramFiles\Git\bin\sh.exe" ./deployments/docker/account-compose/compose-modules.sh --chatwoot check
+& "$env:ProgramFiles\Git\bin\sh.exe" ./deployments/docker/start.sh --chatwoot check
 ```
 
 overlay 给既有 `runtime-network` 加专用内部网络，UI 保留其共享网络命名空间，仅 BFF 读取专用令牌只读挂载。DB/Redis 不加入该网络。仅使用基础账户栈的授权试验仍在自己的完整文件清单中加入 `../chatwoot/docker-compose.chatwoot.yml`；不要拿全功能命令重建保留实例。重建 network namespace 需按原完整实例启动路径。HTTPS 校验问题须修正证书，不能绕过。独立 Compose 仅发布 loopback 坐席端口；客户图片通过已登录 BFF 读取。

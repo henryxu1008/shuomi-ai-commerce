@@ -1,0 +1,3 @@
+# The pinned storage image has no COPY or ADD from the host.
+*
+!Dockerfile.knowledge-storage

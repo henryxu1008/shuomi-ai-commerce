@@ -12,7 +12,7 @@ test("only repository Markdown paths are treated as documentation link inputs", 
   assert.equal(isDocumentationMarkdown("README.md"), true);
   assert.equal(isDocumentationMarkdown("AGENTS.md"), true);
   assert.equal(isDocumentationMarkdown("deployments/docker/README.md"), true);
-  assert.equal(isDocumentationMarkdown("deployments/docker/account-compose/README.md"), false);
+  assert.equal(isDocumentationMarkdown("deployments/docker/chatwoot/README.md"), false);
   assert.equal(isDocumentationMarkdown("docs/document-inventory.csv"), false);
   assert.equal(isDocumentationMarkdown("internal/pkg/doc.go"), false);
 });
@@ -103,7 +103,7 @@ test("new document with directory links is validated without checking removed co
 
 test("the Docker index resolves Compose and installed-instance links relative to its directory", () => {
   const filename = "deployments/docker/README.md";
-  const line = "[new](account-compose/README.md) and [retained](retained/missing.md)";
+  const line = "[new](chatwoot/README.md) and [retained](retained/missing.md)";
   const patch = [
     "diff --git a/" + filename + " b/" + filename,
     "--- /dev/null",
@@ -114,7 +114,7 @@ test("the Docker index resolves Compose and installed-instance links relative to
   const root = path.resolve(os.tmpdir(), "docker-index-fixture");
   assert.deepEqual(checkAddedLinks(patch, {
     repositoryRoot: root,
-    exists: (p) => p === path.join(root, "deployments", "docker", "account-compose", "README.md"),
+    exists: (p) => p === path.join(root, "deployments", "docker", "chatwoot", "README.md"),
     readFile: () => line,
   }), [filename + ": unresolved relative link retained/missing.md"]);
 });

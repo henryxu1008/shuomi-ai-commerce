@@ -18,7 +18,7 @@ ACCOUNT_PUBLIC_IDENTITY_HOST=auth-trial.example.com
 
 Only exact HTTPS DNS origins on port 443 are supported by this trial layer.
 For a new unified trial, after preparing the selected-Git images and private
-image-only overlay and the separately authorized ingress setup below, run `sh ./compose-modules.sh --public start` from `deployments/docker/account-compose`. Add `--chat` only if its organization allowlist and authorization are ready. Capacity is included. Keep the same options
+image-only overlay and the separately authorized ingress setup below, run `sh ./start.sh --public start` from `deployments/docker`. Add `--chat` only if its organization allowlist and authorization are ready. Capacity is included. Keep the same options
 on every restart. See [storage-capacity.md](storage-capacity.md) for automatic
 identity/policy installation, final-manifest composition and other-module gaps.
 

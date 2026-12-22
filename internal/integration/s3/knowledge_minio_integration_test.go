@@ -38,13 +38,17 @@ func minIORuntimeFixture(t *testing.T, capacity bool, module string) (context.Co
 	if module == "ecoservices" {
 		portNumber, rootSecret, runtimeSecret, policyPath = "9101", "/ecoservices-private", "/object-runtime", "/init/ecoservices-storage-policy.json"
 	}
+	policyDir := "knowledge"
+	if module == "ecoservices" {
+		policyDir = "modules"
+	}
 	ctx := context.Background()
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
 	build := func(target string) tc.FromDockerfile {
-		return tc.FromDockerfile{Context: filepath.Join(root, "deployments/docker/account-compose"), Dockerfile: "Dockerfile.knowledge-storage", BuildOptionsModifier: func(options *dockerclient.ImageBuildOptions) { options.Target = target }}
+		return tc.FromDockerfile{Context: filepath.Join(root, "deployments/docker/knowledge"), Dockerfile: "Dockerfile.knowledge-storage", BuildOptionsModifier: func(options *dockerclient.ImageBuildOptions) { options.Target = target }}
 	}
 	// Optional images built from this same shipped Dockerfile avoid downloading
 	// release binaries again in Docker's legacy testcontainers builder.
@@ -80,8 +84,8 @@ func minIORuntimeFixture(t *testing.T, capacity bool, module string) (context.Co
 	}
 	t.Cleanup(func() { _ = server.Terminate(context.Background()) })
 	files := []tc.ContainerFile{
-		{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/private-storage-init.sh"), ContainerFilePath: "/init/storage-init.sh", FileMode: 0600},
-		{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-storage-policy.json"), ContainerFilePath: policyPath, FileMode: 0600},
+		{HostFilePath: filepath.Join(root, "deployments/docker/modules/private-storage-init.sh"), ContainerFilePath: "/init/storage-init.sh", FileMode: 0600},
+		{HostFilePath: filepath.Join(root, "deployments/docker", policyDir, module+"-storage-policy.json"), ContainerFilePath: policyPath, FileMode: 0600},
 		{Reader: strings.NewReader("isolated-minio-root-password"), ContainerFilePath: rootSecret + "/root-password", FileMode: 0600},
 		{Reader: strings.NewReader("knowledge-runtime-test"), ContainerFilePath: runtimeSecret + "/access-key", FileMode: 0600},
 		{Reader: strings.NewReader("isolated-minio-runtime-password"), ContainerFilePath: runtimeSecret + "/secret-key", FileMode: 0600},
@@ -90,7 +94,7 @@ func minIORuntimeFixture(t *testing.T, capacity bool, module string) (context.Co
 	setupEnv := map[string]string{}
 	if capacity {
 		files = append(files,
-			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-capacity-read-policy.json"), ContainerFilePath: "/init/capacity-policy.json", FileMode: 0600})
+			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker", policyDir, module+"-capacity-read-policy.json"), ContainerFilePath: "/init/capacity-policy.json", FileMode: 0600})
 		setupEnv["ACCOUNT_STORAGE_CAPACITY_ENABLED"] = "1"
 		entrypoint = []string{"/bin/sh", "-ec", `mkdir -p /capacity-identity; exec /bin/sh /init/storage-init.sh "$1"`, "storage-init", module}
 	}
