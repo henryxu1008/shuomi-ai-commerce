@@ -1,4 +1,5 @@
-# Explicit loopback-only source-media trial; combine with the retained base files.
+# Explicit loopback-only source-media trial; pass the account base as the first -f.
+# Compose resolves relative contexts and bind sources against that base, not this file.
 services:
   source-media-secret-init:
     image: alpine:3.22
@@ -21,8 +22,8 @@ services:
     environment: {ACCOUNT_SOURCE_MEDIA_TRIAL: ISOLATED_TRIAL_ONLY}
     volumes:
       - source-media-storage-secret:/private:ro
-      - ./source-media-storage-init.sh:/init/source-media-storage-init.sh:ro
-      - ./source-media-public-policy.json:/init/public-policy.json:ro
+      - ../../../tools/dev/account-trials/source-media-storage-init.sh:/init/source-media-storage-init.sh:ro
+      - ../../../tools/dev/account-trials/source-media-public-policy.json:/init/public-policy.json:ro
     depends_on: {source-media-objects: {condition: service_healthy}}
   source-media-configure:
     build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
@@ -34,7 +35,7 @@ services:
     volumes:
       - runtime-secrets:/runtime
       - source-media-storage-secret:/private:ro
-      - ./source-media-configure.sh:/init/source-media-configure.sh:ro
+      - ../../../tools/dev/account-trials/source-media-configure.sh:/init/source-media-configure.sh:ro
       - source-media-objects:/provider:ro
   current-application:
     depends_on:
@@ -44,7 +45,7 @@ services:
       IMAGE_PROXY_SOURCE_MEDIA_TRIAL_BASE: "https://localhost:${ACCOUNT_APPLICATION_PORT}/source-media-assets/source-media-trial"
       IMAGE_PROXY_ALLOW_PRIVATE: ""
   traefik:
-    volumes: [./traefik-source-media-trial.yml:/etc/traefik/dynamic.yml:ro]
+    volumes: [../../../tools/dev/account-trials/traefik-source-media-trial.yml:/etc/traefik/dynamic.yml:ro]
 volumes:
   source-media-storage-secret: {name: "${COMPOSE_PROJECT_NAME}-source-media-storage-secret"}
   source-media-objects: {name: "${COMPOSE_PROJECT_NAME}-source-media-objects"}

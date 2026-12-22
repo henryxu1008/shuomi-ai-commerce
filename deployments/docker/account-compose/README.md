@@ -593,7 +593,7 @@ $fixedInternalPorts = @(1025, 3000, 3001, 5432, 5433, 7233, 8025, 8080, 8085, 90
 if (@($identityPort, $applicationPort) | Where-Object { $fixedInternalPorts -contains $_ }) { throw "Identity/application port collides with a fixed Compose-internal port" }
 foreach ($port in $publicPorts) { if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Host port is already in use: $port" } }
 "COMPOSE_PROJECT_NAME=$project`nACCOUNT_IDENTITY_PORT=$identityPort`nACCOUNT_APPLICATION_PORT=$applicationPort`nACCOUNT_MAIL_PORT=$mailPort" | Set-Content -LiteralPath .env -Encoding ascii
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.issue36-trial.yml up -d --build --wait
+docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml up -d --build --wait
 ```
 
 Keep that `.env`, project name, checkout and both Compose files for every
@@ -626,9 +626,9 @@ overlay. The base-only commands in **Operate and retain** below are for the
 ordinary account-center instance and must not be used for an Issue #36 trial:
 
 ```powershell
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.issue36-trial.yml stop
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.issue36-trial.yml up -d --no-build --wait
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.issue36-trial.yml ps
+docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml stop
+docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml up -d --no-build --wait
+docker compose --env-file .env -f docker-compose.yml -f ../../../tools/dev/account-trials/docker-compose.issue36-trial.yml ps
 ```
 
 Do not run `down -v`: it deletes the retained identity and business data.

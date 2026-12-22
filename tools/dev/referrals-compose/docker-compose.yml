@@ -12,7 +12,7 @@ services:
   bootstrap:
     build:
       context: ../../..
-      dockerfile: deployments/docker/Dockerfile.referrals-compose
+      dockerfile: tools/dev/referrals-compose/Dockerfile
       target: bootstrap
     volumes:
       - bootstrap-state:/state
@@ -211,7 +211,7 @@ services:
       - --accesslog=false
       - --log.level=WARN
     volumes:
-      - ./traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ../../../deployments/docker/referrals-compose/traefik-dynamic.yml:/etc/traefik/dynamic.yml:ro
       - traefik-tls:/private/tls:ro
     depends_on:
       bootstrap:
@@ -234,6 +234,7 @@ services:
       - zitadel-iac-pat:/zitadel/iac:ro
       - runtime-secrets:/runtime
       - frontend-secrets:/frontend
+      # Only the trial provisions this identity fixture.
       - ./terraform:/terraform-source:ro
       - ./tofu-init.sh:/usr/local/bin/referrals-tofu-init:ro
     depends_on:
@@ -243,7 +244,7 @@ services:
   schema-init:
     build:
       context: ../../..
-      dockerfile: deployments/docker/Dockerfile.referrals-compose
+      dockerfile: tools/dev/referrals-compose/Dockerfile
       target: schema-init
     network_mode: service:runtime-network
     volumes:
@@ -256,7 +257,8 @@ services:
       - referral-runtime-secret:/secrets/referral-runtime:ro
       - runtime-secrets:/runtime
       - frontend-secrets:/frontend
-      - ./terraform:/terraform-source:ro
+      # Account and retained installs use the same SQL bind; never copy or relocate it.
+      - ../../../deployments/docker/referrals-compose/terraform:/terraform-source:ro
     depends_on:
       tofu-init:
         condition: service_completed_successfully
@@ -270,7 +272,7 @@ services:
   current-application:
     build:
       context: ../../..
-      dockerfile: deployments/docker/Dockerfile.referrals-compose
+      dockerfile: tools/dev/referrals-compose/Dockerfile
       target: runtime
     network_mode: service:runtime-network
     command: ["-config", "/private/runtime/current-application.json"]

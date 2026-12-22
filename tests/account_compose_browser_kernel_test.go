@@ -15,7 +15,7 @@ import (
 
 func kernelIngressYAML(t *testing.T, name string) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "deployments", "docker", name))
+	data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(name)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func kernelIngressYAML(t *testing.T, name string) map[string]any {
 }
 
 func TestAccountComposeBrowserKernelIngress(t *testing.T) {
-	fragment := kernelIngressYAML(t, "account-compose/traefik-browser-kernel.fragment.yml")
+	fragment := kernelIngressYAML(t, "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml")
 	http := fragment["http"].(map[string]any)
 	if len(fragment) != 1 || len(http) != 2 {
 		t.Fatal("fragment may only add HTTP routers and its own service; preserve TLS and middleware")
@@ -129,11 +129,11 @@ func kernelIngressRuleMatches(t *testing.T, rule, method, host, path string) boo
 }
 
 func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
-	fragment := kernelIngressYAML(t, "account-compose/traefik-browser-kernel.fragment.yml")["http"].(map[string]any)
+	fragment := kernelIngressYAML(t, "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml")["http"].(map[string]any)
 	// Each shipped full dynamic variant can be the final Compose mount. Never
 	// replace one with a kernel-only dynamic file or discard an earlier overlay.
-	for _, name := range []string{"referrals-compose/traefik-dynamic.yml", "account-compose/traefik-data-services.yml",
-		"account-compose/traefik-source-media-trial.yml"} {
+	for _, name := range []string{"deployments/docker/referrals-compose/traefik-dynamic.yml", "deployments/docker/account-compose/traefik-data-services.yml",
+		"tools/dev/account-trials/traefik-source-media-trial.yml"} {
 		t.Run(name, func(t *testing.T) {
 			original := kernelIngressYAML(t, name)
 			before, _ := yaml.Marshal(original)
@@ -163,13 +163,13 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 			}
 		})
 	}
-	base := kernelIngressYAML(t, "account-compose/docker-compose.yml")
+	base := kernelIngressYAML(t, "deployments/docker/account-compose/docker-compose.yml")
 	traefik := base["services"].(map[string]any)["traefik"].(map[string]any)
 	if traefik["image"] != "traefik:v3.6.8" || !strings.Contains(fmt.Sprint(traefik["command"]), "--providers.file.filename=/etc/traefik/dynamic.yml") {
 		t.Fatal("recheck the pinned Traefik version/file-provider contract")
 	}
-	for _, directory := range []string{"account-compose", "referrals-compose"} {
-		entries, err := os.ReadDir(filepath.Join("..", "deployments", "docker", directory))
+	for _, directory := range []string{"deployments/docker/account-compose", "deployments/docker/referrals-compose", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
+		entries, err := os.ReadDir(filepath.Join("..", filepath.FromSlash(directory)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +177,7 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 			if entry.IsDir() || !(strings.HasSuffix(entry.Name(), ".yml") || strings.HasSuffix(entry.Name(), ".sh")) || entry.Name() == "traefik-browser-kernel.fragment.yml" {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join("..", "deployments", "docker", directory, entry.Name()))
+			data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(directory), entry.Name()))
 			if err != nil {
 				t.Fatal(err)
 			}

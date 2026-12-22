@@ -391,7 +391,7 @@ def prepare_inputs(args,stage):
         shutil.copyfile(ROOT/f,stage/f)
     env={**os.environ,"GOOS":"linux","GOARCH":"amd64","CGO_ENABLED":"0","GOPROXY":"off"}
     for name,package in (
-        ("retained-entry","./deployments/docker/retained/entry"),
+        ("retained-entry","./cmd/retained-entry"),
         ("bridge","./tests/acceptance/retained/bridge"),
         ("server","./tests/acceptance/retained/server"),
     ):

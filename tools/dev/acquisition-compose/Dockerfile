@@ -19,13 +19,13 @@ ENTRYPOINT ["/usr/local/bin/current-application"]
 
 FROM alpine:3.22 AS bootstrap
 RUN apk add --no-cache openssl
-COPY --chmod=0755 deployments/docker/acquisition-compose/bootstrap.sh /usr/local/bin/acquisition-bootstrap
+COPY --chmod=0755 tools/dev/acquisition-compose/bootstrap.sh /usr/local/bin/acquisition-bootstrap
 ENTRYPOINT ["/usr/local/bin/acquisition-bootstrap"]
 
 FROM alpine:3.22 AS schema-init
 RUN apk add --no-cache openssl postgresql17-client tzdata
 COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init
 COPY --from=go-builder /out/source-account-registry-schema-init /usr/local/bin/source-account-registry-schema-init
-COPY --chmod=0755 deployments/docker/compose-init-state.sh /usr/local/lib/compose-init-state.sh
-COPY --chmod=0755 deployments/docker/acquisition-compose/init.sh /usr/local/bin/acquisition-schema-init
+COPY --chmod=0755 tools/dev/compose-init-state.sh /usr/local/lib/compose-init-state.sh
+COPY --chmod=0755 tools/dev/acquisition-compose/init.sh /usr/local/bin/acquisition-schema-init
 ENTRYPOINT ["/usr/local/bin/acquisition-schema-init"]

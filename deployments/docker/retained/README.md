@@ -1,6 +1,6 @@
 # 保留 Docker 实例的启动与换版
 
-本目录供已存在的 Docker 试用实例接入。它包含 Linux 容器入口、只读启动检查、两服务换版与回退事务及随代码维护的测试。镜像构建仍沿用仓库的构建入口，现有实例的 Docker 连接、共享锁、版本回执、备份和私有配置由实例 adapter 管理。
+本目录供已存在的 Docker 试用实例接入。Linux 容器入口和只读启动检查位于 [cmd/retained-entry](../../../cmd/retained-entry/)，两服务换版与回退事务位于本目录，验收放在 [tests/acceptance/retained](../../../tests/acceptance/retained/)。镜像构建仍沿用仓库的构建入口，现有实例的 Docker 连接、共享锁、版本回执、备份和私有配置由实例 adapter 管理。
 
 ## 容器入口
 
@@ -10,7 +10,7 @@
 $env:GOOS = 'linux'
 $env:GOARCH = 'amd64'
 $env:CGO_ENABLED = '0'
-go build -trimpath -o retained-entry ./deployments/docker/retained/entry
+go build -trimpath -o retained-entry ./cmd/retained-entry
 ~~~
 
 实例把批准的入口二进制和启动策略作为只读目录挂入容器。原命令及参数放在分隔符后。入口等依赖通过后用原进程替换自身。维护时可用相同参数加 `-check`，省略原命令以只执行检查。正式实例应记录入口二进制、启动策略和所核验实例配置的摘要，以及挂载、命令和实际镜像 ID。
@@ -42,9 +42,9 @@ go build -trimpath -o retained-entry ./deployments/docker/retained/entry
 ## 验证
 
 ~~~powershell
-go test ./deployments/docker/retained/... ./tests/acceptance/retained/...
-python -B -m unittest discover -s deployments/docker/retained -p 'test_*.py'
-go test -tags integration ./deployments/docker/retained/entry -run '^Test(ListingAttempt|PreparationBatch|ImageSlot)StartupGuardPostgres$'
+go test ./cmd/retained-entry ./tests/acceptance/retained/...
+python -B -m unittest discover -s tests/acceptance/retained -p 'test_*.py'
+go test -tags integration ./cmd/retained-entry -run '^Test(ListingAttempt|PreparationBatch|ImageSlot)StartupGuardPostgres$'
 ~~~
 
 PostgreSQL 测试使用独立临时容器，验证刊登终态、已取消准备批次的子项与计数，以及图像结算和发布凭据的判断。

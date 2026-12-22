@@ -1,5 +1,9 @@
 import copy
 import unittest
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "deployments" / "docker" / "retained"))
 
 from version_pair import OFF, ON, assert_candidate, expected_body, verify_live
 
