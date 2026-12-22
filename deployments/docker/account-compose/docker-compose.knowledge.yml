@@ -35,8 +35,8 @@ services:
  knowledge-storage-init:
   build: {context: .,dockerfile: Dockerfile.knowledge-storage,target: client}
   networks: [knowledge-private]
-  entrypoint: [/bin/sh,/init/knowledge-storage-init.sh]
-  volumes: [knowledge-storage-secret:/private:ro,./knowledge-storage-init.sh:/init/knowledge-storage-init.sh:ro,./knowledge-storage-policy.json:/init/policy.json:ro]
+  entrypoint: [/bin/sh,/init/private-storage-init.sh,knowledge]
+  volumes: [knowledge-storage-secret:/private:ro,./private-storage-init.sh:/init/private-storage-init.sh:ro,./knowledge-storage-policy.json:/init/policy.json:ro]
   depends_on: {knowledge-objects: {condition: service_healthy}}
  knowledge-parser:
   image: apache/tika@sha256:a8b442501f601fb15015de974f9afe13dd242b0f14e49a2b144fadcb214a555b

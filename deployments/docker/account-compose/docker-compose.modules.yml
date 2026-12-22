@@ -30,9 +30,9 @@ services:
  qualification-storage-init:
   build: {context: .,dockerfile: Dockerfile.knowledge-storage,target: client}
   network_mode: service:runtime-network
-  entrypoint: [/bin/sh,/init/qualification-storage-init.sh]
+  entrypoint: [/bin/sh,/init/private-storage-init.sh,qualification]
   volumes:
-   - ./qualification-storage-init.sh:/init/qualification-storage-init.sh:ro
+   - ./private-storage-init.sh:/init/private-storage-init.sh:ro
    - ./qualification-storage-policy.json:/init/qualification-storage-policy.json:ro
    - qualification-storage-secret:/qualification-private:ro
    - module-runtime:/runtime:ro

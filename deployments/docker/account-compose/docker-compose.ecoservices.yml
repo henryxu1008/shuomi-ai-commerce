@@ -23,9 +23,9 @@ services:
  ecoservices-storage-init:
   build: {context: .,dockerfile: Dockerfile.knowledge-storage,target: client}
   network_mode: service:runtime-network
-  entrypoint: [/bin/sh,/init/ecoservices-storage-init.sh]
+  entrypoint: [/bin/sh,/init/private-storage-init.sh,ecoservices]
   volumes:
-   - ./ecoservices-storage-init.sh:/init/ecoservices-storage-init.sh:ro
+   - ./private-storage-init.sh:/init/private-storage-init.sh:ro
    - ./ecoservices-storage-policy.json:/init/ecoservices-storage-policy.json:ro
    - ecoservices-storage-secret:/ecoservices-private:ro
    - ecoservices-storage-runtime-secret:/object-runtime:ro

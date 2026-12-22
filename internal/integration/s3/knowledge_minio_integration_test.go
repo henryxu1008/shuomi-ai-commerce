@@ -80,20 +80,20 @@ func minIORuntimeFixture(t *testing.T, capacity bool, module string) (context.Co
 	}
 	t.Cleanup(func() { _ = server.Terminate(context.Background()) })
 	files := []tc.ContainerFile{
-		{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-storage-init.sh"), ContainerFilePath: "/init/storage-init.sh", FileMode: 0600},
+		{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/private-storage-init.sh"), ContainerFilePath: "/init/storage-init.sh", FileMode: 0600},
 		{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-storage-policy.json"), ContainerFilePath: policyPath, FileMode: 0600},
 		{Reader: strings.NewReader("isolated-minio-root-password"), ContainerFilePath: rootSecret + "/root-password", FileMode: 0600},
 		{Reader: strings.NewReader("knowledge-runtime-test"), ContainerFilePath: runtimeSecret + "/access-key", FileMode: 0600},
 		{Reader: strings.NewReader("isolated-minio-runtime-password"), ContainerFilePath: runtimeSecret + "/secret-key", FileMode: 0600},
 	}
-	entrypoint := []string{"/bin/sh", "/init/storage-init.sh"}
+	entrypoint := []string{"/bin/sh", "/init/storage-init.sh", module}
 	setupEnv := map[string]string{}
 	if capacity {
 		files = append(files,
 			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-capacity-read-policy.json"), ContainerFilePath: "/init/capacity-policy.json", FileMode: 0600},
 			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/capacity-storage-init.sh"), ContainerFilePath: "/init/capacity-storage-init.sh", FileMode: 0600})
 		setupEnv["ACCOUNT_STORAGE_CAPACITY_ENABLED"] = "1"
-		entrypoint = []string{"/bin/sh", "-ec", `mkdir -p /capacity-identity; exec /bin/sh /init/storage-init.sh`}
+		entrypoint = []string{"/bin/sh", "-ec", `mkdir -p /capacity-identity; exec /bin/sh /init/storage-init.sh "$1"`, "storage-init", module}
 	}
 	setupRequest := tc.ContainerRequest{
 		Image: clientImage, FromDockerfile: clientBuild,
