@@ -41,6 +41,8 @@
 
 使用已获准的本地空业务环境，提供当前身份、各独立 DB owner、Temporal、正式 SHEIN 应用和存储配置。缺少配置时不能宣称可完成真实上传。本文不授权共享或生产数据操作，不自动创建环境，不包含密钥。
 
+供应链不是默认 Account Compose 自动启用的模块。页面开关不能替代下面的依赖、安装和授权步骤。
+
 完整私有 JSON manifest 使用 `internal/app/runtime/currentapplication/config.go` 的既有格式，至少满足：
 
 - `schemaVersion:1`、loopback `listen`、真实 `identity`（含当前成员授权的 `tenantDirectoryToken`）、`sourceAccountDatabase` 和当前 `commercialOwnerDatabase`。
@@ -68,6 +70,8 @@ go run ./cmd/store-center-schema-init -config C:\private\store-owner.json
 
 当前显式 installer 包含 listing_preparation_upload_plans / listing_preparation_upload_plan_items 两张计划表及最小运行权限。缺表或权限不全时启动fail closed；本次未运行任何保留环境安装。
 
+Asset installer 只接受准确库名、私有绝对路径 DSN 和本机数据库。已有合格 Asset schema 仅补来源授权时，省略 `-install-empty-schema`；不得对非空库重复执行空库初始化。
+
 Source Account、Commercial 和可选 Agent 按各自当前 owner 的既有初始化路径准备。服务启动只验证已有 schema/grant，不迁移旧数据；不要将上述命令用于未授权环境或非空旧数据。
 
 ```powershell
@@ -89,7 +93,7 @@ npm.cmd run start -- --hostname 127.0.0.1 --port 3000
 
 启动后正常登录，访问 `http://127.0.0.1:3000/workbench/data/mine` 和 `http://127.0.0.1:3000/workbench/listing`。地址以启动成功、配置一致为前提；本次未启动包含正式 SHEIN、存储和付费 provider 配置的长期实例。
 
-停止 Go/Next 使用 Ctrl+C 或 current-application 既有私有 `-shutdown-file`。重启复用同一 manifest、DB 和 Temporal namespace，不再次初始化。来源、批次、目标、Review 和执行回执保存在 Product DB，批准图片在 Asset DB，店铺与加密连接在 Store DB，运行进度使用同一 Product owner 和 Temporal。停止进程与销毁数据分开。
+停止 Go/Next 使用 Ctrl+C 或 current-application 既有私有 `-shutdown-file`。重启复用同一 manifest、DB、存储和 Temporal namespace，不再次初始化。来源、批次、目标、Review 和执行回执保存在 Product DB，批准图片在 Asset DB，店铺与加密连接在 Store DB，运行进度使用同一 Product owner 和 Temporal。停止进程与销毁数据分开；使用 Compose 的实例不要用 `down -v` 代替停止。
 
 ## 证据与限制
 

@@ -14,8 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
 
 func TestLegacyListingKitInputConfigurationClosureIsRetired(t *testing.T) {
@@ -92,20 +90,6 @@ func TestLegacyListingKitInputConfigurationClosureIsRetired(t *testing.T) {
 	}
 	if strings.Contains(read("deployments/docker/account-compose/docker-compose.yml"), "LISTINGKIT_API_BASE:") {
 		t.Error("Compose retains retired Task API input")
-	}
-	configMap := read("deployments/kubernetes/listingkit-workbench/base/configmap.yaml")
-	for _, suffix := range []string{"PROVIDER", "S3_PUBLIC_BASE", "S3_BUCKET", "S3_REGION", "S3_ENDPOINT", "S3_USE_PATH_STYLE"} {
-		if strings.Contains(configMap, "TASK_PROCESSOR_LISTINGKIT_IMAGE_UPLOAD_"+suffix+":") {
-			t.Errorf("ConfigMap retains retired manual upload key %s", suffix)
-		}
-	}
-	for _, path := range []string{"base/secret.example.yaml", "base/imgproxy-deployment.yaml"} {
-		content := read("deployments/kubernetes/listingkit-workbench/" + path)
-		for _, key := range []string{"TASK_PROCESSOR_LISTINGKIT_IMAGE_UPLOAD_S3_ACCESS_KEY_ID", "TASK_PROCESSOR_LISTINGKIT_IMAGE_UPLOAD_S3_SECRET_ACCESS_KEY"} {
-			if !strings.Contains(content, key) {
-				t.Errorf("%s must retain current imgproxy key %s", path, key)
-			}
-		}
 	}
 	current := read("internal/app/runtime/currentapplication/config.go")
 	for _, field := range []string{"core.ImageAgent.Admission", "core.ImageAgent.ArtifactStore", "core.ProductCollectionSourceMedia"} {
@@ -604,9 +588,6 @@ func TestLegacySheinLoginIdentitySyncClosureIsRetired(t *testing.T) {
 	}
 	for _, path := range []string{
 		"Makefile", ".github/workflows/ci.yml", ".github/workflows/commercial-readiness.yml",
-		"deployments/kubernetes/listingkit-workbench/base/kustomization.yaml",
-		"deployments/kubernetes/listingkit-workbench/base/configmap.yaml",
-		"deployments/kubernetes/listingkit-workbench/base/secret.example.yaml",
 		"scripts/start-listingkit-local-ui.ps1",
 	} {
 		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
@@ -2182,11 +2163,9 @@ func TestLegacySDSRuntimeClosureIsRetired(t *testing.T) {
 	}
 	assertRestoredDebugPathsAbsent(t, "config/config-dev.yaml", "config/config-prod.yaml", "config/config-test.yaml")
 	for path, retired := range map[string][]string{
-		"deployments/kubernetes/listingkit-workbench/base/configmap.yaml":      {"TASK_PROCESSOR_SDS_"},
-		"deployments/kubernetes/listingkit-workbench/base/secret.example.yaml": {"TASK_PROCESSOR_SDS_"},
-		"web/listingkit-ui/src/lib/server/upstream-identity.ts":                {"AuthenticatedUpstreamRequest"},
-		"internal/authz/httpapi/route_authorization.go":                        {`"/api/v1/sds-login/health"`, `"sds"`, `"sds-login"`},
-		"scripts/start-listingkit-local-ui.ps1":                                {"SDS_API_BASE", "SDS_LOGIN_API_BASE"},
+		"web/listingkit-ui/src/lib/server/upstream-identity.ts": {"AuthenticatedUpstreamRequest"},
+		"internal/authz/httpapi/route_authorization.go":         {`"/api/v1/sds-login/health"`, `"sds"`, `"sds-login"`},
+		"scripts/start-listingkit-local-ui.ps1":                 {"SDS_API_BASE", "SDS_LOGIN_API_BASE"},
 	} {
 		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
 		if err != nil {
@@ -2577,111 +2556,22 @@ func TestNumericAcquisitionAndPlatformTailClosureIsRetired(t *testing.T) {
 
 func TestLegacyKubernetesReleaseExecutionClosureIsRetired(t *testing.T) {
 	for _, relative := range []string{
-		"deployments/kubernetes/listingkit-workbench/base/product-listing-api-deployment.yaml",
-		"deployments/kubernetes/listingkit-workbench/base/product-listing-api-service.yaml",
-		"deployments/kubernetes/listingkit-workbench/jobs/listingkit-schema-migrate-job.yaml",
-		"deployments/kubernetes/listingkit-workbench/jobs/product-listing-api-schema-migrate-job.yaml",
-		"deployments/kubernetes/listingkit-workbench/jobs/pod-image-index-backfill-job.yaml",
+		"deployments/kubernetes",
+		"scripts/listingkit-apply-api-deployment.sh", "scripts/listingkit-apply-ui-deployment.sh",
+		"scripts/listingkit-run-release-gate-deployment.sh",
 		"scripts/listingkit-schema-migrate-job.sh",
 		"scripts/tests/listingkit-schema-migrate-job-test.sh",
 		"scripts/listingkit-image-agent-v2-drain-check.sh",
 		"scripts/verify-listingkit-api-release-attestation.sh",
 		"tests/listingkit_v2_drain_script_test.go",
-		"policy/listingkit-release-authority/fixtures/negative/release-identity-owner-drift.yaml",
 		"scripts/validate-listingkit-invitation-secret.sh",
 		"tests/listingkit_invitation_secret_preflight_test.go",
-		"deployments/kubernetes/listingkit-workbench/base/member-invitation-secret.example.yaml",
-		"deployments/kubernetes/listingkit-workbench/base/tencent-sms-secret.example.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/listingkit-api-release-role.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/listingkit-api-release-rolebinding.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/listingkit-ui-release-role.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/listingkit-ui-release-rolebinding.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/kubernetes-authentication-config.example.yaml",
 		"scripts/listingkit-configure-github-oidc-kubeconfig.sh",
 		"scripts/listingkit-refresh-github-oidc-kubeconfig.sh",
 		"scripts/tests/listingkit-github-oidc-refresh-test.sh",
-		"policy/listingkit-release-authority/fixtures/negative/excess-rbac-verbs.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/excess-rbac-resources.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/excess-rbac-resource-names.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/shared-environment.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/shared-subject.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/missing-id-token.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/wrong-audience.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-job-owner-drift.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-step-owner-drift.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/with-target-bypass.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-ref-feature-branch.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-ref-tag.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-ref-path-prefix-lookalike.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/workflow-ref-missing.yaml",
-		"policy/listingkit-release-authority/fixtures/negative/trusted-workflow-ref-policy-drift.yaml",
 	} {
-		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired Kubernetes release artifact %s must be absent: %v", relative, err)
-		}
-	}
-	// Scan the complete governed source directory: an unregistered or nested
-	// manifest must not evade the explicit Conftest input bundle.
-	authorityRoot := filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench", "release-authority")
-	retainedYAML := map[string]bool{
-		"kustomization.yaml":                   true,
-		"release-policy.yaml":                  true,
-		"listingkit-release-gate-runners.yaml": true,
-	}
-	if err := filepath.WalkDir(authorityRoot, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		ext := strings.ToLower(filepath.Ext(path))
-		if entry.IsDir() || (ext != ".yaml" && ext != ".yml") {
-			return nil
-		}
-		relative, err := filepath.Rel(authorityRoot, path)
-		if err != nil {
-			return err
-		}
-		if !retainedYAML[relative] {
-			t.Errorf("unexpected release-authority YAML source %s; only the three retained inputs are allowed", relative)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("scan governed release-authority inventory: %v", err)
-	}
-
-	for relative, retired := range map[string][]string{
-		"deployments/kubernetes/listingkit-workbench/release-authority/kustomization.yaml": {"listingkit-api-release-role.yaml", "listingkit-api-release-rolebinding.yaml", "listingkit-ui-release-role.yaml", "listingkit-ui-release-rolebinding.yaml", "kubernetes-authentication-config.example.yaml", "listingkit-configure-github-oidc-kubeconfig.sh", "listingkit-refresh-github-oidc-kubeconfig.sh"},
-		"scripts/verify-listingkit-release-authority-policy.sh":                            {"listingkit-api-release-role.yaml", "listingkit-api-release-rolebinding.yaml", "listingkit-ui-release-role.yaml", "listingkit-ui-release-rolebinding.yaml", "kubernetes-authentication-config.example.yaml", "listingkit-configure-github-oidc-kubeconfig.sh", "listingkit-refresh-github-oidc-kubeconfig.sh"},
-		"deployments/kubernetes/listingkit-workbench/base/kustomization.yaml":              {"product-listing-api-deployment.yaml", "product-listing-api-service.yaml"},
-		"deployments/kubernetes/listingkit-workbench/base/configmap.yaml":                  {"http://product-listing-api:8085"},
-		"deployments/kubernetes/listingkit-workbench/base/ingress.yaml":                    {"product-listing-api", "/api/v1/listing-kits/integrations/zitadel/sms"},
-		"deployments/kubernetes/listingkit-workbench/overlays/prod/patch-ingress.yaml":     {"product-listing-api", "/api/v1/listing-kits/integrations/zitadel/sms"},
-		"deployments/kubernetes/listingkit-workbench/base/secret.example.yaml":             {"listingkit-member-invitation-secret", "release-scoped identity preflight"},
-	} {
-		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, value := range retired {
-			if strings.Contains(string(content), value) {
-				t.Errorf("%s retains retired wiring %q", relative, value)
-			}
-		}
-	}
-	content, err := os.ReadFile(filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench", "release-authority", "release-policy.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var bundle map[string]any
-	if err := yaml.Unmarshal(content, &bundle); err != nil {
-		t.Fatal(err)
-	}
-	authority, ok := bundle["releaseAuthority"].(map[string]any)
-	if !ok {
-		t.Fatal("release bundle must contain its machine policy object")
-	}
-	for _, key := range []string{"producerRouting", "releaseAttestation", "releaseIdentity", "oidc", "rbac", "protectedResources"} {
-		if _, exists := authority[key]; exists {
-			t.Errorf("retired producer policy %s remains", key)
 		}
 	}
 }
@@ -2720,117 +2610,6 @@ func TestRetiredListingOperationsClosure(t *testing.T) {
 			t.Errorf("retired listing operations artifact %s must be absent: %v", relative, err)
 		}
 	}
-	readYAML := func(relative string, target any) {
-		t.Helper()
-		content, err := os.ReadFile(filepath.Join("..", "deployments", "kubernetes", filepath.FromSlash(relative)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := yaml.Unmarshal(content, target); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for relative, resources := range map[string][]string{
-		"shein-listing/base/kustomization.yaml":            {"namespace.yaml"},
-		"monitoring/prometheus-storage/kustomization.yaml": {"prometheusrule.yaml", "alertmanagerconfig.yaml"},
-	} {
-		var assembly struct {
-			Namespace string   `yaml:"namespace"`
-			Resources []string `yaml:"resources"`
-		}
-		readYAML(relative, &assembly)
-		if !reflect.DeepEqual(assembly.Resources, resources) {
-			t.Errorf("%s resources = %v, want %v", relative, assembly.Resources, resources)
-		}
-		if strings.Contains(relative, "prometheus-storage") && assembly.Namespace != "monitoring" {
-			t.Error("shared storage assembly must use the monitoring namespace")
-		}
-	}
-	for _, relative := range []string{
-		"shein-listing/base/namespace.yaml",
-	} {
-		var resource struct {
-			Kind     string                `yaml:"kind"`
-			Metadata struct{ Name string } `yaml:"metadata"`
-		}
-		readYAML(relative, &resource)
-		if resource.Kind == "Namespace" && resource.Metadata.Name != "task-processor" {
-			t.Error("shared task-processor namespace must remain")
-		}
-	}
-	for relative, tokens := range map[string][]string{} {
-		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, token := range tokens {
-			if !strings.Contains(string(content), token) {
-				t.Errorf("%s must retain %q", relative, token)
-			}
-		}
-	}
-	var rule struct {
-		APIVersion string                           `yaml:"apiVersion"`
-		Kind       string                           `yaml:"kind"`
-		Metadata   struct{ Name, Namespace string } `yaml:"metadata"`
-		Spec       struct {
-			Groups []struct {
-				Name  string
-				Rules []struct {
-					Alert, Expr, For string
-					Labels           map[string]string
-				}
-			}
-		}
-	}
-	readYAML("monitoring/prometheus-storage/prometheusrule.yaml", &rule)
-	if rule.APIVersion != "monitoring.coreos.com/v1" || rule.Kind != "PrometheusRule" || rule.Metadata.Name != "prometheus-storage" || rule.Metadata.Namespace != "monitoring" {
-		t.Fatal("shared storage rule must belong to the monitoring owner")
-	}
-	if len(rule.Spec.Groups) != 1 || rule.Spec.Groups[0].Name != "prometheus-storage" || len(rule.Spec.Groups[0].Rules) != 1 {
-		t.Fatal("shared storage rule must contain only the retained PVC protection")
-	}
-	alert := rule.Spec.Groups[0].Rules[0]
-	const expression = `(\n  kubelet_volume_stats_available_bytes{namespace="monitoring"}\n  /\n  kubelet_volume_stats_capacity_bytes{namespace="monitoring"}\n) < 0.20\nand on (namespace, persistentvolumeclaim)\nkube_persistentvolumeclaim_info{namespace="monitoring",persistentvolumeclaim=~"prometheus-.*"}`
-	if strings.TrimSpace(alert.Expr) != strings.ReplaceAll(expression, `\n`, "\n") || alert.For != "15m" || alert.Alert != "PrometheusStorageAtRisk" || !reflect.DeepEqual(alert.Labels, map[string]string{"namespace": "monitoring", "severity": "warning", "service": "monitoring"}) {
-		t.Error("retained storage expression, timing and scope must remain intact")
-	}
-	type alertmanagerConfig struct {
-		APIVersion string                           `yaml:"apiVersion"`
-		Kind       string                           `yaml:"kind"`
-		Metadata   struct{ Name, Namespace string } `yaml:"metadata"`
-		Spec       struct {
-			Route     map[string]any `yaml:"route"`
-			Receivers []any          `yaml:"receivers"`
-		}
-	}
-	var shared alertmanagerConfig
-	readYAML("monitoring/prometheus-storage/alertmanagerconfig.yaml", &shared)
-	if shared.APIVersion != "monitoring.coreos.com/v1alpha1" || shared.Kind != "AlertmanagerConfig" || shared.Metadata.Name != "prometheus-storage-wecom" || shared.Metadata.Namespace != alert.Labels["namespace"] {
-		t.Error("storage route must share the rule namespace under OnNamespace enforcement")
-	}
-	wantRoute := map[string]any{
-		"groupBy":   []any{"alertname", "service", "severity"},
-		"groupWait": "30s", "groupInterval": "5m", "repeatInterval": "2h", "receiver": "wecom-webhook",
-		"matchers": []any{
-			map[string]any{"name": "service", "value": alert.Labels["service"], "matchType": "="},
-			map[string]any{"name": "alertname", "value": alert.Alert, "matchType": "="},
-		},
-	}
-	wantReceivers := []any{map[string]any{"name": "wecom-webhook", "webhookConfigs": []any{
-		map[string]any{"url": "http://alertmanager-wecom.monitoring.svc.cluster.local:8080/webhook", "sendResolved": true, "maxAlerts": 10, "timeout": "10s"},
-	}}}
-	if !reflect.DeepEqual(shared.Spec.Route, wantRoute) || !reflect.DeepEqual(shared.Spec.Receivers, wantReceivers) {
-		t.Error("storage route must match only its alert and retain grouping/receiver settings")
-	}
-	var stack map[string]any
-	readYAML("monitoring/kube-prometheus-stack-values.yaml", &stack)
-	alertmanager := stack["alertmanager"].(map[string]any)["alertmanagerSpec"].(map[string]any)
-	for _, key := range []string{"alertmanagerConfigSelector", "alertmanagerConfigNamespaceSelector", "alertmanagerConfigMatcherStrategy"} {
-		if _, changed := alertmanager[key]; changed {
-			t.Errorf("%s must keep the fixed chart's existing selection/namespace default", key)
-		}
-	}
 }
 
 func TestRetiredTaskAndListingRuntimeConfigClosure(t *testing.T) {
@@ -2848,17 +2627,6 @@ func TestRetiredTaskAndListingRuntimeConfigClosure(t *testing.T) {
 		}
 	}
 	assertRestoredDebugPathsAbsent(t, "config/config-dev.yaml", "config/config-prod.yaml", "config/config-test.yaml")
-	for _, relative := range []string{
-		"listingkit-workbench/base/secret.example.yaml",
-	} {
-		content, err := os.ReadFile(filepath.Join("..", "deployments", "kubernetes", filepath.FromSlash(relative)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(content), "TASK_PROCESSOR_RABBITMQ_URL") {
-			t.Errorf("%s declares retired queue input", relative)
-		}
-	}
 	if _, err := os.Stat(filepath.Join("..", "scripts", "start-listingkit-local-portforward.ps1")); !os.IsNotExist(err) {
 		t.Fatalf("retired local port-forward source must be absent: %v", err)
 	}
@@ -4717,18 +4485,13 @@ func TestLegacyReleaseIdentityPreflightIsRetired(t *testing.T) {
 			t.Errorf("retired identity-preflight artifact remains: %s (stat: %v)", relative, err)
 		}
 	}
-	for _, relative := range []string{
-		"deployments/docker/Dockerfile.product-listing-api",
-		"deployments/kubernetes/listingkit-workbench/release-authority/release-policy.yaml",
-		"deployments/kubernetes/listingkit-workbench/release-authority/listingkit-release-gate-runners.yaml",
-	} {
-		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(content), "listingkit-identity-preflight") {
-			t.Errorf("%s still packages or authorizes retired identity preflight", relative)
-		}
+	const image = "deployments/docker/Dockerfile.product-listing-api"
+	content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(image)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(content), "listingkit-identity-preflight") {
+		t.Errorf("%s still packages retired identity preflight", image)
 	}
 }
 

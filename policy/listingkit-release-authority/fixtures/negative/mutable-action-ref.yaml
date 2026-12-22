@@ -1,2 +1,0 @@
-workflow:
-  actionUses: actions/checkout@v4

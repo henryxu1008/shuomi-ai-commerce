@@ -9,10 +9,8 @@
 - 当前 AI 读取已发布 route 所属组织的准确凭据。全局 `openai:`、仓库自有 `TASK_PROCESSOR_OPENAI_` 以及成员/全局凭据回退已按 [当前系统边界](../../architecture/project-boundaries.md)退休；凭据物理表、明确作用域的 Get/Save、引用与版本合同不变。
 - 旧 `listingkit.zitadel.*`、allowlist 和 RabbitMQ 配置示例不能恢复已退休授权或输入；拒绝旧字段的陷阱仍按[当前配置说明](../repository-structure.md)保留。
 
-## Kubernetes 的既有凭据约定
+## 已退役的部署配置
 
-适用部署使用 ExternalSecret 生成运行时 Secret，消费方继续沿其准确 `secretRef` / `envFrom`。原约定为 `secretStoreRef.name=task-processor-secrets`、`kind=ClusterSecretStore`、远端 key `task-processor/<env>/<app>`；`target.name` 必须匹配实际 Deployment。配置是否已安装由对应运维 owner 核对。
-
-原生产上线清单中的凭据轮转、ClusterSecretStore / 远端 key、旧明文 Secret 失效以及 Git 历史清理评估仍由生产 owner 负责；不把它们变为当前内部试用的新前置，也不由本说明授权执行。
+硕米当前不使用 Kubernetes 部署。仓库不再提供集群清单、集群凭据配置或相应的发布脚本；不要为本地 Docker 启动创建集群或导入集群凭据。历史 ExternalSecret 及凭据轮转约定见[退役前版本](https://github.com/henryxu1008/shuomi-ai-commerce/blob/c96d28372b34db9f3c62ec4f2bded487b96e655a/docs/development/guides/secret-management.md)。本次源码退役不会删除、轮换或发布任何既有实例的凭据。
 
 删除当前文档中的明文不代表 Git 历史或既有凭据已失效。实际轮转、历史重写与实例配置变更分别沿明确范围处理。

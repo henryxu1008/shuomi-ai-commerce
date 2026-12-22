@@ -1,17 +1,7 @@
 # 我的供应链可选装配
 
-本目录维护 `supply-asset-init` 的运维归属。它为当前 Asset owner 的全新空数据库安装来源图片批准 schema，并给预先建立的 `supply_asset_runtime` 角色授予必要权限。应用启动不执行 DDL。
+Account Compose 默认不启用供应链，也不会在启动或重启时初始化 Asset 数据库。需要启用时，由目标专用 Asset 库的维护者预建 `supply_asset_runtime` 角色，再从仓库根目录手动运行 [`cmd/supply-asset-init`](../../../cmd/supply-asset-init/main.go)。
 
-完整配置、Product 空库初始化和用户操作见 [运行说明](../../../docs/operations/my-supply-chain-shein.md)。此功能不在默认 Account Compose 中自动启用，不能仅打开前端开关便宣称可用。
+`-dsn-file` 使用私有绝对路径，指向该库的本机连接配置；`-confirm-database` 必须与实际库名一致。只有首次安装全新空库才加 `-install-empty-schema`；已有合格 schema 仅补运行权限时省略。
 
-维护者显式准备独立 Asset 数据库与窄运行角色，将 schema owner DSN 保存到受保护的绝对路径文件。命令核对精确数据库名、仅接受本机连接，拒绝把非空业务数据库作为全新安装目标。从仓库根目录执行：
-
-```powershell
-go run ./cmd/supply-asset-init -dsn-file C:\private\supply-asset-owner.dsn -confirm-database assets -install-empty-schema
-```
-
-已有合格 schema 仅补授权时，省略 `-install-empty-schema`。执行者必须持有该目标数据库的初始化授权；这些说明不构成共享或生产实例的数据操作授权。
-
-随后按运行说明启动当前 application，注入独立 Product/Store/Asset runtime 配置、官方应用 registry、Temporal 与可选来源文件存储。普通图片上传消费 `sourceMedia`；可选标题 Agent 使用另行准入的当前 Agent 装配。
-
-停止进程和删除数据是独立操作。重启沿用同一数据库和存储配置，禁止用 `down -v` 代替停止。真实 SHEIN 上传、付费 Agent 调用及用户试用分别验收。
+[PowerShell 命令示例及完整启停步骤](../../../docs/operations/my-supply-chain-shein.md#初始化与正常启动)（含 Product、Asset、Store 的准备顺序）。

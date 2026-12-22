@@ -22,7 +22,7 @@
 | `internal/platform`、`internal/kernel` | 平台装配、注册与最小内核合同 |
 | `web/listingkit-ui` | Console / BFF，入口见其 README |
 | `extensions/product-capture` | 浏览器采集插件，入口见其 README |
-| `deployments/docker/account-compose` | 有界本地环境组合与配置说明 |
+| [`deployments/docker`](../../deployments/docker/README.md) | Docker 启动、保留实例与可选环境的入口索引 |
 | `tests`、`.golangci.yml` | 当前包依赖、权限与源码结构检查 |
 
 Framework、Transport、Workflow、Persistence、Provider SDK、Marketplace Client 不能反向进入中立 domain implementation packages。`internal/commercetool` 只持有工具合同、注册、准入和窄端口，受 `depguard: commercetool_boundaries` 约束；正式业务仍由领域 owner 执行。

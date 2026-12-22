@@ -4,91 +4,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
-
-	"gopkg.in/yaml.v3"
 )
-
-func TestListingKitCommercialImageAgentWorkersUseExactSecretAndConfigScope(t *testing.T) {
-	base := filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench")
-
-	for _, test := range []struct {
-		relativePath string
-		wantSecrets  map[string]string
-		wantConfig   map[string]string
-	}{} {
-		t.Run(test.relativePath, func(t *testing.T) {
-			manifest := loadImageAgentWorkloadManifest(t, filepath.Join(base, test.relativePath))
-			container := onlyImageAgentContainer(t, manifest)
-			if len(container.EnvFrom) != 0 {
-				t.Fatalf("%s must use per-key configuration and Secret references, got envFrom=%#v", test.relativePath, container.EnvFrom)
-			}
-			actualSecrets := map[string]string{}
-			actualConfig := map[string]string{}
-			for _, variable := range container.Env {
-				for _, forbidden := range []string{"ZITADEL", "INVITATION", "TENCENT_SMS", "SMS_WEBHOOK"} {
-					if strings.Contains(variable.Name, forbidden) {
-						t.Fatalf("%s must not receive forbidden credential/config %q", test.relativePath, variable.Name)
-					}
-				}
-				if variable.ValueFrom == nil {
-					t.Fatalf("%s must not contain literal environment value %q", test.relativePath, variable.Name)
-				}
-				if (variable.ValueFrom.SecretKeyRef == nil) == (variable.ValueFrom.ConfigMapKeyRef == nil) {
-					t.Fatalf("%s environment %q must reference exactly one approved source", test.relativePath, variable.Name)
-				}
-				if ref := variable.ValueFrom.SecretKeyRef; ref != nil {
-					if ref.Name != listingKitSharedSecret {
-						t.Fatalf("%s references unexpected Secret %q", test.relativePath, ref.Name)
-					}
-					actualSecrets[variable.Name] = ref.Key
-				}
-				if ref := variable.ValueFrom.ConfigMapKeyRef; ref != nil {
-					if ref.Name != "listingkit-workbench-config" {
-						t.Fatalf("%s references unexpected ConfigMap %q", test.relativePath, ref.Name)
-					}
-					actualConfig[variable.Name] = ref.Key
-				}
-			}
-			if !reflect.DeepEqual(actualSecrets, test.wantSecrets) {
-				t.Fatalf("%s Secret allowlist=%#v want=%#v", test.relativePath, actualSecrets, test.wantSecrets)
-			}
-			if !reflect.DeepEqual(actualConfig, test.wantConfig) {
-				t.Fatalf("%s ConfigMap allowlist=%#v want=%#v", test.relativePath, actualConfig, test.wantConfig)
-			}
-		})
-	}
-
-	canaryManifest := loadImageAgentWorkloadFromMultiDoc(t, filepath.Join(base, "release-authority", "listingkit-release-gate-runners.yaml"), "image-agent-temporal-v3-canary-runner")
-	if len(canaryManifest.Spec.Template.Spec.InitContainers) != 1 {
-		t.Fatal("canary runner must have one release-gate init container")
-	}
-	canary := canaryManifest.Spec.Template.Spec.InitContainers[0]
-	if len(canary.EnvFrom) != 0 {
-		t.Fatalf("canary must not use envFrom, got %#v", canary.EnvFrom)
-	}
-	actualCanaryConfig := map[string]string{}
-	for _, variable := range canary.Env {
-		if variable.ValueFrom == nil || variable.ValueFrom.ConfigMapKeyRef == nil || variable.ValueFrom.SecretKeyRef != nil {
-			t.Fatalf("canary environment %q must be a Temporal ConfigMap key only", variable.Name)
-		}
-		if variable.ValueFrom != nil && variable.ValueFrom.SecretKeyRef != nil {
-			t.Fatalf("canary must not receive Secret key %q", variable.ValueFrom.SecretKeyRef.Key)
-		}
-		if variable.ValueFrom != nil && variable.ValueFrom.ConfigMapKeyRef != nil {
-			actualCanaryConfig[variable.Name] = variable.ValueFrom.ConfigMapKeyRef.Key
-		}
-	}
-	wantCanaryConfig := map[string]string{
-		"IMAGE_AGENT_TEMPORAL_ADDRESS":   "IMAGE_AGENT_TEMPORAL_ADDRESS",
-		"IMAGE_AGENT_TEMPORAL_NAMESPACE": "IMAGE_AGENT_TEMPORAL_NAMESPACE",
-	}
-	if !reflect.DeepEqual(actualCanaryConfig, wantCanaryConfig) {
-		t.Fatalf("canary ConfigMap allowlist=%#v want=%#v", actualCanaryConfig, wantCanaryConfig)
-	}
-}
 
 func TestCommercialReadinessWorkflowCollectsPinnedReleaseEvidence(t *testing.T) {
 	path := filepath.Join("..", ".github", "workflows", "commercial-readiness.yml")
@@ -152,7 +70,7 @@ func TestCommercialReadinessWorkflowCollectsPinnedReleaseEvidence(t *testing.T) 
 		scriptCommand("build"),
 		"deployments/docker/Dockerfile.product-listing-api",
 		"deployments/docker/Dockerfile.listingkit-ui",
-		"kustomize build deployments/kubernetes/listingkit-workbench/overlays/prod",
+		"docker compose --env-file deployments/docker/account-compose/.env.example -f deployments/docker/account-compose/docker-compose.yml config --quiet",
 		"actions/upload-artifact@v4",
 		"if: ${{ always() }}",
 	} {
@@ -165,6 +83,7 @@ func TestCommercialReadinessWorkflowCollectsPinnedReleaseEvidence(t *testing.T) 
 		t.Fatal("commercial-readiness workflow must not hide failed validation steps")
 	}
 	for _, retired := range []string{
+		"needs.manifests", "setup-kustomize", "K8S_OVERLAY_PATH",
 		"./internal/app/runtime/listingcontrol", "evidence/listingcontrol-race.log",
 		"TestConcurrentClaimForDispatchOnlyOneWorkerWins",
 		"TestConcurrentRollbackDispatchOnlyOriginalQueuedClaimIsRestoredOnce",
@@ -172,137 +91,6 @@ func TestCommercialReadinessWorkflowCollectsPinnedReleaseEvidence(t *testing.T) 
 	} {
 		if strings.Contains(workflow, retired) {
 			t.Errorf("commercial-readiness workflow must not reference retired runtime evidence %q", retired)
-		}
-	}
-}
-
-func TestRetiredListingGenerationUsageCanaryIsAbsent(t *testing.T) {
-	path := filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench", "base", "configmap.yaml")
-	content, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read ListingKit ConfigMap: %v", err)
-	}
-	var configMap struct {
-		Data map[string]string `yaml:"data"`
-	}
-	if err := yaml.Unmarshal(content, &configMap); err != nil {
-		t.Fatalf("parse ListingKit ConfigMap: %v", err)
-	}
-	for _, key := range []string{"TASK_PROCESSOR_LISTINGKIT_GENERATION_USAGE_LEDGER_ENABLED", "TASK_PROCESSOR_LISTINGKIT_GENERATION_USAGE_LEDGER_TENANT_IDS"} {
-		if _, exists := configMap.Data[key]; exists {
-			t.Errorf("retired generation usage input remains: %s", key)
-		}
-	}
-	if strings.Contains(string(content), "PAY-042") {
-		t.Error("retired generation usage canary instruction remains")
-	}
-}
-
-func TestListingKitRetainedWorkloadsExcludeInvitationCredentials(t *testing.T) {
-	base := filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench", "base")
-	sharedSecret, err := os.ReadFile(filepath.Join(base, "secret.example.yaml"))
-	if err != nil {
-		t.Fatalf("read shared ListingKit Secret: %v", err)
-	}
-	for _, key := range []string{
-		"TASK_PROCESSOR_LISTINGKIT_ZITADEL_MEMBER_INVITATION_TOKEN",
-		"TASK_PROCESSOR_LISTINGKIT_ZITADEL_PROJECT_ID",
-	} {
-		if strings.Contains(string(sharedSecret), key) {
-			t.Fatalf("shared ListingKit Secret must not contain %s", key)
-		}
-	}
-
-	for _, name := range []string{
-		"listingkit-ui-deployment.yaml",
-		"imgproxy-deployment.yaml",
-	} {
-		manifest, err := os.ReadFile(filepath.Join(base, name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if strings.Contains(string(manifest), "listingkit-member-invitation-secret") {
-			t.Errorf("%s must not consume the member invitation Secret", name)
-		}
-	}
-
-	configMap, err := os.ReadFile(filepath.Join(base, "configmap.yaml"))
-	if err != nil {
-		t.Fatalf("read ListingKit ConfigMap: %v", err)
-	}
-	if strings.Contains(string(configMap), "TASK_PROCESSOR_LISTINGKIT_ZITADEL_PROJECT_ID") {
-		t.Fatal("ListingKit base ConfigMap must not overwrite the manually provisioned invitation project id during deploy")
-	}
-
-	deployWorkflow, err := os.ReadFile(filepath.Join("..", ".github", "workflows", "listingkit-deploy.yml"))
-	if err != nil {
-		t.Fatalf("read ListingKit deploy workflow: %v", err)
-	}
-	var workflow map[string]any
-	if err := yaml.Unmarshal(deployWorkflow, &workflow); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(workflow, expectedRetiredListingKitWorkflow("API")) {
-		t.Fatal("retired release source must reject before reading or mutating invitation credentials")
-	}
-}
-
-func TestRetiredTencentSMSCredentialsAndRouteAreAbsent(t *testing.T) {
-	base := filepath.Join("..", "deployments", "kubernetes", "listingkit-workbench", "base")
-	const secretName = "listingkit-tencent-sms-secret"
-	requiredKeys := []string{
-		"TASK_PROCESSOR_LISTINGKIT_ZITADEL_SMS_SIGNING_KEY",
-		"TASK_PROCESSOR_LISTINGKIT_TENCENT_SMS_SECRET_ID",
-		"TASK_PROCESSOR_LISTINGKIT_TENCENT_SMS_SECRET_KEY",
-		"TASK_PROCESSOR_LISTINGKIT_TENCENT_SMS_APP_ID",
-		"TASK_PROCESSOR_LISTINGKIT_TENCENT_SMS_SIGN_NAME",
-		"TASK_PROCESSOR_LISTINGKIT_TENCENT_SMS_TEMPLATE_ID",
-	}
-
-	sharedSecret, err := os.ReadFile(filepath.Join(base, "secret.example.yaml"))
-	if err != nil {
-		t.Fatalf("read shared ListingKit Secret: %v", err)
-	}
-	for _, key := range requiredKeys {
-		if strings.Contains(string(sharedSecret), key) {
-			t.Errorf("shared ListingKit Secret must not contain %s", key)
-		}
-	}
-	configMap, err := os.ReadFile(filepath.Join(base, "configmap.yaml"))
-	if err != nil {
-		t.Fatalf("read ListingKit ConfigMap: %v", err)
-	}
-	for _, key := range requiredKeys {
-		if strings.Contains(string(configMap), key) {
-			t.Errorf("ListingKit ConfigMap must not contain %s", key)
-		}
-	}
-
-	for _, name := range []string{
-		"listingkit-ui-deployment.yaml",
-		"imgproxy-deployment.yaml",
-	} {
-		manifest, err := os.ReadFile(filepath.Join(base, name))
-		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
-		}
-		if strings.Contains(string(manifest), secretName) {
-			t.Errorf("%s must not consume the Tencent SMS Secret", name)
-		}
-	}
-
-	const webhookPath = "/api/v1/listing-kits/integrations/zitadel/sms"
-	for _, ingressPath := range []string{
-		filepath.Join(base, "ingress.yaml"),
-		filepath.Join(base, "..", "overlays", "prod", "patch-ingress.yaml"),
-	} {
-		ingress, err := os.ReadFile(ingressPath)
-		if err != nil {
-			t.Fatalf("read ListingKit Ingress %s: %v", ingressPath, err)
-		}
-		manifest := strings.ReplaceAll(string(ingress), "\r\n", "\n")
-		if strings.Contains(manifest, webhookPath) || strings.Contains(manifest, "product-listing-api") {
-			t.Fatalf("Ingress %s must not route to the retired API/SMS endpoint", ingressPath)
 		}
 	}
 }
@@ -323,4 +111,28 @@ func TestListingKitReleaseImageRetainsNormalSchemaCLI(t *testing.T) {
 		}
 	}
 
+}
+
+func TestListingKitProductListingAPIImageCarriesV3NewStartsContract(t *testing.T) {
+	t.Parallel()
+
+	content, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "Dockerfile.product-listing-api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const label = `org.opencontainers.image.listingkit.image-agent-routing="image-agent-v3-new-starts-v1"`
+	if !strings.Contains(string(content), label) {
+		t.Fatalf("product-listing API image must carry immutable v3 new-start routing label %q", label)
+	}
+}
+
+func TestSheinWorkerUsesOnlyFreshPrivateFileInputs(t *testing.T) {
+	for _, relative := range []string{
+		"deployments/kubernetes/listingkit-workbench/base/shein-login-worker-deployment.yaml",
+		"deployments/docker/Dockerfile.shein-login-worker", ".github/workflows/shein-login-worker-deploy.yml",
+	} {
+		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
+			t.Fatalf("retired standalone worker deployment remains: %s: %v", relative, err)
+		}
+	}
 }

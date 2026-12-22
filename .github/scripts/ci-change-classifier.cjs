@@ -53,6 +53,7 @@ function classifyChangedPaths(paths, { full = false } = {}) {
     const repositoryMarkdown =
       path === "AGENTS.md" ||
       path === "README.md" ||
+      path === "deployments/docker/README.md" ||
       (matchesPrefix(path, "docs") && path.endsWith(".md")) ||
       // These are maintained documentation inventories, not CI inputs.
       path === "docs/document-inventory.csv" ||
@@ -74,13 +75,10 @@ function classifyChangedPaths(paths, { full = false } = {}) {
       matchesPrefix(path, "tools") ||
       path === "deployments/docker/Dockerfile.product-listing-api";
 
-    // Go-owned contract tests validate workflow and rollout-manifest semantics that
-    // the release-policy shell checks intentionally do not duplicate.
+    // Go tests enforce the retired production workflows' fixed denial and CI contracts.
     const backendContract =
       path === ".golangci.yml" ||
-      matchesPrefix(path, "policy") ||
-      matchesPrefix(path, ".github/workflows") ||
-      matchesPrefix(path, "deployments/kubernetes/listingkit-workbench");
+      matchesPrefix(path, ".github/workflows");
 
     const backend = backendSource || backendContract;
 
@@ -98,10 +96,8 @@ function classifyChangedPaths(paths, { full = false } = {}) {
 
     const releaseAuthority =
       matchesPrefix(path, ".github/workflows") ||
-      path === "scripts/verify-listingkit-release-authority-policy.sh" ||
-      path === "scripts/tests/listingkit-image-agent-canary-order-test.sh" ||
-      matchesPrefix(path, "deployments/kubernetes/listingkit-workbench") ||
-      matchesPrefix(path, "policy/listingkit-release-authority");
+      path === "tests/listingkit_production_release_authority_test.go" ||
+      path === "scripts/build-push-deploy-listingkit-workbench.ps1";
 
     const captureExtension = matchesPrefix(path, "extensions/product-capture");
     const isolatedRuntime =

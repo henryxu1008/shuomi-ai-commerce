@@ -1,7 +1,0 @@
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: listingkit-workbench-basic-auth
-spec:
-  basicAuth:
-    secret: listingkit-workbench-basic-auth
