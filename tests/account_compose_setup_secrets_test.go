@@ -10,7 +10,7 @@ import (
 )
 
 func TestSetupConsumedInstallersDoNotPassPasswordsInArguments(t *testing.T) {
-	for _, name := range []string{"business-db-init.sh", "native-modules-init.sh", "chat-init.sh", "ecoservices-init.sh", "private-storage-init.sh", "capacity-storage-init.sh"} {
+	for _, name := range []string{"business-db-init.sh", "native-modules-init.sh", "retained-module-init.sh", "product-module-init.sh", "private-storage-init.sh"} {
 		raw, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", name))
 		if err != nil {
 			t.Fatal(err)
@@ -41,8 +41,8 @@ func TestPrivateStorageProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var paths []string
-	for _, dir := range []string{"/private", "/object-runtime", "/ecoservices-private", "/qualification-private", "/runtime", "/init"} {
-		paths = append(paths, dir, "."+dir)
+	for _, dir := range []string{"/private", "/object-runtime", "/ecoservices-private", "/qualification-private", "/runtime", "/init", "/capacity-identity"} {
+		paths = append(paths, dir+"/", "."+dir+"/", dir+"\n", "."+dir+"\n")
 	}
 	script := strings.NewReplacer(paths...).Replace(string(src))
 	for _, p := range []struct{ module, endpoint, bucket, rootDir, keyPrefix, policy string }{
@@ -67,13 +67,19 @@ func TestPrivateStorageProfiles(t *testing.T) {
 			write(p.keyPrefix+"access-key", "fixture-user")
 			write(p.keyPrefix+"secret-key", "fixture-user-secret")
 			write("init/"+p.policy, "{}")
-			write("init/capacity-storage-init.sh", "printf 'capacity %s\\n' \"$1\" >>calls\n")
+			if p.module != "qualification" {
+				write("capacity-identity/.fixture", "")
+				write("init/capacity-policy.json", "{}")
+			}
+			// Shape only: the Linux pin test below uses the real jq filters.
+			write("bin/jq", "#!/bin/sh\nprintf '%s\\n' fixture-pin\n")
 			write("bin/mc", `#!/bin/sh
 set -eu
 test "$MC_CONFIG_DIR" = "/tmp/$PROFILE-mc"
 printf '%s\n' "$*" >>calls
 case "$1 $2" in
- 'alias set') read -r user; read -r pw; test "$user:$pw" = "${PROFILE}_local_root:fixture-root-secret" ;;
+ 'alias set') read -r user; read -r pw
+  case "$3" in local) test "$user:$pw" = "${PROFILE}_local_root:fixture-root-secret" ;; capacity-runtime) test "$user:$pw" = "fixture-user:fixture-user-secret" ;; *) exit 97 ;; esac ;;
  'admin user') read -r user; read -r pw; test "$user:$pw" = "fixture-user:fixture-user-secret" ;;
 esac
 test "$1 $2" != "$FAIL_ON"
@@ -107,7 +113,18 @@ test "$1 $2" != "$FAIL_ON"
 				t.Fatalf("wrong private bucket setup:\n%s", got)
 			}
 			if p.module != "qualification" {
-				expected += "capacity " + p.module + "\n"
+				prefix := "knowledge/"
+				if p.module == "ecoservices" {
+					prefix = "ecoservices/files/"
+				}
+				expected += strings.Join([]string{
+					"admin info --json local",
+					"admin policy create local " + p.bucket + "-capacity-read ./init/capacity-policy.json",
+					"admin policy attach local " + p.bucket + "-capacity-read --user fixture-user",
+					"alias set capacity-runtime " + p.endpoint,
+					"admin info --json capacity-runtime",
+					"ls --json --recursive --versions capacity-runtime/" + p.bucket + "/" + prefix,
+				}, "\n") + "\n"
 			}
 			for i := 0; i < 2; i++ {
 				if got := run(true, "1", "", p.module); got != expected {

@@ -108,7 +108,6 @@ services:
       - knowledge-storage-secret:/private:ro
       - ./private-storage-init.sh:/init/private-storage-init.sh:ro
       - ./knowledge-storage-policy.json:/init/policy.json:ro
-      - ./capacity-storage-init.sh:/init/capacity-storage-init.sh:ro
       - ./knowledge-capacity-read-policy.json:/init/capacity-policy.json:ro
       - knowledge-capacity-identity:/capacity-identity
     depends_on: {knowledge-objects: {condition: service_healthy}}
@@ -207,7 +206,6 @@ services:
       - ./ecoservices-storage-policy.json:/init/ecoservices-storage-policy.json:ro
       - ecoservices-storage-secret:/ecoservices-private:ro
       - ecoservices-storage-runtime-secret:/object-runtime:ro
-      - ./capacity-storage-init.sh:/init/capacity-storage-init.sh:ro
       - ./ecoservices-capacity-read-policy.json:/init/capacity-policy.json:ro
       - ecoservices-capacity-identity:/capacity-identity
     depends_on: {ecoservices-objects: {condition: service_healthy}}
@@ -247,7 +245,7 @@ services:
     network_mode: service:runtime-network
     entrypoint: [/bin/sh, /init/acquisition-plans-init.sh]
     volumes:
-      - ./acquisition-plans-init.sh:/init/acquisition-plans-init.sh:ro
+      - ./product-module-init.sh:/init/acquisition-plans-init.sh:ro
       - chat-runtime:/base:ro
       - acquisition-db-owner-secret:/secrets/acquisition-owner:ro
       - acquisition-plans-runtime:/runtime

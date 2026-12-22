@@ -90,8 +90,7 @@ func minIORuntimeFixture(t *testing.T, capacity bool, module string) (context.Co
 	setupEnv := map[string]string{}
 	if capacity {
 		files = append(files,
-			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-capacity-read-policy.json"), ContainerFilePath: "/init/capacity-policy.json", FileMode: 0600},
-			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/capacity-storage-init.sh"), ContainerFilePath: "/init/capacity-storage-init.sh", FileMode: 0600})
+			tc.ContainerFile{HostFilePath: filepath.Join(root, "deployments/docker/account-compose/"+module+"-capacity-read-policy.json"), ContainerFilePath: "/init/capacity-policy.json", FileMode: 0600})
 		setupEnv["ACCOUNT_STORAGE_CAPACITY_ENABLED"] = "1"
 		entrypoint = []string{"/bin/sh", "-ec", `mkdir -p /capacity-identity; exec /bin/sh /init/storage-init.sh "$1"`, "storage-init", module}
 	}
