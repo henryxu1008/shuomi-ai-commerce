@@ -610,7 +610,7 @@ SDK/渠道不可用、配置缺失、金额不合法、无权、幂等冲突、�
 
 渠道协议与配置分别落在 `internal/integration/wallettopup` 及其 `config` 子包；当前公共配置只引用支付配置类型，不向冻结的 `internal/core` 增加新生产文件。Billing 状态和 inbox 由 `internal/integration/persistence/commercialbilling` 实现，资金接受、钱包、退款 hold 和不可变 receipt 由 `internal/integration/persistence/money` 实现。
 
-当前运行装配采用独立 `money_owner_runtime` 连接池，指向既有 canonical money 数据库；不复用 referral runtime 写入渠道资金事实，也不向 referral 扩大资金写权限。原 application-shaped 配置仅引用当前 owner 类型。空安装 schema/init 增加该角色和固定表权限；不迁移旧数据或回退旧连接池。运行入口、必填金额与私密文件配置、回调和退款 API 见 [账户 Compose 说明](../../deployments/docker/account-compose/README.md#enterprise-wallet-top-up-optional-481)。
+当前运行装配采用独立 `money_owner_runtime` 连接池，指向既有 canonical money 数据库；不复用 referral runtime 写入渠道资金事实，也不向 referral 扩大资金写权限。原 application-shaped 配置仅引用当前 owner 类型。空安装 schema/init 增加该角色和固定表权限；不迁移旧数据或回退旧连接池。运行入口、必填金额与私密文件配置、回调和退款 API 见 [账户 Compose 说明](../operations/docker/account-compose.md#enterprise-wallet-top-up-optional-481)。
 
 实现中的订单级退款信号（微信 `REFUND`、支付宝已付 `TRADE_CLOSED`）保留为 `PAID_REFUND_UNKNOWN`，不能被迟到的付款回调覆盖。它不提供完整退款身份清单；无法证实完整退款事实时维持核对状态，不新增可消费金额。已核实的原退款回执覆盖全部本金后，M1 可原子接受付款和冲正而不产生净可用余额。仅有部分退款回执不足以解除这种总额未知状态；当前未增加人工强制放行入口。
 

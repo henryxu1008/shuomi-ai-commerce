@@ -5,7 +5,7 @@ existing ZITADEL / Auth.js identity and Organization contracts. It is for an
 explicitly authorized **new empty project**. It does not upgrade a retained local
 instance, import its identity/business data, or open production release gates.
 
-Append `docker-compose.public-trial.yml` after the normal module overlays. Set
+Use the launcher's `--public` option to select the public override after the full business configuration. Do not assemble the module files manually. In this new project's private `.env`, set
 these non-secret values before the first bootstrap, along with the project,
 three unused loopback ports and current-origin plugin directory:
 
@@ -18,9 +18,7 @@ ACCOUNT_PUBLIC_IDENTITY_HOST=auth-trial.example.com
 
 Only exact HTTPS DNS origins on port 443 are supported by this trial layer.
 For a new unified trial, after preparing the selected-Git images and private
-image-only overlay below, use
-`sh ./compose-modules.sh --chat --public -- -f docker-compose.images.yml up -d --no-build --wait`
-with capacity included (omit `--chat` if not selected), and keep the same options
+image-only overlay and the separately authorized ingress setup below, run `sh ./compose-modules.sh --public start` from `deployments/docker/account-compose`. Add `--chat` only if its organization allowlist and authorization are ready. Capacity is included. Keep the same options
 on every restart. See [storage-capacity.md](storage-capacity.md) for automatic
 identity/policy installation, final-manifest composition and other-module gaps.
 
@@ -30,7 +28,7 @@ local installation to public, changing either public origin, or dropping the
 public layer is rejected. Keep every original overlay, volume and private file.
 The backend also validates the private manifest's public issuer/API as the same
 canonical HTTPS DNS origin; its admitted boundary is described in
-[`public-trial-identity-origin.md`](../../../docs/architecture/platform/identity/public-trial-identity-origin.md).
+[`public-trial-identity-origin.md`](../../architecture/platform/identity/public-trial-identity-origin.md).
 
 Build the backend and UI from the selected Git commit with
 [`scripts/build-listingkit-images.ps1`](../../../scripts/build-listingkit-images.ps1)
@@ -59,7 +57,7 @@ consume those same configured origins. Runtime does not create schemas.
 Private password files are handed to the operator without logging their values.
 The existing bootstrap account and native Login V2 remain the login path.
 Complete ordinary sign-in and enterprise selection, then use the entries in
-`modules.md`. Mailpit remains a private local capture transport: real email/SMS
+[the module guide](modules.md). Mailpit remains a private local capture transport: real email/SMS
 delivery, provider/model/merchant credentials, Store connections and published
 browser artifacts require their original configuration. Missing capabilities
 stay disabled/unavailable; startup creates no sample business data or balances.

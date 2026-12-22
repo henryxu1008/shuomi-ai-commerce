@@ -1,11 +1,11 @@
 # Native Data Services profile (#619)
 
 The integration candidate in #619 consumes
-the frozen [Data Services architecture](../../../docs/architecture/data-services.md)
-and [feature handoff](../../../docs/engineering/integration/data-services-runtime-handoff.md).
+the frozen [Data Services architecture](../../architecture/data-services.md)
+and [feature handoff](../../engineering/integration/data-services-runtime-handoff.md).
 The user selected the current formal IAM boundary without a local enterprise
 business-suspension feature. The independently admitted
-[native authorization supplement](../../../docs/architecture/domains/data-services/data-services-native-authorization.md)
+[native authorization supplement](../../architecture/domains/data-services/data-services-native-authorization.md)
 consumes the formal Workbench resolver's optional deny-only port unchanged.
 Exact original member grants, active users, current permissions and deadlines
 remain required; explicitly supplied status checks still deny failures/suspension.
@@ -53,7 +53,7 @@ part of startup.
 ## Start and retain
 
 For a **new, empty** full installation follow [modules.md](modules.md) for the
-private environment, free loopback ports, plugin and pinned release. Run in the account-compose directory:
+private environment, free loopback ports, plugin and pinned release. Run in `deployments/docker/account-compose`:
 
 ```sh
 sh ./compose-modules.sh start

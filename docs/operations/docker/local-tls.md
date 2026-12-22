@@ -1,12 +1,14 @@
 # 本机 TLS 维护（操作者入口）
 
-Refs [#965](https://github.com/qq550723504/shuomi-ai-commerce/issues/965)；[冻结边界](../../../docs/architecture/platform/runtime/local-tls-revocation-maintenance.md)。浏览器用户按下载安装流程使用；这些命令只供部署操作者在明确批准的维护窗口使用。
+Refs [#965](https://github.com/qq550723504/shuomi-ai-commerce/issues/965)；[冻结边界](../../architecture/platform/runtime/local-tls-revocation-maintenance.md)。浏览器用户按下载安装流程使用；这些命令只供部署操作者在明确批准的维护窗口使用。
 
 ## 当前交付边界
 
 本入口提供独立维护脚本、无凭据离线 fixture 与 opt-in 接线模板。2026-10-27 另行授权的本机接线与正常 Schannel 检查记录见 [#965](https://github.com/qq550723504/shuomi-ai-commerce/issues/965)；该记录只证明当时准确版本和现场，不自动授权再次签发、接线、重启或请求。以下命令是操作合同，每次现场维护仍须获得准确动作授权。
 
 ## 显式命令合同
+
+下表的命令在 `deployments/docker/account-compose` 中运行；本文最后的 `go test` 在仓库根目录运行。
 
 依赖 Linux 私有文件系统、POSIX shell/coreutils 和 OpenSSL 3；不新增 daemon/服务/端口，不重放全量 bootstrap。`STATE` 必须在操作者控制的目录下，为不存在的绝对路径；父目录须已存在。准备会持久保存新 CA 签名 key，请先批准准确路径和访问范围。
 

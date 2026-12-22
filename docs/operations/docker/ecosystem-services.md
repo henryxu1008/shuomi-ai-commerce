@@ -1,8 +1,8 @@
 # 生态服务非支付接入
 
-设计依据：`docs/architecture/ecoservices-qualification-runtime.md`，已独立准入。它在现有统一程序后安装新的空 Ecoservices owner，不导入旧模拟试用的数据，也不重装 Product/native owners。
+设计依据：[生态服务资质运行边界](../../architecture/ecoservices-qualification-runtime.md)，已独立准入。它在现有统一程序后安装新的空 Ecoservices owner，不导入旧模拟试用的数据，也不重装 Product/native owners。
 
-新空项目按 [统一启动说明](modules.md) 准备好私有配置和已定版镜像后，在本目录运行：
+新空项目按 [统一启动说明](modules.md) 准备好私有配置和已定版镜像后，在 `deployments/docker/account-compose` 运行：
 
 ```sh
 sh ./compose-modules.sh start

@@ -1,17 +1,17 @@
 # Enterprise capacity in a new unified installation
 
-This composes the existing [capacity owner](../../../docs/architecture/enterprise-storage-capacity.md)
-and [MinIO admission](../../../docs/architecture/minio-capacity-admission.md).
+This composes the existing [capacity owner](../../architecture/enterprise-storage-capacity.md)
+and [MinIO admission](../../architecture/minio-capacity-admission.md).
 It is for a **new empty** project using base + Knowledge + Data Services + native
 modules + non-payment Ecoservices. Runtime still owns empty-prefix admission,
 namespace registration, accounting and the existing 5 GiB entitlement. No new
 schema, price, wallet funding or storage purchase is added by this layer.
 
-From this directory, prepare the ordinary private `.env` and exact-origin plugin
+In `deployments/docker/account-compose`, prepare the ordinary private `.env` and exact-origin plugin
 as in [modules.md](modules.md). The recommended POSIX entrypoint includes capacity:
 
 First prepare the backend/UI with the repository's
-[selected-Git image build entry](../../../docs/operations/application-image-build.md).
+[selected-Git image build entry](../application-image-build.md).
 Build bootstrap/schema and MinIO client/server from that same clean source
 archive using the standard targets, and retain their source/image records.
 The deployment's private `docker-compose.images.yml` selects these prepared
@@ -45,7 +45,7 @@ entrypoint, environment and mounts selected by these layers. Never use `down -v`
 The entrypoint does not create `.env`, run acceptance fixtures, perform provider
 calls, publish images, or authorize deployment by itself.
 
-The entrypoint selects the read-only input in [module-wiring.yml](module-wiring.yml)
+The entrypoint selects the read-only input in [module-wiring.yml](../../../deployments/docker/account-compose/module-wiring.yml)
 from the module flags. `--store-observations` implies acquisition plans and Chat;
 `--acquisition-plans` implies Chat. The capacity initializer must wait for every
 selected producer to finish successfully. It always publishes the backend's final
@@ -53,7 +53,7 @@ manifest. These options retain their original installation authority, provider
 restrictions and preparation-only behavior.
 
 Use the same entry from POSIX or Windows Git Bash. The daily command selects
-`docker-compose.full.yml`, then (only when requested) the public origin and the private pinned-image override.
+`docker-compose.full.yml`, then the public override only when requested, and always the project's private pinned-image override.
 Native Compose profiles select optional services. The wrapper also selects the matching
 private manifest and app/UI wiring, so do not enable optional profiles through `COMPOSE_PROFILES` or raw `--profile`.
 For an authorized custom override, use `sh ./compose-modules.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
@@ -86,7 +86,7 @@ database. Do not clear namespaces, swap databases/buckets or restore an unmetere
 manifest. Interrupted configuration can repeat from the same unchanged inputs;
 errors do not authorize resetting installation state or data. Existing retained
 environments follow the separately authorized
-[capacity runbook](../../../docs/engineering/enterprise-storage-capacity-runbook.md).
+[capacity runbook](../../engineering/enterprise-storage-capacity-runbook.md).
 
 ## Other-module wiring check
 

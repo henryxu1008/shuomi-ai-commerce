@@ -200,7 +200,7 @@ Figma 已形成两个列表与两个详情的明暗桌面，以及两个关键�
 
 ### 代码交付后的运行与使用
 
-这两个入口随当前应用与 Web Console 一起运行，沿用[已有本地环境与私有配置](../../../deployments/docker/account-compose/README.md)及[前端启动说明](../../../web/listingkit-ui/README.md)。后端正常命令为 `go run ./cmd/current-application -config <absolute-private-manifest>`；前端在 `web/listingkit-ui` 执行 `pnpm dev`。这些是开发启动入口，不是更新保留实例的授权；不要用新安装步骤重建既有实例。
+这两个入口随当前应用与 Web Console 一起运行，沿用[已有本地环境与私有配置](../../operations/docker/account-compose.md)及[前端启动说明](../../../web/listingkit-ui/README.md)。后端正常命令为 `go run ./cmd/current-application -config <absolute-private-manifest>`；前端在 `web/listingkit-ui` 执行 `pnpm dev`。这些是开发启动入口，不是更新保留实例的授权；不要用新安装步骤重建既有实例。
 
 登录后选择当前企业，通过“数据服务 → 市场调研中心”创建或打开本人研究项目，在原数据市场取得资料并关联已保存的服务端 Amazon 结果。选择 2–5 个候选后点击“读取所选样本”，核对同币种、同页面报价口径的范围、保存事实及缺项，再进入“供应市场 → 智能选品中心”的同一项目。切换时核实原候选 revision、选定观察、digest 和商品版本；变化项须重新选择。
 

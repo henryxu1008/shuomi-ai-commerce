@@ -129,7 +129,7 @@ No merge/deployment/Issue closure authorization in this batch.
 ### User handoff
 
 Start a separately authorized isolated instance using the existing
-[account Compose instructions](../../../../deployments/docker/account-compose/README.md).
+[account Compose instructions](../../../operations/docker/account-compose.md).
 Sign in normally, select an authorized enterprise, and open **企业空间 → 成员与权限**
 at `/workbench/account/organization/members`. Enter a name or login account and
 press **搜索**; role and authorization-state selectors apply immediately and combine

@@ -24,7 +24,7 @@ test "$#" -gt 0 || { echo 'Usage: compose-modules.sh [--chat | --acquisition-pla
 if test "$raw" = 0 && test "$#" = 1; then
     case "$1" in
         start|stop|status|check)
-            test -f docker-compose.images.yml || { echo "Missing docker-compose.images.yml. Prepare the release images first (see modules.md); nothing started." >&2; exit 1; }
+            test -f docker-compose.images.yml || { echo "Missing docker-compose.images.yml. Prepare the release images first (see README.md); nothing started." >&2; exit 1; }
             case "$1" in
                 start) set -- up -d --no-build --wait ;;
                 stop) set -- stop ;;

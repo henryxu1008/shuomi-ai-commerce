@@ -1,19 +1,19 @@
 # 当前企业知识库（#557 Slice A）
 
-依据 [冻结架构](../../../docs/architecture/domains/workbench/agent-knowledge-context.md) 和 [#557](https://github.com/qq550723504/task-processor/issues/557)。
+依据 [冻结架构](../../architecture/domains/workbench/agent-knowledge-context.md) 和 [#557](https://github.com/qq550723504/task-processor/issues/557)。
 
 本切片交付企业知识库与资料管理：创建、改名、停用、上传、版本替换、处理状态和正文预览。
 每个知识库最多 4 份 ACTIVE 资料；TXT、Markdown 直接规范化，文本 PDF/DOCX 使用固定 Tika 4.0.0 提取。
 不包含 OCR、模板、向量检索、Agent 选择或模型调用，资料不会自动用于 AI。
 
 #558 的冻结执行上下文、Citation 与本地 dispatch permit 接口见
-[Knowledge context 消费说明](../../../docs/engineering/knowledge-context-consumption.md)。
+[Knowledge context 消费说明](../../engineering/knowledge-context-consumption.md)。
 它仍不开放 Agent/模型入口；#559 负责后续接线。新 schema 仅用于新的空项目，
 已初始化的 #557 试用项目继续使用其匹配镜像，不能就地追加本切片表或重建该保留实例。
 
 ## 启动与入口
 
-对全新的空项目，按 [统一启动说明](modules.md) 在私有 `.env` 设置独立项目名、三个空闲端口和插件目录，准备同一发行版本的镜像。在账户 Compose 目录运行：
+对全新的空项目，按 [统一启动说明](modules.md) 在私有 `.env` 设置独立项目名、三个空闲端口和插件目录，准备同一发行版本的镜像。在 `deployments/docker/account-compose` 运行下面的启动命令；文末的 `go test` 和前端测试从仓库根目录开始。
 
 ```sh
 sh ./compose-modules.sh start
@@ -21,7 +21,7 @@ sh ./compose-modules.sh start
 
 知识库已包含在统一安装中。旧的知识库专项实例继续使用原固定版本、私密配置与卷，不要改成新清单。
 
-首次启动会生成私密凭据。按账户中心 README 的方式取得初始登录凭据；不要将卷中的密码复制到 Issue、PR 或聊天。
+首次启动会生成私密凭据。按[账户手册](account-compose.md)的说明私下交接该实例的初始登录凭据；不要将卷中的密码复制到 Issue、PR 或聊天。
 登录后在当前企业打开配置的应用地址下的 `/workbench/ai/knowledge`。
 MinIO / mc 从[官方 MinIO Release](https://github.com/minio/minio/releases/tag/RELEASE.2025-04-22T22-12-26Z)和
 [官方 mc Release](https://github.com/minio/mc/releases/tag/RELEASE.2025-04-16T18-13-26Z)的固定二进制构建，
@@ -66,10 +66,10 @@ Dockerfile 校验各架构已固定的官方 SHA256；首次构建需要访问 G
 ## 原文件删除 V1 的启用条件
 
 默认关闭。仅在使用当前空安装 schema、已启用企业容量计量、已固定部署 ID 的专用非版本化 MinIO 实例中启用。
-当前 [#1103 架构](../../../docs/architecture/domains/workbench/knowledge-original-file-deletion.md)定义资格、存储证明和续行合同。
+当前 [#1103 架构](../../architecture/domains/workbench/knowledge-original-file-deletion.md)定义资格、存储证明和续行合同。
 
 1. 由环境负责人核对桶及私有前缀无版本化、对象锁、保留、生命周期或复制路径。启用和未结操作期间固定原桶与部署身份，并限制同一前缀的写删身份。
-2. 停止旧 writer，撤销其写凭据，并用旧凭据确认 PUT 被拒绝。为支持当前协议的 writer 使用独立新凭据。为删除端创建单独身份并仅绑定 [V1 删除策略](knowledge-original-delete-policy.json)。
+2. 停止旧 writer，撤销其写凭据，并用旧凭据确认 PUT 被拒绝。为支持当前协议的 writer 使用独立新凭据。为删除端创建单独身份并仅绑定 [V1 删除策略](../../../deployments/docker/account-compose/knowledge-original-delete-policy.json)。
 3. 由 Knowledge schema owner 在空安装的 `public.knowledge_original_generation` 写入 `(singleton=true, generation=<新 UUID>)`。运行账户只读该记录。使用相同 UUID 配置服务私密配置中的 `knowledge.originalDeletion.generation`。把删除身份凭据放入该配置段的 `accessKeyId`、`secretAccessKey`，并设 `allowNew: true`。
 4. 关闭新增入口用 `allowNew: false`。保留原代际配置、支持该代际的 writer 和删除核验身份，以便核实已受理操作。需要停用且没有支持此合同的回滚镜像时，停止相关 writer，由当前协议修复前进。
 

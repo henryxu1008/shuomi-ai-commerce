@@ -8,16 +8,14 @@ serving. Keep the original options, project, environment and pinned release on e
 
 ## Build and start
 
-Choose a fresh project and free loopback ports using the base README. A private
-`.env` contains the project, three ports and `ACCOUNT_TOOL_RELEASE_DIRECTORY`
-(an absolute path to this installation's plugin release, with no credentials).
+In `deployments/docker/account-compose`, use [`.env.example`](../../../deployments/docker/account-compose/.env.example) as the starting point for the new project's private `.env` (never overwrite an existing one). Set `COMPOSE_PROJECT_NAME`, three unused loopback ports (`ACCOUNT_IDENTITY_PORT`, `ACCOUNT_APPLICATION_PORT`, `ACCOUNT_MAIL_PORT`), and `ACCOUNT_TOOL_RELEASE_DIRECTORY` (the absolute path to this installation's capture plugin release). Do not put credentials in `.env`.
 `ACCOUNT_COMMERCIAL_DATABASE` defaults to `commercial`; custom names must use
 at most 63 lowercase letters, digits or underscores and begin with a letter.
 The existing owner names and the native names `notification_center`,
 `agent_customization`, `ai_projects`, `reports` and `tool_market` are reserved.
 Bootstrap and PostgreSQL initialization share this check; invalid names are
 rejected before credentials or business database facts are provisioned.
-First build the existing capture plugin against this program's exact HTTPS origin:
+From the repository root, build the existing capture plugin against this program's exact HTTPS origin:
 
 ```powershell
 ./scripts/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:YOUR_APP_PORT/capture/1688' -OutputDirectory 'ABSOLUTE_PRIVATE_RELEASE_DIRECTORY'
@@ -27,12 +25,10 @@ Use the usual Node dependencies documented by the extension. This is the existin
 non-fixture plugin builder; the record includes its exact receiver and SHA. An
 old instance's package is not reused under a different receiver origin.
 
-From this directory:
-
-The recommended new unified installation includes non-payment Ecoservices and
-enterprise storage capacity through the existing owner contracts:
+Prepare the selected-Git images and the private `docker-compose.images.yml` first, following the [capacity guide](storage-capacity.md). Then, from the repository root, start the new full business environment (including non-payment Ecoservices and enterprise storage capacity):
 
 ```sh
+cd deployments/docker/account-compose
 sh ./compose-modules.sh start
 ```
 
@@ -40,15 +36,13 @@ The [capacity deployment guide](storage-capacity.md) explains automatic trusted
 identity/policy installation and final manifest selection, including optional
 Chat, acquisition plans and Store preparation. Use the same options to stop and
 restart. Public trials append `--public` as in [public-trial.md](public-trial.md).
-Prepare the selected-Git images and private image-only overlay first, following
-the capacity guide and the repository's standard image build entry.
 
 Use `sh ./compose-modules.sh check` to validate the complete configuration without starting anything.
 An explicitly authorized developer may verify the separate fixture using
 `sh ./compose-modules.sh -- -f docker-compose.images.yml --profile acceptance run --rm acceptance-fixture` in the isolated project.
 An old partial installation remains pinned to its original source and files; never run the new full entry as its upgrade.
 
-The base README covers normal local TLS and private login handoff. No certificate
+The [account guide](account-compose.md) covers normal local TLS and private login handoff. No certificate
 validation bypass, paid provider call or real business data is part of startup.
 Local IAM identities/roles are separate from business acceptance.
 
@@ -143,7 +137,7 @@ command and set the private `CHAT_ALLOWED_ORGANIZATION_IDS` JSON list. Keep that
 selection on stop/start too. It installs only the existing
 Conversation schema and bounded role, admits real create/rename/favorite/archive
 operations, and keeps model/task execution closed. See
-[`ai-workbench-chat-trial.md`](../../../docs/operations/runbooks/ai-workbench-chat-trial.md).
+[`ai-workbench-chat-trial.md`](../runbooks/ai-workbench-chat-trial.md).
 Preserve the two Chat state/runtime volumes alongside every original volume.
 
 For the new capacity-enabled installation described above, use the same fixed

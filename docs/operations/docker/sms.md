@@ -1,5 +1,7 @@
 # Optional ZITADEL SMS delivery (#539)
 
+Run examples using `go run ./cmd/...` or `-f deployments/docker/...` from the repository root. The base-only Compose examples here are for the isolated SMS installation, not a replacement for a full or retained instance's original command and complete file set.
+
 The account settings phone action uses the signed-in user's ZITADEL Auth API.
 ZITADEL owns the phone, code generation, expiry and verification. The current
 application can now deliver its signed notifications through the existing
