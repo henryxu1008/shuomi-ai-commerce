@@ -1,4 +1,4 @@
-# New empty unified project: base + knowledge + data-services + modules + E.
+# New empty unified project. Apply after the selected manifest-producing modules.
 # Keep this layer on every restart. No retained installation upgrade.
 services:
  bootstrap:
@@ -16,11 +16,13 @@ services:
    - ./ecoservices-capacity-read-policy.json:/init/capacity-policy.json:ro
    - ecoservices-capacity-identity:/capacity-identity
  storage-capacity-init:
+  extends:
+   file: capacity-inputs.yml
+   service: "${ACCOUNT_CAPACITY_INPUT:-ecoservices}"
   build: {context: ../../..,dockerfile: deployments/docker/Dockerfile.account-compose,target: schema-init}
   network_mode: none
   entrypoint: [/usr/local/bin/storage-capacity-init]
   volumes:
-   - ecoservices-runtime:/base:ro
    - knowledge-capacity-identity:/knowledge-identity:ro
    - ecoservices-capacity-identity:/ecoservices-identity:ro
    - storage-capacity-runtime:/runtime
