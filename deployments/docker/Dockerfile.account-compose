@@ -86,14 +86,14 @@ COPY --from=go-builder /out/project-center-schema-init /usr/local/bin/project-ce
 COPY --from=go-builder /out/report-center-schema-init /usr/local/bin/report-center-schema-init
 COPY internal/integration/persistence/toolmarket/schema.sql /etc/tool-market-schema.sql
 COPY --chmod=0755 deployments/docker/account-compose/native-modules-init.sh /usr/local/bin/native-modules-init
-COPY --chmod=0755 deployments/docker/account-compose/ecoservices-init.sh /usr/local/bin/ecoservices-init
-COPY --chmod=0755 deployments/docker/account-compose/chat-init.sh /usr/local/bin/chat-init
+COPY --chmod=0755 deployments/docker/account-compose/retained-module-init.sh /usr/local/bin/ecoservices-init
+RUN ln -s ecoservices-init /usr/local/bin/chat-init
 COPY --chmod=0755 deployments/docker/account-compose/storage-capacity-init.sh /usr/local/bin/storage-capacity-init
 COPY --from=go-builder /out/referral-schema-init /usr/local/bin/referral-schema-init
 COPY --from=go-builder /out/organization-membership-schema-init /usr/local/bin/organization-membership-schema-init
 COPY --from=go-builder /out/source-account-registry-schema-init /usr/local/bin/source-account-registry-schema-init
 COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init
-COPY --chmod=0755 deployments/docker/account-compose/data-services-init.sh /usr/local/bin/data-services-init
+COPY --chmod=0755 deployments/docker/account-compose/product-module-init.sh /usr/local/bin/data-services-init
 COPY --from=go-builder /out/commercial-owner-schema-migrate /usr/local/bin/commercial-owner-schema-migrate
 COPY --chmod=0755 deployments/docker/account-compose/init.sh /usr/local/bin/account-schema-init
 ENTRYPOINT ["/usr/local/bin/account-schema-init"]

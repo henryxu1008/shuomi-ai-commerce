@@ -61,7 +61,7 @@ try {
         [Environment]::SetEnvironmentVariable($key, $settings[$key])
     }
     $arguments = @('compose', '--env-file', (Join-Path $directory '.env.example'))
-    foreach ($file in @('docker-compose.full.yml','docker-compose.public-trial.yml')) {
+    foreach ($file in @('docker-compose.full.yml','../ingress/docker-compose.public-trial.yml')) {
         $arguments += @('-f', (Join-Path $directory $file))
     }
     $rendered = & docker @arguments config --format json

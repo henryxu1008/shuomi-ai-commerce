@@ -16,9 +16,12 @@ func copyFullComposeTestFiles(t *testing.T, root string) {
 	// Do not enumerate a real deployment directory: it may have a private image
 	// selection, credentials and env files unrelated to this test.
 	source := filepath.Join("..", "deployments/docker/account-compose")
-	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "docker-compose.public-trial.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
+	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "../ingress/docker-compose.public-trial.yml", "../ingress/traefik-public-trial.yml", "../integrations/docker-compose.sms.yml", "../integrations/docker-compose.verification.yml", "../integrations/docker-compose.personal-verification.yml", "../chatwoot/docker-compose.chatwoot.yml", "../ingress/docker-compose.local-tls-crl.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
@@ -33,7 +36,7 @@ func TestFullComposeIncludesUseSelectedEnvOnly(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose required for offline rendering")
 	}
-	root, trialDir := t.TempDir(), t.TempDir()
+	root, trialDir := filepath.Join(t.TempDir(), "account-compose"), t.TempDir()
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("not a legal variable !=poison\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -103,7 +106,7 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, bin := t.TempDir(), t.TempDir()
+	root, bin := filepath.Join(t.TempDir(), "account-compose"), t.TempDir()
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("RELEASE_REGISTRY=registry.example.test:5000\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -194,6 +197,9 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 		})
 	}
 	write(basePins)
+	if out, e := run("--sms-volume", "check"); e != nil {
+		t.Fatalf("release must be checked against the same SMS-volume graph as startup: %v %s", e, out)
+	}
 	if out, e := run("--store-observations", "start"); e == nil || !strings.Contains(out, "Missing release image") {
 		t.Fatalf("opt-in accepted a core-only release: %v %s", e, out)
 	}

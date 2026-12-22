@@ -121,25 +121,38 @@ func TestCapacityStorageInstallerPinsTrustedIdentity(t *testing.T) {
 	for _, module := range []string{"knowledge", "ecoservices"} {
 		t.Run(module, func(t *testing.T) {
 			root := t.TempDir()
-			for _, dir := range []string{"private", "object-runtime", "capacity-identity", "init", "bin"} {
-				if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			rootDir, runtimeDir := "private", "private"
+			if module == "ecoservices" {
+				rootDir, runtimeDir = "ecoservices-private", "object-runtime"
+			}
+			for _, dir := range []string{rootDir, runtimeDir, "capacity-identity", "init", "bin"} {
+				if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
-			for _, dir := range []string{"private", "object-runtime"} {
-				for _, file := range []string{"access-key", "secret-key"} {
-					if err := os.WriteFile(filepath.Join(root, dir, file), []byte("fixture-private-value"), 0600); err != nil {
-						t.Fatal(err)
-					}
+			for _, path := range []string{rootDir + "/root-password", runtimeDir + "/access-key", runtimeDir + "/secret-key"} {
+				if err := os.WriteFile(filepath.Join(root, path), []byte("fixture-private-value"), 0600); err != nil {
+					t.Fatal(err)
 				}
 			}
-			mutation := filepath.Join(root, "policy-called")
-			writeAccountComposeExecutable(t, filepath.Join(root, "bin/mc"), "#!/bin/sh\ncase \"$1 $2\" in\n 'admin info') printf '%s\\n' '{\"info\":{\"deploymentID\":\""+knowledgeCapacityPin+"\"}}' ;;\n 'admin policy') printf 'policy\\n' >> "+shellQuote(mutation)+" ;;\n 'alias set'|'ls --json') exit 0 ;;\n *) exit 99 ;;\nesac\n")
-			script := capacityFixtureScript(t, root, "capacity-storage-init.sh", []string{"private", "object-runtime", "capacity-identity", "init"})
+			mutation := filepath.Join(root, "capacity-policy-called")
+			writeAccountComposeExecutable(t, filepath.Join(root, "bin/mc"), "#!/bin/sh\ncase \"$1 $2\" in\n 'admin info') printf '%s\\n' '{\"info\":{\"deploymentID\":\""+knowledgeCapacityPin+"\"}}' ;;\n 'admin policy') case \"$5\" in *-capacity-read) printf 'policy\\n' >> "+shellQuote(mutation)+" ;; esac ;;\n 'alias set'|'ls --json'|'mb --ignore-existing'|'anonymous set'|'admin user') exit 0 ;;\n *) exit 99 ;;\nesac\n")
+			raw, err := os.ReadFile("../deployments/docker/account-compose/private-storage-init.sh")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var paths []string
+			for _, dir := range []string{"private", "object-runtime", "ecoservices-private", "qualification-private", "runtime", "capacity-identity", "init"} {
+				paths = append(paths, "/"+dir+"/", filepath.Join(root, dir)+"/", "/"+dir+"\n", filepath.Join(root, dir)+"\n")
+			}
+			script := filepath.Join(root, "storage.sh")
+			if err := os.WriteFile(script, []byte(strings.NewReplacer(paths...).Replace(string(raw))), 0700); err != nil {
+				t.Fatal(err)
+			}
 			run := func(ok bool) {
 				t.Helper()
 				cmd := exec.Command("sh", script, module)
-				cmd.Env = append(os.Environ(), "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
+				cmd.Env = append(os.Environ(), "ACCOUNT_STORAGE_CAPACITY_ENABLED=1", "PATH="+filepath.Join(root, "bin")+":"+os.Getenv("PATH"))
 				out, err := cmd.CombinedOutput()
 				if (err == nil) != ok {
 					t.Fatalf("identity preparation success=%v: %v %s", ok, err, out)
@@ -154,7 +167,10 @@ func TestCapacityStorageInstallerPinsTrustedIdentity(t *testing.T) {
 			if err != nil || string(pin) != knowledgeCapacityPin+"\n" {
 				t.Fatal("trusted identity not persisted")
 			}
-			before, _ := os.ReadFile(mutation)
+			before, err := os.ReadFile(mutation)
+			if err != nil || strings.Count(string(before), "policy\n") != 4 {
+				t.Fatal("did not install and attach the limited capacity policy on both runs")
+			}
 			if err := os.WriteFile(filepath.Join(root, "capacity-identity/deployment-id"), []byte(ecoservicesCapacityPin+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -230,7 +246,7 @@ func TestFullComposeShortcutsRequirePinnedRelease(t *testing.T) {
 			t.Fatalf("%s must fail before invoking Docker without the private release: %v %s", action, err, out)
 		}
 	}
-	for _, args := range [][]string{{"up", "-d"}, {"start", "current-application"}, {"--chat", "up", "-d"}, {"--public", "stop", "one"}, {"ps"}, {"check", "--quiet"}, {"--"}, {}} {
+	for _, args := range [][]string{{"up", "-d"}, {"start", "current-application"}, {"--chat", "up", "-d"}, {"--public", "stop", "one"}, {"--sms-file", "--sms-volume", "check"}, {"--sms-volume", "--sms-file", "--", "config"}, {"--sms", "check"}, {"ps"}, {"check", "--quiet"}, {"--"}, {}} {
 		if out, err := run(args...); err == nil || !strings.Contains(out, "Usage:") || strings.Contains(out, "--env-file") {
 			t.Fatalf("bare/invalid arguments must fail with usage and zero Docker calls: %v %v %s", args, err, out)
 		}
@@ -308,7 +324,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose is required for rendering")
 	}
-	root := t.TempDir()
+	root := filepath.Join(t.TempDir(), "account-compose")
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("COMPOSE_PROFILES=store-observations\nACCOUNT_CHAT_SELECTED=1\nACCOUNT_CAPACITY_INPUT=not-a-module\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -411,6 +427,24 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 					}
 					if exposed := document.Services["bootstrap"].Environment["ACCOUNT_PUBLIC_TRIAL"] == "1"; exposed != public {
 						t.Fatal("public origin boundary changed")
+					}
+					if depth >= 2 {
+						product := document.Services["acquisition-plans-init"]
+						if strings.Join(product.Entrypoint, " ") != "/bin/sh /init/acquisition-plans-init.sh" {
+							t.Fatal("incremental installer lost its fixed scope")
+						}
+						var selected []string
+						for _, m := range product.Volumes {
+							if m.Target == "/init/acquisition-plans-init.sh" && m.ReadOnly {
+								selected = append(selected, filepath.Base(m.Source))
+							}
+							if strings.HasPrefix(m.Target, "/secrets/") && (m.Target != "/secrets/acquisition-owner" || !m.ReadOnly) {
+								t.Fatal("incremental installer gained other credentials")
+							}
+						}
+						if strings.Join(selected, " ") != "product-module-init.sh" {
+							t.Fatal("incremental Product entry does not bind the reviewed read-only installer")
+						}
 					}
 					inputs := 0
 					for _, mount := range init.Volumes {

@@ -1,6 +1,6 @@
 # Optional ZITADEL SMS delivery (#539)
 
-Run examples using `go run ./cmd/...` or `-f deployments/docker/...` from the repository root. The base-only Compose examples here are for the isolated SMS installation, not a replacement for a full or retained instance's original command and complete file set.
+Run repository-relative examples from the repository root. Full-installation examples use the normal launcher; a base-only or retained project must keep its original deployment path, exact options and release.
 
 The account settings phone action uses the signed-in user's ZITADEL Auth API.
 ZITADEL owns the phone, code generation, expiry and verification. The current
@@ -74,10 +74,7 @@ the existing command:
 go run ./cmd/current-application -config <absolute-private-runtime-manifest>
 ```
 
-For Account Compose, set `ZITADEL_SMS_CONFIG_HOST_FILE` to the host file and
-add `-f deployments/docker/account-compose/docker-compose.sms.yml` after the
-normal Compose file, retaining the same authorized project and ports. This
-overlay only mounts configuration; it neither creates nor activates a provider.
+For a full installation, set `ZITADEL_SMS_CONFIG_HOST_FILE` to the approved host file and add `--sms-file` to its usual command. From the repository root, `sh deployments/docker/account-compose/compose-modules.sh --sms-file check` renders the configuration offline. Preserve the same authorized project, ports and other feature flags. This option only mounts configuration; it neither creates nor activates a provider.
 The mounted file must retain private permissions inside the Linux container.
 If Docker Desktop does not preserve them, use the concrete named-volume workflow
 below instead of the bind overlay; do not weaken permission validation.
@@ -127,18 +124,23 @@ try {
 }
 ```
 
-Then use `docker-compose.sms-volume.yml` **instead of** `docker-compose.sms.yml`:
+For a full installation, use **`--sms-volume` instead of `--sms-file`**. The launcher ignores the preparation's host-file path for the volume invocation; it never mounts both.
 
-```powershell
-docker compose -f deployments/docker/account-compose/docker-compose.yml `
-  -f deployments/docker/account-compose/docker-compose.sms-volume.yml config --quiet
-# Only after runtime-update authorization, retain the same project/ports and start:
-docker compose -f deployments/docker/account-compose/docker-compose.yml `
-  -f deployments/docker/account-compose/docker-compose.sms-volume.yml up -d current-application
+```sh
+sh deployments/docker/account-compose/compose-modules.sh --sms-volume check
+# Use the same options with start only after runtime-update authorization.
+```
+
+An isolated **base-only** trial must not start the full stack. Keep its own selected env file, release and complete approved file list. In a POSIX shell (including Git Bash), add the same `../integrations/docker-compose.sms.yml` to that list. For the volume mode use `ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE=` for that command only; for file mode use `ACCOUNT_SMS_VOLUME_SUFFIX=` and supply its private host file. Example of a volume-mode config check for a base-only sandbox:
+
+```sh
+cd deployments/docker/account-compose
+ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE= docker compose \
+  --env-file /absolute/private/isolated-trial.env -f docker-compose.yml -f ../integrations/docker-compose.sms.yml config --quiet
 ```
 
 The external volume must already exist; Compose does not silently create or
-replace it. Do not run both SMS overlays, print the file, commit credentials,
+replace it. Do not select both SMS sources, print the file, commit credentials,
 delete retained volumes, or automatically overwrite a prior configuration after
 a failed preparation. This procedure changes file storage only; the callback
 connectivity and provider-activation prerequisites below still apply.

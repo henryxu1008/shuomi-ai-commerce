@@ -75,7 +75,7 @@ kernel 后端已随 #1013 / PR #1014 进入 main：
 
 ### 独立 opt-in ingress fragment
 
-[`traefik-browser-kernel.fragment.yml`](../../deployments/docker/account-compose/traefik-browser-kernel.fragment.yml)
+[`traefik-browser-kernel.fragment.yml`](../../deployments/docker/ingress/traefik-browser-kernel.fragment.yml)
 不是完整 dynamic 文件，也不由默认 Compose、overlay 或启动脚本加载。源码基础栈固定
 `traefik:v3.6.8`，file provider 使用单个 `/etc/traefik/dynamic.yml` 且 `watch=false`。
 规则采用 [Traefik v3.6 的 Host / Method / Path / PathRegexp 语法](https://doc.traefik.io/traefik/v3.6/reference/routing-configuration/http/routing/rules-and-priority/)，

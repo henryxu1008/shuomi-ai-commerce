@@ -48,6 +48,20 @@ The [account guide](account-compose.md) covers normal local TLS and private logi
 validation bypass, paid provider call or real business data is part of startup.
 Local IAM identities/roles are separate from business acceptance.
 
+## Optional integrations
+
+A normal `start` does not attach the integrations below, even if matching variables are present in the private `.env`. For an authorized **full installation**, add only the options it needs before `check`, then use the same options with `start`, `status` and `stop`. For example: `sh ./compose-modules.sh --sms-volume --personal-verification check`.
+
+| Option | What it attaches |
+| --- | --- |
+| `--sms-file` **or** `--sms-volume` | One private file or the project's prepared external volume, read-only to the SMS adapter. Choose one. [SMS preparation](sms.md) |
+| `--personal-verification` / `--enterprise-verification` | The corresponding approved [Aliyun or Tencent credentials](account-compose.md) to the backend only. The two opt-ins are independent and may coexist. |
+| `--chatwoot` | Joins the existing [support network](../../../deployments/docker/chatwoot/README.md) and mounts the BFF token. Does not start Chatwoot. |
+| `--local-tls-crl` | Mounts only the approved public CRL directory into the UI. Follow the separate [router/trust instructions](local-tls.md); no CA key is mounted. |
+| `--public` | Uses the explicitly prepared [public origins and ingress](public-trial.md). Does not expose Mailpit or start a host proxy. |
+
+These options change the existing application, UI, or shared network; a Compose profile can select services but cannot toggle a mount on an already selected service. This is why these independent permissions remain separate from the native Chat/acquisition/Store service profiles. A successful offline `check` does not call or activate a provider. Do not apply a fresh full installation to a retained or base-only project.
+
 ## Installation order and boundaries
 
 1. Existing base identity, membership, Commercial/Money/Resource and Store owners.

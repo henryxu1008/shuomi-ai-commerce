@@ -47,21 +47,18 @@ CHATWOOT_API_TOKEN_FILE=C:\private\support\api-token
 
 也支持服务端 `CHATWOOT_API_TOKEN`，但不能与 `…_FILE` 同时配置。origin 无路径/查询/凭据，必须不同于平台 origin；HTTP 仅允许 loopback 和专用 Docker alias `chatwoot-rails`，其他连接使用 HTTPS。保留现有 ZITADEL 和平台配置。无配置时按钮禁用，服务不可达时显示失败，不伪造成功。每次读取/发送/下载均核对服务器身份、账户、inbox、contact 和会话归属；浏览器不能指定联系人。
 
-使用 account-compose 的获准新试用实例时，额外加入 opt-in overlay：
+获准的全功能试用实例通过同一日常入口选择 `--chatwoot`。以下 PowerShell 命令从仓库根目录运行：
 
 ```powershell
 $env:CHATWOOT_ACCOUNT_ID = '<专用 account ID>'
 $env:CHATWOOT_INBOX_ID = '<专用 API inbox ID>'
 $env:CHATWOOT_API_TOKEN_HOST_FILE = 'C:\private\support\api-token'
 $env:CHATWOOT_NETWORK_NAME = 'platform-support-trial_support-api'
-# 保留原实例的 COMPOSE_PROJECT_NAME、所有 env 和全部既有 overlays。
-# 只在该实例已获接线授权后执行：
-docker compose -f deployments/docker/account-compose/docker-compose.yml `
-  -f deployments/docker/account-compose/docker-compose.chatwoot.yml config --quiet
-# 在实际完整 Compose 文件列表末尾加此 overlay，按原启动路径重建 listingkit-ui。
+# 保留同一项目、私有环境、发布镜像及其他已选项；这里只校验，不启动服务。
+& "$env:ProgramFiles\Git\bin\sh.exe" ./deployments/docker/account-compose/compose-modules.sh --chatwoot check
 ```
 
-overlay 给既有 `runtime-network` 加专用内部网络，UI 保留其共享网络命名空间，仅 BFF 读取专用令牌只读挂载。DB/Redis 不加入该网络。不要把省略其他 overlays 的示例当成原实例重启命令；重建 network namespace 需按原完整实例启动路径。HTTPS 校验问题须修正证书，不能绕过。独立 Compose 仅发布 loopback 坐席端口；客户图片通过已登录 BFF 读取。
+overlay 给既有 `runtime-network` 加专用内部网络，UI 保留其共享网络命名空间，仅 BFF 读取专用令牌只读挂载。DB/Redis 不加入该网络。仅使用基础账户栈的授权试验仍在自己的完整文件清单中加入 `../chatwoot/docker-compose.chatwoot.yml`；不要拿全功能命令重建保留实例。重建 network namespace 需按原完整实例启动路径。HTTPS 校验问题须修正证书，不能绕过。独立 Compose 仅发布 loopback 坐席端口；客户图片通过已登录 BFF 读取。
 
 平台用户登录 → 工作台右上角 **联系客服** → 描述问题/添加截图 → 发送。人工登录 Chatwoot → 专用 API inbox 查看和回复。打开窗口约每 5 秒读取回复，也可点“刷新记录”。关闭重开显示个人历史，更多消息可点“查看更早消息”。切换用户/企业清空旧窗口。记录不向企业成员共享，不自动附带页面 URL/业务事实。发送超时后保留草稿，显示结果未确认；先看记录，再决定是否手动重新发送，不自动重发。
 

@@ -28,7 +28,7 @@ func kernelIngressYAML(t *testing.T, name string) map[string]any {
 }
 
 func TestAccountComposeBrowserKernelIngress(t *testing.T) {
-	fragment := kernelIngressYAML(t, "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml")
+	fragment := kernelIngressYAML(t, "deployments/docker/ingress/traefik-browser-kernel.fragment.yml")
 	http := fragment["http"].(map[string]any)
 	if len(fragment) != 1 || len(http) != 2 {
 		t.Fatal("fragment may only add HTTP routers and its own service; preserve TLS and middleware")
@@ -130,7 +130,7 @@ func kernelIngressRuleMatches(t *testing.T, rule, method, host, path string) boo
 }
 
 func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
-	fragment := kernelIngressYAML(t, "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml")["http"].(map[string]any)
+	fragment := kernelIngressYAML(t, "deployments/docker/ingress/traefik-browser-kernel.fragment.yml")["http"].(map[string]any)
 	// Each shipped full dynamic variant can be the final Compose mount. Never
 	// replace one with a kernel-only dynamic file or discard an earlier overlay.
 	for _, name := range []string{"deployments/docker/referrals-compose/traefik-dynamic.yml", "deployments/docker/account-compose/traefik-data-services.yml",
@@ -169,7 +169,7 @@ func TestAccountComposeBrowserKernelFragmentComposition(t *testing.T) {
 	if traefik["image"] != "traefik:v3.6.8" || !strings.Contains(fmt.Sprint(traefik["command"]), "--providers.file.filename=/etc/traefik/dynamic.yml") {
 		t.Fatal("recheck the pinned Traefik version/file-provider contract")
 	}
-	for _, directory := range []string{"deployments/docker/account-compose", "deployments/docker/referrals-compose", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
+	for _, directory := range []string{"deployments/docker/account-compose", "deployments/docker/referrals-compose", "deployments/docker/integrations", "deployments/docker/ingress", "deployments/docker/chatwoot", "tools/dev/referrals-compose", "tools/dev/account-trials"} {
 		for _, name := range kernelIngressShippedSources(t, directory) {
 			data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(name)))
 			if err != nil {
@@ -192,7 +192,7 @@ func kernelIngressShippedSources(t *testing.T, directory string) []string {
 	for _, name := range trackedFiles(t, directory) {
 		switch filepath.Ext(name) {
 		case ".yml", ".yaml", ".sh":
-			if name != "deployments/docker/account-compose/traefik-browser-kernel.fragment.yml" {
+			if name != "deployments/docker/ingress/traefik-browser-kernel.fragment.yml" {
 				files = append(files, name)
 			}
 		}

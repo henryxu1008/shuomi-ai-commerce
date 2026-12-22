@@ -37,7 +37,7 @@ targets from the same clean source archive. Use the existing capture-plugin
 builder with the exact application origin plus `/capture/1688`; never reuse a
 package whose receiver belongs to another installation.
 
-The host Caddy ingress uses `Caddyfile.public-trial`, the same non-secret
+The host Caddy ingress uses [`Caddyfile.public-trial`](../../../deployments/docker/ingress/Caddyfile.public-trial), the same non-secret
 environment values, and valid public certificates for both DNS names. The
 Compose services keep their existing loopback bindings. After bootstrap, copy
 only this project's **public** `trusted-ca:/root-ca.pem` to

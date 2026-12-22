@@ -11,12 +11,14 @@ case "$module" in
   root_dir=/private
   key_prefix=/private/
   bucket=knowledge
+  capacity_prefix=knowledge/
   policy=/init/policy.json ;;
  ecoservices)
   endpoint=http://127.0.0.1:9101
   root_dir=/ecoservices-private
   key_prefix=/object-runtime/
   bucket=ecoservices
+  capacity_prefix=ecoservices/files/
   policy=/init/ecoservices-storage-policy.json ;;
  qualification)
   endpoint=http://127.0.0.1:9000
@@ -43,7 +45,26 @@ mc admin policy create local "$module-runtime" "$policy" >/dev/null
 printf '%s\n%s\n' "$access_key" "$secret_key" | mc admin user add local >/dev/null
 mc admin policy attach local "$module-runtime" --user "$access_key" >/dev/null
 if test "$module" != qualification && test "${ACCOUNT_STORAGE_CAPACITY_ENABLED:-}" = 1; then
- /bin/sh /init/capacity-storage-init.sh "$module"
+ work=$(mktemp -d)
+ trap 'rm -rf "$work"' EXIT
+ mc admin info --json local > "$work/operator-info.json"
+ jq -er '.info.deploymentID | select(type=="string" and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$") and .!="00000000-0000-0000-0000-000000000000")' "$work/operator-info.json" > "$work/deployment-id"
+ if test -e /capacity-identity/deployment-id; then
+  cmp -s /capacity-identity/deployment-id "$work/deployment-id" || { echo 'MinIO deployment changed; original capacity identity retained' >&2; exit 1; }
+ fi
+ mc admin policy create local "$bucket-capacity-read" /init/capacity-policy.json >/dev/null
+ mc admin policy attach local "$bucket-capacity-read" --user "$access_key" >/dev/null
+ printf '%s\n%s\n' "$access_key" "$secret_key" | mc alias set capacity-runtime "$endpoint" >/dev/null
+ mc admin info --json capacity-runtime > "$work/runtime-info.json"
+ jq -er '.info.deploymentID' "$work/runtime-info.json" > "$work/runtime-id"
+ cmp -s "$work/deployment-id" "$work/runtime-id" || { echo 'runtime capacity identity verification failed' >&2; exit 1; }
+ # Verify the same narrow credentials can read the exact metered prefix/versions.
+ # The application retains sole ownership of empty-namespace admission/registration.
+ mc ls --json --recursive --versions "capacity-runtime/$bucket/$capacity_prefix" > "$work/versions.json"
+ cp "$work/deployment-id" /capacity-identity/deployment-id.tmp
+ chmod 600 /capacity-identity/deployment-id.tmp
+ mv /capacity-identity/deployment-id.tmp /capacity-identity/deployment-id
+ echo 'Original MinIO capacity identity and read policy ready'
 fi
 case "$module" in
  ecoservices) echo 'Private ecosystem qualification object storage ready' ;;
