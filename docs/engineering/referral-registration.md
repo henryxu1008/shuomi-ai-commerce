@@ -118,7 +118,7 @@ attribution keys remain; relations and receipts cannot be updated or deleted by 
 
 ## Explicit installation and runtime privileges
 
-The maintained entrypoint is `scripts/referral-schema-init.ps1`, which invokes
+The maintained entrypoint is `scripts/schema/referral-schema-init.ps1`, which invokes
 `cmd/referral-schema-init` through the application composition entrypoint. It takes a
 mandatory DSN file and an optional 1–60 second timeout. It resolves the file before
 changing directory and passes the path as one argument, including paths with spaces.
@@ -134,7 +134,7 @@ operator's normal secret-file controls, and remove task-owned secret files after
 Example syntax, only after the concrete target and operation have been authorized:
 
 ```powershell
-./scripts/referral-schema-init.ps1 -DsnFile '<private DSN file>' -TimeoutSeconds 30
+./scripts/schema/referral-schema-init.ps1 -DsnFile '<private DSN file>' -TimeoutSeconds 30
 ```
 
 An explicit DSN, localhost address or test-like database name is not authorization

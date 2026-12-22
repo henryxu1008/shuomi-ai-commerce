@@ -20,7 +20,7 @@ rejected before credentials or business database facts are provisioned.
 From the repository root, build the existing capture plugin against this program's exact HTTPS origin:
 
 ```powershell
-./scripts/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:YOUR_APP_PORT/capture/1688' -OutputDirectory 'ABSOLUTE_PRIVATE_RELEASE_DIRECTORY'
+./scripts/release/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:YOUR_APP_PORT/capture/1688' -OutputDirectory 'ABSOLUTE_PRIVATE_RELEASE_DIRECTORY'
 ```
 
 Use the usual Node dependencies documented by the extension. This is the existing

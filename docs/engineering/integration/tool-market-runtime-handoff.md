@@ -60,7 +60,7 @@ events和attachments SELECT/INSERT、commands SELECT/INSERT/UPDATE；无schema C
 已有扩展依赖先按extensions/product-capture文档安装。实际安装须使用自己的已验证HTTPS接收地址：
 
 ```powershell
-./scripts/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://你的应用域名/capture/1688' -OutputDirectory './.local/tool-market-release'
+./scripts/release/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://你的应用域名/capture/1688' -OutputDirectory './.local/tool-market-release'
 ```
 
 脚本只调用已有非fixture build和标准Compress-Archive，不创建第二采集器。

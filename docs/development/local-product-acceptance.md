@@ -8,7 +8,7 @@ paid provider, or access shared/real business data.
 Run from the repository root on Windows:
 
 ```powershell
-.\scripts\chain1-local-product-acceptance.ps1
+.\tests\acceptance\chain1\chain1-local-product-acceptance.ps1
 ```
 
 The runner first proves that its script root is the Git repository root, resolves

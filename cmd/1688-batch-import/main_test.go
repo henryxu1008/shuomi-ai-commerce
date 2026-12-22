@@ -271,7 +271,7 @@ func TestRunRejectsHeadlessMode(t *testing.T) {
 // none of them is passed through afterwards. A value like -url or -actor is not a
 // location and must not be rewritten.
 func TestOperationalWrapperKeepsCallerRelativePaths(t *testing.T) {
-	const path = "../../scripts/1688-batch-import.ps1"
+	const path = "../../scripts/operations/1688-batch-import.ps1"
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
@@ -306,7 +306,7 @@ func TestOperationalWrapperKeepsCallerRelativePaths(t *testing.T) {
 // survives, and the property is only observable by running the wrapper on Windows,
 // which a unit test cannot do — so the script's own text is the contract asserted here.
 func TestOperationalWrapperPreservesTheExitCode(t *testing.T) {
-	const path = "../../scripts/1688-batch-import.ps1"
+	const path = "../../scripts/operations/1688-batch-import.ps1"
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)

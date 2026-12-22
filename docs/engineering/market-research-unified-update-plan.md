@@ -61,7 +61,7 @@
 2. **AI关闭**：productAgent.enabled=false、完整图片generation.enabled=false、Chat=false及已批准预算保持；沿原Run/Image/Asset/Product配置和历史owner，不装配执行器或通道secret reader。
 3. **公共通道合同**：原身份已实测新通道两表和metadata视图缺失、旧ai_client_credentials仍在；这会阻止固定版本的配置管理装配，即使AI关闭。原reader/writer的既有路由表权限符合对应边界，不能用提权解决结构冲突。按新空Run合同准备独立新库和当前schema，保留原库/数据/卷，不补旧兼容；connectionId/connectionProvider等去密差异见核查页，连接未创建，声明仍未准入。
 4. **私密候选**：原独立文件current-application-1e3509-a.private.json的hash194B770F10B165768959CFC9B678D99F8F1BFECF4FA65387B87C02CFFF0786EC、Windows ACL和原0600证据保留，未改内容/权限或发布。其严格LoadConfig PASS只绑定1e3509；新代码下的实际私密候选解析尚NOT_RUN。后续只准备/审查新字段差异，不能自行生成含密钥新文件、更新实际绑定或安装新schema。
-5. **构建**：新候选镜像NOT_BUILT。未来单独获准后才用scripts/build-listingkit-images.ps1，准确SourceRef、Component All、标准data-services-runtime与UI Dockerfile构建；核commit/tree/imageID/标签、应用层和Config.User，再核最终Compose是否覆盖用户身份。不能沿用旧镜像User核对或给出虚构digest。
+5. **构建**：新候选镜像NOT_BUILT。未来单独获准后才用scripts/release/build-listingkit-images.ps1，准确SourceRef、Component All、标准data-services-runtime与UI Dockerfile构建；核commit/tree/imageID/标签、应用层和Config.User，再核最终Compose是否覆盖用户身份。不能沿用旧镜像User核对或给出虚构digest。
 6. **真实AI**：当前参考价/企业三类选择/模式及新通道准入未发布，原执行表完整合同本轮未复核；缺失的secret reader角色要由安装方另行准备，但关闭态运行不打开该池。未来执行再准备合法连接/保护材料及执行准入，不因此改原库、改凭据或真实试连。
 
 ## 两服务最终允许变更的字段

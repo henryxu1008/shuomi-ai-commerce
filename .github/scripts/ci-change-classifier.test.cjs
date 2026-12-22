@@ -122,7 +122,7 @@ test("scripts run backend and code-health safety nets", () => {
   for (const changedPath of [
     "scripts/listingkit-shein-pod-image-index-backfill/main.go",
     "scripts/listingkit-shein-pod-image-index-backfill/main_test.go",
-    "scripts/code-health-audit.config.json",
+    "tools/quality/code-health-audit.config.json",
   ]) {
     const result = classifyChangedPaths([changedPath]);
     assert.equal(result.backend, true, changedPath);
@@ -179,8 +179,8 @@ test("repository CI uses current identity while preserving the stable required c
 
 test("isolated runtime classification is limited to its owned harness and CI contract", () => {
   for (const changedPath of [
-    "scripts/issue357/contract.mjs",
-    "scripts/issue357/lifecycle.test.mjs",
+    "tests/acceptance/issue357/contract.mjs",
+    "tests/acceptance/issue357/lifecycle.test.mjs",
     "scripts/issue357-runtime.mjs",
     "web/listingkit-ui/scripts/current-application-final-acceptance.mjs",
     ".github/workflows/ci.yml",

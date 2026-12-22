@@ -4,15 +4,15 @@ import {spawn} from 'node:child_process';
 import {readFile,writeFile,mkdir,copyFile,symlink,unlink,rm,lstat} from 'node:fs/promises';
 import {dirname,join,resolve,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {makeManifest,validateManifest,childEnvironment,ownedResource,label,runDirectory,currentApplicationConfig} from './issue357/contract.mjs';
-import {composeConfiguration,proxyConfiguration,images} from './issue357/compose.mjs';
-import {run,json,readJSON,save,load,privateDirectory,port,until,processIdentity,sameProcess,lock,pause,dockerEndpoint} from './issue357/io.mjs';
-import {provider,createSubjects,grantSubjects,authorizationControl} from './issue357/provider.mjs';
-import {discoverRunProcesses} from './issue357/processes.mjs';
-import {restartRuntime} from './issue357/restart.mjs';
-import {waitForProvider} from './issue357/readiness.mjs';
-import {startCurrentApplications as runCurrentApplicationStart,requireSuccessfulApplicationStop} from './issue357/current_application_lifecycle.mjs';
-import {withFailureEvidence} from './issue357/failure.mjs';
+import {makeManifest,validateManifest,childEnvironment,ownedResource,label,runDirectory,currentApplicationConfig} from '../tests/acceptance/issue357/contract.mjs';
+import {composeConfiguration,proxyConfiguration,images} from '../tests/acceptance/issue357/compose.mjs';
+import {run,json,readJSON,save,load,privateDirectory,port,until,processIdentity,sameProcess,lock,pause,dockerEndpoint} from '../tests/acceptance/issue357/io.mjs';
+import {provider,createSubjects,grantSubjects,authorizationControl} from '../tests/acceptance/issue357/provider.mjs';
+import {discoverRunProcesses} from '../tests/acceptance/issue357/processes.mjs';
+import {restartRuntime} from '../tests/acceptance/issue357/restart.mjs';
+import {waitForProvider} from '../tests/acceptance/issue357/readiness.mjs';
+import {startCurrentApplications as runCurrentApplicationStart,requireSuccessfulApplicationStop} from '../tests/acceptance/issue357/current_application_lifecycle.mjs';
+import {withFailureEvidence} from '../tests/acceptance/issue357/failure.mjs';
 
 const repo=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const argv=process.argv.slice(2),action=argv[0];
@@ -76,10 +76,10 @@ async function startApplications(m) {
  }
  await json(join(m.directory,'services.json'),{...goService,uiDirectory:ui,webPort:m.ports.web,nextEnvironment});
  m.processSpec=join(m.directory,'process-spec.json');
- await json(m.processSpec,{binary:goService.binary,node:process.execPath,directory:m.directory,supervisorScript:join(repo,'scripts/issue357/serve.mjs'),nextScript:join(repo,'scripts/issue357/next.mjs'),createdAt:m.createdAt});
+ await json(m.processSpec,{binary:goService.binary,node:process.execPath,directory:m.directory,supervisorScript:join(repo,'tests/acceptance/issue357/serve.mjs'),nextScript:join(repo,'tests/acceptance/issue357/next.mjs'),createdAt:m.createdAt});
  await save(m);
  for(const file of ['stop-go','stop-next','stop-services','go-ready.json','next-ready.json','services-stopped.json'])await unlink(join(m.directory,file)).catch(e=>{if(e.code!=='ENOENT')throw e});
- const p=spawn(process.execPath,[join(repo,'scripts/issue357/serve.mjs'),m.directory],{env:childEnvironment(),cwd:m.directory,detached:true,windowsHide:true,stdio:'ignore'});
+ const p=spawn(process.execPath,[join(repo,'tests/acceptance/issue357/serve.mjs'),m.directory],{env:childEnvironment(),cwd:m.directory,detached:true,windowsHide:true,stdio:'ignore'});
  await new Promise((r,reject)=>{p.once('spawn',r);p.once('error',()=>reject(new Error('SUPERVISOR_START_FAILED')))});p.unref();
  m.supervisor=await processIdentity(p.pid);await save(m);
  const started=await until(async()=>{const stopped=await readJSON(join(m.directory,'services-stopped.json')).catch(e=>{if(e.code!=='ENOENT')throw e});if(stopped)return {failed:true};try{await readJSON(join(m.directory,'go-ready.json'));await readJSON(join(m.directory,'next-ready.json'));return {ready:true}}catch(e){if(e.code!=='ENOENT')throw e;return false}},'APPLICATION_START');
@@ -246,7 +246,7 @@ try {
    if(action==='provider-stop'||action==='provider-start') {await inventory(m,true);await run('docker',['container',action==='provider-stop'?'stop':'start',m.resources[`${m.project}-zitadel-api`].id]);console.log(`CONTROL_OK ${action}`);return}
    if(action==='restart'){
     let operations;
-    if(process.env.ISSUE357_TEST_RESTART_PLAN){const test=await import('./issue357/restart_test_control.mjs');operations=await test.restartTestOperations(m,process.env.ISSUE357_TEST_RESTART_PLAN)}
+    if(process.env.ISSUE357_TEST_RESTART_PLAN){const test=await import('../tests/acceptance/issue357/restart_test_control.mjs');operations=await test.restartTestOperations(m,process.env.ISSUE357_TEST_RESTART_PLAN)}
     else {
      await inventory(m,true);
      operations={assertFingerprint,save,stopApplications,

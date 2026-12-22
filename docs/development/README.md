@@ -18,4 +18,4 @@
 
 ## 依赖与包边界检查
 
-包依赖由当前架构、`.golangci.yml` 和源码检查约束。需要分析报告时复用 `scripts/analyze-project-deps.ps1` 或 `scripts/dependency-baseline.ps1`，输出保存在已忽略的 `.local/refactoring`；报告不是新的领域事实或额外 CI 门禁。
+包依赖由当前架构、`.golangci.yml` 和源码检查约束。需要分析报告时复用 `tools/quality/analyze-project-deps.ps1` 或 `tools/quality/dependency-baseline.ps1`，输出保存在已忽略的 `.local/refactoring`；报告不是新的领域事实或额外 CI 门禁。

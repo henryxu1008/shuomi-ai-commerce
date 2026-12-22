@@ -106,7 +106,7 @@ function classifyChangedPaths(paths, { full = false } = {}) {
 
     const captureExtension = matchesPrefix(path, "extensions/product-capture");
     const isolatedRuntime =
-      matchesPrefix(path, "scripts/issue357") ||
+      matchesPrefix(path, "tests/acceptance/issue357") ||
       path === "scripts/issue357-runtime.mjs" ||
       path === "web/listingkit-ui/scripts/current-application-final-acceptance.mjs";
 

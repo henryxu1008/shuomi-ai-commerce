@@ -7,7 +7,7 @@
 在Windows PowerShell 7中，从仓库准备准确Git版本。需要现有Docker、Go、Node/pnpm依赖缓存；构建只生成版本包，不初始化或更新任何实例。
 
 ```powershell
-./scripts/build-listingkit-setup.ps1 -SourceRef '<准确提交SHA>' -OutputDirectory 'C:\Users\Henry\AppData\Local\Shuomi\packages\setup-<版本>'
+./scripts/release/build-listingkit-setup.ps1 -SourceRef '<准确提交SHA>' -OutputDirectory 'C:\Users\Henry\AppData\Local\Shuomi\packages\setup-<版本>'
 & 'C:\Users\Henry\AppData\Local\Shuomi\packages\setup-<版本>\listingkit-setup.exe'
 ```
 
@@ -24,7 +24,7 @@
 “业务功能安装”需要本次准确HTTPS接收地址的采集插件包。沿现有入口准备目录后填入界面，不改JSON、不复用另一地址的包：
 
 ```powershell
-./scripts/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:<应用端口>/capture/1688' -OutputDirectory '<本机新插件目录>'
+./scripts/release/build-tool-market-plugin.ps1 -CaptureAppUrl 'https://localhost:<应用端口>/capture/1688' -OutputDirectory '<本机新插件目录>'
 ```
 
 新装前重复核对project、容器、卷、网络和端口。任何原项目资源都会拒绝，不自动改名或清空。确认后只运行原Compose/bootstrap/owner安装流程；没有模型调用、采集、发布或演示商品。

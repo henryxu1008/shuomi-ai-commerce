@@ -23,6 +23,7 @@
 | `web/listingkit-ui` | Console / BFF，入口见其 README |
 | `extensions/product-capture` | 浏览器采集插件，入口见其 README |
 | [`deployments/docker`](../../deployments/docker/README.md) | Docker 启动、保留实例与可选环境的入口索引 |
+| [`scripts/`](../../scripts/README.md) | 常用开发命令、构建与需授权的专项运维；开发工具和验收脚本另按职责放入 `tools/`、`tests/` |
 | `tests`、`.golangci.yml` | 当前包依赖、权限与源码结构检查 |
 
 Framework、Transport、Workflow、Persistence、Provider SDK、Marketplace Client 不能反向进入中立 domain implementation packages。`internal/commercetool` 只持有工具合同、注册、准入和窄端口，受 `depguard: commercetool_boundaries` 约束；正式业务仍由领域 owner 执行。
@@ -39,7 +40,7 @@ Framework、Transport、Workflow、Persistence、Provider SDK、Marketplace Clie
 
 ## 工作树与本地产物
 
-正式源码放在当前责任目录，开发脚本放 `scripts/`。`.local/`、`.tmp/` 和 `tmp/` 用于已忽略的本地产物，不作为领域实现或新文档归档；依赖报告入口见[开发说明](README.md#dependency-and-package-checks)。
+正式源码放在当前责任目录。选脚本先看[脚本入口](../../scripts/README.md)；验收工具随用例放，开发检查随工具放。`.local/`、`.tmp/` 和 `tmp/` 用于已忽略的本地产物，不作为领域实现或新文档归档；依赖报告入口见[开发说明](README.md#dependency-and-package-checks)。
 
 新增文件先判断所属 owner。跨域通过窄 Service / Query port 和应用显式注入，不因测试、旧包名或工程标识建立第二套业务入口。
 

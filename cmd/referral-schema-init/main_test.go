@@ -36,7 +36,7 @@ func TestPowerShellWrapperPreservesArgumentsAndFailure(t *testing.T) {
 	if err != nil {
 		t.Skip("PowerShell is unavailable")
 	}
-	script, err := filepath.Abs("../../scripts/referral-schema-init.ps1")
+	script, err := filepath.Abs("../../scripts/schema/referral-schema-init.ps1")
 	if err != nil {
 		t.Fatal(err)
 	}

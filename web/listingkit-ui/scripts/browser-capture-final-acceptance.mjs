@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { encode } from "@auth/core/jwt";
-import { childEnvironment } from "../../../scripts/issue357/contract.mjs";
-import { run, port, until, privateDirectory, processIdentity, sameProcess, json } from "../../../scripts/issue357/io.mjs";
+import { childEnvironment } from "../../../tests/acceptance/issue357/contract.mjs";
+import { run, port, until, privateDirectory, processIdentity, sameProcess, json } from "../../../tests/acceptance/issue357/io.mjs";
 
 // Reuse the existing task-only Auth.js session boundary; no provider bootstrap,
 // real credentials, production switch, shared database or IAM management.
@@ -118,7 +118,7 @@ try {
   stage = "next-auth";
   const secret = randomBytes(48).toString("base64url");
   await json(join(dir, "services.json"), { uiDirectory: web, webPort });
-  const next = await start(process.execPath, [join(repo, "scripts/issue357/next.mjs"), dir], { NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", AUTH_SECRET: secret, AUTH_URL: origin, AUTH_TRUST_HOST: "true", LISTINGKIT_PUBLIC_BASE_URL: origin, ZITADEL_ISSUER_URL: "http://127.0.0.1:1/fixture-external-identity", ZITADEL_CLIENT_ID: "fixture-client", LISTINGKIT_SERVICE_API_BASE: `${goInfo.goOrigin}/api/v1` }, web);
+  const next = await start(process.execPath, [join(repo, "tests/acceptance/issue357/next.mjs"), dir], { NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", AUTH_SECRET: secret, AUTH_URL: origin, AUTH_TRUST_HOST: "true", LISTINGKIT_PUBLIC_BASE_URL: origin, ZITADEL_ISSUER_URL: "http://127.0.0.1:1/fixture-external-identity", ZITADEL_CLIENT_ID: "fixture-client", LISTINGKIT_SERVICE_API_BASE: `${goInfo.goOrigin}/api/v1` }, web);
   await until(async () => { assert.equal(next.exitCode, null); assert.equal(go.exitCode, null); return (await fetch(`${origin}/api/auth/session`, { signal: AbortSignal.timeout(5000) })).ok; }, "NEXT_AUTH", 90_000);
   const sessions = {};
   for (const actor of ["operator", "operator2", "viewer"]) {
