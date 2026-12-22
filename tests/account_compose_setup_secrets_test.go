@@ -10,8 +10,8 @@ import (
 )
 
 func TestSetupConsumedInstallersDoNotPassPasswordsInArguments(t *testing.T) {
-	for _, name := range []string{"business-db-init.sh", "native-modules-init.sh", "retained-module-init.sh", "product-module-init.sh", "private-storage-init.sh"} {
-		raw, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", name))
+	for _, name := range []string{"database/business-db-init.sh", "modules/native-modules-init.sh", "modules/retained-module-init.sh", "modules/product-module-init.sh", "modules/private-storage-init.sh"} {
+		raw, err := os.ReadFile(filepath.Join("..", "deployments", "docker", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func TestPrivateStorageProfiles(t *testing.T) {
 	if err != nil {
 		t.Skip("sh is required for the storage installer")
 	}
-	src, err := os.ReadFile("../deployments/docker/account-compose/private-storage-init.sh")
+	src, err := os.ReadFile("../deployments/docker/modules/private-storage-init.sh")
 	if err != nil {
 		t.Fatal(err)
 	}

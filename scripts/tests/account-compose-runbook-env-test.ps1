@@ -42,7 +42,7 @@ try {
             Require (($args -join ' ') -like "*$($script:expectedProject)-*") 'Handoff selected a different volume'
             return
         }
-        $prefix = @('compose', '-p', $script:expectedProject, '--env-file', $script:expectedEnv, '-f', 'docker-compose.yml')
+        $prefix = @('compose', '-p', $script:expectedProject, '--env-file', $script:expectedEnv, '-f', 'base.yaml')
         if ($script:expectedKind -eq 'issue36') { $prefix += @('-f', '../../../tools/dev/account-trials/docker-compose.issue36-trial.yml') }
         Require ($args.Count -gt $prefix.Count) 'Missing project arguments or command'
         Require (($args[0..($prefix.Count-1)] -join '|') -ceq ($prefix -join '|')) 'Wrong project, env or Compose file set'

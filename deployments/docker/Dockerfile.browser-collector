@@ -21,6 +21,6 @@ RUN playwright-driver install --with-deps chromium && \
     ln -s "$(find /opt/playwright-browsers -path '*/chrome-linux64/chrome' -type f | head -n 1)" /usr/local/bin/collector-chromium && \
     test -x /usr/local/bin/collector-chromium
 COPY --from=builder /out/collector /usr/local/bin/collector
-COPY --chmod=0755 deployments/docker/account-compose/browser-collector-start.sh /usr/local/bin/browser-collector-start
+COPY --chmod=0755 deployments/docker/modules/browser-collector-start.sh /usr/local/bin/browser-collector-start
 USER 65534:65534
 ENTRYPOINT ["/usr/local/bin/browser-collector-start"]

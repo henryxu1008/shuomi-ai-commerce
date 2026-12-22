@@ -13,14 +13,14 @@ environment; changing it selects different Compose resources. See the
 在**全新的空项目**按[统一启动手册](modules.md#build-and-start)准备私有 `.env`、与访问地址匹配的插件和同一版本的 `docker-compose.images.yml`。从仓库根目录进入启动目录：
 
 ```sh
-cd deployments/docker/account-compose
-sh ./compose-modules.sh start
+cd deployments/docker
+sh ./start.sh start
 ```
 
 在同一目录把 `start` 换成 `status`、`stop` 或 `check`（只检查配置）。已有服务重启沿用最初的项目名、选项、镜像与卷。
-日常清单是 `docker-compose.full.yml`：本地知识库、数据服务、已接通的业务模块、非支付生态服务和容量一起启动，不需要手拼文件。
+日常清单是 `compose.yaml`：本地知识库、数据服务、已接通的业务模块、非支付生态服务和容量一起启动，不需要手拼文件。
 经授权的会话、采集计划、店铺准备分别用 `--chat`、`--acquisition-plans`、`--store-observations`，放在 `start` 之前；公网入口要另加 `--public`。启动不授权模型、支付、店铺或采集执行。
-`docker-compose.yml` 是共用的最小账户基础，只供原部署和专项试验直接使用。不要拿新清单升级旧项目或重建数据卷。
+`account/base.yaml` 是内部最小账户基础，只供独立专项试验和内部安装流程使用。保留实例继续使用已登记的原版本与清单。不要拿新清单升级旧项目或重建数据卷。
 
 ### 按需查找专题
 
@@ -554,7 +554,7 @@ and [database privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
 On a new, isolated project with the schemas, roles and credentials required by
 [the PostgreSQL permission check](../../../scripts/tests/account-compose-postgres-permissions.sh),
-first load the [isolated fixture environment](#isolated-fixture-setup) from `deployments/docker/account-compose`. The check uses actual TCP connections and
+first load the [isolated fixture environment](#isolated-fixture-setup) from `deployments/docker/account`. The check uses actual TCP connections and
 rolled-back DDL to test wrong passwords, cross-database CONNECT, role escalation
 and commercial owner separation:
 
@@ -586,12 +586,12 @@ remain private to the Compose network except for those loopback endpoints.
 
 ## Isolated fixture setup
 
-The following two procedures are developer fixtures, **not** the [daily business launcher](#daily-start). Use a fresh PowerShell session in `deployments/docker/account-compose` and the authorized local Docker context. Each fixture gets a unique project name and its own env file under the current user's local application data. This procedure never copies or writes the daily `.env`.
+The following two procedures are developer fixtures, **not** the [daily business launcher](#daily-start). Use a fresh PowerShell session in `deployments/docker/account` and the authorized local Docker context. Each fixture gets a unique project name and its own env file under the current user's local application data. This procedure never copies or writes the daily `.env`.
 
 For a **new** fixture only, choose the kind and verify its three ports are free. For a restart, skip creation and use the exact saved path instead.
 
 ```powershell
-# Run this once from deployments/docker/account-compose in PowerShell.
+# Run this once from deployments/docker/account in PowerShell.
 $fixtureKind = $null; $fixtureCompose = $null
 $newKind = 'issue36'  # choose 'issue36' or 'minimal' before running
 switch -CaseSensitive ($newKind) {
@@ -625,7 +625,7 @@ $fixtureRoot = Join-Path $env:LOCALAPPDATA 'ListingKit/account-fixtures'
 if ($record.Name -ne 'compose.env' -or $record.Directory.Parent.FullName -ne [IO.Path]::GetFullPath($fixtureRoot) -or $project -cnotmatch '^shuomi-(issue36|minimal)-[0-9a-f]{32}$') { throw 'Not an isolated account fixture file' }
 $selectedKind = $project.Split('-')[1]
 if (-not ([IO.File]::ReadAllLines($record.FullName) -ccontains "COMPOSE_PROJECT_NAME=$project")) { throw 'Project and fixture file do not match' }
-$selection = @('compose', '-p', $project, '--env-file', $record.FullName, '-f', 'docker-compose.yml')
+$selection = @('compose', '-p', $project, '--env-file', $record.FullName, '-f', 'base.yaml')
 if ($selectedKind -eq 'issue36') { $selection += @('-f', '../../../tools/dev/account-trials/docker-compose.issue36-trial.yml') }
 docker @selection config --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Fixture configuration did not validate' }

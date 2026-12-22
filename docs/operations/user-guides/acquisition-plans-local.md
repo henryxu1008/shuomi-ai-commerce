@@ -4,8 +4,8 @@
 
 依据：[Sourcing 冻结计划、规则与待适配合同](../../architecture/domains/sourcing/1688-acquisition-figma.md)。
 
-对已获授权的全新空项目，在 `deployments/docker/account-compose` 使用
-`sh ./compose-modules.sh --acquisition-plans start`。此选项同时启用已限定组织的 Chat，
+对已获授权的全新空项目，在 `deployments/docker` 使用
+`sh ./start.sh --acquisition-plans start`。此选项同时启用已限定组织的 Chat，
 需要自己的插件、组织名单和定版镜像。停止、重启均保留原选项、私密配置和卷。
 已有专项实例继续使用自己的准确发行版本，不以统一清单就地升级。
 

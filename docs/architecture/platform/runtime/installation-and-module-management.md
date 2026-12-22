@@ -25,7 +25,7 @@ Out of Scope：远程集群/生产部署平台、任意脚本/SQL/Compose编辑�
 
 ## 2. 已有能力和真实缺口
 
-- `deployments/docker/account-compose/{compose-modules,bootstrap,native-modules-init}.sh` 已有新空安装、固定模块顺序、私密状态和保留重启合同。bootstrap检测marker并拒绝给保留项目补装新空profile；native安装中断后原合同拒绝自动重放。**不能直接把这些命令加到现有实例的“启用”按钮上。**
+- `deployments/docker/start.sh`、`account/bootstrap.sh`、`modules/native-modules-init.sh`（后两项相对于 Docker 根目录） 已有新空安装、固定模块顺序、私密状态和保留重启合同。bootstrap检测marker并拒绝给保留项目补装新空profile；native安装中断后原合同拒绝自动重放。**不能直接把这些命令加到现有实例的“启用”按钮上。**
 - 各`cmd/*-schema-init`及原owner已批准的有界维护负责schema/grants；普通`current-application`只验证。已有新装与维护入口不一致时，界面显示真实阻碍，不复制DDL或给运行角色提升权限。
 - `internal/app/runtime/currentapplication.Config/LoadConfig`与各模块validate、既有HTTP装配、UI注入开关、原版本/receipt是现有部署依据。授权catalog是成员权限事实，不能用它推导模块已安装/已配置。
 - `scripts/build-listingkit-images.ps1`已有准确Git源码镜像receipt；Compose已有明确profile和保留操作入口。安装界面消费已准备且验证的版本，不自行构建一条旧镜像继承链。
@@ -60,7 +60,7 @@ Out of Scope：远程集群/生产部署平台、任意脚本/SQL/Compose编辑�
 
 “缺少模型”“缺少官方店铺”“缺运行权限”“未开启”“仅本地测试”分别显示。查看页面、检查本机依赖和预览不执行付费调用、真实取数、provider授权或发布。无法安全只读验证的外部能力保持待配置/待用户验证，不能用一次真实调用当隐式安装测试。
 
-检测只用严格配置解析、Docker元数据和原owner明确的只读验证端口；不得调用完整runtime.Run（会装配并启动worker）、Compose up、bootstrap或installer来“探测”。没有合格只读端口时显示待核实，不能以试运行补证。保留实例的完整私密overlay及其env/命令是准确调用依据，不能用会cd自身目录、固定读取.env和组合的compose-modules.sh替换。
+检测只用严格配置解析、Docker元数据和原owner明确的只读验证端口；不得调用完整runtime.Run（会装配并启动worker）、Compose up、bootstrap或installer来“探测”。没有合格只读端口时显示待核实，不能以试运行补证。保留实例的完整私密overlay及其env/命令是准确调用依据，不能用会cd自身目录、固定读取.env和组合的start.sh替换。
 
 ## 5. 两条完整操作路径
 

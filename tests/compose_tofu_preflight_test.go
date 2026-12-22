@@ -122,7 +122,7 @@ func newComposeTofuFixture(t *testing.T, profile string) composeTofuFixture {
 	t.Helper()
 	// Resolve the actual installer before the platform skip, even on Windows.
 	scriptPath := map[string]string{
-		"account":     "../deployments/docker/account-compose/tofu-init.sh",
+		"account":     "../deployments/docker/account/tofu-init.sh",
 		"acquisition": "../tools/dev/acquisition-compose/tofu-init.sh",
 		"referrals":   "../tools/dev/referrals-compose/tofu-init.sh",
 	}[profile]
@@ -185,7 +185,7 @@ case "$1" in
  *) exit 99 ;;
 esac
 `)
-	origin, err := filepath.Abs(filepath.Join("..", "deployments", "docker", "account-compose", "deployment-origins.sh"))
+	origin, err := filepath.Abs(filepath.Join("..", "deployments", "docker", "account", "deployment-origins.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

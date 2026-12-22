@@ -61,4 +61,8 @@ tools/dev/**/.env.*.local
 Thumbs.db
 
 # Private release image selection; leave examples and other deployments visible.
+deployments/docker/docker-compose.images.yml
+deployments/docker/.env
+# A previous layout may have left untracked private files in this checkout.
 deployments/docker/account-compose/docker-compose.images.yml
+deployments/docker/account-compose/.env

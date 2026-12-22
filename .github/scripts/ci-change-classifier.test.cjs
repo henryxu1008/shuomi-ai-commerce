@@ -79,7 +79,7 @@ test("approved CSV documentation inventories do not select unrelated runtime CI"
 
 test("the Docker index uses documentation checks without relaxing Compose and build checks", () => {
   assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md"]), classifyChangedPaths(["README.md"]));
-  const compose = "deployments/docker/account-compose/docker-compose.yml";
+  const compose = "deployments/docker/compose.yaml";
   assert.deepEqual(classifyChangedPaths(["deployments/docker/README.md", compose]), classifyChangedPaths([], { full: true }));
   for (const path of ["tools/dev/acquisition-compose/Dockerfile", "tools/dev/referrals-compose/init.sh",
     "tools/dev/zitadel/docker-compose.yml", "tools/dev/account-trials/docker-compose.source-media-trial.yml",

@@ -61,14 +61,18 @@ func runAccountComposeDatabaseNameValidation(t *testing.T, sh, installer, name s
 	for _, command := range []string{"mkdir", "cat", "psql"} {
 		writeAccountComposeExecutable(t, filepath.Join(bin, command), "#!/bin/sh\nprintf called > "+shellQuote(mutation)+"\necho 'provisioning sentinel' >&2\nexit 97\n")
 	}
-	source := filepath.Join("..", "deployments", "docker", "account-compose")
-	script, err := os.ReadFile(filepath.Join(source, installer))
+	source := filepath.Join("..", "deployments", "docker")
+	installerDir := "database"
+	if installer == "bootstrap.sh" {
+		installerDir = "account"
+	}
+	script, err := os.ReadFile(filepath.Join(source, installerDir, installer))
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The actual shared validation is copied beside this isolated script; no
 	// installer secret paths or real database services are available to the test.
-	validator := filepath.Join(source, "commercial-database-name.sh")
+	validator := filepath.Join(source, "database", "commercial-database-name.sh")
 	validation, err := os.ReadFile(validator)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +82,7 @@ func runAccountComposeDatabaseNameValidation(t *testing.T, sh, installer, name s
 		t.Fatal(err)
 	}
 	scriptPath := filepath.Join(root, installer)
-	originValidator, err := filepath.Abs(filepath.Join(source, "deployment-origins.sh"))
+	originValidator, err := filepath.Abs(filepath.Join(source, "account", "deployment-origins.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

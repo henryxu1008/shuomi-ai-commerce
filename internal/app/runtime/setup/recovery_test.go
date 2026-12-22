@@ -64,7 +64,7 @@ func TestRecoveryRechecksConditionsAfterBuildBeforeStarting(t *testing.T) {
 			require.NoError(t, e)
 			services := map[string]any{"current-application": map[string]any{"image": release.BackendImage}, "listingkit-ui": map[string]any{"image": release.UIImage}, "builder": map[string]any{"build": map[string]any{"context": filepath.ToSlash(source)}}}
 			if mode == "multiple-contexts" || mode == "outside-context" {
-				inside := filepath.Join(source, "deploy", "account-compose")
+				inside := filepath.Join(source, "deployments", "docker", "knowledge")
 				if mode == "outside-context" {
 					inside = filepath.Join(root, "outside")
 				}

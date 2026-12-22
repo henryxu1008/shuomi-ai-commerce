@@ -2,6 +2,8 @@
 
 本目录供已存在的 Docker 试用实例接入。Linux 容器入口和只读启动检查位于 [cmd/retained-entry](../../../cmd/retained-entry/)，两服务换版与回退事务位于本目录，验收放在 [tests/acceptance/retained](../../../tests/acceptance/retained/)。镜像构建仍沿用仓库的构建入口，现有实例的 Docker 连接、共享锁、版本回执、备份和私有配置由实例 adapter 管理。
 
+目录重组后，已登记的实例必须沿用记录的锁定 checkout、原 Compose 文件路径、原私有环境与镜像回执；不得改用新空项目的 [统一入口](../README.md) 进行重建或任意替换挂载路径。
+
 ## 容器入口
 
 从仓库根目录构建 Linux 入口。镜像的原有构建与初始化流程保持独立。

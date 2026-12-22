@@ -5,7 +5,7 @@ cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 usage() {
     printf '%s\n' \
-        'Usage: compose-modules.sh [options] {start|stop|status|check|-- <compose arguments>}' \
+        'Usage: start.sh [options] {start|stop|status|check|-- <compose arguments>}' \
         '  Services: [--chat | --acquisition-plans | --store-observations] [--public]' \
         '  Optional: [--sms-file | --sms-volume] [--personal-verification] [--enterprise-verification]' \
         '            [--chatwoot] [--local-tls-crl]' >&2
@@ -60,18 +60,18 @@ export ACCOUNT_CAPACITY_INPUT COMPOSE_PROFILES ACCOUNT_CHAT_SELECTED
 
 # These options change existing services, not standalone services that a profile could select.
 # Always use the same sequence for the release check and the final command.
-if test "$public" = 1; then set -- -f ../ingress/docker-compose.public-trial.yml "$@"; fi
-if test "$crl" = 1; then set -- -f ../ingress/docker-compose.local-tls-crl.yml "$@"; fi
-if test "$support" = 1; then set -- -f ../chatwoot/docker-compose.chatwoot.yml "$@"; fi
-if test "$enterprise" = 1; then set -- -f ../integrations/docker-compose.verification.yml "$@"; fi
-if test "$personal" = 1; then set -- -f ../integrations/docker-compose.personal-verification.yml "$@"; fi
+if test "$public" = 1; then set -- -f ingress/docker-compose.public-trial.yml "$@"; fi
+if test "$crl" = 1; then set -- -f ingress/docker-compose.local-tls-crl.yml "$@"; fi
+if test "$support" = 1; then set -- -f chatwoot/docker-compose.chatwoot.yml "$@"; fi
+if test "$enterprise" = 1; then set -- -f integrations/docker-compose.verification.yml "$@"; fi
+if test "$personal" = 1; then set -- -f integrations/docker-compose.personal-verification.yml "$@"; fi
 case "$sms" in
     file) export ACCOUNT_SMS_VOLUME_SUFFIX= ;;
     volume) export ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE= ;;
 esac
-if test -n "$sms"; then set -- -f ../integrations/docker-compose.sms.yml "$@"; fi
+if test -n "$sms"; then set -- -f integrations/docker-compose.sms.yml "$@"; fi
 if test "$depth" -gt 0; then set -- --profile "$ACCOUNT_CAPACITY_INPUT" "$@"; fi
-if test "$raw" = 1; then exec docker compose --env-file .env -f docker-compose.full.yml "$@"; fi
+if test "$raw" = 1; then exec docker compose --env-file .env -f compose.yaml "$@"; fi
 
 # Actual selected build services come from Compose, not a second list kept in shell.
 # Only config renders are allowed in the preflight. Do not resolve env_file values,
@@ -80,11 +80,11 @@ if test "$raw" = 1; then exec docker compose --env-file .env -f docker-compose.f
     unset DOCKER_CONTEXT
     DOCKER_HOST=tcp://127.0.0.1:1
     export DOCKER_HOST
-    docker compose --env-file .env -f docker-compose.full.yml "$@" config --no-env-resolution --format json &&
+    docker compose --env-file .env -f compose.yaml "$@" config --no-env-resolution --format json &&
     printf '\n@shuomi-next-model\n' &&
     docker compose --env-file .env --profile '*' -f docker-compose.images.yml config --no-normalize --no-consistency --no-env-resolution --format json 2>/dev/null &&
     printf '\n@shuomi-next-model\n' &&
-    docker compose --env-file .env -f docker-compose.full.yml "$@" -f docker-compose.images.yml config --no-env-resolution --format json 2>/dev/null &&
+    docker compose --env-file .env -f compose.yaml "$@" -f docker-compose.images.yml config --no-env-resolution --format json 2>/dev/null &&
     printf '\n@shuomi-models-complete\n'
 ) | node ./verify-release-images.cjs || exit 1
 
@@ -94,4 +94,4 @@ case "$action" in
     stop) set -- "$@" -f docker-compose.images.yml stop ;;
     status) set -- "$@" -f docker-compose.images.yml ps --all ;;
 esac
-exec docker compose --env-file .env -f docker-compose.full.yml "$@"
+exec docker compose --env-file .env -f compose.yaml "$@"

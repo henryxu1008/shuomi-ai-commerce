@@ -8,7 +8,7 @@ import (
 )
 
 func TestAccountComposeCommercialSchemaUsesGORMUniqueConstraintNames(t *testing.T) {
-	path := filepath.Join("..", "deployments/docker/referrals-compose/terraform/commercial-schema.sql")
+	path := filepath.Join("..", "deployments/docker/database/referrals/commercial-schema.sql")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("retired commercial DDL remains: %v", err)
 	}

@@ -213,11 +213,11 @@ func runAccountComposeRetainedStateBackfill(t *testing.T, sh string, state map[s
 	writeAccountComposeExecutable(t, filepath.Join(binDir, "tofu"), "#!/bin/sh\nprintf 'called' > "+shellQuote(tofuLog)+"\nexit 97\n")
 	writeAccountComposeExecutable(t, filepath.Join(binDir, "jq"), "#!/bin/sh\nstate_file=\nfor arg do state_file=$arg; done\nexec "+shellQuote(os.Args[0])+" -test.run=^TestAccountComposeStateJQMockHelper$ -- \"$@\" < \"$state_file\"\n")
 
-	script, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "tofu-init.sh"))
+	script, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account", "tofu-init.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	originValidator, err := filepath.Abs(filepath.Join("..", "deployments", "docker", "account-compose", "deployment-origins.sh"))
+	originValidator, err := filepath.Abs(filepath.Join("..", "deployments", "docker", "account", "deployment-origins.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

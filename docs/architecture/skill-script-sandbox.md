@@ -39,7 +39,7 @@
 | `internal/integration/persistence/agent/read_audit.go` | 调用结束后插入安全审计摘要 | 审计表不是 dispatch claim、执行结果库或原子重试凭证 |
 | `internal/app/httpapi/product_content_application.go`、`internal/product/contentagent` | 已有内容专用消费者、模型、validator、Run/Review 装配 | 只给明确注册的标题脚本消费者接线；不扩大所有 Agent 工具能力 |
 | `internal/integration/persistence/skill/use.go` | 准确版本、当前企业 activation/个人准入和锁定使用 fence | 沿现有 use gate；导入/复制权限与执行准入仍分开 |
-| `deployments/docker/account-compose/docker-compose.yml` 的 current-application/listingkit-ui/traefik | 均为 `network_mode: service:runtime-network`；现有 Traefik v3.6.8 使用 file provider | 同一 IP/loopback 不是后端专用身份；本次复用相同 Traefik 工具的私有实例和内置服务凭据校验，不把现有共享网络整体加入可信调用者 |
+| `deployments/docker/account/base.yaml` 的 current-application/listingkit-ui/traefik | 均为 `network_mode: service:runtime-network`；现有 Traefik v3.6.8 使用 file provider | 同一 IP/loopback 不是后端专用身份；本次复用相同 Traefik 工具的私有实例和内置服务凭据校验，不把现有共享网络整体加入可信调用者 |
 
 关键架构问题是：**现有文本材料、事后审计和固定工具网关，均不能直接承担任意远端代码执行。** 本设计通过固定无外部业务副作用的后处理缩小增量；不把现表改称通用脚本执行平台，也不为了接入 ADK 而重写现有 Run。
 
@@ -513,7 +513,7 @@ Legacy decision: **EXTRACT** 合格的当前 Registry、Run、Skill、配置/授
 
 ## 16. D-IT1 设计收敛记录（2026-11-14）
 
-用户要求明确后端专用入口的限制和验证、复用现有能力、不新增认证平台。本次新增只读证据为当前 Account Compose 的共享 namespace、Traefik v3.6.8/file provider 和官方 SDK Headers/HTTPClient；并核对准确版 Traefik BasicAuth 源码、TLS/entryPoint/流式配置。依据：[当前 Compose](../../deployments/docker/account-compose/docker-compose.yml)、[当前运行说明](../operations/docker/account-compose.md)、§3 官方资料。
+用户要求明确后端专用入口的限制和验证、复用现有能力、不新增认证平台。本次新增只读证据为当前 Account Compose 的共享 namespace、Traefik v3.6.8/file provider 和官方 SDK Headers/HTTPClient；并核对准确版 Traefik BasicAuth 源码、TLS/entryPoint/流式配置。依据：[当前 Compose](../../deployments/docker/account/base.yaml)、[当前运行说明](../operations/docker/account-compose.md)、§3 官方资料。
 
 据此将含糊的“受信管理链路”收敛为 §8.3.1–8.3.4：现有业务拓扑保留，沙箱宿主复用同工具的独立私有实例，外层 BasicAuth/TLS 区分共享 IP 的不同进程，回环绑定/INPUT 阻止 raw 服务绕行。这里的独立服务凭据只保护基础设施调用入口，不新增用户/租户 fact owner、认证平台或 API；原 Skill/use gate/Commerce/Run/Review 与 UNKNOWN 合同保持。
 
@@ -527,7 +527,7 @@ Legacy decision: **EXTRACT** 合格的当前 Registry、Run、Skill、配置/授
 
 | 复核重点 | 独立结论及证据 |
 | --- | --- |
-| 共享 namespace 调用者隔离（审查行 265、283、293–295） | 实际 app/UI/既有 Traefik 共用 runtime-network；设计没有以共享 IP 冒充后端身份，使用只挂载给后端的随机凭据 + TLS。BasicAuth 缺/错凭据即拒绝且不调用下游，同 IP 不自动获代理使用权；原 principal/use gate/业务授权 owner 不变。[当前 Compose](../../deployments/docker/account-compose/docker-compose.yml)、[BasicAuth 精确源码](https://github.com/traefik/traefik/blob/v3.6.8/pkg/middlewares/auth/basic_auth.go) |
+| 共享 namespace 调用者隔离（审查行 265、283、293–295） | 实际 app/UI/既有 Traefik 共用 runtime-network；设计没有以共享 IP 冒充后端身份，使用只挂载给后端的随机凭据 + TLS。BasicAuth 缺/错凭据即拒绝且不调用下游，同 IP 不自动获代理使用权；原 principal/use gate/业务授权 owner 不变。[当前 Compose](../../deployments/docker/account/base.yaml)、[BasicAuth 精确源码](https://github.com/traefik/traefik/blob/v3.6.8/pkg/middlewares/auth/basic_auth.go) |
 | raw 服务防绕行（审查行 274–279、296–301） | 私有 Traefik 监听应用侧 M:P，原 server 仅宿主 127.0.0.1:S；无 raw 发布、DNAT、IPv6/第二监听、公网或匿名备用路由。INPUT 对 raw S 拒绝非回环入接口，覆盖被路由为回环地址的包，任务规则先于宽泛 accept/ESTABLISHED。可信宿主中的 Traefik 可达宿主回环，业务容器 localhost 属另一 namespace；未发现设计中的绕行路径，实际监听/规则/可达性仍待验证 |
 | 两组凭据与 endpoint（审查行 276–287） | SDK Headers[Authorization] 与 APIKey 字段可并用，lifecycle/proxy 均受外层 BasicAuth；removeHeader 在转发前删除 Authorization，headerField 不开启，lifecycle Key 交给适用接口并由原 proxy 过滤。Domain=N:P、https、server.eip=https://N:P/v1 与保留 /v1 相容；固定 origin/TLS 校验/禁止跨 origin 重定向已覆盖，不需 SDK fork。[SDK 头接线](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.2.1/sdks/sandbox/go/config.go)、[endpoint 生成](https://github.com/opensandbox-group/OpenSandbox/blob/release-1.2.1/server/opensandbox_server/api/lifecycle.py) |
 | 失效、流式与实施验证（审查行 279、286–287、303–316） | entryPoint 默认 middleware/TLS 与文件失败拒绝相容；usersFile 读取失败会构造失败，空用户集合不能认证成功。SSE 复用原始流式转发，不启用 Buffering/Compress/Retry，故障不重 POST；最小验证已覆盖无/错凭据、合法调用、绕行、TLS/origin、换密/恢复与取消，无需新验证平台。[凭据文件加载](https://github.com/traefik/traefik/blob/v3.6.8/pkg/middlewares/auth/auth.go)、[entryPoint 合同](https://doc.traefik.io/traefik/v3.6/reference/install-configuration/entrypoints/)、[流式转发](https://doc.traefik.io/traefik/v3.6/reference/routing-configuration/http/load-balancing/service/) |

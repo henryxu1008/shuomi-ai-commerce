@@ -54,7 +54,7 @@ func TestEcoservicesRetainedInstallerRequiresOriginalManifestsAndPrivateKeys(t *
 			for _, name := range []string{"psql", "openssl", "ecoservices-schema-init"} {
 				writeAccountComposeExecutable(t, filepath.Join(root, "bin", name), "#!/bin/sh\nprintf called > "+shellQuote(mutation)+"\nexit 97\n")
 			}
-			input, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "retained-module-init.sh"))
+			input, err := os.ReadFile(filepath.Join("..", "deployments", "docker", "modules", "retained-module-init.sh"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +95,7 @@ func newModuleFixture(t *testing.T, source, entry string) moduleFixture {
 		t.Fatal("jq required for module acceptance")
 	}
 	f := moduleFixture{t: t, root: t.TempDir(), entry: entry}
-	raw, err := os.ReadFile(filepath.Join("..", "deployments/docker/account-compose", source))
+	raw, err := os.ReadFile(filepath.Join("..", "deployments/docker/modules", source))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -48,7 +48,7 @@ func newMoneyPostgresRuntime(t *testing.T) (context.Context, *gorm.DB, *Reposito
 	// Use the delivered canonical payment definition before AutoMigrate adds
 	// owner tables. The installer creates this table before the money owner;
 	// AutoMigrate-first would silently omit its business CHECK constraints.
-	schema, err := os.ReadFile("../../../../deployments/docker/referrals-compose/terraform/referral-economics-schema.sql")
+	schema, err := os.ReadFile("../../../../deployments/docker/database/referrals/referral-economics-schema.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

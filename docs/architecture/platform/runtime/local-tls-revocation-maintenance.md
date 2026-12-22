@@ -13,7 +13,7 @@ Status: IMPLEMENTATION_READY. Independent architecture review round 1 completed 
 
 硕米用户使用安装好的浏览器，经既有本机 HTTPS 入口访问店铺工作台。维护操作由部署操作者负责，不成为浏览器用户必须执行的脚本步骤。Refs [#965](https://github.com/qq550723504/shuomi-ai-commerce/issues/965)、[#954](https://github.com/qq550723504/shuomi-ai-commerce/issues/954)、[#956](https://github.com/qq550723504/shuomi-ai-commerce/pull/956)。用户已表示没有现成域名/可信证书方案；没有因此授权生成或安装任何真实凭据。
 
-当前证据：唯一一次正常 Schannel 请求在 HTTP 前报 `CRYPT_E_NO_REVOCATION_CHECK (0x80092012)`；公开叶证书没有 CDP/AIA，链仅叶与根。内部一次匿名 401 JSON PASS 不覆盖此问题。现有 `account-compose/bootstrap.sh` 用临时 CA 私钥一次签发并清理，缺少可复用签名状态及撤销发布。不得重新执行含 IAM/DB 初始化的 bootstrap 来维护 TLS。
+当前证据：唯一一次正常 Schannel 请求在 HTTP 前报 `CRYPT_E_NO_REVOCATION_CHECK (0x80092012)`；公开叶证书没有 CDP/AIA，链仅叶与根。内部一次匿名 401 JSON PASS 不覆盖此问题。现有 `account/bootstrap.sh` 用临时 CA 私钥一次签发并清理，缺少可复用签名状态及撤销发布。不得重新执行含 IAM/DB 初始化的 bootstrap 来维护 TLS。
 
 Must：维护入口独立；OpenSSL 原生 CA/CRL；签名状态与 serving 隔离；CRL 不经同一待验证 TLS 连接；失败/未知即停且留证；不改变身份/业务权限。Out of Scope：通用 PKI/OCSP、域名采购、自动续期 daemon、新服务/端口、IAM/DB、浏览器 UI、新登录协议、自动部署/信任安装、旧 CA 猜测性迁移。Figma N/A（无页面/交互改动）。
 

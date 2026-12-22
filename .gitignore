@@ -100,4 +100,6 @@ data/sds/
 config/*local*.yaml
 
 # Private release image selection; leave examples and other deployments visible.
+/deployments/docker/docker-compose.images.yml
+# Keep any untracked selection from an older source checkout private after switching revisions.
 /deployments/docker/account-compose/docker-compose.images.yml

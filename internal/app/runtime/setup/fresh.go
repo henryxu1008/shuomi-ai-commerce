@@ -45,6 +45,21 @@ func (d *Driver) freshFingerprint(ctx context.Context, r setupcontrol.Request) (
 	}
 	return hash(marshal([]any{id, r, d.release.SourceCommit})), nil
 }
+
+// The release source has one unified manifest and an internal base manifest.
+// This installer renders a private plan for an explicitly selected, empty
+// project; it does not read or use the daily launcher's local environment.
+func freshComposeFile(source, profile string) (string, error) {
+	switch profile {
+	case "base":
+		return filepath.Join(source, "deployments", "docker", "account", "base.yaml"), nil
+	case "unified":
+		return filepath.Join(source, "deployments", "docker", "compose.yaml"), nil
+	default:
+		return "", setupcontrol.ErrInvalid
+	}
+}
+
 func (d *Driver) prepareFresh(ctx context.Context, r setupcontrol.Request, dir string) (setupcontrol.Prepared, error) {
 	before, e := d.freshFingerprint(ctx, r)
 	if e != nil {
@@ -55,14 +70,11 @@ func (d *Driver) prepareFresh(ctx context.Context, r setupcontrol.Request, dir s
 		return setupcontrol.Prepared{}, e
 	}
 	origin := "https://localhost:" + strconv.Itoa(r.ApplicationPort)
-	files := []string{filepath.Join(d.source, "deployments/docker/account-compose/docker-compose.yml")}
-	names := []string{}
-	if r.Profile != "base" {
-		names = append(names, "knowledge", "data-services", "modules", "ecoservices", "storage-capacity")
+	composeSource, e := freshComposeFile(d.source, r.Profile)
+	if e != nil {
+		return setupcontrol.Prepared{}, e
 	}
-	for _, name := range names {
-		files = append(files, filepath.Join(d.source, "deployments/docker/account-compose/docker-compose."+name+".yml"))
-	}
+	files := []string{composeSource}
 	blocks := []string{}
 	pluginDirectory := r.ToolReleaseDirectory
 	if r.Profile != "base" {

@@ -264,7 +264,7 @@ jobs:
 
       - name: Validate local Account Compose configuration without starting services
         id: compose
-        run: docker compose --env-file deployments/docker/account-compose/.env.example -f deployments/docker/account-compose/docker-compose.yml config --quiet
+        run: docker compose --env-file deployments/docker/.env.example -f deployments/docker/account/base.yaml config --quiet
 
       - name: Build API image without push
         id: api_image

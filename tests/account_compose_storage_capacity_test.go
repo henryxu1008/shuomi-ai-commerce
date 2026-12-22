@@ -137,7 +137,7 @@ func TestCapacityStorageInstallerPinsTrustedIdentity(t *testing.T) {
 			}
 			mutation := filepath.Join(root, "capacity-policy-called")
 			writeAccountComposeExecutable(t, filepath.Join(root, "bin/mc"), "#!/bin/sh\ncase \"$1 $2\" in\n 'admin info') printf '%s\\n' '{\"info\":{\"deploymentID\":\""+knowledgeCapacityPin+"\"}}' ;;\n 'admin policy') case \"$5\" in *-capacity-read) printf 'policy\\n' >> "+shellQuote(mutation)+" ;; esac ;;\n 'alias set'|'ls --json'|'mb --ignore-existing'|'anonymous set'|'admin user') exit 0 ;;\n *) exit 99 ;;\nesac\n")
-			raw, err := os.ReadFile("../deployments/docker/account-compose/private-storage-init.sh")
+			raw, err := os.ReadFile("../deployments/docker/modules/private-storage-init.sh")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -189,7 +189,7 @@ func TestCapacityModuleEntrypointKeepsSelectedProfiles(t *testing.T) {
 	}
 	bin := t.TempDir()
 	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\nprintf '%s\\n' \"$ACCOUNT_CAPACITY_INPUT\" \"$@\"\n")
-	script, err := filepath.Abs("../deployments/docker/account-compose/compose-modules.sh")
+	script, err := filepath.Abs("../deployments/docker/start.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestCapacityModuleEntrypointKeepsSelectedProfiles(t *testing.T) {
 		if strings.Contains(tc.flags, "--public") {
 			layers++
 		}
-		if !strings.Contains(text, "-f\ndocker-compose.full.yml\n") || strings.Count(text, "\n-f\n") != layers {
+		if !strings.Contains(text, "-f\ncompose.yaml\n") || strings.Count(text, "\n-f\n") != layers {
 			t.Fatalf("unexpected Compose sources for %q: %s", tc.flags, text)
 		}
 		if !strings.HasPrefix(text, tc.input+"\n") || !strings.HasSuffix(text, "-f\nprivate-images.yml\nup\n--no-build\n-d\n--wait\n") {
@@ -227,15 +227,15 @@ func TestFullComposeShortcutsRequirePinnedRelease(t *testing.T) {
 		t.Skip("sh is required for the POSIX entrypoint")
 	}
 	dir, bin := t.TempDir(), t.TempDir()
-	b, err := os.ReadFile("../deployments/docker/account-compose/compose-modules.sh")
+	b, err := os.ReadFile("../deployments/docker/start.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeAccountComposeExecutable(t, filepath.Join(dir, "compose-modules.sh"), string(b))
+	writeAccountComposeExecutable(t, filepath.Join(dir, "start.sh"), string(b))
 	calls := filepath.Join(dir, "docker-invoked")
 	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\n: >"+shellQuote(filepath.ToSlash(calls))+"\nprintf '%s\\n' \"$@\"\n")
 	run := func(args ...string) (string, error) {
-		cmd := exec.Command("sh", append([]string{"./compose-modules.sh"}, args...)...)
+		cmd := exec.Command("sh", append([]string{"./start.sh"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_HOST=tcp://127.0.0.1:1")
 		out, err := cmd.CombinedOutput()
@@ -281,11 +281,11 @@ func TestCapacityBootstrapRejectsRetainedProfileDrift(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			source, err := filepath.Abs("../deployments/docker/account-compose")
+			source, err := filepath.Abs("../deployments/docker")
 			if err != nil {
 				t.Fatal(err)
 			}
-			input, err := os.ReadFile(filepath.Join(source, "bootstrap.sh"))
+			input, err := os.ReadFile(filepath.Join(source, "account", "bootstrap.sh"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,8 +293,8 @@ func TestCapacityBootstrapRejectsRetainedProfileDrift(t *testing.T) {
 			// This fixture never generates secrets or opens a database.
 			contents := strings.NewReplacer(
 				"state=/state", "state="+shellQuote(filepath.ToSlash(state)),
-				". /usr/local/lib/account-compose/commercial-database-name.sh", ". "+shellQuote(filepath.ToSlash(filepath.Join(source, "commercial-database-name.sh"))),
-				". /usr/local/lib/account-compose/deployment-origins.sh", ". "+shellQuote(filepath.ToSlash(filepath.Join(source, "deployment-origins.sh"))),
+				". /usr/local/lib/account-compose/commercial-database-name.sh", ". "+shellQuote(filepath.ToSlash(filepath.Join(source, "database", "commercial-database-name.sh"))),
+				". /usr/local/lib/account-compose/deployment-origins.sh", ". "+shellQuote(filepath.ToSlash(filepath.Join(source, "account", "deployment-origins.sh"))),
 				`account_pin_origins "$state" retained`, "echo retained-profile-accepted; exit 0",
 			).Replace(string(input))
 			script := filepath.Join(root, "bootstrap.sh")
@@ -324,7 +324,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("Docker Compose is required for rendering")
 	}
-	root := filepath.Join(t.TempDir(), "account-compose")
+	root := filepath.Join(t.TempDir(), "docker")
 	copyFullComposeTestFiles(t, root)
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("COMPOSE_PROFILES=store-observations\nACCOUNT_CHAT_SELECTED=1\nACCOUNT_CAPACITY_INPUT=not-a-module\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 		`CHAT_ALLOWED_ORGANIZATION_IDS=["org-fixture"]`, "ACCOUNT_PUBLIC_APPLICATION_ORIGIN=https://trial.example.test", "ACCOUNT_PUBLIC_APPLICATION_HOST=trial.example.test",
 		"ACCOUNT_PUBLIC_IDENTITY_ORIGIN=https://auth.example.test", "ACCOUNT_PUBLIC_IDENTITY_HOST=auth.example.test")
 	t.Run("reject-unknown-direct-input", func(t *testing.T) {
-		cmd := exec.Command("docker", "compose", "-f", "docker-compose.full.yml", "config", "--quiet")
+		cmd := exec.Command("docker", "compose", "-f", "compose.yaml", "config", "--quiet")
 		cmd.Dir, cmd.Env = root, env
 		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not-a-module") {
 			t.Fatalf("expected the unknown capacity source to be rejected, got %v: %s", err, out)
@@ -345,7 +345,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	})
 	t.Run("explicit-organizations-on-every-opt-in", func(t *testing.T) {
 		for _, flag := range []string{"", "--chat", "--acquisition-plans", "--store-observations"} {
-			args := []string{"./compose-modules.sh"}
+			args := []string{"./start.sh"}
 			if flag != "" {
 				args = append(args, flag)
 			}
@@ -365,7 +365,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 		for _, public := range []bool{false, true} {
 			for _, pinned := range []bool{false, true} {
 				t.Run(input+map[bool]string{false: "/local", true: "/public"}[public]+map[bool]string{false: "/source", true: "/pinned"}[pinned], func(t *testing.T) {
-					args := []string{"./compose-modules.sh"}
+					args := []string{"./start.sh"}
 					if depth > 0 {
 						args = append(args, "--"+input)
 					}
@@ -500,7 +500,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 
 func capacityFixtureScript(t *testing.T, root, name string, dirs []string) string {
 	t.Helper()
-	input, err := os.ReadFile(filepath.Join("..", "deployments/docker/account-compose", name))
+	input, err := os.ReadFile(filepath.Join("..", "deployments/docker/modules", name))
 	if err != nil {
 		t.Fatal(err)
 	}

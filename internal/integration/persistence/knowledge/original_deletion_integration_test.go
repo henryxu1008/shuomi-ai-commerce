@@ -141,7 +141,7 @@ func fixturePolicy(t *testing.T, ctx context.Context, admin *madmin.AdminClient,
 	t.Helper()
 	require.NoError(t, admin.AddUser(ctx, id, "fixture-"+id+"-password"))
 	for _, name := range policies {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deployments", "docker", "account-compose", name+"-policy.json"))
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deployments", "docker", "knowledge", name+"-policy.json"))
 		require.NoError(t, err)
 		require.NoError(t, admin.AddCannedPolicy(ctx, name, data))
 	}

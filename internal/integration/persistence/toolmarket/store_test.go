@@ -54,7 +54,7 @@ func TestCompleteDemandFilesAreAtomicPrivateAndUsableByRuntimeRole(t *testing.T)
 	require.NoError(t, db.Exec("DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='tool_market_runtime') THEN CREATE ROLE tool_market_runtime LOGIN PASSWORD 'isolated-test-only'; END IF; END $$").Error)
 	// Exercise the actual fresh-install serving grants, so this test cannot hide
 	// a missing bootstrap permission behind a richer hand-written test role.
-	bootstrap, err := os.ReadFile("../../../../deployments/docker/account-compose/native-modules-init.sh")
+	bootstrap, err := os.ReadFile("../../../../deployments/docker/modules/native-modules-init.sh")
 	require.NoError(t, err)
 	_, block, ok := strings.Cut(strings.ReplaceAll(string(bootstrap), "\r\n", "\n"), "psql -X -v ON_ERROR_STOP=1 -d tool_market <<'SQL'\n")
 	require.True(t, ok)

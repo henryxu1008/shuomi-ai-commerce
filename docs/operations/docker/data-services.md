@@ -53,11 +53,11 @@ part of startup.
 ## Start and retain
 
 For a **new, empty** full installation follow [modules.md](modules.md) for the
-private environment, free loopback ports, plugin and pinned release. Run in `deployments/docker/account-compose`:
+private environment, free loopback ports, plugin and pinned release. Run in `deployments/docker`:
 
 ```sh
-sh ./compose-modules.sh start
-sh ./compose-modules.sh status
+sh ./start.sh start
+sh ./start.sh status
 ```
 
 A historical data-services-only project keeps its original source, images and command; do not use the new full entry to expand it.
@@ -82,8 +82,8 @@ Resource consumers remain registered alongside Amazon; the existing recovery
 loop owns settlement recovery.
 
 ```sh
-sh ./compose-modules.sh stop
-sh ./compose-modules.sh start
+sh ./start.sh stop
+sh ./start.sh start
 ```
 
 Keep the same project, environment, source and overlays on every restart. Stop

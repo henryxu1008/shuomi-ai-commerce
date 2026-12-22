@@ -35,7 +35,7 @@ func TestStoreObservationsRetainedInitializerIdentityAndRepeat(t *testing.T) {
 			write("secrets/store-owner/store-owner-password", "synthetic-test-password")
 			calls := filepath.Join(root, "owner-calls")
 			writeAccountComposeExecutable(t, filepath.Join(root, "bin", "store-center-schema-init"), "#!/bin/sh\ntest \"$1\" = -config || exit 97\nif test \"$3\" = -observations-verify; then test ! -f "+shellQuote(filepath.Join(root, "revoked"))+"; exit $?; fi\ntest \"$3\" = -observations-only || exit 97\nprintf 'called\\n' >> "+shellQuote(calls)+"\n")
-			input, e := os.ReadFile(filepath.Join("..", "deployments", "docker", "account-compose", "store-observations-init.sh"))
+			input, e := os.ReadFile(filepath.Join("..", "deployments", "docker", "modules", "store-observations-init.sh"))
 			if e != nil {
 				t.Fatal(e)
 			}

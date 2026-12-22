@@ -2,10 +2,10 @@
 
 设计依据：[生态服务资质运行边界](../../architecture/ecoservices-qualification-runtime.md)，已独立准入。它在现有统一程序后安装新的空 Ecoservices owner，不导入旧模拟试用的数据，也不重装 Product/native owners。
 
-新空项目按 [统一启动说明](modules.md) 准备好私有配置和已定版镜像后，在 `deployments/docker/account-compose` 运行：
+新空项目按 [统一启动说明](modules.md) 准备好私有配置和已定版镜像后，在 `deployments/docker` 运行：
 
 ```sh
-sh ./compose-modules.sh start
+sh ./start.sh start
 ```
 
 非支付生态服务已包含在日常清单中，无需再叠加文件。已保留的旧实例继续使用自己的发行版本、原镜像及所有原卷，不要套用新入口升级。首次安装拒绝同名数据库或中断记录；重启保留已验证配置与密钥。不要删 marker、重新 seed 或执行 `down -v`。

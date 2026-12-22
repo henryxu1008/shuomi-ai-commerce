@@ -70,7 +70,7 @@ func TestCommercialReadinessWorkflowCollectsPinnedReleaseEvidence(t *testing.T) 
 		scriptCommand("build"),
 		"deployments/docker/Dockerfile.product-listing-api",
 		"deployments/docker/Dockerfile.listingkit-ui",
-		"docker compose --env-file deployments/docker/account-compose/.env.example -f deployments/docker/account-compose/docker-compose.yml config --quiet",
+		"docker compose --env-file deployments/docker/.env.example -f deployments/docker/account/base.yaml config --quiet",
 		"actions/upload-artifact@v4",
 		"if: ${{ always() }}",
 	} {
