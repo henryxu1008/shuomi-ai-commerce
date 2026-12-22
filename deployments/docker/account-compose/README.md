@@ -14,6 +14,14 @@ change this environment, its configuration, or its data.
 Optional ZITADEL/Tencent SMS delivery configuration and the remaining local
 provider connection prerequisite are documented in [sms.md](sms.md).
 
+## 我的供应链可选装配
+
+Account Compose 默认不启用供应链，也不会在启动或重启时初始化 Asset 数据库。需要启用时，由目标专用 Asset 库的维护者预建 `supply_asset_runtime` 角色，再从仓库根目录手动运行 [`cmd/supply-asset-init`](../../../cmd/supply-asset-init/main.go)。
+
+`-dsn-file` 使用私有绝对路径，指向该库的本机连接配置；`-confirm-database` 必须与实际库名一致。只有首次安装全新空库才加 `-install-empty-schema`；已有合格 schema 仅补运行权限时省略。
+
+[PowerShell 命令示例及完整启停步骤](../../../docs/operations/my-supply-chain-shein.md#初始化与正常启动)（含 Product、Asset、Store 的准备顺序）。
+
 ## Local Login HTTP header budget (#539)
 
 This local Compose starts ZITADEL Login with a **32 KiB** HTTP header limit.
@@ -173,9 +181,10 @@ AI points and settles observed input/output usage using the frozen rates. Unknow
 calls retain their original hold and are never redispatched by recovery. Actual
 Tokens remain visible as usage audit, separate from point consumption.
 
-The prior controlled image trial overlay below depends on the retired subscription
-fixture and is historical; it is not a startup path for this new batch. Real SHEIN
-connection remains unavailable until an approved application is configured. Real
+Account Compose does not start image generation. For the supported workflow, see
+[Product Image Agent setup](../../../docs/operations/product-image-agent.md), including
+model pricing, the enterprise's permissions and private worker configuration.
+Real SHEIN connection remains unavailable until an approved application is configured. Real
 provider calls and payment acceptance are not implied by local tests.
 
 
@@ -454,11 +463,10 @@ the authorized trial is ready. Design and frozen boundary:
 
 The standard local stack has **one application PostgreSQL instance**
 (`business-db`, private `127.0.0.1:5433`) and **one independent ZITADEL instance**
-(`identity-db`, private `127.0.0.1:5432`). The six application databases remain
-separate databases, not schemas in one database. The base stack initializes the
-first four; the existing image overlay initializes Product acquisition and
-ImageAgent in the other two. Creating those two empty databases does not enable
-their application features.
+(`identity-db`, private `127.0.0.1:5432`). The application databases remain
+separate databases, not schemas in one database. Creating the Product acquisition
+and ImageAgent databases and roles does not initialize their workflows or enable
+them in the application.
 
 | Module / fact owner | Tables (all in `public`) | Logical database | Runtime role | Separate application pool / maximum connections | Instance |
 | --- | --- | --- | --- | --- | --- |
@@ -478,7 +486,8 @@ role. Existing startup permission checks remain authoritative. Installed metadat
 tables are `goose_source_account_registry_version` and
 `goose_account_profile_version` in source_accounts. These are schema-owner-only.
 The new commercial initializer does not install subscription, Token allocation
-or Store quota tables. The optional old image trial table list above is historical.
+or Store quota tables. The ImageAgent row describes historical table ownership,
+not a list of features enabled by this Compose project.
 
 Pool sizes are bounded by each explicit runtime manifest. The server retains PostgreSQL's existing 100-connection limit. No shared pool,
 cross-database transaction, FDW, or dblink is introduced. In particular, Money
@@ -486,7 +495,7 @@ remains in `referrals` and orders/resources in commercial: existing owner calls,
 idempotency receipts and recovery retain their original transaction boundaries.
 
 `business-db-init.sh` uses the official PostgreSQL empty-PGDATA initialization
-hook to create the six databases and roles and revoke PUBLIC CONNECT/TEMP.
+hook to create the application databases and roles and revoke PUBLIC CONNECT/TEMP.
 Both PostgreSQL instances explicitly use SCRAM on TCP, including loopback;
 the shared network namespace must never turn `127.0.0.1` into passwordless trust.
 Only this cluster bootstrap uses `business_cluster_admin`; its credential is
@@ -518,7 +527,7 @@ upgrade/migration command for retained multi-instance projects. Their containers
 volumes and original checkout remain in place; operate them with that checkout.
 The new bootstrap refuses their old state instead of rewriting connections.
 
-All seven application databases persist in `${COMPOSE_PROJECT_NAME}-business-db`;
+The application databases persist in `${COMPOSE_PROJECT_NAME}-business-db`;
 ZITADEL persists in `${COMPOSE_PROJECT_NAME}-identity-db`. Stop/restart commands
 below retain both plus all project-specific credentials. The application
 databases now share PostgreSQL restart, resource, WAL and physical backup/recovery
@@ -528,101 +537,20 @@ backup/migration platform or recovery of an old project's data is added.
 See PostgreSQL's [database hierarchy](https://www.postgresql.org/docs/17/manage-ag-overview.html)
 and [database privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
-For a new project with all six schemas initialized by the overlay, the narrow
-PostgreSQL permission regression uses actual TCP connections and rolled-back
-DDL probes. It checks all 14 schema/runtime roles, wrong passwords, cross-database
-CONNECT, role escalation, and commercial reader/owner separation:
+On a new, isolated project with the schemas, roles and credentials required by
+[the PostgreSQL permission check](../../../scripts/tests/account-compose-postgres-permissions.sh),
+run the following from this directory. The check uses actual TCP connections and
+rolled-back DDL to test wrong passwords, cross-database CONNECT, role escalation
+and commercial owner separation:
 
 ```powershell
 docker compose --env-file .env cp ../../../scripts/tests/account-compose-postgres-permissions.sh business-db:/tmp/permissions.sh
 docker compose --env-file .env exec -T business-db sh /tmp/permissions.sh
 ```
 
-The four-database base mode does not satisfy this six-schema test's prerequisites.
-It is not a test of external identity, payment or image-generation acceptance.
+This checks database permissions, not external identity, payment or image generation.
 
-## Opt-in #487 image trial overlay (infrastructure preparation only)
-
-`docker-compose.image-agent.yml` is a separate, isolated local trial overlay;
-the default account-center Compose does not enable ImageAgent, expose MinIO, or
-change its database roles. Use a **new** Compose project and unused loopback
-identity/application/mail ports. The commercial database name must contain
-`trial` or `isolated`. On the first initialization only, set
-`ACCOUNT_ISOLATED_TRIAL_CATALOG=ISOLATED_TRIAL_ONLY`; unset it on restarts. The
-base schema initializer refuses to re-provision that catalog, while the image
-initializer has its own one-shot marker and never re-runs migrations on restart.
-
-From this directory, after setting `COMPOSE_PROJECT_NAME`,
-`ACCOUNT_IDENTITY_PORT`, `ACCOUNT_APPLICATION_PORT`, `ACCOUNT_MAIL_PORT`, and
-`ACCOUNT_COMMERCIAL_DATABASE` to unique trial values:
-
-```powershell
-$env:ACCOUNT_ISOLATED_TRIAL_CATALOG = 'ISOLATED_TRIAL_ONLY'
-docker compose -f docker-compose.yml -f docker-compose.image-agent.yml up -d --build image-trial-worker current-application
-Remove-Item Env:ACCOUNT_ISOLATED_TRIAL_CATALOG
-docker compose -f docker-compose.yml -f docker-compose.image-agent.yml ps --all
-```
-
-This command prepares isolated infrastructure, health checks and persistent
-storage only; it does not enable a usable image-generation workflow. Current
-main-image candidates and Start return `503 IMAGE_UNAVAILABLE` with the overlay's
-absent image price. The approved implementation uses enterprise AI points and
-an administrator-configured member UTC monthly limit, not token allocation.
-The overlay therefore cannot validate new generation,
-the complete generation-to-human-approval flow, or canonical generation accounting.
-Existing saved-run reads and exact approval-receipt recovery remain available
-under their original authorization checks; they do not reopen new generation.
-
-The backend-only command does not start `listingkit-ui`, and the #487 main-image
-UI remains pending its exact Figma node. Product/browser and image-quality
-acceptance remain unavailable. The local Python OpenAI-protocol stub's
-deterministic white 2×2 PNG is not image-quality evidence. Its seven-token Review
-usage belongs only to historical Review tests, not the current one-edit,
-zero-Extract, zero-model-Review flow or its generation metering. The retired
-subscription catalog and Token allocation are no longer installed or checked.
-Image dispatch requires the current explicit price and member point limit.
-No paid or external AI key is installed.
-
-For a separately authorized configured runtime, the current manifest's
-`imageAgent.generation.priceVersion` and `pointsPerImage` must match the worker's
-`imageagent.generation` configuration. Neither has a default. An incomplete
-price or a missing verified commercial owner pool fails closed. This admits
-the HTTP operation, not proof of worker health or provider readiness: the worker
-still resolves the exact scoped GRSAI `gpt-image-2.5` credential/route and atomically
-reserves member-limit and enterprise points before its unique dispatch. Do not
-enable this overlay by adding a sample price or treating its old stub as that route.
-
-The current API connects to the dedicated ImageAgent owner database as
-`image_agent_runtime`, with the existing Start/Get/Approve database privileges;
-these privileges alone do not enable the unpriced HTTP Start route. The
-organization-v1 worker connects to the same database as
-`image_agent_worker_runtime`, with exactly its 16 current tables' required
-read/insert/update privileges; startup verifies and refuses extra privileges.
-The retired Token/review pool is absent. The explicit
-`commercialOwnerDatabase` pool uses `commercial_owner_runtime` for image AI point
-reservations, original-month counters and settlement; neither uses a schema-owner
-role. Startup verifies the existing resource owner's exact required rights,
-including its two member-limit tables, without granting or migrating them.
-Only the worker-secret volume carries MinIO credentials; the API cannot read
-it. All new PostgreSQL, Temporal and MinIO volumes are project-named and
-persist across stop/restart. `image-trial-init` grants roles only after owner
-schema installation; ordinary app/worker start verifies permissions and never
-grants or migrates.
-
-The only anonymous storage route is HTTPS localhost GET/HEAD for the immutable
-`image-agent/public/` prefix, using the existing local CA. MinIO grants only
-GetObject on that prefix; staging/recovery objects, listing and writes are not
-public. Source/1688 URLs and arbitrary provider downloads keep the original
-public-URL SSRF checks. An exact generated-image URL is accepted only when
-derived from a verified durable manifest/key. This trial does not make output
-URLs generally public-network-safe or authorize production deployment.
-
-To restart without deleting the volumes, leave the catalog flag unset and run
-the same `docker compose -f ... -f ... up -d` command. The independent image
-initializer verifies the stored manifest and MinIO policy; an interrupted first
-initialization fails closed instead of auto-repairing a partially created DB.
-Use `stop`, not `down -v`, to retain trial data. Destruction or cleanup of a
-retained project is a separate decision.
+## Local account endpoints
 
 This is a fresh, isolated local instance for the confirmed “我的账户” scope.
 It reuses the existing current-application, ZITADEL Login V2, Auth.js/BFF,

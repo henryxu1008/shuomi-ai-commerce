@@ -15,7 +15,8 @@ import time
 from urllib.parse import quote, urlencode
 
 ROOT=Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent))
+REPO=ROOT.parents[2]
+sys.path.insert(0, str(REPO/"deployments"/"docker"/"retained"))
 from version_pair import PairChange, ROLES, OFF, ON, MissingContainer, normalized_mounts, require, read
 
 DEST="/opt/retained"
@@ -389,14 +390,13 @@ def prepare_inputs(args,stage):
     for f in ("daemon.sh","policy.json"):
         shutil.copyfile(ROOT/f,stage/f)
     env={**os.environ,"GOOS":"linux","GOARCH":"amd64","CGO_ENABLED":"0","GOPROXY":"off"}
-    repo=ROOT.parents[3]
     for name,package in (
         ("retained-entry","./deployments/docker/retained/entry"),
-        ("bridge","./deployments/docker/retained/integration/bridge"),
-        ("server","./deployments/docker/retained/integration/server"),
+        ("bridge","./tests/acceptance/retained/bridge"),
+        ("server","./tests/acceptance/retained/server"),
     ):
         subprocess.run(["go","build","-mod=readonly","-trimpath","-o",str(stage/name),package],
-                       env=env,cwd=repo,check=True,timeout=180)
+                       env=env,cwd=REPO,check=True,timeout=180)
     args.base=identify_image(args.engine_image,reject_volumes=True)
     identify_image(args.fixture_image)
     host("image","save","--output",str(stage/"fixture-image.tar"),args.fixture_image,timeout=120)

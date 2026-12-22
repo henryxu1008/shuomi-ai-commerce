@@ -39,8 +39,6 @@ COPY cmd/organization-membership-schema-init ./cmd/organization-membership-schem
 COPY cmd/source-account-registry-schema-init ./cmd/source-account-registry-schema-init
 COPY cmd/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate
 COPY cmd/product-acquisition-init ./cmd/product-acquisition-init
-COPY cmd/image-agent-schema-init ./cmd/image-agent-schema-init
-COPY cmd/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
 COPY internal ./internal
 
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -59,9 +57,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/organization-membership-schema-init ./cmd/organization-membership-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/source-account-registry-schema-init ./cmd/source-account-registry-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-schema-init ./cmd/image-agent-schema-init && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/image-agent-temporal-worker ./cmd/image-agent-temporal-worker
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init
 
 FROM alpine:3.22 AS runtime
 RUN apk add --no-cache ca-certificates tzdata
@@ -140,19 +136,6 @@ FROM alpine:3.22 AS market-research-schema-tool
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=market-research-schema-builder /out/market-research-schema-init /usr/local/bin/market-research-schema-init
 ENTRYPOINT ["/usr/local/bin/market-research-schema-init"]
-
-FROM schema-init AS image-trial-init
-COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init
-COPY --from=go-builder /out/image-agent-schema-init /usr/local/bin/image-agent-schema-init
-COPY --from=quay.io/minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727 /usr/bin/mc /usr/local/bin/mc
-COPY --chmod=0755 deployments/docker/account-compose/image-trial-init.sh /usr/local/bin/image-trial-init
-COPY deployments/docker/account-compose/image-trial-public-policy.json /etc/image-trial-public-policy.json
-ENTRYPOINT ["/usr/local/bin/image-trial-init"]
-
-FROM alpine:3.22 AS image-trial-worker
-RUN apk add --no-cache ca-certificates tzdata
-COPY --from=go-builder /out/image-agent-temporal-worker /usr/local/bin/image-agent-temporal-worker
-ENTRYPOINT ["/usr/local/bin/image-agent-temporal-worker"]
 
 # The existing pinned Go SDK installs its matching driver and browser at build
 # time. The serving container never downloads or installs browser dependencies.

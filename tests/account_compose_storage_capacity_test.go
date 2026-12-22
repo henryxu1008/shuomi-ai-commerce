@@ -168,45 +168,33 @@ func TestCapacityStorageInstallerPinsTrustedIdentity(t *testing.T) {
 }
 
 func TestCapacityModuleEntrypointKeepsSelectedLayers(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX deployment fixture")
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is required for the POSIX deployment entrypoint")
 	}
-	root := t.TempDir()
-	bin := filepath.Join(root, "bin")
-	if err := os.Mkdir(bin, 0700); err != nil {
-		t.Fatal(err)
-	}
-	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	bin := t.TempDir()
+	writeAccountComposeExecutable(t, filepath.Join(bin, "docker"), "#!/bin/sh\nprintf '%s\\n' \"$ACCOUNT_CAPACITY_INPUT\" \"$@\"\n")
 	script, err := filepath.Abs("../deployments/docker/account-compose/compose-modules.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, options := range [][]string{nil, {"--chat"}, {"--public"}, {"--chat", "--public"}, {"--acquisition-plans"}, {"--store-observations", "--public"}} {
-		args := append([]string{script}, options...)
-		args = append(args, "--", "up", "--no-build", "-d", "--wait")
+	for _, tc := range []struct {
+		flags string
+		input string
+	}{
+		{"", "ecoservices"}, {"--chat", "chat"}, {"--acquisition-plans --chat", "acquisition-plans"},
+		{"--store-observations --public --acquisition-plans --chat", "store-observations"},
+	} {
+		args := append([]string{filepath.ToSlash(script)}, strings.Fields(tc.flags)...)
+		args = append(args, "--", "-f", "private-images.yml", "up", "--no-build", "-d", "--wait")
 		cmd := exec.Command("sh", args...)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_HOST=tcp://127.0.0.1:1", "ACCOUNT_CAPACITY_INPUT=not-a-module")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("module entrypoint: %v %s", err, out)
 		}
 		text := string(out)
-		for _, layer := range []string{"knowledge", "data-services", "modules", "ecoservices", "storage-capacity"} {
-			if !strings.Contains(text, "docker-compose."+layer+".yml\n") {
-				t.Fatalf("missing %s layer", layer)
-			}
-		}
-		if !strings.HasSuffix(text, "up\n--no-build\n-d\n--wait\n") {
-			t.Fatal("Compose arguments changed")
-		}
-		if strings.Contains(strings.Join(options, " "), "--chat") && !strings.Contains(text, "docker-compose.chat.yml\n-f\ndocker-compose.storage-capacity-chat.yml\n") {
-			t.Fatal("Chat bypasses final capacity assembly")
-		}
-		if strings.Contains(strings.Join(options, " "), "--acquisition-plans") && !strings.Contains(text, "docker-compose.acquisition-plans.yml\n-f\ndocker-compose.storage-capacity-acquisition-plans.yml\n") {
-			t.Fatal("Acquisition plans bypass final capacity assembly")
-		}
-		if strings.Contains(strings.Join(options, " "), "--store-observations") && !strings.Contains(text, "docker-compose.store-observations.yml\n-f\ndocker-compose.storage-capacity-store-observations.yml\n") {
-			t.Fatal("Store observations bypass final capacity assembly")
+		if !strings.HasPrefix(text, tc.input+"\n") || !strings.HasSuffix(text, "-f\nprivate-images.yml\nup\n--no-build\n-d\n--wait\n") {
+			t.Fatalf("wrong selected input or forwarded release/command arguments for %q: %s", tc.flags, text)
 		}
 	}
 }
@@ -269,8 +257,8 @@ func TestCapacityBootstrapRejectsRetainedProfileDrift(t *testing.T) {
 }
 
 func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX entrypoint; effective Compose also checked directly on Windows")
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is required for the POSIX deployment entrypoint")
 	}
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("Docker Compose is required for rendering")
@@ -284,7 +272,7 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files = append(files, filepath.Join(source, "compose-modules.sh"))
+	files = append(files, filepath.Join(source, "compose-modules.sh"), filepath.Join(source, "capacity-inputs.yml"))
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -297,73 +285,104 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".env"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ option, input, dependency string }{
-		{"", "ecoservices-runtime", "ecoservices-storage-init"}, {"--chat", "chat-runtime", "chat-init"},
-		{"--acquisition-plans", "acquisition-plans-runtime", "acquisition-plans-init"}, {"--store-observations", "store-observations-runtime", "store-observations-init"},
-	} {
-		t.Run(tc.input, func(t *testing.T) {
-			args := []string{filepath.Join(root, "compose-modules.sh")}
-			if tc.option != "" {
-				args = append(args, tc.option)
-			}
-			args = append(args, "--public", "--", "config", "--format", "json")
-			cmd := exec.Command("sh", args...)
-			cmd.Env = append(os.Environ(), "COMPOSE_PROJECT_NAME=capacity-render-fixture", "ACCOUNT_IDENTITY_PORT=29443", "ACCOUNT_APPLICATION_PORT=29444", "ACCOUNT_MAIL_PORT=29425", "ACCOUNT_TOOL_RELEASE_DIRECTORY="+root, `CHAT_ALLOWED_ORGANIZATION_IDS=["org-fixture"]`, "ACCOUNT_PUBLIC_APPLICATION_ORIGIN=https://trial.example.test", "ACCOUNT_PUBLIC_IDENTITY_ORIGIN=https://auth.example.test", "ACCOUNT_PUBLIC_APPLICATION_HOST=trial.example.test", "ACCOUNT_PUBLIC_IDENTITY_HOST=auth.example.test")
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("effective Compose rendering: %v", err)
-			}
-			var document struct {
-				Services map[string]struct {
-					Command     []string
-					NetworkMode string `json:"network_mode"`
-					Environment map[string]string
-					Volumes     []struct {
-						Source, Target string
-						ReadOnly       bool `json:"read_only"`
-					}
-					DependsOn map[string]any `json:"depends_on"`
+	env := append(os.Environ(), "DOCKER_HOST=tcp://127.0.0.1:1", "ACCOUNT_CAPACITY_INPUT=not-a-module", "COMPOSE_PROJECT_NAME=capacity-render-fixture",
+		"ACCOUNT_IDENTITY_PORT=29443", "ACCOUNT_APPLICATION_PORT=29444", "ACCOUNT_MAIL_PORT=29425", "ACCOUNT_TOOL_RELEASE_DIRECTORY="+root,
+		`CHAT_ALLOWED_ORGANIZATION_IDS=["org-fixture"]`, "ACCOUNT_PUBLIC_APPLICATION_ORIGIN=https://trial.example.test", "ACCOUNT_PUBLIC_APPLICATION_HOST=trial.example.test",
+		"ACCOUNT_PUBLIC_IDENTITY_ORIGIN=https://auth.example.test", "ACCOUNT_PUBLIC_IDENTITY_HOST=auth.example.test")
+	t.Run("reject-unknown-direct-input", func(t *testing.T) {
+		cmd := exec.Command("docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.knowledge.yml", "-f", "docker-compose.data-services.yml", "-f", "docker-compose.modules.yml", "-f", "docker-compose.ecoservices.yml", "-f", "docker-compose.storage-capacity.yml", "config", "--quiet")
+		cmd.Dir, cmd.Env = root, env
+		if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not-a-module") {
+			t.Fatalf("expected the unknown capacity source to be rejected, got %v: %s", err, out)
+		}
+	})
+	for depth, input := range []string{"ecoservices", "chat", "acquisition-plans", "store-observations"} {
+		for _, public := range []bool{false, true} {
+			t.Run(input+map[bool]string{false: "/local", true: "/public"}[public], func(t *testing.T) {
+				args := []string{"./compose-modules.sh"}
+				if depth > 0 {
+					args = append(args, "--"+input)
 				}
-			}
-			if err := json.Unmarshal(out, &document); err != nil {
-				t.Fatal(err)
-			}
-			app, init := document.Services["current-application"], document.Services["storage-capacity-init"]
-			if strings.Join(app.Command, " ") != "-config /private/storage-capacity/current-application.json" {
-				t.Fatal("application bypasses capacity manifest")
-			}
-			if init.NetworkMode != "none" || init.DependsOn[tc.dependency] == nil {
-				t.Fatal("configuration publishes before its original initializer completes")
-			}
-			inputs := 0
-			for _, mount := range init.Volumes {
-				if mount.Target == "/base" {
-					inputs++
-					if mount.Source != tc.input || !mount.ReadOnly {
-						t.Fatal("wrong final module input")
+				if public {
+					args = append(args, "--public")
+				}
+				args = append(args, "--", "config", "--format", "json")
+				cmd := exec.Command("sh", args...)
+				cmd.Dir = root
+				cmd.Env = env
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("effective Compose rendering: %v", err)
+				}
+				var document struct {
+					Services map[string]struct {
+						Command     []string
+						NetworkMode string `json:"network_mode"`
+						Environment map[string]string
+						Volumes     []struct {
+							Source, Target string
+							ReadOnly       bool `json:"read_only"`
+						}
+						DependsOn map[string]struct {
+							Condition string
+							Required  *bool
+						} `json:"depends_on"`
 					}
 				}
-				if strings.Contains(mount.Source, "secret") {
-					t.Fatal("capacity configuration received administrative secrets")
+				if err := json.Unmarshal(out, &document); err != nil {
+					t.Fatal(err)
 				}
-			}
-			if inputs != 1 {
-				t.Fatal("ambiguous final input")
-			}
-			if document.Services["bootstrap"].Environment["ACCOUNT_STORAGE_CAPACITY_ENABLED"] != "1" {
-				t.Fatal("capacity profile is not pinned")
-			}
-			for _, name := range []string{"knowledge-storage-init", "ecoservices-storage-init"} {
-				if document.Services[name].Environment["ACCOUNT_STORAGE_CAPACITY_ENABLED"] != "1" {
-					t.Fatal("capacity IAM initializer disabled")
+				app, init := document.Services["current-application"], document.Services["storage-capacity-init"]
+				if strings.Join(app.Command, " ") != "-config /private/storage-capacity/current-application.json" {
+					t.Fatal("application bypasses capacity manifest")
 				}
-			}
-			for _, flag := range []string{"LISTINGKIT_KNOWLEDGE_ENABLED", "LISTINGKIT_DATA_SERVICES_ENABLED", "LISTINGKIT_TOOL_MARKET_ENABLED", "LISTINGKIT_REPORT_CENTER_ENABLED", "LISTINGKIT_NOTIFICATION_CENTER_ENABLED", "LISTINGKIT_ECOSERVICES_ENABLED"} {
-				if document.Services["listingkit-ui"].Environment[flag] != "true" {
-					t.Fatalf("module flag lost: %s", flag)
+				if init.NetworkMode != "none" || len(init.DependsOn) != 2+depth {
+					t.Fatal("capacity initializer must stay offline and wait for exactly the selected producers")
 				}
-			}
-		})
+				stages := []string{"chat-init", "acquisition-plans-init", "store-observations-init"}
+				for _, name := range append([]string{"knowledge-storage-init", "ecoservices-storage-init"}, stages[:depth]...) {
+					if dep := init.DependsOn[name]; dep.Condition != "service_completed_successfully" || (dep.Required != nil && !*dep.Required) {
+						t.Fatalf("not waiting for successful completion of %s", name)
+					}
+				}
+				for _, name := range stages[depth:] {
+					if _, exists := document.Services[name]; exists {
+						t.Fatalf("unselected producer started: %s", name)
+					}
+				}
+				if exposed := document.Services["bootstrap"].Environment["ACCOUNT_PUBLIC_TRIAL"] == "1"; exposed != public {
+					t.Fatal("public origin boundary changed")
+				}
+				inputs := 0
+				for _, mount := range init.Volumes {
+					if mount.Target == "/base" {
+						inputs++
+						if mount.Source != input+"-runtime" || !mount.ReadOnly {
+							t.Fatal("wrong final module input")
+						}
+					}
+					if strings.Contains(mount.Source, "secret") {
+						t.Fatal("capacity configuration received administrative secrets")
+					}
+				}
+				if inputs != 1 {
+					t.Fatal("ambiguous final input")
+				}
+				if document.Services["bootstrap"].Environment["ACCOUNT_STORAGE_CAPACITY_ENABLED"] != "1" {
+					t.Fatal("capacity profile is not pinned")
+				}
+				for _, name := range []string{"knowledge-storage-init", "ecoservices-storage-init"} {
+					if document.Services[name].Environment["ACCOUNT_STORAGE_CAPACITY_ENABLED"] != "1" {
+						t.Fatal("capacity IAM initializer disabled")
+					}
+				}
+				for _, flag := range []string{"LISTINGKIT_KNOWLEDGE_ENABLED", "LISTINGKIT_DATA_SERVICES_ENABLED", "LISTINGKIT_TOOL_MARKET_ENABLED", "LISTINGKIT_REPORT_CENTER_ENABLED", "LISTINGKIT_NOTIFICATION_CENTER_ENABLED", "LISTINGKIT_ECOSERVICES_ENABLED"} {
+					if document.Services["listingkit-ui"].Environment[flag] != "true" {
+						t.Fatalf("module flag lost: %s", flag)
+					}
+				}
+			})
+		}
 	}
 }
 

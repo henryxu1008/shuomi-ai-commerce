@@ -1,0 +1,19 @@
+# Imported by storage-capacity-init; these are not runnable services.
+# Keep the selected producer's private volume read-only and wait for its chain.
+services:
+ ecoservices:
+  volumes: [ecoservices-runtime:/base:ro]
+ chat:
+  volumes: [chat-runtime:/base:ro]
+  depends_on: &after-chat
+   chat-init: {condition: service_completed_successfully}
+ acquisition-plans:
+  volumes: [acquisition-plans-runtime:/base:ro]
+  depends_on: &after-acquisition
+   <<: *after-chat
+   acquisition-plans-init: {condition: service_completed_successfully}
+ store-observations:
+  volumes: [store-observations-runtime:/base:ro]
+  depends_on:
+   <<: *after-acquisition
+   store-observations-init: {condition: service_completed_successfully}

@@ -1,6 +1,6 @@
 # 保留 Docker 实例的启动与换版
 
-本目录供已存在的 Docker 试用实例接入。它包含 Linux 容器入口、只读启动检查、两服务换版与回退事务和隔离测试。镜像构建仍沿用仓库的构建入口，现有实例的 Docker 连接、共享锁、版本回执、备份和私有配置由实例 adapter 管理。
+本目录供已存在的 Docker 试用实例接入。它包含 Linux 容器入口、只读启动检查、两服务换版与回退事务及随代码维护的测试。镜像构建仍沿用仓库的构建入口，现有实例的 Docker 连接、共享锁、版本回执、备份和私有配置由实例 adapter 管理。
 
 ## 容器入口
 
@@ -19,7 +19,7 @@ go build -trimpath -o retained-entry ./deployments/docker/retained/entry
 /opt/retained/entry -config /opt/retained/policy.json -profile frontend -- /original/entrypoint original-arguments
 ~~~
 
-策略使用 JSON。测试使用的最小策略见 [合成健康检查](integration/policy.json)。实际地址和应用配置在私有实例中填写。
+策略使用 JSON。测试使用的最小策略见 [合成健康检查](../../../tests/acceptance/retained/policy.json)。实际地址和应用配置在私有实例中填写。
 
 - `profiles` 下每个 profile 是有序的 `checks`。`http` 需要 `url` 和预期 `status`。健康探测使用 GET、限制到私网或回环地址，保持 TLS 证书校验。HTTP 重定向会失败，探测绕过代理并拒绝连接公共地址。前端 profile 指向后端的实际就绪端点，即使 Docker 同时拉起两个容器，前端也会等后端可用。
 - `postgres` 需要回环 `address` 和 `database`。仅核对服务是否接受 PostgreSQL 启动交换，入口不提交凭据。
@@ -42,7 +42,7 @@ go build -trimpath -o retained-entry ./deployments/docker/retained/entry
 ## 验证
 
 ~~~powershell
-go test ./deployments/docker/retained/...
+go test ./deployments/docker/retained/... ./tests/acceptance/retained/...
 python -B -m unittest discover -s deployments/docker/retained -p 'test_*.py'
 go test -tags integration ./deployments/docker/retained/entry -run '^Test(ListingAttempt|PreparationBatch|ImageSlot)StartupGuardPostgres$'
 ~~~
@@ -52,7 +52,7 @@ PostgreSQL 测试使用独立临时容器，验证刊登终态、已取消准备
 真正的冷启动试验使用无外网的独立内层 Docker 守护进程。显式传入本机 Docker context、和本机 Engine 版本一致的 Linux 工具目录、已缓存的 glibc 镜像和测试镜像。工具目录需要 `docker`、`dockerd`、`containerd`、`containerd-shim-runc-v2`、`runc`、`docker-init` 和 `docker-proxy`。在 Docker Desktop 上可以从已经安装的同版本 ISO 提取这些文件。依赖可以从本机 Go 缓存构建，试验不会拉取镜像或触碰现役实例。
 
 ~~~powershell
-python -B deployments/docker/retained/integration/cold.py --context <local-context> --engine-tools <tools-dir> --engine-image <cached-glibc-image> --fixture-image <cached-Alpine-image> --evidence <new-directory>
+python -B tests/acceptance/retained/cold.py --context <local-context> --engine-tools <tools-dir> --engine-image <cached-glibc-image> --fixture-image <cached-Alpine-image> --evidence <new-directory>
 ~~~
 
 试验外层需要运行内层 Engine 的权限，但不挂载宿主 Docker socket，容器网络关闭。脚本比对内外 Engine 身份，每次写入只允许指定的合成试验目标。用同一事务测试健康失败回退、未确认活动阻断回退，以及新镜像继承入口和数据卷。只重启内层 Engine，核对只有新现役实例恢复，且后端未就绪时前端业务进程不会启动。主机实例不会被启停。

@@ -46,16 +46,20 @@ entrypoint, environment and mounts selected by these layers. Never use `down -v`
 The entrypoint does not create `.env`, run acceptance fixtures, perform provider
 calls, publish images, or authorize deployment by itself.
 
-For direct Docker Compose use (including PowerShell), append
-`-f docker-compose.storage-capacity.yml` after the Ecoservices layer. If selecting
-Chat, append its original layer and then `docker-compose.storage-capacity-chat.yml`.
-These companion layers select the final source manifest and dependency, so a later
-module cannot silently replace the metered configuration. Explicit
-`--acquisition-plans` and `--store-observations` options likewise compose their
-original layers plus capacity companions; the latter implies acquisition plans
-and Chat. They remain opt-in and retain their original installation authority,
-provider restrictions and preparation-only behavior. Do not append an unhandled
-manifest-producing layer after these files.
+The entrypoint selects the read-only input in [capacity-inputs.yml](capacity-inputs.yml)
+from the module flags. `--store-observations` implies acquisition plans and Chat;
+`--acquisition-plans` implies Chat. The capacity initializer must wait for every
+selected producer to finish successfully. It always publishes the backend's final
+manifest. These options retain their original installation authority, provider
+restrictions and preparation-only behavior.
+
+For direct Compose (including PowerShell), start with the five layers through
+Ecoservices. Append the selected module layers in order (Chat, acquisition plans,
+Store observations), then `docker-compose.storage-capacity.yml`, then optional
+public and private image-only overrides. Set `ACCOUNT_CAPACITY_INPUT` to the last
+selected producer: `ecoservices` (default), `chat`, `acquisition-plans` or
+`store-observations`. Never append a manifest-producing layer after capacity.
+Existing retained installations keep their original release and complete file set.
 
 ## Installation and retention
 
@@ -96,11 +100,11 @@ check, not business or provider acceptance.
 | --- | --- |
 | Identity, membership, roles, referrals, Commercial/Money, account audit | Base installer and original restricted pools are wired; normal native login/grants remain required. Online wallet payment and external invitation mail still need their actual provider setup. Mailpit is private capture only. |
 | Knowledge | Original schema, Tika and private objects are wired; capacity identity/policy/flag were missing and are now composed. No official Knowledge catalog is fabricated. |
-| Collections, acquisition and Data Services | Original shared Product installer, bounded roles, Temporal and matched browser remain wired. Optional scheduled acquisition has its own explicit layer and final-manifest companion. No acquisition request runs during installation. |
+| Collections, acquisition and Data Services | Original shared Product installer, bounded roles, Temporal and matched browser remain wired. Optional scheduled acquisition has its own explicit layer and selected final-manifest input. No acquisition request runs during installation. |
 | Projects, Report reads, tools, notifications, Agent configuration/customization, Cockpit | Native installers/manifest fields and current consumers are wired. Tool packaging still requires the exact deployment receiver. Saving a new title report needs the existing same-instance Product Review configuration; this composition does not invent it. |
 | Ecoservices | Non-payment owner and private object dependency are wired; its missing capacity identity/read policy is now included. Merchant/payment/settlement execution remains unconfigured. Qualification evidence is excluded from capacity under its original contract. |
-| Chat | Optional conversation-only installer is wired. Its replacement manifest previously could bypass a final capacity overlay; the companion explicitly feeds Chat output into capacity assembly. Model execution still needs admitted credentials, scope, price and budget. |
-| Store observations | Separate opt-in preparation layer, now with an explicit entrypoint and capacity companion. It reports provider unconfigured and admits no real product/order synchronization. |
+| Chat | Optional conversation-only installer is wired. Its replacement manifest previously could bypass a final capacity overlay; the entrypoint explicitly feeds Chat output into capacity assembly. Model execution still needs admitted credentials, scope, price and budget. |
+| Store observations | Separate opt-in preparation layer, now with an explicit entrypoint and matching capacity input. It reports provider unconfigured and admits no real product/order synchronization. |
 | Source-media/product images and full image Agent | No qualified public storage/Asset/model/worker configuration is supplied by this unified profile. The separate local-only source/image trials cannot be reused as public deployment. Not enabled by the capacity flag. |
 | Store sync, fulfillment, Supply Chain, POD, SMS | Require their existing official applications, channel/merchant credentials, Asset/Temporal or SMS setup. No automatic enabling, fabricated credentials or external calls. |
 
