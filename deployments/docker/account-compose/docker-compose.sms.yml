@@ -1,10 +1,16 @@
-# Optional existing ZITADEL/Tencent SMS adapter. Does not activate a provider.
+# Optional ZITADEL/Tencent adapter. --sms-file and --sms-volume are mutually exclusive.
+# The only SMS volume in this project is sms-secrets; other suffixes resolve to undefined resources.
+# Selecting both (or neither) is invalid; no provider is created or activated.
 services:
   current-application:
     environment:
       ZITADEL_SMS_CONFIG_FILE: /private/notifications/zitadel-sms.json
     volumes:
-      - type: bind
-        source: ${ZITADEL_SMS_CONFIG_HOST_FILE:?absolute private SMS configuration file required}
-        target: /private/notifications/zitadel-sms.json
+      - type: "${ZITADEL_SMS_CONFIG_HOST_FILE:+bind}${ACCOUNT_SMS_VOLUME_SUFFIX:+volume}"
+        source: "${ZITADEL_SMS_CONFIG_HOST_FILE:-sms-${ACCOUNT_SMS_VOLUME_SUFFIX:?provide the approved SMS file or select --sms-volume}}"
+        target: "/private/notifications${ZITADEL_SMS_CONFIG_HOST_FILE:+/zitadel-sms.json}"
         read_only: true
+volumes:
+  sms-secrets:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:?authorized isolated account-center project required}-sms-secrets

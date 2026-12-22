@@ -246,7 +246,7 @@ func TestFullComposeShortcutsRequirePinnedRelease(t *testing.T) {
 			t.Fatalf("%s must fail before invoking Docker without the private release: %v %s", action, err, out)
 		}
 	}
-	for _, args := range [][]string{{"up", "-d"}, {"start", "current-application"}, {"--chat", "up", "-d"}, {"--public", "stop", "one"}, {"ps"}, {"check", "--quiet"}, {"--"}, {}} {
+	for _, args := range [][]string{{"up", "-d"}, {"start", "current-application"}, {"--chat", "up", "-d"}, {"--public", "stop", "one"}, {"--sms-file", "--sms-volume", "check"}, {"--sms-volume", "--sms-file", "--", "config"}, {"--sms", "check"}, {"ps"}, {"check", "--quiet"}, {"--"}, {}} {
 		if out, err := run(args...); err == nil || !strings.Contains(out, "Usage:") || strings.Contains(out, "--env-file") {
 			t.Fatalf("bare/invalid arguments must fail with usage and zero Docker calls: %v %v %s", args, err, out)
 		}

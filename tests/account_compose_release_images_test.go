@@ -16,7 +16,7 @@ func copyFullComposeTestFiles(t *testing.T, root string) {
 	// Do not enumerate a real deployment directory: it may have a private image
 	// selection, credentials and env files unrelated to this test.
 	source := filepath.Join("..", "deployments/docker/account-compose")
-	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "docker-compose.public-trial.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
+	for _, name := range []string{".env.example", "docker-compose.yml", "docker-compose.full.yml", "docker-compose.public-trial.yml", "docker-compose.sms.yml", "docker-compose.verification.yml", "docker-compose.personal-verification.yml", "docker-compose.chatwoot.yml", "docker-compose.local-tls-crl.yml", "account-volume-names.yml", "module-wiring.yml", "compose-modules.sh", "verify-release-images.cjs"} {
 		data, err := os.ReadFile(filepath.Join(source, name))
 		if err != nil {
 			t.Fatal(err)
@@ -194,6 +194,9 @@ func TestFullComposeReleaseImageGate(t *testing.T) {
 		})
 	}
 	write(basePins)
+	if out, e := run("--sms-volume", "check"); e != nil {
+		t.Fatalf("release must be checked against the same SMS-volume graph as startup: %v %s", e, out)
+	}
 	if out, e := run("--store-observations", "start"); e == nil || !strings.Contains(out, "Missing release image") {
 		t.Fatalf("opt-in accepted a core-only release: %v %s", e, out)
 	}

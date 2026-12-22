@@ -4,18 +4,35 @@ set -eu
 cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 usage() {
-    echo 'Usage: compose-modules.sh [--chat | --acquisition-plans | --store-observations] [--public] {start|stop|status|check|-- <compose arguments>}' >&2
+    printf '%s\n' \
+        'Usage: compose-modules.sh [options] {start|stop|status|check|-- <compose arguments>}' \
+        '  Services: [--chat | --acquisition-plans | --store-observations] [--public]' \
+        '  Optional: [--sms-file | --sms-volume] [--personal-verification] [--enterprise-verification]' \
+        '            [--chatwoot] [--local-tls-crl]' >&2
     exit 2
 }
 depth=0
 raw=0
 public=0
+sms=
+personal=0
+enterprise=0
+support=0
+crl=0
 while test "$#" -gt 0; do
     case "$1" in
         --chat) test "$depth" -ge 1 || depth=1 ;;
         --acquisition-plans) test "$depth" -ge 2 || depth=2 ;;
         --store-observations) depth=3 ;;
         --public) public=1 ;;
+        --sms-file|--sms-volume)
+            mode=${1#--sms-}
+            test -z "$sms" || test "$sms" = "$mode" || { echo 'Choose only one SMS source: --sms-file or --sms-volume.' >&2; usage; }
+            sms=$mode ;;
+        --personal-verification) personal=1 ;;
+        --enterprise-verification) enterprise=1 ;;
+        --chatwoot) support=1 ;;
+        --local-tls-crl) crl=1 ;;
         --) raw=1; shift; break ;;
         *) break ;;
     esac
@@ -41,7 +58,18 @@ if test "$depth" -gt 0; then ACCOUNT_CHAT_SELECTED=1; fi
 COMPOSE_PROFILES=
 export ACCOUNT_CAPACITY_INPUT COMPOSE_PROFILES ACCOUNT_CHAT_SELECTED
 
+# These options change existing services, not standalone services that a profile could select.
+# Always use the same sequence for the release check and the final command.
 if test "$public" = 1; then set -- -f docker-compose.public-trial.yml "$@"; fi
+if test "$crl" = 1; then set -- -f docker-compose.local-tls-crl.yml "$@"; fi
+if test "$support" = 1; then set -- -f docker-compose.chatwoot.yml "$@"; fi
+if test "$enterprise" = 1; then set -- -f docker-compose.verification.yml "$@"; fi
+if test "$personal" = 1; then set -- -f docker-compose.personal-verification.yml "$@"; fi
+case "$sms" in
+    file) export ACCOUNT_SMS_VOLUME_SUFFIX= ;;
+    volume) export ACCOUNT_SMS_VOLUME_SUFFIX=secrets ZITADEL_SMS_CONFIG_HOST_FILE= ;;
+esac
+if test -n "$sms"; then set -- -f docker-compose.sms.yml "$@"; fi
 if test "$depth" -gt 0; then set -- --profile "$ACCOUNT_CAPACITY_INPUT" "$@"; fi
 if test "$raw" = 1; then exec docker compose --env-file .env -f docker-compose.full.yml "$@"; fi
 

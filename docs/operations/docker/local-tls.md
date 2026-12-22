@@ -27,7 +27,7 @@ Refs [#965](https://github.com/qq550723504/shuomi-ai-commerce/issues/965)；[冻
 
 1. 核对准确 target/端口/既有根的全部消费者、新根信任切换范围及中断预算。旧 bootstrap 的 CA key 已按原脚本清理，不寻找或假设能重新签旧 CA。
 2. 按批准路径准备新 state 和 release。保留旧证书/配置/卷；不得把整个 state 挂给任何 serving 容器。新根的信任安装、应用 trust bundle、服务证书替换分别获得批准。
-3. `public/root.crl` 必须先存在。`docker-compose.local-tls-crl.yml` 只给原 listingkit-ui 增加只读公开目录 bind；`create_host_path:false` 防止错误路径隐式创建。该 override 未加入默认启动脚本。
+3. `public/root.crl` 必须先存在。`docker-compose.local-tls-crl.yml` 只给原 listingkit-ui 增加只读公开目录 bind；`create_host_path:false` 防止错误路径隐式创建。全功能实例仅在明确加 `--local-tls-crl` 时挂载（先用 `sh ./compose-modules.sh --local-tls-crl check` 校验）；不会代做下一步路由或信任变更。
 4. 将 `traefik-local-tls-crl.fragment.yml` 的唯一 router/middleware **合并**进准确当前 dynamic file，不能用 fragment 替换全文件。保留所有原 router/service/middleware/TLS；没有新的 service 定义。业务仍为 HTTPS，只有 localhost 的精确 GET/HEAD CRL 路径允许 HTTP。现有 file-provider watch=false，需要单独批准准确一次加载/重启。
 5. 单独核对实际 CRL 获取、有效期和正常 Windows Schannel HTTPS 的状态/头/正文/退出码。任何异常或未知立即停止留证，不自动重试/回退。内部 401 或本 PR CI 不能代替外部入口验证。
 
