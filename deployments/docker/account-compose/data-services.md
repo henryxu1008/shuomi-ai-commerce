@@ -52,15 +52,15 @@ part of startup.
 
 ## Start and retain
 
-Use the base README's new-project port checks, private login handoff and normal
-TLS setup. Set a fresh project name and three free ports in a private `.env`.
-Always include both files for this project:
+For a **new, empty** full installation follow [modules.md](modules.md) for the
+private environment, free loopback ports, plugin and pinned release. Run in the account-compose directory:
 
-```powershell
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.data-services.yml up -d --build --wait
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.data-services.yml --profile acceptance run --rm acceptance-fixture
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.data-services.yml ps --all
+```sh
+sh ./compose-modules.sh start
+sh ./compose-modules.sh status
 ```
+
+A historical data-services-only project keeps its original source, images and command; do not use the new full entry to expand it.
 
 Report actual startup and normal-login evidence separately from developer checks
 and business acceptance. Missing installed schema, grants, IAM, browser paths or
@@ -81,9 +81,9 @@ pool. Temporal uses this project's persistent volume. Original Product and Store
 Resource consumers remain registered alongside Amazon; the existing recovery
 loop owns settlement recovery.
 
-```powershell
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.data-services.yml stop
-docker compose --env-file .env -f docker-compose.yml -f docker-compose.data-services.yml up -d --no-build --wait
+```sh
+sh ./compose-modules.sh stop
+sh ./compose-modules.sh start
 ```
 
 Keep the same project, environment, source and overlays on every restart. Stop

@@ -13,19 +13,16 @@
 
 ## 启动与入口
 
-沿用 [账户中心启动说明](README.md) 中的环境变量、独立端口、首次初始化和登录方式。
-必须使用新的空 Compose project，同时加载两个文件：
+对全新的空项目，按 [统一启动说明](modules.md) 在私有 `.env` 设置独立项目名、三个空闲端口和插件目录，准备同一发行版本的镜像。在账户 Compose 目录运行：
 
-```powershell
-$env:COMPOSE_PROJECT_NAME = "knowledge-v1-local"
-$env:ACCOUNT_IDENTITY_PORT = "29441"
-$env:ACCOUNT_APPLICATION_PORT = "29442"
-$env:ACCOUNT_MAIL_PORT = "29443"
-docker compose -f deployments/docker/account-compose/docker-compose.yml -f deployments/docker/account-compose/docker-compose.knowledge.yml up -d --build
+```sh
+sh ./compose-modules.sh start
 ```
 
+知识库已包含在统一安装中。旧的知识库专项实例继续使用原固定版本、私密配置与卷，不要改成新清单。
+
 首次启动会生成私密凭据。按账户中心 README 的方式取得初始登录凭据；不要将卷中的密码复制到 Issue、PR 或聊天。
-登录后在当前企业打开 `https://localhost:29442/workbench/ai/knowledge`。
+登录后在当前企业打开配置的应用地址下的 `/workbench/ai/knowledge`。
 MinIO / mc 从[官方 MinIO Release](https://github.com/minio/minio/releases/tag/RELEASE.2025-04-22T22-12-26Z)和
 [官方 mc Release](https://github.com/minio/mc/releases/tag/RELEASE.2025-04-16T18-13-26Z)的固定二进制构建，
 Dockerfile 校验各架构已固定的官方 SHA256；首次构建需要访问 GitHub Release，提供 amd64 / arm64。
@@ -64,15 +61,7 @@ Dockerfile 校验各架构已固定的官方 SHA256；首次构建需要访问 G
 - 企业切换时清空旧企业数据、请求与预览。结果不确定的写操作先用原键收敛后才能切换企业。
 - 打开详情每 5 秒同步知识库与资料状态，其他管理员的改名/停用会反映在页面；停用后移除正文预览、替换等操作。启用原文件删除时，满足资格的已停用资料仍可显示原文件管理。
 
-停止/重启保留资料与凭据：
-
-```powershell
-docker compose -f deployments/docker/account-compose/docker-compose.yml -f deployments/docker/account-compose/docker-compose.knowledge.yml stop
-docker compose -f deployments/docker/account-compose/docker-compose.yml -f deployments/docker/account-compose/docker-compose.knowledge.yml up -d
-```
-
-保留项目须继续使用相同 overlay。现有未启用知识库的项目不能就地追加该 schema/凭据；请创建新的空项目。
-此启动命令不授权部署或改动现有共享实例。卷删除与停止是不同操作。
+对按统一入口新装的项目，在同一目录运行 `sh ./compose-modules.sh stop` / `sh ./compose-modules.sh start`；如启用过可选功能，沿用原选项。停止不会删除资料或凭据。现有未启用知识库的实例不能就地追加 schema；这里不授权改动共享实例或卷。
 
 ## 原文件删除 V1 的启用条件
 

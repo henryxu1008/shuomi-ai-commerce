@@ -40,8 +40,8 @@ Refs #576、#588。入口为当前 Console 的 `/workbench/ai/chat` 和 `/workbe
 逻辑库中的 `ai_workbench` schema 和独立 `ai_workbench_runtime` 连接池。
 模型发送、方案确认和任务操作均返回不可用，且不创建执行收据或调用 provider。
 
-已接入统一 Compose 的内部试用实例，在原 base、knowledge、data-services、modules、
-ecoservices 五层之后加 `docker-compose.chat.yml`。私密 env 中显式提供
+对新建且已批准的空项目，在 `deployments/docker/account-compose` 使用
+`sh ./compose-modules.sh --chat start`；已有实例保留原发行版本。私密 env 中显式提供
 `CHAT_ALLOWED_ORGANIZATION_IDS='["已授权试用企业ID"]'`，使用包含
 `ai-workbench-schema-init` 的 schema-init image。首次启动只安装原空 schema 和
 限定 runtime role；发现已有 schema/role 或中断 marker 时停止，不覆盖或重置。

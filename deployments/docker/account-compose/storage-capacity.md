@@ -33,32 +33,30 @@ Leave unselected services out of the image overlay; an image entry itself adds
 that service to Compose. Keep source bind paths from the same selected release.
 
 ```sh
-sh ./compose-modules.sh -- -f docker-compose.images.yml up -d --no-build --wait
-# Optional model-free conversations; requires CHAT_ALLOWED_ORGANIZATION_IDS.
-sh ./compose-modules.sh --chat -- -f docker-compose.images.yml up -d --no-build --wait
-# Add --public for the fixed HTTPS origins described in public-trial.md.
-sh ./compose-modules.sh --chat --public -- -f docker-compose.images.yml up -d --no-build --wait
+sh ./compose-modules.sh start
+# Optional authorized model-free conversations; requires CHAT_ALLOWED_ORGANIZATION_IDS.
+sh ./compose-modules.sh --chat start
+# Only with explicit public origin authorization (see public-trial.md).
+sh ./compose-modules.sh --chat --public start
 ```
 
-Use the **same options** for `config --quiet`, `ps`, `stop`, and
-`up -d --no-build --wait`. Image-only release overrides must retain the command,
+Reuse the same flags with `status`, `stop`, `check` and `start`. Image-only release overrides must retain the command,
 entrypoint, environment and mounts selected by these layers. Never use `down -v`.
 The entrypoint does not create `.env`, run acceptance fixtures, perform provider
 calls, publish images, or authorize deployment by itself.
 
-The entrypoint selects the read-only input in [capacity-inputs.yml](capacity-inputs.yml)
+The entrypoint selects the read-only input in [module-wiring.yml](module-wiring.yml)
 from the module flags. `--store-observations` implies acquisition plans and Chat;
 `--acquisition-plans` implies Chat. The capacity initializer must wait for every
 selected producer to finish successfully. It always publishes the backend's final
 manifest. These options retain their original installation authority, provider
 restrictions and preparation-only behavior.
 
-For direct Compose (including PowerShell), start with the five layers through
-Ecoservices. Append the selected module layers in order (Chat, acquisition plans,
-Store observations), then `docker-compose.storage-capacity.yml`, then optional
-public and private image-only overrides. Set `ACCOUNT_CAPACITY_INPUT` to the last
-selected producer: `ecoservices` (default), `chat`, `acquisition-plans` or
-`store-observations`. Never append a manifest-producing layer after capacity.
+Use the same entry from POSIX or Windows Git Bash. The daily command selects
+`docker-compose.full.yml`, then (only when requested) the public origin and the private pinned-image override.
+Native Compose profiles select optional services. The wrapper also selects the matching
+private manifest and app/UI wiring, so do not enable optional profiles through `COMPOSE_PROFILES` or raw `--profile`.
+For an authorized custom override, use `sh ./compose-modules.sh [authorized flags] -- -f /path/to/private-images.yml config --quiet`.
 Existing retained installations keep their original release and complete file set.
 
 ## Installation and retention

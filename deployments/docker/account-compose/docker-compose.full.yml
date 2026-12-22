@@ -1,0 +1,303 @@
+# Normal local installation: sh ./compose-modules.sh start (after preparing the pinned release).
+# Profiles add only explicitly selected authorized stages; storage always consumes the final private manifest.
+name: ${COMPOSE_PROJECT_NAME:?COMPOSE_PROJECT_NAME must name a new isolated local account-center project}
+include: [account-volume-names.yml]
+
+services:
+  runtime-network:
+    extends: {file: docker-compose.yml, service: runtime-network}
+    networks: [default, knowledge-private]
+  bootstrap:
+    extends: {file: docker-compose.yml, service: bootstrap}
+    environment:
+      ACCOUNT_KNOWLEDGE_ENABLED: "1"
+      ACCOUNT_DATA_SERVICES_ENABLED: "1"
+      ACCOUNT_NATIVE_MODULES_ENABLED: "1"
+      ACCOUNT_STORAGE_CAPACITY_ENABLED: "1"
+    volumes:
+      - knowledge-owner-secret:/knowledge-owner-secret
+      - knowledge-runtime-secret:/knowledge-runtime-secret
+      - knowledge-storage-secret:/knowledge-storage-secret
+      - data-services-runtime-secret:/data-services-runtime-secret
+  identity-db:
+    extends: {file: docker-compose.yml, service: identity-db}
+  business-db:
+    extends: {file: docker-compose.yml, service: business-db}
+    environment: {ACCOUNT_KNOWLEDGE_ENABLED: "1", ACCOUNT_DATA_SERVICES_ENABLED: "1"}
+    volumes:
+      - knowledge-owner-secret:/secrets/knowledge-owner:ro
+      - knowledge-runtime-secret:/secrets/knowledge-runtime:ro
+      - data-services-runtime-secret:/secrets/data-services-runtime:ro
+  mailpit:
+    extends: {file: docker-compose.yml, service: mailpit}
+  zitadel-api:
+    extends: {file: docker-compose.yml, service: zitadel-api}
+  zitadel-login:
+    extends: {file: docker-compose.yml, service: zitadel-login}
+  traefik:
+    extends: {file: docker-compose.yml, service: traefik}
+    volumes: ['./traefik-data-services.yml:/etc/traefik/dynamic.yml:ro']
+  tofu-init:
+    extends: {file: docker-compose.yml, service: tofu-init}
+  schema-init:
+    extends: {file: docker-compose.yml, service: schema-init}
+    environment:
+      ACCOUNT_KNOWLEDGE_ENABLED: "1"
+      ACCOUNT_DATA_SERVICES_ENABLED: "1"
+      ACCOUNT_NATIVE_MODULES_ENABLED: "1"
+    volumes:
+      - knowledge-owner-secret:/secrets/knowledge-owner:ro
+      - knowledge-runtime-secret:/secrets/knowledge-runtime:ro
+      - knowledge-storage-secret:/secrets/knowledge-storage:ro
+      - acquisition-db-owner-secret:/secrets/acquisition-owner:ro
+      - acquisition-runtime-secret:/secrets/acquisition-runtime:ro
+      - data-services-runtime-secret:/secrets/data-services-runtime:ro
+    depends_on:
+      knowledge-storage-init: {condition: service_completed_successfully}
+      knowledge-parser: {condition: service_healthy}
+  acceptance-fixture:
+    extends: {file: docker-compose.yml, service: acceptance-fixture}
+  current-application:
+    extends: {file: module-wiring.yml, service: 'app-${ACCOUNT_CAPACITY_INPUT:-ecoservices}'}
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: data-services-runtime}
+    depends_on:
+      data-services-temporal: {condition: service_healthy}
+      native-modules-init: {condition: service_completed_successfully}
+      qualification-storage-init: {condition: service_completed_successfully}
+      ecoservices-storage-init: {condition: service_completed_successfully}
+      storage-capacity-init: {condition: service_completed_successfully}
+    command: [-config, /private/storage-capacity/current-application.json]
+    volumes:
+      - module-runtime:/private/modules:ro
+      - ${ACCOUNT_TOOL_RELEASE_DIRECTORY:?provide the current-origin plugin release directory}:/private/tool-release:ro
+      - ecoservices-runtime:/private/ecoservices:ro
+      - storage-capacity-runtime:/private/storage-capacity:ro
+  listingkit-ui:
+    extends: {file: module-wiring.yml, service: 'ui-${ACCOUNT_CAPACITY_INPUT:-ecoservices}'}
+    environment:
+      LISTINGKIT_KNOWLEDGE_ENABLED: "true"
+      LISTINGKIT_DATA_SERVICES_ENABLED: "true"
+      LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED: "true"
+      LISTINGKIT_PRODUCT_ACQUISITION_ENABLED: "true"
+      LISTINGKIT_TOOL_MARKET_ENABLED: "true"
+      LISTINGKIT_SUPPLY_MARKET_ENABLED: "true"
+      LISTINGKIT_REPORT_CENTER_ENABLED: "true"
+      LISTINGKIT_NOTIFICATION_CENTER_ENABLED: "true"
+      LISTINGKIT_SUPPLY_CHAIN_ENABLED: "false"
+      LISTINGKIT_ECOSERVICES_ENABLED: "true"
+      PRODUCT_REVIEW_API_ORIGIN: ""
+      SHEIN_RECORDS_API_ORIGIN: ""
+      LISTINGKIT_ECOSERVICES_NON_PAYMENT_ONLY: "true"
+  knowledge-objects:
+    # Private knowledge storage and parser.
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: server}
+    networks: [knowledge-private]
+    entrypoint: [/bin/sh, -ec]
+    command: ['export MINIO_ROOT_USER=knowledge_local_root; export MINIO_ROOT_PASSWORD="$$(cat /private/root-password)"; exec minio server /data --address :9000']
+    volumes: ['knowledge-storage-secret:/private:ro', 'knowledge-objects:/data']
+    depends_on: {bootstrap: {condition: service_completed_successfully}}
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9000/minio/health/live'], interval: 3s, timeout: 3s, retries: 40}
+  knowledge-storage-init:
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: client}
+    networks: [knowledge-private]
+    entrypoint: [/bin/sh, /init/private-storage-init.sh, knowledge]
+    volumes:
+      - knowledge-storage-secret:/private:ro
+      - ./private-storage-init.sh:/init/private-storage-init.sh:ro
+      - ./knowledge-storage-policy.json:/init/policy.json:ro
+      - ./capacity-storage-init.sh:/init/capacity-storage-init.sh:ro
+      - ./knowledge-capacity-read-policy.json:/init/capacity-policy.json:ro
+      - knowledge-capacity-identity:/capacity-identity
+    depends_on: {knowledge-objects: {condition: service_healthy}}
+    environment: {ACCOUNT_STORAGE_CAPACITY_ENABLED: "1"}
+  knowledge-parser:
+    image: apache/tika@sha256:a8b442501f601fb15015de974f9afe13dd242b0f14e49a2b144fadcb214a555b
+    networks: [knowledge-private]
+    command: [-h, 0.0.0.0, -c, /config/knowledge-tika.json]
+    user: "35002:35002"
+    read_only: true
+    tmpfs: ["/tmp:size=256m,uid=35002,gid=35002,mode=0700"]
+    volumes: ['./knowledge-tika.json:/config/knowledge-tika.json:ro']
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    cpus: 2
+    mem_limit: 2g
+    pids_limit: 128
+    healthcheck:
+      test: [CMD, bash, -ec, 'exec 3<>/dev/tcp/127.0.0.1/9998; printf "GET /version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" >&3; read -r status <&3; [[ "$$status" == *" 200 "* ]]']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  data-services-temporal-volume-init:
+    # Local data services and workflow engine.
+    image: alpine:3.22
+    command: [chown, "1000:1000", /data]
+    volumes: ['data-services-temporal:/data']
+  data-services-temporal:
+    image: temporalio/temporal@sha256:cf86707827fac99e4d1c4a47dc11b105382d796199c7bd41fb3213fb0471628e
+    network_mode: service:runtime-network
+    command: [server, start-dev, --headless, --ip, 127.0.0.1, --db-filename, /data/temporal.db]
+    volumes: ['data-services-temporal:/data']
+    depends_on: {data-services-temporal-volume-init: {condition: service_completed_successfully}}
+    healthcheck: {test: [CMD, temporal, operator, cluster, health], interval: 5s, timeout: 5s, retries: 30}
+  native-modules-init:
+    # Native business modules and qualification storage.
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: service:runtime-network
+    entrypoint: [/usr/local/bin/native-modules-init]
+    environment:
+      ACCOUNT_NATIVE_MODULES_ENABLED: "1"
+      ACCOUNT_APPLICATION_PORT: "${ACCOUNT_APPLICATION_PORT:?ACCOUNT_APPLICATION_PORT must be unique}"
+    volumes:
+      - module-install-state:/state
+      - module-runtime:/runtime
+      - runtime-secrets:/base:ro
+      - business-db-admin-secret:/secrets/admin:ro
+      - store-owner-secret:/secrets/store-owner:ro
+      - qualification-storage-secret:/qualification-storage-secret
+    depends_on: {schema-init: {condition: service_completed_successfully}}
+  qualification-objects:
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: server}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, -ec]
+    command: ['export MINIO_ROOT_USER=qualification_local_root; export MINIO_ROOT_PASSWORD="$$(cat /qualification-private/root-password)"; exec minio server /data --address 127.0.0.1:9000']
+    volumes: ['qualification-storage-secret:/qualification-private:ro', 'qualification-objects:/data']
+    depends_on: {native-modules-init: {condition: service_completed_successfully}}
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9000/minio/health/live'], interval: 3s, timeout: 3s, retries: 40}
+  qualification-storage-init:
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: client}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, /init/private-storage-init.sh, qualification]
+    volumes:
+      - ./private-storage-init.sh:/init/private-storage-init.sh:ro
+      - ./qualification-storage-policy.json:/init/qualification-storage-policy.json:ro
+      - qualification-storage-secret:/qualification-private:ro
+      - module-runtime:/runtime:ro
+    depends_on: {qualification-objects: {condition: service_healthy}}
+  ecoservices-init:
+    # Local non-payment ecosystem services.
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: service:runtime-network
+    entrypoint: [/usr/local/bin/ecoservices-init]
+    volumes:
+      - ecoservices-install-state:/state
+      - ecoservices-runtime:/runtime
+      - module-runtime:/base:ro
+      - business-db-admin-secret:/secrets/admin:ro
+      - ecoservices-storage-secret:/object-root
+      - ecoservices-storage-runtime-secret:/object-runtime
+    depends_on: {native-modules-init: {condition: service_completed_successfully}}
+  ecoservices-objects:
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: server}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, -ec]
+    command: ['export MINIO_ROOT_USER=ecoservices_local_root; export MINIO_ROOT_PASSWORD="$$(cat /ecoservices-private/root-password)"; exec minio server /data --address 127.0.0.1:9101 --console-address 127.0.0.1:9102']
+    volumes: ['ecoservices-storage-secret:/ecoservices-private:ro', 'ecoservices-objects:/data']
+    depends_on: {ecoservices-init: {condition: service_completed_successfully}}
+    healthcheck: {test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:9101/minio/health/live'], interval: 3s, timeout: 3s, retries: 40}
+  ecoservices-storage-init:
+    build: {context: ., dockerfile: Dockerfile.knowledge-storage, target: client}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, /init/private-storage-init.sh, ecoservices]
+    volumes:
+      - ./private-storage-init.sh:/init/private-storage-init.sh:ro
+      - ./ecoservices-storage-policy.json:/init/ecoservices-storage-policy.json:ro
+      - ecoservices-storage-secret:/ecoservices-private:ro
+      - ecoservices-storage-runtime-secret:/object-runtime:ro
+      - ./capacity-storage-init.sh:/init/capacity-storage-init.sh:ro
+      - ./ecoservices-capacity-read-policy.json:/init/capacity-policy.json:ro
+      - ecoservices-capacity-identity:/capacity-identity
+    depends_on: {ecoservices-objects: {condition: service_healthy}}
+    environment: {ACCOUNT_STORAGE_CAPACITY_ENABLED: "1"}
+  storage-capacity-init:
+    # Offline storage-capacity manifest assembly.
+    extends:
+      file: module-wiring.yml
+      service: "${ACCOUNT_CAPACITY_INPUT:-ecoservices}"
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: none
+    entrypoint: [/usr/local/bin/storage-capacity-init]
+    volumes:
+      - knowledge-capacity-identity:/knowledge-identity:ro
+      - ecoservices-capacity-identity:/ecoservices-identity:ro
+      - storage-capacity-runtime:/runtime
+    depends_on:
+      knowledge-storage-init: {condition: service_completed_successfully}
+      ecoservices-storage-init: {condition: service_completed_successfully}
+  chat-init:
+    # Optional scoped manifests (selected by compose-modules.sh).
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: service:runtime-network
+    entrypoint: [/usr/local/bin/chat-init]
+    environment:
+      CHAT_ALLOWED_ORGANIZATION_IDS: "${ACCOUNT_CHAT_SELECTED:+${CHAT_ALLOWED_ORGANIZATION_IDS:?explicit Chat trial organizations required}}"
+    volumes:
+      - chat-install-state:/state
+      - chat-runtime:/runtime
+      - ecoservices-runtime:/base:ro
+      - business-db-admin-secret:/secrets/admin:ro
+      - product-agent-db-owner-secret:/secrets/product-agent-owner:ro
+    depends_on: {ecoservices-init: {condition: service_completed_successfully}}
+    profiles: [chat, acquisition-plans, store-observations]
+  acquisition-plans-init:
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, /init/acquisition-plans-init.sh]
+    volumes:
+      - ./acquisition-plans-init.sh:/init/acquisition-plans-init.sh:ro
+      - chat-runtime:/base:ro
+      - acquisition-db-owner-secret:/secrets/acquisition-owner:ro
+      - acquisition-plans-runtime:/runtime
+      - acquisition-collector-private:/collector-private
+    depends_on: {chat-init: {condition: service_completed_successfully}}
+    profiles: [acquisition-plans, store-observations]
+  browser-collector:
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.browser-collector, target: runtime}
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    shm_size: 256mb
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    volumes: ['acquisition-collector-private:/collector-private:ro']
+    depends_on: {acquisition-plans-init: {condition: service_completed_successfully}}
+    profiles: [acquisition-plans, store-observations]
+  store-observations-init:
+    build: {context: ../../.., dockerfile: deployments/docker/Dockerfile.account-compose, target: schema-init}
+    network_mode: service:runtime-network
+    entrypoint: [/bin/sh, /init/store-observations-init.sh]
+    volumes:
+      - ./store-observations-init.sh:/init/store-observations-init.sh:ro
+      - acquisition-plans-runtime:/base:ro
+      - store-owner-secret:/secrets/store-owner:ro
+      - store-observations-runtime:/runtime
+    depends_on:
+      acquisition-plans-init: {condition: service_completed_successfully}
+      data-services-temporal: {condition: service_healthy}
+    profiles: [store-observations]
+networks:
+  knowledge-private: {internal: true}
+volumes:
+  knowledge-owner-secret: {name: "${COMPOSE_PROJECT_NAME}-knowledge-owner-secret"}
+  knowledge-runtime-secret: {name: "${COMPOSE_PROJECT_NAME}-knowledge-runtime-secret"}
+  knowledge-storage-secret: {name: "${COMPOSE_PROJECT_NAME}-knowledge-storage-secret"}
+  knowledge-objects: {name: "${COMPOSE_PROJECT_NAME}-knowledge-objects"}
+  data-services-runtime-secret: {name: "${COMPOSE_PROJECT_NAME}-data-services-runtime-secret"}
+  data-services-temporal: {name: "${COMPOSE_PROJECT_NAME}-data-services-temporal"}
+  module-install-state: {name: "${COMPOSE_PROJECT_NAME}-module-install-state"}
+  module-runtime: {name: "${COMPOSE_PROJECT_NAME}-module-runtime"}
+  qualification-objects: {name: "${COMPOSE_PROJECT_NAME}-qualification-objects"}
+  qualification-storage-secret: {name: "${COMPOSE_PROJECT_NAME}-qualification-storage-secret"}
+  ecoservices-install-state: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-install-state"}
+  ecoservices-runtime: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-runtime"}
+  ecoservices-storage-secret: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-storage-secret"}
+  ecoservices-storage-runtime-secret: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-storage-runtime-secret"}
+  ecoservices-objects: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-objects"}
+  knowledge-capacity-identity: {name: "${COMPOSE_PROJECT_NAME}-knowledge-capacity-identity"}
+  ecoservices-capacity-identity: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-capacity-identity"}
+  storage-capacity-runtime: {name: "${COMPOSE_PROJECT_NAME}-storage-capacity-runtime"}
+  chat-install-state: {name: "${COMPOSE_PROJECT_NAME}-chat-install-state"}
+  chat-runtime: {name: "${COMPOSE_PROJECT_NAME}-chat-runtime"}
+  acquisition-plans-runtime: {name: "${COMPOSE_PROJECT_NAME}-acquisition-plans-runtime"}
+  acquisition-collector-private: {name: "${COMPOSE_PROJECT_NAME}-acquisition-collector-private"}
+  store-observations-runtime: {name: "${COMPOSE_PROJECT_NAME}-store-observations-runtime"}

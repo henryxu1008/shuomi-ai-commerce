@@ -4,10 +4,10 @@
 
 依据：[Sourcing 冻结计划、规则与待适配合同](../../architecture/domains/sourcing/1688-acquisition-figma.md)。
 
-在当前账户中心组合上追加
-`deployments/docker/account-compose/docker-compose.acquisition-plans.yml`。
-此层要求原有 base、knowledge、data-services、modules、ecoservices、chat 六层，
-以及对应的现有私密配置和 named volumes。启动/重启必须保留全部层与卷。
+对已获授权的全新空项目，在 `deployments/docker/account-compose` 使用
+`sh ./compose-modules.sh --acquisition-plans start`。此选项同时启用已限定组织的 Chat，
+需要自己的插件、组织名单和定版镜像。停止、重启均保留原选项、私密配置和卷。
+已有专项实例继续使用自己的准确发行版本，不以统一清单就地升级。
 
 显式 `acquisition-plans-init` 使用现有 Product schema owner，只创建当前计划、规则和
 Preparation 空表，并追加窄权限。已有商品、采集回执、资源、账号和企业事实不被重置。

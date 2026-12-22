@@ -6,6 +6,19 @@ paths and commands. Keep the original project name when operating an existing
 environment; changing it selects different Compose resources. See the
 [branding and repository rename inventory](../../../docs/development/repository-structure.md).
 
+## 日常启动：一份清单，一个命令
+
+进入 `deployments/docker/account-compose`。在**全新的空项目**按 [modules.md](modules.md) 准备私有 `.env`、与访问地址匹配的插件和同一版本的 `docker-compose.images.yml`。然后运行：
+
+```sh
+sh ./compose-modules.sh start
+```
+
+在同一目录把 `start` 换成 `status`、`stop` 或 `check`（只检查配置）。已有服务重启沿用最初的项目名、选项、镜像与卷。
+日常清单是 `docker-compose.full.yml`：本地知识库、数据服务、已接通的业务模块、非支付生态服务和容量一起启动，不需要手拼文件。
+经授权的会话、采集计划、店铺准备分别用 `--chat`、`--acquisition-plans`、`--store-observations`，放在 `start` 之前；公网入口要另加 `--public`。启动不授权模型、支付、店铺或采集执行。
+`docker-compose.yml` 是共用的最小账户基础，只供原部署和专项试验直接使用。不要拿新清单升级旧项目或重建数据卷。
+
 For local image updates, use the [source-based image build entry](../../../docs/operations/application-image-build.md).
 It builds the backend/UI from the selected Git commit and clean runtime bases;
 do not inherit a previous application release image. Building does not deploy or
