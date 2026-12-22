@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { chromium } from "@playwright/test";
-import { privateDirectory, processIdentity, sameProcess } from "../../../scripts/issue357/io.mjs";
+import { privateDirectory, processIdentity, sameProcess } from "../../../tests/acceptance/issue357/io.mjs";
 import { finishOwnedBrowserAndProxy } from "./browser-capture-cleanup.mjs";
 
 // Native policy gate, before Auth.js/Go/PG. All accepting targets are newly

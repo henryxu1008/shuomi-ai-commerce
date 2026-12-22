@@ -77,7 +77,7 @@ jobs:
         run: node --test .github/scripts/pr-scope-guard.test.cjs .github/scripts/ci-change-classifier.test.cjs .github/scripts/ci-document-links.test.cjs
 
       - name: Test source-only ListingKit image builds
-        run: node --test scripts/build-listingkit-images.test.mjs
+        run: node --test tests/scripts/build-listingkit-images.test.mjs
 
   architecture-contracts:
     name: Architecture Contract Guards
@@ -127,7 +127,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Test ownership, native lock and process failure recovery
-        run: node --test scripts/issue357/*.test.mjs
+        run: node --test tests/acceptance/issue357/*.test.mjs
 
   release-authority:
     name: Release Authority Policy
@@ -428,7 +428,7 @@ jobs:
 
       - name: Verify code-health baseline
         shell: pwsh
-        run: ./scripts/code-health-audit.ps1 -Mode Verify
+        run: ./tools/quality/code-health-audit.ps1 -Mode Verify
 
       - name: Upload code-health reports on failure
         if: failure()

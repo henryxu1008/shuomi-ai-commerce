@@ -69,7 +69,7 @@ export function registerFrozenExtensionCombination() {
     const allowed = new URL(m.origin);
     const missedLoopbackProbe = m.goOrigin + "/__issue399/observe";
     assert.notEqual(new URL(missedLoopbackProbe).origin, allowed.origin);
-    const ownedRuntimeURL = new URL("../../../scripts/issue357/io.mjs", import.meta.url).href;
+    const ownedRuntimeURL = new URL("../../../tests/acceptance/issue357/io.mjs", import.meta.url).href;
     const ownedRuntime = await import(/* @vite-ignore */ ownedRuntimeURL);
     const cleanupURL = new URL("../scripts/browser-capture-cleanup.mjs", import.meta.url).href;
     const { finishOwnedBrowserAndProxy } = await import(/* @vite-ignore */ cleanupURL);

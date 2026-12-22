@@ -177,7 +177,7 @@ dependencies installed, Docker Desktop's Linux engine with
 `postgres:17.2-alpine` cached, and Microsoft Edge installed, run:
 
 ```powershell
-pwsh -NoProfile -File scripts/test-shop-title-receipts-browser.ps1
+pwsh -NoProfile -File tests/acceptance/test-shop-title-receipts-browser.ps1
 ```
 
 This opt-in regression creates a fresh loopback-only PostgreSQL container and a

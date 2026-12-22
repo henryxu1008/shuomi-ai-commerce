@@ -4,4 +4,4 @@ internal/app/httpapi/testdata/issue132_title_pilot_v1/*.json text eol=lf
 deployments/docker/**/*.sh text eol=lf
 tools/dev/**/*.sh text eol=lf
 tests/acceptance/**/*.sh text eol=lf
-scripts/tests/account-compose-postgres-permissions.sh text eol=lf
+tests/docker/*.sh text eol=lf

@@ -181,6 +181,6 @@ Removal of unrelated registered legacy code is not part of this slice.
 
 ## Explicit operational wrapper
 
-`scripts/product-acquisition-init.ps1 -Config <absolute-private-manifest> -ConfirmEmptyDatabase <exact-empty-database>` delegates to the initializer and propagates its exit code. Both arguments are mandatory; it does not provision a database/role, load default credentials or initialize implicitly.
+`scripts/schema/product-acquisition-init.ps1 -Config <absolute-private-manifest> -ConfirmEmptyDatabase <exact-empty-database>` delegates to the initializer and propagates its exit code. Both arguments are mandatory; it does not provision a database/role, load default credentials or initialize implicitly.
 
 The exact command/import/API registrations are admitted by Issue #398 comment 5643032970 and authorized to this unique writer by PM task `01a076b0-cad0-7c90-a02d-7213378d82e9`. Historical importer ceilings remain 21/8; the two precisely named CURRENT edges are independently guarded, not a CI or scope-threshold waiver.

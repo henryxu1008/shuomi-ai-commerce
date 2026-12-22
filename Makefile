@@ -85,11 +85,11 @@ fmt:
 
 # Reproducible read-only code-health audit. Reports stay under .local/.
 code-health-audit:
-	pwsh -File scripts/code-health-audit.ps1 -Mode All
+	pwsh -File tools/quality/code-health-audit.ps1 -Mode All
 
 # CI/local ratchet: compile, run pinned analyzers, and reject new Knip findings.
 code-health-verify:
-	pwsh -File scripts/code-health-audit.ps1 -Mode Verify
+	pwsh -File tools/quality/code-health-audit.ps1 -Mode Verify
 
 # 本地运行Current Application
 run-current-application:

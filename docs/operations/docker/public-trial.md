@@ -31,7 +31,7 @@ canonical HTTPS DNS origin; its admitted boundary is described in
 [`public-trial-identity-origin.md`](../../architecture/platform/identity/public-trial-identity-origin.md).
 
 Build the backend and UI from the selected Git commit with
-[`scripts/build-listingkit-images.ps1`](../../../scripts/build-listingkit-images.ps1)
+[`scripts/release/build-listingkit-images.ps1`](../../../scripts/release/build-listingkit-images.ps1)
 and keep its commit/tree/image receipt. Build the existing bootstrap/schema-init
 targets from the same clean source archive. Use the existing capture-plugin
 builder with the exact application origin plus `/capture/1688`; never reuse a

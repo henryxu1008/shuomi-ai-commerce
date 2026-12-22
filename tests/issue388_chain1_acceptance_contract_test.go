@@ -66,7 +66,7 @@ func TestIssue388Chain1AcceptanceAssemblyContract(t *testing.T) {
 		require.NotContains(t, harness, forbidden, "#388 must not seed or reintroduce %s", forbidden)
 	}
 
-	script := read("scripts/chain1-local-product-acceptance.ps1")
+	script := read("tests/acceptance/chain1/chain1-local-product-acceptance.ps1")
 	for _, required := range []string{
 		"CHAIN1_ACCEPTANCE_DSN",
 		"CHAIN1_TEMPORAL_ADDRESS",
@@ -231,13 +231,12 @@ func runChain1ScriptFixture(t *testing.T, dirty string, environment map[string]s
 	temporaryRoot := t.TempDir()
 	repository := filepath.Join(temporaryRoot, "repository")
 	shimDirectory := filepath.Join(temporaryRoot, "shims")
-	require.NoError(t, os.MkdirAll(filepath.Join(repository, "scripts"), 0o755))
 	require.NoError(t, os.MkdirAll(filepath.Join(repository, "tests", "acceptance", "chain1"), 0o755))
 	require.NoError(t, os.MkdirAll(shimDirectory, 0o755))
 
-	sourceScript, err := os.ReadFile(filepath.Join("..", "scripts", "chain1-local-product-acceptance.ps1"))
+	sourceScript, err := os.ReadFile(filepath.Join("..", "tests", "acceptance", "chain1", "chain1-local-product-acceptance.ps1"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repository, "scripts", "chain1-local-product-acceptance.ps1"), sourceScript, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repository, "tests", "acceptance", "chain1", "chain1-local-product-acceptance.ps1"), sourceScript, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(repository, "tests", "acceptance", "chain1", "docker-compose.yml"), []byte("services: {}\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(repository, "fixture.go"), []byte("package fixture\n"), 0o600))
 
@@ -294,7 +293,7 @@ exit /b 0
 		require.NoError(t, os.WriteFile(filepath.Join(shimDirectory, "git.cmd"), []byte(gitShim), 0o600))
 	}
 
-	command := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(repository, "scripts", "chain1-local-product-acceptance.ps1"))
+	command := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(repository, "tests", "acceptance", "chain1", "chain1-local-product-acceptance.ps1"))
 	command.Env = append(os.Environ(),
 		"PATH="+shimDirectory+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CHAIN1_TEST_CALL_LOG="+callLog,

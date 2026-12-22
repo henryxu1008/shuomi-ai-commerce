@@ -366,7 +366,7 @@ func TestIssue398InitializerWrapperDelegatesAndPropagatesExit(t *testing.T) {
 	if err != nil {
 		t.Skip("PowerShell is required for the operational wrapper behavior test")
 	}
-	script, err := filepath.Abs(filepath.Join("..", "scripts", "product-acquisition-init.ps1"))
+	script, err := filepath.Abs(filepath.Join("..", "scripts", "schema", "product-acquisition-init.ps1"))
 	require.NoError(t, err)
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 	manifest := filepath.Join(t.TempDir(), "private manifest.json")

@@ -60,7 +60,7 @@ From the repository root, check the effective startup configuration without
 starting services or sending SMS:
 
 ```powershell
-pwsh -NoProfile -File scripts/tests/account-compose-login-header-test.ps1
+pwsh -NoProfile -File tests/docker/account-compose-login-header-test.ps1
 ```
 
 Data Market / API Management is part of the full business configuration, with its original [Data Services authorization](data-services.md). The unified new-empty
@@ -553,14 +553,14 @@ See PostgreSQL's [database hierarchy](https://www.postgresql.org/docs/17/manage-
 and [database privileges](https://www.postgresql.org/docs/17/ddl-priv.html).
 
 On a new, isolated project with the schemas, roles and credentials required by
-[the PostgreSQL permission check](../../../scripts/tests/account-compose-postgres-permissions.sh),
+[the PostgreSQL permission check](../../../tests/docker/account-compose-postgres-permissions.sh),
 first load the [isolated fixture environment](#isolated-fixture-setup) from `deployments/docker/account`. The check uses actual TCP connections and
 rolled-back DDL to test wrong passwords, cross-database CONNECT, role escalation
 and commercial owner separation:
 
 ```powershell
 if ($fixtureKind -ne 'minimal') { throw 'Select the intended minimal fixture first' }
-docker @fixtureCompose cp ../../../scripts/tests/account-compose-postgres-permissions.sh business-db:/tmp/permissions.sh
+docker @fixtureCompose cp ../../../tests/docker/account-compose-postgres-permissions.sh business-db:/tmp/permissions.sh
 if ($LASTEXITCODE -ne 0) { throw 'Could not stage the permission check' }
 docker @fixtureCompose exec -T business-db sh /tmp/permissions.sh
 ```

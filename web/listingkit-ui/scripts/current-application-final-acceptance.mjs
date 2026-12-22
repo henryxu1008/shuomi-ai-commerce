@@ -4,7 +4,7 @@ import { readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runDirectory as ownedRunDirectory, validateManifest } from "../../../scripts/issue357/contract.mjs";
+import { runDirectory as ownedRunDirectory, validateManifest } from "../../../tests/acceptance/issue357/contract.mjs";
 
 const execFile = promisify(execFileCallback);
 const ui = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

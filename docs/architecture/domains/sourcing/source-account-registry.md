@@ -262,7 +262,7 @@ The clean initialization and runtime commands are:
 
 ```text
 go run ./cmd/source-account-registry-schema-init -config <task-owned-config>
-pwsh -File ./scripts/source-account-registry-local-acceptance.ps1
+pwsh -File ./tests/acceptance/source-account-registry-local-acceptance.ps1
 ```
 
 The first command performs only explicit SA1 schema initialization. The second

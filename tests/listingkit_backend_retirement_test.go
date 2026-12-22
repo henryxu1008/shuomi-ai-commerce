@@ -5608,7 +5608,7 @@ func TestLegacyImageAgentHTTPRuntimeClosureIsRetired(t *testing.T) {
 		}
 	}
 	for _, path := range []string{
-		"scripts/chain1-local-product-acceptance.ps1", "tests/acceptance/chain1/docker-compose.yml", "internal/imageagent/temporal/acceptancetest/driver.go",
+		"tests/acceptance/chain1/chain1-local-product-acceptance.ps1", "tests/acceptance/chain1/docker-compose.yml", "internal/imageagent/temporal/acceptancetest/driver.go",
 		"internal/app/httpapi/imageagent_acquisition_catalog.go", "internal/imageagent/generation_execution.go", "internal/imageagent/temporal/canary.go",
 		"internal/app/httpapi/server_test.go", "internal/authz/httpapi/route_authorization_test.go",
 	} {
@@ -6086,8 +6086,8 @@ func TestLegacyBrowserInstallClosureIsRetired(t *testing.T) {
 		}, nil)
 	}
 	for _, path := range []string{
-		"go.mod", "go.sum", "scripts/build-listingkit-images.ps1", "scripts/build-listingkit-images.test.mjs",
-		"scripts/1688-batch-import.ps1", "cmd/1688-batch-import/main.go", "internal/batchcapture/driver.go",
+		"go.mod", "go.sum", "scripts/release/build-listingkit-images.ps1", "tests/scripts/build-listingkit-images.test.mjs",
+		"scripts/operations/1688-batch-import.ps1", "cmd/1688-batch-import/main.go", "internal/batchcapture/driver.go",
 		"cmd/1688-public-browser-collector/main.go", "deployments/docker/modules/browser-collector-start.sh",
 	} {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(path))); err != nil {

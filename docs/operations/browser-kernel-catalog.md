@@ -125,7 +125,7 @@ Issue #1042 / 关联 Draft PR，不把任何历史合成验收签成 A 可用。
 
 ```text
 go test ./tests -run '^TestAccountComposeBrowserKernel' -count=1 -v
-node --test scripts/build-listingkit-images.test.mjs
+node --test tests/scripts/build-listingkit-images.test.mjs
 ```
 
 前者按既有 YAML 测试风格检查真实 fragment 的形状、Go 正则/方法/路径边界，以及与四种

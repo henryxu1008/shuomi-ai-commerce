@@ -4,7 +4,7 @@ Run from a checkout containing the build entry below. Select an explicit local G
 commit/ref and a fresh receipt directory:
 
 ```powershell
-pwsh -NoProfile -File scripts/build-listingkit-images.ps1 `
+pwsh -NoProfile -File scripts/release/build-listingkit-images.ps1 `
   -SourceRef <approved-commit> -Component All -OutputDirectory <receipt-directory>
 ```
 
@@ -38,7 +38,7 @@ For an explicitly approved historical commit whose standard Dockerfile has the
 `runtime` serving target, select it with `-BackendTarget runtime`. For example:
 
 ```powershell
-pwsh -NoProfile -File scripts/build-listingkit-images.ps1 `
+pwsh -NoProfile -File scripts/release/build-listingkit-images.ps1 `
   -SourceRef 8478800e31bf2e126bd03fae5ec45536056d823e -Component All `
   -BackendTarget runtime -OutputDirectory <fresh-receipt-directory>
 ```

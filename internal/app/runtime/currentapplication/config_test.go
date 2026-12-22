@@ -89,7 +89,7 @@ func TestLoadConfigAcceptsRUN1LauncherManifestWithoutCommercialOwner(t *testing.
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, "node", "--input-type=module", "-e", `
-import { currentApplicationConfig } from './scripts/issue357/contract.mjs';
+import { currentApplicationConfig } from './tests/acceptance/issue357/contract.mjs';
 const run = { ports: { go: 18443, database: 15432 }, origins: { issuer: 'http://localhost:18080' }, projectId: 'listingkit-project', secrets: { sourceRuntime: 'source-secret', reader: 'unused-commercial-secret' } };
 process.stdout.write(JSON.stringify(currentApplicationConfig(run, { APIClientID: 'runtime-client', APIClientSecret: 'runtime-secret' })));
 `)

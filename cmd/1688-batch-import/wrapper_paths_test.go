@@ -29,11 +29,14 @@ func TestOperationalWrapperResolvesPathsBeforeChangingDirectory(t *testing.T) {
 	if err != nil {
 		t.Skipf("powershell.exe is not available: %v", err)
 	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "1688-batch-import.ps1"))
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "operations", "1688-batch-import.ps1"))
 	if err != nil {
 		t.Fatalf("resolve the wrapper path: %v", err)
 	}
-	repoRoot := filepath.Dir(filepath.Dir(script))
+	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	scratch := t.TempDir()
 	// The relative value deliberately does not exist yet: its creation is the evidence.

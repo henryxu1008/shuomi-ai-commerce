@@ -28,7 +28,7 @@ Out of Scope：远程集群/生产部署平台、任意脚本/SQL/Compose编辑�
 - `deployments/docker/start.sh`、`account/bootstrap.sh`、`modules/native-modules-init.sh`（后两项相对于 Docker 根目录） 已有新空安装、固定模块顺序、私密状态和保留重启合同。bootstrap检测marker并拒绝给保留项目补装新空profile；native安装中断后原合同拒绝自动重放。**不能直接把这些命令加到现有实例的“启用”按钮上。**
 - 各`cmd/*-schema-init`及原owner已批准的有界维护负责schema/grants；普通`current-application`只验证。已有新装与维护入口不一致时，界面显示真实阻碍，不复制DDL或给运行角色提升权限。
 - `internal/app/runtime/currentapplication.Config/LoadConfig`与各模块validate、既有HTTP装配、UI注入开关、原版本/receipt是现有部署依据。授权catalog是成员权限事实，不能用它推导模块已安装/已配置。
-- `scripts/build-listingkit-images.ps1`已有准确Git源码镜像receipt；Compose已有明确profile和保留操作入口。安装界面消费已准备且验证的版本，不自行构建一条旧镜像继承链。
+- `scripts/release/build-listingkit-images.ps1`已有准确Git源码镜像receipt；Compose已有明确profile和保留操作入口。安装界面消费已准备且验证的版本，不自行构建一条旧镜像继承链。
 - 原35444只读样本：AIWorkbench配置存在但enabled=false，正式SupplyChain缺配置且Store官方应用数为0；这与ProductAgent已启用、研究入口存在、本地测试草稿可用是不同事实。不能因为有菜单或Agent配置就标记全模块可执行。该样本不作为新装默认值或本轮执行授权。
 
 ## 3. 唯一控制边界与放置

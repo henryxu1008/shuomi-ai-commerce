@@ -21,7 +21,7 @@ type codeHealthConfig struct {
 }
 
 func TestCodeHealthAuditConfigPinsScopeAndTools(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "scripts", "code-health-audit.config.json"))
+	data, err := os.ReadFile(filepath.Join("..", "tools", "quality", "code-health-audit.config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestCodeHealthAuditConfigPinsScopeAndTools(t *testing.T) {
 }
 
 func TestCodeHealthAuditRunnerIsReadOnlyAndUsesModuleMode(t *testing.T) {
-	runner, err := os.ReadFile(filepath.Join("..", "scripts", "code-health-audit.ps1"))
+	runner, err := os.ReadFile(filepath.Join("..", "tools", "quality", "code-health-audit.ps1"))
 	if err != nil {
 		t.Fatal(err)
 	}
