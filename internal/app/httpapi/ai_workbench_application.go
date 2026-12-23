@@ -318,7 +318,8 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	planner := &workbenchPlanner{agent: a, routes: resolver, text: executor, model: einoplanner.Planner{Text: &titleGatedPlanningText{
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
-	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, store: store, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
+	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
+	app.store = store.WithProductGapGuard(app.prepareProductGapDispatch)
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
 	app.shopTitleReceipts = cfg.ContentTasks && cfg.ShopTitleReceipts
@@ -334,12 +335,12 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	if err := router.configureStoreRoute(cfg); err != nil {
 		return nil, err
 	}
-	app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}
+	app.storeRoute = &aiworkbench.StoreRouteService{Store: app.store, Gateway: router}
 	planner.workbench = app
 	if cfg.ContentTasks {
 		a.workbenchScopes = app
 	}
-	app.service = &aiworkbench.Service{Store: store.WithProductGapGuard(app.prepareProductGapDispatch), Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
+	app.service = &aiworkbench.Service{Store: app.store, Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
 	if cfg.Schedules != nil {
 		app.schedules, app.scheduleStop = cfg.Schedules, cfg.ScheduleStop
 		if app.contentSchedulesEnabled() {
