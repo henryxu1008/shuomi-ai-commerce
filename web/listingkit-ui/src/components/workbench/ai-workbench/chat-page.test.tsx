@@ -105,7 +105,7 @@ it.each([
         expect(card.queryByRole("button",{name:/刊登/})).not.toBeInTheDocument();
       }
       if(scenario==="historical binding")expect(screen.getByRole("button",{name:"查看刊登"})).toBeVisible();
-      if(!description||source().listingAdopted)expect(screen.queryByRole("button",{name:"消息操作"})).toBeNull();
+      if(!description||"listingAdopted" in source())expect(screen.queryByRole("button",{name:"消息操作"})).toBeNull();
       expect(fixture.request.mock.calls.some(([call])=>call.method==="POST")).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   }
