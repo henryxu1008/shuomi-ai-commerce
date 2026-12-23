@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 )
 
 // Read-only selection preview delegates identity and current effective version
@@ -27,9 +30,13 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		return
 	}
 	var b agent.Binding
+	reply := gin.H{}
 	if kind == "own_product" {
 		source, e := a.agent.ownSource(ctx, i, id, nil)
 		b, err = source.Binding, e
+		if e == nil {
+			reply["contentFacts"] = ownSubjectContentFacts(source.Effective.Snapshot)
+		}
 	} else {
 		b, err = a.agent.currentAcquisitionBinding(ctx, i, id, "product")
 	}
@@ -37,11 +44,34 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	if _, err = a.agent.freshIdentity(ctx); err != nil {
+	current, err := a.agent.freshIdentity(ctx)
+	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	workbenchReply(c, 200, gin.H{"subject": aiworkbench.Subject{Kind: b.ContextKind, ID: b.ContextID, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID}, "productKey": b.ProductKey})
+	if kind == "own_product" && current.EffectiveMemberID != i.EffectiveMemberID {
+		writeAIWorkbenchError(c, agentconfig.ErrForbidden)
+		return
+	}
+	reply["subject"] = aiworkbench.Subject{Kind: b.ContextKind, ID: b.ContextID, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID}
+	reply["productKey"] = b.ProductKey
+	workbenchReply(c, 200, reply)
+}
+
+// Only existence and count cross the subject boundary; this does not certify
+// locale, review status, listing eligibility, or even require any model.
+func ownSubjectContentFacts(s catalog.ProductSnapshot) gin.H {
+	points := 0
+	for _, text := range s.SellingPoints {
+		if strings.TrimSpace(text) != "" {
+			points++
+		}
+	}
+	return gin.H{
+		"titlePresent":       strings.TrimSpace(s.Title) != "",
+		"descriptionPresent": strings.TrimSpace(s.PlainDescription()) != "",
+		"sellingPointCount":  points,
+	}
 }
 
 func (a *productAgentApplication) workbenchKind(kind string) bool {
