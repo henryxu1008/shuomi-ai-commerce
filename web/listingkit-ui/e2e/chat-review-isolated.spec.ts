@@ -15,8 +15,8 @@ async function signIn(context:BrowserContext,origin:string) {
     await context.addCookies([{name,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
 }
 
-for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
-  test(`reads and explicitly applies the original product Review from Chat at ${width}px${revoke ? " with revocation" : ""}`, async ({page, context, baseURL}, testInfo) => {
+for (const [width, revoke, description] of [[1440,false,false],[390,false,false],[390,true,false],[1440,false,true],[390,false,true]] as const) {
+  test(`reads and explicitly applies the original product Review from Chat at ${width}px${description ? " description" : ""}${revoke ? " with revocation" : ""}`, async ({page, context, baseURL}, testInfo) => {
     test.setTimeout(120_000);
     const origin = baseURL!, date = "2026-12-10T00:00:00Z";
     const id = (digit: string) => `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`;
@@ -26,9 +26,9 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
     const otherTaskId = id("a"), otherPlanId = id("b"), otherRunId = id("c"), otherReviewId = id("d");
     const otherSelection = {targetLanguage:"en-US",title:true};
     const otherTitle="Only the other reply";
-    const selection = !revoke ? {targetLanguage:"en-US", title:true} : {targetLanguage:"en-US", sellingPoints:true};
-    const before = !revoke ? fixture.content.before.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["Original fact"])}];
-    const after = !revoke ? fixture.content.after.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["First supported fact", "Second supported fact"])}];
+    const selection = description ? {targetLanguage:"en-US", description:true} : !revoke ? {targetLanguage:"en-US", title:true} : {targetLanguage:"en-US", sellingPoints:true};
+    const before = description ? fixture.content.before.slice(1) : !revoke ? fixture.content.before.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["Original fact"])}];
+    const after = description ? fixture.content.after.slice(1) : !revoke ? fixture.content.after.slice(0, 1) : [{field:"selling_points", value:JSON.stringify(["First supported fact", "Second supported fact"])}];
     await signIn(context,origin);
     await page.setViewportSize({width,height:900});
     const writes: {action: string; key: string|undefined; revision: string}[] = [];
@@ -36,7 +36,7 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
     let applied = false, accepted = false, revokeNextApply: boolean = revoke;
     const reads: string[] = [];
     const bindings: unknown[] = [];
-    const bindInDialog = width === 390 && !revoke;
+    const bindInDialog = (width === 390 || description) && !revoke;
     let bound = !bindInDialog;
     const review = () => ({...fixture, owner:"user", state:applied ? "applied" : accepted ? "accepted" : "pending",
       revision:applied ? "3" : accepted ? "2" : "1", content:{selection,before,after,decisions:[]},
@@ -60,7 +60,8 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
           MetadataRevision:1,NextSequence:5,CreatedAt:date,UpdatedAt:date,businessScope:{version:"workbench-scope-v1",kind:"general"}},
         messages:[
           {ID:userMessage,ConversationID:conversation,Sequence:1,Author:"USER",Content:"Original content request",CreatedAt:date,
-            ...(!revoke && {listingBound:bound,listingTitle:{itemId,taskId,proposalId:planId}})},
+            ...(!revoke && {listingBound:bound,...(description?applied?{listingAdopted:{itemId,taskId,proposalId:planId,
+              field:"description",reviewId,productVersion:adoptedVersion,publicationId:"applied-publication"}}:{}:{listingTitle:{itemId,taskId,proposalId:planId}})})},
           {ID:id("4"),ConversationID:conversation,Sequence:2,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
           {ID:id("5"),ConversationID:conversation,Sequence:3,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
           {ID:id("e"),ConversationID:conversation,Sequence:4,Author:"ASSISTANT",Content:"## The same reply",CreatedAt:date},
@@ -84,7 +85,7 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
         else return route.abort();
         if (!bound) return json({bound:false});
         return json({bound:true,itemId,storeId,storeName:"Shopify fixture",
-          selectedProduct:{itemId,productKey:fixture.input.product_key,boundVersion:adoptedVersion,currentVersion:adoptedVersion,title:"Suggested title"}});
+          selectedProduct:{itemId,productKey:fixture.input.product_key,boundVersion:adoptedVersion,currentVersion:adoptedVersion,title:description?"Original title":"Suggested title"}});
       }
       const originalTask = {
         id:taskId,conversationId:conversation,proposalId:planId,kind:"product.content.localize",agentRunId:runId,
@@ -131,7 +132,7 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
     await expect(source.getByRole("button",{name:"查看商品建议"})).toHaveCount(0);
     await expect(identicalReplies.nth(2).locator("../..").getByRole("button",{name:"查看商品建议"})).toHaveCount(0);
     await firstReply.getByRole("button",{name:"查看商品建议"}).click();
-    const candidate = card.getByText(!revoke ? "Suggested title" : "Second supported fact",{exact:true});
+    const candidate = card.getByText(description ? "Suggested description" : !revoke ? "Suggested title" : "Second supported fact",{exact:true});
     await expect(candidate).toBeVisible();
     await expect(page.getByRole("region",{name:"商品建议审核"})).toHaveCount(1);
     const messages = page.getByRole("region",{name:"会话消息",exact:true});
@@ -164,8 +165,8 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
       await continueListing.click();
       const original = source.getByRole("region",{name:"核对商品刊登"});
       if (bindInDialog) {
-        await expect(original.getByText("Suggested title",{exact:true})).toBeVisible();
-        const useTitle = original.getByRole("button",{name:"使用此消息已采用的标题"});
+        await expect(original.getByText(description?"Suggested description":"Suggested title",{exact:true})).toBeVisible();
+        const useTitle = original.getByRole("button",{name:description?"使用此消息已采用的描述":"使用此消息已采用的标题"});
         await expect(useTitle).toBeDisabled();
         await original.getByLabel("目标店铺").selectOption(storeId);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -188,7 +189,7 @@ for (const [width, revoke] of [[1440,false],[390,false],[390,true]] as const) {
     await firstReply.getByRole("button",{name:"查看商品建议"}).click();
     await expect(candidate).toBeVisible();
     await expect(card.getByText(otherTitle,{exact:true})).toHaveCount(0);
-    await expect(other.getByText(!revoke ? "Suggested title" : "Second supported fact",{exact:true})).toHaveCount(0);
+    await expect(other.getByText(description ? "Suggested description" : !revoke ? "Suggested title" : "Second supported fact",{exact:true})).toHaveCount(0);
     await expect(other.getByRole("button",{name:/刊登/})).toHaveCount(0);
     if (!revoke) {
       await expect(card.getByText(adoptedVersion,{exact:true})).toBeVisible();

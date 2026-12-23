@@ -40,7 +40,7 @@ import { ChatShopTitleReceipts } from "./chat-shop-title-receipts";
 import {ChatStorePicker,chatStoreChoiceKey,type ChatStoreChoice,type ChatStoreState} from "./chat-store-picker";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ChatListingPanel,type RevealChatListing} from "./chat-listing-panel";
-import {ChatMessageListing, type AppliedListingTitle} from "./chat-message-listing";
+import {ChatMessageListing, type AppliedListingCopy} from "./chat-message-listing";
 import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
@@ -50,7 +50,7 @@ import {ChatTaskOrigin} from "./chat-task-origin";
 import {VersionHistory,type RevisionSource} from "./chat-copy-versions";
 import {CopyRestoreSlot} from "./chat-copy-restore";
 import {ChatProposalReview,NaturalRevision,type ChatReviewAnchor} from "./chat-proposal-review";
-import type {AppliedOwnTitle} from "../task-center/review-session";
+import type {AppliedOwnCopy} from "../task-center/review-session";
 import {aiTaskSelection,type AITaskSubject} from "@/lib/contracts/ai-workbench";
 import {contentSelectionLabel,type ContentSelection} from "@/lib/contracts/content-selection";
 import {useChatLibrarySkill,ChatLibrarySkillSelection} from "./chat-library-skill";
@@ -724,10 +724,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingHeading=listing?.title;
   // ScopedChat and ConversationDetail already key this state by identity and conversation.
   // Opening another message must not unmount an editor or interrupt a pending submission.
-  type ListingOrigin={intakeProduct?:IntakeProduct;appliedTitle?:AppliedListingTitle};
+  type ListingOrigin={intakeProduct?:IntakeProduct;appliedCopy?:AppliedListingCopy};
   const [openedListings,setOpenedListings]=useState(()=>new Map<string,ListingOrigin>());
-  function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"],appliedTitle?:AppliedListingTitle){
-    setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct,appliedTitle}));
+  function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"],appliedCopy?:AppliedListingCopy){
+    setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct,appliedCopy}));
   }
   function closeMessageListing(message:string){
     setOpenedListings(current=>{const next=new Map(current);next.delete(message);return next;});
@@ -877,15 +877,28 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingManage = canUse && !current?.Archived && execution.permissions.includes("workbench.supply.manage");
   const canWorkOnProducts = canSaveIntake || (messageListingAvailable || listingVisible) && listingManage;
   const listingSubmit = canUse && !current?.Archived && execution.permissions.includes("workbench.listing.submit");
-  function renderListingAction(anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) {
+  function matchesAdoptedDescription(message: (typeof messages)[number], adopted: AppliedListingCopy) {
+    if (!("description" in adopted)) return false;
+    const choice=message.listingAdopted;
+    return choice?.itemId===adopted.itemId && choice.taskId===adopted.taskId && choice.proposalId===adopted.proposalId &&
+      choice.reviewId===adopted.reviewId && choice.publicationId===adopted.publicationId && choice.productVersion===adopted.version;
+  }
+  function renderListingAction(anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnCopy) {
     if (!messageListingAvailable || reviewLocked || detail.isError) return null;
-    const sources = messages.filter(message => message.Author === "USER" && message.ConversationID === id &&
-      message.listingTitle?.taskId === anchor.taskId && message.listingTitle.proposalId === anchor.proposalId);
+    const description = "description" in adopted;
+    if (description && (!historyProjectionFresh || detail.isFetching)) return null;
+    const sources = messages.filter(message => {
+      if (message.Author !== "USER" || message.ConversationID !== id) return false;
+      const choice = description ? message.listingAdopted : message.listingTitle;
+      return choice?.taskId === anchor.taskId && choice.proposalId === anchor.proposalId;
+    });
     const source = sources[0];
-    if (sources.length !== 1 || source.ID !== sourceMessageId || openedListings.has(source.ID) || source.listingTitle?.itemId !== adopted.itemId ||
+    const choice = description ? source?.listingAdopted : source?.listingTitle;
+    if (sources.length !== 1 || source.ID !== sourceMessageId || openedListings.has(source.ID) || choice?.itemId !== adopted.itemId ||
       (!source.listingBound && (!listingManage || source.kind === "OWN_PRODUCT_INTAKE"))) return null;
-    const appliedTitle = {...source.listingTitle, ...adopted};
-    return <Button type="button" onClick={() => openMessageListing(source.ID,undefined,appliedTitle)}>
+    if (description && !matchesAdoptedDescription(source, {...choice,...adopted})) return null;
+    const appliedCopy = {...choice, ...adopted};
+    return <Button type="button" onClick={() => openMessageListing(source.ID,undefined,description && source.listingBound ? undefined : appliedCopy)}>
       {source.listingBound ? "查看原消息的刊登" : "继续核对刊登"}
     </Button>;
   }
@@ -1979,11 +1992,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           messageListingAvailable&&listingManage&&!item.listingBound&&!listingVisible?product=>openMessageListing(item.ID,product):undefined}
       />:null}
       {listingOrigin&&item?<ChatMessageListing
-        key={JSON.stringify(["message-listing",authorizationKey,id,rowId,listingOrigin.appliedTitle?.version])}
+        key={JSON.stringify(["message-listing",authorizationKey,id,rowId,listingOrigin.appliedCopy?.version])}
         scope={scope} conversation={id} message={rowId} authorizationKey={authorizationKey}
         memberId={execution.effectiveMemberId!}
         canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
-        title={item.listingTitle} appliedTitle={listingOrigin.appliedTitle} intakeProduct={listingOrigin.intakeProduct}
+        title={item.listingTitle} appliedCopy={listingOrigin.appliedCopy}
+        adoptedEligible={!listingOrigin.appliedCopy || !("description" in listingOrigin.appliedCopy) ||
+          Boolean(historyProjectionFresh && !detail.isError && !detail.isFetching && matchesAdoptedDescription(item,listingOrigin.appliedCopy))}
+        intakeProduct={listingOrigin.intakeProduct}
         imagesAvailable={shopifyImagesAvailable&&execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("listingkit.image_agent.write")}
         onCurrentVersion={listingVisible&&!pending&&!pendingMessage&&!reviewLocked&&listingManage?(itemId,storeId)=>{
           closeMessageListing(rowId);

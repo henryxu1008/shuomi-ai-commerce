@@ -23,7 +23,8 @@ type projectedWorkbenchMessage struct {
 	RevisionHint             string                            `json:"revisionHint,omitempty"`
 	ListingSuggested         bool                              `json:"listingSuggested,omitempty"`
 	ListingBound             bool                              `json:"listingBound,omitempty"`
-	ListingTitle             *messageListingTitle              `json:"listingTitle,omitempty"`
+	ListingAdopted           *messageListingAdopted            `json:"listingAdopted,omitempty"`
+	ListingTitle             *messageListingChoice             `json:"listingTitle,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) projectStoreMessages(ctx context.Context, scope aiworkbench.Scope, messages []aiworkbench.Message) []projectedWorkbenchMessage {

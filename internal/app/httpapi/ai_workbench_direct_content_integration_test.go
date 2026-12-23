@@ -149,6 +149,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	t.Helper()
 	onlyCombined := t.Name() == combinedOnlyFixture
 	testCase := t.Name()[strings.LastIndex(t.Name(), "/")+1:]
+	if isDescriptionToShopifyFixture(t) {
+		testCase = "description"
+	}
 	history := testCase == "history" || testCase == "history-apply"
 	if history {
 		testCase = "german"
@@ -691,10 +694,22 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			_, err := app.agent.readContentWorkbenchContext(ctx, identity, request.WorkbenchContextRef, request.Key, request.Binding, true)
 			require.NoError(t, err)
 			view := titleCall(t, server, "GET", titleBasePath+"/"+ordinaryReviewID, "admin", "B", "", "", http.StatusOK)
+			if isDescriptionToShopifyFixture(t) {
+				require.NotContains(t, string(titleListingHTTP(t, server, "GET", workbenchChatBase+"/"+ordinary.Conversation.ID, "", nil, 200)), "listingAdopted")
+				edited, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: view.Revision, Content: []review.ContentValue{{Field: "description", Value: "600 mL stainless steel bottle & manual flip lid."}}})
+				require.NoError(t, err)
+				view = titleCall(t, server, "POST", titleBasePath+"/"+ordinaryReviewID+"/decisions", "admin", "B", uuid.NewString(), string(edited), http.StatusOK)
+			}
 			accepted := titleDecision(t, server, view, "accept", "admin", "", http.StatusOK)
 
-			if titleListing != nil {
+			if titleListing != nil && !isDescriptionToShopifyFixture(t) {
 				titleListing.rejectBeforeAdoption(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID)
+			}
+			if isDescriptionToShopifyFixture(t) {
+				beforeListingCalls := calls.Load()
+				titleListing.checkDescriptionListing(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID, ordinaryReviewID, accepted)
+				require.Equal(t, beforeListingCalls, calls.Load())
+				return
 			}
 			applied := titleApply(t, server, accepted, uuid.NewString(), http.StatusOK)
 			require.NotNil(t, applied.Receipt)

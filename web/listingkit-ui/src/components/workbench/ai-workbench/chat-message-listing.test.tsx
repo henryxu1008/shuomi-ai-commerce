@@ -268,7 +268,7 @@ afterEach(cleanup);
 const adopted = {itemId, taskId:second, proposalId:first, version:"7", title:"保温托盘"};
 function fromReview() {
   render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
-    canManage canSubmit appliedTitle={adopted} onClose={vi.fn()} onChanged={vi.fn()}/>);
+    canManage canSubmit appliedCopy={adopted} onClose={vi.fn()} onChanged={vi.fn()}/>);
 }
 
 it.each([
@@ -296,6 +296,26 @@ it("offers only the applied item and checks the returned binding before continui
   expect(fixture.request.mock.calls[1][0]).toMatchObject({path:path(first),method:"POST"});
   expect(fixture.request.mock.calls[1][0].body).toEqual({itemId,storeId,taskId:second,proposalId:first});
   expect(screen.queryByText("咖啡磨豆机")).toBeNull();
+});
+
+it("uses the reviewed description without sending its text and blocks the bind after losing eligibility",async()=>{
+  fixture.request.mockResolvedValueOnce({bound:false}).mockResolvedValueOnce({...selection,selectedProduct:secondProduct});
+  const adoptedDescription={itemId,taskId:second,proposalId:first,version:"7",description:"Approved description",reviewId:first,publicationId:"review:approved"};
+  const component=(eligible:boolean)=><ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit appliedCopy={adoptedDescription} adoptedEligible={eligible} onClose={vi.fn()} onChanged={vi.fn()}/>;
+  const {rerender}=render(component(true));
+  await screen.findByRole("option",{name:"Shopify Test"});
+  expect(screen.getByText("Approved description")).toBeVisible();
+  expect(screen.queryByText("继续已有刊登或 Shopify 草稿")).toBeNull();
+  fireEvent.change(screen.getByLabelText("目标店铺"),{target:{value:storeId}});
+  rerender(component(false));
+  expect(screen.queryByText("Approved description")).toBeNull();
+  expect(screen.getByRole("button",{name:"使用此消息已采用的描述"})).toBeDisabled();
+  expect(fixture.request).toHaveBeenCalledTimes(1);
+  rerender(component(true));
+  fireEvent.click(screen.getByRole("button",{name:"使用此消息已采用的描述"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("与这次采用的商品或版本不符");
+  expect(fixture.request.mock.calls[1][0].body).toEqual({itemId,storeId,taskId:second,proposalId:first});
 });
 
 it("reopens the editor after an explicit pre-write rejection and allows a new manual save", async () => {

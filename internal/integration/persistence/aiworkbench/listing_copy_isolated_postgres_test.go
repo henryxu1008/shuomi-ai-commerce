@@ -339,7 +339,7 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	singleInput := input
 	singleInput.TaskSelection = draft.Items[2].Proposal.Selection()
 	singleInput.RequestedSellingPointsCount = nil
-	_, _, err = store.appendUser(ctx, owner, chat.ID, singleKey, singleInput,
+	singleCmd, _, err := store.appendUser(ctx, owner, chat.ID, singleKey, singleInput,
 		func(history []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
 			result, err := prepare(history, invocation)
 			result.DirectContent.Proposal = draft.Items[2].Proposal
@@ -354,4 +354,48 @@ func TestIsolatedListingCopyOriginalTaskRecovery(t *testing.T) {
 	onlyMissing, err := store.claimListingCopy(ctx, owner, chat.ID, singleKey, "member-a", uuid.NewString(), false, readers)
 	require.NoError(t, err)
 	require.Equal(t, "description", onlyMissing.Field.Name)
+	_, _, err = service.Confirm(ctx, owner, chat.ID, onlyMissing.Field.ProposalID, onlyMissing.Field.ExecutionKey)
+	require.ErrorIs(t, err, aiworkbench.ErrUnavailable) // fixture stopped after its real T1
+	assistant := []string{singleCmd.AssistantMessageID}
+	sources, err := store.ChatReviewSources(ctx, owner, "member-a", chat.ID, assistant)
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	require.True(t, sources[0].SplitPlan)
+	sources, err = ordinary.ChatReviewSources(ctx, owner, "member-a", chat.ID, assistant)
+	require.NoError(t, err)
+	require.Empty(t, sources, "a reopened ordinary reader cannot mistake the single missing split field for an ordinary command")
+}
+
+func TestMessageListingCandidatesGroupOriginalUsersBeforePageAndFieldFiltering(t *testing.T) {
+	db := workbenchDB(t)
+	installIsolatedListingCopyFixture(t, db)
+	ctx := t.Context()
+	store := &Store{db: db, isolatedListingCopy: true}
+	owner := aiworkbench.Scope{OrganizationID: "org-a", ActorID: "actor-a"}
+	business := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	chat, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+	require.NoError(t, err)
+	input, draft, prepare := listingCopyFixtureInput(t, owner, chat.ID, business)
+	// 26 real split turns produce 52 candidates ahead of the valid turn. A
+	// page-wide 50-row cap loses the valid turn and hides duplicates.
+	var users []string
+	for range 26 {
+		cmd, _, err := store.appendUser(ctx, owner, chat.ID, uuid.NewString(), input, prepare, &draft)
+		require.NoError(t, err)
+		users = append(users, cmd.UserMessageID)
+	}
+	input.TaskSelection = draft.Items[2].Proposal.Selection()
+	input.RequestedSellingPointsCount = nil
+	cmd, _, err := store.AppendUser(ctx, owner, chat.ID, uuid.NewString(), input, func(history []aiworkbench.Message, invocation string) (aiworkbench.PreparedPlan, error) {
+		out, err := prepare(history, invocation)
+		out.DirectContent.Proposal = draft.Items[2].Proposal
+		out.DirectContent.GoalSummary = draft.Items[2].Proposal.GoalSummary
+		return out, err
+	})
+	require.NoError(t, err)
+	found, err := store.MessageListingProposals(ctx, owner, chat.ID, append(users, cmd.UserMessageID))
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Equal(t, cmd.ProposalID, found[0].ID)
+	require.Equal(t, cmd.AssistantMessageID, found[0].AssistantMessageID)
 }

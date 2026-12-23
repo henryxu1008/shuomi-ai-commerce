@@ -49,6 +49,7 @@ func (r EffectiveProductReader) ReadEffectiveTargetProduct(ctx context.Context, 
 
 type AdoptedSourceContent struct {
 	ApplyReceiptID string `json:"applyReceiptId"`
+	PublicationID  string `json:"-"`
 	Version        uint64 `json:"version,string"`
 	Title          string `json:"title"`
 	Description    string `json:"description,omitempty"`
@@ -73,7 +74,7 @@ func (r EffectiveProductReader) AdoptedContent(ctx context.Context, scope collec
 	if err != nil || len(lineage.Applied) == 0 || !reflect.DeepEqual(lineage.Original, original) {
 		return nil, record.ErrNotReady
 	}
-	return &AdoptedSourceContent{ApplyReceiptID: lineage.Applied[0].ProposalID, Version: head.Version, Title: head.Snapshot.Title, Description: head.Snapshot.Description}, nil
+	return &AdoptedSourceContent{ApplyReceiptID: lineage.Applied[0].ProposalID, PublicationID: head.PublicationID, Version: head.Version, Title: head.Snapshot.Title, Description: head.Snapshot.Description}, nil
 }
 
 // ItemContent uses the same lineage check as the listing source, keeping the

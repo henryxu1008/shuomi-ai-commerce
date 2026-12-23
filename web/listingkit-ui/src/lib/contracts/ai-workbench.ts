@@ -94,14 +94,18 @@ const conversation = z.object({
 const storeOverview = z.strictObject({total:z.number().int().nonnegative().safe(),platforms:z.record(z.string().min(1).max(64),z.number().int().nonnegative().safe()),statuses:z.record(z.string().min(1).max(64),z.number().int().nonnegative().safe()),operatingTypeUnknown:z.number().int().nonnegative().safe(),readStartedAt:timestamp});
 const revisionHint=z.enum(["title","description","sellingPoints","clarify","point-1","point-2","point-3","point-4","point-5","point-6","point-7","point-8","point-9","point-10","continue","previous","previous-title","previous-description","previous-sellingPoints","previous-point-1","previous-point-2","previous-point-3","previous-point-4","previous-point-5","previous-point-6","previous-point-7","previous-point-8","previous-point-9","previous-point-10"]);
 export type ChatRevisionHint=z.infer<typeof revisionHint>;
+const listingAdopted = z.strictObject({itemId:id,taskId:id,proposalId:id,field:z.literal("description"),
+  reviewId:id,productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId});
 const message = z.object({
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
+  if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
+    ctx.addIssue({code:"custom",message:"Invalid adopted listing origin"});
   if(m.ordinaryReply && (m.Author!=="ASSISTANT" || m.kind && m.kind!=="TEXT" || m.textSkillVersion))
     ctx.addIssue({code:"custom",message:"Invalid ordinary reply"});
   if(m.revisionHint && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.imageCount || m.listingBound || m.listingSuggested || !m.Content.trim()))

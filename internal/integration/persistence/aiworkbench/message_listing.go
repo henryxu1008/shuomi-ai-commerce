@@ -222,9 +222,20 @@ func (s *Store) MessageListingProposals(ctx context.Context, scope aiworkbench.S
 	if !validScope(scope) || !validKey(conversation) || len(messages) > 50 {
 		return nil, aiworkbench.ErrInvalid
 	}
+	// At most one candidate PER original message, before filtering fields,
+	// visibility or task state. A large unrelated group cannot hide a later row.
 	var rows []proposalRow
-	if err := s.db.WithContext(ctx).Where("organization_id=? AND owner_user_id=? AND conversation_id=?", scope.OrganizationID, scope.ActorID, conversation).
-		Where("source_user_message_id IN ?", messages).Order("source_sequence, id").Limit(50).Find(&rows).Error; err != nil {
+	if err := s.db.WithContext(ctx).Raw(`WITH unique_source AS (
+		SELECT source_user_message_id FROM ai_workbench.execution_proposals
+		WHERE organization_id=? AND owner_user_id=? AND conversation_id=? AND source_user_message_id IN ?
+		GROUP BY source_user_message_id HAVING COUNT(*)=1
+	)
+	SELECT p.* FROM ai_workbench.execution_proposals p
+	JOIN unique_source u USING (source_user_message_id)
+	JOIN ai_workbench.messages m ON m.id=p.source_user_message_id AND m.author_kind='USER' AND m.sequence=p.source_sequence
+	JOIN ai_workbench.messages r ON r.id=p.assistant_message_id AND r.author_kind='ASSISTANT' AND r.sequence>m.sequence
+	WHERE p.organization_id=? AND p.owner_user_id=? AND p.conversation_id=?`,
+		scope.OrganizationID, scope.ActorID, conversation, messages, scope.OrganizationID, scope.ActorID, conversation).Find(&rows).Error; err != nil {
 		return nil, unavailable(err)
 	}
 	result := make([]aiworkbench.ExecutionProposal, 0, len(rows))
@@ -232,10 +243,7 @@ func (s *Store) MessageListingProposals(ctx context.Context, scope aiworkbench.S
 		if row.Digest != proposalDigest(row) {
 			return nil, aiworkbench.ErrUnavailable
 		}
-		item := proposal(row)
-		if item.ContentSelection.TitleOnly() {
-			result = append(result, item)
-		}
+		result = append(result, proposal(row))
 	}
 	return result, nil
 }

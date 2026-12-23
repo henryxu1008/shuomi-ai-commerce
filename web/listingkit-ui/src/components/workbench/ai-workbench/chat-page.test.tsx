@@ -44,46 +44,67 @@ const conversation = { ID: conversationId, Scope: { OrganizationID: "org-a", Act
 let client: QueryClient;
 function tree() { return <QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} /></QueryClientProvider>; }
 
-it.each(["ready", "already bound", "accepted only", "other actor", "no manage", "no read", "other item", "other origin", "other task", "other plan", "duplicated origin"])(
-  "continues listing from the applied title only for its authorized source (%s)", async scenario => {
+const oldListingScenarios = ["ready", "already bound", "accepted only", "other actor", "no manage", "no read", "other item", "other origin", "other task", "other plan", "duplicated origin"];
+it.each([
+  ...oldListingScenarios.map(scenario=>({field:"title",scenario})),
+  ...[...oldListingScenarios,"wrong review","wrong publication","wrong version","missing adoption","historical binding","just applied"].map(scenario=>({field:"description",scenario})),
+])(
+  "continues listing from the applied $field only for its authorized source ($scenario)", async ({field,scenario}) => {
     const scope = {userId:"user-a",organizationId:"org-a"};
     const taskId = "22222222-2222-4222-8222-222222222222";
     const messageId = "33333333-3333-4333-8333-333333333333";
     const replyId = "44444444-4444-4444-8444-444444444444";
     const itemId = "55555555-5555-4555-8555-555555555555";
     const original = contentProposalFixture(), reviewId = original.proposal_id;
-    const selection = {targetLanguage:"en-US",title:true};
-    const accepted = scenario === "accepted only", bound = scenario === "already bound";
+    const description = field==="description";
+    const selection = description?{targetLanguage:"en-US",description:true}:{targetLanguage:"en-US",title:true};
+    const accepted = scenario === "accepted only", bound = scenario === "already bound" || scenario==="historical binding", justApplied=scenario==="just applied";
+    let applied=!justApplied;
     const review = {...original, owner:scope.userId, state:accepted ? "accepted" : "applied", revision:accepted ? "2" : "3",
-      content:{selection,before:original.content.before.slice(0,1),after:original.content.after.slice(0,1),decisions:[]},
+      content:{selection,before:original.content.before.slice(description?1:0,description?2:1),after:original.content.after.slice(description?1:0,description?2:1),decisions:[]},
       execution:{...original.execution, ContentSelection:selection, scope:{OrganizationID:scope.organizationId,ActorID:scope.userId},
         binding:{...original.execution.binding,ContextKind:"own_product",ContextID:itemId}},
       ...(!accepted && {apply_receipt:{proposal_id:reviewId,revision:"3",product_version:"3",publication_id:"saved",actor:scenario==="other actor"?"user-b":scope.userId,at:conversation.CreatedAt}})};
-    const source = {ID:messageId,ConversationID:conversationId,Author:"USER",Sequence:1,Content:"我的标题",CreatedAt:conversation.CreatedAt,
-      listingBound:bound,listingTitle:{itemId:scenario==="other item"?taskId:itemId, taskId:scenario==="other task"?itemId:taskId,
-        proposalId:scenario==="other plan"?taskId:operationId}};
+    const choice={itemId:scenario==="other item"?taskId:itemId, taskId:scenario==="other task"?itemId:taskId,
+      proposalId:scenario==="other plan"?taskId:operationId};
+    const source=()=>({ID:messageId,ConversationID:conversationId,Author:"USER",Sequence:1,Content:"我的商品",CreatedAt:conversation.CreatedAt,
+      listingBound:bound,
+      ...(description ? (applied && scenario!=="missing adoption" && scenario!=="historical binding" ? {listingAdopted:{...choice,field:"description",
+        reviewId:scenario==="wrong review"?itemId:reviewId,productVersion:scenario==="wrong version"?"2":"3",
+        publicationId:scenario==="wrong publication"?"other":"saved"}} : {}) : {listingTitle:choice})});
     if (scenario !== "no read") fixture.context.permissions.push("workbench.supply.read");
     if (!bound && scenario !== "no manage") fixture.context.permissions.push("workbench.supply.manage");
+    if(justApplied)fixture.context.permissions.push("listingkit.admin.write");
     fixture.request.mockImplementation(async ({route}) => {
       if (route === "task-read") return {task:{id:taskId,proposalId:operationId,conversationId,reviewId,projectionAvailable:true,
         kind:"product.content.localize",agentRunId:review.execution.runId,productDetailsAvailable:true,productKey:review.input.product_key,
         taskSelection:{capability:"product.content.localize",parameters:selection,subject:{kind:"own_product",id:itemId,catalogVersion:"1",publicationId:"publication"}},chatOrigin:{messageId:scenario==="other origin"?replyId:messageId,before:2}}};
       return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",proposals:[],
-        messageListingAvailable:true, messages:[source,{ID:replyId,ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"建议",CreatedAt:conversation.CreatedAt},
-          ...(scenario==="duplicated origin"?[{...source,ID:itemId,Sequence:3}]:[])],
+        messageListingAvailable:true, messages:[source(),{ID:replyId,ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"建议",CreatedAt:conversation.CreatedAt},
+          ...(scenario==="duplicated origin"?[{...source(),ID:itemId,Sequence:3}]:[])],
         contentReviewLinks:[{assistantMessageId:replyId,proposalId:operationId,taskId,reviewId}]};
     });
-    vi.stubGlobal("fetch", vi.fn(async (url:string) => Response.json(url.startsWith("/api/product/text-proposals/")?review:{})));
+    vi.stubGlobal("fetch", vi.fn(async (url:string,init?:RequestInit) => {
+      if(!url.startsWith("/api/product/text-proposals/"))return Response.json({});
+      if(justApplied && init?.method==="POST"){applied=true;return Response.json(review);}
+      return Response.json(applied?review:{...review,state:"accepted",revision:"2",apply_receipt:undefined});
+    }));
     try {
       render(<QueryClientProvider client={client}><ChatPage mode="detail" conversationId={conversationId} productReviewAvailable /></QueryClientProvider>);
       fireEvent.click(await screen.findByRole("button",{name:"查看商品建议"}));
       const card = within(await screen.findByRole("region",{name:"商品建议审核"}));
-      await card.findByText("Suggested title");
-      if (scenario === "ready" || bound) {
-        expect(card.getByRole("button",{name:bound?"查看原消息的刊登":"继续核对刊登"})).toBeVisible();
+      await card.findByText(description?"Suggested description":"Suggested title");
+      if(justApplied){
+        expect(card.queryByRole("button",{name:"继续核对刊登"})).toBeNull();
+        fireEvent.click(await card.findByRole("button",{name:"应用到标准商品"}));
+        fireEvent.click(await screen.findByRole("button",{name:"确认应用"}));
+      }
+      if (scenario === "ready" || bound && scenario!=="historical binding" || justApplied) {
+        expect(await card.findByRole("button",{name:bound?"查看原消息的刊登":"继续核对刊登"})).toBeVisible();
       } else {
         expect(card.queryByRole("button",{name:/刊登/})).not.toBeInTheDocument();
       }
+      if(scenario==="historical binding")expect(screen.getByRole("button",{name:"查看刊登"})).toBeVisible();
       expect(fixture.request.mock.calls.some(([call])=>call.method==="POST")).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   }
