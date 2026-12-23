@@ -45,6 +45,16 @@ func directPhotoView(t *testing.T, s *httptest.Server, path string) directPhotos
 	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", path+"originals", "", nil, 200), &v))
 	return v
 }
+
+// A stale selection may be replaced only when the owner explicitly says this
+// exact command was not accepted. An arbitrary 409 is not that proof.
+func requireNoOriginalRejectionProof(t *testing.T, raw []byte) {
+	t.Helper()
+	var body map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.NotContains(t, body, "commandAccepted")
+	require.NotEqual(t, `"ORIGINAL_SELECTION_STALE"`, string(body["code"]))
+}
 func (f *titleToShopifyFixture) directCounts(t *testing.T) (actions, sources, approvals int64) {
 	t.Helper()
 	for table, dest := range map[string]*int64{
@@ -120,11 +130,11 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	f.shop.readDenied.Store(false)
 	f.snapshots.headUnknown.Store(true)
 	titleListingHTTP(t, s, "GET", path+"originals", "", nil, 409)
-	post(uuid.NewString(), directSelection(first), 409)
+	requireNoOriginalRejectionProof(t, post(uuid.NewString(), directSelection(first), 409))
 	f.snapshots.headUnknown.Store(false)
 	bad := directSelection(first)
 	bad.ItemVersion++
-	post(uuid.NewString(), bad, 409)
+	requireNoOriginalRejectionProof(t, post(uuid.NewString(), bad, 409))
 	bad = directSelection(first)
 	bad.OriginalID = uuid.NewString()
 	post(uuid.NewString(), bad, 409)
@@ -144,15 +154,20 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	require.Equal(t, initialSources, ns)
 	require.Equal(t, initialApprovals+1, nr)
 	prior := f.seedDirectSecondary(t, detail.Item.Source, item, 39)
-	choice := directPhotoView(t, s, path)
-	require.Equal(t, "originals", choice.State, choice.Reason)
-	require.Equal(t, p.ID, choice.Originals[0].ID)
-	require.NotEqual(t, p.SelectionDigest, choice.Originals[0].SelectionDigest)
-	post(uuid.NewString(), directSelection(first), 409)
+	staleKey := uuid.NewString()
+	staleLedger := snapshotOwnedChannelPointLedger(t, f.ownerDB)
+	refused := post(staleKey, directSelection(first), 409)
+	require.JSONEq(t, fmt.Sprintf(`{"code":"ORIGINAL_SELECTION_STALE","commandAccepted":false,"requestKey":%q}`, staleKey), string(refused))
 	n, ns, nr = f.directCounts(t)
 	require.Equal(t, initialActions, n)
 	require.Equal(t, initialSources, ns)
 	require.Equal(t, initialApprovals+2, nr)
+	require.Equal(t, staleLedger, snapshotOwnedChannelPointLedger(t, f.ownerDB))
+	// Refresh after that rejection, then explicitly choose from the new head with a fresh key.
+	choice := directPhotoView(t, s, path)
+	require.Equal(t, "originals", choice.State, choice.Reason)
+	require.Equal(t, p.ID, choice.Originals[0].ID)
+	require.NotEqual(t, p.SelectionDigest, choice.Originals[0].SelectionDigest)
 
 	// A second selected root for the exact same item will see the existing
 	// approved main later; it must never create or claim an action for itself.
@@ -163,6 +178,7 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	require.Equal(t, "originals", otherBefore.State)
 	in := directSelection(choice)
 	key := uuid.NewString()
+	require.NotEqual(t, staleKey, key)
 	raw := string(mustEncodeGoalFixture(t, in))
 	type result struct {
 		code int
@@ -190,8 +206,9 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 		var pending directPhotos
 		require.NoError(t, json.Unmarshal(post(key, in, 200), &pending))
 		require.Equal(t, unknown, pending)
-		post(uuid.NewString(), in, 409)
-		titleListingHTTP(t, s, "POST", path+"prepare", uuid.NewString(), map[string]any{"itemVersion": 1, "originalId": p.ID, "optionId": strings.Repeat("c", 64)}, 409)
+		requireNoOriginalRejectionProof(t, post(uuid.NewString(), in, 409))
+		requireNoOriginalRejectionProof(t, post(staleKey, directSelection(first), 409))
+		requireNoOriginalRejectionProof(t, titleListingHTTP(t, s, "POST", path+"prepare", uuid.NewString(), map[string]any{"itemVersion": 1, "originalId": p.ID, "optionId": strings.Repeat("c", 64)}, 409))
 		heldActions, heldSources, heldApprovals := f.directCounts(t)
 		require.Equal(t, n+1, heldActions)
 		require.Equal(t, ns+1, heldSources)
@@ -215,10 +232,10 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	require.NoError(t, otherErr)
 	require.Contains(t, []int{200, 409}, otherCode)
 	post(key, in, 200)
-	post(uuid.NewString(), in, 409)
+	requireNoOriginalRejectionProof(t, post(uuid.NewString(), in, 409))
 	differentDigest := in
 	differentDigest.ExpectedSelectionDigest = strings.Repeat("b", 64)
-	post(key, differentDigest, 409)
+	requireNoOriginalRejectionProof(t, post(key, differentDigest, 409))
 	if len(choice.Originals) > 1 {
 		different := in
 		different.OriginalID = choice.Originals[1].ID
@@ -290,6 +307,66 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	n, ns, nr = f.directCounts(t)
 	require.Equal(t, []int64{beforeReplay, beforeSource, beforeReceipt}, []int64{n, ns, nr})
 	f.checkDirectManagedPhoto(t, a, s)
+	f.checkOriginalConflictAfterClaim(t, a, s)
+}
+
+func (f *titleToShopifyFixture) checkOriginalConflictAfterClaim(t *testing.T, a *aiWorkbenchApplication, s *httptest.Server) {
+	t.Helper()
+	item, e := f.collections.Mutate(f.ctx, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: "Owner contention fixture", Images: []string{"https://photos.example.test/owner-contention.jpg"}}})
+	require.NoError(t, e)
+	detail, e := f.collections.ReadItem(f.ctx, item.ItemID)
+	require.NoError(t, e)
+	chat := openDirectGoalChat(t, s)
+	goal := f.startSyntheticGoal(t, a, s, chat, aiworkbench.TaskSelection{Subject: aiworkbench.Subject{ID: item.ItemID}})
+	path := workbenchChatBase + "/" + chat + "/listing/goals/" + goal.id + "/image/"
+	choice := directPhotoView(t, s, path)
+	require.Equal(t, "originals", choice.State)
+	holder := &directHeldSource{ImageSetSourceReader: a.messageListings.originals.sources, entered: make(chan struct{}), resume: make(chan struct{})}
+	a.attachGoalOriginals(holder, "")
+	defer a.attachGoalOriginals(holder.ImageSetSourceReader, "")
+	before, sources, receipts := f.directCounts(t)
+	key := uuid.NewString()
+	body := string(mustEncodeGoalFixture(t, directSelection(choice)))
+	var code int
+	var raw []byte
+	var err error
+	done := make(chan struct{})
+	holder.armed.Store(true)
+	go func() {
+		defer close(done)
+		code, raw, err = acquisitionHTTPRequest(s, "POST", path+"adopt-original", "admin", "B", key, body)
+	}()
+	func() {
+		defer close(holder.resume)
+		select {
+		case <-holder.entered:
+		case <-done:
+			t.Fatalf("did not reach claimed transfer: %d %s (%v)", code, raw, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("claim wait timed out")
+		}
+		n, ns, nr := f.directCounts(t)
+		require.Equal(t, []int64{before + 1, sources + 1, receipts}, []int64{n, ns, nr})
+		// An unrelated owner changes only secondary photos while our original
+		// request is between the durable claim and the guarded approval write.
+		f.seedDirectSecondary(t, detail.Item.Source, item.ItemID, 2)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("post-claim conflict did not resolve")
+	}
+	require.NoError(t, err)
+	require.Equal(t, 409, code, string(raw))
+	requireNoOriginalRejectionProof(t, raw)
+	unknown := directPhotoView(t, s, path)
+	require.Equal(t, "unknown", unknown.State, unknown.Reason)
+	require.Equal(t, key, unknown.RequestKey)
+	var replay directPhotos
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "POST", path+"adopt-original", key, directSelection(choice), 200), &replay))
+	require.Equal(t, unknown, replay)
+	n, ns, nr := f.directCounts(t)
+	require.Equal(t, []int64{before + 1, sources + 1, receipts + 1}, []int64{n, ns, nr}, "only the other owner's receipt exists")
 }
 
 func (f *titleToShopifyFixture) seedDirectSecondary(t *testing.T, orig collection.Source, item string, count int) asset.ApprovedAssetInventory {

@@ -14,7 +14,7 @@ import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingRefere
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
 import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
-import {goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
+import {originalSelectionRejected,goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
 import {listingGoalSelection,messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
@@ -1247,7 +1247,8 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:route.requestContract==="ai-shop-title-receipt"?path[4]:
+    expectedStoreId:route.requestContract==="ai-goal-image-adopt-original"?headers.get("Idempotency-Key")??undefined:
+      route.requestContract==="ai-shop-title-receipt"?path[4]:
       route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:
       route.requestContract==="ai-chat-gallery-retire-outline"&&typeof body==="string"?path[7]+":"+JSON.parse(body).basisDigest:
       (route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}${query?":gaps":""}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
@@ -1526,6 +1527,11 @@ export async function buildWorkbenchBrowserResponse(
     }
     const standard = parseWorkbenchErrorEnvelopePayload(payload);
     const code = typeof payload.code === "string" ? payload.code : standard.success ? standard.data.code : "";
+    if(code==="ORIGINAL_SELECTION_STALE"){
+      const proof=originalSelectionRejected.safeParse(payload);
+      return contract==="ai-goal-image-adopt-original"&&upstream.status===409&&proof.success&&proof.data.requestKey===expectedStoreId
+        ? NextResponse.json(proof.data,{status:409,headers:safeJSONHeaders()}) : unavailable();
+    }
     const statuses: Record<string, number> = { INVALID_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404,
       ...(contract === "ai-confirm" || (contract === "ai-message" && payload.messageAccepted === false)
         ? {KNOWLEDGE_CONTEXT_TOO_LARGE: 409} : {}),

@@ -16,6 +16,7 @@ const approved=z.strictObject({...identity,state:z.literal("approved"),...reason
 const unknown=z.strictObject({...identity,requestKey:uuid,state:z.literal("unknown"),...reason});
 const original=z.strictObject({id:id.max(192),label:id,url:originalURL});
 export const goalOriginalInput=z.strictObject({itemVersion:positive,originalId:id.max(192),expectedSelectionDigest:hash});
+export const originalSelectionRejected=z.strictObject({code:z.literal("ORIGINAL_SELECTION_STALE"),commandAccepted:z.literal(false),requestKey:uuid});
 export const goalOriginalReceipt=z.discriminatedUnion("state",[approved,unknown]);
 export const goalOriginalView=z.discriminatedUnion("state",[
   z.strictObject({...identity,state:z.literal("originals"),originals:z.array(original.extend({selectionDigest:hash})).max(1024)}),

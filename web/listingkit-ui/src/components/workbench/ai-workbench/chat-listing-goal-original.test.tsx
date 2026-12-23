@@ -69,3 +69,55 @@ it("lets a read-only member preview an authorized original but never adopt or ed
  fireEvent.load(await select());expect(screen.getByRole("button",{name:/不扣点/})).toBeDisabled();
  expect(screen.getByRole("button",{name:"需要修图"})).toBeDisabled();expect(calls).toHaveBeenCalledTimes(1);
 });
+
+it.each([false,true])("verified pre-claim refusal only releases a fresh manual choice after scoped readback (read interrupted: %s)",async(interruptRead)=>{
+ const next="b".repeat(64),keys:string[]=[];let changed=false,offline=false,approved=false;
+ const calls=vi.fn(async(_:string,init:RequestInit)=>{
+   if(init.method==="GET"){
+     if(offline)return Response.json({code:"DEPENDENCY_UNAVAILABLE"},{status:503});
+     return Response.json(approved?{state:"approved",itemVersion:1,requestKey:keys[1]}:choices(changed?next:h));
+   }
+   const key=new Headers(init.headers).get("Idempotency-Key")!,body=JSON.parse(String(init.body));keys.push(key);
+   if(keys.length===1){
+     expect(body.expectedSelectionDigest).toBe(h);changed=true;offline=interruptRead;
+     return Response.json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},{status:409});
+   }
+   expect(key).not.toBe(keys[0]);expect(body.expectedSelectionDigest).toBe(next);approved=true;
+   return Response.json({state:"approved",itemVersion:1,requestKey:key});
+ });
+ vi.stubGlobal("fetch",calls);let ui=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ if(interruptRead){
+   await screen.findByText(/暂时无法读取原图/);ui.unmount();ui=card();
+   await screen.findByText(/暂时无法读取原图/);expect(screen.queryByRole("button",{name:/不扣点/})).toBeNull();
+   offline=false;fireEvent.click(screen.getByRole("button",{name:"核对主图原记录"}));
+ }
+ await screen.findByText(/上次采用未受理/);expect(keys).toHaveLength(1);
+ const choose=screen.getByLabelText("选择原图"),adopt=screen.getByRole("button",{name:/不扣点/});
+ expect(choose).toHaveValue("");expect(adopt).toBeDisabled();
+ const image=await select();expect(adopt).toBeDisabled();fireEvent.load(image);fireEvent.click(adopt);
+ await waitFor(()=>expect(ui.adopted).toHaveBeenCalledOnce());expect(keys).toHaveLength(2);
+});
+it.each(["mismatched","missing","naked409","wrongStatus","extra"])("does not unlock a fresh choice from %s when GET shows only originals",async(kind)=>{
+ let writes=0;
+ vi.stubGlobal("fetch",async(_:string,init:RequestInit)=>{
+   if(init.method==="GET")return Response.json(choices());
+   writes++;const key=new Headers(init.headers).get("Idempotency-Key");
+   return Response.json(kind==="naked409"?{code:"IDEMPOTENCY_CONFLICT"}:{code:"ORIGINAL_SELECTION_STALE",requestKey:kind==="mismatched"?root:key,
+     ...(kind==="missing"?{}:{commandAccepted:false}),...(kind==="extra"?{unexpected:true}:{})},{status:kind==="wrongStatus"?400:409});
+ });
+ const ui=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ await screen.findByText(/尚未确认这次采用的结果/);ui.unmount();card();
+ await screen.findByText(/不会重复提交/);expect(screen.queryByRole("button",{name:/不扣点/})).toBeNull();expect(writes).toBe(1);
+});
+
+it("keeps a subsequently observed claim in read-only recovery even if a later read lists originals",async()=>{
+ let key="",claimed=true,writes=0;
+ vi.stubGlobal("fetch",async(_:string,init:RequestInit)=>{
+   if(init.method==="GET")return Response.json(key&&claimed?{state:"unknown",itemVersion:1,requestKey:key}:choices());
+   key=new Headers(init.headers).get("Idempotency-Key")!;writes++;
+   return Response.json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},{status:409});
+ });
+ const ui=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ await screen.findByText(/只核对原记录/);ui.unmount();claimed=false;card();
+ await screen.findByText(/不会重复提交/);expect(screen.queryByLabelText("选择原图")).toBeNull();expect(writes).toBe(1);
+});

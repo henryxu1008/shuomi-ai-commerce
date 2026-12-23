@@ -1,4 +1,5 @@
 import { aiProductHistoryRange, aiResponseSchemas, aiSellingPointEvidenceGap, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
+import {originalSelectionRejected} from "@/lib/contracts/listing-goal-image";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
 import {isPlainReplyEventStream,plainReplyEventStream,readPlainReplyEvents} from "@/lib/contracts/plain-reply-stream";
@@ -7,6 +8,9 @@ export class AIWorkbenchError extends Error {
   constructor(public code: string,public readonly messageAccepted?:false,public readonly conversationAccepted?:false,public readonly commandAccepted?:false,
     public readonly requiredMicropoints?: string, public readonly recentProductHistory?: ProductHistoryRange,
     public readonly sellingPointEvidenceGap?: SellingPointEvidenceGap) { super(code); }
+}
+export class OriginalSelectionRejected extends AIWorkbenchError {
+  constructor(readonly requestKey:string){super("ORIGINAL_SELECTION_STALE",undefined,undefined,false);}
 }
 export type AIScope = { userId: string; organizationId: string };
 
@@ -50,6 +54,10 @@ async function decodeAIWorkbenchResponse<R extends AIWorkbenchRoute>(
   catch { throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN"); }
   if (!response.ok) {
     const code = payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string" ? payload.code : "DEPENDENCY_UNAVAILABLE";
+    if(input.route==="goal-image-adopt-original"&&input.method==="POST"&&response.status===409){
+      const proof=originalSelectionRejected.safeParse(payload);
+      if(proof.success&&input.key===proof.data.requestKey)throw new OriginalSelectionRejected(proof.data.requestKey);
+    }
     const invalidTurn=(input.route==="chat-turn-submit"||input.route==="image-question-submit")&&code==="INVALID_REQUEST"&&response.status===400;
     const imageCapacityRejected=input.route==="image-question-submit"&&["STORAGE_LIMIT_EXCEEDED","CONTENT_QUOTE_LIMIT"].includes(code)&&response.status===409;
     const notAccepted=(input.route==="message"||invalidTurn||imageCapacityRejected)&&payload&&typeof payload==="object"&&"messageAccepted" in payload&&payload.messageAccepted===false;

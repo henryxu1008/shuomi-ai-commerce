@@ -34,6 +34,10 @@ func (a *aiWorkbenchApplication) listingGoalImage(c *gin.Context, ctx context.Co
 	}
 	status, err := a.goalImageRequest(c, ctx, r, action)
 	if err != nil {
+		if rejected, ok := err.(staleOriginalSelection); action == "adopt-original" && ok {
+			workbenchReply(c, http.StatusConflict, gin.H{"code": "ORIGINAL_SELECTION_STALE", "commandAccepted": false, "requestKey": rejected.requestKey})
+			return
+		}
 		writeAIWorkbenchError(c, goalImageWriteError(err))
 		return
 	}

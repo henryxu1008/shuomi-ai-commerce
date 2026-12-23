@@ -40,6 +40,12 @@ type goalOriginalPick struct {
 	OriginalID  string `json:"originalId"`
 	Digest      string `json:"expectedSelectionDigest"`
 }
+
+// staleOriginalSelection identifies a rejected preview, not a general conflict.
+type staleOriginalSelection struct{ requestKey string }
+
+func (staleOriginalSelection) Error() string { return "original selection was stale before acceptance" }
+
 type goalOriginalFrozen struct {
 	goalImageTransfer
 	Kind         string `json:"kind"`
@@ -244,8 +250,23 @@ func (a *aiWorkbenchApplication) goalOriginalRequest(c *gin.Context, ctx context
 		return r.originalOptions(src, t, inv), nil
 	}
 	o, ok := originalRef(src, in.OriginalID)
-	if !ok || originalAlreadyUsed(o, inv) || r.originalDigest(t, o, inv) != in.Digest {
+	if !ok {
 		return nil, aiworkbench.ErrProposalStale
+	}
+	if originalAlreadyUsed(o, inv) || r.originalDigest(t, o, inv) != in.Digest {
+		// Only this pre-claim branch can prove rejection. Never convert a
+		// claim/transfer/approval failure or a missing receipt into retry permission.
+		if e := a.checkImageBeforeWrite(ctx, r); e != nil {
+			return nil, e
+		}
+		prior, found, e := r.lookup(ctx, a, "prepare")
+		if e != nil {
+			return nil, e
+		}
+		if found {
+			return a.originalPrior(ctx, r, prior, key, in)
+		}
+		return nil, staleOriginalSelection{requestKey: key}
 	}
 	f := goalOriginalFrozen{goalImageTransfer: r.newTransfer(t, o), Kind: "original", Pick: in, ExpectedHead: inv.Head, ApprovalKey: uuid.NewString(), Managed: o.ManagedProductOriginalDigest() != ""}
 	if e = a.checkImageBeforeWrite(ctx, r); e != nil {

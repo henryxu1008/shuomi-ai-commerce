@@ -73,6 +73,19 @@ describe("original listing goal BFF",()=>{
     ...["sourceId","storeId","url","actorId","maxPoints"].map(field=>call("POST",adopt,{...body,[field]:id})),
     call("POST",adopt,{...body,expectedSelectionDigest:"bad"})])expect(await bad).toBeInstanceOf(Response);
  });
+ it("preserves only the exact pre-claim refusal for this original adoption request",async()=>{
+  const image=[...path.slice(0,-1),"image"],out=await call("POST",[...image,"adopt-original"],{itemVersion:1,originalId:"front",expectedSelectionDigest:"1".repeat(64)}),
+    get=await call("GET",[...image,"originals"]);
+  if(out instanceof Response||get instanceof Response)throw Error("route not forwarded");
+  expect(out.expectedStoreId).toBe(id);
+  const proof={code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:id};
+  const send=(data:unknown,status=409,contract=out.responseContract,key=out.expectedStoreId)=>
+    buildWorkbenchBrowserResponse(Response.json(data,{status}),contract,key,{sourceMutation:true});
+  const valid=await send(proof);expect(valid.status).toBe(409);expect(await valid.json()).toEqual(proof);
+  for(const fail of [send({...proof,requestKey:root}),send({...proof,extra:true}),send({...proof,commandAccepted:true}),
+    send({code:proof.code,requestKey:id}),send(proof,400),send(proof,409,get.responseContract)])
+   expect(await (await fail).json()).not.toHaveProperty("commandAccepted");
+ });
  it("forwards the actual managed-upload choose projection without repairing missing or unsafe fields",async()=>{
   const get=await call("GET",[...path.slice(0,-1),"image","status"]);
   if(get instanceof Response)throw Error("status not forwarded");

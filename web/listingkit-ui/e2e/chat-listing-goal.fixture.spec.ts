@@ -39,7 +39,8 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
   const imagePath=path+"/listing/goals/"+root+"/image/",hash="a".repeat(64),quoteDigest="b".repeat(64);
   let imageState:"choose"|"blocked"|"unknown"|"quote"|"processing"|"review"|"approved"="choose";
   let enterprisePrice=false,originalsAllowed=true,modelsAllowed=routeKind==="edit",previewLoads=true,imageReads=0,previewRevision=1;
-  let managedReads=0,staleSubject=false,editStarted=false,directKey="",directKnown=false;
+  let managedReads=0,staleSubject=false,editStarted=false,directKey="",refusedKey="",directKnown=false;
+  const nextDigest=direct.originals[0]?.selectionDigest===quoteDigest?hash:quoteDigest;
   const imageWrites:string[]=[];
   const quoteIdentity={runId:id(8),planRevision:1,planDigest:hash,quoteDigest};
   const reviewIdentity={runId:id(8),planRevision:1,resultDigest:hash,assetId:"verified-output",slotId:"identity-1",attempt:1,
@@ -68,8 +69,11 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
         const action=p.slice(imagePath.length);expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
         imageWrites.push(action);
         if(action==="adopt-original"&&routeKind==="direct"&&!directKey){
-          directKey=req.headers()["idempotency-key"]!;
-          expect(body).toEqual({itemVersion:actualVersion,originalId:source.id,expectedSelectionDigest:direct.originals.find(o=>o.id===source.id)?.selectionDigest});
+          const key=req.headers()["idempotency-key"]!;
+          expect(body).toEqual({itemVersion:actualVersion,originalId:source.id,expectedSelectionDigest:refusedKey?nextDigest:direct.originals.find(o=>o.id===source.id)?.selectionDigest});
+          // The inventory changes AFTER the preflight GET but BEFORE admission. No action exists.
+          if(!refusedKey){refusedKey=key;return json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},409);}
+          expect(key).not.toBe(refusedKey);directKey=key;
           if(width===390)return json({code:"OUTCOME_UNKNOWN"},503);
           image=true;directKnown=true;return json({state:"approved",itemVersion:version,requestKey:directKey});
         }
@@ -98,7 +102,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
       if(directKey)return json({state:directKnown?"approved":"unknown",itemVersion:version,requestKey:directKey,...(!directKnown?{reason:"尚未确认"}:{})});
       if(editStarted)return json({state:"editing",itemVersion:version});
       if(!originalsAllowed)return json({state:"blocked",itemVersion:version,reason:"没有可用于这件商品的已授权原图。"});
-      return json(routeKind==="direct"?managedOriginalsBody:{state:"originals",itemVersion:version,originals:[{...source,selectionDigest:hash}]});
+      return json(routeKind==="direct"?(refusedKey?{...managedOriginalsBody,originals:direct.originals.map(o=>({...o,selectionDigest:nextDigest}))}:managedOriginalsBody):{state:"originals",itemVersion:version,originals:[{...source,selectionDigest:hash}]});
     }
     if(p===imagePath+"status"){imageReads++;return json(imageView());}
     if(p===goal)return readable?json(selection()):json({code:"FORBIDDEN"},403);
@@ -144,13 +148,18 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
     const preview=images.getByRole("img",{name:"原图："+source.label});
     await expect(preview).toBeVisible(); await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     expect(managedReads).toBeGreaterThan(0);await expect(adopt).toBeEnabled();expect(imageReads).toBe(0);await adopt.click();
+    await expect(images.getByText(/上次采用未受理/)).toBeVisible();
+    expect(imageWrites).toEqual(["adopt-original"]);await expect(images.getByLabel("选择原图")).toHaveValue("");await expect(adopt).toBeDisabled();
+    await images.getByLabel("选择原图").selectOption(source.id);
+    await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect(adopt).toBeEnabled();await adopt.click();
     if(width===390){
       await expect(images.getByText(/尚未确认这次采用的结果/)).toBeVisible();
       await page.reload();await expect(images.getByText(/不会重复提交/)).toBeVisible();await expect(adopt).toHaveCount(0);
       directKnown=true;image=true;await check.click();
     }
     await expect(panel.getByText("主图：当前版本已核准")).toBeVisible();
-    expect(imageWrites).toEqual(["adopt-original"]);expect(imageReads).toBe(0);
+    expect(imageWrites).toEqual(["adopt-original","adopt-original"]);expect(imageReads).toBe(0);
     const draft=panel.getByRole("button",{name:"暂不补描述，核对 Shopify 草稿"});
     await expect(draft).toBeEnabled();await draft.click();
     const boundPanel=page.getByRole("region",{name:"核对商品刊登"});
@@ -159,7 +168,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
     // The real draft creation/receipt is covered by the separate HTTP+PG flow.
     receipt=true;await page.reload();await page.getByRole("button",{name:"查看刊登",exact:true}).click();
     await expect(boundPanel.getByText("已创建 Shopify 草稿",{exact:true})).toBeVisible();
-    expect(writes.map(w=>w.path)).toEqual([goal,listing]);expect(imageWrites).toEqual(["adopt-original"]);expect(imageReads).toBe(0);
+    expect(writes.map(w=>w.path)).toEqual([goal,listing]);expect(imageWrites).toEqual(["adopt-original","adopt-original"]);expect(imageReads).toBe(0);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);return;
   }
   await expect(panel.getByText("描述未填写，可补齐，也可先核对草稿。")).toBeVisible();

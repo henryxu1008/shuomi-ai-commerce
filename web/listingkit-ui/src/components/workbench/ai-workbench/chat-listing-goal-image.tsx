@@ -4,7 +4,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
-import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
+import {OriginalSelectionRejected,requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import {ChatListingGoalImageEditor} from "./chat-listing-goal-image-editor";
 import {ImagePreview} from "./chat-listing-goal-image-preview";
 
@@ -36,8 +36,17 @@ export function ChatListingGoalImage(props:Props){
     return view;
   }
   const query=useQuery({queryKey:cache,staleTime:0,gcTime:0,retry:false,refetchOnWindowFocus:false,queryFn:async({signal})=>{
-    const view=await read(signal);
-    return {view,pending:sessionStorage.getItem(storage)};
+    // Only a read started AFTER a verified pre-claim refusal can unlock a fresh choice.
+    const before=sessionStorage.getItem(storage),view=await read(signal);
+    let pending=sessionStorage.getItem(storage);
+    // A subsequently observed action for this very key is stronger than the old refusal.
+    if(!signal.aborted&&pending===before&&view.requestKey&&pending==="rejected:"+view.requestKey){
+      pending=view.requestKey;sessionStorage.setItem(storage,pending);
+    }
+    const reselect=!!before?.startsWith("rejected:")&&before===pending&&!signal.aborted&&
+      view.state==="originals"&&!view.requestKey&&view.itemVersion===version;
+    if(reselect){sessionStorage.removeItem(storage);pending=null;}
+    return {view,pending,reselect};
   }});
   const data=query.isSuccess&&!query.isFetching&&query.data.view.itemVersion===version?query.data:undefined;
   const current=data?.view,photo=current?.state==="originals"?current.originals.find(p=>p.id===id):undefined;
@@ -57,7 +66,7 @@ export function ChatListingGoalImage(props:Props){
   async function adopt(){
     if(!photo||seen!==key||locked||!allowed.current||active.current)return;
     const ctrl=new AbortController();active.current=ctrl;setBusy(true);setNotice("");
-    let submitted=false;
+    let requestKey:string|undefined,submitted=false;
     try{
       if(sessionStorage.getItem(storage)){await refresh();return;}
       const now=await read(ctrl.signal);
@@ -66,17 +75,22 @@ export function ChatListingGoalImage(props:Props){
         p.id===photo.id&&p.url===photo.url&&p.selectionDigest===photo.selectionDigest)){
         client.setQueryData(cache,{view:now,pending:null});setNotice("商品图片已变化，请重新核对。");return;
       }
-      const requestKey=crypto.randomUUID();
+      requestKey=crypto.randomUUID();
       // A lost response is resolved with a read, including after page reload.
       sessionStorage.setItem(storage,requestKey);submitted=true;
       client.setQueryData(cache,{view:now,pending:requestKey});
       await requestAIWorkbench({scope,path:base+"adopt-original",route:"goal-image-adopt-original",method:"POST",
         body:{itemVersion:version,originalId:photo.id,expectedSelectionDigest:photo.selectionDigest},key:requestKey,signal:ctrl.signal});
       if(!ctrl.signal.aborted)await refresh();
-    }catch{if(!ctrl.signal.aborted)setNotice(submitted?"尚未确认这次采用的结果，请核对原记录。不会重复提交。":"无法核实当前原图，尚未提交采用。");}
+    }catch(error){
+      if(!ctrl.signal.aborted&&error instanceof OriginalSelectionRejected&&requestKey===error.requestKey&&sessionStorage.getItem(storage)===requestKey){
+        sessionStorage.setItem(storage,"rejected:"+requestKey);
+        setId("");setSeen("");setNotice("这次采用未受理，正在核对商品原图。");
+        await refresh();
+      }else if(!ctrl.signal.aborted)setNotice(submitted?"尚未确认这次采用的结果，请核对原记录。不会重复提交。":"无法核实当前原图，尚未提交采用。");}
     finally{if(active.current===ctrl){active.current=null;setBusy(false);}}
   }
-  if(current?.state==="editing"||(edit&&current?.state==="originals"&&!data?.pending)){
+  if(!data?.pending&&(current?.state==="editing"||edit&&current?.state==="originals")){
     return <ChatListingGoalImageEditor {...props} initialOriginal={id} onBack={current.state==="originals"?()=>{setEdit(false);void refresh()}:undefined}/>;
   }
   return <section aria-label="商品主图" className="grid min-w-0 gap-2 rounded-md border bg-muted/20 p-3">
@@ -91,8 +105,9 @@ export function ChatListingGoalImage(props:Props){
     </>:<><p>原图已用作副图，不能重复采用。</p><Button size="sm" variant="outline" disabled={locked} onClick={()=>setEdit(true)}>需要修图</Button></>)}
     {current?.state==="approved"&&<p role="status">当前商品已有核准主图，可以继续原草稿。</p>}
     {current?.state==="blocked"&&<p role="status">{current.reason&&/[\u3400-\u9fff]/u.test(current.reason)?current.reason:"当前不能直接采用原图，请核对商品版本、原图和图片权限。"}</p>}
-    {(current?.state==="unknown"||data?.pending&&current?.state==="originals")&&!notice&&<p role="status">尚未确认这次采用的结果，只核对原记录，不会重复提交。</p>}
+    {(current?.state==="unknown"||data?.pending&&(current?.state==="originals"||current?.state==="editing"))&&!notice&&<p role="status">尚未确认这次采用的结果，只核对原记录，不会重复提交。</p>}
     {!canWrite&&<p>当前只能查看，无法处理或采用主图。</p>}
+    {data?.reselect&&!id&&!notice&&<p role="status">原图已变化，上次采用未受理。请重新选择并预览。</p>}
     {notice&&<p role="status">{notice}</p>}
     <Button size="sm" variant="ghost" disabled={busy||query.isFetching} onClick={()=>void refresh()}>核对主图原记录</Button>
   </section>;
