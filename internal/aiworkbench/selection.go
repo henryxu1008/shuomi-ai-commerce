@@ -203,7 +203,7 @@ func (m MessageInput) NativeDescriptionRequest() bool {
 }
 
 func (w WorkScope) OnlyPlainReply() bool {
-	return w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
+	return (w.CommerceGoalApproval == "" || ValidCommerceDigest(w.CommerceGoalApproval)) && w.PlainReply == PlainReplyVersion && w.DirectContentVersion == "" && w.RequestedSellingPointsCount == 0 && w.RequestedSellingPointPosition == 0 && w.RevisionTaskID == "" &&
 		!w.ProductTaskContext && w.HistoryStartSequence == 0 && !w.ShortDescriptionPilot && w.ChatImages == nil &&
 		w.TextSkill == nil && w.OperationID == "" && w.TargetPlatform == "" && w.TaskSelection == nil && w.TemplateID == "" &&
 		w.TemplateRevision == "" && w.KnowledgeBaseID == "" && w.StoreChoice == nil
@@ -246,6 +246,9 @@ func (m MessageInput) validMissingField() bool {
 }
 
 func (m MessageInput) ValidSelection() bool {
+	if m.CommerceGoalApproval != "" && (m.PlainReply != PlainReplyVersion || !ValidCommerceDigest(m.CommerceGoalApproval)) {
+		return false
+	}
 	if m.ListingGoalMessageID != "" {
 		id, err := uuid.Parse(m.ListingGoalMessageID)
 		if !m.CompleteMissing || err != nil || id.String() != m.ListingGoalMessageID {

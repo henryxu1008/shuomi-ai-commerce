@@ -35,6 +35,7 @@ const (
 	StopCost                       StopReason = "budget_cost"
 	StopRuntime                    StopReason = "budget_runtime"
 	StopUsageUnknown               StopReason = "usage_unknown"
+	StopTaskUsageExceeded          StopReason = "task_usage_exceeded"
 	StopRepairLimit                StopReason = "repair_limit"
 	StopCancelled                  StopReason = "cancelled"
 	StopUnauthorized               StopReason = "unauthorized"
@@ -263,6 +264,14 @@ var ErrContentQuoteLimit = errors.New("product content quote exceeds its run bud
 // terminal writes/releases must not return this error.
 var ErrModelNotDispatched = errors.New("model was not dispatched; reservation resolved")
 
+// ErrTaskBudgetExceeded identifies the original task or payer's refusal to
+// reserve this round. It alone is not proof that a supplier was never called.
+var ErrTaskBudgetExceeded = errors.New("insufficient task or payer budget for model round")
+
+// ErrTaskUsageExceeded is allowed only from a qualified task adapter that has
+// recorded trustworthy actual usage. No action from that round may execute.
+var ErrTaskUsageExceeded = errors.New("known model usage exceeded qualified round bounds")
+
 // ErrModelInvalidOutput means the invocation has a durable terminal record and
 // known observed usage, but its model content cannot be admitted as an Action.
 // The matching result must carry the exact invocation ID and observed usage.
@@ -281,6 +290,7 @@ type GoalTool struct {
 }
 
 type ModelInput struct {
+	GoalObservationRefs                        map[string][]string             `json:"goalObservationRefs,omitempty"`
 	GoalTools                                  []GoalTool                      `json:"goalTools,omitempty"`
 	WorkbenchContextRef                        WorkbenchContextRef             `json:",omitzero"`
 	SkillVersionRef                            SkillVersionRef                 `json:",omitzero"`

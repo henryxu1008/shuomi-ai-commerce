@@ -56,7 +56,23 @@ func PlatformVerificationInvocationID(reference, startRevision, probeVersion str
 	return ScopedCommandID("pv-", "bailian-platform-verification-v1", reference, startRevision, probeVersion+":"+strconv.Itoa(slot))
 }
 
+// InvocationTaskBudget is the original server-authorized run allowance; it
+// never means a new per-round grant. Qualification is a non-secret digest.
+type InvocationTaskBudget struct {
+	MaxMicropoints int64
+	Qualification  string
+}
+
+type CommerceGoalUsage struct {
+	// Server-side correlation with the original dispatched round, never a public ID list.
+	ConfirmedIDs                                                                []string `json:"-"`
+	Rounds, KnownRounds, PendingRounds, AwaitingSettlementRounds, NotSentRounds int
+	SettledMicropoints, ActualMicropoints, PlatformMicropoints                  int64
+	BillingMode                                                                 ModelBillingMode
+}
+
 type InvocationRecord struct {
+	TaskBudget              *InvocationTaskBudget         `json:",omitempty"`
 	PlatformVerification    *PlatformVerificationEvidence `json:"-"`
 	SettlementVersion       string                        `json:",omitempty"`
 	TextEstimate            TextEstimate                  `json:",omitzero"`
@@ -153,7 +169,7 @@ type InvocationDispatchClaimer interface {
 // SupportsObservedUsageFailure deliberately allows only current consumers that
 // preserve trustworthy provider usage when their structured output is rejected.
 func SupportsObservedUsageFailure(operation Operation) bool {
-	return operation == OperationProductAgentDecision || operation == OperationProductContentDecision || operation == OperationListingMaterialsDecision || operation == OperationProductResearchDecision || operation == OperationProductSelectionDecision || operation == OperationShopDiagnosisDecision || VisionTextOperation(operation) || operation == OperationAIWorkbenchChatPlan || operation == OperationAIWorkbenchStoreRoute || operation == OperationAIWorkbenchChatIntent || operation == OperationAIWorkbenchSkillAuthoring || operation == OperationAIWorkbenchProjectPlan
+	return operation == OperationCommerceGoalDecision || operation == OperationProductAgentDecision || operation == OperationProductContentDecision || operation == OperationListingMaterialsDecision || operation == OperationProductResearchDecision || operation == OperationProductSelectionDecision || operation == OperationShopDiagnosisDecision || VisionTextOperation(operation) || operation == OperationAIWorkbenchChatPlan || operation == OperationAIWorkbenchStoreRoute || operation == OperationAIWorkbenchChatIntent || operation == OperationAIWorkbenchSkillAuthoring || operation == OperationAIWorkbenchProjectPlan
 }
 
 // InvocationReplayReader is optional for non-durable test recorders. The
@@ -182,4 +198,32 @@ type InvocationUsageReservation interface {
 // the transport gate. Only the existing unambiguous invocation claim may send.
 type EstimatedTextSendAuthorizer interface {
 	AuthorizeEstimatedTextSend(context.Context, InvocationRecord) error
+}
+
+// ValidCommerceGoalBinding is checked at claim, readback and reservation.
+// Aggregate micropoints are a different unit from token limits and CostMicros.
+func (r InvocationRecord) ValidCommerceGoalBinding() bool {
+	b := r.TaskBudget
+	if r.Operation != OperationCommerceGoalDecision || r.Capability != CapabilityAIWorkbenchChatPlanning ||
+		b == nil || !validTextDigest(b.Qualification) || !validTextFact(r.AgentRunID, 128) ||
+		r.BusinessTaskID != "" || r.PlatformVerification != nil ||
+		r.TextEstimate != (TextEstimate{}) || r.ProviderRejectionProof != nil || r.ImageCount != 0 ||
+		!validTextFact(r.RoutingKey, 128) || r.ProviderID != "openai" ||
+		r.PromptVersion != CommerceDecisionPrompt || r.PromptKey != CommerceDecisionSchema ||
+		!validTextFact(r.ModelID, 128) || !validTextFact(r.ConfigurationVersion, 128) ||
+		!validTextFact(r.CredentialReference, 256) || !r.ValidPointInvocationCapacity() {
+		return false
+	}
+	switch r.BillingMode {
+	case ModelUsageOnly:
+		return b.MaxMicropoints == 0 && r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && IsScopedCommandID("um-", r.RoutingKey)
+	case ModelPlatformPoints:
+		t := r.OfficialTariff
+		return b.MaxMicropoints > 0 && r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
+			t.Rates.InputText > 0 && t.Rates.OutputText > 0 && t.Rates.CachedInputText <= t.Rates.InputText &&
+			t.Rates == (OfficialModelRates{InputText: t.Rates.InputText, OutputText: t.Rates.OutputText, CachedInputText: t.Rates.CachedInputText}) &&
+			t.UsageVersion == "openai-text-v1" && t.Channel == "openai-direct" && t.Currency == "USD" &&
+			r.PolicyVersion == t.PriceVersion && r.Currency == t.Currency
+	}
+	return false
 }

@@ -40,7 +40,15 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 		}
 
 		now := r.now().UTC()
-		receipt, err := applyDirectAIPointDebit(tx, directAIPointDebit{
+		var customerLimit *int64
+		if fact.Operation == aicapability.OperationCommerceGoalDecision {
+			bound, err := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+			if err != nil || !fact.ValidCommerceGoalBinding() || bound > fact.TaskBudget.MaxMicropoints {
+				return orgresource.ErrInvalidOwnerProof
+			}
+			customerLimit = &bound
+		}
+		receipt, err := applyDirectAIPointDebit(tx, directAIPointDebit{customerLimit: customerLimit,
 			organization: fact.TenantID, member: fact.MemberID, source: modelPointOwner,
 			identity: fact.InvocationID, operation: op.OperationID, reason: "model_point_committed",
 			occurredAt: fact.StartedAt, actual: actual,
@@ -63,6 +71,7 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 }
 
 type directAIPointDebit struct {
+	customerLimit                                             *int64
 	organization, member, source, identity, operation, reason string
 	occurredAt                                                time.Time
 	actual                                                    int64
@@ -88,6 +97,9 @@ func applyDirectAIPointDebit(tx *gorm.DB, debit directAIPointDebit, now time.Tim
 	room := max(int64(0), limit.MonthlyLimit-counter.Consumed)
 	room = max(int64(0), room-counter.Reserved)
 	charged := min(debit.actual, bucket.Available, room)
+	if debit.customerLimit != nil {
+		charged = min(charged, *debit.customerLimit)
+	}
 	if charged < 0 || bucket.Consumed > math.MaxInt64-charged {
 		return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
 	}
@@ -176,6 +188,12 @@ func (r *GormModelInvocationRepository) readDirectModelSettlement(ctx context.Co
 	}
 	var receipt directModelReceipt
 	err = json.Unmarshal([]byte(op.ImmutableResult), &receipt)
+	if err == nil && fact.Operation == aicapability.OperationCommerceGoalDecision {
+		bound, err := fact.OfficialTariff.ReserveTextMicropoints(fact.MaximumPromptTokens, fact.MaximumCompletionTokens)
+		if err != nil || !fact.ValidCommerceGoalBinding() || bound > fact.TaskBudget.MaxMicropoints || receipt.Charged > bound {
+			return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
+		}
+	}
 	return receipt, err
 }
 

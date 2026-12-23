@@ -139,3 +139,13 @@ it("accepts a matching preset generation price without admitting text or mixed t
   expect(modelOption.safeParse({...option,...change}).success).toBe(false);
  }
 });
+
+it("only accepts unavailable options for the task purpose with a reason and without billing authority",()=>{
+ const unavailable={model:"C",channel:"demo",source:"enterprise",category:"text",ready:false,reference:{id:"example-c",version:"v1"},reason:"MODEL_EVIDENCE_MISSING"};
+ const read=(purpose:string,option:object,category="text")=>selectionEndpoint(["enterprise","model-purposes","options",purpose],"GET")?.output.safeParse({
+   organizationId:"test",view:{revision:"v1",rows:[{purpose,category,specified:false}],options:[option]}}).success;
+ expect(read("commerce.goal.decision",unavailable)).toBe(true);
+ for(const patch of [{quote:"fake"},{billingMode:"usage_only"},{reason:undefined},{ready:true},{category:"multimodal"}])expect(read("commerce.goal.decision",{...unavailable,...patch})).toBe(false);
+ expect(read("commerce.goal.decision",{...unavailable,category:"multimodal"},"multimodal")).toBe(false);
+ expect(read("product.selection.decision",unavailable)).toBe(false);
+});

@@ -97,6 +97,18 @@ const revisionHint=z.enum(["title","description","sellingPoints","clarify","poin
 export type ChatRevisionHint=z.infer<typeof revisionHint>;
 const listingAdopted = z.strictObject({itemId:id,taskId:id,proposalId:id,field:z.literal("description"),
   reviewId:id,productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId});
+const goalRevision=z.string().regex(/^[0-9a-f]{64}$/);
+const goalMode=z.enum(["platform_points","usage_only"]);
+const goalOffer=z.strictObject({revision:goalRevision,model:z.string().min(1).max(512).refine(v=>v.trim()===v&&!/[\u0000-\u001f]/.test(v)),
+  billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8)})
+  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0"));
+const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,settledMicropoints:micropoints,
+  modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"])})
+  .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&
+    BigInt(v.settledMicropoints)<=BigInt(v.maxMicropoints)&&
+    (v.state!=="not_sent"||v.settledMicropoints==="0"&&v.modelCalls===0);}catch{return false}});
+export type CommerceGoalOffer=z.infer<typeof goalOffer>;
+export type CommerceGoalUsage=z.infer<typeof goalUsage>;
 const commerceGoalText=z.string().max(24*1024).refine(text=>!!text.trim()&&!text.includes("\0")&&new TextEncoder().encode(text).length<=24*1024);
 const goalRefFields=new Set(["ID","Sequence","ConversationID","Author","CreatedAt","Content","kind","commerceGoal"]);
 const message = z.preprocess((raw,ctx)=>{
@@ -106,6 +118,7 @@ const message = z.preprocess((raw,ctx)=>{
   }
   return raw;
 },z.object({
+  commerceGoalUsage:goalUsage.optional(),
   commerceGoal:z.strictObject({text:commerceGoalText}).optional(),
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
@@ -114,6 +127,7 @@ const message = z.preprocess((raw,ctx)=>{
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
   kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE","COMMERCE_GOAL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
+  if(m.commerceGoalUsage&&(m.Author!=="USER"||m.kind!=="TEXT"&&m.kind!==undefined))ctx.addIssue({code:"custom",message:"Misbound goal usage"});
   if(m.kind==="COMMERCE_GOAL_REF"){
     if(m.Author!=="ASSISTANT"||m.Content!=="此回复引用了经营资料。")
       ctx.addIssue({code:"custom",message:"Invalid goal reference"});
@@ -292,7 +306,7 @@ const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
 // V1 is retained only for reading a pending receipt. New sends always use v2.
 const plainReplyVersion = z.enum(["chat-plain-reply-v1","chat-plain-reply-v2"]);
-const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion});
+const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion,commerceGoalApproval:goalRevision.optional()}).refine(v=>!v.commerceGoalApproval||v.plainReply==="chat-plain-reply-v2");
 export const aiMessageBody=z.union([aiPlainReplyBody,aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});
@@ -587,7 +601,7 @@ export const aiResponseSchemas = {
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),
     "shop-title-receipt": z.strictObject({receipt:shopTitleReceipt}),
-    "conversation-read": z.object({ conversation, shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation,commerceGoalOffer:goalOffer.optional(),commerceGoalUnavailable:z.literal(true).optional(), shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),
@@ -602,7 +616,10 @@ export const aiResponseSchemas = {
         maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         maximumOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
-      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>v.messages.every(m=>m.kind!=="COMMERCE_GOAL_REF" || (
+      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>(!v.commerceGoalOffer&&!v.commerceGoalUnavailable&&!v.messages.some(m=>m.commerceGoalUsage) ||
+        !v.scopeUnavailable&&v.conversation.businessScope?.kind==="general"&&!v.conversation.businessScope.trialQuoteOnly&&
+        !(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
+      &&v.messages.every(m=>m.kind!=="COMMERCE_GOAL_REF" || (
         m.ConversationID===v.conversation.ID && (!m.commerceGoal || (
           !v.scopeUnavailable && v.conversation.businessScope?.kind==="general" && !v.conversation.businessScope.trialQuoteOnly
         ))

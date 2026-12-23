@@ -31,6 +31,9 @@ func (r *GormInvocationRecorder) ClaimInvocation(ctx context.Context, record aic
 	if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
+		return r.claimCommerceGoal(ctx, record)
+	}
 	return r.claimInvocation(ctx, record)
 }
 
@@ -294,7 +297,7 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 	var dueAt *time.Time
 	lookupErr := r.db.WithContext(ctx).Where("invocation_id = ?", record.InvocationID).Take(&existing).Error
 	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
+		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification || record.Operation == aicapability.OperationCommerceGoalDecision {
 			return fmt.Errorf("invocation requires the original shared dispatch claim")
 		}
 		if (record.OfficialTariff.Valid() || record.BillingMode != "") && record.Outcome != aicapability.InvocationDispatched {
@@ -474,6 +477,28 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
+	if record.TaskBudget != nil || record.Operation == aicapability.OperationCommerceGoalDecision {
+		if !record.ValidCommerceGoalBinding() {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+		switch {
+		case record.Outcome == aicapability.InvocationDispatched:
+		case record.NotSent():
+			if record.UsageKnown != (record.BillingMode == aicapability.ModelPlatformPoints) || record.FinishedAt.Before(record.StartedAt) ||
+				record.ProviderRequestID != "" || record.UpstreamJobID != "" || record.OutputHash != "" || record.BillableUsage != nil ||
+				record.PromptTokens != 0 || record.CompletionTokens != 0 || record.TotalTokens != 0 {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+		case record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed:
+			u := record.BillableUsage
+			if !record.UsageKnown || u == nil || u.MappingVersion != "openai-text-v1" || u.InputImage != 0 || u.OutputImage != 0 ||
+				u.OutputImageItems != 0 || record.FinishedAt.Before(record.StartedAt) || record.OutputHash == "" {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+		default:
+			return aicapability.ErrInvalidInvocationUsage
+		}
+	}
 	if record.Operation == aicapability.OperationOwnedTextVerification {
 		return validateTextTestUsage(record)
 	}
@@ -616,6 +641,9 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	if record.Operation == aicapability.OperationCommerceGoalDecision || record.TaskBudget != nil {
+		return record.ValidCommerceGoalBinding()
+	}
 	ownedVision := aicapability.IsScopedCommandID("um-vision-", record.RoutingKey)
 	if ownedVision || aicapability.IsScopedCommandID("vision-", record.RoutingKey) {
 		if record.Operation != aicapability.OperationAIWorkbenchChatImages || record.AgentRunID != "" || record.BusinessTaskID != "" ||
@@ -790,6 +818,8 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 			version = aicapability.BailianPlainChatVerificationVersion
 		}
 		official, _ = json.Marshal(platformVerificationPricing{Version: version, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
+	} else if record.TaskBudget != nil {
+		official, _ = json.Marshal(commerceTaskPricing{commerceTaskPriceVersion, record.OfficialTariff, *record.TaskBudget})
 	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
 		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff})
 	} else if record.TextEstimate != (aicapability.TextEstimate{}) {
@@ -857,6 +887,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, aicapability.ErrProviderRejectionProof
 		}
 	}
+	var taskBudget *aicapability.InvocationTaskBudget
 	var official aicapability.OfficialModelTariff
 	var estimate aicapability.TextEstimate
 	var settlementVersion string
@@ -869,6 +900,19 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted platform verification price or evidence")
 		}
 		official, verification = price.Tariff, &price.Probe
+	case row.Operation == string(aicapability.OperationCommerceGoalDecision):
+		var p commerceTaskPricing
+		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &p) != nil || p.Version != commerceTaskPriceVersion {
+			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
+		}
+		canonical, _ := json.Marshal(p)
+		if !bytes.Equal(rawPrice, canonical) {
+			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
+		}
+		official, taskBudget = p.Tariff, &p.Budget
+		if row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformPoints {
+			settlementVersion = aicapability.InvocationDirectSettlementV1
+		}
 	case bytes.HasPrefix(rawPrice, []byte(`{"version":"actual-model-usage-v1"`)):
 		var pricing directInvocationPricing
 		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &pricing) != nil || pricing.Version != aicapability.InvocationDirectSettlementV1 {
@@ -897,6 +941,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billable usage")
 	}
 	record := aicapability.InvocationRecord{
+		TaskBudget:             taskBudget,
 		PlatformVerification:   verification,
 		TextEstimate:           estimate,
 		SettlementVersion:      settlementVersion,

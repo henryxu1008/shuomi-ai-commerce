@@ -74,22 +74,38 @@ func (u *Usage) Settle(q Quote, observed ObservedUsage) StopReason {
 	if q.EstimatedSettlement {
 		// The reservation is an admission estimate. Keep the observed amount
 		// for subsequent Run checks, leaving point settlement to Resource.
-		if q.Tokens <= 0 || q.CostMicros < 0 || u.Tokens < q.Tokens || u.CostMicros < q.CostMicros {
-			return StopUsageUnknown
-		}
-		tokensBefore := u.Tokens - q.Tokens
-		costBefore := u.CostMicros - q.CostMicros
-		if observed.Tokens > math.MaxInt64-tokensBefore || observed.CostMicros > math.MaxInt64-costBefore {
-			return StopUsageUnknown
-		}
-		u.Tokens = tokensBefore + observed.Tokens
-		u.CostMicros = costBefore + observed.CostMicros
-		return ""
+		return u.replaceRoundEstimate(q, observed)
 	}
 	if observed.Tokens > q.Tokens || observed.CostMicros > q.CostMicros {
 		return StopUsageUnknown
 	}
 	u.Tokens -= q.Tokens - observed.Tokens
 	u.CostMicros -= q.CostMicros - observed.CostMicros
+	return ""
+}
+
+// RecordTaskOverrun records the actual supplier usage on a terminal run.
+// It is not a wallet operation or permission to execute an over-budget action.
+func (u *Usage) RecordTaskOverrun(q Quote, o ObservedUsage) StopReason {
+	if !q.Known || !o.Known || o.UsageOnly != q.UsageOnly || o.Currency != q.Currency || o.Tokens < 0 || o.CostMicros < 0 || q.EstimatedSettlement || q.UsageOnly && (q.CostMicros != 0 || o.CostMicros != 0 || q.Currency != "") {
+		return StopUsageUnknown
+	}
+	if reason := u.replaceRoundEstimate(q, o); reason != "" {
+		return reason
+	}
+	return StopTaskUsageExceeded
+}
+
+func (u *Usage) replaceRoundEstimate(q Quote, observed ObservedUsage) StopReason {
+	if q.Tokens <= 0 || q.CostMicros < 0 || u.Tokens < q.Tokens || u.CostMicros < q.CostMicros {
+		return StopUsageUnknown
+	}
+	tokensBefore := u.Tokens - q.Tokens
+	costBefore := u.CostMicros - q.CostMicros
+	if observed.Tokens > math.MaxInt64-tokensBefore || observed.CostMicros > math.MaxInt64-costBefore {
+		return StopUsageUnknown
+	}
+	u.Tokens = tokensBefore + observed.Tokens
+	u.CostMicros = costBefore + observed.CostMicros
 	return ""
 }

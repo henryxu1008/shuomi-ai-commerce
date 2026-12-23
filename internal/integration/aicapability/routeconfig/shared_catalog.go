@@ -20,6 +20,7 @@ import (
 // SharedCatalog resolves admission metadata and published official price facts.
 // It neither reads keys nor owns a second current selection or resource balance.
 type SharedCatalog struct {
+	CommerceDecisionEvidence  []CommerceDecisionEvidence
 	ManualImageOrganization   string
 	ContentTitleOnly          bool
 	ExplicitTitleOrganization string
@@ -51,6 +52,9 @@ func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 		if len(aicapability.OperationPurposes(op)) != 0 && c.PurposeEnabled(org, op) {
 			ops = append(ops, op)
 		}
+	}
+	if c.commerceDecisionEnabled(org) && !slices.Contains(ops, aicapability.OperationCommerceGoalDecision) {
+		ops = append(ops, aicapability.OperationCommerceGoalDecision)
 	}
 	if c.UsesTitleScope(org) && c.PurposeEnabled(org, aicapability.OperationProductAgentDecision) && !slices.Contains(ops, aicapability.OperationProductAgentDecision) {
 		ops = append(ops, aicapability.OperationProductAgentDecision)

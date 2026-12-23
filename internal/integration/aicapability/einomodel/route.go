@@ -234,6 +234,13 @@ func (r *OrganizationRouteResolver) resolve(ctx context.Context, input aicapabil
 		return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
 	}
 	policy.Profile = policy.ShapeProfile()
+	if input.Operation == aicapability.OperationCommerceGoalDecision && !metadataOnly {
+		// Compare the original approved profile, including price and proof,
+		// before fetching any secret for a new/currently rotated route.
+		if input.Profile != policy.Profile || input.CommerceTaskBudget == nil || !input.Profile.CommerceDecisionShape() {
+			return QualifiedRoute{}, RouteNeedsConfiguration, ErrNotDispatched
+		}
+	}
 	if input.Operation == aicapability.OperationProductAgentDecision && policy.Profile.UsesSharedMiniPolicy() &&
 		(r.current == nil || !policy.Profile.IsSharedProductTitle() ||
 			policy.Profile.BillingMode == aicapability.ModelUsageOnly && policy.CredentialOwner != "") {
@@ -524,6 +531,9 @@ func SupportsProductPlanning(p aicapability.ModelProfile) bool {
 }
 
 func ValidRouteShape(p aicapability.ModelProfile, operation aicapability.Operation) bool {
+	if operation == aicapability.OperationCommerceGoalDecision || p.CommerceDecisionEvidence != "" {
+		return operation == aicapability.OperationCommerceGoalDecision && p.CommerceDecisionShape() && p.ValidateShape() == nil && credential.IsRegisteredConnection(p.ConnectionID)
+	}
 	if p.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy {
 		return operation == aicapability.OperationAIWorkbenchChatImages && p.SharedChatVision()
 	}

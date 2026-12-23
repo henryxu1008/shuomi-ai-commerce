@@ -64,10 +64,10 @@ func (s *titleCatalogStore) Publish(_ context.Context, cmd d.Command, build func
 	return s.put(cmd.Scope, p), nil
 }
 
-func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
-	ctx, now := t.Context(), time.Now().UTC().Truncate(time.Second)
+func setupTitleCatalog(t *testing.T, additional ...d.PlatformTextModel) (*SharedCatalog, *titleCatalogStore) {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Second)
 	const org = "org"
-	const title = d.ProductTitlePurpose
 	var defs []Definition
 	for _, spec := range []struct {
 		op             ai.Operation
@@ -100,16 +100,26 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 	fixed := d.PlatformChannel{ConnectionID: conn, PriceID: "mini", Organizations: []string{org}}
 	extra := d.PlatformTextModel{PlatformTextModelInput: d.PlatformTextModelInput{Model: "future-model", PriceID: "extra", Organizations: []string{org}}, Version: "extra-v1", PublicationVersion: "pub-v1"}
 	store.put(d.PlatformChannelScope(conn), d.Payload{PlatformChannel: &fixed})
-	store.put(d.PlatformRegisteredTextScope(conn), d.Payload{PlatformChannel: &d.PlatformChannel{ConnectionID: conn, TextModels: []d.PlatformTextModel{extra}}, PlatformRegisteredTextCredentialRevision: 1})
+	store.put(d.PlatformRegisteredTextScope(conn), d.Payload{PlatformChannel: &d.PlatformChannel{ConnectionID: conn, TextModels: append([]d.PlatformTextModel{extra}, additional...)}, PlatformRegisteredTextCredentialRevision: 1})
 	input := d.PlatformPricesInput{FX: []d.PublishedFXRate{{Currency: "USD", CNYMicrosPerCurrencyUnit: 6706000, SourceURL: "https://www.chinamoney.com.cn/", RateDate: now.Format("2006-01-02"), VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)}}}
-	for id, model := range map[string]string{"mini": ai.SingleImageMiniModel, "extra": extra.Model} {
+	models := map[string]string{"mini": ai.SingleImageMiniModel, "extra": extra.Model}
+	for _, m := range additional {
+		models[m.PriceID] = m.Model
+	}
+	for id, model := range models {
 		input.Prices = append(input.Prices, d.PublishedModelPrice{ID: id, PlatformConnectionID: conn, Provider: "openai", Model: model, Channel: cred.OfficialOpenAIChannel, Region: "global", ServiceType: "standard-sync", Currency: "USD", UsageVersion: "openai-text-v1", Rates: ai.OfficialModelRates{InputText: 750000, CachedInputText: 75000, OutputText: 4500000}, SourceURL: "https://developers.openai.com/api/docs/pricing", VerifiedAt: now, EffectiveFrom: now.Add(-time.Minute), EffectiveUntil: now.Add(time.Hour)})
 	}
 	prices, err := d.FreezePlatformPrices(input, "published", nil, now)
 	require.NoError(t, err)
 	for _, line := range prices.Prices {
-		if line.ID == "extra" {
-			prices.Automatic = []d.AutomaticTextPrice{{ConnectionID: conn, Model: extra.Model, ModelVersion: extra.Version, CredentialRevision: 1, SourceDigest: strings.Repeat("a", 64), MaxInput: 272000, PriceID: line.ID, PriceVersion: line.Version, OpenAIProtocol: ai.PlatformOpenAITextPolicy}}
+		if line.ID != "mini" {
+			var version string
+			for _, m := range append([]d.PlatformTextModel{extra}, additional...) {
+				if m.PriceID == line.ID {
+					version = m.Version
+				}
+			}
+			prices.Automatic = append(prices.Automatic, d.AutomaticTextPrice{ConnectionID: conn, Model: line.Model, ModelVersion: version, CredentialRevision: 1, SourceDigest: strings.Repeat("a", 64), MaxInput: 272000, PriceID: line.ID, PriceVersion: line.Version, OpenAIProtocol: ai.PlatformOpenAITextPolicy})
 		}
 	}
 	require.NoError(t, prices.Validate(now))
@@ -119,6 +129,19 @@ func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
 		Catalog: anchors, Credentials: store, Managed: &ManagedDefinitions{Catalog: anchors, Bindings: store, Metadata: accounts, Registrations: store},
 		PurposeEnabled: func(o string, _ ai.Operation) bool { return o == org }, Prices: &d.PlatformPricesService{Repository: store}, Now: func() time.Time { return now }}
 	c.Platform = &PlatformChannels{Catalog: c, Reader: store, FixedMiniPurposes: &FixedMiniPurposes{org, conn, 1, "mini"}, TextTests: &TextTests{cfg: TextTestConfig{OpenAIEnterpriseText: true, EnterpriseRates: true, Accounts: []TextTestAccount{{conn, "openai", 1}}, From: now.Add(-time.Hour), Until: now.Add(24 * time.Hour)}}}
+	return c, store
+}
+
+func TestTitleCatalogSelectionAndLivePolicy(t *testing.T) {
+	c, store := setupTitleCatalog(t)
+	ctx, now := t.Context(), c.now()
+	const org = "org"
+	const title = d.ProductTitlePurpose
+	accounts, owned := store.accounts, store.owned
+	conn := accounts[cred.PlatformOwner].reg.ConnectionID
+	fixed := store.heads[d.PlatformChannelScope(conn)].Payload.PlatformChannel
+	extra := store.heads[d.PlatformRegisteredTextScope(conn)].Payload.PlatformChannel.TextModels[0]
+	prices := store.heads[d.PlatformPricesScope()].Payload.PlatformPrices
 	svc := &d.SharedModelService{Catalog: c, Repository: store}
 	reader := SharedTextReader{Service: svc}
 	read := func() governed.RoutePolicy {

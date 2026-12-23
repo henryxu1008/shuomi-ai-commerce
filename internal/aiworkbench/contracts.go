@@ -106,6 +106,7 @@ const (
 )
 
 type MessageInput struct {
+	CommerceGoalApproval          string `json:"commerceGoalApproval,omitempty"`
 	ListingGoalMessageID          string `json:"listingGoalMessageId,omitempty"`
 	CompleteMissing               bool   `json:",omitempty"`
 	PlainReply                    string `json:",omitempty"`
@@ -133,6 +134,7 @@ type MessageInput struct {
 // WorkScope is the exact server-authorized selection frozen with a planning
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
+	CommerceGoalApproval          string              `json:"commerce_goal_approval,omitempty"`
 	ListingGoalMessageID          string              `json:"listing_goal_message_id,omitempty"`
 	PlainReply                    string              `json:"plain_reply,omitempty"`
 	DirectContentVersion          string              `json:"direct_content_version,omitempty"`
@@ -184,7 +186,7 @@ func (m MessageInput) WorkScope() WorkScope {
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{ListingGoalMessageID: m.ListingGoalMessageID, PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{CommerceGoalApproval: m.CommerceGoalApproval, ListingGoalMessageID: m.ListingGoalMessageID, PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }

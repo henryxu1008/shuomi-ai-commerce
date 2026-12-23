@@ -57,7 +57,7 @@ func (r *GormInvocationRecorder) ReadModelInvocation(ctx context.Context, org, i
 	var row invocationRow
 	db := r.InvocationTerminalDB(ctx, org, id, r.db)
 	if err := db.WithContext(ctx).Where("tenant_id = ? AND invocation_id = ? AND operation IN ?", org, id,
-		[]aicapability.Operation{aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationAIWorkbenchChatImages}).Take(&row).Error; err != nil {
+		[]aicapability.Operation{aicapability.OperationCommerceGoalDecision, aicapability.OperationProductAgentDecision, aicapability.OperationProductContentDecision, aicapability.OperationListingMaterialsDecision, aicapability.OperationProductResearchDecision, aicapability.OperationProductSelectionDecision, aicapability.OperationShopDiagnosisDecision, aicapability.OperationProductImageAnalysis, aicapability.OperationProductImagePlanning, aicapability.OperationOwnProductIntake, aicapability.OperationAIWorkbenchChatPlan, aicapability.OperationAIWorkbenchStoreRoute, aicapability.OperationAIWorkbenchChatIntent, aicapability.OperationAIWorkbenchSkillAuthoring, aicapability.OperationAIWorkbenchProjectPlan, aicapability.OperationAIWorkbenchChatImages}).Take(&row).Error; err != nil {
 		return aicapability.InvocationRecord{}, err
 	}
 	return validateModelFact(row)
@@ -208,6 +208,9 @@ func validateModelFact(row invocationRow) (aicapability.InvocationRecord, error)
 		return fact, validateTextTestUsage(fact)
 	}
 	if fact.BillingMode == aicapability.ModelUsageOnly {
+		if fact.Operation == aicapability.OperationCommerceGoalDecision {
+			return fact, validateUsage(fact)
+		}
 		return fact, nil
 	}
 	if fact.BillingMode == aicapability.ModelPlatformVerification {

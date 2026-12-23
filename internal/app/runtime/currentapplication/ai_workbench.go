@@ -20,6 +20,7 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	CommerceDecision                  *aiworkbench.CommerceGoalDeployment            `json:"commerceDecision,omitempty"`
 	CompatibleModelDirectory          *qualified.CompatibleModelDirectoryGrant       `json:"compatibleModelDirectory,omitempty"`
 	RegisteredOfficialResponsesModels []modelconfig.RegisteredOfficialResponsesModel `json:"registeredOfficialResponsesModels,omitempty"`
 	AllowManualChatCompletions        bool                                           `json:"allowManualChatCompletions,omitempty"`
@@ -53,6 +54,9 @@ type AIWorkbenchConfig struct {
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+	if s := w.CommerceDecision; s != nil && (!s.Valid() || s.Task.OrganizationID != w.PlainReplyOrganizationID || !w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.MarketResearch == nil || cfg.ProjectCenter == nil || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled()) {
+		return errors.New("commerce decisions require the existing Chat, scoped model, research and resource owners")
 	}
 	if w.ShopTitleReceipts && (!w.Enabled || w.ConversationOnly || !w.ContentTasks || !cfg.ProductCollections ||
 		cfg.StoreCenter == nil || !cfg.StoreCenter.Enabled || cfg.StoreCenter.Shopify == nil) {

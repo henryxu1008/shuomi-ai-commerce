@@ -38,6 +38,9 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	CommerceDecision *aiworkbench.CommerceGoalDeployment
+	// No configured operator grants this shared-payer purpose by default.
+	CommercePlatformRisk     CommerceGoalPlatformRisk
 	CommerceGoals            *CommerceGoalModels
 	PlainReplyOrganizationID string
 
@@ -1394,6 +1397,9 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 
 func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.PlanningCommand, callErr error) aiworkbench.PlanningState {
 	if _, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok {
+		if errors.Is(callErr, agent.ErrModelInvalidOutput) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
+			return aiworkbench.PlanningInvalidOutput
+		}
 		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
 			return aiworkbench.PlanningFailedBeforeDispatch
 		}

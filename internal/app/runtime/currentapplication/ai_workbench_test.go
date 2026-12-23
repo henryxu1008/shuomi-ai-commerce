@@ -6,6 +6,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
@@ -36,6 +37,7 @@ func TestAIWorkbenchConversationOnlyNeedsNoModel(t *testing.T) {
 		{"wrong-owner", func(v *AIWorkbenchConfig) { v.Database.Database = "other" }},
 		{"wrong-role", func(v *AIWorkbenchConfig) { v.Database.User = "product_agent_runtime" }},
 		{"unbounded-pool", func(v *AIWorkbenchConfig) { v.Database.MaxConnections = 9 }},
+		{"commerce-decisions-in-model-free-chat", func(v *AIWorkbenchConfig) { v.CommerceDecision = &aiworkbench.CommerceGoalDeployment{} }},
 		{"model-policy", func(v *AIWorkbenchConfig) { v.PlanningTextPolicies = map[string]governed.RoutePolicy{"org": {}} }},
 		{"chat-intent-policy", func(v *AIWorkbenchConfig) { v.ChatIntentTextPolicies = map[string]governed.RoutePolicy{"org": {}} }},
 		{"chat-turns-without-execution", func(v *AIWorkbenchConfig) { v.ChatTurnsEnabled = true }},

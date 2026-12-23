@@ -450,7 +450,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 		return ModelQualification{}, "", ErrNotFound
 	}
 	_, explicit := p.SharedModels.modelChoice(purpose)
-	q, err := s.purposeBase(ctx, org, category, ref, purpose != "" && explicit, s.usesTitleScope(org, purpose))
+	q, err := s.purposeBase(ctx, org, category, ref, purpose != "" && (explicit || purpose == string(aicapability.OperationCommerceGoalDecision)), s.usesTitleScope(org, purpose))
 	if err == nil && purpose != "" {
 		q, err = s.forPurpose(ctx, org, aicapability.PurposeOperation(purpose), q)
 	}

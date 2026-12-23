@@ -101,6 +101,29 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 				s.stop(agent.StopTool)
 				return
 			}
+			if refs := e.runtime.config.GoalModelRefs; refs != nil {
+				handles, err := refs(obs)
+				if err != nil || len(handles) > agent.MaxObservationRefs+1 || obs.CallID != agent.StepCallID(in.AgentRunID, obs.Step) || obs.AuditStatus != commercetool.AuditStatusRecorded {
+					s.stop(agent.StopTool)
+					return
+				}
+				seen := map[string]bool{}
+				for _, r := range handles {
+					if seen[r] || r != "next" && !agent.ValidLocalRef(r) {
+						s.stop(agent.StopTool)
+						return
+					}
+					seen[r] = true
+				}
+				if in.GoalObservationRefs == nil {
+					in.GoalObservationRefs = map[string][]string{}
+				}
+				if _, dup := in.GoalObservationRefs[obs.CallID]; dup {
+					s.stop(agent.StopTool)
+					return
+				}
+				in.GoalObservationRefs[obs.CallID] = slices.Clone(handles)
+			}
 			in.History[i].Output = out
 		}
 	}
@@ -128,12 +151,22 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(stop)
 		return
 	}
+	if binding := s.State.Request.Binding; binding.ContextKind == agent.MessageGoalContextKind {
+		// Snapshot *before* appending the pending model invocation. New calls,
+		// validation and final transport handoff all inspect the original
+		// owner observations, not the public model projection.
+		records := clone(s.State.History)
+		ctx = agent.WithMessageGoalDisclosure(ctx, func(fresh context.Context) error {
+			return e.runtime.config.GoalAuthorizeObservations(fresh, binding, clone(records))
+		})
+	}
 	in.UpperBound = quote
 	in.InvocationID = callID(s)
 	// Record dispatch identity before invoking the port, including on error.
 	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, CallID: in.InvocationID, InvocationID: in.InvocationID})
 	s.State.PendingInvocationID = in.InvocationID
 	result, err := e.runtime.config.Model.Decide(ctx, cloneModelInput(in))
+	overrun := in.Binding.ContextKind == agent.MessageGoalContextKind && errors.Is(err, agent.ErrTaskUsageExceeded) && result.Usage.Known
 	observedInvalid := errors.Is(err, agent.ErrModelInvalidOutput) && result.Usage.Known
 	evidenceMissing := errors.Is(err, agent.ErrModelDescriptionEvidenceMissing) && result.Usage.Known
 	if errors.Is(err, agent.ErrModelNotDispatched) && result.InvocationID == in.InvocationID &&
@@ -147,10 +180,14 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.State.History[len(s.State.History)-1].ObservedUsage = &result.Usage
 		s.State.History[len(s.State.History)-1].NotDispatched = true
 		s.State.PendingInvocationID = ""
+		if errors.Is(err, agent.ErrTaskBudgetExceeded) {
+			s.stop(agent.StopCost)
+			return
+		}
 		s.stop(agent.StopDependency)
 		return
 	}
-	if err != nil && !observedInvalid && !evidenceMissing || result.InvocationID != in.InvocationID {
+	if err != nil && !observedInvalid && !evidenceMissing && !overrun || result.InvocationID != in.InvocationID {
 		s.stop(agent.StopModelUnknown)
 		return
 	}
@@ -162,6 +199,10 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		return
 	}
 	s.State.History[len(s.State.History)-1].ObservedUsage = &result.Usage
+	if overrun {
+		s.stop(s.State.Usage.RecordTaskOverrun(quote, result.Usage))
+		return
+	}
 	if stop := s.State.Usage.Settle(quote, result.Usage); stop != "" {
 		s.stop(stop)
 		return

@@ -152,7 +152,7 @@ func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbenc
 	if err != nil {
 		return nil, err
 	}
-	if prepare, selected, goalErr := a.admitCommerceGoal(fresh, scope, c, member, f, input.Content); selected || goalErr != nil {
+	if prepare, selected, goalErr := a.admitCommerceGoal(fresh, scope, c, member, f, input); selected || goalErr != nil {
 		return prepare, goalErr
 	}
 	profile, err := p.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))

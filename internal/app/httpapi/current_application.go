@@ -759,6 +759,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, officialModule)
 	}
 	var researchData *dataservicesapp.Module
+	if supplied.aiWorkbench != nil && supplied.aiWorkbench.CommerceDecision != nil && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.modelRoutePricing == nil) {
+		return nil, errors.New("commerce decision requires research, project and model route owners")
+	}
 	if supplied.marketResearchSupplierReview && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs > 1 || supplied.marketResearchDB != nil && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs == 1 && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.dataServices == nil || supplied.productCollections != 1) {
 		return nil, errors.New("market research requires current owners and one explicit pool")
 	}
@@ -1663,11 +1666,21 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				return nil, fmt.Errorf("build current research analysis: %w", e)
 			}
 			modules = append(modules, marketResearchAnalysisModule{app: researchRuntime})
-			if supplied.aiWorkbench != nil && supplied.aiWorkbench.CommerceGoals != nil {
+			if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceGoals != nil || supplied.aiWorkbench.CommerceDecision != nil) {
 				if projectChat == nil || researchRuntime == nil {
 					return nil, errors.New("commerce goals require chat and research owners")
 				}
-				if err := projectChat.attachCommerceGoals(supplied.aiWorkbench.CommerceGoals, researchOwner.projects, researchOwner.service, researchRuntime.inspector, researchRuntime.store); err != nil {
+				models := supplied.aiWorkbench.CommerceGoals
+				if settings := supplied.aiWorkbench.CommerceDecision; settings != nil {
+					if models != nil || projectChat.commerceRouteOwner() == nil || !settings.Valid() || settings.Task.OrganizationID != projectChat.plainReplyOrganizationID || projectChat.plan == nil || projectChat.plan.text == nil || projectChat.agent == nil || projectChat.agent.points == nil {
+						return nil, errors.New("commerce decision requires existing route, invocation, resource and source owners")
+					}
+					models, e = NewGovernedCommerceGoalModels(settings.Task, projectChat.commerceRouteOwner(), projectChat.plan.text, configuredCommerceDestination{*settings}, projectChat.agent.points, supplied.aiWorkbench.CommercePlatformRisk)
+					if e != nil {
+						return nil, e
+					}
+				}
+				if err := projectChat.attachCommerceGoals(models, researchOwner.projects, researchOwner.service, researchRuntime.inspector, researchRuntime.store); err != nil {
 					return nil, err
 				}
 			}
