@@ -271,6 +271,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if messageListingAvailable && a.messageListings.goals && !conversation.Archived && !conversation.BusinessScope.TrialQuoteOnly {
+			page["listingGoalAvailable"] = true
+		}
 		if showShopTitleReceipts {
 			page["shopTitleReceiptsAvailable"] = true
 		}

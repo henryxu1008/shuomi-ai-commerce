@@ -34,6 +34,7 @@ const (
 )
 
 type Store struct {
+	prepareGoalGap      func(context.Context, aiworkbench.Scope, string, string, string) error
 	prepareProductGap   func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection) ([]ProductGapSource, error)
 	db                  *gorm.DB
 	isolatedListingCopy bool
@@ -167,6 +168,9 @@ func InstallSchema(db *gorm.DB) error {
 		return err
 	}
 	if err := installMessageListingTables(db); err != nil {
+		return err
+	}
+	if err := installMessageListingGoalSelectionTable(db); err != nil {
 		return err
 	}
 	if err := installOwnIntakeTable(db); err != nil {
@@ -841,10 +845,19 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		// No transaction, key or conversation lock is held across Product,
 		// Run or Review reads. Recheck the original key below even on refusal:
 		// another request may have completed while those owners were consulted.
-		if s.prepareProductGap == nil {
-			gapErr = aiworkbench.ErrUnavailable
-		} else {
-			preparedGaps, gapErr = s.prepareProductGap(ctx, scope, conversationID, *input.TaskSelection)
+		if input.ListingGoalMessageID != "" {
+			if s.prepareGoalGap == nil {
+				gapErr = aiworkbench.ErrUnavailable
+			} else {
+				gapErr = s.prepareGoalGap(ctx, scope, conversationID, input.ListingGoalMessageID, input.TaskSelection.Subject.ID)
+			}
+		}
+		if gapErr == nil {
+			if s.prepareProductGap == nil {
+				gapErr = aiworkbench.ErrUnavailable
+			} else {
+				preparedGaps, gapErr = s.prepareProductGap(ctx, scope, conversationID, *input.TaskSelection)
+			}
 		}
 	}
 	var result aiworkbench.PlanningCommand
@@ -974,6 +987,11 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 				return m.Author == aiworkbench.AuthorUser && m.Sequence == prepared.HistoryStartSequence
 			})) {
 				return aiworkbench.ErrInvalid
+			}
+		}
+		if input.ListingGoalMessageID != "" && err == nil {
+			if err := requireUnboundGoal(tx, scope, conversationID, input.ListingGoalMessageID, prepared.MemberID, input.TaskSelection.Subject.ID); err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
 		}
 		start := prepared.HistoryStartSequence

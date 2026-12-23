@@ -21,6 +21,7 @@ import (
 )
 
 type messageListingDependencies struct {
+	goals         bool
 	items         *collection.Service
 	supply        *listingapp.Application
 	contentImages *fullImageApplication
@@ -43,7 +44,7 @@ func (a *aiWorkbenchApplication) attachMessageListings(ctx context.Context, db *
 	if a.listingReferences && items != nil && supply != nil && supply.ShopifyChannel != nil &&
 		supply.Preparations != nil && supply.UploadPlans != nil && supply.Operations != nil &&
 		workstore.VerifyMessageListings(ctx, db) == nil {
-		a.messageListings = &messageListingDependencies{items: items, supply: supply}
+		a.messageListings = &messageListingDependencies{items: items, supply: supply, goals: workstore.VerifyMessageListingGoalSelections(ctx, db) == nil}
 	}
 }
 
@@ -74,6 +75,13 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 	bindings, err := a.store.MessageListingsPage(ctx, scope, conversation.ID, id.EffectiveMemberID, ids)
 	if err != nil {
 		return false
+	}
+	if a.messageListings.goals && !conversation.BusinessScope.TrialQuoteOnly {
+		if selected, e := a.store.ListingGoalPage(ctx, scope, conversation.ID, id.EffectiveMemberID, ids); e == nil {
+			for i := range page {
+				page[i].ListingGoalSelected = selected[page[i].ID]
+			}
+		}
 	}
 	protected, originErr := a.store.ProtectedListingOrigins(ctx, scope, conversation.ID, ids)
 	for i := range page {
@@ -122,12 +130,13 @@ func (a *aiWorkbenchApplication) messageListingTitleHint(ctx context.Context, sc
 }
 
 type bindMessageListingInput struct {
-	ItemID         string `json:"itemId"`
-	StoreID        string `json:"storeId"`
-	SourceID       string `json:"sourceId,omitempty"`
-	DraftReceiptID string `json:"draftReceiptId,omitempty"`
-	TaskID         string `json:"taskId,omitempty"`
-	ProposalID     string `json:"proposalId,omitempty"`
+	GoalItemVersion *uint64 `json:"goalItemVersion,omitempty"`
+	ItemID          string  `json:"itemId"`
+	StoreID         string  `json:"storeId"`
+	SourceID        string  `json:"sourceId,omitempty"`
+	DraftReceiptID  string  `json:"draftReceiptId,omitempty"`
+	TaskID          string  `json:"taskId,omitempty"`
+	ProposalID      string  `json:"proposalId,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
@@ -176,6 +185,13 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		return
 	}
 	binding, found := bindings[messageID]
+	if action == "message-listing-action" && (stageKind == aiworkbench.MessageListingPublish || stageKind == messageListingContinuePublication || stageKind == messageListingResumePublicationPreview || stageKind == messageListingResumePublication) {
+		_, goal, e := a.store.OptionalListingGoal(ctx, scope, conversationID, messageID, owner.MemberID)
+		if e != nil || goal {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+	}
 	if action == "message-listing-bind" {
 		binding, err = a.bindMessageListing(c, ctx, scope, owner, conversation, messageID, binding)
 		if err != nil {
@@ -286,6 +302,22 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 		(in.TaskID == "") != (in.ProposalID == "") || in.DraftReceiptID != "" && (in.SourceID == "" || in.TaskID != "") {
 		return aiworkbench.MessageListingBinding{}, aiworkbench.ErrInvalid
 	}
+	goal, foundGoal, err := a.store.OptionalListingGoal(ctx, scope, conversation, message, owner.MemberID)
+	if err != nil {
+		return aiworkbench.MessageListingBinding{}, err
+	}
+	if foundGoal || in.GoalItemVersion != nil {
+		if !foundGoal || !a.messageListings.goals || in.GoalItemVersion == nil || *in.GoalItemVersion == 0 || goal.ItemID != in.ItemID || goal.StoreID != in.StoreID || in.TaskID != "" || in.SourceID != "" {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrProposalStale
+		}
+		ctx, err = a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchListingSubmit)
+		if err != nil {
+			return aiworkbench.MessageListingBinding{}, err
+		}
+		if prior.RequestKey != "" && prior.Selection.ItemVersion != *in.GoalItemVersion {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrIdempotencyConflict
+		}
+	}
 	if prior.RequestKey != "" {
 		if prior.RequestKey != key || prior.Selection.ItemID != in.ItemID || prior.Selection.StoreID != in.StoreID ||
 			prior.Selection.SourceID != in.SourceID || prior.Selection.DraftReceiptID != in.DraftReceiptID ||
@@ -317,6 +349,16 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 	if err != nil {
 		return aiworkbench.MessageListingBinding{}, err
 	}
+	var goalGuard *workstore.ListingGoalBindingGuard
+	if foundGoal {
+		if current.version != *in.GoalItemVersion {
+			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrProposalStale
+		}
+		goalGuard, err = a.goalReadyToBind(ctx, scope, owner, conversation, current)
+		if err != nil {
+			return aiworkbench.MessageListingBinding{}, err
+		}
+	}
 	item := current.item.Item
 	if intakeItem != nil && (item.Source != intakeItem.Source || current.version != intakeItem.Source.Version) {
 		return aiworkbench.MessageListingBinding{}, aiworkbench.ErrProposalStale
@@ -344,7 +386,7 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 			return aiworkbench.MessageListingBinding{}, err
 		}
 	}
-	result, _, err := a.store.BindMessageListing(ctx, scope, conversation, message, owner.MemberID, key, selection)
+	result, _, err := a.store.BindMessageListingForGoal(ctx, scope, conversation, message, owner.MemberID, key, selection, goalGuard)
 	return result, err
 }
 

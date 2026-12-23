@@ -319,7 +319,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
 	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
-	app.store = store.WithProductGapGuard(app.prepareProductGapDispatch)
+	app.store = store.WithProductGapGuard(app.prepareProductGapDispatch).WithListingGoalGuard(app.prepareGoalGap)
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
 	app.shopTitleReceipts = cfg.ContentTasks && cfg.ShopTitleReceipts

@@ -32,6 +32,7 @@ import {executionModeLabels,executionModeAdoptionText} from "../agents/execution
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
 import type {AISkillAuthoringChoice} from "@/lib/contracts/ai-workbench";
 import {ChatProjectCreateCard,readProjectWorkScope,useChatProjectCreation,type ProjectSkill} from "./chat-project-actions";
+import {ChatListingGoal} from "./chat-listing-goal";
 import {ProductGapCheck,readProductGaps,type GapField} from "./chat-product-gaps";
 import {ChatTaskSelection,SavedProductTasks} from "./chat-task-selection";
 import {pointCountHint} from "./point-count-hint";
@@ -718,7 +719,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [gapRefresh,setGapRefresh]=useState(0);
   const gapRead=useRef<AbortController|null>(null);
   useLayoutEffect(()=>()=>gapRead.current?.abort(),[authorizationKey,id,scope.userId,scope.organizationId]);
-  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;gapField?:GapField;revision?:ContentRevision;recoveredScope?:string}>();
+  const [intakeSuggestion,setIntakeSuggestion]=useState<{subject:AITaskSubject;prompt:string;gapField?:GapField;listingGoalMessageId?:string;revision?:ContentRevision;recoveredScope?:string}>();
   const selectionSequence=useRef(0);
   const sentProduct=useRef<{proposalId:string;subject:AITaskSubject;sequence:number} | null>(null);
   const checkProduct=useCallback((checking:boolean)=>{
@@ -729,7 +730,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const listingHeading=listing?.title;
   // ScopedChat and ConversationDetail already key this state by identity and conversation.
   // Opening another message must not unmount an editor or interrupt a pending submission.
-  type ListingOrigin={intakeProduct?:IntakeProduct;appliedCopy?:AppliedListingCopy;pickedProduct?:{id:string;title:string}};
+  type ListingOrigin={draftOnlyGoal?:true;intakeProduct?:IntakeProduct;appliedCopy?:AppliedListingCopy;pickedProduct?:{id:string;title:string}};
   const [openedListings,setOpenedListings]=useState(()=>new Map<string,ListingOrigin>());
   function openMessageListing(message:string,intakeProduct?:ListingOrigin["intakeProduct"],appliedCopy?:AppliedListingCopy,pickedProduct?:ListingOrigin["pickedProduct"]){
     setOpenedListings(current=>current.has(message)?current:new Map(current).set(message,{intakeProduct,appliedCopy,pickedProduct}));
@@ -1451,7 +1452,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         : canSpecifySellingPoints && chosenCount ? {requestedSellingPointsCount: Number(chosenCount)} : {}
       : {};
     const draft = originalMessage ?? pilotDraft ?? { key: crypto.randomUUID(), body: plain ? {content,plainReply:"chat-plain-reply-v2" as const} : textSkill ? {content,textSkill:{id:textSkill.id,version:textSkill.version,digest:textSkill.digest}} : useChatTurn ? {content,...(revisionContext??(creatorSelected?{creatorOnly:true}:{}))} : intentRoute ? {content} : {
-      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent,...(gapField&&{completeMissing:true}),
+      content, ...(contentTasks?{taskSelection:{subject,capability:"product.content.localize",parameters},budgetVersion:"responses-authorized-budget-v1",...exactContent,...(gapField&&{completeMissing:true,...(intakeSuggestion?.listingGoalMessageId&&{listingGoalMessageId:intakeSuggestion.listingGoalMessageId})}),
         ...(scopedRevision?{revisionTaskId:scopedRevision.revisionTaskId,requestedSellingPointPosition:scopedRevision.sellingPointPosition}:{})}:{operationId,targetPlatform:platform}),
       ...(knowledgeBaseId ? { knowledgeBaseId } : {}), ...(templateId ? { templateId, templateRevision } : {}), ...(contentTasks&&conversationStore.choice?{storeChoice:intakeCopy||gapField?{kind:"none" as const}:conversationStore.choice}:{}),
       ...(useRecentProjectHistory ? {useRecentProjectHistory:true} : {}),
@@ -1526,7 +1527,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           setPointHint(undefined);
           setCombinedCount(undefined);
           if (!clarify) setContent("");
-          if(gapField)setIntakeSuggestion(undefined);
+          if(gapField){setIntakeSuggestion(undefined);if(intakeSuggestion?.listingGoalMessageId)setGapItem("");setGapRefresh(n=>n+1);}
           sentProduct.current=subject?.kind==="own_product" && "taskSelection" in saved.body &&
             "proposalId" in result && result.proposalId
             ? {proposalId:result.proposalId,subject,sequence:selectionSequence.current} : null;
@@ -1741,6 +1742,17 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     selectionSequence.current++;setGapItem(itemId);setSelectedProductName(title);clearGapChoice();
     requestAnimationFrame(()=>document.getElementById("chat-product-gap-check")?.focus());
   }
+  const goalSource=(m:(typeof messages)[number])=>!!newest?.listingGoalAvailable&&m.Author==="USER"&&m.ConversationID===id&&
+    (!m.kind||m.kind==="TEXT")&&!m.imageCount&&!m.textSkillVersion&&!m.listingTitle&&!m.listingAdopted&&
+    (!!m.listingGoalSelected||m.listingSuggested&&m.listingManualAllowed);
+  // Never attach the newest visible task by proximity: follow the exact child
+  // source, its one proposal, and its independently projected task/review.
+  const goalHistory=new Map(messages.filter(m=>m.ConversationID===id&&m.Author==="USER").map(m=>{
+    const proposals=detail.data?.pages.filter(p=>!p.scopeUnavailable&&p.conversation.ID===id).flatMap(p=>p.proposals.filter(v=>v.sourceSequence===m.Sequence))??[];
+    const links=proposals.length===1?Array.from(reviewAnchors.values()).flat().filter(a=>a.proposalId===proposals[0].id&&a.taskId===proposals[0].confirmedTaskId):[];
+    const link=links.length===1?links[0]:undefined;
+    return [m.ID,{sequence:m.Sequence,target:link?.messageId??m.ID,review:!!link?.reviewId}] as const;
+  }));
   const canRestoreRevision=canChooseSaved&&canReadProducts&&canChooseContentRoute&&
     conversationStore.ready&&conversationStore.choice?.kind!=="store"&&!awaitingConfirm&&
     !library.error&&!imageDraftLocked&&!inListing&&!productHistoryOffer&&!offerRecentHistory;
@@ -1807,7 +1819,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     const choice=++selectionSequence.current;
     return ()=>selectionSequence.current===choice;
   }
-  function prepareSavedProduct(value:AITaskSubject,field:GapField,title="",gap=false){
+  function prepareSavedProduct(value:AITaskSubject,field:GapField,title="",gap=false,listingGoalMessageId?:string){
     if(!gap)setGapItem("");
     else setSellingPointsCount("");
     invalidateProposal();
@@ -1818,7 +1830,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ?"请根据这件商品的已确认资料优化英文标题，保留已核实的规格和材质。"
       :"请根据这件商品的已确认资料优化英文描述，不添加未经核实的卖点。";
     if(!content.trim()||content===intakeSuggestion?.prompt)updateConversationDraft(prompt);
-    setIntakeSuggestion({subject:value,prompt,...(gap&&{gapField:field})});
+    setIntakeSuggestion({subject:value,prompt,...(gap&&{gapField:field,listingGoalMessageId})});
     if(gap&&field==="sellingPoints")requestAnimationFrame(()=>document.getElementById("chat-selling-point-count")?.focus());
     else composerInput.current?.focus();
   }
@@ -1970,7 +1982,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     </> : conversationProblem}
     {(!inListing || messageRows.length>0 || detail.hasNextPage) && <Card id="product-history-messages" className={styles.messagePanel}><h2>会话消息</h2><div className={styles.messages} role="region" aria-label="会话消息">{messageRows.length ? messageRows.map(({id:rowId,item,reviews,listingOrigin}) => <Card key={rowId} ref={item?.Author==="ASSISTANT"?replyPreview.messageRef:undefined} data-chat-assistant-id={item?.Author==="ASSISTANT"?rowId:undefined} data-chat-message-id={rowId} id={productHistoryFirstMessage?.ID === rowId ? "product-history-start" : undefined} className={listingOrigin?`${styles.intakeMessage} ${styles.listingMessage}`:item?.kind==="OWN_PRODUCT_INTAKE"?styles.intakeMessage:item?.Author === "USER" ? styles.userMessage : `${styles.assistantMessage} ${item?.kind==="AGENT_SKILL_REF"?styles.skillMessage:""}`}>
       {item ? intakeAvailable&&item.kind==="OWN_PRODUCT_INTAKE"?null:<><small>{item.Author === "USER" ? "我" : "硕米"} · {new Date(item.CreatedAt).toLocaleString("zh-CN")}{item.textSkillVersion ? ` · 使用文字技能 v${item.textSkillVersion}` : ""}
-        {messageListingAvailable && !listingOrigin && listingManage && !item.listingSuggested && canManuallyBind(item) &&
+        {messageListingAvailable && !listingOrigin && listingManage && !item.listingSuggested && !item.listingGoalSelected && canManuallyBind(item) &&
           <DropdownMenu.Root>
             <DropdownMenu.Trigger type="button" aria-label="消息操作" className={styles.messageOptions}><MoreHorizontal aria-hidden size={16}/></DropdownMenu.Trigger>
             <DropdownMenu.Portal>
@@ -1994,7 +2006,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         field={reviews.length === 2 ? (index === 0 ? "sellingPoints" : "description") : undefined}
         locked={lockedReview?.taskId===review.taskId} onChanged={(product,applied)=>{
           setChangedProduct(product);
-          if(applied&&gapItem===product.itemId)setGapRefresh(n=>n+1);
+          if(applied)setGapRefresh(n=>n+1);
           const sent=sentProduct.current;
           if(applied && sent && sent.proposalId===review.proposalId && sent.subject===subject &&
             sent.sequence===selectionSequence.current && applied.subject.kind==="own_product" &&
@@ -2044,7 +2056,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         scope={scope} conversation={id} message={rowId} authorizationKey={authorizationKey}
         memberId={execution.effectiveMemberId!}
         canManage={listingManage} canSubmit={listingSubmit} canPrepareInChat={!!listingVisible&&!inListing}
-        title={item.listingTitle} appliedCopy={listingOrigin.appliedCopy}
+        draftOnlyGoal={!!(item.listingGoalSelected||listingOrigin.draftOnlyGoal)} title={item.listingTitle} appliedCopy={listingOrigin.appliedCopy}
         adoptedEligible={!listingOrigin.appliedCopy || !("description" in listingOrigin.appliedCopy) ||
           Boolean(historyProjectionFresh && !detail.isError && !detail.isFetching && matchesAdoptedDescription(item,listingOrigin.appliedCopy))}
         intakeProduct={listingOrigin.intakeProduct} pickedProduct={listingOrigin.pickedProduct} manualAllowed={canManuallyBind(item)}
@@ -2057,7 +2069,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           listingOrigin.intakeProduct&&conversationStore.choice?.kind==="store"?conversationStore.choice.storeId:undefined}
         onClose={()=>closeMessageListing(rowId)} onChanged={()=>{void detail.refetch();}}
       />:null}
-      {messageListingAvailable && !listingOrigin && item?.Author==="USER" && (item.listingBound || listingManage && item.listingSuggested && canManuallyBind(item)) ?
+      {messageListingAvailable && item && !item.listingBound && !listingOrigin && goalSource(item) && <ChatListingGoal
+        key={JSON.stringify([scope,authorizationKey,id,rowId])} scope={scope} access={authorizationKey} conversation={id} message={rowId}
+        selectedInHistory={!!item.listingGoalSelected} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&canManuallyBind(item))}
+        canBind={!!(listingManage&&listingSubmit&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable)} canFill={!!(canChooseSaved&&canReadProducts&&!content.trim()&&!awaitingConfirm)}
+        refresh={gapRefresh} visibleMessages={goalHistory}
+        onChoose={(product,field)=>{selectionSequence.current++;setGapItem(product.id);prepareSavedProduct(product,field,"",true,rowId);}}
+        onReadHistory={()=>{void detail.refetch();}} onBound={()=>{setOpenedListings(previous=>new Map(previous).set(rowId,{draftOnlyGoal:true}));void detail.refetch();}}/>}
+      {messageListingAvailable && !listingOrigin && item?.Author==="USER" && (item.listingBound || !goalSource(item) && listingManage && item.listingSuggested && canManuallyBind(item)) ?
         <Button size="sm" variant="outline" onClick={()=>openMessageListing(item.ID)}>
           {item.listingBound?(item.kind==="OWN_PRODUCT_INTAKE"?"查看原刊登记录":"查看刊登"):"核对刊登"}
         </Button> : null}
@@ -2091,6 +2110,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&
       !scopedRevision&&!recoveredScope&&(!gapItem?subject?.kind==="own_product"&&canChooseSaved&&
         <Button type="button" variant="outline" onClick={()=>beginGapCheck(subject.id)}>检查并补齐商品资料</Button>:
+        intakeSuggestion?.listingGoalMessageId?<p role="status">正在为原刊登消息补齐商品资料。<Button type="button" size="sm" variant="ghost" disabled={resourcesLocked} onClick={()=>{selectSubject(null);if(content===intakeSuggestion.prompt)updateConversationDraft("");setIntakeSuggestion(undefined);}}>取消补齐</Button></p>:
         <ProductGapCheck key={gapItem} scope={scope} access={authorizationKey} itemId={gapItem} conversation={id} refresh={gapRefresh}
           available={availableGapFields}
           locked={!canChooseSaved}

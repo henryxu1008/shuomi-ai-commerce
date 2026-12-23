@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
@@ -40,6 +41,15 @@ func VerifyMessageListings(ctx context.Context, db *gorm.DB) error {
 }
 
 func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope, conversation, message, member, key string, selection aiworkbench.MessageListingSelection) (aiworkbench.MessageListingBinding, bool, error) {
+	return s.BindMessageListingForGoal(ctx, scope, conversation, message, member, key, selection, nil)
+}
+
+type ListingGoalBindingGuard struct {
+	Subject aiworkbench.Subject
+	Sources []ProductGapSource
+}
+
+func (s *Store) BindMessageListingForGoal(ctx context.Context, scope aiworkbench.Scope, conversation, message, member, key string, selection aiworkbench.MessageListingSelection, guard *ListingGoalBindingGuard) (aiworkbench.MessageListingBinding, bool, error) {
 	var result aiworkbench.MessageListingBinding
 	if !validScope(scope) || !validKey(conversation) || !validKey(message) || !validKey(key) || member == "" || len(member) > 128 || !selection.Valid() {
 		return result, false, aiworkbench.ErrInvalid
@@ -53,8 +63,20 @@ func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope,
 		if err := s.lockMessageListingConversation(tx, scope, conversation); err != nil {
 			return err
 		}
+		goal, found, err := optionalGoal(tx, scope, conversation, message, member)
+		if err != nil {
+			return err
+		}
+		if found != (guard != nil) || found && (goal.ItemID != selection.ItemID || goal.StoreID != selection.StoreID || guard.Subject.ID != selection.ItemID || guard.Subject.CatalogVersion != strconv.FormatUint(selection.ItemVersion, 10) || selection.SourceID != "" || selection.DraftReceiptID != "" || selection.TaskID != "") {
+			return aiworkbench.ErrProposalStale
+		}
+		if found {
+			if err := s.matchProductGapSources(tx, scope, conversation, guard.Subject, guard.Sources); err != nil {
+				return err
+			}
+		}
 		var author struct{ AuthorKind string }
-		err := tx.Table("ai_workbench.messages").Select("author_kind").
+		err = tx.Table("ai_workbench.messages").Select("author_kind").
 			Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND id=?", scope.OrganizationID, scope.ActorID, conversation, message).
 			Take(&author).Error
 		if err != nil {

@@ -10,7 +10,7 @@ import { taskMetrics } from "./cockpit-metrics";
 import {copySourcesShape,validCopySources,copyTargetsSchema,sameContentSelection,contentSelectionSchema} from "./content-selection";
 import {collectionCommandSchema,collectionVersion} from "./product-collection";
 import {messageDeliveryView,chatListingReferenceVersion,shopifyChannelPreview} from "./shopify-channel";
-import {messageListingStage,messageListingView} from "./chat-message-listing";
+import {listingGoalView,messageListingStage,messageListingView} from "./chat-message-listing";
 import { isAcquisitionUUID } from "./product-acquisition";
 import { productKnowledgeSchema } from "./product-knowledge";
 import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema} from "./execution-mode";
@@ -102,7 +102,7 @@ const message = z.object({
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
   if(m.listingManualAllowed && (m.Author!=="USER" || m.kind && m.kind!=="TEXT"))ctx.addIssue({code:"custom",message:"Invalid manual listing origin"});
   if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
@@ -244,7 +244,7 @@ export type SellingPointEvidenceGap = z.infer<typeof aiSellingPointEvidenceGap>;
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,
   taskSelection: aiTaskSelection,
-  completeMissing:z.literal(true).optional(),
+  completeMissing:z.literal(true).optional(),listingGoalMessageId:id.optional(),
   prepareProductContent: z.literal(true).optional(),
   requestedSellingPointsCount: z.number().int().positive().optional(),
   requestedSellingPointPosition: z.number().int().positive().optional(),
@@ -256,8 +256,9 @@ const aiContentMessageBody = z.strictObject({
   knowledgeBaseId: id.optional(),
   storeChoice: aiStoreChoice.optional(),
   budgetVersion: z.literal("responses-authorized-budget-v1").optional(),
-}).refine(({completeMissing,prepareProductContent, requestedSellingPointsCount, requestedSellingPointPosition, revisionTaskId, storeChoice, taskSelection:{subject,parameters},
+}).refine(({completeMissing,listingGoalMessageId,prepareProductContent, requestedSellingPointsCount, requestedSellingPointPosition, revisionTaskId, storeChoice, taskSelection:{subject,parameters},
   useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
+  if(listingGoalMessageId&&!completeMissing)return false;
   if(completeMissing&&(subject.kind!=="own_product"||parameters.targetLanguage!=="en-US"||parameters.seoKeywords||
     [parameters.title,parameters.description,parameters.sellingPoints].filter(Boolean).length!==1||
     !!parameters.sellingPoints!==(requestedSellingPointsCount!==undefined)||requestedSellingPointPosition||revisionTaskId||
@@ -391,7 +392,7 @@ const shopTitleReceipt=z.strictObject({
 export type ShopTitleReceipt=z.infer<typeof shopTitleReceipt>;
 
 export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-title-receipt" | "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
-  "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
+  "listing-goal-read" | "listing-goal-select" | "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
@@ -488,6 +489,8 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
       return null;
     }
+    if(path[3]==="listing" && path[4]==="goals" && isAcquisitionUUID(path[5]??"") && path[6]==="selection" && path.length===7)
+      return method==="GET"?"listing-goal-read":method==="POST"?"listing-goal-select":null;
     if (path[3] === "listing" && path[4] === "messages" && isAcquisitionUUID(path[5] ?? "")) {
       if (path.length === 6) return method === "GET" ? "message-listing-read" : method === "POST" ? "message-listing-bind" : null;
       if (path.length === 7 && method === "POST" && path[6] === "confirm-content-main") return "message-listing-confirm-content-main";
@@ -563,7 +566,7 @@ export const aiResponseSchemas = {
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),
     "shop-title-receipt": z.strictObject({receipt:shopTitleReceipt}),
-    "conversation-read": z.object({ conversation, shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation, shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),
@@ -584,6 +587,8 @@ export const aiResponseSchemas = {
     "listing-reference-save": chatListingReferenceVersion,
     "listing-recheck": z.strictObject({messageId:z.uuid()}),
     "message-listing-confirm-content-main": messageListingView,
+    "listing-goal-read": listingGoalView,
+    "listing-goal-select": listingGoalView,
     "message-listing-read": messageListingView,
     ...galleryResponses,
     "own-intake-open": ownIntakeView,

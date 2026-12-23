@@ -16,4 +16,14 @@ func TestMissingFieldBindsMessageFingerprint(t *testing.T) {
 	in.CompleteMissing = true
 	require.True(t, validMessage(in))
 	require.NotEqual(t, old, messageFingerprint("conversation", in))
+	withoutGoal := messageFingerprint("conversation", in)
+	legacyScope := digest(in.WorkScope())
+	require.Empty(t, in.WorkScope().ListingGoalMessageID)
+	in.ListingGoalMessageID = "693a8306-f4af-4ee9-a386-4d7193ea540d"
+	require.True(t, validMessage(in))
+	require.Equal(t, in.ListingGoalMessageID, in.WorkScope().ListingGoalMessageID)
+	require.NotEqual(t, withoutGoal, messageFingerprint("conversation", in))
+	require.NotEqual(t, legacyScope, digest(in.WorkScope()))
+	in.CompleteMissing = false
+	require.False(t, validMessage(in), "a parent without an explicit missing-field request is not a valid command")
 }

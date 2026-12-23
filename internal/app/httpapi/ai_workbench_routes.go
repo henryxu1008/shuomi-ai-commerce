@@ -182,6 +182,9 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		if json.Unmarshal(raw, &keys) != nil {
 			return aiworkbench.ErrInvalid
 		}
+		if _, present := keys["listingGoalMessageId"]; present && (!acquisitionHTTPUUID(message.ListingGoalMessageID) || !message.input().ValidSelection()) {
+			return aiworkbench.ErrInvalid
+		}
 		if _, present := keys["completeMissing"]; present && (!message.CompleteMissing || !message.input().ValidSelection()) {
 			return aiworkbench.ErrInvalid
 		}
@@ -349,6 +352,7 @@ func workbenchReplyOrError(c *gin.Context, status int, value any, replyErr error
 }
 
 type workbenchMessageBody struct {
+	ListingGoalMessageID          string                           `json:"listingGoalMessageId,omitempty"`
 	CompleteMissing               bool                             `json:"completeMissing,omitempty"`
 	PlainReply                    string                           `json:"plainReply,omitempty"`
 	PrepareProductContent         bool                             `json:"prepareProductContent,omitempty"`
@@ -371,7 +375,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{CompleteMissing: b.CompleteMissing, PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{ListingGoalMessageID: b.ListingGoalMessageID, CompleteMissing: b.CompleteMissing, PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -629,6 +633,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"GET", chatProductGalleryRoute + "/actions/:action_id/zip", authz.PermissionWorkbenchChatRead, "chat-gallery-zip", 30 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/recheck", authz.PermissionWorkbenchChatUse, "listing-recheck", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/selection", authz.PermissionWorkbenchChatRead, "listing-goal-read", time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/selection", authz.PermissionWorkbenchChatUse, "listing-goal-select", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatUse, "message-listing-bind", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id/:listing_action", authz.PermissionWorkbenchChatUse, "message-listing-action", 2 * time.Minute},
@@ -741,6 +747,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.productGallery(c, ctx, scope, spec.action)
 				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-shopify-preview", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
+				case "listing-goal-read", "listing-goal-select":
+					a.listingGoal(c, ctx, scope)
 				case "message-listing", "message-listing-bind", "message-listing-action":
 					a.messageListing(c, ctx, scope, spec.action)
 				case "metadata":
