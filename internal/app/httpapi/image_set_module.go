@@ -417,7 +417,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		}
 		response := gin.H{"contextKind": kind, "contextId": contextID, "source": fullImageSource(source.Source), "originals": originals, "evidence": evidence, "manualReplacementAvailable": a.manualAvailable}
 		if kind == imageagent.ImageSourceOwnProduct && source.OwnProduct && !source.HistoricalSource && a.approvals != nil && a.inventories != nil {
-			if gallery := a.selectedProductGallery(ctx, exec, source.Source); len(gallery) > 0 {
+			if gallery := a.selectedProductGallery(ctx, exec, source); len(gallery) > 0 {
 				response["selectedGallery"] = gallery
 			}
 		}

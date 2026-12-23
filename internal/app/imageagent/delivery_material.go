@@ -204,12 +204,17 @@ func (r DeliveryMaterials) ReadDeliveryMaterial(ctx context.Context, source asse
 }
 
 func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) ([]asset.ApprovedAsset, error) {
-	images, err := ReadProductImageSelection(ctx, approvals, source, actionID)
+	commit, err := readProductSelectionReceipt(ctx, approvals, source, actionID)
 	if err != nil {
 		return nil, err
 	}
+	// An original-main adoption records a selection, not a generation or
+	// delivery approval. Never use that receipt to resolve protected bytes.
+	if commit.ImageSet == nil {
+		return nil, asset.ErrSourceApprovalForbidden
+	}
 	var generated []asset.ApprovedAsset
-	for _, image := range images {
+	for _, image := range commit.Assets {
 		if image.GenerationEvidence != nil {
 			generated = append(generated, image)
 		}
@@ -217,22 +222,29 @@ func ReadApprovedDeliveryImages(ctx context.Context, approvals asset.ApprovalCom
 	return generated, nil
 }
 
-// ReadProductImageSelection returns the complete ordered product selection.
-// Delivery consumers still see generated assets only.
-func ReadProductImageSelection(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) ([]asset.ApprovedAsset, error) {
+func readProductSelectionReceipt(ctx context.Context, approvals asset.ApprovalCommitReader, source asset.SourceSelection, actionID string) (asset.ApprovalCommit, error) {
 	commit, err := approvals.ReadApprovalCommit(ctx, source.TenantID, actionID)
 	if err != nil {
-		return nil, err
+		return asset.ApprovalCommit{}, err
+	}
+	var selected asset.SourceSelectionRequest
+	switch {
+	case commit.ImageSet != nil && commit.MissingMain == nil:
+		selected = commit.ImageSet.Source
+	case commit.MissingMain != nil && commit.ImageSet == nil:
+		selected = commit.MissingMain.Selection
+	default:
+		return asset.ApprovalCommit{}, asset.ErrSourceApprovalForbidden
 	}
 	expected := asset.SourceSelectionRequest{ContextKind: source.ContextKind, ItemID: source.ItemID,
 		OriginalPublicationID: source.OriginalPublicationID, OriginalSnapshotVersion: source.OriginalSnapshotVersion,
 		EffectiveCatalogVersion: source.EffectiveCatalogVersion, ApplyReceiptID: source.ApplyReceiptID, TargetPlatform: "product"}
 	if commit.TenantID != source.TenantID || commit.ProductKey != source.ProductKey || commit.ActionID != actionID ||
 		commit.TargetPlatform != "product" || commit.SourceSnapshotVersion != source.EffectiveCatalogVersion ||
-		commit.ImageSet == nil || !matchesApprovedDeliverySource(commit.ImageSet.Source, expected) {
-		return nil, asset.ErrSourceApprovalForbidden
+		!matchesApprovedDeliverySource(selected, expected) {
+		return asset.ApprovalCommit{}, asset.ErrSourceApprovalForbidden
 	}
-	return commit.Assets, nil
+	return commit, nil
 }
 
 func matchesApprovedDeliverySource(approved, current asset.SourceSelectionRequest) bool {
