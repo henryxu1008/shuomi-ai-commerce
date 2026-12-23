@@ -202,41 +202,37 @@ func (a *aiWorkbenchApplication) goalOriginalRequest(c *gin.Context, ctx context
 		return a.originalPrior(ctx, r, prior, key, in)
 	}
 	var inv asset.ImageSetInventory
-	var approved, full bool
-	if a.messageListings.goalImages && d != nil {
-		inv, e = r.inventory(ctx, d)
-		approved, full = hasOriginalMain(inv), len(inv.Assets) >= asset.MaxApprovedImages
-	} else {
-		approved, full, e = a.goalMainImageInventory(ctx, r.owner, r.facts)
-	}
-	if e != nil {
-		return nil, e
-	}
-	if approved {
-		// A winning direct action may have committed after the first lookup.
-		prior, found, e = r.lookup(ctx, a, "prepare")
+	enabled := a.messageListings.goalImages && d != nil
+	if key == "" {
+		var approved, full bool
+		if enabled {
+			inv, e = r.inventory(ctx, d)
+			approved, full = hasOriginalMain(inv), len(inv.Assets) >= asset.MaxApprovedImages
+		} else {
+			approved, full, e = a.goalMainImageInventory(ctx, r.owner, r.facts)
+		}
 		if e != nil {
 			return nil, e
 		}
-		if found {
-			return a.originalPrior(ctx, r, prior, key, in)
+		if approved {
+			// A winning direct action may have committed after the first lookup.
+			prior, found, e = r.lookup(ctx, a, "prepare")
+			if e != nil {
+				return nil, e
+			}
+			if found {
+				return a.originalPrior(ctx, r, prior, key, in)
+			}
+			return gin.H{"state": "approved"}, nil
 		}
-		if key != "" {
-			return nil, aiworkbench.ErrProposalStale
+		if full {
+			return goalImageBlocked(fmt.Sprintf("已有 %d 张已采用的图片，没有主图空位。", asset.MaxApprovedImages)), nil
 		}
-		return gin.H{"state": "approved"}, nil
-	}
-	if full {
-		if key != "" {
-			return nil, aiworkbench.ErrProposalStale
+		if !enabled {
+			return goalImageBlocked("原图采用工具尚未配置。"), nil
 		}
-		return goalImageBlocked(fmt.Sprintf("已有 %d 张已采用的图片，没有主图空位。", asset.MaxApprovedImages)), nil
-	}
-	if d == nil || !a.messageListings.goalImages {
-		if key != "" {
-			return nil, aiworkbench.ErrUnavailable
-		}
-		return goalImageBlocked("原图采用工具尚未配置。"), nil
+	} else if !enabled {
+		return nil, aiworkbench.ErrUnavailable
 	}
 	t, e := r.originalTransferInput(ctx, a)
 	if e != nil {
@@ -253,12 +249,23 @@ func (a *aiWorkbenchApplication) goalOriginalRequest(c *gin.Context, ctx context
 	if !ok {
 		return nil, aiworkbench.ErrProposalStale
 	}
-	if originalAlreadyUsed(o, inv) || r.originalDigest(t, o, inv) != in.Digest {
+	// One admission decision for every asset-head change: recheck the
+	// writable root and the authorized inventory immediately before claiming.
+	ctx, current, e := a.imageRoot(ctx, r.scope, r.chat, r.message, true)
+	if e != nil {
+		return nil, e
+	}
+	if !r.current(current) {
+		return nil, aiworkbench.ErrProposalStale
+	}
+	inv, e = r.inventory(ctx, d)
+	if e != nil {
+		return nil, e
+	}
+	if hasOriginalMain(inv) || len(inv.Assets) >= asset.MaxApprovedImages ||
+		originalAlreadyUsed(o, inv) || r.originalDigest(t, o, inv) != in.Digest {
 		// Only this pre-claim branch can prove rejection. Never convert a
 		// claim/transfer/approval failure or a missing receipt into retry permission.
-		if e := a.checkImageBeforeWrite(ctx, r); e != nil {
-			return nil, e
-		}
 		prior, found, e := r.lookup(ctx, a, "prepare")
 		if e != nil {
 			return nil, e
@@ -269,9 +276,6 @@ func (a *aiWorkbenchApplication) goalOriginalRequest(c *gin.Context, ctx context
 		return nil, staleOriginalSelection{requestKey: key}
 	}
 	f := goalOriginalFrozen{goalImageTransfer: r.newTransfer(t, o), Kind: "original", Pick: in, ExpectedHead: inv.Head, ApprovalKey: uuid.NewString(), Managed: o.ManagedProductOriginalDigest() != ""}
-	if e = a.checkImageBeforeWrite(ctx, r); e != nil {
-		return nil, e
-	}
 	first, e := r.claim(ctx, a, "prepare", key, f)
 	if e != nil && !errors.Is(e, aiworkbench.ErrIdempotencyConflict) {
 		return nil, e

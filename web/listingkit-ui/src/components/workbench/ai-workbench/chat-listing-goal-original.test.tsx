@@ -121,3 +121,40 @@ it("keeps a subsequently observed claim in read-only recovery even if a later re
  await screen.findByText(/只核对原记录/);ui.unmount();claimed=false;card();
  await screen.findByText(/不会重复提交/);expect(screen.queryByLabelText("选择原图")).toBeNull();expect(writes).toBe(1);
 });
+
+it("keeps the matching refusal across reload at 40 and allows a new explicit choice only when capacity returns to 39",async()=>{
+ let count=39,approved=false;const keys:string[]=[];
+ const next="c".repeat(64),reason="已有 40 张已采用的图片，没有主图空位。";
+ vi.stubGlobal("fetch",async(_:string,init:RequestInit)=>{
+   if(init.method==="GET")return Response.json(approved?{state:"approved",itemVersion:1,requestKey:keys[1]}:
+     count===40?{state:"blocked",itemVersion:1,reason}:choices(keys.length?next:h));
+   const key=new Headers(init.headers).get("Idempotency-Key")!;keys.push(key);
+   expect(count).toBe(39);expect(JSON.parse(String(init.body)).expectedSelectionDigest).toBe(keys.length===1?h:next);
+   if(keys.length===1){count=40;return Response.json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},{status:409});}
+   expect(key).not.toBe(keys[0]);approved=true;return Response.json({state:"approved",itemVersion:1,requestKey:key});
+ });
+ const first=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ await screen.findByText(reason);expect(first.adopted).not.toHaveBeenCalled();first.unmount();
+ const second=card();await screen.findByText(reason);const check=screen.getByRole("button",{name:"核对主图原记录"});
+ fireEvent.click(check);await screen.findByText(reason);expect(screen.queryByLabelText("选择原图")).toBeNull();
+ expect(screen.queryByRole("button",{name:/不扣点/})).toBeNull();
+ const marker=sessionStorage.key(0)!;expect(sessionStorage.getItem(marker)).toBe("rejected:"+keys[0]);expect(keys).toHaveLength(1);
+ count=39;fireEvent.click(check);await screen.findByText(/上次采用未受理/);
+ expect(sessionStorage.getItem(marker)).toBeNull();expect(screen.getByLabelText("选择原图")).toHaveValue("");expect(keys).toHaveLength(1);
+ const adopt=screen.getByRole("button",{name:/不扣点/}),image=await select();expect(adopt).toBeDisabled();
+ fireEvent.load(image);await waitFor(()=>expect(adopt).toBeEnabled());fireEvent.click(adopt);
+ await waitFor(()=>expect(second.adopted).toHaveBeenCalledOnce());expect(keys).toHaveLength(2);
+});
+
+it("continues with a main image approved elsewhere without claiming that receipt or offering another POST",async()=>{
+ const keys:string[]=[];
+ vi.stubGlobal("fetch",async(_:string,init:RequestInit)=>{
+   if(init.method==="GET")return Response.json(keys.length?{state:"approved",itemVersion:1}:choices());
+   const key=new Headers(init.headers).get("Idempotency-Key")!;keys.push(key);
+   return Response.json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},{status:409});
+ });
+ const ui=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ await waitFor(()=>expect(ui.adopted).toHaveBeenCalledOnce());
+ await screen.findByText("当前商品已有核准主图，可以继续原草稿。");
+ expect(screen.queryByRole("button",{name:/不扣点/})).toBeNull();expect(keys).toHaveLength(1);
+});

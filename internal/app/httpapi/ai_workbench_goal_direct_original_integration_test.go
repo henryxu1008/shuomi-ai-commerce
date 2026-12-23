@@ -55,6 +55,11 @@ func requireNoOriginalRejectionProof(t *testing.T, raw []byte) {
 	require.NotContains(t, body, "commandAccepted")
 	require.NotEqual(t, `"ORIGINAL_SELECTION_STALE"`, string(body["code"]))
 }
+
+func requireOriginalRejectionProof(t *testing.T, raw []byte, key string) {
+	t.Helper()
+	require.JSONEq(t, fmt.Sprintf(`{"code":"ORIGINAL_SELECTION_STALE","commandAccepted":false,"requestKey":%q}`, key), string(raw))
+}
 func (f *titleToShopifyFixture) directCounts(t *testing.T) (actions, sources, approvals int64) {
 	t.Helper()
 	for table, dest := range map[string]*int64{
@@ -137,37 +142,62 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	requireNoOriginalRejectionProof(t, post(uuid.NewString(), bad, 409))
 	bad = directSelection(first)
 	bad.OriginalID = uuid.NewString()
-	post(uuid.NewString(), bad, 409)
+	requireNoOriginalRejectionProof(t, post(uuid.NewString(), bad, 409))
 	for _, extra := range []string{"url", "sourceId", "actorId", "itemId", "storeId", "cost"} {
 		post(uuid.NewString(), map[string]any{"itemVersion": 1, "originalId": p.ID, "expectedSelectionDigest": p.SelectionDigest, extra: "not-authoritative"}, 400)
 	}
 	initialActions, initialSources, initialApprovals := f.directCounts(t)
 	require.Zero(t, initialActions)
 	require.Zero(t, initialSources)
+	staleLedger := snapshotOwnedChannelPointLedger(t, f.ownerDB)
+	// The actual original is adopted as a secondary by a different asset owner.
+	// The previously seen UUID is still authorized, but is no longer selectable.
+	_, err = f.listing.Assets.(asset.Repository).CommitApproval(f.ctx, asset.ApprovalCommit{TenantID: "B", ProductKey: detail.Item.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: 1, ActionID: uuid.NewString(), Assets: []asset.ApprovedAsset{{
+		ID: uuid.NewString(), SourceAssetID: p.ID, URL: p.URL, Role: asset.RoleGallery, SourceApproval: &asset.SourceApprovalProvenance{OriginalPublicationID: detail.Item.Source.PublicationID, OriginalSnapshotVersion: 1, ActorID: "admin", MemberID: "member-B-admin", ReferenceHash: asset.ReferenceHash(p.ID, p.URL)},
+	}}})
+	require.NoError(t, err)
+	sideKey := uuid.NewString()
+	requireOriginalRejectionProof(t, post(sideKey, directSelection(first), 409), sideKey)
+	for _, option := range directPhotoView(t, s, path).Originals {
+		require.NotEqual(t, p.ID, option.ID)
+	}
+	f.seedDirectSecondary(t, detail.Item.Source, item, 2)
+	changedKey := uuid.NewString()
+	requireOriginalRejectionProof(t, post(changedKey, directSelection(first), 409), changedKey)
+	n, ns, nr := f.directCounts(t)
+	require.Equal(t, []int64{initialActions, initialSources, initialApprovals + 2}, []int64{n, ns, nr})
+	require.Equal(t, staleLedger, snapshotOwnedChannelPointLedger(t, f.ownerDB))
+	// The operator now previews two secondary photos and chooses this authorized
+	// original. A concurrent inventory writer fills the last slot before POST.
+	beforeFull := directPhotoView(t, s, path)
+	require.Equal(t, "originals", beforeFull.State)
+	require.Equal(t, p.ID, beforeFull.Originals[0].ID)
+	require.NotEqual(t, p.SelectionDigest, beforeFull.Originals[0].SelectionDigest)
 	f.seedDirectSecondary(t, detail.Item.Source, item, 40)
+	staleKey := uuid.NewString()
+	requireOriginalRejectionProof(t, post(staleKey, directSelection(beforeFull), 409), staleKey)
+	requireNoOriginalRejectionProof(t, post(uuid.NewString(), bad, 409)) // full alone cannot certify an unauthorized UUID
 	full := directPhotoView(t, s, path)
 	require.Equal(t, "blocked", full.State, full.Reason)
 	require.Contains(t, full.Reason, "40")
-	post(uuid.NewString(), directSelection(first), 409)
-	n, ns, nr := f.directCounts(t)
-	require.Equal(t, initialActions, n)
-	require.Equal(t, initialSources, ns)
-	require.Equal(t, initialApprovals+1, nr)
-	prior := f.seedDirectSecondary(t, detail.Item.Source, item, 39)
-	staleKey := uuid.NewString()
-	staleLedger := snapshotOwnedChannelPointLedger(t, f.ownerDB)
-	refused := post(staleKey, directSelection(first), 409)
-	require.JSONEq(t, fmt.Sprintf(`{"code":"ORIGINAL_SELECTION_STALE","commandAccepted":false,"requestKey":%q}`, staleKey), string(refused))
+	require.Empty(t, full.Originals)
+	require.Empty(t, full.RequestKey)
 	n, ns, nr = f.directCounts(t)
 	require.Equal(t, initialActions, n)
 	require.Equal(t, initialSources, ns)
-	require.Equal(t, initialApprovals+2, nr)
+	require.Equal(t, initialApprovals+3, nr)
+	require.Equal(t, staleLedger, snapshotOwnedChannelPointLedger(t, f.ownerDB))
+	prior := f.seedDirectSecondary(t, detail.Item.Source, item, 39)
+	n, ns, nr = f.directCounts(t)
+	require.Equal(t, initialActions, n)
+	require.Equal(t, initialSources, ns)
+	require.Equal(t, initialApprovals+4, nr)
 	require.Equal(t, staleLedger, snapshotOwnedChannelPointLedger(t, f.ownerDB))
 	// Refresh after that rejection, then explicitly choose from the new head with a fresh key.
 	choice := directPhotoView(t, s, path)
 	require.Equal(t, "originals", choice.State, choice.Reason)
 	require.Equal(t, p.ID, choice.Originals[0].ID)
-	require.NotEqual(t, p.SelectionDigest, choice.Originals[0].SelectionDigest)
+	require.NotEqual(t, beforeFull.Originals[0].SelectionDigest, choice.Originals[0].SelectionDigest)
 
 	// A second selected root for the exact same item will see the existing
 	// approved main later; it must never create or claim an action for itself.
@@ -207,7 +237,7 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 		require.NoError(t, json.Unmarshal(post(key, in, 200), &pending))
 		require.Equal(t, unknown, pending)
 		requireNoOriginalRejectionProof(t, post(uuid.NewString(), in, 409))
-		requireNoOriginalRejectionProof(t, post(staleKey, directSelection(first), 409))
+		requireNoOriginalRejectionProof(t, post(staleKey, directSelection(beforeFull), 409))
 		requireNoOriginalRejectionProof(t, titleListingHTTP(t, s, "POST", path+"prepare", uuid.NewString(), map[string]any{"itemVersion": 1, "originalId": p.ID, "optionId": strings.Repeat("c", 64)}, 409))
 		heldActions, heldSources, heldApprovals := f.directCounts(t)
 		require.Equal(t, n+1, heldActions)
@@ -228,9 +258,12 @@ func (f *titleToShopifyFixture) checkGoalDirectOriginal(t *testing.T, a *aiWorkb
 	require.Equal(t, initialActions+1, beforeReplay)
 	require.Equal(t, initialSources+1, beforeSource)
 	require.Equal(t, nr+1, beforeReceipt)
-	otherCode, _, otherErr := acquisitionHTTPRequest(s, "POST", otherPath+"adopt-original", "admin", "B", uuid.NewString(), string(mustEncodeGoalFixture(t, directSelection(otherBefore))))
-	require.NoError(t, otherErr)
-	require.Contains(t, []int{200, 409}, otherCode)
+	otherKey := uuid.NewString()
+	requireOriginalRejectionProof(t, titleListingHTTP(t, s, "POST", otherPath+"adopt-original", otherKey, directSelection(otherBefore), 409), otherKey)
+	requireNoOriginalRejectionProof(t, titleListingHTTP(t, s, "POST", otherPath+"adopt-original", uuid.NewString(), bad, 409))
+	otherApproved := directPhotoView(t, s, otherPath)
+	require.Equal(t, "approved", otherApproved.State)
+	require.Empty(t, otherApproved.RequestKey, "another root's approval is not this command's receipt")
 	post(key, in, 200)
 	requireNoOriginalRejectionProof(t, post(uuid.NewString(), in, 409))
 	differentDigest := in

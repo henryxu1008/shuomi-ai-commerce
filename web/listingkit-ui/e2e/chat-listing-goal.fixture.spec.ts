@@ -39,6 +39,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
   const imagePath=path+"/listing/goals/"+root+"/image/",hash="a".repeat(64),quoteDigest="b".repeat(64);
   let imageState:"choose"|"blocked"|"unknown"|"quote"|"processing"|"review"|"approved"="choose";
   let enterprisePrice=false,originalsAllowed=true,modelsAllowed=routeKind==="edit",previewLoads=true,imageReads=0,previewRevision=1;
+  let assetCount=39;const capacityReason="已有 40 张已采用的图片，没有主图空位。";
   let managedReads=0,staleSubject=false,editStarted=false,directKey="",refusedKey="",directKnown=false;
   const nextDigest=direct.originals[0]?.selectionDigest===quoteDigest?hash:quoteDigest;
   const imageWrites:string[]=[];
@@ -72,8 +73,8 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
           const key=req.headers()["idempotency-key"]!;
           expect(body).toEqual({itemVersion:actualVersion,originalId:source.id,expectedSelectionDigest:refusedKey?nextDigest:direct.originals.find(o=>o.id===source.id)?.selectionDigest});
           // The inventory changes AFTER the preflight GET but BEFORE admission. No action exists.
-          if(!refusedKey){refusedKey=key;return json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},409);}
-          expect(key).not.toBe(refusedKey);directKey=key;
+          if(!refusedKey){expect(assetCount).toBe(39);assetCount=40;refusedKey=key;return json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},409);}
+          expect(assetCount).toBe(39);expect(key).not.toBe(refusedKey);directKey=key;
           if(width===390)return json({code:"OUTCOME_UNKNOWN"},503);
           image=true;directKnown=true;return json({state:"approved",itemVersion:version,requestKey:directKey});
         }
@@ -100,6 +101,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
     }
     if(p===imagePath+"originals"){
       if(directKey)return json({state:directKnown?"approved":"unknown",itemVersion:version,requestKey:directKey,...(!directKnown?{reason:"尚未确认"}:{})});
+      if(assetCount===40)return json({state:"blocked",itemVersion:version,reason:capacityReason});
       if(editStarted)return json({state:"editing",itemVersion:version});
       if(!originalsAllowed)return json({state:"blocked",itemVersion:version,reason:"没有可用于这件商品的已授权原图。"});
       return json(routeKind==="direct"?(refusedKey?{...managedOriginalsBody,originals:direct.originals.map(o=>({...o,selectionDigest:nextDigest}))}:managedOriginalsBody):{state:"originals",itemVersion:version,originals:[{...source,selectionDigest:hash}]});
@@ -148,6 +150,11 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
     const preview=images.getByRole("img",{name:"原图："+source.label});
     await expect(preview).toBeVisible(); await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     expect(managedReads).toBeGreaterThan(0);await expect(adopt).toBeEnabled();expect(imageReads).toBe(0);await adopt.click();
+    await expect(images.getByText(capacityReason)).toBeVisible();await expect(adopt).toHaveCount(0);
+    await page.reload();await expect(images.getByText(capacityReason)).toBeVisible();
+    await check.click();await expect(images.getByText(capacityReason)).toBeVisible();await expect(images.getByLabel("选择原图")).toHaveCount(0);
+    expect(imageWrites).toEqual(["adopt-original"]);
+    assetCount=39;await check.click();
     await expect(images.getByText(/上次采用未受理/)).toBeVisible();
     expect(imageWrites).toEqual(["adopt-original"]);await expect(images.getByLabel("选择原图")).toHaveValue("");await expect(adopt).toBeDisabled();
     await images.getByLabel("选择原图").selectOption(source.id);
