@@ -195,6 +195,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var unconfirmed priorUnconfirmedGap
 	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
 		checkGapReadMemberChange(t, app, server, selected.Subject.ID, ordinary.Conversation.ID)
+		checkSlowGapOwnerAllowsOrdinaryMessage(t, app, server, selected)
 		selected.Subject, unconfirmed = titleListing.completeSellingPointGap(t, server, ordinary.Conversation.ID, selected, db, calls, planningCalls)
 	}
 	if titleListing != nil && strings.Contains(t.Name(), "/two-variant-draft/") {

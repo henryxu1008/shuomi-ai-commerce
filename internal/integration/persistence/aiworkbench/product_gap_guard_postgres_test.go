@@ -12,6 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestMissingFieldSerializesDifferentKeysBeforeProposal(t *testing.T) {
@@ -187,6 +188,33 @@ func TestMissingFieldSlowPreflightDoesNotHoldWorkbenchLocks(t *testing.T) {
 				require.ErrorIs(t, r.err, aiworkbench.ErrProposalStale)
 				_, err := store.GetCommand(ctx, owner, key)
 				require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+				before, err := store.ProductGapSources(ctx, owner, chat.ID, gap.TaskSelection.Subject)
+				require.NoError(t, err)
+				require.Len(t, before, 1)
+				require.Nil(t, before[0].Task)
+				execKey := uuid.NewString()
+				taskInput, err := (&listingCopyFixtureExecution{permit: func() bool { return true }}).Prepare(ctx, before[0].Proposal, execKey)
+				require.NoError(t, err)
+				confirmed, _, err := store.Confirm(ctx, owner, chat.ID, winner.ProposalID, execKey, taskInput)
+				require.NoError(t, err)
+				after, err := store.ProductGapSources(ctx, owner, chat.ID, gap.TaskSelection.Subject)
+				require.NoError(t, err)
+				require.Len(t, after, 1)
+				require.Equal(t, before[0].Proposal.ID, after[0].Proposal.ID)
+				require.NotNil(t, after[0].Task)
+				require.Equal(t, confirmed.ExecutionRequestKey, after[0].Task.ExecutionRequestKey)
+				// Same cardinality, same proposal and digest, but no preflight may
+				// substitute or omit the exact task that owns execution.
+				match := func(seen []ProductGapSource) error {
+					return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+						if _, err := store.lookupConversation(tx, owner, chat.ID, true); err != nil {
+							return err
+						}
+						return store.matchProductGapSources(tx, owner, chat.ID, gap.TaskSelection.Subject, seen)
+					})
+				}
+				require.ErrorIs(t, match(before), aiworkbench.ErrProposalStale)
+				require.NoError(t, match(after))
 			} else {
 				require.NoError(t, r.err)
 				require.True(t, r.replay)
