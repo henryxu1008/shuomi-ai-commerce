@@ -137,26 +137,34 @@ func (a *aiWorkbenchApplication) prepareGoalGap(ctx context.Context, scope aiwor
 }
 
 func (a *aiWorkbenchApplication) goalMainApproved(ctx context.Context, owner collection.Scope, facts messageListingItemFacts) (bool, error) {
+	hasMain, _, err := a.goalMainImageInventory(ctx, owner, facts)
+	return hasMain, err
+}
+
+// Read both facts from the same product/version inventory. A full gallery
+// without a main cannot adopt another photo without dropping an approved one.
+func (a *aiWorkbenchApplication) goalMainImageInventory(ctx context.Context, owner collection.Scope, facts messageListingItemFacts) (hasMain, full bool, err error) {
 	if a.messageListings.supply.Assets == nil {
-		return false, aiworkbench.ErrUnavailable
+		return false, false, aiworkbench.ErrUnavailable
 	}
 	scope := asset.InventoryScope{TenantID: owner.OrganizationID, ProductKey: facts.item.Item.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: facts.version}
 	inv, err := a.messageListings.supply.Assets.GetApprovedInventory(ctx, scope)
 	if errors.Is(err, asset.ErrApprovedAssetsNotReady) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if inv.Scope != scope {
-		return false, aiworkbench.ErrUnavailable
+		return false, false, aiworkbench.ErrUnavailable
 	}
 	for _, im := range inv.Assets {
 		if im.Role == asset.RoleMain && im.ID != "" {
-			return true, nil
+			hasMain = true
+			break
 		}
 	}
-	return false, nil
+	return hasMain, len(inv.Assets) >= asset.MaxApprovedImages, nil
 }
 func (a *aiWorkbenchApplication) goalReadyToBind(ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, chat string, current messageListingItemFacts) (*workstore.ListingGoalBindingGuard, error) {
 	if a.agent == nil {

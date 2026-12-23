@@ -141,7 +141,7 @@ func ImageSetRequestDigest(input ImageSetCommand) string {
 }
 
 func (s *ImageSetService) prepare(ctx context.Context, input ImageSetCommand, mutate bool, keepFence func(func())) (ApprovalCommit, error) {
-	if ctx == nil || !validIdentityPart(input.ActionID) || len(input.Choices) < 1 || len(input.Choices) > 40 || !input.ExpectedHead.Valid() {
+	if ctx == nil || !validIdentityPart(input.ActionID) || len(input.Choices) < 1 || len(input.Choices) > MaxApprovedImages || !input.ExpectedHead.Valid() {
 		return ApprovalCommit{}, ErrInvalidApproval
 	}
 	// Leave the bounded material reader its window within the request budget.

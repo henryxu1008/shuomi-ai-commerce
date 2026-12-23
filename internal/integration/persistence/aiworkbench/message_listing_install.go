@@ -31,6 +31,7 @@ const (
 	listingBindings listingSchemaMode = iota
 	listingDelivery
 	listingGoalSelections
+	listingGoalImageActions
 )
 
 func installMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget, mode listingSchemaMode) error {
@@ -91,6 +92,9 @@ func installMessageListings(ctx context.Context, db *gorm.DB, role string, targe
 		}
 		if err := verifyMessageListingLayout(tx, role); err != nil || mode == listingBindings {
 			return err
+		}
+		if mode == listingGoalImageActions {
+			return prepareGoalImageActions(tx, role)
 		}
 		if mode == listingGoalSelections {
 			return prepareListingGoalSelections(tx, role)

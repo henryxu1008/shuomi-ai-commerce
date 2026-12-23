@@ -1,3 +1,4 @@
+import {goalImageView} from "./listing-goal-image";
 import {galleryExpansion} from "./gallery-expansion";
 import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
@@ -392,7 +393,7 @@ const shopTitleReceipt=z.strictObject({
 export type ShopTitleReceipt=z.infer<typeof shopTitleReceipt>;
 
 export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-title-receipt" | "project-plan-readiness" | "project-plan-list" | "project-plan-read" | "project-plan-generate" | "conversation-list" | "conversation-create" | "conversation-read" | "conversation-metadata" | "listing-reference-read" | "listing-reference-save" | "listing-recheck" | "message-listing-confirm-content-main" |
-  "listing-goal-read" | "listing-goal-select" | "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
+  "goal-image-status" | "goal-image-prepare" | "goal-image-confirm" | "goal-image-approve" | "listing-goal-read" | "listing-goal-select" | "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
@@ -487,6 +488,11 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path.length === 6 && path[5] === "proposal" && method === "POST") return "own-intake-proposal";
       if (path.length === 6 && path[5] === "shopify-preview" && method === "POST") return "own-intake-shopify-preview";
       if (path.length === 6 && path[5] === "continue" && method === "POST") return "own-intake-continue";
+      return null;
+    }
+    if(path[3]==="listing"&&path[4]==="goals"&&isAcquisitionUUID(path[5]??"")&&path[6]==="image"&&path.length===8){
+      if(method==="GET"&&path[7]==="status")return "goal-image-status";
+      if(method==="POST"&&(path[7]==="prepare"||path[7]==="confirm"||path[7]==="approve"))return `goal-image-${path[7]}`;
       return null;
     }
     if(path[3]==="listing" && path[4]==="goals" && isAcquisitionUUID(path[5]??"") && path[6]==="selection" && path.length===7)
@@ -587,6 +593,7 @@ export const aiResponseSchemas = {
     "listing-reference-save": chatListingReferenceVersion,
     "listing-recheck": z.strictObject({messageId:z.uuid()}),
     "message-listing-confirm-content-main": messageListingView,
+    "goal-image-status":goalImageView,"goal-image-prepare":goalImageView,"goal-image-confirm":goalImageView,"goal-image-approve":goalImageView,
     "listing-goal-read": listingGoalView,
     "listing-goal-select": listingGoalView,
     "message-listing-read": messageListingView,

@@ -10,6 +10,9 @@ import (
 
 const ImageSetSelectionSchema = "product-image-selection-v1"
 
+// MaxApprovedImages is the shared per-selection bound of the product asset owner.
+const MaxApprovedImages = 40
+
 type ImageSetInventory struct {
 	Scope InventoryScope `json:"scope"`
 	// Head is the global selection CAS fence, even for a version-specific read.
@@ -116,7 +119,7 @@ func ValidateImageSetCommit(commit ApprovalCommit) error {
 	if s != nil && (!s.PolicyAdoption.Valid() || s.PolicyAdoption != nil && (s.PolicyAdoption.Identity.OrganizationID != commit.TenantID || s.PolicyAdoption.Identity.ActorID == "")) {
 		return ErrInvalidApproval
 	}
-	if s == nil || s.Schema != ImageSetSelectionSchema || !s.ExpectedHead.Valid() || len(commit.Assets) < 1 || len(commit.Assets) > 40 || s.Digest != ImageSetSelectionDigest(commit) || !imageSetDigest(s.RequestDigest) || s.Source.TargetPlatform != commit.TargetPlatform || s.Source.EffectiveCatalogVersion != commit.SourceSnapshotVersion || !validIdentityPart(s.Source.ItemID) || !validIdentityPart(s.Source.OriginalPublicationID) || s.Source.OriginalSnapshotVersion == 0 {
+	if s == nil || s.Schema != ImageSetSelectionSchema || !s.ExpectedHead.Valid() || len(commit.Assets) < 1 || len(commit.Assets) > MaxApprovedImages || s.Digest != ImageSetSelectionDigest(commit) || !imageSetDigest(s.RequestDigest) || s.Source.TargetPlatform != commit.TargetPlatform || s.Source.EffectiveCatalogVersion != commit.SourceSnapshotVersion || !validIdentityPart(s.Source.ItemID) || !validIdentityPart(s.Source.OriginalPublicationID) || s.Source.OriginalSnapshotVersion == 0 {
 		return ErrInvalidApproval
 	}
 	if commit.TargetPlatform != "product" && (!imageSetDigest(s.RequirementDigest) || s.Target == nil || !s.Target.Valid()) || commit.TargetPlatform == "product" && (s.RequirementDigest != "" || s.Target != nil) || s.Source.ApplyReceiptID != "" && !validIdentityPart(s.Source.ApplyReceiptID) {
@@ -125,7 +128,7 @@ func ValidateImageSetCommit(commit ApprovalCommit) error {
 	if s.ContentImageReuse != nil && !s.ContentImageReuse.valid(commit) {
 		return ErrInvalidApproval
 	}
-	if len(s.Results) > 40 {
+	if len(s.Results) > MaxApprovedImages {
 		return ErrInvalidApproval
 	}
 	resultIDs := map[string]bool{}
@@ -147,7 +150,7 @@ func ValidateImageSetCommit(commit ApprovalCommit) error {
 			return ErrInvalidApproval
 		}
 		p := a.Presentation
-		if p == nil || (p.Group != "carousel" && p.Group != "detail") || p.Order < 1 || p.Order > 40 || p.VariantID != "" && !validIdentityPart(p.VariantID) {
+		if p == nil || (p.Group != "carousel" && p.Group != "detail") || p.Order < 1 || p.Order > MaxApprovedImages || p.VariantID != "" && !validIdentityPart(p.VariantID) {
 			return ErrInvalidApproval
 		}
 		if p.Color != "" && (commit.TargetPlatform != "product" || p.VariantID != "" || len(p.Color) > 192 ||

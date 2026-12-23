@@ -633,6 +633,10 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"GET", chatProductGalleryRoute + "/actions/:action_id/zip", authz.PermissionWorkbenchChatRead, "chat-gallery-zip", 30 * time.Second},
 		{"PATCH", workbenchChatBase + "/:conversation_id/listing", authz.PermissionWorkbenchChatUse, "listing-reference", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/recheck", authz.PermissionWorkbenchChatUse, "listing-recheck", 15 * time.Second},
+		{"GET", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/image/status", authz.PermissionWorkbenchChatRead, "listing-goal-image-status", 30 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/image/prepare", authz.PermissionWorkbenchChatUse, "listing-goal-image-prepare", 30 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/image/confirm", authz.PermissionWorkbenchChatUse, "listing-goal-image-confirm", 30 * time.Second},
+		{"POST", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/image/approve", authz.PermissionWorkbenchChatUse, "listing-goal-image-approve", 30 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/selection", authz.PermissionWorkbenchChatRead, "listing-goal-read", time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/listing/goals/:message_id/selection", authz.PermissionWorkbenchChatUse, "listing-goal-select", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/listing/messages/:message_id", authz.PermissionWorkbenchChatRead, "message-listing", time.Minute},
@@ -747,6 +751,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.productGallery(c, ctx, scope, spec.action)
 				case "own-intake-open", "own-intake-read", "own-intake-proposal", "own-intake-shopify-preview", "own-intake-save", "own-intake-continue":
 					a.ownProductIntake(c, ctx, scope, spec.action)
+				case "listing-goal-image-status", "listing-goal-image-prepare", "listing-goal-image-confirm", "listing-goal-image-approve":
+					a.listingGoalImage(c, ctx, scope, strings.TrimPrefix(spec.action, "listing-goal-image-"))
 				case "listing-goal-read", "listing-goal-select":
 					a.listingGoal(c, ctx, scope)
 				case "message-listing", "message-listing-bind", "message-listing-action":

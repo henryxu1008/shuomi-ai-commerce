@@ -1,0 +1,17 @@
+{
+  "itemVersion": 1,
+  "options": [
+    {
+      "id": "5aae39c1ecebe4c01546519ff1c02a687fea3e4ebd77411488404da91e71ecc2",
+      "label": "Main and overview · grsai / gpt-image-2.5-flare"
+    }
+  ],
+  "originals": [
+    {
+      "id": "dfc211e9-3f91-5bc3-a0bc-814e781bf6ed",
+      "label": "商品原图 1",
+      "url": "/api/workbench/collections/items/7e2dbbae-b1cb-5813-a856-b03794722db1/images/originals/dfc211e9-3f91-5bc3-a0bc-814e781bf6ed?effectiveCatalogVersion=1\u0026originalCatalogVersion=1\u0026publicationId=fae4451c-0cdd-56bc-ab1d-5ab63904bbc5"
+    }
+  ],
+  "state": "choose"
+}

@@ -209,8 +209,12 @@ func GrantRuntime(db *gorm.DB, role string) error {
 			statements = append(statements, "GRANT SELECT, INSERT ON ai_workbench."+table+" TO "+quoted)
 		}
 	}
-	if role == "ai_workbench_runtime" && db.Migrator().HasTable("ai_workbench."+goalSelectionName) {
-		statements = append(statements, "GRANT SELECT, INSERT ON ai_workbench.message_listing_goal_selections TO "+quoted)
+	if role == "ai_workbench_runtime" {
+		for _, table := range []string{goalSelectionName, goalImageActionName} {
+			if db.Migrator().HasTable("ai_workbench." + table) {
+				statements = append(statements, "GRANT SELECT, INSERT ON ai_workbench."+table+" TO "+quoted)
+			}
+		}
 	}
 	if db.Migrator().HasTable("ai_workbench.project_plan_drafts") {
 		statements = append(statements,

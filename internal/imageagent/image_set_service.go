@@ -272,6 +272,16 @@ func PreparedImageSetFromProjection(projection RunProjection) (PreparedImageSet,
 	return PreparedImageSet{Projection: projection, PlanDigest: digest, QuoteDigest: projection.Plan.Set.QuoteDigest, Images: len(projection.Plan.Slots), Points: projection.Plan.Set.MaxPoints}, nil
 }
 
+// ImageQuoteFitsRunCeiling is a read-only preflight, not spending authority.
+// PrepareImageSet still checks the actual plan and its resolved snapshot limits.
+func (s *Service) ImageQuoteFitsRunCeiling(unit string, images int, points int64) bool {
+	if s == nil || s.imageSets == nil {
+		return false
+	}
+	ceiling := s.imageSets.HardLimits
+	return (agentconfig.ImageRunLimits{UnitVersion: unit, Images: images, Points: points, ElapsedSeconds: ceiling.ElapsedSeconds}).Within(ceiling)
+}
+
 func (s *Service) PrepareImageSet(ctx context.Context, input PrepareImageSetInput) (PreparedImageSet, error) {
 	identity, err := s.executionIdentity(ctx)
 	if err != nil {

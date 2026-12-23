@@ -6,6 +6,7 @@ import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
+import {ChatListingGoalImage} from "./chat-listing-goal-image";
 import {CollectionPicker} from "../pod/collection-picker";
 import {listChatShopifyStores} from "./chat-shopify-stores";
 import {readProductGaps,type GapField} from "./chat-product-gaps";
@@ -27,9 +28,9 @@ export function refreshReviewedListingGoals(client:QueryClient,scope:AIScope,acc
 // This view has no executor. Only clicks submit a selection or bind a reviewed
 // version. A gap goes back to the ordinary composer; a bound goal goes back to
 // the original message's listing receipt.
-export function ChatListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,available,canChoose,canFill,canBind,visibleMessages,onChoose,onBound,onReadHistory,onManual}:{
+export function ChatListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,available,canChoose,canFill,canBind,imageRead=false,imageWrite=false,visibleMessages,onChoose,onBound,onReadHistory,onManual}:{
   scope:AIScope;access:string;conversation:string;message:string;selectedInHistory:boolean;archived?:boolean;
-  available:Record<GapField,boolean>;canChoose:boolean;canFill:boolean;canBind:boolean;
+  available:Record<GapField,boolean>;canChoose:boolean;canFill:boolean;canBind:boolean;imageRead?:boolean;imageWrite?:boolean;
   visibleMessages:Map<string,{sequence:number;target:string;review:boolean}>;onChoose:(subject:AITaskSubject,field:GapField)=>void;onBound:()=>void;onReadHistory:()=>void;onManual?:()=>void;
 }){
   const [expanded,setExpanded]=useState(false),[item,setItem]=useState<{id:string;title:string}>(),[store,setStore]=useState("");
@@ -115,7 +116,11 @@ export function ChatListingGoal({scope,access,conversation,message,selectedInHis
           <ul className="grid gap-1">{fields.map(f=><li key={f}>{labels[f]}：{latest.present[f]?f==="sellingPoints"?"保留已有 "+latest.sellingPointCount+" 条":"保留已有内容":"未填写"}
             {!archived&&!latest.present[f]&&!held&&<>{available[f]?<Button size="sm" variant="link" disabled={!canFill||busy||!!error} onClick={()=>onChoose(latest.subject,f)}>补英文{labels[f]}</Button>:" · 当前未开通生成"}</>}
           </li>)}</ul>
-          <p>主图：{selected.mainImageState==="approved"?"当前版本已核准":selected.mainImageState==="missing"?"尚无已核准主图。请先到「我的数据」中打开这件商品的图片，审核主图后再回来核对。":"暂不能核验当前版本的主图，不能提交草稿。"}</p>
+          <p>主图：{selected.mainImageState==="approved"?"当前版本已核准":selected.mainImageState==="missing"?"尚无已核准主图。":"暂不能核验当前版本的主图，不能提交草稿。"}</p>
+          {selected.mainImageState==="missing"&&!archived&&!held&&(imageRead?
+            <ChatListingGoalImage key={JSON.stringify([selected.itemId,selected.itemVersion])} scope={scope} access={access} conversation={conversation}
+              message={message} item={selected.itemId} version={selected.itemVersion} canWrite={imageWrite&&!busy&&!error} onAdopted={reread}/>:
+            <p>当前身份无法查看可用原图或编辑模型，请检查图片权限。</p>)}
           <p className="text-muted-foreground">卖点可选；只保存到商品资料，不写入 Shopify 描述。</p>
           <p role="status">{held?latest.workState==="outstanding"?"已有待处理的方案，请先回到原消息完成审核。":"原方案或审核状态尚未核实，暂不能继续。":
             !latest.present.title?"下一步：补齐商品标题。":!latest.present.description?(selected.mainImageApproved?"描述未填写，可补齐，也可先核对草稿。":"描述可选。请先核实当前主图。"):selected.mainImageState==="unverified"?"主图状态待核实，请稍后重新核对。":!selected.mainImageApproved?"文案已齐，无需生成。请先核准当前主图。":"文案已齐，无需生成。下一步核对 Shopify 草稿。"}</p>
