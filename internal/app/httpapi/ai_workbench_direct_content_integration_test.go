@@ -192,6 +192,18 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinary struct{ Conversation aiworkbench.Conversation }
 	require.NoError(t, json.Unmarshal(raw, &ordinary))
 	require.NotEmpty(t, ordinary.Conversation.ID)
+	if strings.Contains(t.Name(), "/natural-goal/") {
+		titleListing.goal = titleListing.startSyntheticGoal(t, app, server, ordinary.Conversation.ID, selected)
+	}
+	if strings.Contains(t.Name(), "/skip-all/natural-goal/") {
+		before, planned := calls.Load(), planningCalls.Load()
+		ledger := snapshotOwnedChannelPointLedger(t, db)
+		titleListing.checkOptionalGoalDraft(t, server, ordinary.Conversation.ID, selected.Subject.ID)
+		require.Equal(t, before, calls.Load())
+		require.Equal(t, planned, planningCalls.Load())
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+		return
+	}
 	var unconfirmed priorUnconfirmedGap
 	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
 		checkGapReadMemberChange(t, app, server, selected.Subject.ID, ordinary.Conversation.ID)
@@ -208,6 +220,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	message := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: count == 0}
 	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
 		message.CompleteMissing = true
+	}
+	if titleListing != nil && titleListing.goal != nil {
+		message.CompleteMissing = true
+		message.ListingGoalMessageID = titleListing.goal.id
 	}
 	if count != 0 {
 		message.RequestedSellingPointsCount = &count
@@ -723,7 +739,7 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			if isDescriptionToShopifyFixture(t) {
 				beforeListingCalls, beforeListingPlans := calls.Load(), planningCalls.Load()
 				titleListing.checkDescriptionListing(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject, ordinaryReviewID, accepted)
-				if strings.Contains(t.Name(), "/complete-gaps/") {
+				if strings.Contains(t.Name(), "/complete-gaps/") && titleListing.goal == nil {
 					ledger := snapshotOwnedChannelPointLedger(t, db)
 					titleListing.checkExplicitGapListing(t, app, server, ordinary.Conversation.ID, selected.Subject.ID)
 					require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))

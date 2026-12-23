@@ -21,6 +21,7 @@ type projectedWorkbenchMessage struct {
 	StoreOverviewUnavailable bool                              `json:"storeOverviewUnavailable,omitempty"`
 	OrdinaryReply            bool                              `json:"ordinaryReply,omitempty"`
 	RevisionHint             string                            `json:"revisionHint,omitempty"`
+	ListingGoalSelected      bool                              `json:"listingGoalSelected,omitempty"`
 	ListingSuggested         bool                              `json:"listingSuggested,omitempty"`
 	ListingBound             bool                              `json:"listingBound,omitempty"`
 	ListingManualAllowed     bool                              `json:"listingManualAllowed,omitempty"`

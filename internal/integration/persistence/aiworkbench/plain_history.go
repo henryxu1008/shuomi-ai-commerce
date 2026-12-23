@@ -97,11 +97,14 @@ func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, membe
 // PlainSuggestions projects hints for this page, even when the reply is on
 // another page. A missing or unverifiable hint never hides a bound receipt.
 func (s *Store) PlainSuggestions(ctx context.Context, owner aiworkbench.Scope, conversation, member string, ids []string) (map[string]PlainHint, error) {
+	return plainSuggestions(s.db.WithContext(ctx), owner, conversation, member, ids)
+}
+func plainSuggestions(tx *gorm.DB, owner aiworkbench.Scope, conversation, member string, ids []string) (map[string]PlainHint, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	var pairs []plainPair
-	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).
+	if err := plainPairs(tx, owner, conversation, member).
 		Where("c.user_message_id IN ? AND c.work_scope->>'plain_reply'=?", ids, aiworkbench.PlainReplyVersion).Scan(&pairs).Error; err != nil {
 		return nil, err
 	}

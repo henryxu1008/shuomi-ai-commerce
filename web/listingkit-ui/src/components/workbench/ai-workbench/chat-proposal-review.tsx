@@ -33,7 +33,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   historyReadAt: number;
   refreshHistory: () => void;
   watchProgress: boolean;
-  onChanged?: (product:{itemId:string},applied?:AIWorkbenchTask["taskSelection"])=>void;
+  onChanged?: (product:{itemId:string},state:string,applied?:AIWorkbenchTask["taskSelection"])=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
   renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnCopy) => ReactNode;
 }) {
@@ -122,7 +122,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
           updated.content.selection.description)refreshHistory();
         if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
-        if(subject?.kind==="own_product")latestChange.current?.({itemId:subject.id},updated.state==="applied"?task?.taskSelection:undefined);
+        if(subject?.kind==="own_product")latestChange.current?.({itemId:subject.id},updated.state,updated.state==="applied"?task?.taskSelection:undefined);
       }}
       renderAppliedContentAction={proposal=>task && !field && <InlineRevision task={task} scope={scope}
         proposal={proposal} beginSelection={beginSelection} onSelect={onSelect}/>}

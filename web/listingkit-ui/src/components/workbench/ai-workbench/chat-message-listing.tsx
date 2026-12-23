@@ -123,9 +123,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,draftOnlyGoal=false,archivedGoal=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
+  draftOnlyGoal?:boolean;archivedGoal?:boolean;imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -171,7 +171,11 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
 
   const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair",refreshFrom?:View,verified?:(view:View)=>void)=>{
     try {
-      const result = await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
+      const [result,goal]=await Promise.all([
+        requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal}),
+        draftOnlyGoal?requestAIWorkbench({route:"listing-goal-read",method:"GET",path:"chat/conversations/"+conversation+"/listing/goals/"+message+"/selection",scope,signal}):Promise.resolve(undefined),
+      ]);
+      if(draftOnlyGoal&&(!goal?.selected||!result.bound||result.storeId!==goal.storeId||result.itemId!==goal.itemId||result.selectedProduct.itemId!==goal.itemId))throw Error("Unverified original listing goal");
       if (!signal?.aborted) {
         if (refreshFrom && (!result.bound || !sameListing(refreshFrom,result))) {
           setView(undefined);
@@ -193,7 +197,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           return "pending";
         }
         setUncertain(undefined);
-        const intents=listTargetIntents(owner);
+        const intents=archivedGoal?[]:listTargetIntents(owner);
         let superseded=false,pendingVerification=false;
         for(const intent of intents){
           const checked=await requestAIWorkbench({route:"message-listing-target-check",method:"POST",path:`${path}/target-check`,scope,key:intent.key,body:intent.command,signal});
@@ -245,7 +249,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner,originItemId,appliedCopy]);
+  },[path,scope,owner,originItemId,appliedCopy,conversation,message,draftOnlyGoal,archivedGoal]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -594,7 +598,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       </div>
     </header>
     <div className="grid min-w-0 grid-cols-1 gap-3">
-      {view!==undefined && !view?.stale && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
+      {view!==undefined && !view?.stale && !draftOnlyGoal && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
+      {draftOnlyGoal&&<p>本次目标只创建 Shopify 草稿，不发布到店面。</p>}
       {busy&&intakeProduct?.reviewed&&!checking&&!hasResult&&<p role="status">{staged("draft")?"正在提交并核对 Shopify 草稿…":"正在核对店铺和商品，准备草稿预览…"}</p>}
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
       {!editingTarget||!priceEditor?issue:null}
@@ -722,6 +727,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
         {staged("draft")&&!originalDraft&&!view.draftCanContinue&&!checking?<p role="status">{draftAttempt==="not_sent"?"原草稿未发送。":draftAttempt==="failed_definitive"?"草稿创建失败，请核对商品资料。":draftAttempt==="cancelled"?"草稿创建已取消。":"草稿创建结果待确认，请查看最新状态。"}</p>:null}
         {hasResult ? <div ref={resultBlock} className="scroll-my-3"><ChatShopifyResult draft={originalDraft} target={validTarget ? target : undefined}
           channel={view.channel} awaitingPublish={staged("publish")} busy={busy} refresh={refreshListing}/></div> : null}
+        {!draftOnlyGoal&&<>
         {awaitingRepair&&!view.channel?<div role="status" className="space-y-2 rounded-xl border p-4 text-sm">
           {view.repair?.state==="stopped"?<p>加入系列的操作已停止，没有发布。请核对店铺权限和商品资料。</p>:<>
             <p>{view.repair?.state==="unobserved"?"尚未查到加入系列的回执。":"加入系列的结果仍待核实。"}请查询原操作，暂时无法发布。</p>
@@ -776,6 +782,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             }
             if (view.channel?.continuation) await save("publish",view.channel.continuation,signal);
           })}>继续发布到在线商店</Button>:null}
+        </>}
       </>:null}
     </div>
   </section>;

@@ -7,11 +7,20 @@ import {uploadPlanContinueIntentSchema, uploadPlanInputSchema} from "./upload-pl
 export const messageListingStage = z.enum(["transfer", "target", "plan", "draft","delivery_repair", "publish"]);
 export type MessageListingStage = z.infer<typeof messageListingStage>;
 
+export const listingGoalSelection = z.strictObject({itemId:collectionID,storeId:collectionID});
+export const listingGoalView = z.discriminatedUnion("selected",[
+  z.strictObject({selected:z.literal(false)}),
+  listingGoalSelection.extend({selected:z.literal(true),itemVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),childMessageIds:z.array(collectionID),
+    mainImageApproved:z.boolean(),mainImageState:z.enum(["approved","missing","unverified"])}),
+]).refine(value=>!value.selected || value.mainImageApproved===(value.mainImageState==="approved"));
+
 export const messageListingBind = z.strictObject({
   itemId: collectionID, storeId: collectionID,
+  goalItemVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
   sourceId: collectionID.optional(), draftReceiptId: collectionID.optional(),
   taskId: collectionID.optional(), proposalId: collectionID.optional(),
 }).refine(value =>
+  (!value.goalItemVersion || !(value.sourceId || value.draftReceiptId || value.taskId || value.proposalId)) &&
   Boolean(value.taskId) === Boolean(value.proposalId) &&
     (!value.draftReceiptId || Boolean(value.sourceId) && !value.taskId));
 

@@ -246,6 +246,12 @@ func (m MessageInput) validMissingField() bool {
 }
 
 func (m MessageInput) ValidSelection() bool {
+	if m.ListingGoalMessageID != "" {
+		id, err := uuid.Parse(m.ListingGoalMessageID)
+		if !m.CompleteMissing || err != nil || id.String() != m.ListingGoalMessageID {
+			return false
+		}
+	}
 	if m.CompleteMissing && !m.validMissingField() {
 		return false
 	}

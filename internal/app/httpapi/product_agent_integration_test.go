@@ -329,8 +329,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Equal(t, expected, len(records), "replays, reads and a revoked retry cannot start additional Runs")
 				return
 			}
-			if isChatOwnIntakeFixture(t) {
-				require.Empty(t, records, "explicit product intake must not dispatch a model")
+			if isChatOwnIntakeFixture(t) || strings.Contains(t.Name(), "/skip-all/natural-goal/") {
+				require.Empty(t, records, "explicit product intake or skipping optional fields must not start a content run")
 				return
 			}
 			require.NotEmpty(t, records, "the fixture must reach the Agent Run owner")

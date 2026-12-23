@@ -101,7 +101,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})
@@ -109,7 +109,7 @@ func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
 }
 
 func isDescriptionToShopifyFixture(t *testing.T) bool {
-	return strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPDescriptionToShopify/")
+	return strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPDescriptionToShopify/") && !strings.HasSuffix(t.Name(), "/structured-model")
 }
 
 func isTitleToShopifyFixture(t *testing.T) bool {
@@ -117,6 +117,7 @@ func isTitleToShopifyFixture(t *testing.T) bool {
 }
 
 type titleToShopifyFixture struct {
+	goal         *syntheticListingGoal
 	ctx          context.Context
 	ownerDB      *gorm.DB
 	listing      *listingapp.Application
@@ -239,6 +240,9 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	revocation := &revocableOwnProductReader{delegate: collections}
 	chat.agent.ownProducts = revocation
 	chat.listingReferences = true
+	if strings.Contains(t.Name(), "/natural-goal/") {
+		installSyntheticGoal(t, ctx, ownerDB, chatDB)
+	}
 	chat.attachMessageListings(ctx, chatDB, collections, fixture.listing)
 	require.NotNil(t, chat.messageListings)
 	fixture.revocation = revocation

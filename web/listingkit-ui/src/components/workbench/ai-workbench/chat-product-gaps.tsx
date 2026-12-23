@@ -14,7 +14,7 @@ export async function readProductGaps(scope:AIScope,itemId:string,conversation:s
   const result=await requestAIWorkbench({route:"subject-read",method:"GET",path:"chat/subjects/own_product/"+itemId+"?"+new URLSearchParams({conversationId:conversation}),scope,signal});
   if(result.subject.kind!=="own_product"||result.subject.id!==itemId||!result.contentFacts)throw new Error("unverified product");
   const {titlePresent,descriptionPresent,sellingPointCount}=result.contentFacts;
-  return {subject:result.subject,workState:result.gapWorkState??"unverified",sellingPointCount,present:{title:titlePresent,description:descriptionPresent,sellingPoints:sellingPointCount>0}};
+  return {subject:result.subject,productKey:result.productKey,workState:result.gapWorkState??"unverified",sellingPointCount,present:{title:titlePresent,description:descriptionPresent,sellingPoints:sellingPointCount>0}};
 }
 
 export function ProductGapCheck({scope,access,itemId,conversation,refresh,available,locked,listing,onChoose,onClose}:{

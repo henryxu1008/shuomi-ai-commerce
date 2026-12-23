@@ -19,12 +19,21 @@ func installMessageListingTables(db *gorm.DB) error {
 
 // InstallMessageListings prepares only the message listing tables in an approved Workbench database.
 func InstallMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget) error {
-	return installMessageListings(ctx, db, role, target, false)
+	return installMessageListings(ctx, db, role, target, listingBindings)
 }
 func InstallMessageDelivery(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget) error {
-	return installMessageListings(ctx, db, role, target, true)
+	return installMessageListings(ctx, db, role, target, listingDelivery)
 }
-func installMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget, delivery bool) error {
+
+type listingSchemaMode uint8
+
+const (
+	listingBindings listingSchemaMode = iota
+	listingDelivery
+	listingGoalSelections
+)
+
+func installMessageListings(ctx context.Context, db *gorm.DB, role string, target ChatTurnTarget, mode listingSchemaMode) error {
 	if ctx == nil || db == nil || db.Dialector.Name() != "postgres" || role != "ai_workbench_runtime" ||
 		target.Database == "" || target.Address == "" || target.Port < 1 || target.Port > 65535 {
 		return aiworkbench.ErrInvalid
@@ -62,7 +71,7 @@ func installMessageListings(ctx context.Context, db *gorm.DB, role string, targe
 			to_regclass('ai_workbench.message_listing_stages') IS NOT NULL AS stages`).Scan(&layout).Error; err != nil {
 			return err
 		}
-		if layout.Bindings != layout.Stages || delivery && !layout.Bindings {
+		if layout.Bindings != layout.Stages || mode != listingBindings && !layout.Bindings {
 			return fmt.Errorf("partial message listing layout: %w", aiworkbench.ErrUnavailable)
 		}
 		if layout.Bindings {
@@ -80,8 +89,11 @@ func installMessageListings(ctx context.Context, db *gorm.DB, role string, targe
 		if err := validateWorkbenchPrivilegeBounds(tx, role, []string{"message_listing_bindings", "message_listing_stages"}, nil); err != nil {
 			return err
 		}
-		if err := verifyMessageListingLayout(tx, role); err != nil || !delivery {
+		if err := verifyMessageListingLayout(tx, role); err != nil || mode == listingBindings {
 			return err
+		}
+		if mode == listingGoalSelections {
+			return prepareListingGoalSelections(tx, role)
 		}
 		installed, err := hasDeliveryStage(tx)
 		if err != nil || installed {
@@ -148,9 +160,15 @@ func verifyMessageListingLayout(tx *gorm.DB, role string) error {
 }
 
 func verifyMessageListingTable(tx *gorm.DB, role string, table messageListingTableContract) error {
+	return verifyListingTableOwnedBy(tx, role, table, true)
+}
+
+// An owner operation must run as the actual table owner. A serving check
+// instead compares the table owner with its schema owner from the catalog.
+func verifyListingTableOwnedBy(tx *gorm.DB, role string, table messageListingTableContract, ownerSession bool) error {
 	qualified := "ai_workbench." + table.name
 	var exact bool
-	if err := tx.Raw(`SELECT c.relkind='r' AND c.relpersistence='p' AND c.relowner=(current_user::regrole)::oid
+	if err := tx.Raw(`SELECT c.relkind='r' AND c.relpersistence='p' AND c.relowner=CASE WHEN ? THEN (current_user::regrole)::oid ELSE (SELECT nspowner FROM pg_namespace WHERE oid=c.relnamespace) END
 		AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
 		AND NOT EXISTS (SELECT 1 FROM pg_inherits WHERE inhrelid=c.oid OR inhparent=c.oid)
 		AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid=c.oid AND (NOT tgisinternal OR tgenabled<>'O'))
@@ -164,7 +182,7 @@ func verifyMessageListingTable(tx *gorm.DB, role string, table messageListingTab
 			(a.attisdropped OR t.oid IS NULL OR NOT a.attnotnull OR a.atthasdef OR a.attidentity<>'' OR a.attgenerated<>'' OR a.attcollation<>t.typcollation OR a.attacl IS NOT NULL))
 		AND NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisunique AND
 			NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=c.oid AND k.conindid=i.indexrelid AND k.contype IN ('p','u')))
-		FROM pg_class c WHERE c.oid=to_regclass(?)`, role, table.columns, qualified).Scan(&exact).Error; err != nil || !exact {
+		FROM pg_class c WHERE c.oid=to_regclass(?)`, ownerSession, role, table.columns, qualified).Scan(&exact).Error; err != nil || !exact {
 		return aiworkbench.ErrUnavailable
 	}
 

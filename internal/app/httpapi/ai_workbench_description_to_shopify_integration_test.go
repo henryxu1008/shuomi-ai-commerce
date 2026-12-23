@@ -129,17 +129,23 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	wrong := bind
 	wrong.TaskID = uuid.NewString()
 	call("POST", path, uuid.NewString(), wrong, 404)
-	key := uuid.NewString()
-	boundRaw := call("POST", path, key, bind, 200)
-	require.JSONEq(t, string(boundRaw), string(call("POST", path, key, bind, 200)))
-	var bound messageListingView
-	require.NoError(t, json.Unmarshal(boundRaw, &bound))
-	require.Equal(t, applied.Receipt.ProductVersion, bound.SelectedProduct.BoundVersion)
-	require.Equal(t, oldTitle, bound.SelectedProduct.Title)
 	batch, err := f.collections.ReadBatch(f.ctx, detail.Item.BatchID)
 	require.NoError(t, err)
+	transferInput := preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item}}
+	transferKey := uuid.NewString()
 	var transferred messageListingView
-	require.NoError(t, json.Unmarshal(call("POST", path+"/transfer", uuid.NewString(), preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item}}, 200), &transferred))
+	if f.goal == nil {
+		key := uuid.NewString()
+		boundRaw := call("POST", path, key, bind, 200)
+		require.JSONEq(t, string(boundRaw), string(call("POST", path, key, bind, 200)))
+		var bound messageListingView
+		require.NoError(t, json.Unmarshal(boundRaw, &bound))
+		require.Equal(t, applied.Receipt.ProductVersion, bound.SelectedProduct.BoundVersion)
+		require.Equal(t, oldTitle, bound.SelectedProduct.Title)
+		require.NoError(t, json.Unmarshal(call("POST", path+"/transfer", transferKey, transferInput, 200), &transferred))
+	} else {
+		transferred = prepareGoalImages(t, server, transferKey, transferInput)
+	}
 	sourceView, err := f.listing.Source(f.ctx, transferred.SourceID)
 	require.NoError(t, err)
 	require.Len(t, sourceView.Images, 2)
@@ -161,10 +167,16 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 		_, err = f.listing.Assets.GetApprovedInventory(f.ctx, scope)
 		require.ErrorIs(t, err, asset.ErrApprovedAssetsNotReady)
 	}
+	if f.goal != nil {
+		f.goal.notReadyForImages(t, server, chat, item, bind.StoreID, applied.Receipt.ProductVersion)
+	}
 	call("POST", listinghttp.ListingBasePath+"/images/approve", uuid.NewString(), map[string]any{
 		"selection": map[string]any{"itemId": transferred.SourceID, "originalPublicationId": detail.Item.Source.PublicationID, "originalSnapshotVersion": fmt.Sprint(detail.Item.Source.Version), "effectiveCatalogVersion": fmt.Sprint(applied.Receipt.ProductVersion), "applyReceiptId": reviewID, "targetPlatform": "product"},
 		"images":    []asset.SourceImageChoice{{ID: sourceView.Images[0].ID, Role: asset.RoleMain}, {ID: sourceView.Images[1].ID, Role: asset.RoleGallery}},
 	}, 200)
+	if f.goal != nil {
+		path, transferred = f.finishGoalBinding(t, server, chat, item, source, applied.Receipt.ProductVersion, transferred, transferKey, transferInput)
+	}
 	inventory, err := f.listing.Assets.GetApprovedInventory(f.ctx, asset.InventoryScope{TenantID: "B", ProductKey: detail.Item.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: applied.Receipt.ProductVersion})
 	require.NoError(t, err)
 	require.Len(t, inventory.Assets, 2)
@@ -175,48 +187,7 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	require.NotEmpty(t, ids[detail.Product.Images[0].URL])
 	require.NotEmpty(t, ids[detail.Product.Images[1].URL])
 	target := record.TargetInput{SourceID: transferred.SourceID, StoreID: bind.StoreID, EffectiveVersion: applied.Receipt.ProductVersion, ApplyReceiptID: reviewID, Shopify: &shopify.Input{Currency: "USD", Prices: []string{"12.50", "13.50"}, ImageIDs: []string{ids[detail.Product.Images[0].URL], ids[detail.Product.Images[1].URL]}}}
-	missingPrice := target
-	incomplete := *target.Shopify
-	incomplete.Prices = []string{"12.50", ""}
-	missingPrice.Shopify = &incomplete
-	call("POST", path+"/target", uuid.NewString(), missingPrice, 400)
-	var saved messageListingView
-	require.NoError(t, json.Unmarshal(call("POST", path+"/target", uuid.NewString(), target, 200), &saved))
-	require.NotEmpty(t, saved.TargetID)
-	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: bind.StoreID, SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
-	var prepared messageListingView
-	require.NoError(t, json.Unmarshal(call("POST", path+"/plan", uuid.NewString(), plan, 200), &prepared))
-	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
-	var preview preparation.UploadPlanPreview
-	require.NoError(t, json.Unmarshal(call("POST", listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview", "", advance, 200), &preview))
-	require.NotEmpty(t, preview.Hash)
-	writes, _, _ := f.shop.firstDraft.provider.outcome()
-	require.Zero(t, writes)
-	advance.PreviewHash = preview.Hash
-	draftKey := uuid.NewString()
-	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
-	call("POST", path+"/draft", draftKey, draft, 200)
-	call("POST", path+"/draft", draftKey, draft, 200)
-	operation, err := f.listing.UploadPlans.ReadConfirmedContinuation(f.ctx, prepared.PlanID, draftKey, advance)
-	require.NoError(t, err)
-	require.Len(t, operation.OperationIDs, 1)
-	execution := listingapp.OperationExecution{OrganizationID: "B", OperationID: operation.OperationIDs[0]}
-	processed, err := f.worker.Process(f.ctx, execution, transferred.SourceID)
-	require.NoError(t, err)
-	require.Equal(t, preparation.ItemUnknown, processed.Status, processed.Note)
-	var first, reopened messageListingView
-	require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &first))
-	require.NotNil(t, first.Draft)
-	require.NotNil(t, first.Draft.Shopify)
-	require.Equal(t, "DRAFT", first.Draft.Shopify.Status)
-	require.Equal(t, processed.ResultReference, first.Draft.ShopifyAttemptID)
-	call("POST", path+"/draft", draftKey, draft, 200)
-	require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &reopened))
-	require.Equal(t, first.Draft.ReceiptID, reopened.Draft.ReceiptID)
-	require.Equal(t, first.Draft.Shopify.ID, reopened.Draft.Shopify.ID)
-	writes, lookups, sent := f.shop.firstDraft.provider.outcome()
-	require.Equal(t, 1, writes)
-	require.Equal(t, 1, lookups)
+	sent := f.confirmSyntheticGoalDraft(t, server, path, transferred, target)
 	require.Equal(t, oldTitle, sent.Title)
 	require.Len(t, sent.Variants, 2)
 	require.Equal(t, "black-m", sent.Variants[0].SKU)
@@ -281,9 +252,12 @@ func (f *titleToShopifyFixture) completeSellingPointGap(t *testing.T, server *ht
 	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}
 	count := 2
 	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, RequestedSellingPointsCount: &count, CompleteMissing: true}
+	if f.goal != nil {
+		body.ListingGoalMessageID = f.goal.id
+	}
 	var plan struct {
-		ProposalID string
-		Proposal   workbenchProposalCard
+		ProposalID, UserMessageID string
+		Proposal                  workbenchProposalCard
 	}
 	// Selected selling points without an explicit count must not run or use a default.
 	missingCount := body
@@ -329,6 +303,10 @@ func (f *titleToShopifyFixture) completeSellingPointGap(t *testing.T, server *ht
 	require.NoError(t, json.Unmarshal(first, &plan))
 	require.JSONEq(t, string(first), string(call("POST", chat+"/messages", requestKey, body, 200)))
 	require.NotEmpty(t, plan.ProposalID)
+	if f.goal != nil {
+		require.NotEmpty(t, plan.UserMessageID)
+		f.goal.sellingPointChild = plan.UserMessageID
+	}
 	require.Equal(t, count, plan.Proposal.SellingPointsCount)
 	readGapWorkState(t, server, r1, conversation, "outstanding")
 	require.Equal(t, beforeCalls, calls.Load())
@@ -509,6 +487,13 @@ func (f *titleToShopifyFixture) checkPendingGapInOlderChatPage(t *testing.T, ser
 	count := 2
 	var plan struct{ ProposalID string }
 	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &b, RequestedSellingPointsCount: &count}
+	if f.goal != nil {
+		wrong := body
+		wrong.CompleteMissing = true
+		wrong.ListingGoalMessageID = f.goal.id
+		raw := titleListingHTTP(t, server, "POST", path+"/messages", uuid.NewString(), wrong, 404)
+		require.NotContains(t, string(raw), a.Subject.ID)
+	}
 	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, "POST", path+"/messages", uuid.NewString(), body, 200), &plan))
 	require.NotEmpty(t, plan.ProposalID)
 	require.NotEqual(t, aProposal, plan.ProposalID)
@@ -577,4 +562,61 @@ func (f *titleToShopifyFixture) checkPendingGapInOlderChatPage(t *testing.T, ser
 	require.NotContains(t, string(raw), "contentFacts")
 	require.NotContains(t, string(raw), `"clear"`)
 	return priorUnconfirmedGap{subject: b.Subject, proposal: plan.ProposalID}
+}
+
+// Shared by the original adopted-description draft and the ordinary goal tests.
+// The simulated shop deliberately loses the write ACK; the reopened original
+// message must own the same DRAFT receipt and must not dispatch twice.
+func (f *titleToShopifyFixture) confirmSyntheticGoalDraft(t *testing.T, server *httptest.Server, path string, transferred messageListingView, target record.TargetInput) firstShopifyDraftInput {
+	t.Helper()
+	call := func(method, path, key string, body any, status int) []byte {
+		t.Helper()
+		return titleListingHTTP(t, server, method, path, key, body, status)
+	}
+	missingPrice := target
+	incomplete := *target.Shopify
+	incomplete.Prices = []string{"12.50", ""}
+	missingPrice.Shopify = &incomplete
+	call("POST", path+"/target", uuid.NewString(), missingPrice, 400)
+	var saved messageListingView
+	require.NoError(t, json.Unmarshal(call("POST", path+"/target", uuid.NewString(), target, 200), &saved))
+	require.NotEmpty(t, saved.TargetID)
+	plan := preparation.UploadPlanInput{PreparationID: transferred.PreparationID, ExpectedRevision: 1, StoreID: target.StoreID, SourceIDs: []string{transferred.SourceID}, Rule: "standard", PublicationMode: "platform_draft"}
+	var prepared messageListingView
+	require.NoError(t, json.Unmarshal(call("POST", path+"/plan", uuid.NewString(), plan, 200), &prepared))
+	advance := preparation.UploadPlanContinueInput{ExpectedRevision: 1, SourceIDs: plan.SourceIDs}
+	var preview preparation.UploadPlanPreview
+	require.NoError(t, json.Unmarshal(call("POST", listinghttp.ListingBasePath+"/upload-plans/"+prepared.PlanID+"/preview", "", advance, 200), &preview))
+	require.NotEmpty(t, preview.Hash)
+	writes, _, _ := f.shop.firstDraft.provider.outcome()
+	require.Zero(t, writes)
+	advance.PreviewHash = preview.Hash
+	draftKey := uuid.NewString()
+	draft := messageListingDraftInput{PlanID: prepared.PlanID, UploadPlanContinueInput: advance}
+	call("POST", path+"/draft", draftKey, draft, 200)
+	call("POST", path+"/draft", draftKey, draft, 200)
+	operation, err := f.listing.UploadPlans.ReadConfirmedContinuation(f.ctx, prepared.PlanID, draftKey, advance)
+	require.NoError(t, err)
+	require.Len(t, operation.OperationIDs, 1)
+	execution := listingapp.OperationExecution{OrganizationID: "B", OperationID: operation.OperationIDs[0]}
+	processed, err := f.worker.Process(f.ctx, execution, transferred.SourceID)
+	require.NoError(t, err)
+	require.Equal(t, preparation.ItemUnknown, processed.Status, processed.Note)
+	var first, reopened messageListingView
+	require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &first))
+	require.NotNil(t, first.Draft)
+	require.NotNil(t, first.Draft.Shopify)
+	require.Equal(t, "DRAFT", first.Draft.Shopify.Status)
+	require.Equal(t, processed.ResultReference, first.Draft.ShopifyAttemptID)
+	call("POST", path+"/draft", draftKey, draft, 200)
+	require.NoError(t, json.Unmarshal(call("GET", path, "", nil, 200), &reopened))
+	require.Equal(t, first.Draft.ReceiptID, reopened.Draft.ReceiptID)
+	require.Equal(t, first.Draft.Shopify.ID, reopened.Draft.Shopify.ID)
+	writes, lookups, sent := f.shop.firstDraft.provider.outcome()
+	require.Equal(t, 1, writes)
+	require.Equal(t, 1, lookups)
+	if f.goal != nil {
+		f.checkDraftOnlyGoal(t, server, path, reopened)
+	}
+	return sent
 }

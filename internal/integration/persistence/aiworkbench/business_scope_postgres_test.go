@@ -113,6 +113,25 @@ func TestPlainReplyIsolatedFromOtherTurns(t *testing.T) {
 	hints, err := store.PlainSuggestions(ctx, owner, c.ID, member, ids)
 	require.NoError(t, err)
 	require.Equal(t, map[string]PlainHint{current.UserMessageID: {Listing: true}}, hints)
+	t.Run("older role on migrated database", func(t *testing.T) {
+		tx := db.Begin()
+		require.NoError(t, tx.Error)
+		defer tx.Rollback()
+		require.NoError(t, tx.Exec("CREATE ROLE legacy_goal_read_fixture NOLOGIN").Error)
+		require.NoError(t, tx.Exec("GRANT USAGE ON SCHEMA ai_workbench TO legacy_goal_read_fixture").Error)
+		require.NoError(t, tx.Exec("GRANT SELECT ON ai_workbench.commands, ai_workbench.messages TO legacy_goal_read_fixture").Error)
+		require.NoError(t, tx.Exec("SET LOCAL ROLE legacy_goal_read_fixture").Error)
+		for _, id := range []string{old.UserMessageID, late.UserMessageID} {
+			_, bound, err := optionalGoal(tx, owner, c.ID, id, member)
+			require.NoError(t, err)
+			require.False(t, bound)
+		}
+		for _, candidateMember := range []string{member, "other-member"} {
+			_, bound, err := optionalGoal(tx, owner, c.ID, current.UserMessageID, candidateMember)
+			require.ErrorIs(t, err, aiworkbench.ErrUnavailable)
+			require.False(t, bound)
+		}
+	})
 	hints, err = store.PlainSuggestions(ctx, owner, c.ID, "other-member", ids)
 	require.NoError(t, err)
 	require.Empty(t, hints)
