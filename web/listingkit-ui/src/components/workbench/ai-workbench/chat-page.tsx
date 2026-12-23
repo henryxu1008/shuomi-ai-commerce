@@ -2078,6 +2078,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         key={JSON.stringify([scope,authorizationKey,id,rowId])} scope={scope} access={authorizationKey} conversation={id} message={rowId}
         selectedInHistory={!!item.listingGoalSelected} archived={!!current?.Archived} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&canManuallyBind(item))}
         canBind={!!(listingManage&&listingSubmit&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable)} canFill={!!(canChooseSaved&&canReadProducts&&!content.trim()&&!awaitingConfirm)}
+        imageRead={execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("workbench.supply.read")}
+        imageWrite={!!(listingManage&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable&&execution.permissions.includes("listingkit.image_agent.write"))}
         visibleMessages={goalHistory}
         onChoose={(product,field)=>{selectionSequence.current++;setGapItem(product.id);prepareSavedProduct(product,field,"",true,rowId);}}
         onManual={listingManage&&canManuallyBind(item)?()=>openMessageListing(rowId):undefined}

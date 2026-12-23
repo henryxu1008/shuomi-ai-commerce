@@ -25,6 +25,7 @@ func main() {
 	editPermissions := flag.String("schedule-edit-permissions", "", "enable or disable only installed scheduled-plan editing column grants")
 	chatTurnsOnly := flag.Bool("chat-turn-only", false, "install or advance the recognized Chat Turn schema; retain existing requests")
 	delivery := flag.Bool("message-delivery-only", false, "enable delivery repair on installed message listings")
+	goalImageActionsOnly := flag.Bool("message-listing-goal-image-actions-only", false, "prepare immutable image action keys for existing listing goals")
 	goalSelectionsOnly := flag.Bool("message-listing-goal-selections-only", false, "prepare explicit product/store choices for listing goals without changing existing listings")
 	messageListingsOnly := flag.Bool("message-listings-only", false, "prepare message listing bindings and stages in the approved Workbench database")
 	ownDraftsOnly := flag.Bool("own-intake-drafts-only", false, "prepare only Chat new product proposal drafts in the approved Workbench database")
@@ -37,7 +38,7 @@ func main() {
 	expectedPort := flag.Int("expected-server-port", 0, "explicit approved PostgreSQL server port")
 	flag.Parse()
 	selected := 0
-	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *delivery, *messageListingsOnly, *goalSelectionsOnly, *ownIntakeOnly, *ownDraftsOnly, *imageTasksOnly, *editPermissions != ""} {
+	for _, enabled := range []bool{*modeOnly, *dailyOnly, *deletionOnly, *emptyScopeOnly, *chatTurnsOnly, *projectStepsOnly, *delivery, *messageListingsOnly, *goalSelectionsOnly, *goalImageActionsOnly, *ownIntakeOnly, *ownDraftsOnly, *imageTasksOnly, *editPermissions != ""} {
 		if enabled {
 			selected++
 		}
@@ -112,7 +113,7 @@ func main() {
 		fmt.Println("Selected Chat own-product intake schema verified")
 		return
 	}
-	if *messageListingsOnly || *delivery || *goalSelectionsOnly {
+	if *messageListingsOnly || *delivery || *goalSelectionsOnly || *goalImageActionsOnly {
 		if *role != "ai_workbench_runtime" || *expectedDB == "" || *expectedAddress == "" || *expectedPort < 1 {
 			fmt.Fprintln(os.Stderr, "Message listing schema requires exact target and ai_workbench_runtime")
 			os.Exit(2)
@@ -121,6 +122,9 @@ func main() {
 		install := store.InstallMessageListings
 		if *goalSelectionsOnly {
 			install = store.InstallMessageListingGoalSelections
+		}
+		if *goalImageActionsOnly {
+			install = store.InstallMessageListingGoalImageActions
 		}
 		if *delivery {
 			install = store.InstallMessageDelivery

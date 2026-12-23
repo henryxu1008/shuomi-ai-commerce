@@ -25,6 +25,33 @@ describe("original listing goal BFF",()=>{
   for(const bad of [call("POST",path,{...target,goalItemVersion:9}),call("POST",path,target,null),call("GET",[...path,"extra"]),call("GET",path.map(v=>v===root?"wrong":v))])
     expect(await bad).toBeInstanceOf(Response);
  });
+ it("forwards only the four original-root image operations, not source/store/price overrides",async()=>{
+  const image=[...path.slice(0,-1),"image"],hash="0".repeat(64);
+  const prep={itemVersion:2,originalId:"front",optionId:hash};
+  const confirm={itemVersion:2,runId:id,planRevision:1,planDigest:hash,quoteDigest:hash};
+  const approve={itemVersion:2,runId:id,planRevision:1,resultDigest:hash,assetId:"asset",slotId:"slot",attempt:1,
+    actionId:root,expectedHead:{action_id:"",payload_hash:""},selectionDigest:hash};
+  const status=await call("GET",[...image,"status"]);
+  if(status instanceof Response)throw Error("read not forwarded");
+  expect(status.init.method).toBe("GET");expect(status.init.body).toBeUndefined();
+  for(const [action,body,key] of [["prepare",prep,id],["confirm",confirm,id],["approve",approve,root]] as const){
+    const sent=await call("POST",[...image,action],body,key);
+    if(sent instanceof Response)throw Error("not forwarded: "+action);
+    expect(JSON.parse(String(sent.init.body))).toEqual(body);expect(new Headers(sent.init.headers).get("Idempotency-Key")).toBe(key);
+    for(const bad of [call("GET",[...image,action]),call("POST",[...image,action],body,null),call("POST",[...image,action],{...body,sourceId:id})])
+      expect(await bad).toBeInstanceOf(Response);
+  }
+  for(const bad of [call("POST",[...image,"status"],{}),call("POST",[...image,"approve"],approve,id),
+    call("POST",[...image,"approve"],{...approve,url:"https://images.invalid/fake"},root),call("POST",[...image,"confirm"],{...confirm,maxPoints:0}),
+    call("GET",[...image,"status","extra"]),call("POST",[...image,"generate"],prep)])
+    expect(await bad).toBeInstanceOf(Response);
+  const quote={...confirm,maxPoints:1250000,unit:"ai-micropoint-v1",images:1,providerLabel:"编辑模型"};
+  const {itemVersion,...snapshot}=quote;const valid={itemVersion,state:"quote",quote:snapshot};
+  expect((await buildWorkbenchBrowserResponse(Response.json(valid),status.responseContract)).status).toBe(200);
+  for(const invalid of [{...valid,quote:{...snapshot,images:4}},{...valid,quote:{...snapshot,unit:"unknown"}},{state:"review",itemVersion},{state:"approved",itemVersion,sourceId:id}]){
+    expect((await buildWorkbenchBrowserResponse(Response.json(invalid),status.responseContract)).status).not.toBe(200);
+  }
+ });
  it("only allows child lineage on a completeMissing single field request, not a generic plan",()=>{
   const valid={content:"补描述",listingGoalMessageId:root,completeMissing:true,taskSelection:{subject:{kind:"own_product",id,catalogVersion:"2",publicationId:"pub"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true}}};
   expect(aiMessageBody.safeParse(valid).success).toBe(true);

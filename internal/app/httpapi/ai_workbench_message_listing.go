@@ -21,6 +21,7 @@ import (
 )
 
 type messageListingDependencies struct {
+	goalImages    bool
 	goals         bool
 	items         *collection.Service
 	supply        *listingapp.Application
@@ -44,7 +45,7 @@ func (a *aiWorkbenchApplication) attachMessageListings(ctx context.Context, db *
 	if a.listingReferences && items != nil && supply != nil && supply.ShopifyChannel != nil &&
 		supply.Preparations != nil && supply.UploadPlans != nil && supply.Operations != nil &&
 		workstore.VerifyMessageListings(ctx, db) == nil {
-		a.messageListings = &messageListingDependencies{items: items, supply: supply, goals: workstore.VerifyMessageListingGoalSelections(ctx, db) == nil}
+		a.messageListings = &messageListingDependencies{items: items, supply: supply, goals: workstore.VerifyMessageListingGoalSelections(ctx, db) == nil, goalImages: workstore.VerifyMessageListingGoalImageActions(ctx, db) == nil}
 	}
 }
 
@@ -220,6 +221,11 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		return
 	}
 	if action == "message-listing-action" {
+		binding, err = a.inheritGoalImageTransfer(ctx, scope, conversationID, owner.MemberID, binding, nil)
+		if err != nil {
+			writeAIWorkbenchError(c, messageListingError(err))
+			return
+		}
 		switch stageKind {
 		case "delivery-check":
 			preview, e := a.messageDeliveryCheck(c, ctx, scope, owner, binding)
@@ -296,6 +302,11 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 			return
 		}
+	}
+	binding, err = a.inheritGoalImageTransfer(ctx, scope, conversationID, owner.MemberID, binding, nil)
+	if err != nil {
+		writeAIWorkbenchError(c, messageListingError(err))
+		return
 	}
 	view, err := a.readMessageListing(ctx, scope, owner, binding, action == "message-listing")
 	if err != nil {
@@ -394,6 +405,13 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 	if selection.DraftReceiptID != "" {
 		_, err := a.messageListings.supply.ReadSelectedShopifyDraft(ctx, selection.SourceID, selection.StoreID, selection.DraftReceiptID, selection.ItemVersion)
 		if err != nil {
+			return aiworkbench.MessageListingBinding{}, err
+		}
+	}
+	if foundGoal {
+		// A prepared image's original transfer must be readable before binding.
+		// Never commit an unusable final binding after an unknown transfer result.
+		if _, err = a.inheritGoalImageTransfer(ctx, scope, conversation, owner.MemberID, aiworkbench.MessageListingBinding{MessageID: message, Selection: selection}, &current); err != nil {
 			return aiworkbench.MessageListingBinding{}, err
 		}
 	}

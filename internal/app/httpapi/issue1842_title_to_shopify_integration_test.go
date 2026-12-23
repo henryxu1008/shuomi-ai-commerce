@@ -101,7 +101,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})
@@ -242,6 +242,9 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	chat.listingReferences = true
 	if strings.Contains(t.Name(), "/natural-goal/") {
 		installSyntheticGoal(t, ctx, ownerDB, chatDB)
+	}
+	if strings.Contains(t.Name(), "/image-edit/") {
+		installGoalEditFixtureSchema(t, ctx, ownerDB, chatDB)
 	}
 	chat.attachMessageListings(ctx, chatDB, collections, fixture.listing)
 	require.NotNil(t, chat.messageListings)

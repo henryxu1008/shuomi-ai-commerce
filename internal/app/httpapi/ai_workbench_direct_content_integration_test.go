@@ -197,11 +197,15 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	}
 	if strings.Contains(t.Name(), "/skip-all/natural-goal/") {
 		before, planned := calls.Load(), planningCalls.Load()
-		ledger := snapshotOwnedChannelPointLedger(t, db)
-		titleListing.checkOptionalGoalDraft(t, server, ordinary.Conversation.ID, selected.Subject.ID)
+		if strings.Contains(t.Name(), "/image-edit/") {
+			titleListing.checkGoalMainImage(t, app, server, ordinary.Conversation.ID, selected.Subject.ID)
+		} else {
+			ledger := snapshotOwnedChannelPointLedger(t, db)
+			titleListing.checkOptionalGoalDraft(t, server, ordinary.Conversation.ID, selected.Subject.ID)
+			require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+		}
 		require.Equal(t, before, calls.Load())
 		require.Equal(t, planned, planningCalls.Load())
-		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
 		return
 	}
 	var unconfirmed priorUnconfirmedGap
