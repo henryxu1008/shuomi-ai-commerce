@@ -2082,6 +2082,8 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	require.Equal(t, selected.Subject, sourcePreview.Subject)
 	if binding.ContextKind == "acquisition" {
 		require.Nil(t, sourcePreview.ContentFacts, "own-product facts are not an acquisition source contract")
+		raw := call("GET", workbenchSubjectBase+"/acquisition/"+binding.ContextID+"?conversationId="+uuid.NewString(), "", nil, 400)
+		require.NotContains(t, string(raw), "gapWorkState")
 	}
 	var created struct{ Conversation aiworkbench.Conversation }
 	createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "project", ProjectID: projectID}, false)

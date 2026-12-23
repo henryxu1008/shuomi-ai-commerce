@@ -192,9 +192,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinary struct{ Conversation aiworkbench.Conversation }
 	require.NoError(t, json.Unmarshal(raw, &ordinary))
 	require.NotEmpty(t, ordinary.Conversation.ID)
+	var unconfirmed priorUnconfirmedGap
 	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
-		checkGapReadMemberChange(t, app, server, selected.Subject.ID)
-		selected.Subject = completeSellingPointGap(t, server, ordinary.Conversation.ID, selected, db, calls, planningCalls)
+		checkGapReadMemberChange(t, app, server, selected.Subject.ID, ordinary.Conversation.ID)
+		selected.Subject, unconfirmed = titleListing.completeSellingPointGap(t, server, ordinary.Conversation.ID, selected, db, calls, planningCalls)
 	}
 	if titleListing != nil && strings.Contains(t.Name(), "/two-variant-draft/") {
 		corrected := titleListing.correctMissingVariantOption(t, server, selected.Subject.ID)
@@ -204,6 +205,9 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 
 	selected.Parameters = exact.WithoutExecutionConstraints()
 	message := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: count == 0}
+	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
+		message.CompleteMissing = true
+	}
 	if count != 0 {
 		message.RequestedSellingPointsCount = &count
 	}
@@ -264,6 +268,12 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 			}
 			received := get("POST", path+"/messages", messageKey, string(requestBody), http.StatusOK)
 			require.NoError(t, json.Unmarshal(received, &plan))
+			if unconfirmed.proposal != "" {
+				// B never started and has now been superseded by A's new turn:
+				// it cannot be confirmed and must not block B's next action.
+				readGapWorkState(t, server, unconfirmed.subject, ordinary.Conversation.ID, "clear")
+				get("POST", path+"/proposals/"+unconfirmed.proposal+"/confirm", uuid.NewString(), "", http.StatusConflict)
+			}
 			require.NotEmpty(t, plan.ProposalID)
 			require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
 			require.Equal(t, count, plan.Proposal.SellingPointsCount)

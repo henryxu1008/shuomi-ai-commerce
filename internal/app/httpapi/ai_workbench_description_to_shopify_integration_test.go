@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -50,10 +51,11 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 		t.Helper()
 		var page struct {
 			Messages []struct {
-				ID             string
-				Author         aiworkbench.MessageAuthor
-				ListingTitle   json.RawMessage
-				ListingAdopted *struct {
+				ID                   string
+				ListingManualAllowed bool
+				Author               aiworkbench.MessageAuthor
+				ListingTitle         json.RawMessage
+				ListingAdopted       *struct {
 					ItemID, TaskID, ProposalID, ReviewID, Field, PublicationID string
 					ProductVersion                                             uint64 `json:"productVersion,string"`
 				}
@@ -68,6 +70,7 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 			}
 			found = true
 			require.Equal(t, aiworkbench.AuthorUser, message.Author)
+			require.False(t, message.ListingManualAllowed, "a protected proposal source must not acquire the manual fallback")
 			require.Empty(t, message.ListingTitle)
 			if applied == nil {
 				require.Nil(t, message.ListingAdopted)
@@ -237,11 +240,17 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 		}
 		// Reopening the now-complete subject is a read, not a new generation,
 		// store operation, payment, or listing. Both reads resolve the same r3.
+		var current aiworkbench.Subject
 		for range 2 {
-			current := readGapSubject(t, server, item, true, 2)
+			current = readGapSubject(t, server, item, true, 2)
 			require.Equal(t, applied.Receipt.PublicationID, current.PublicationID)
 			require.Equal(t, "3", current.CatalogVersion)
+			readGapWorkState(t, server, current, conversation, "clear")
 		}
+		// Even an explicit stale UI action cannot overwrite completed content.
+		filled := aiworkbench.TaskSelection{Subject: current, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}}
+		call("POST", chat+"/messages", uuid.NewString(), workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &filled, PrepareProductContent: true, CompleteMissing: true}, 409)
+		require.Equal(t, current, readGapSubject(t, server, item, true, 2))
 	}
 	require.Equal(t, usage, firstDraftUsage(t, f.ownerDB, "B"))
 	require.Zero(t, f.shop.publishes+f.shop.activates)
@@ -256,7 +265,7 @@ func mustDescriptionBindJSON(t *testing.T, bind bindMessageListingInput) string 
 
 // The second field selection comes from the subject read after the first
 // Review.Apply, not from an in-memory increment or a directly seeded product.
-func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation string, selected aiworkbench.TaskSelection, db *gorm.DB, calls, plans *atomic.Int32) aiworkbench.Subject {
+func (f *titleToShopifyFixture) completeSellingPointGap(t *testing.T, server *httptest.Server, conversation string, selected aiworkbench.TaskSelection, db *gorm.DB, calls, plans *atomic.Int32) (aiworkbench.Subject, priorUnconfirmedGap) {
 	t.Helper()
 	chat := workbenchChatBase + "/" + conversation
 	call := func(method, path, key string, body any, status int) []byte {
@@ -268,16 +277,60 @@ func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation
 	r1 := readGapSubject(t, server, selected.Subject.ID, false, 0)
 	require.Equal(t, selected.Subject, r1)
 	require.Equal(t, "1", r1.CatalogVersion)
+	readGapWorkState(t, server, r1, conversation, "clear")
 	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}
 	count := 2
-	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, RequestedSellingPointsCount: &count}
+	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, RequestedSellingPointsCount: &count, CompleteMissing: true}
 	var plan struct {
 		ProposalID string
 		Proposal   workbenchProposalCard
 	}
-	require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), body, 200), &plan))
+	// Selected selling points without an explicit count must not run or use a default.
+	missingCount := body
+	missingCount.RequestedSellingPointsCount = nil
+	bad, encodeErr := json.Marshal(missingCount)
+	require.NoError(t, encodeErr)
+	status, response, postErr := acquisitionHTTPRequest(server, "POST", chat+"/messages", "admin", "B", uuid.NewString(), string(bad))
+	require.NoError(t, postErr)
+	require.Contains(t, []int{400, 409}, status, string(response))
+	require.Equal(t, beforeCalls, calls.Load())
+	require.Equal(t, beforePlans, plans.Load())
+	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+	// Race two independent tabs with different user keys. Only one may
+	// prepare this gap; replay of the winning key must still return its card.
+	type attempt struct {
+		key    string
+		status int
+		raw    []byte
+		err    error
+	}
+	request, err := json.Marshal(body)
+	require.NoError(t, err)
+	attempts := make(chan attempt, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			key := uuid.NewString()
+			code, data, e := acquisitionHTTPRequest(server, "POST", chat+"/messages", "admin", "B", key, string(request))
+			attempts <- attempt{key, code, data, e}
+		}()
+	}
+	close(start)
+	winner, other := <-attempts, <-attempts
+	require.NoError(t, winner.err)
+	require.NoError(t, other.err)
+	if winner.status != 200 {
+		winner, other = other, winner
+	}
+	require.Equal(t, 200, winner.status, string(winner.raw))
+	require.Equal(t, 409, other.status, string(other.raw))
+	requestKey, first := winner.key, winner.raw
+	require.NoError(t, json.Unmarshal(first, &plan))
+	require.JSONEq(t, string(first), string(call("POST", chat+"/messages", requestKey, body, 200)))
 	require.NotEmpty(t, plan.ProposalID)
 	require.Equal(t, count, plan.Proposal.SellingPointsCount)
+	readGapWorkState(t, server, r1, conversation, "outstanding")
 	require.Equal(t, beforeCalls, calls.Load())
 	require.Equal(t, beforePlans, plans.Load())
 	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
@@ -285,6 +338,7 @@ func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation
 	require.NoError(t, json.Unmarshal(call("POST", chat+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), nil, 200), &confirmed))
 	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
 	require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+	unconfirmed := f.checkPendingGapInOlderChatPage(t, server, conversation, selected, plan.ProposalID)
 	reviewPath := titleBasePath + "/" + reviewed.Task.ReviewID
 	before := titleCall(t, server, "GET", reviewPath, "admin", "B", "", "", 200)
 	require.Len(t, before.Content.After, 1)
@@ -295,10 +349,12 @@ func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation
 	edited := titleCall(t, server, "POST", reviewPath+"/decisions", "admin", "B", uuid.NewString(), string(edit), 200)
 	accepted := titleDecision(t, server, edited, "accept", "admin", "", 200)
 	require.Equal(t, r1, readGapSubject(t, server, r1.ID, false, 0), "accept alone does not fill the gap")
+	readGapWorkState(t, server, r1, conversation, "outstanding")
 	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
 	require.NotNil(t, applied.Receipt)
 	r2 := readGapSubject(t, server, r1.ID, false, 2)
 	require.Equal(t, "2", r2.CatalogVersion)
+	readGapWorkState(t, server, r2, conversation, "clear")
 	require.Equal(t, applied.Receipt.PublicationID, r2.PublicationID)
 	require.NotEqual(t, r1.PublicationID, r2.PublicationID)
 	// Stale first-page reads cannot launch description on r1 after Apply.
@@ -306,7 +362,7 @@ func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation
 	call("POST", chat+"/messages", uuid.NewString(), workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: true}, 409)
 	require.Equal(t, beforeCalls+1, calls.Load())
 	require.Equal(t, beforePlans, plans.Load())
-	return r2
+	return r2, unconfirmed
 }
 
 func readGapSubject(t *testing.T, server *httptest.Server, item string, description bool, points int) aiworkbench.Subject {
@@ -360,7 +416,9 @@ func (f *titleToShopifyFixture) checkExplicitGapListing(t *testing.T, app *aiWor
 		return titleListingHTTP(t, server, method, path, key, body, 200)
 	}
 	chatPath := workbenchChatBase + "/" + chat
-	var page struct{ Messages []projectedWorkbenchMessage }
+	var page struct {
+		Messages []projectedWorkbenchMessage
+	}
 	require.NoError(t, json.Unmarshal(call("GET", chatPath, "", nil), &page))
 	separate := false
 	for _, m := range page.Messages {
@@ -370,6 +428,7 @@ func (f *titleToShopifyFixture) checkExplicitGapListing(t *testing.T, app *aiWor
 			require.Nil(t, m.ListingTitle)
 			require.Nil(t, m.ListingAdopted)
 			require.False(t, m.ListingBound)
+			require.True(t, m.ListingManualAllowed, "the merchant can explicitly select a product on this ordinary message")
 		}
 	}
 	require.True(t, separate)
@@ -389,7 +448,7 @@ func (f *titleToShopifyFixture) checkExplicitGapListing(t *testing.T, app *aiWor
 	require.Equal(t, 1, lookups)
 }
 
-func checkGapReadMemberChange(t *testing.T, app *aiWorkbenchApplication, server *httptest.Server, item string) {
+func checkGapReadMemberChange(t *testing.T, app *aiWorkbenchApplication, server *httptest.Server, item, chat string) {
 	t.Helper()
 	original := app.agent.resolver
 	reader := &observedGapRead{ownProductReader: app.agent.ownProducts}
@@ -404,7 +463,118 @@ func checkGapReadMemberChange(t *testing.T, app *aiWorkbenchApplication, server 
 		}
 		return i, err
 	})
-	body := titleListingHTTP(t, server, "GET", workbenchSubjectBase+"/own_product/"+item, "", nil, 403)
-	require.EqualValues(t, 1, checks.Load(), "same actor/org but a different member after reading the item")
-	require.NotContains(t, string(body), "contentFacts")
+	for _, query := range []string{"", "?conversationId=" + chat} {
+		reader.read.Store(false)
+		checks.Store(0)
+		expected := http.StatusForbidden
+		if query != "" {
+			// Reading private chat state also verifies its original member.
+			// For a replacement member this chat is not visible.
+			expected = http.StatusNotFound
+		}
+		body := titleListingHTTP(t, server, "GET", workbenchSubjectBase+"/own_product/"+item+query, "", nil, expected)
+		require.Positive(t, checks.Load(), "same actor/org but a different member after reading the item")
+		require.NotContains(t, string(body), "contentFacts")
+		require.NotContains(t, string(body), "gapWorkState")
+	}
+}
+
+func readGapWorkState(t *testing.T, server *httptest.Server, want aiworkbench.Subject, chat, state string) {
+	t.Helper()
+	var got struct {
+		Subject      aiworkbench.Subject
+		GapWorkState string
+	}
+	path := workbenchSubjectBase + "/own_product/" + want.ID + "?conversationId=" + chat
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, "GET", path, "", nil, 200), &got))
+	require.Equal(t, want, got.Subject)
+	require.Equal(t, state, got.GapWorkState)
+}
+
+type priorUnconfirmedGap struct {
+	subject  aiworkbench.Subject
+	proposal string
+}
+
+// The last proposal is B; A's confirmed content is still with its Review
+// owner. Neither reopening nor reading a page without A can change that.
+func (f *titleToShopifyFixture) checkPendingGapInOlderChatPage(t *testing.T, server *httptest.Server, chat string, a aiworkbench.TaskSelection, aProposal string) priorUnconfirmedGap {
+	t.Helper()
+	path := workbenchChatBase + "/" + chat
+	another, err := f.collections.Mutate(f.ctx, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: "Synthetic product B", Description: "B's existing facts"}})
+	require.NoError(t, err)
+	b := a
+	b.Subject = readGapSubject(t, server, another.ItemID, true, 0)
+	readGapWorkState(t, server, b.Subject, chat, "clear")
+	count := 2
+	var plan struct{ ProposalID string }
+	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &b, RequestedSellingPointsCount: &count}
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, "POST", path+"/messages", uuid.NewString(), body, 200), &plan))
+	require.NotEmpty(t, plan.ProposalID)
+	require.NotEqual(t, aProposal, plan.ProposalID)
+	var root struct {
+		Proposals []struct{ ID string }
+		Messages  []struct {
+			ID       string
+			Sequence uint64
+		}
+		Before string
+	}
+	fetch := func(query string) {
+		t.Helper()
+		root.Proposals = nil
+		root.Messages = nil
+		require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, "GET", path+query, "", nil, 200), &root))
+		require.Len(t, root.Proposals, 1)
+		require.Equal(t, plan.ProposalID, root.Proposals[0].ID)
+	}
+	var aMessage string
+	require.NoError(t, f.ownerDB.Raw("SELECT source_user_message_id::text FROM ai_workbench.execution_proposals WHERE id=?", aProposal).Scan(&aMessage).Error)
+	require.NotEmpty(t, aMessage)
+	containsA := func() bool {
+		for _, m := range root.Messages {
+			if m.ID == aMessage {
+				return true
+			}
+		}
+		return false
+	}
+	fetch("?limit=2")
+	require.NotEmpty(t, root.Before, "A has scrolled off the visible page")
+	require.False(t, containsA())
+	fetch("?limit=2&before=" + root.Before)
+	require.True(t, containsA(), "the older page must actually contain the hidden A origin")
+	readGapWorkState(t, server, a.Subject, chat, "outstanding")
+	fetch("")
+	readGapWorkState(t, server, a.Subject, chat, "outstanding")
+	readGapWorkState(t, server, b.Subject, chat, "outstanding")
+	// The browser can be stale; the original /messages handler must check
+	// the selected A and current Review, not allow a newer proposal for B to mask it.
+	titleListingHTTP(t, server, "POST", path+"/messages", uuid.NewString(), workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &a, RequestedSellingPointsCount: &count, CompleteMissing: true}, 409)
+	create := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), create)
+	require.NoError(t, err)
+	require.Equal(t, 200, code, string(raw))
+	var other struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(raw, &other))
+	require.NotEmpty(t, other.Conversation.ID)
+	readGapWorkState(t, server, a.Subject, other.Conversation.ID, "clear")
+
+	denied, raw, err := acquisitionHTTPRequest(server, "GET", workbenchSubjectBase+"/own_product/"+a.Subject.ID+"?conversationId="+uuid.NewString(), "admin", "B", "", "")
+	require.NoError(t, err)
+	if denied == 200 {
+		var state struct{ GapWorkState string }
+		require.NoError(t, json.Unmarshal(raw, &state))
+		require.Equal(t, "unverified", state.GapWorkState)
+	} else {
+		require.Contains(t, []int{403, 404}, denied, string(raw))
+		require.NotContains(t, string(raw), "contentFacts")
+	}
+	require.NotContains(t, string(raw), `"clear"`)
+	denied, raw, err = acquisitionHTTPRequest(server, "GET", workbenchSubjectBase+"/own_product/"+a.Subject.ID+"?conversationId="+chat, "admin2", "A", "", "")
+	require.NoError(t, err)
+	require.Contains(t, []int{403, 404, 503}, denied, string(raw))
+	require.NotContains(t, string(raw), "contentFacts")
+	require.NotContains(t, string(raw), `"clear"`)
+	return priorUnconfirmedGap{subject: b.Subject, proposal: plan.ProposalID}
 }
