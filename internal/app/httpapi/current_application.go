@@ -1185,12 +1185,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		supplied.controlledLocalDraft != nil || supplied.privateDraftTrials > 0) {
 		return nil, fmt.Errorf("Walmart reuse drafts require the normal Supply Chain and Collection composition")
 	}
+	var listingOriginalMedia *collectionSourceMediaDependencies
 	if supplied.listing != nil {
 		listingDependencies := *supplied.listing
 		listingDependencies.walmartReuseDrafts = supplied.walmartReuseDrafts
 		if media := supplied.collectionSourceMedia; !listingDependencies.shopifyPreviewOnly && supplied.officialStoreApplications.ShopifyConfigured() && media != nil && media.Storage != nil {
 			listingDependencies.shopifyManualImages = media.readApprovedManualMedia
 			listingDependencies.uploadedOriginals = media
+			listingOriginalMedia = media
 		}
 		if supplied.officialStoreApplications.ShopifyConfigured() && !storeCapabilities.ShopifyLifecycle &&
 			supplied.fullImages != nil && supplied.fullImages.WorkerConfig != nil && cfg.ImageAgent.Generation.Enabled {
@@ -1441,6 +1443,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, skillhttp.Module{Handler: h})
 	}
 	var projectChat *aiWorkbenchApplication
+	var standaloneOriginalPreview bool
 	if cfg.ImageAgent.Generation.PlatformImageActualUsageDebit && supplied.aiWorkbench == nil {
 		return nil, fmt.Errorf("actual image usage debit requires the full image task entry")
 	}
@@ -1513,6 +1516,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if supplyRuntime != nil {
 			projectChat.attachMessageListings(ctx, chatConfig.DB, planCollections, supplyRuntime.app)
 			projectChat.attachMessageListingContentImages(imageRuntime)
+			preview, err := projectChat.composeGoalOriginals(supplied.productAcquisitionDB, listingOriginalMedia, supplyRuntime.executionAuthorization, cfg.ImageAgent.RestrictedOrganization)
+			if err != nil {
+				return nil, fmt.Errorf("build Chat product originals: %w", err)
+			}
+			if preview != nil && imageRuntime == nil {
+				modules = append(modules, *preview)
+				standaloneOriginalPreview = true
+			}
 		}
 		if e := projectChat.attachSkillAuthoring(ctx, workbenchSkillService, workbenchSkillRepo, workbenchSkillAccess); e != nil {
 			return nil, fmt.Errorf("build Chat skill authoring: %w", e)
@@ -1824,6 +1835,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		Knowledge:            supplied.knowledgeServices > 0,
 		OfficialKnowledge:    cfg.Workbench.Enabled,
 		AcquisitionImage:     factories.buildAcquisitionImage != nil,
+		OriginalPreview:      standaloneOriginalPreview,
 		FullImageSet:         imageRuntime != nil,
 		ImageAnalysis:        imageAnalysisRuntime != nil,
 		OwnIntake:            intakeRuntime != nil,
@@ -2013,6 +2025,7 @@ type currentApplicationOptionalRoutes struct {
 	ZitadelSMS           bool
 	SubjectVerification  bool
 	AcquisitionImage     bool
+	OriginalPreview      bool
 	FullImageSet         bool
 	ImageAnalysis        bool
 	OwnIntake            bool
@@ -2344,6 +2357,13 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			admitted = append(admitted, route)
 		}
 	}
+	if optional.OriginalPreview {
+		if optional.FullImageSet || !optional.AIWorkbench || !optional.Collections || !optional.SupplyChain {
+			return errors.New("standalone original preview requires listing Chat and product collections without a full image module")
+		}
+		r := (protectedOriginalModule{}).ownRoute()
+		admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
+	}
 	if optional.FullImageSet {
 		for _, route := range (fullImageModule{ownProduct: optional.Collections}).routes() {
 			admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
@@ -2486,7 +2506,8 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			continue
 		}
 		_, knownRoute := expected[currentApplicationRoute{Method: descriptor.Method, Path: descriptor.Path}]
-		ownImage := optional.FullImageSet && knownRoute && strings.HasPrefix(descriptor.Path, ownProductImageSetBase+"/")
+		standalonePreview := optional.OriginalPreview && knownRoute && descriptor.Method == http.MethodGet && descriptor.Path == ownProductImageSetBase+"/originals/:asset_id"
+		ownImage := standalonePreview || optional.FullImageSet && knownRoute && strings.HasPrefix(descriptor.Path, ownProductImageSetBase+"/")
 		if optional.Collections && !ownImage && (descriptor.Path == collectionhttp.BasePath || strings.HasPrefix(descriptor.Path, collectionhttp.BasePath+"/")) {
 			if err := validateCollectionDescriptor(descriptor); err != nil {
 				return err
@@ -2706,7 +2727,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 		}
 		if strings.HasPrefix(descriptor.Path, acquisitionImageSetBase) || strings.HasPrefix(descriptor.Path, listingImageSetBase) || strings.HasPrefix(descriptor.Path, ownProductImageSetBase) {
-			if !optional.FullImageSet {
+			if !optional.FullImageSet && !standalonePreview {
 				return errors.New("full image application not admitted")
 			}
 			readPermission := descriptor.Method == http.MethodGet || descriptor.Method == http.MethodPost && (descriptor.Path == acquisitionImageSetBase+"/requirements" || descriptor.Path == listingImageSetBase+"/requirements" || descriptor.Path == ownProductImageSetBase+"/requirements")

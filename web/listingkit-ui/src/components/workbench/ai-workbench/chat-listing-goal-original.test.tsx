@@ -1,0 +1,71 @@
+import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {afterEach,expect,it,vi} from "vitest";
+import {ChatListingGoalImage} from "./chat-listing-goal-image";
+
+vi.mock("../acquisition/use-original-display",()=>({useOriginalDisplay:(url:string)=>({imageURL:url,failed:false})}));
+vi.mock("next/image",()=>({default:({src,alt,onLoad,onError}:{src:string;alt:string;onLoad?:()=>void;onError?:()=>void})=>
+  // eslint-disable-next-line @next/next/no-img-element -- Exercise native preview load and error events in this mock.
+  <img src={src} alt={alt} onLoad={onLoad} onError={onError}/>}));
+const root="550e8400-e29b-41d4-a716-446655440001",item="550e8400-e29b-41d4-a716-446655440002",h="a".repeat(64);
+const photo={id:"front",label:"商品原图 1",url:"https://images.invalid/front.png",selectionDigest:h};
+const choices=(digest=h)=>({state:"originals",itemVersion:1,originals:[{...photo,selectionDigest:digest}]});
+const select=async()=>{fireEvent.change(await screen.findByLabelText("选择原图"),{target:{value:"front"}});return screen.getByRole("img",{name:"原图：商品原图 1"})};
+function card(adopted=vi.fn()){
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=(canWrite:boolean)=><QueryClientProvider client={client}><ChatListingGoalImage scope={{userId:"me",organizationId:"org"}} access="scope" conversation={root} message={root} item={item} version={1} canWrite={canWrite} onAdopted={adopted}/></QueryClientProvider>;
+ const result=render(view(true));return {adopted,readonly:()=>result.rerender(view(false)),unmount:result.unmount};
+}
+afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
+it("adopts only the visible selection from the original message without an edit status or price",async()=>{
+ let posted:string|undefined;
+ const calls=vi.fn(async(url:string,init:RequestInit)=>{
+   if(url.endsWith("/originals")&&init.method==="GET")return Response.json(posted?{state:"approved",itemVersion:1,requestKey:posted}:choices());
+   expect(url).toMatch(/\/image\/adopt-original$/);expect(init.method).toBe("POST");expect(posted).toBeUndefined();
+   posted=new Headers(init.headers).get("Idempotency-Key")!;expect(posted).toMatch(/^[a-f0-9-]{36}$/);
+   expect(JSON.parse(String(init.body))).toEqual({itemVersion:1,originalId:"front",expectedSelectionDigest:h});
+   return Response.json({state:"approved",itemVersion:1,requestKey:posted});
+ });
+ vi.stubGlobal("fetch",calls);const ui=card(),img=await select(),btn=screen.getByRole("button",{name:/不扣点/});
+ expect(btn).toBeDisabled();fireEvent.load(img);await waitFor(()=>expect(btn).toBeEnabled());fireEvent.click(btn);
+ await waitFor(()=>expect(ui.adopted).toHaveBeenCalledTimes(1));expect(calls).toHaveBeenCalledTimes(4);
+});
+it("does not translate stale preview consent into adopting a new inventory head",async()=>{
+ let reads=0;const calls=vi.fn(async(url:string,init:RequestInit)=>{expect(url).toMatch(/\/originals$/);expect(init.method).toBe("GET");return Response.json(choices(++reads===1?h:"b".repeat(64)))});
+ vi.stubGlobal("fetch",calls);const ui=card(),img=await select();fireEvent.load(img);
+ const btn=screen.getByRole("button",{name:/不扣点/});fireEvent.click(btn);await screen.findByText(/商品图片已变化/);
+ expect(btn).toBeDisabled();expect(ui.adopted).not.toHaveBeenCalled();expect(reads).toBe(2);
+});
+it("after a lost response only reads the original receipt, even when the card is reopened",async()=>{
+ let writes=0;const calls=vi.fn(async(_:string,init:RequestInit)=>{
+   if(init.method==="POST"){writes++;throw Error("lost");}return Response.json(choices());
+ });
+ vi.stubGlobal("fetch",calls);const original=card(),img=await select();fireEvent.load(img);
+ fireEvent.click(screen.getByRole("button",{name:/不扣点/}));await screen.findByText(/尚未确认这次采用的结果/);original.unmount();card();
+ await screen.findByText(/不会重复提交/);expect(screen.queryByRole("button",{name:/不扣点/})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"核对主图原记录"}));await screen.findByText(/不会重复提交/);expect(writes).toBe(1);
+});
+it("permission withdrawal while rechecking the preview cannot submit",async()=>{
+ let finish:((response:Response)=>void)|undefined;
+ const calls=vi.fn(async(_:string,init:RequestInit)=>{expect(init.method).toBe("GET");
+   if(finish===undefined){finish=()=>{};return Response.json(choices());}
+   return new Promise<Response>(res=>finish=res);
+ });
+ vi.stubGlobal("fetch",calls);const ui=card();fireEvent.load(await select());fireEvent.click(screen.getByRole("button",{name:/不扣点/}));
+ await waitFor(()=>expect(calls).toHaveBeenCalledTimes(2));ui.readonly();finish?.(Response.json(choices()));
+ await waitFor(()=>expect(screen.getByRole("button",{name:/不扣点/})).toBeDisabled());expect(ui.adopted).not.toHaveBeenCalled();expect(calls).toHaveBeenCalledTimes(2);
+});
+it("rejects another product or version in a private preview before displaying any image",async()=>{
+ for(const [owner,v] of [[root,1],[item,2]]){
+   vi.stubGlobal("fetch",async()=>Response.json({...choices(),originals:[{...photo,
+     url:`/api/workbench/collections/items/${owner}/images/originals/front?effectiveCatalogVersion=${v}` }]}));
+   const ui=card();await screen.findByText(/暂时无法读取原图/);expect(screen.queryByRole("img")).toBeNull();ui.unmount();
+ }
+});
+it("lets a read-only member preview an authorized original but never adopt or edit",async()=>{
+ const calls=vi.fn(async(_:string,init:RequestInit)=>{expect(init.method).toBe("GET");return Response.json(choices())});
+ vi.stubGlobal("fetch",calls);const ui=card();ui.readonly();
+ const picker=await screen.findByLabelText("选择原图");expect(picker).toBeEnabled();
+ fireEvent.load(await select());expect(screen.getByRole("button",{name:/不扣点/})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"需要修图"})).toBeDisabled();expect(calls).toHaveBeenCalledTimes(1);
+});

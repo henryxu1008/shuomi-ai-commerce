@@ -2,6 +2,7 @@ import {beforeEach,describe,expect,it,vi} from "vitest";
 import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
 import {aiMessageBody} from "@/lib/contracts/ai-workbench";
 import {messageListingBind} from "@/lib/contracts/chat-message-listing";
+import managedOriginals from "../../../e2e/fixtures/listing-goal-managed-originals.json";
 import managedChoose from "../../../e2e/fixtures/listing-goal-managed-choose.json";
 const id="550e8400-e29b-41d4-a716-446655440000",root="550e8400-e29b-41d4-a716-446655440001";
 const headers={cookie:"shuomi_effective_organization=org-b","X-Expected-Organization-ID":"org-b","X-Expected-User-ID":"user-a"};
@@ -52,6 +53,25 @@ describe("original listing goal BFF",()=>{
   for(const invalid of [{...valid,quote:{...snapshot,images:4}},{...valid,quote:{...snapshot,unit:"unknown"}},{state:"review",itemVersion},{state:"approved",itemVersion,sourceId:id}]){
     expect((await buildWorkbenchBrowserResponse(Response.json(invalid),status.responseContract)).status).not.toBe(200);
   }
+ });
+ it("allows original adoption without a model and refuses extra fields or an unmatched operation",async()=>{
+  const image=[...path.slice(0,-1),"image"],data=managedOriginals;
+  const {selectionDigest:hash,...source}=data.originals[0]!;
+  const get=await call("GET",[...image,"originals"]);
+  if(get instanceof Response)throw Error("originals GET not forwarded");
+  expect(get.init.body).toBeUndefined();
+  const forward=(v:unknown)=>buildWorkbenchBrowserResponse(Response.json(v),get.responseContract);
+  expect(await (await forward(data)).json()).toEqual(data);
+  for(const bad of [managedChoose,{...data,originals:[source]},{...data,originals:[{...source,selectionDigest:hash,storageKey:"private"}]}])
+    expect((await forward(bad)).status).not.toBe(200);
+  const adopt=[...image,"adopt-original"],body={itemVersion:data.itemVersion,originalId:source.id,expectedSelectionDigest:hash},post=await call("POST",adopt,body);
+  if(post instanceof Response)throw Error("adopt-original POST not forwarded");
+  expect(JSON.parse(String(post.init.body))).toEqual(body);expect(new Headers(post.init.headers).get("Idempotency-Key")).toBe(id);
+  expect((await buildWorkbenchBrowserResponse(Response.json({state:"approved",itemVersion:2,requestKey:id}),post.responseContract)).status).toBe(200);
+  expect((await buildWorkbenchBrowserResponse(Response.json(data),post.responseContract)).status).not.toBe(200);
+  for(const bad of [call("GET",adopt),call("POST",[...image,"originals"],body),call("POST",adopt,body,null),
+    ...["sourceId","storeId","url","actorId","maxPoints"].map(field=>call("POST",adopt,{...body,[field]:id})),
+    call("POST",adopt,{...body,expectedSelectionDigest:"bad"})])expect(await bad).toBeInstanceOf(Response);
  });
  it("forwards the actual managed-upload choose projection without repairing missing or unsafe fields",async()=>{
   const get=await call("GET",[...path.slice(0,-1),"image","status"]);

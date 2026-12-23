@@ -12,13 +12,14 @@ import (
 const MaxIdentityLength = 128
 
 type ApprovalCommit struct {
-	ImageSet              *ImageSetSelection `json:"image_set,omitempty"`
-	TenantID              string             `json:"tenant_id"`
-	ProductKey            string             `json:"product_key"`
-	TargetPlatform        string             `json:"target_platform,omitempty"`
-	ActionID              string             `json:"action_id"`
-	SourceSnapshotVersion uint64             `json:"source_snapshot_version,omitempty"`
-	Assets                []ApprovedAsset    `json:"assets"`
+	MissingMain           *AdoptMissingMainCommand `json:"missing_main,omitempty"`
+	ImageSet              *ImageSetSelection       `json:"image_set,omitempty"`
+	TenantID              string                   `json:"tenant_id"`
+	ProductKey            string                   `json:"product_key"`
+	TargetPlatform        string                   `json:"target_platform,omitempty"`
+	ActionID              string                   `json:"action_id"`
+	SourceSnapshotVersion uint64                   `json:"source_snapshot_version,omitempty"`
+	Assets                []ApprovedAsset          `json:"assets"`
 }
 
 type ApprovalReceipt struct {
@@ -65,6 +66,9 @@ func ValidateApprovalCommit(commit ApprovalCommit) error {
 			return fmt.Errorf("%w: duplicate typed approval identity", ErrInvalidApproval)
 		}
 		identities[identity] = struct{}{}
+	}
+	if commit.MissingMain != nil && !validDirectOriginal(commit) {
+		return ErrInvalidApproval
 	}
 	if commit.ImageSet != nil {
 		return ValidateImageSetCommit(commit)
@@ -151,6 +155,10 @@ func validCanonicalExternalFact(value string) bool {
 
 func CloneApprovalCommit(commit ApprovalCommit) ApprovalCommit {
 	out := commit
+	if commit.MissingMain != nil {
+		c := *commit.MissingMain
+		out.MissingMain = &c
+	}
 	out.Assets = cloneApprovedAssets(commit.Assets)
 	out.ImageSet = CloneImageSetSelection(commit.ImageSet)
 	return out

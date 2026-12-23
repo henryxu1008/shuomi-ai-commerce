@@ -12,12 +12,22 @@ const reviewIdentity={runId:uuid,planRevision:positive,resultDigest:hash,assetId
   actionId:uuid,expectedHead:z.strictObject({action_id:z.string().max(192),payload_hash:z.union([z.literal(""),hash])}),selectionDigest:hash};
 const identity={itemVersion:positive,requestKey:uuid.optional()};
 const reason={reason:z.string().max(600).optional()};
+const approved=z.strictObject({...identity,state:z.literal("approved"),...reason});
+const unknown=z.strictObject({...identity,requestKey:uuid,state:z.literal("unknown"),...reason});
+const original=z.strictObject({id:id.max(192),label:id,url:originalURL});
+export const goalOriginalInput=z.strictObject({itemVersion:positive,originalId:id.max(192),expectedSelectionDigest:hash});
+export const goalOriginalReceipt=z.discriminatedUnion("state",[approved,unknown]);
+export const goalOriginalView=z.discriminatedUnion("state",[
+  z.strictObject({...identity,state:z.literal("originals"),originals:z.array(original.extend({selectionDigest:hash})).max(1024)}),
+  z.strictObject({...identity,state:z.literal("editing"),...reason}),
+  z.strictObject({...identity,state:z.literal("blocked"),...reason}),approved,unknown
+]);
 export const goalImagePrepare=z.strictObject({itemVersion:positive,originalId:id.max(192),optionId:hash});
 export const goalImageConfirm=z.strictObject({itemVersion:positive,...quoteIdentity});
 export const goalImageApprove=z.strictObject({itemVersion:positive,...reviewIdentity});
 export const goalImageView=z.discriminatedUnion("state",[
   z.strictObject({...identity,state:z.literal("choose"),...reason,
-    originals:z.array(z.strictObject({id:id.max(192),label:id,url:originalURL})).max(1024),
+    originals:z.array(original).max(1024),
     options:z.array(z.strictObject({id:hash,label:id})).max(256)}),
   z.strictObject({...identity,state:z.literal("blocked"),...reason}),
   z.strictObject({...identity,state:z.literal("unknown"),...reason}),

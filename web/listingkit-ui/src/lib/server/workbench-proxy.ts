@@ -14,7 +14,7 @@ import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingRefere
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
 import { aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
-import {goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
+import {goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
 import {listingGoalSelection,messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
@@ -362,7 +362,7 @@ const workbenchRouteAllowlist = [
     ["POST","listing-recheck"], ["POST","message-listing-confirm-content-main"],
     ["GET","chat-gallery-overview"], ["GET","chat-gallery-status"], ["POST","chat-gallery-preview"], ["POST","chat-gallery-confirm"], ["POST","chat-gallery-storyboard-confirm"], ["POST","chat-gallery-recover"], ["POST","chat-gallery-retire-outline"], ["GET","chat-gallery-image"], ["GET","chat-gallery-origin"], ["GET","chat-gallery-zip"],
     ["POST","own-intake-shopify-preview"], ["POST","own-intake-proposal"], ["POST","own-intake-open"], ["GET","own-intake-read"], ["POST","own-intake-save"], ["POST","own-intake-continue"],
-    ["GET","goal-image-status"],["POST","goal-image-prepare"],["POST","goal-image-confirm"],["POST","goal-image-approve"],
+    ["GET","goal-image-originals"],["POST","goal-image-adopt-original"],["GET","goal-image-status"],["POST","goal-image-prepare"],["POST","goal-image-confirm"],["POST","goal-image-approve"],
     ["GET","listing-goal-read"], ["POST","listing-goal-select"], ["GET", "message-listing-read"], ["POST", "message-listing-bind"], ["POST", "message-listing-action"], ["POST", "message-listing-target-save"], ["POST", "message-listing-target-check"], ["POST", "message-listing-continue"],
     ["POST","message-listing-delivery"],["POST", "message-listing-recovery-preview"], ["POST", "message-listing-recovery-confirm"],
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
@@ -832,13 +832,13 @@ export async function buildWorkbenchUpstreamRequest(
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
         }
-        if (action === "goal-image-status" || action === "listing-reference-read" || action === "listing-goal-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "plain-reply-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
+        if (action === "goal-image-originals" || action === "goal-image-status" || action === "listing-reference-read" || action === "listing-goal-read" || action === "message-listing-read" || action === "own-intake-read" || action === "image-question-attachment" || action === "image-question-readiness" || action === "chat-turn-read" || action === "plain-reply-read" || action === "task-read" || action === "subject-read" || action==="schedule-read"||action==="schedule-availability" || request.method === "GET" && (action.startsWith("skill-authoring-") || action.startsWith("project-plan-"))) {
           if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
         } else {
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -867,7 +867,7 @@ export async function buildWorkbenchUpstreamRequest(
             const raw = await readRequestBody(request, bodyLimit, "INPUT_TOO_LARGE");
             if (raw instanceof Response) return raw;
             const parsed = parseJSONBody(raw);
-            const schema=action==="goal-image-prepare"?goalImagePrepare:action==="goal-image-confirm"?goalImageConfirm:action==="goal-image-approve"?goalImageApprove:action==="task-restore-copy"||action==="task-restore-copy-receipt"?restoreCopyBody:action==="message-listing-delivery"?deliveryQuery:action==="listing-goal-select"?listingGoalSelection:action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
+            const schema=action==="goal-image-adopt-original"?goalOriginalInput:action==="goal-image-prepare"?goalImagePrepare:action==="goal-image-confirm"?goalImageConfirm:action==="goal-image-approve"?goalImageApprove:action==="task-restore-copy"||action==="task-restore-copy-receipt"?restoreCopyBody:action==="message-listing-delivery"?deliveryQuery:action==="listing-goal-select"?listingGoalSelection:action === "message-listing-bind" ? messageListingBind : targetRequest ? messageListingActions.target : listingStage?.success ? messageListingActions[listingStage.data]
               : action === "listing-recheck" ? stoppedListingRecheckInput
               : action === "message-listing-confirm-content-main" ? recheckedMainConfirmationInput
               : action === "own-intake-proposal" ? proposalBody

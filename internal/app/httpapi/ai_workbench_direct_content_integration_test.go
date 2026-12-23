@@ -199,6 +199,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 		before, planned := calls.Load(), planningCalls.Load()
 		if strings.Contains(t.Name(), "/image-edit/") {
 			titleListing.checkGoalMainImage(t, app, server, ordinary.Conversation.ID, selected.Subject.ID)
+		} else if strings.Contains(t.Name(), "/direct-original/") {
+			ledger := snapshotOwnedChannelPointLedger(t, db)
+			titleListing.checkGoalDirectOriginal(t, app, server, ordinary.Conversation.ID, selected.Subject.ID)
+			require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
 		} else {
 			ledger := snapshotOwnedChannelPointLedger(t, db)
 			titleListing.checkOptionalGoalDraft(t, server, ordinary.Conversation.ID, selected.Subject.ID)

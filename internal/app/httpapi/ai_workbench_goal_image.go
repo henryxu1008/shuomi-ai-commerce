@@ -23,7 +23,10 @@ func (a *aiWorkbenchApplication) listingGoalImage(c *gin.Context, ctx context.Co
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	write := action != "status"
+	if action == "originals" && !emptyAcquisitionImageBody(c) {
+		return
+	}
+	write := action != "status" && action != "originals"
 	ctx, r, err := a.imageRoot(ctx, scope, chat, msg, write)
 	if err != nil {
 		writeAIWorkbenchError(c, goalImageWriteError(err))
@@ -50,6 +53,25 @@ func goalImageUnknown(key string) gin.H {
 	return gin.H{"state": "unknown", "requestKey": key, "reason": "请求已记录，暂未读到确定结果。请刷新查看，不要重复提交。"}
 }
 func (a *aiWorkbenchApplication) goalImageRequest(c *gin.Context, ctx context.Context, r goalImageRoot, action string) (gin.H, error) {
+	if action == "originals" || action == "adopt-original" {
+		return a.goalOriginalRequest(c, ctx, r, action)
+	}
+	act, found, err := r.lookup(ctx, a, "prepare")
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		kind, err := goalImageActionKind(act)
+		if err != nil {
+			return nil, err
+		}
+		if kind == "original" {
+			if action == "status" {
+				return a.readOriginalClaim(ctx, r, act)
+			}
+			return nil, aiworkbench.ErrIdempotencyConflict
+		}
+	}
 	approved, full, err := a.goalMainImageInventory(ctx, r.owner, r.facts)
 	if err != nil {
 		return nil, err
@@ -79,10 +101,6 @@ func (a *aiWorkbenchApplication) goalImageRequest(c *gin.Context, ctx context.Co
 		if err != nil {
 			return nil, err
 		}
-	}
-	act, found, err := r.lookup(ctx, a, "prepare")
-	if err != nil {
-		return nil, err
 	}
 	var f goalImageFrozen
 	if found && (json.Unmarshal([]byte(act.Input), &f) != nil || !f.matches(r)) {
@@ -200,29 +218,9 @@ func (a *aiWorkbenchApplication) startMainImage(ctx context.Context, r goalImage
 	if e != nil || !first {
 		return e
 	}
-	// Recheck after waiting for the short root claim, before calling any owner.
-	if e = a.checkImageBeforeWrite(ctx, r); e != nil {
-		return e
-	}
-	// Server-minted keys, never a browser-provided source ID or historical receipt.
-	supply := a.messageListings.supply.Preparations
-	if _, e = supply.Transfer(ctx, f.TransferKey, f.Transfer); e != nil {
-		return e
-	}
-	sid, e := f.transferSource(ctx, supply)
+	sid, e := a.transferChosenOriginal(ctx, r, f.goalImageTransfer, f.Pick.OriginalID, img.readSources)
 	if e != nil {
 		return e
-	}
-	if e = a.checkImageBeforeWrite(ctx, r); e != nil {
-		return e
-	}
-	src, e := r.source(ctx, img, imageagent.ImageSourceListing, sid)
-	if e != nil {
-		return e
-	}
-	ref, ok := originalRef(src, f.Pick.OriginalID)
-	if !ok || goalOriginalDigest(ref) != f.OriginalDigest {
-		return aiworkbench.ErrProposalStale
 	}
 	_, e = img.service.PrepareImageSet(ctx, f.imageInput(sid))
 	return e
@@ -245,25 +243,32 @@ func (a *aiWorkbenchApplication) checkImageBeforeWrite(ctx context.Context, r go
 	return nil
 }
 
-// The original's ID and URL remain the owner's. Private uploads intentionally
-// have no label or public URL; similar-looking originals must stay distinguishable.
+// Never expose a private owner's URL: the same row builder serves both routes.
 func goalImageOriginalOptions(src imageagent.ImageSetPreparation) []gin.H {
-	var originals []gin.H
+	return goalImageOriginalRows(src, nil)
+}
+func goalImageOriginalRows(src imageagent.ImageSetPreparation, include func(imageagent.AuthorizedAsset, gin.H) bool) []gin.H {
+	originals := make([]gin.H, 0, len(src.Catalog.Assets))
+	position := 0
 	for _, o := range imageSetOrderedOriginals(src) {
 		if o.Type != imageagent.AuthorizedAssetSource {
 			continue
 		}
-		label := fmt.Sprintf("备选原图 %d", len(originals)+1)
+		position++
+		label := fmt.Sprintf("备选原图 %d", position)
 		if pos := src.OriginalPositions[o.ID]; pos > 0 {
 			label = fmt.Sprintf("商品原图 %d", pos)
 		}
-		originals = append(originals, gin.H{"id": o.ID, "url": imageSetOriginalDisplay(src.Source, o), "label": label})
+		row := gin.H{"id": o.ID, "url": imageSetOriginalDisplay(src.Source, o), "label": label}
+		if include == nil || include(o, row) {
+			originals = append(originals, row)
+		}
 	}
 	return originals
 }
 
 func (r goalImageRoot) imageOptions(ctx context.Context, img *fullImageApplication) (gin.H, error) {
-	src, err := r.source(ctx, img, imageagent.ImageSourceOwnProduct, r.goal.ItemID)
+	src, err := r.source(ctx, img.readSources, imageagent.ImageSourceOwnProduct, r.goal.ItemID)
 	if err != nil {
 		return nil, err
 	}

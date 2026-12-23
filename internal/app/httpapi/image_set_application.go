@@ -215,13 +215,11 @@ func buildFullImageApplication(ctx context.Context, productDB, imageDB, workerDB
 	}
 	if sourceMedia != nil && current.ProductCollectionSourceMedia.Enabled {
 		manual = newImageSetManualMedia(sourceMedia, imageMediaScopeAuthority{current: live})
-		if executing && sourceMedia.Storage != nil {
-			publications, err := newOwnProductHistoryReader(productDB)
+		if sourceMedia.Storage != nil {
+			managed, err = managedOriginalReader(productDB, sourceMedia)
 			if err != nil {
 				return nil, empty, err
 			}
-			managed = &imageapp.ManagedOriginals{Publications: publications, IdentifyOriginals: listingapp.SourceImages,
-				OwnedReference: sourceMedia.classifyPublishedReference, OwnedSource: sourceMedia.readAuthorizedPublished}
 		}
 	}
 	sourceLive := imageSourceScopeAuthority{current: live}
