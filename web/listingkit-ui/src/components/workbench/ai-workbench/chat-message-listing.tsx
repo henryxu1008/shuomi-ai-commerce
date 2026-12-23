@@ -123,9 +123,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};onClose:()=>void;onChanged:()=>void;
+  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -422,7 +422,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
 
   function bind(value:BindInput,approval?:OwnShopifyPreview){
-    if(description && !adoptedEligible)return;
+    if(description && !adoptedEligible || view===null&&!intakeProduct&&!appliedCopy&&!manualAllowed)return;
     void run(signal=>save("bind",value,signal,async bound=>{
       if(!intakeProduct?.reviewed||!canManage||bound.itemId!==value.itemId||bound.storeId!==value.storeId||
         bound.rechecked||bound.stages?.length||bound.sourceId||bound.draft||bound.channel||bound.targetId||bound.planId||
@@ -599,7 +599,8 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
       {!editingTarget||!priceEditor?issue:null}
       {view===undefined&&!error?<p role="status">正在读取商品资料…</p>:null}
-      {view===null&&canManage?<>
+      {view===null&&canManage&&!appliedCopy&&!intakeProduct&&!manualAllowed&&<p>暂时无法核实这条消息可用于手动刊登，请返回原消息重新核对。</p>}
+      {view===null&&canManage&&(!!appliedCopy||!!intakeProduct||manualAllowed)?<>
         <label className="grid gap-1">目标店铺
           <Select value={storeId} disabled={busy} onChange={e=>{setStoreId(e.target.value);setOriginal(undefined);}}>
             <option value="">选择已授权的 Shopify 店铺</option>

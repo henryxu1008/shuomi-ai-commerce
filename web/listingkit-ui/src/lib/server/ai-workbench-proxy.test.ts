@@ -421,6 +421,38 @@ it("resolves only the explicit scoped subject namespace without mutation semanti
  expect((await buildWorkbenchBrowserResponse(Response.json({...payload,subject:{...payload.subject,kind:"acquisition"}}),"ai-subject-read",mapped.expectedStoreId)).status).toBe(502);
  expect(await buildWorkbenchUpstreamRequest(new Request(request.url+"?version=1",{headers:scope}),path,"token","user-a")).toBeInstanceOf(Response);
 });
+it("passes just one authorized conversation query on an own-product read and requires a scoped work state",async()=>{
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+ const conv="a1111111-1111-4111-8111-111111111111";
+ const build=(query:string,kind="own_product")=>{const path=["chat","subjects",kind,id];return buildWorkbenchUpstreamRequest(
+   new Request("http://localhost/api/workbench/"+path.join("/")+query,{headers:scope}),path,"token","user-a");};
+ const q="?conversationId="+conv,mapped=await build(q),plain=await build("");
+ if(mapped instanceof Response||plain instanceof Response)throw Error("expected GET");
+ expect(mapped.url.endsWith("/subjects/own_product/"+id+q)).toBe(true);expect(mapped.sourceMutation).toBe(false);
+ const payload={subject:{kind:"own_product",id,catalogVersion:"2",publicationId:"p2"},productKey:"tray",contentFacts:{titlePresent:true,descriptionPresent:false,sellingPointCount:2}};
+ for(const gapWorkState of ["clear","outstanding","unverified"]){
+   expect((await buildWorkbenchBrowserResponse(Response.json({...payload,gapWorkState}),mapped.responseContract,mapped.expectedStoreId)).status).toBe(200);
+   expect((await buildWorkbenchBrowserResponse(Response.json({...payload,gapWorkState}),plain.responseContract,plain.expectedStoreId)).status).toBe(502);
+ }
+ for(const invalid of [payload,{...payload,gapWorkState:"ready"},{...payload,gapWorkState:"clear",contentFacts:undefined}])
+   expect((await buildWorkbenchBrowserResponse(Response.json(invalid),mapped.responseContract,mapped.expectedStoreId)).status).toBe(502);
+ for(const invalid of ["?conversationId=bad",q+"&conversationId="+conv,q+"&other=1","?other=1"])
+   expect(await build(invalid)).toBeInstanceOf(Response);
+ expect(await build(q,"acquisition")).toBeInstanceOf(Response);
+});
+it("only forwards completeMissing on a single original en-US own-product gap with explicit selling-point count",async()=>{
+ vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+ const path=["chat","conversations",id,"messages"],subject={kind:"own_product",id,catalogVersion:"3",publicationId:"p3"};
+ const body={content:"补卖点",completeMissing:true,requestedSellingPointsCount:2,taskSelection:{capability:"product.content.localize",subject,parameters:{targetLanguage:"en-US",sellingPoints:true}}};
+ const send=(input:unknown)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+path.join("/"),{
+   method:"POST",headers:{...scope,Origin:"http://localhost","Content-Type":"application/json","Idempotency-Key":id},body:JSON.stringify(input)}),path,"token","user-a");
+ const mapped=await send(body);if(mapped instanceof Response)throw Error("explicit single gap not forwarded");
+ expect(JSON.parse(String(mapped.init.body))).toEqual(body);
+ for(const invalid of [{...body,requestedSellingPointsCount:undefined},{...body,completeMissing:false},{...body,revisionTaskId:id},
+   {...body,taskSelection:{...body.taskSelection,subject:{...subject,kind:"acquisition"}}},
+   {...body,taskSelection:{...body.taskSelection,parameters:{sellingPoints:true,description:true,targetLanguage:"en-US"}}}])
+   expect(await send(invalid)).toBeInstanceOf(Response);
+});
 it("forwards full content selection without accepting acquisition/title or identity claims",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  const taskSelection={subject:{kind:"own_product",id,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}};

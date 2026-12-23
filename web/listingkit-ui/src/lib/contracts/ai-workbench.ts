@@ -102,8 +102,9 @@ const message = z.object({
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
+  if(m.listingManualAllowed && (m.Author!=="USER" || m.kind && m.kind!=="TEXT"))ctx.addIssue({code:"custom",message:"Invalid manual listing origin"});
   if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
     ctx.addIssue({code:"custom",message:"Invalid adopted listing origin"});
   if(m.ordinaryReply && (m.Author!=="ASSISTANT" || m.kind && m.kind!=="TEXT" || m.textSkillVersion))
@@ -243,6 +244,7 @@ export type SellingPointEvidenceGap = z.infer<typeof aiSellingPointEvidenceGap>;
 const aiContentMessageBody = z.strictObject({
   content: aiTitleMessageBody.shape.content,
   taskSelection: aiTaskSelection,
+  completeMissing:z.literal(true).optional(),
   prepareProductContent: z.literal(true).optional(),
   requestedSellingPointsCount: z.number().int().positive().optional(),
   requestedSellingPointPosition: z.number().int().positive().optional(),
@@ -254,8 +256,12 @@ const aiContentMessageBody = z.strictObject({
   knowledgeBaseId: id.optional(),
   storeChoice: aiStoreChoice.optional(),
   budgetVersion: z.literal("responses-authorized-budget-v1").optional(),
-}).refine(({prepareProductContent, requestedSellingPointsCount, requestedSellingPointPosition, revisionTaskId, storeChoice, taskSelection:{subject,parameters},
+}).refine(({completeMissing,prepareProductContent, requestedSellingPointsCount, requestedSellingPointPosition, revisionTaskId, storeChoice, taskSelection:{subject,parameters},
   useRecentProjectHistory, recentProductHistory, templateId, templateRevision, knowledgeBaseId}) => {
+  if(completeMissing&&(subject.kind!=="own_product"||parameters.targetLanguage!=="en-US"||parameters.seoKeywords||
+    [parameters.title,parameters.description,parameters.sellingPoints].filter(Boolean).length!==1||
+    !!parameters.sellingPoints!==(requestedSellingPointsCount!==undefined)||requestedSellingPointPosition||revisionTaskId||
+    useRecentProjectHistory||recentProductHistory||templateId||templateRevision||knowledgeBaseId||storeChoice?.kind==="store"))return false;
   if(revisionTaskId && (!prepareProductContent&&!requestedSellingPointsCount || storeChoice?.kind==="store"||parameters.seoKeywords))return false;
   if(requestedSellingPointPosition!==undefined && (!revisionTaskId||prepareProductContent||storeChoice?.kind==="store"||
     !parameters.sellingPoints||parameters.title||parameters.description||parameters.seoKeywords||
@@ -548,8 +554,9 @@ export const aiResponseSchemas = {
  "scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
  "task-scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
  "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128),
+   gapWorkState:z.enum(["clear","outstanding","unverified"]).optional(),
    contentFacts:z.strictObject({titlePresent:z.boolean(),descriptionPresent:z.boolean(),sellingPointCount:z.number().int().nonnegative().safe()}).optional(),
- }).refine(read=>read.subject.kind==="own_product" || read.contentFacts===undefined),
+ }).refine(read=>read.subject.kind==="own_product" || read.contentFacts===undefined && read.gapWorkState===undefined),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "shop-title-receipts": z.strictObject({

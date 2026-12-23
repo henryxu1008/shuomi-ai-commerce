@@ -3414,7 +3414,7 @@ it.each([true,false])("limits the listing suggestion to the explicit message wit
     messageListingAvailable:true,proposals:[],before:"",messages:[
       {...base,ID:"first",Sequence:1,Content:"hello"},
       {...base,ID:"second",Sequence:2,Content:"如何上架？",listingTitle:{itemId:operationId,taskId:operationId,proposalId:operationId}},
-      {...base,ID:"third",Sequence:3,Content:"请帮我上架",listingSuggested:true},
+      {...base,ID:"third",Sequence:3,Content:"请帮我上架",listingSuggested:true,listingManualAllowed:true},
       {...base,ID:"fourth",Sequence:4,Content:"已关联",listingBound:true,listingSuggested:true},
     ]});
   render(tree());
@@ -4877,15 +4877,15 @@ it.each(["send","clear"] as const)("does not restore a count from a different la
   expect(quantity()).toHaveValue("");
 });
 
-it.each(["full","stale","revoked","points","no count","original message","pending review","scope switch","unknown","no models","points source"])("checks current product gaps without implicitly sending or binding (%s)",async scenario=>{
+it.each(["full","stale","revoked","points","no count","original message","pending review","scope switch","unknown","no models","points source","hold before send","unknown before send","unknown review","missing flag","not allowed","gap retry"])("checks current product gaps without implicitly sending or binding (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   fixture.context.permissions.push("workbench.collection.read","workbench.supply.read","workbench.supply.manage");
   const subject={kind:"own_product",id:operationId,catalogVersion:"8",publicationId:"pub-8"};
   const full=scenario==="full"||scenario==="no models";
   if(scenario==="no models"){fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";fixture.context.aiWorkbenchExecutionReadiness="UNAVAILABLE";}
   const facts={titlePresent:true,descriptionPresent:full,sellingPointCount:full?2:0};
-  const source="33333333-3333-4333-8333-333333333333";
-  let changed=false,release: (()=>void)|undefined,signal:AbortSignal|undefined;
+  const source="33333333-3333-4333-8333-333333333333",replyProduct="44444444-4444-4444-8444-444444444444";
+  let writes=0,terminal=false,changed=false,release: (()=>void)|undefined,signal:AbortSignal|undefined;
   const pendingProposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,goalSummary:"补齐描述",
     humanReviewRequired:true,detailsAvailable:true,titleProfileReady:false,executionAuthorized:false,
     taskSelection:{subject,capability:"product.content.localize",parameters:{description:true,targetLanguage:"en-US"}}};
@@ -4894,14 +4894,17 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
       if(scenario==="scope switch"&&changed){signal=readSignal;await new Promise<void>(resolve=>{release=resolve;});}
       if(scenario==="unknown")return {subject,productKey:"sku"};
       if(scenario==="revoked"&&changed)throw new AIWorkbenchError("FORBIDDEN");
-      return {subject:changed&&scenario==="stale"?{...subject,catalogVersion:"9",publicationId:"pub-9"}:subject,productKey:"sku",contentFacts:facts};
+      const inspecting=path==="chat/subjects/own_product/"+operationId+"?conversationId="+conversationId;
+      return {subject:changed&&scenario==="stale"?{...subject,catalogVersion:"9",publicationId:"pub-9"}:subject,productKey:"sku",contentFacts:facts,
+        ...(inspecting&&scenario!=="missing flag"&&{gapWorkState:scenario==="pending review"&&!terminal||scenario==="hold before send"&&changed?"outstanding":
+          scenario==="unknown review"||scenario==="unknown before send"&&changed||scenario==="gap retry"&&writes>0?"unverified":"clear"})};
     }
     if(route==="message-listing-read")return {bound:false};
     if(route==="conversation-read")return {conversation:{...conversation,NextSequence:2,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",
-      messages:[{ID:source,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"准备这个商品",CreatedAt:conversation.CreatedAt}],
-      proposals:scenario==="pending review"?[pendingProposal]:scenario==="points source"?[{...pendingProposal,
+      messages:[{ID:source,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"准备这个商品",CreatedAt:conversation.CreatedAt,listingManualAllowed:scenario!=="not allowed"}],
+      proposals:scenario==="pending review"?[{...pendingProposal,taskSelection:{...pendingProposal.taskSelection,subject:{...subject,id:replyProduct}}}]:scenario==="points source"?[{...pendingProposal,
         taskSelection:{...pendingProposal.taskSelection,subject:{...subject,catalogVersion:"7",publicationId:"pub-7"},parameters:{sellingPoints:true,targetLanguage:"en-US"}}}]:[],messageListingAvailable:true,nativeSellingPointsAvailable:scenario!=="no models",nativeDescriptionAvailable:scenario!=="no models"};
-    if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:source};
+    if(route==="message"){writes++;if(scenario==="gap retry"&&writes===1)throw new AIWorkbenchError("OUTCOME_UNKNOWN");return {state:"COMPLETE",sourceSequence:3,userMessageId:source};}
     throw new Error(route+" "+path);
   });
   const mounted=render(tree());if(scenario!=="no models")await openProductResources();
@@ -4909,7 +4912,7 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
   fireEvent.click(await screen.findByRole("button",{name:"检查并补齐商品资料"}));
   const panel=within(await screen.findByRole("region",{name:"商品资料缺项"}));
   if(scenario==="unknown"){
-    await panel.findByText("无法读取最新资料，不能判断缺项。");
+    await panel.findByText("无法读取最新资料或原审核状态，不能继续。");
     expect(panel.queryByRole("button",{name:/补英文/})).toBeNull();
     expect(fixture.request.mock.calls.filter(([r])=>r.method!=="GET")).toHaveLength(0);
     return;
@@ -4919,10 +4922,19 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
   if(full){
     expect(panel.getByText("资料已齐，无需生成。")).toBeVisible();
     expect(panel.queryByRole("button",{name:/补英文/})).toBeNull();
+  }else if(scenario==="unknown review"||scenario==="missing flag"){
+    expect(panel.getByRole("button",{name:"补英文卖点"})).toBeDisabled();
+    expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toBeDisabled();
+    expect(panel.getByText(/暂时无法核实原方案或审核状态/)).toBeVisible();
+  }else if(scenario==="not allowed"){
+    fireEvent.click(panel.getByRole("button",{name:"核对 Shopify 草稿"}));
+    expect(panel.getByText(/没有可选的普通消息/)).toBeVisible();expect(screen.queryByRole("button",{name:"消息操作"})).toBeNull();
   }else if(scenario==="pending review"){
     expect(panel.getByRole("button",{name:"补英文卖点"})).toBeDisabled();
     expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toBeDisabled();
     expect(panel.getByText(/先从原消息完成审核/)).toBeVisible();
+    terminal=true;fireEvent.click(panel.getByRole("button",{name:"重新检查"}));
+    await waitFor(()=>expect(panel.getByRole("button",{name:"补英文卖点"})).toBeEnabled());
   }else if(scenario==="original message"||scenario==="points source"){
     fireEvent.click(panel.getByRole("button",{name:"核对 Shopify 草稿"}));
     const open=panel.getByRole("button",{name:"从所选消息进入核对"});
@@ -4936,9 +4948,22 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
     expect(send).toBeDisabled();
     if(scenario!=="no count"){
       fireEvent.change(count,{target:{value:"2"}});await waitFor(()=>expect(send).toBeEnabled());changed=true;fireEvent.click(send);
+      if(scenario==="gap retry"){
+        await screen.findByRole("button",{name:"重试同一消息"});
+        mounted.unmount();render(tree());
+        const retry=await screen.findByRole("button",{name:"重试同一消息"});
+        await waitFor(()=>expect(retry).toBeEnabled());
+        const reads=fixture.request.mock.calls.filter(([r])=>r.route==="subject-read").length;
+        fireEvent.click(retry);await waitFor(()=>expect(writes).toEqual(2));
+        const sent=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.route==="message");
+        expect(sent[1].key).toBe(sent[0].key);expect(sent[1].body).toEqual(sent[0].body);
+        expect(sent[1].body).toMatchObject({completeMissing:true,requestedSellingPointsCount:2});
+        expect(fixture.request.mock.calls.filter(([r])=>r.route==="subject-read")).toHaveLength(reads);
+        return;
+      }
       if(scenario==="points"){
         await waitFor(()=>expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")).toHaveLength(1));
-        expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).toMatchObject({requestedSellingPointsCount:2,taskSelection:{subject,parameters:{sellingPoints:true,targetLanguage:"en-US"}}});
+        expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).toMatchObject({completeMissing:true,requestedSellingPointsCount:2,taskSelection:{subject,parameters:{sellingPoints:true,targetLanguage:"en-US"}}});
         return;
       }
       if(scenario==="scope switch"){
