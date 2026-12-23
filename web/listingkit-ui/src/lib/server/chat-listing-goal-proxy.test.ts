@@ -2,6 +2,7 @@ import {beforeEach,describe,expect,it,vi} from "vitest";
 import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
 import {aiMessageBody} from "@/lib/contracts/ai-workbench";
 import {messageListingBind} from "@/lib/contracts/chat-message-listing";
+import managedChoose from "../../../e2e/fixtures/listing-goal-managed-choose.json";
 const id="550e8400-e29b-41d4-a716-446655440000",root="550e8400-e29b-41d4-a716-446655440001";
 const headers={cookie:"shuomi_effective_organization=org-b","X-Expected-Organization-ID":"org-b","X-Expected-User-ID":"user-a"};
 const path=["chat","conversations",id,"listing","goals",root,"selection"];
@@ -51,6 +52,16 @@ describe("original listing goal BFF",()=>{
   for(const invalid of [{...valid,quote:{...snapshot,images:4}},{...valid,quote:{...snapshot,unit:"unknown"}},{state:"review",itemVersion},{state:"approved",itemVersion,sourceId:id}]){
     expect((await buildWorkbenchBrowserResponse(Response.json(invalid),status.responseContract)).status).not.toBe(200);
   }
+ });
+ it("forwards the actual managed-upload choose projection without repairing missing or unsafe fields",async()=>{
+  const get=await call("GET",[...path.slice(0,-1),"image","status"]);
+  if(get instanceof Response)throw Error("status not forwarded");
+  const forward=(body:unknown)=>buildWorkbenchBrowserResponse(Response.json(body),get.responseContract);
+  const out=await forward(managedChoose);
+  expect(out.status).toBe(200);expect(await out.json()).toEqual(managedChoose);
+  const original=managedChoose.originals[0];
+  for(const wrong of [{...original,label:""},{...original,url:"/admin/image"},{...original,privateStorageKey:"not-public"}])
+    expect((await forward({...managedChoose,originals:[wrong]})).status).not.toBe(200);
  });
  it("only allows child lineage on a completeMissing single field request, not a generic plan",()=>{
   const valid={content:"补描述",listingGoalMessageId:root,completeMissing:true,taskSelection:{subject:{kind:"own_product",id,catalogVersion:"2",publicationId:"pub"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true}}};
