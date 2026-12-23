@@ -443,8 +443,18 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	replay = call("POST", productSelectionBase+"/contexts/"+in.ContextID+"/runs", key, body, http.StatusOK)
 	require.JSONEq(t, string(raw), string(replay), "exact replay after disable returns the old receipt")
 	require.EqualValues(t, 2, calls.Load())
+	if !parent.config.OwnedResearchSelection {
+		t.Run("original key authorized expired", func(t *testing.T) {
+			testDecisionReadback(t, f.owner, server, path, result.RunID, "runMayExist", 0, calls)
+		})
+	}
 	_, err = collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: in.Candidates[1].ItemID, ExpectedRevision: 1})
 	require.NoError(t, err)
+	if !parent.config.OwnedResearchSelection {
+		t.Run("original key revoked expired", func(t *testing.T) {
+			testDecisionReadback(t, f.owner, server, path, result.RunID, "runMayExist", 404, calls)
+		})
+	}
 	call("GET", path, "", nil, http.StatusNotFound)
 	call("GET", receiptPath, "", nil, http.StatusForbidden)
 	require.EqualValues(t, 2, calls.Load(), "revoked candidate history causes no redispatch")

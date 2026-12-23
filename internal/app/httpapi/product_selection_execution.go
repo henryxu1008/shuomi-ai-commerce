@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 type selectionInput struct {
@@ -163,49 +162,9 @@ func (a *productSelectionApplication) prepare(ctx context.Context, in selectionP
 	return a.configuration.Prepare(ctx, agentconfig.StartCommand{Scope: agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}, MemberID: id.MemberID, ExpectedModeRevision: in.ExpectedModeRevision, AgentID: agentconfig.SelectionAgentID, AgentVersion: agentconfig.SelectionAgentVersion, Request: request, ExecutionModelProfile: profile})
 }
 func (a *productSelectionApplication) readRun(ctx context.Context, contextID, key string) (agent.Record, agentconfig.Snapshot, error) {
-	if !agentconfig.UUID(contextID) || !agentconfig.UUID(key) {
-		return agent.Record{}, agentconfig.Snapshot{}, agent.ErrInvalid
-	}
-	id, e := a.currentIdentity(ctx)
-	if e != nil {
-		return agent.Record{}, agentconfig.Snapshot{}, e
-	}
-	if a.store == nil || a.configuration == nil {
-		return agent.Record{}, agentconfig.Snapshot{}, agent.ErrUnavailable
-	}
-	scope := agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
-	run, found, e := a.store.LookupContext(ctx, scope, agent.SelectionContextKind, contextID, key)
-	if e != nil {
-		return run, agentconfig.Snapshot{}, e
-	}
-	if !found {
-		return run, agentconfig.Snapshot{}, agentconfig.ErrNotFound
-	}
-	frozen, e := a.configuration.LoadSnapshot(ctx, scope, run.State.Request.ConfigurationSnapshotRef)
-	if e != nil {
-		return run, frozen, e
-	}
-	expected := run.State.Request
-	expected.ConfigurationSnapshotRef = agent.ConfigurationSnapshotRef{}
-	if frozen.Scope != scope || frozen.MemberID != id.MemberID || frozen.AgentID != agentconfig.SelectionAgentID || frozen.AgentVersion != agentconfig.SelectionAgentVersion || frozen.Request != expected || expected.Binding.ContextID != contextID || expected.Key != key {
-		return run, frozen, agent.ErrConflict
-	}
-	current, e := a.inspector.AuthorizeHistory(ctx, expected.Binding)
-	if e == nil && current != (collection.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID}) {
-		e = agentconfig.ErrForbidden
-	}
-	if e != nil {
-		return run, frozen, e
-	}
-	// Only the existing Agent expiration owner fences an abandoned runtime.
-	// This never redispatches a model or resolves uncertain charges by guessing.
-	if run.State.Phase == agent.Running && time.Now().After(run.State.Deadline.Add(30*time.Second)) {
-		run, e = a.store.FinalizeExpiredRunning(ctx, scope, expected.Binding, key, run.State.Revision, time.Now())
-		if e != nil {
-			return run, frozen, e
-		}
-	}
-	return run, frozen, nil
+	return readDecisionRun(ctx, contextID, key, agent.SelectionContextKind,
+		commercetool.AgentRef{ID: agentconfig.SelectionAgentID, Version: agentconfig.SelectionAgentVersion},
+		a.currentIdentity, a.store, a.configuration, a.inspector.AuthorizeHistory)
 }
 func (a *productSelectionApplication) start(ctx context.Context, contextID, key string, ref agent.ConfigurationSnapshotRef) (agent.Record, bool, error) {
 	if !agentconfig.UUID(contextID) || !agentconfig.UUID(key) || ref.Absent() || !ref.ValidOrAbsent() {

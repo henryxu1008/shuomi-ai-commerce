@@ -365,6 +365,11 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 		}
 	})
 
+	if !parent.config.OwnedResearchSelection {
+		t.Run("original key authorized expired", func(t *testing.T) {
+			testDecisionReadback(t, f.owner, server, base+"/runs/"+key, result.RunID, "operationMayExist", 0, calls)
+		})
+	}
 	provenance.denied = true
 	for _, path := range []string{"/preparations/" + key, "/runs/" + key} {
 		masked := call("GET", base+path, "", nil, http.StatusForbidden)
@@ -383,6 +388,11 @@ func testResearchHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture, pare
 		Action: "unlink", CandidateID: c.ID, ExpectedRevision: candidate.Revision, LinkID: c.SelectedLinkID,
 	})
 	require.NoError(t, e)
+	if !parent.config.OwnedResearchSelection {
+		t.Run("original key revoked expired", func(t *testing.T) {
+			testDecisionReadback(t, f.owner, server, base+"/runs/"+key, result.RunID, "operationMayExist", 403, calls)
+		})
+	}
 	unlinked := call("GET", base+"/runs/"+key, "", nil, http.StatusForbidden)
 	require.NotContains(t, string(unlinked), "inspection")
 	require.NotContains(t, string(call("GET", base+"/runs", "", nil, http.StatusOK)), result.RunID)
