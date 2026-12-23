@@ -1,0 +1,32 @@
+{
+  "row": {
+    "runId": "f824984c-6697-438f-acc9-2b787cdfbe2a",
+    "operationId": "179d9f27-02ad-42cc-8826-6af7d43c2008",
+    "contextKind": "product-selection-v1",
+    "requestKey": "e1da1a95-42b9-4d27-a85a-946a199c0455",
+    "productKey": "",
+    "targetPlatform": "product",
+    "phase": "human_review_required",
+    "revision": "2",
+    "startedAt": "2026-12-23T13:47:57.6356813Z"
+  },
+  "advice": {
+    "runId": "f824984c-6697-438f-acc9-2b787cdfbe2a",
+    "contextId": "179d9f27-02ad-42cc-8826-6af7d43c2008",
+    "requestKey": "e1da1a95-42b9-4d27-a85a-946a199c0455",
+    "revision": "2",
+    "status": "selectable",
+    "overview": "根据已保存资料，先核实完整成本",
+    "recommendation": {
+      "itemId": "2d70bfb9-8bfb-59d1-afb6-ac81cf5ba93a",
+      "title": "已保存商品A",
+      "advice": "先核实今日供货条件",
+      "evidence": [
+        {
+          "path": "title",
+          "value": "已保存商品A"
+        }
+      ]
+    }
+  }
+}

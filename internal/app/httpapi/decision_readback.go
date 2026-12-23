@@ -17,6 +17,23 @@ func readDecisionRun(ctx context.Context, contextID, key, kind string, definitio
 	currentIdentity func(context.Context) (agent.ExecutionIdentity, error), store *runstore.Store, configuration *configstore.Store,
 	authorizeHistory func(context.Context, agent.Binding) (collection.Scope, error),
 ) (agent.Record, agentconfig.Snapshot, error) {
+	run, frozen, e := loadAuthorizedDecisionRun(ctx, contextID, key, kind, definition, currentIdentity, store, configuration, authorizeHistory)
+	if e != nil {
+		return run, frozen, e
+	}
+	// Only the existing Agent expiration owner fences an abandoned runtime.
+	// This never redispatches a model or resolves uncertain charges by guessing.
+	if now := time.Now(); decisionReadbackExpired(&run.State, now) {
+		run, e = store.FinalizeExpiredRunning(ctx, frozen.Scope, run.State.Request.Binding, key, run.State.Revision, now)
+	}
+	return run, frozen, e
+}
+
+// loadAuthorizedDecisionRun is also used by read-only consumers. It must never finalize or dispatch.
+func loadAuthorizedDecisionRun(ctx context.Context, contextID, key, kind string, definition commercetool.AgentRef,
+	currentIdentity func(context.Context) (agent.ExecutionIdentity, error), store *runstore.Store, configuration *configstore.Store,
+	authorizeHistory func(context.Context, agent.Binding) (collection.Scope, error),
+) (agent.Record, agentconfig.Snapshot, error) {
 	if !agentconfig.UUID(contextID) || !agentconfig.UUID(key) {
 		return agent.Record{}, agentconfig.Snapshot{}, agent.ErrInvalid
 	}
@@ -53,12 +70,7 @@ func readDecisionRun(ctx context.Context, contextID, key, kind string, definitio
 	if e != nil {
 		return run, frozen, e
 	}
-	// Only the existing Agent expiration owner fences an abandoned runtime.
-	// This never redispatches a model or resolves uncertain charges by guessing.
-	if now := time.Now(); decisionReadbackExpired(&run.State, now) {
-		run, e = store.FinalizeExpiredRunning(ctx, scope, expected.Binding, key, run.State.Revision, now)
-	}
-	return run, frozen, e
+	return run, frozen, nil
 }
 
 func decisionReadbackExpired(state *agent.State, now time.Time) bool {

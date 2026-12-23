@@ -16,6 +16,12 @@ Current Figma authority: file `tg48P46SSXl6TBy9lZwg63`, non-archived page `31:46
 
 Must: exact privately authorized candidate references; factual matrix independent of model availability; honest missing data; governed bounded model use and all four existing modes; original request/run recovery and history; a complete usable entry and necessary validation. Out of scope: arbitrary public URLs or spreadsheets, a sourcing engine, real sales/market research, currency conversion, profit estimation, purchasing, Product/Listing/Asset mutation, provider enablement, Report Center expansion, new queues/worker/ledger/schema tables, migration and legacy compatibility.
 
+### Reusing an existing recommendation in ordinary Chat
+
+The optional listing product picker reads the native recent runs only when opened. Its selection-owned `GET /api/v1/workbench/product-selection/contexts/:context_id/runs/:request_key/listing-advice` is read-only, including for expired runs. It returns a validated recommendation and the cited facts from the original inspection, not the execution record. It grants no permission to act: every candidate must remain privately readable by the same member; enabling the preselection button also requires that *all* frozen Collection anchors and tenant-scoped Catalog heads still match, and the recommended product was and is the member's own product. A changed but readable comparison is historical only. Missing dependencies or lost access never enable a selection.
+
+Selecting a recommendation only preselects a product. The member chooses the Shopify store and confirms the original Chat selection. Advice is checked again against the same run revision before use; the original selection command still independently authorizes the product and store. The manual picker remains available; neither reading nor preselecting calls a model, incurs a charge, creates a draft or binds the analysis to the listing.
+
 ## Domain and fact owners
 
 - `product/collection`: member-private item selection and current item revision. Its `Select(SelectionInput)` capability and `Read` validate identity and immutable original source reference.

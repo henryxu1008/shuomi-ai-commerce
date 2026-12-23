@@ -210,6 +210,19 @@ export const selectionRunSchema = withDecisionUsage(selectionRunBaseSchema.shape
       seen.add(a.itemId);
     }
   });
+const adviceIdentity={runId:collectionID,contextId:collectionID,requestKey:collectionID,revision:configVersion};
+const notBlank=(n:number)=>text(n).refine(s=>s.trim().length>0);
+const recommendedProduct=z.strictObject({
+  itemId:collectionID,title:notBlank(512),advice:notBlank(512),
+  evidence:z.array(z.strictObject({path:notBlank(128),value:text(512)})).min(1).max(6),
+});
+export const listingAdviceSchema=z.discriminatedUnion("status",[
+  z.strictObject({...adviceIdentity,status:z.literal("selectable"),overview:notBlank(512),recommendation:recommendedProduct}),
+  z.strictObject({...adviceIdentity,status:z.literal("historical"),overview:notBlank(512),recommendation:recommendedProduct.optional()}),
+  z.strictObject({...adviceIdentity,status:z.literal("no_advice")}),
+]);
+export type ListingAdvice=z.infer<typeof listingAdviceSchema>;
+
 export const selectionRecentSchema = z.strictObject({
   items: z
     .array(
@@ -307,6 +320,8 @@ export function selectionEndpoint(
     p[2] !== "runs"
   )
     return null;
+  if (p.length===5 && method==="GET" && collectionID.safeParse(p[3]).success && p[4]==="listing-advice")
+    return {path:p.join("/"),output:listingAdviceSchema};
   if (p.length === 3 && method === "POST")
     return { path: p.join("/"), input: start, output: selectionRunSchema };
   if (

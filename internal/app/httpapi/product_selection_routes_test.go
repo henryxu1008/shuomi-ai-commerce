@@ -36,7 +36,7 @@ func TestOwnProductImageRoutesAreAdmittedWithCollectionsAndKeepTheirOwnPermissio
 
 func TestSelectionRoutesAlwaysPreserveLiveBoundaryWithoutStoreModule(t *testing.T) {
 	routes := productSelectionRoutes(nil, nil)
-	require.Len(t, routes, 6)
+	require.Len(t, routes, 7)
 	var base []httproute.Descriptor
 	for _, r := range currentWorkbenchApplicationRoutes {
 		base = append(base, httproute.Descriptor{Method: r.Method, Path: r.Path})

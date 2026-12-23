@@ -100,3 +100,29 @@ it("retains the original key when an analysis response is uncertain", async () =
   expect(await response.json()).toEqual({ code: "OUTCOME_UNKNOWN" });
   expect(fetcher).toHaveBeenCalledOnce();
 });
+
+const advicePath="contexts/"+id+"/runs/"+other+"/listing-advice";
+const evidence={path:"title",value:"Steel cup"},rec={itemId:id,title:"Steel cup",advice:"依据已存资料",evidence:[evidence]};
+const projected={runId:other,contextId:id,requestKey:other,revision:"2",status:"selectable",overview:"需人工判断",recommendation:rec};
+function getAdvice(path=advicePath,headers:Record<string,string>={}){
+ return new Request("https://console.example/api/workbench/product-selection/"+path,{headers:{"X-Expected-User-ID":"user-a","X-Expected-Organization-ID":"org-a",cookie:"shuomi_effective_organization=org-a",...headers}});
+}
+it.each([["selectable",projected],["historical",{...projected,status:"historical"}],["overview only",{...projected,status:"historical",recommendation:undefined}],
+ ["no advice",{runId:other,contextId:id,requestKey:other,revision:"2",status:"no_advice"}]])("reads only the exact authorized listing advice (%s)",async(_,body)=>{
+ const fetcher=vi.fn<(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>>(async()=>Response.json(body));vi.stubGlobal("fetch",fetcher);
+ const response=await proxyPOD(getAdvice(),"secret","user-a");expect(response.status).toBe(200);expect(await response.json()).toEqual(JSON.parse(JSON.stringify(body)));
+ expect(fetcher.mock.calls[0][0]).toBe("https://api.example/api/v1/workbench/product-selection/"+advicePath);
+ const init=fetcher.mock.calls[0][1];expect(init?.method).toBe("GET");expect(init?.body).toBeUndefined();expect(new Headers(init?.headers).get("X-Requested-Organization-ID")).toBe("org-a");
+});
+it.each([{contextId:other},{requestKey:id},{revision:"0"},{recommendation:undefined},{recommendation:{...rec,evidence:[]}},{status:"no_advice"},{privateNotes:"secret"}])
+("fails closed on malformed or unbound advice %j",async patch=>{
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...projected,...patch})));
+ const r=await proxyPOD(getAdvice(),"secret","user-a");expect(r.status).toBe(502);expect(await r.json()).toEqual({code:"DEPENDENCY_UNAVAILABLE"});
+});
+it("does not forward advice writes, unbound queries or mismatched scope; a 403 leaks no previous content",async()=>{
+ const fetcher=vi.fn(async()=>Response.json({code:"FORBIDDEN",...projected},{status:403}));vi.stubGlobal("fetch",fetcher);
+ for(const q of [request(advicePath,{}),getAdvice(advicePath+"?item=x"),getAdvice(advicePath,{"X-Expected-Organization-ID":"org-b"})]){
+   expect((await proxyPOD(q,"secret","user-a")).status).toBeGreaterThanOrEqual(400);
+ }
+ expect(fetcher).not.toHaveBeenCalled();const denied=await proxyPOD(getAdvice(),"secret","user-a");expect(denied.status).toBe(403);expect(await denied.json()).toEqual({code:"FORBIDDEN"});
+});

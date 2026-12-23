@@ -1,11 +1,12 @@
 "use client";
 
-import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {useQuery,type QueryClient} from "@tanstack/react-query";
+import {useLayoutEffect,useRef,useState} from "react";
+import {useQuery,useQueryClient,type QueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 import type {AITaskSubject} from "@/lib/contracts/ai-workbench";
+import {ChatListingAdvice,recheckChoice,type AdviceChoice} from "./chat-listing-advice";
 import {ChatListingGoalImage} from "./chat-listing-goal-image";
 import {CollectionPicker} from "../pod/collection-picker";
 import {listChatShopifyStores} from "./chat-shopify-stores";
@@ -28,14 +29,22 @@ export function refreshReviewedListingGoals(client:QueryClient,scope:AIScope,acc
 // This view has no executor. Only clicks submit a selection or bind a reviewed
 // version. A gap goes back to the ordinary composer; a bound goal goes back to
 // the original message's listing receipt.
-export function ChatListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,available,canChoose,canFill,canBind,imageRead=false,imageWrite=false,visibleMessages,onChoose,onBound,onReadHistory,onManual}:{
+type ListingGoalProps={
   scope:AIScope;access:string;conversation:string;message:string;selectedInHistory:boolean;archived?:boolean;
   available:Record<GapField,boolean>;canChoose:boolean;canFill:boolean;canBind:boolean;imageRead?:boolean;imageWrite?:boolean;
   visibleMessages:Map<string,{sequence:number;target:string;review:boolean}>;onChoose:(subject:AITaskSubject,field:GapField)=>void;onBound:()=>void;onReadHistory:()=>void;onManual?:()=>void;
-}){
-  const [expanded,setExpanded]=useState(false),[item,setItem]=useState<{id:string;title:string}>(),[store,setStore]=useState("");
+};
+export function ChatListingGoal(props:ListingGoalProps){
+  // A scope change must unmount pending advice reads and every preselected field.
+  const identity=[props.scope.userId,props.scope.organizationId,props.access,props.conversation,props.message];
+  return <ScopedListingGoal key={JSON.stringify(identity)} {...props}/>;
+}
+function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,available,canChoose,canFill,canBind,imageRead=false,imageWrite=false,visibleMessages,onChoose,onBound,onReadHistory,onManual}:ListingGoalProps){
+  const [expanded,setExpanded]=useState(false),[item,setItem]=useState<{id:string;title:string;advice?:AdviceChoice}>(),[store,setStore]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  const [adviceEpoch,setAdviceEpoch]=useState(0),[adviceNotice,setAdviceNotice]=useState("");
   const active=useRef<AbortController|null>(null),keys=useRef(new Map<string,string>());
+  const verifyingAdvice=useRef<AbortController|null>(null),mounted=useRef(false);
   const manualAuthority=useRef({onManual,selectedInHistory});
   useLayoutEffect(()=>{manualAuthority.current={onManual,selectedInHistory};},[onManual,selectedInHistory]);
   function commandKey(kind:string,identity:unknown){
@@ -43,17 +52,29 @@ export function ChatListingGoal({scope,access,conversation,message,selectedInHis
     let key=keys.current.get(fingerprint);
     if(!key){key=crypto.randomUUID();keys.current.set(fingerprint,key);}return key;
   }
-  useEffect(()=>()=>active.current?.abort(),[]);
+  useLayoutEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;active.current?.abort();};},[]);
+  function discardAdvice(){setItem(i=>i?.advice?undefined:i);setAdviceNotice("");}
   const base="chat/conversations/"+conversation+"/listing", path=base+"/goals/"+message+"/selection";
   const key=["listing-goal",scope.userId,scope.organizationId,access,conversation,message];
+  const client=useQueryClient();
   const goal=useQuery({queryKey:key,retry:false,gcTime:0,staleTime:0,
     queryFn:({signal})=>requestAIWorkbench({scope,path,route:"listing-goal-read",method:"GET",signal})});
   const ready=goal.isSuccess&&!goal.isFetching?goal.data:undefined;
   const selected=ready?.selected?ready:undefined;
-  const shops=useQuery({queryKey:["goal-shopify-stores",scope.userId,scope.organizationId,access],enabled:!!selected||expanded,
+  const shopsKey=["goal-shopify-stores",scope.userId,scope.organizationId,access];
+  const shops=useQuery({queryKey:shopsKey,enabled:!!selected||expanded,
     retry:false,gcTime:0,staleTime:0,queryFn:({signal})=>listChatShopifyStores(scope.organizationId,signal)});
   const eligible=shops.isSuccess&&!shops.isFetching?shops.data:undefined;
   const chosenShop=eligible?.find(shop=>shop.id===(selected?.storeId??store));
+  const adviceAllowed=canChoose&&!archived&&!selectedInHistory&&ready?.selected===false;
+  const [previousAccess,setPreviousAccess]=useState(adviceAllowed);
+  if(previousAccess!==adviceAllowed){
+    setPreviousAccess(adviceAllowed);
+    if(!adviceAllowed&&item?.advice){setItem(undefined);setStore("");}
+  }
+  const canChooseNow=useRef(false);
+  const canConfirmAdvice=adviceAllowed&&!!chosenShop;
+  useLayoutEffect(()=>{canChooseNow.current=canConfirmAdvice;if(!canConfirmAdvice)verifyingAdvice.current?.abort();},[canConfirmAdvice]);
   const gaps=useQuery({queryKey:[...key,"facts",selected?.itemId,selected?.itemVersion],enabled:!!selected&&!!chosenShop,
     retry:false,gcTime:0,staleTime:0,queryFn:({signal})=>readProductGaps(scope,selected!.itemId,conversation,signal)});
   const latest=selected&&chosenShop&&gaps.isSuccess&&!gaps.isFetching&&gaps.data.subject.catalogVersion===String(selected.itemVersion)?gaps.data:undefined;
@@ -64,6 +85,21 @@ export function ChatListingGoal({scope,access,conversation,message,selectedInHis
     const ctrl=new AbortController();active.current=ctrl;setBusy(true);setError("");
     try{
       if(kind==="select"&&!selected&&canChoose&&item&&store===chosenShop.id){
+        if(item.advice){
+          verifyingAdvice.current=ctrl;
+          try{await recheckChoice(scope,item.advice,ctrl.signal);}catch{
+            if(!ctrl.signal.aborted){setItem(undefined);setStore("");setAdviceEpoch(n=>n+1);setAdviceNotice("这份建议已变化或无法核实，请重新选择商品。");}
+            return;
+          }
+          verifyingAdvice.current=null;
+          if(ctrl.signal.aborted||!canChooseNow.current)return;
+          // Query observers can render a tick after a revocation has reached their cache.
+          const g=client.getQueryState<typeof ready>(key),s=client.getQueryState<typeof eligible>(shopsKey);
+          if(g?.status!=="success"||g.fetchStatus!=="idle"||g.data?.selected!==false||
+             s?.status!=="success"||s.fetchStatus!=="idle"||!s.data?.some(row=>row.id===store)){
+            setItem(undefined);setStore("");setAdviceEpoch(n=>n+1);setAdviceNotice("原计划或店铺授权已变化，请重新选择。");return;
+          }
+        }
         const view=await requestAIWorkbench({scope,path,route:"listing-goal-select",method:"POST",key:commandKey(kind,[item.id,store]),signal:ctrl.signal,body:{itemId:item.id,storeId:store}});
         if(!view.selected||view.itemId!==item.id||view.storeId!==store)throw Error();
         if(!ctrl.signal.aborted){setExpanded(false);await goal.refetch();}
@@ -78,7 +114,7 @@ export function ChatListingGoal({scope,access,conversation,message,selectedInHis
         setError(kind==="select"?"未确认这次选择。请先核对原消息；已保存的商品和店铺不能更换。":"未能确认这次核对。请重读原记录，检查商品版本、店铺权限和核准图片，不要重复提交。");
         onReadHistory();
       }
-    }finally{if(!ctrl.signal.aborted)setBusy(false);active.current=null;}
+    }finally{if(mounted.current)setBusy(false);if(verifyingAdvice.current===ctrl)verifyingAdvice.current=null;active.current=null;}
   }
   // A second tab may have saved a selection since this card rendered. Only a
   // successful, current negative lookup may hand this message to manual listing.
@@ -101,9 +137,13 @@ export function ChatListingGoal({scope,access,conversation,message,selectedInHis
     {!ready||awaiting?<p role="status">{goal.isError||awaiting?"无法核实这条消息的原计划或权限，暂不能继续。":"正在读取这条消息的计划…"}</p>:
       !selected&&archived?<p>这条消息没有已选商品和店铺。</p>:!selected?<><p>选定商品和店铺后，先检查已有资料，只补缺项。不会自动生成或发布。</p>
         {!expanded?<Button size="sm" variant="outline" disabled={!canChoose||busy} onClick={()=>setExpanded(true)}>选择商品和店铺</Button>:
-          <><CollectionPicker scope={scope} authorizationKey={access} kind="product" disabled={!canChoose||busy} onSelect={v=>setItem({id:v.id,title:v.title||v.source.productKey})}
+          <><CollectionPicker scope={scope} authorizationKey={access} kind="product" disabled={!canChoose||busy} onSelect={v=>{setAdviceNotice("");setAdviceEpoch(n=>n+1);setItem({id:v.id,title:v.title||v.source.productKey});}}
             isEligible={v=>v.source.kind==="own"&&!v.archivedAt} emptyMessage="没有可选的已保存自有商品。"/>
-          {item&&<p>已选商品：{item.title}</p>}
+          {canChoose&&<ChatListingAdvice key={adviceEpoch} scope={scope} disabled={busy} onReset={discardAdvice} onChoose={choice=>{
+            setAdviceNotice("");setStore("");setItem({id:choice.result.recommendation.itemId,title:choice.result.recommendation.title,advice:choice});
+          }}/>}
+          {adviceNotice&&<p role="status">{adviceNotice}</p>}
+          {item&&(!item.advice||canChoose)&&<p>已选商品：{item.title}</p>}
           <label>目标店铺<Select value={store} disabled={!canChoose||busy||!eligible?.length} onChange={e=>setStore(e.target.value)}><option value="">请选择已授权的 Shopify 店铺</option>
             {eligible?.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</Select></label>
           {shops.isError||eligible?.length===0?<p role="status">目前没有可核实的 Shopify 店铺。</p>:null}
