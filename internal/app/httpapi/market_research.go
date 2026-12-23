@@ -57,6 +57,9 @@ func (m researchModule) Register(r *kernel.Registry) error {
 type researchProjects struct {
 	service *pc.Service
 	auth    *projectSources
+	// Legacy single-record endpoints intentionally mask detail lookup failures.
+	// A discovery across records must never interpret dependency loss as absence.
+	classifyDetailErrors bool
 }
 
 func (a researchProjects) Authorize(ctx context.Context, s collection.Scope, project string, write bool) error {
@@ -94,7 +97,15 @@ func (a researchProjects) authorize(ctx context.Context, s collection.Scope, pro
 func (a researchProjects) requireResearchProject(ctx context.Context, scope pc.Scope, project string, active bool) error {
 	view, err := a.service.Get(ctx, scope, project)
 	if err != nil {
-		return research.ErrNotFound
+		if !a.classifyDetailErrors || errors.Is(err, pc.ErrNotFound) {
+			return research.ErrNotFound
+		}
+		if errors.Is(err, pc.ErrArchived) {
+			return research.ErrArchived
+		}
+		// Project authorization may collapse a failed identity lookup into
+		// ErrForbidden. Neither that nor an unknown store error proves absence.
+		return research.ErrUnavailable
 	}
 	if view.Kind != "PRODUCT_RESEARCH" {
 		return research.ErrNotFound
@@ -217,7 +228,7 @@ func composeMarketResearch(ctx context.Context, db *gorm.DB, project projectModu
 	if !ok {
 		return nil, research.ErrUnavailable
 	}
-	projects := researchProjects{project.handler.Service, auth}
+	projects := researchProjects{service: project.handler.Service, auth: auth}
 	sources := &researchSources{collections: collections, data: data}
 	service := research.New(repo, projects, sources)
 	if supplierReview && store.VerifySupplierReviewSchema(ctx, db) == nil {

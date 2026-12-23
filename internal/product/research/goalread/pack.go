@@ -2,10 +2,30 @@ package goalread
 
 import (
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
+	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 )
+
+// Preserve other original descriptions for display, but do not infer a count
+// from "assorted", a box dimension or an unrecognized multipack expression.
+var declaredPackCount = regexp.MustCompile(`(?i)^[1-9][0-9]{0,8}(?:[ -]?(?:pieces?|pcs?|packs?|units?|count|件|个|只|片|套|包))?$`)
+
+func knownSalesUnit(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	// Unrecognized units remain visible as quoted, but matching free text
+	// (including arbitrary placeholders in any language) is not a sales basis.
+	case "each", "piece", "pieces", "pc", "pcs", "unit", "units", "item", "items",
+		"box", "boxes", "set", "sets", "pack", "packs", "pair", "pairs",
+		"bag", "bags", "bottle", "bottles", "roll", "rolls", "case", "cases",
+		"kg", "g", "lb", "oz", "l", "ml",
+		"件", "个", "只", "片", "套", "包", "盒", "袋", "双", "瓶", "卷", "箱", "千克", "克", "升", "毫升":
+		return true
+	}
+	return false
+}
 
 // A pack count or unit is evidence only when the saved owner declared it.
 // Do not parse product names, silently reconcile disagreement, or reuse an
@@ -47,7 +67,7 @@ func readCatalogFacts(r *row, c analysis.Candidate) {
 			switch key {
 			case "pack", "pack size", "pack quantity", "item package quantity", "units per pack", "包装数量", "件数":
 				packs[value] = true
-			case "unit", "sales unit", "measurement unit", "计量单位", "销售单位":
+			case "unit", "sales unit", "销售单位":
 				units[value] = true
 			}
 		}
@@ -55,6 +75,9 @@ func readCatalogFacts(r *row, c analysis.Candidate) {
 	if len(packs) == 1 {
 		for value := range packs {
 			r.Pack = value
+			if !declaredPackCount.MatchString(value) {
+				r.Gaps = append(r.Gaps, "pack_count_not_established")
+			}
 		}
 	} else {
 		r.Gaps = append(r.Gaps, "pack_missing_or_conflicting")
@@ -62,6 +85,9 @@ func readCatalogFacts(r *row, c analysis.Candidate) {
 	if len(units) == 1 {
 		for value := range units {
 			r.Unit = value
+			if !knownSalesUnit(value) {
+				r.Gaps = append(r.Gaps, "sales_unit_not_established")
+			}
 		}
 	} else {
 		r.Gaps = append(r.Gaps, "unit_missing_or_conflicting")

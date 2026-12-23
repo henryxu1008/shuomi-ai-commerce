@@ -146,8 +146,15 @@ func (m *observingGoalModel) Decide(_ context.Context, in agent.ModelInput) (age
 	}
 	switch obs.Tool.ID {
 	case "product.research.goal_discover":
-		if len(data.Rows) != 1 {
-			return r, fmt.Errorf("expected exactly one visible project, got %s", obs.Output)
+		switch {
+		case data.Incomplete || data.Status == "PROJECT_PAGE_INCOMPLETE":
+			finish("研究项目列表还没读全，请指定要查看的研究项目。", *refs(data.Rows))
+			return r, nil
+		case data.Status == "PROJECT_CHOICE_REQUIRED" && len(data.Rows) > 1:
+			finish("有多个可读研究项目，请指定其中一个，我再查看它的样本。", *refs(data.Rows))
+			return r, nil
+		case data.Status != "READY" || len(data.Rows) != 1:
+			return r, fmt.Errorf("no uniquely authorized project in %s", obs.Output)
 		}
 		tool("samples", refs(data.Rows))
 	case "product.research.goal_samples":
@@ -165,6 +172,17 @@ func (m *observingGoalModel) Decide(_ context.Context, in agent.ModelInput) (age
 		}
 		tool("inspect", refs(data.Rows[:2]))
 	case "product.research.goal_inspect":
+		if len(data.Rows) == 2 && (data.Status == "PRICE_BASIS_INCOMPLETE" || data.Status == "COMPARISON_BASIS_DIFFERS" && data.Rows[0].Pack != data.Rows[1].Pack) {
+			if !slices.Contains(data.Warnings, "DO_NOT_RANK_BY_UNIT_PRICE") {
+				return r, fmt.Errorf("missing comparison warning: %s", obs.Output)
+			}
+			if data.Status == "PRICE_BASIS_INCOMPLETE" {
+				finish("有报价，但包装或计量单位缺失，请补齐原始规格后再比较，不能按单价排序。", *refs(data.Rows))
+			} else {
+				finish("两条报价的包装件数不同，请先核实同规格报价，不能按单价排序。", *refs(data.Rows))
+			}
+			return r, nil
+		}
 		if len(data.Rows) != 2 || data.Rows[0].Price == nil || data.Rows[1].Price == nil {
 			return r, fmt.Errorf("incomplete inspected quotes %s", obs.Output)
 		}
@@ -209,7 +227,7 @@ func (m *observingGoalModel) Decide(_ context.Context, in agent.ModelInput) (age
 	return r, nil
 }
 func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
-	for _, name := range []string{"comparable", "conflicting dates", "empty", "old link", "partial page", "no saved assessment"} {
+	for _, name := range []string{"comparable", "conflicting dates", "empty", "old link", "partial page", "no saved assessment", "discover unique", "discover multiple", "discover partial", "missing unit", "different packs"} {
 		t.Run(name, func(t *testing.T) {
 			testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{plainReply: true, transport: func(_ *testing.T, calls *atomic.Int32) http.RoundTripper {
 				return acquisitionHTTPTransport(func(*http.Request) (*http.Response, error) {
@@ -229,15 +247,26 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 				require.NoError(t, err)
 				owner := newSavedGoalOwner(t, f.owner, project.ID)
 				now := time.Now().UTC().Truncate(time.Second)
+				discover := strings.HasPrefix(name, "discover ")
+				hasAssessment := name == "comparable" || name == "discover unique"
+				hasOffers := hasAssessment || name == "conflicting dates" || name == "no saved assessment" || name == "missing unit" || name == "different packs"
 				var savedAssessmentCandidate string
 				var savedCollectionItem string
 				var savedCollectionRevision int64
-				if name == "comparable" || name == "conflicting dates" || name == "no saved assessment" {
+				if hasOffers {
 					second := now
 					if name == "conflicting dates" {
 						second = now.Add(-48 * time.Hour)
 					}
-					saved := owner.save(t, name == "comparable", goalStorageSample("B000123456", "Adjustable under-sink organizer", "1 piece", 29.99, now), goalStorageSample("B000123457", "Fixed under-sink organizer", "1 piece", 24.99, second))
+					a := goalStorageSample("B000123456", "Adjustable under-sink organizer", "1 piece", 29.99, now)
+					b := goalStorageSample("B000123457", "Fixed under-sink organizer", "1 piece", 24.99, second)
+					if name == "different packs" {
+						b.Attributes["pack"] = "2 pieces"
+					}
+					if name == "missing unit" {
+						delete(b.Attributes, "unit")
+					}
+					saved := owner.save(t, hasAssessment, a, b)
 					require.Len(t, saved, 2)
 					for _, c := range saved {
 						page, e := owner.research.Assessments(owner.actor, owner.access.scope, project.ID, c.ID, 0)
@@ -268,10 +297,33 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 				owner.research.Projects = owners
 				app.agent.authorizer.SetRolePolicyReader(goalAgentCustomModule{})
 				model := &observingGoalModel{}
-				// Both projects are readable; server-side binding must not switch the evidence source.
-				_, err = store.Commit(ctx, pScope, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "Unselected project must never appear", Goal: "Separate project", Kind: "PRODUCT_RESEARCH"}}, nil)
-				require.NoError(t, err)
-				profile := CommerceGoalProfile{ProjectID: project.ID, RouteID: "offline-goal", Revision: "v1", Limits: agent.Limits{Steps: 16, ModelCalls: 8, Tokens: 400, CostMicros: 100, Currency: "USD", Runtime: time.Minute}}
+				// Retain a distinct readable decoy for each explicitly bound scenario.
+				// Unbound Chat instead lets the original project directory determine cardinality.
+				addProject := func(scope pc.Scope, n int) pc.Receipt {
+					t.Helper()
+					v, e := store.Commit(ctx, scope, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: fmt.Sprintf("Other storage research %d", n), Goal: "Separate project", Kind: "PRODUCT_RESEARCH"}}, nil)
+					require.NoError(t, e)
+					return v
+				}
+				if !discover || name == "discover multiple" {
+					addProject(pScope, 1)
+				}
+				if name == "discover partial" {
+					for n := 0; n < 20; n++ {
+						addProject(pScope, n)
+					}
+				}
+				if name == "discover unique" {
+					archived := addProject(pScope, 1)
+					_, err = store.Commit(ctx, pScope, uuid.NewString(), pc.Command{Operation: "archive", ID: archived.ID, Expected: archived.Revision}, nil)
+					require.NoError(t, err)
+					addProject(pc.Scope{OrganizationID: "B", ActorID: "admin2"}, 2)
+				}
+				projectBinding := project.ID
+				if discover {
+					projectBinding = ""
+				}
+				profile := CommerceGoalProfile{ProjectID: projectBinding, RouteID: "offline-goal", Revision: "v1", Limits: agent.Limits{Steps: 16, ModelCalls: 8, Tokens: 400, CostMicros: 100, Currency: "USD", Runtime: time.Minute}}
 				models := &CommerceGoalModels{Resolve: func(_ context.Context, id agent.ExecutionIdentity, c string) (CommerceGoalProfile, bool, error) {
 					return profile, id == (agent.ExecutionIdentity{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}) && c != "", nil
 				}, Bind: func(_ context.Context, p CommerceGoalProfile, _ []aicapability.PlainReplyTurn) (agent.GovernedModel, error) {
@@ -304,7 +356,7 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, found)
 				require.Equal(t, c.Conversation.ID, record.State.Request.Binding.MessageGoal.ConversationID)
-				require.Equal(t, project.ID, record.State.Request.Binding.MessageGoal.ProjectID)
+				require.Equal(t, projectBinding, record.State.Request.Binding.MessageGoal.ProjectID)
 				require.Equal(t, savedMarketGoal, record.State.Request.GoalSummary)
 				var seq []string
 				var detail json.RawMessage
@@ -324,6 +376,27 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 					require.Equal(t, ack.UserMessageID, trace.BusinessTaskID)
 					require.Equal(t, record.State.RunID, trace.AgentRunID)
 					require.Equal(t, commercetool.AuditOutcomeSucceeded, trace.Outcome)
+					if o.Tool.ID == "product.research.goal_discover" {
+						var page struct {
+							Status string
+							Rows   []observedGoalRow
+							Proof  struct{ Pins []struct{ Project string } }
+						}
+						require.NoError(t, json.Unmarshal(o.Output, &page))
+						switch name {
+						case "discover multiple":
+							require.Equal(t, "PROJECT_CHOICE_REQUIRED", page.Status)
+							require.Len(t, page.Rows, 2)
+						case "discover partial":
+							require.Equal(t, "PROJECT_PAGE_INCOMPLETE", page.Status)
+							require.Len(t, page.Rows, 20)
+						default:
+							require.Equal(t, "READY", page.Status)
+							require.Len(t, page.Rows, 1)
+							require.Len(t, page.Proof.Pins, 1)
+							require.Equal(t, project.ID, page.Proof.Pins[0].Project)
+						}
+					}
 					if strings.HasSuffix(o.Tool.ID, "_inspect") {
 						detail = o.Output
 					}
@@ -331,12 +404,15 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 				require.NoError(t, f.owner.Table("product_agent_tool_calls").Where("run_id = ?", record.State.RunID).Count(&audit).Error)
 				require.EqualValues(t, len(seq), audit)
 				expected := []string{"discover", "samples"}
-				if name == "comparable" || name == "conflicting dates" || name == "no saved assessment" {
+				if name == "discover multiple" || name == "discover partial" {
+					expected = []string{"discover"}
+				}
+				if hasOffers {
 					expected = append(expected, "inspect")
 					require.Contains(t, string(detail), "24.99")
 					require.Contains(t, string(detail), "29.99")
 				}
-				if name == "comparable" {
+				if hasAssessment {
 					expected = append(expected, "assessment")
 				}
 				require.Equal(t, expected, seq)
@@ -364,7 +440,15 @@ func TestOrdinaryChatSavedMarketGoal(t *testing.T) {
 				require.NotEmpty(t, answer)
 				// Inspect the projected user-facing response, not just the ADK terminal.
 				switch name {
-				case "comparable":
+				case "discover partial":
+					require.Contains(t, answer, "列表还没读全")
+				case "discover multiple":
+					require.Contains(t, answer, "请指定其中一个")
+				case "missing unit", "different packs":
+					require.Contains(t, answer, "不能按单价排序")
+					require.Contains(t, answer, "24.99")
+					require.Contains(t, answer, "29.99")
+				case "comparable", "discover unique":
 					require.Contains(t, answer, "经营评估仍缺少成本")
 				case "conflicting dates":
 					require.Contains(t, answer, "不按差价排名")

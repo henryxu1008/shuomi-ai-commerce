@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -93,7 +92,7 @@ func (g *Gateway) discover(ctx context.Context, b agent.Binding, s collection.Sc
 			continue
 		}
 		if err = g.research.AuthorizeAnalysisProject(ctx, s, v.ID, true); err != nil {
-			if b.MessageGoal.ProjectID == "" && (errors.Is(err, research.ErrNotFound) || errors.Is(err, research.ErrForbidden) || errors.Is(err, research.ErrArchived)) {
+			if b.MessageGoal.ProjectID == "" && (errors.Is(err, research.ErrNotFound) || errors.Is(err, research.ErrArchived)) {
 				continue
 			}
 			return err
@@ -192,10 +191,10 @@ func (g *Gateway) inspect(ctx context.Context, s collection.Scope, q request, o 
 	// Never pool amounts or infer demand. Even matching dates/currencies do not
 	// establish equivalent units, shipping, discounts, or market coverage.
 	o.Warnings = append(o.Warnings, "SAVED_OBSERVATIONS_ONLY", "NO_SALES_OR_DEMAND_EVIDENCE", "VERIFY_PACK_UNIT_AND_SHIPPING")
-	first := ""
+	var first [6]string
 	different := false
 	missing := false
-	for _, c := range ins.Candidates {
+	for i, c := range ins.Candidates {
 		p, ok := pins[c.Research.CandidateID]
 		if !ok {
 			return research.ErrConflict
@@ -209,11 +208,11 @@ func (g *Gateway) inspect(ctx context.Context, s collection.Scope, q request, o 
 		r := row{SourceKind: p.Source, Site: m.Site, CapturedAt: m.CapturedAt, Currency: m.Currency, Price: m.Price, PriceBasis: m.PriceBasis, Gaps: append([]string{}, c.Missing...)}
 		readCatalogFacts(&r, c)
 		stamp, e := time.Parse(time.RFC3339, m.CapturedAt)
-		if e != nil || m.Price == nil || m.Currency == "" || m.Site == "" || (m.PriceBasis != "displayed_listing_offer" && m.PriceBasis != "synthetic_listing_offer") {
+		if e != nil || m.Price == nil || m.Currency == "" || m.Site == "" || !declaredPackCount.MatchString(r.Pack) || !knownSalesUnit(r.Unit) || (m.PriceBasis != "displayed_listing_offer" && m.PriceBasis != "synthetic_listing_offer") {
 			missing = true
 		}
-		key := strings.Join([]string{m.Site, m.Currency, m.PriceBasis, stamp.UTC().Format("2006-01-02"), r.Pack, r.Unit}, "|")
-		if first != "" && first != key {
+		key := [6]string{m.Site, m.Currency, m.PriceBasis, stamp.UTC().Format("2006-01-02"), r.Pack, r.Unit}
+		if i != 0 && first != key {
 			different = true
 		}
 		first = key
@@ -225,11 +224,16 @@ func (g *Gateway) inspect(ctx context.Context, s collection.Scope, q request, o 
 		o.add(r, p)
 	}
 	if different {
+		o.Status = "COMPARISON_BASIS_DIFFERS"
 		o.Warnings = append(o.Warnings, "COMPARISON_BASIS_DIFFERS")
 	}
 	if missing {
+		o.Status = "PRICE_BASIS_INCOMPLETE"
 		o.Warnings = append(o.Warnings, "PRICE_BASIS_INCOMPLETE")
 		o.Incomplete = true
+	}
+	if missing || different {
+		o.Warnings = append(o.Warnings, "DO_NOT_RANK_BY_UNIT_PRICE")
 	}
 	return nil
 }

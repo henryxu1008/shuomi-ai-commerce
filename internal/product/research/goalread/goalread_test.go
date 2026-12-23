@@ -22,6 +22,7 @@ import (
 )
 
 type fx struct {
+	facts               map[string][]selection.Fact
 	s                   collection.Scope
 	project             string
 	projects            pc.Page
@@ -122,7 +123,8 @@ func (f *fx) Prepare(ctx context.Context, p string, cs []research.AnalysisChoice
 		b.Selection[i] = a
 		b.ResearchSelection.Candidates[i] = r
 		val, _ := json.Marshal(ob.Title)
-		out.Candidates = append(out.Candidates, analysis.Candidate{Ref: a, Research: r, Observation: analysis.Metadata{Site: ob.Site, CapturedAt: ob.CapturedAt, Price: ob.Price, PriceBasis: ob.PriceBasis, Currency: ob.Currency}, Facts: []selection.Fact{{Path: "title", Value: val}}})
+		facts := append([]selection.Fact{{Path: "title", Value: val}}, f.facts[c.CandidateID]...)
+		out.Candidates = append(out.Candidates, analysis.Candidate{Ref: a, Research: r, Observation: analysis.Metadata{Site: ob.Site, CapturedAt: ob.CapturedAt, Price: ob.Price, PriceBasis: ob.PriceBasis, Currency: ob.Currency}, Facts: facts})
 	}
 	b.ResearchSelection.InspectionDigest = collection.Digest(out)
 	return b, out, nil

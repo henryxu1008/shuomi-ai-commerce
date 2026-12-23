@@ -85,7 +85,11 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	if err != nil {
 		return err
 	}
-	gateway, err := goalread.New(projects.service, researchOwner, inspector, id, version, commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second})
+	scopedReader, err := commerceGoalResearchReader(researchOwner, projects)
+	if err != nil {
+		return err
+	}
+	gateway, err := goalread.New(projects.service, scopedReader, inspector, id, version, commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second})
 	if err != nil {
 		return err
 	}
@@ -95,6 +99,22 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	}
 	a.commerceGoals = &commerceGoalApplication{*models, gateway, store, definition}
 	return nil
+}
+
+// Only change error classification in the goal view. All authority, stores,
+// assessment settings, and other endpoints remain with their original owners.
+func commerceGoalResearchReader(owner *research.Service, projects researchProjects) (*research.Service, error) {
+	if owner == nil || projects.service == nil || projects.auth == nil {
+		return nil, research.ErrUnavailable
+	}
+	original, ok := owner.Projects.(researchProjects)
+	if !ok || original != projects {
+		return nil, research.ErrUnavailable // never substitute a different/fewer access checks
+	}
+	scoped := *owner
+	projects.classifyDetailErrors = true
+	scoped.Projects = projects
+	return &scoped, nil
 }
 
 func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, text string) (aiworkbench.PlanPreparer, bool, error) {
