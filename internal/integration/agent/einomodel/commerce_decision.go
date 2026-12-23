@@ -169,7 +169,8 @@ func (m *commerceDecisionModel) Decide(ctx context.Context, in agent.ModelInput)
 	})
 	if errors.Is(err, governed.ErrNotDispatched) && !errors.Is(err, governed.ErrOutcomeUnknown) {
 		result.Usage = agent.ObservedUsage{Known: true, Currency: q.Currency, UsageOnly: u.UsageOnly}
-		if ai.CategoryOf(err) == ai.ErrorBudgetExceeded {
+		switch ai.CategoryOf(err) {
+		case ai.ErrorBudgetExceeded, ai.ErrorOrganizationPointBalance, ai.ErrorMemberPointLimit:
 			return result, errors.Join(agent.ErrModelNotDispatched, agent.ErrTaskBudgetExceeded, err)
 		}
 		return result, errors.Join(agent.ErrModelNotDispatched, err)

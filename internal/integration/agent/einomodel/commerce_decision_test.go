@@ -92,6 +92,36 @@ func TestCommerceDecisionQuotesOnlyPublicProjection(t *testing.T) {
 	require.ErrorIs(t, e, agent.ErrModelNotDispatched)
 	require.True(t, round.Usage.Known)
 	require.Zero(t, round.Usage.Tokens)
+	// The original account owner's reasons may change the stop reason only
+	// after the executor has proved the round never reached the supplier.
+	for _, tc := range []struct {
+		name                     string
+		category                 ai.ErrorCategory
+		notSent, unknown, budget bool
+	}{
+		{"task-cap", ai.ErrorBudgetExceeded, true, false, true}, {"account-balance", ai.ErrorOrganizationPointBalance, true, false, true},
+		{"member-limit", ai.ErrorMemberPointLimit, true, false, true}, {"other-error", ai.ErrorProviderRejected, true, false, false},
+		{"ambiguous-account-balance", ai.ErrorOrganizationPointBalance, true, true, false}, {"unconfirmed-member-limit", ai.ErrorMemberPointLimit, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failure error = ai.NewError(tc.category, "fixture", nil)
+			if tc.notSent {
+				failure = errors.Join(governed.ErrNotDispatched, failure)
+			}
+			if tc.unknown {
+				failure = errors.Join(governed.ErrOutcomeUnknown, failure)
+			}
+			copy := *model
+			copy.exec = completedCommerceTestRound{err: failure}
+			result, err := copy.Decide(agent.WithMessageGoalDisclosure(t.Context(), func(context.Context) error { return nil }), in)
+			require.Equal(t, tc.budget, errors.Is(err, agent.ErrTaskBudgetExceeded))
+			require.Equal(t, in.InvocationID, result.InvocationID)
+			require.Equal(t, tc.notSent && !tc.unknown, errors.Is(err, agent.ErrModelNotDispatched))
+			require.Equal(t, tc.notSent && !tc.unknown, result.Usage.Known)
+			require.Zero(t, result.Usage.Tokens)
+			require.Empty(t, result.Action.Kind)
+		})
+	}
 	in.History[1].Output = json.RawMessage(`{"proof":"unsafe","publicFact":"blue"}`)
 	_, _, _, e = model.prepare(in)
 	require.Error(t, e)

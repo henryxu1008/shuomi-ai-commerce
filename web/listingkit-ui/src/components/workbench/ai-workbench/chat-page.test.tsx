@@ -505,11 +505,13 @@ it.each(["platform_points","usage_only"] as const)("requires one informed approv
   throw Error("unexpected route");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"测试经营方向"}});
+ expect(screen.queryByLabelText("本次任务费用")).toBeNull();const pick=screen.getByRole("checkbox",{name:"作为经营任务"});expect(pick).not.toBeChecked();fireEvent.click(pick);
  const button=await screen.findByRole("button",{name:"同意并开始本次任务"});expect(screen.getByText(new RegExp(offer.model))).toBeVisible();
  fireEvent.keyDown(input,{key:"Enter",keyCode:13});expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
  fireEvent.click(button);await waitFor(()=>expect(input).toHaveValue(""));
  const posts=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.method==="POST");
  expect(posts).toHaveLength(1);expect(posts[0].body).toEqual({content:"测试经营方向",plainReply:"chat-plain-reply-v2",commerceGoalApproval:offer.revision});
+ expect(screen.getByRole("checkbox",{name:"作为经营任务"})).not.toBeChecked();
  expect(await screen.findByLabelText("本次经营任务用量")).toHaveTextContent(mode==="platform_points"?"已扣 0.25 / 2 AI 点":"已调用 3 次");
 });
 it("requires a new explicit decision when the approved quote changed before acceptance",async()=>{
@@ -523,10 +525,10 @@ it("requires a new explicit decision when the approved quote changed before acce
    throw Error("unexpected");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"经营方向"}});
- fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
- expect(await screen.findByText(/本次任务未受理/)).toBeVisible();expect(screen.getByLabelText("本次任务费用")).toHaveTextContent("Alternative B");
+ fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
+ expect(await screen.findByText(/本次任务未受理/)).toBeVisible();expect(screen.queryByLabelText("本次任务费用")).toBeNull();fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));expect(screen.getByLabelText("本次任务费用")).toHaveTextContent("Alternative B");
  expect(input).toHaveValue("经营方向");expect(n).toBe(1);
- fireEvent.click(screen.getByRole("button",{name:"仅普通回复"}));await waitFor(()=>expect(n).toBe(2));
+ fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"发送消息"}));await waitFor(()=>expect(n).toBe(2));
  const requests=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.route==="message");expect(requests[0].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2",commerceGoalApproval:offer.revision});
  expect(requests[1].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2"});expect(requests[1].key).not.toBe(requests[0].key);
 });
@@ -540,11 +542,39 @@ it("does not recover an old member's task receipt under another membership",asyn
    throw Error("unexpected");
  });
  const view=render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
- fireEvent.change(input,{target:{value:"经营方向"}});fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
+ fireEvent.change(input,{target:{value:"经营方向"}});fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
  expect(await screen.findByRole("button",{name:"核对原消息"})).toBeVisible();fixture.context.effectiveMemberId="member-changed";view.rerender(tree());
  expect(await screen.findByText(/原消息恢复记录不可读取或身份无法确认/)).toBeVisible();
  expect(screen.queryByRole("button",{name:"核对原消息"})).toBeNull();
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST"||r.route==="plain-reply-receipt")).toHaveLength(1);
+});
+it("restores a task-review draft only for its member; switching identities cancels the unsubmitted mode",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const offer={revision:"b".repeat(64),model:"Eligible",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4};
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer});
+ const key="ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
+ sessionStorage.setItem(key,JSON.stringify({id:operationId,text:"留给原成员的任务需求",goalReviewMember:"member-a",reviewGoalOnOpen:true}));
+ const view=render(tree());expect(await screen.findByDisplayValue("留给原成员的任务需求")).toBeVisible();
+ expect(screen.getByRole("checkbox",{name:"作为经营任务"})).toBeChecked();expect(screen.getByLabelText("本次任务费用")).toBeVisible();
+ fixture.context.effectiveMemberId="other-member";view.rerender(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ expect(input).toHaveValue("");expect(screen.getByRole("checkbox",{name:"作为经营任务"})).not.toBeChecked();expect(screen.queryByLabelText("本次任务费用")).toBeNull();
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+});
+it("keeps normal Enter ordinary with an eligible offer, including after explicitly switching back",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const offer={revision:"a".repeat(64),model:"Model A",billingMode:"platform_points",maxMicropoints:"3000000",maxModelCalls:4};
+ fixture.request.mockImplementation(async({route})=>{
+  if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer};
+  if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
+  throw Error("unexpected");
+ });
+ render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ fireEvent.change(input,{target:{value:"普通话题"}});const mode=screen.getByRole("checkbox",{name:"作为经营任务"});
+ expect(mode).not.toBeChecked();fireEvent.click(mode);expect(screen.getByLabelText("本次任务费用")).toBeVisible();fireEvent.click(mode);
+ expect(screen.queryByLabelText("本次任务费用")).toBeNull();expect(input).toHaveValue("普通话题");fireEvent.keyDown(input,{key:"Enter",keyCode:13});
+ await waitFor(()=>expect(input).toHaveValue(""));expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"普通话题",plainReply:"chat-plain-reply-v2"}]);
 });
 it("keeps ordinary replies on one request when store classification is also ready", async () => {
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";

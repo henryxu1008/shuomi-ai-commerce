@@ -39,6 +39,9 @@ func (l *commerceDirectLedger) CheckCommerceGoalSpend(_ context.Context, f ai.In
 	require.True(l.test, l.claimed)
 	require.Equal(l.test, ai.InvocationDirectSettlementV1, f.SettlementVersion)
 	l.checks++
+	if l.scenario == "member-limit" {
+		return ai.NewError(ai.ErrorMemberPointLimit, "read_member", nil)
+	}
 	if l.scenario == "no-funds" {
 		return ai.NewError(ai.ErrorOrganizationPointBalance, "read_account", nil)
 	}
@@ -54,7 +57,7 @@ func (l *commerceDirectLedger) ReleaseAIInvocationUsage(context.Context, string,
 // Exercise the same Responses SDK + guard + single claim for two unrelated
 // model IDs. The injected final transport can dial only this loopback server.
 func TestCommerceDecisionResponsesRound(t *testing.T) {
-	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-funds", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
+	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-funds", "future-model"}, {"member-limit", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			p := &live.policy.Profile
@@ -204,12 +207,17 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 					require.Equal(t, ai.ErrorBudgetExceeded, ai.CategoryOf(e))
 				}
 				return
-			case "no-funds":
+			case "no-funds", "member-limit":
 				require.ErrorIs(t, e, ErrNotDispatched)
 				require.True(t, ledger.claimed)
 				require.Equal(t, 1, ledger.checks)
 				require.Zero(t, sends.Load())
-				require.Equal(t, ai.ErrorOrganizationPointBalance, ai.CategoryOf(e))
+				want := ai.ErrorOrganizationPointBalance
+				if tc.name == "member-limit" {
+					want = ai.ErrorMemberPointLimit
+				}
+				require.Equal(t, want, ai.CategoryOf(e))
+				require.Equal(t, want, ledger.records[1].ErrorCategory)
 				require.True(t, ledger.records[1].NotSent())
 				return
 			case "revoked":

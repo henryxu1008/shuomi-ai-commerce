@@ -16,10 +16,21 @@ import (
 )
 
 func TestCommerceGoalAuthorizedRouteChat(t *testing.T) {
+	testCommerceGoalChat(t, 200_000_000, nil)
+}
+
+func TestCommerceGoalInsufficientPoints(t *testing.T) {
+	// The fixture's published price and 80 input + 14 output tokens cost
+	// exactly 72,424 micropoints. Only the original #1997 owner consumes it.
+	testCommerceGoalChat(t, 72_424, goalNegativeFixture.insufficientPoints)
+}
+
+func testCommerceGoalChat(t *testing.T, initialFunds int64, check func(goalNegativeFixture, *witnessGoalSecrets)) {
+	t.Helper()
 	g := newGoalWire(t)
-	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{commerceTaskFunds: true, plainReply: true, transport: func(*testing.T, *atomic.Int32) http.RoundTripper { return g }, exercise: func(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, s *httptest.Server, _ *collection.Service, legacy, plans *atomic.Int32) {
+	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{commerceTaskFunds: initialFunds, plainReply: true, transport: func(*testing.T, *atomic.Int32) http.RoundTripper { return g }, exercise: func(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, s *httptest.Server, _ *collection.Service, legacy, plans *atomic.Int32) {
 		r := newGoalRouteAccounts(t, f, app)
-		exerciseGoalRoutes(t, ctx, f, app, s, g, r)
+		exerciseGoalRoutes(t, ctx, f, app, s, g, r, check)
 		require.Zero(t, legacy.Load())
 		require.Zero(t, plans.Load())
 	}})

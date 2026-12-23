@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -40,6 +41,22 @@ func TestCommerceGoalClarificationRequiresKnownOriginalCall(t *testing.T) {
 	s.History[0].ObservedUsage = nil
 	if _, ok := commerceGoalQuestion(p, s); ok {
 		t.Fatal("unconfirmed invocation")
+	}
+}
+
+func TestCommerceGoalBalanceRefusalKeepsEarlierUsage(t *testing.T) {
+	declined := agent.Observation{InvocationID: "second", NotDispatched: true, ObservedUsage: &agent.ObservedUsage{Known: true}}
+	s := agent.State{Phase: agent.Stopped, StopReason: agent.StopCost, History: []agent.Observation{declined}}
+	if !commerceTaskLimited(s) || !strings.Contains(commerceLimitMessage(s), "没有产生本任务的模型费用") {
+		t.Fatal("unstarted charge not distinguished")
+	}
+	s.History = append([]agent.Observation{{InvocationID: "first", ObservedUsage: &agent.ObservedUsage{Known: true, Tokens: 94}}}, s.History...)
+	if !commerceTaskLimited(s) || !strings.Contains(commerceLimitMessage(s), "此前的调用仍按实际用量结算") {
+		t.Fatal("earlier call lost")
+	}
+	s.History[0].ObservedUsage = nil
+	if commerceTaskLimited(s) {
+		t.Fatal("a prior unknown invocation must not be classified as a definite budget refusal")
 	}
 }
 

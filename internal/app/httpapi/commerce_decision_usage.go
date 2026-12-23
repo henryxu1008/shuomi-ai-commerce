@@ -89,6 +89,18 @@ func commerceTaskLimited(s agent.State) bool {
 	return true
 }
 
+func commerceLimitMessage(s agent.State) string {
+	if s.StopReason != agent.StopCost {
+		return "本次任务已达到执行上限，已停止，不会继续调用模型。"
+	}
+	for _, o := range s.History {
+		if o.InvocationID != "" && !o.NotDispatched && o.ObservedUsage != nil && o.ObservedUsage.Known {
+			return "剩余可用额度不足，这一轮没有发送。此前的调用仍按实际用量结算。"
+		}
+	}
+	return "可用额度不足，任务未启动模型，没有产生本任务的模型费用。"
+}
+
 // A declined later round may leave a verified no-dispatch ADK observation
 // without making an Invocation claim. Do not label already-settled earlier
 // rounds unknown or count an unresolved supplier attempt as a completed call.

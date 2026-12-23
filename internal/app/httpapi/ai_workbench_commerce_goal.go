@@ -320,6 +320,12 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if e != nil || run.State.Scope != (agent.Scope{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID}) || run.State.Request != request {
 		return refusal, governed.ErrOutcomeUnknown
 	}
+	// This message contains no source facts or guessed charges: the original
+	// Invocation/Resource owners project prior settled calls, if any. Handle
+	// a qualified first-round quote refusal before generic no-dispatch below.
+	if profile.Qualified() && commerceTaskLimited(run.State) {
+		return aiworkbench.PlanTerminal{AssistantText: commerceLimitMessage(run.State), Mode: aiworkbench.PlanClarify}, nil
+	}
 	// A confirmed terminal stop with no dispatch record and no observed work
 	// is different from an uncertain claim, a lost ACK, or any observed call.
 	if run.State.Phase == agent.Stopped && run.State.PendingInvocationID == "" && len(run.State.History) == 0 && run.State.Usage == (agent.Usage{}) {
@@ -327,15 +333,6 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		case agent.StopUnauthorized, agent.StopSteps, agent.StopModelCalls, agent.StopTokens, agent.StopCost:
 			return refusal, governed.ErrNotDispatched
 		}
-	}
-	// A resolved budget rejection is not an unknown supplier outcome. This
-	// message contains no source facts; the original ledger projects charges.
-	if profile.Qualified() && commerceTaskLimited(run.State) {
-		text := "本次任务已达到执行上限，已停止，不会继续调用模型。"
-		if run.State.StopReason == agent.StopCost {
-			text = "本次任务可用额度不足，已停止，没有发送这一轮模型请求。"
-		}
-		return aiworkbench.PlanTerminal{AssistantText: text, Mode: aiworkbench.PlanClarify}, nil
 	}
 	if profile.Qualified() && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopTaskUsageExceeded && run.State.PendingInvocationID == "" {
 		return aiworkbench.PlanTerminal{AssistantText: "模型报告的实际用量超出本轮上限，任务已停止，没有执行本轮建议。", Mode: aiworkbench.PlanClarify}, nil

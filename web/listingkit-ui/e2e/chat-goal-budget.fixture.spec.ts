@@ -11,7 +11,7 @@ const id=conv.ID,{OrganizationID:org,ActorID:actor}=conv.Scope,upstream=old.path
 const prompt="给我一个值得核实的经营方向。";
 const platform={revision:"a".repeat(64),model:"Fixture-A",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:5};
 const enterprise={...platform,revision:"b".repeat(64),model:"Fixture-B",billingMode:"usage_only",maxMicropoints:"0"};
-const modes=["platform","enterprise","unknown","unknown-receipt","unavailable","unavailable-new","new"] as const;
+const modes=["platform","enterprise","unknown","unknown-receipt","unavailable","unavailable-new","new","ordinary-typed","goal-new","unavailable-goal-new"] as const;
 type Mode=typeof modes[number];
 async function setup(page:Page,context:BrowserContext,origin:string,width:number,mode:Mode){
  const offer=mode==="enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
@@ -29,11 +29,18 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
      revoked?{...view.messages[1],commerceGoal:undefined}:view.messages[1]]:[];
    if(unresolved&&messages.length===2)messages.pop();
    return json(res,200,{...view,conversation:{...conv,NextSequence:messages.length+1},messages,
+     ...((mode==="ordinary-typed"||mode==="new")&&{plainReplyStreamingAvailable:true}),
      ...(!revoked&&(mode.startsWith("unavailable")?{commerceGoalUnavailable:true}:{commerceGoalOffer:offer}))});
   }
   if(req.method==="POST"&&path===upstream+"/messages"){
    const bytes=[];for await(const part of req)bytes.push(Buffer.from(part));const body=JSON.parse(Buffer.concat(bytes).toString("utf8"));
    posts.push({body,key:req.headers["idempotency-key"]?.toString(),accept:req.headers.accept});ordinary=!body.commerceGoalApproval;
+   if(ordinary&&req.headers.accept==="text/event-stream"){
+    // Exercise the real ordinary SSE parser on the very same eligible dual route.
+    const frame=(name:string,data:unknown)=>`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+    accepted=true;res.writeHead(200,{"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-store"});
+    res.end(frame("answer_delta",{seq:1,text:"普通回复预览。"})+frame("committed",{seq:2,receipt:old.receipt}));return;
+   }
    if(mode==="unknown"){return json(res,503,{code:"OUTCOME_UNKNOWN"});}
    if(mode==="unknown-receipt"){accepted=true;return json(res,200,{plainReply:"chat-plain-reply-v2",state:"PLANNER_UNKNOWN",sourceSequence:1,userMessageId:view.messages[0].ID});}
    await gate;accepted=true;return json(res,200,old.receipt);
@@ -67,19 +74,27 @@ for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+
  test.setTimeout(90_000);const s=await setup(page,context,baseURL!,width,mode);
  try{
   const input=page.getByRole("textbox",{name:"需求",exact:true}),button=page.getByRole("button",{name:"同意并开始本次任务",exact:true}),
-   cost=page.getByLabel("本次任务费用"),usage=page.getByLabel("本次经营任务用量"),read=page.getByRole("button",{name:"核对原消息",exact:true});
+   cost=page.getByLabel("本次任务费用",{exact:true}),usage=page.getByLabel("本次经营任务用量"),read=page.getByRole("button",{name:"核对原消息",exact:true});
   await expect(input).toBeEnabled({timeout:25_000});await input.fill(prompt);
-  if(mode==="new"){await page.getByRole("button",{name:"开始对话",exact:true}).click();await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(button).toBeVisible();await expect(input).toHaveValue(prompt);expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);}
-  if(mode==="unavailable-new"){
-   s.unlock();await page.getByRole("button",{name:"开始对话",exact:true}).click();await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});
-   await expect(page.getByText("普通回复仍可使用。")).toBeVisible({timeout:25_000});expect(s.creations()).toBe(1);
-   expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);await expect(button).toHaveCount(0);return;
+  const toggle=page.getByRole("checkbox",{name:"作为经营任务",exact:true});
+  await expect(button).toHaveCount(0);await expect(cost).toHaveCount(0);
+  if(mode==="goal-new"||mode==="unavailable-goal-new"){
+   await toggle.check();await expect(cost).toHaveCount(0);await page.getByRole("button",{name:"查看本次任务费用"}).click();
+   await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(input).toHaveValue(prompt);await expect(toggle).toBeChecked();expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);
+   if(mode==="unavailable-goal-new"){await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await input.press("Enter");await expect(button).toHaveCount(0);expect(s.posts).toHaveLength(0);return;}
   }
-  if(mode==="unavailable"){
-   await expect(button).toHaveCount(0);await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();
-   s.unlock();await page.getByRole("button",{name:"发送消息",exact:true}).click();await expect(page.getByText("普通回复仍可使用。")).toBeVisible();
-   expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);return;
+  if(mode==="new"||mode==="unavailable-new"){
+   s.unlock();if(mode==="new"){await expect(page.getByRole("button",{name:"开始对话",exact:true})).toBeEnabled({timeout:20_000});await input.press("Enter");}else await page.getByRole("button",{name:"开始对话",exact:true}).click();
+   await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(page.getByText("普通回复仍可使用。")).toBeVisible({timeout:25_000});expect(s.creations()).toBe(1);
+   expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);await expect(button).toHaveCount(0);if(mode==="new")expect(s.posts[0].accept).toBe("text/event-stream");return;
   }
+  if(mode==="unavailable"||mode==="ordinary-typed"){
+   await expect(toggle).not.toBeChecked();await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toHaveCount(0);
+   if(mode==="unavailable"){await toggle.check();await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await toggle.uncheck();}
+   s.unlock();if(mode==="ordinary-typed"){await expect(page.getByRole("button",{name:"发送消息",exact:true})).toBeEnabled();await input.press("Enter");}else await page.getByRole("button",{name:"发送消息",exact:true}).click();
+   await expect(page.getByText("普通回复仍可使用。")).toBeVisible();if(mode==="ordinary-typed")expect(s.posts[0].accept).toBe("text/event-stream");expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);return;
+  }
+  if(mode!=="goal-new"){await expect(toggle).not.toBeChecked();await toggle.check();}
   await expect(cost).toContainText(s.offer.model);await expect(cost).toContainText(mode==="enterprise"?"供应商可能另行收费":"最多使用企业的 2 AI 点");
   await input.press("Enter");expect(s.posts).toHaveLength(0);await expect(button).toBeFocused();
   await button.evaluate((el:HTMLButtonElement)=>{el.click();el.click();});await expect.poll(()=>s.posts.length).toBe(1);
@@ -93,7 +108,7 @@ for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+
     expect(s.lookups.every(key=>key===s.posts[0].key)).toBe(true);
   }else if(mode==="unknown-receipt"){await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage).not.toContainText("已扣 0");await expect(usage).not.toContainText("暂占");await page.reload();await expect(read).toBeVisible();await expect(button).toHaveCount(0);s.reconcile();await read.click();await expect(usage).toContainText("已结算");}else await expect(usage).toContainText("已结算");
   await expect(usage).toContainText(mode==="enterprise"?"企业自有渠道，已调用 3 次":"已扣 0.5 / 2 AI 点");
-  const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);
+  await expect(toggle).not.toBeChecked();await expect(cost).toHaveCount(0);const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await usage.screenshot({path:info.outputPath("budget-"+mode+"-"+width+".png")});s.revoke();await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
   await expect(usage).toHaveCount(0);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));

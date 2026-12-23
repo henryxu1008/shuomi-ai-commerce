@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, s *httptest.Server, g *goalWire, r goalRouteAccounts) {
+func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, app *aiWorkbenchApplication, s *httptest.Server, g *goalWire, r goalRouteAccounts, check func(goalNegativeFixture, *witnessGoalSecrets)) {
 	t.Helper()
 	require.NoError(t, ps.InstallSchema(f.owner))
 	st, e := ps.New(f.owner)
@@ -124,6 +124,12 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 	require.Equal(t, noMoney, balance())
 	require.Zero(t, keys.reads.Load())
 	require.Zero(t, g.count())
+	n := goalNegativeFixture{t: t, ctx: ctx, f: f, app: app, invocations: invocations, resource: resource, s: s, g: g, model: r.platform, create: create, balance: balance, read: read}
+	if check != nil {
+		r.choose(t, r.platformRef)
+		check(n, keys)
+		return
+	}
 	var firstBound int64
 	noPlatformOwner, e := NewGovernedCommerceGoalModels(settings, r.f.service, exec, grants, resource)
 	require.NoError(t, e)
@@ -252,7 +258,6 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 		require.Equal(t, after, balance())
 	}
 	r.choose(t, r.platformRef)
-	n := goalNegativeFixture{t: t, ctx: ctx, f: f, app: app, invocations: invocations, resource: resource, s: s, g: g, model: r.platform, create: create, balance: balance, read: read}
 	n.invalid()
 	n.denied(r, keys)
 	n.withdrawOnClaim(nil, nil)
