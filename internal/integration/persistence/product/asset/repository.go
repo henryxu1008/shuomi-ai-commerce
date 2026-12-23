@@ -67,7 +67,7 @@ func (r *repository) commitApproval(ctx context.Context, commit productasset.App
 	if err := ctx.Err(); err != nil {
 		return productasset.ApprovalReceipt{}, err
 	}
-	if commit.ImageSet != nil && commit.ImageSet.ContentImageReuse != nil && guard == nil {
+	if guard == nil && (commit.MissingMain != nil || commit.ImageSet != nil && commit.ImageSet.ContentImageReuse != nil) {
 		return productasset.ApprovalReceipt{}, productasset.ErrSourceApprovalForbidden
 	}
 	if err := productasset.ValidateApprovalCommit(commit); err != nil {
@@ -99,8 +99,12 @@ func (r *repository) commitApproval(ctx context.Context, commit productasset.App
 		return productasset.ApprovalReceipt{}, repositoryStateInvalid("marshal approval receipt", err)
 	}
 	var selectionJSON []byte
-	if commit.ImageSet != nil {
-		selectionJSON, err = json.Marshal(commit.ImageSet)
+	if commit.ImageSet != nil || commit.MissingMain != nil {
+		if commit.MissingMain != nil {
+			selectionJSON, err = json.Marshal(directOriginalMetadata{MissingMain: commit.MissingMain})
+		} else {
+			selectionJSON, err = json.Marshal(commit.ImageSet)
+		}
 		if err != nil || len(selectionJSON) > 64<<10 {
 			return productasset.ApprovalReceipt{}, productasset.ErrInvalidApproval
 		}
@@ -125,8 +129,12 @@ func (r *repository) commitApproval(ctx context.Context, commit productasset.App
 				return err
 			}
 		}
-		if commit.ImageSet != nil {
-			if err := compareImageInventoryHead(tx, commit); err != nil {
+		if commit.MissingMain != nil {
+			if err := compareImageInventoryHead(tx, commit, commit.MissingMain.ExpectedHead); err != nil {
+				return err
+			}
+		} else if commit.ImageSet != nil {
+			if err := compareImageInventoryHead(tx, commit, commit.ImageSet.ExpectedHead); err != nil {
 				return err
 			}
 			if commit.ImageSet.ContentImageReuse != nil {
@@ -242,7 +250,13 @@ func (r *repository) ReadApprovalCommit(ctx context.Context, tenantID, actionID 
 		first := rows[0]
 		commit = productasset.ApprovalCommit{TenantID: tenantID, ProductKey: first.ProductKey, TargetPlatform: first.TargetPlatform, ActionID: actionID, SourceSnapshotVersion: first.SourceSnapshotVersion, Assets: make([]productasset.ApprovedAsset, len(assetIDs))}
 		if len(receipt.SelectionJSON) > 0 {
-			if len(receipt.SelectionJSON) > 64<<10 || json.Unmarshal(receipt.SelectionJSON, &commit.ImageSet) != nil || commit.ImageSet == nil {
+			var direct directOriginalMetadata
+			if len(receipt.SelectionJSON) > 64<<10 || json.Unmarshal(receipt.SelectionJSON, &direct) != nil {
+				return repositoryStateInvalid("decode exact selection", errors.New("selection metadata invalid"))
+			}
+			if direct.MissingMain != nil {
+				commit.MissingMain = direct.MissingMain
+			} else if json.Unmarshal(receipt.SelectionJSON, &commit.ImageSet) != nil || commit.ImageSet == nil {
 				return repositoryStateInvalid("decode exact selection", errors.New("selection metadata invalid"))
 			}
 		}
@@ -433,14 +447,19 @@ func advanceVersionedInventoryHead(tx *gorm.DB, commit productasset.ApprovalComm
 	return nil
 }
 
+type directOriginalMetadata struct {
+	MissingMain *productasset.AdoptMissingMainCommand `json:"missing_main"`
+}
+
 type canonicalApprovalPayload struct {
-	ImageSet              *productasset.ImageSetSelection `json:"image_set,omitempty"`
-	TenantID              string                          `json:"tenant_id"`
-	ProductKey            string                          `json:"product_key"`
-	TargetPlatform        string                          `json:"target_platform,omitempty"`
-	ActionID              string                          `json:"action_id"`
-	SourceSnapshotVersion uint64                          `json:"source_snapshot_version,omitempty"`
-	Assets                []canonicalApprovedAsset        `json:"assets"`
+	MissingMain           *productasset.AdoptMissingMainCommand `json:"missing_main,omitempty"`
+	ImageSet              *productasset.ImageSetSelection       `json:"image_set,omitempty"`
+	TenantID              string                                `json:"tenant_id"`
+	ProductKey            string                                `json:"product_key"`
+	TargetPlatform        string                                `json:"target_platform,omitempty"`
+	ActionID              string                                `json:"action_id"`
+	SourceSnapshotVersion uint64                                `json:"source_snapshot_version,omitempty"`
+	Assets                []canonicalApprovedAsset              `json:"assets"`
 }
 
 type canonicalApprovedAsset struct {
@@ -487,8 +506,9 @@ func (approved canonicalApprovedAsset) domainAsset() productasset.ApprovedAsset 
 
 func approvalPayloadHash(commit productasset.ApprovalCommit) (string, error) {
 	payload := canonicalApprovalPayload{
-		ImageSet: commit.ImageSet,
-		TenantID: commit.TenantID, ProductKey: commit.ProductKey, TargetPlatform: commit.TargetPlatform, ActionID: commit.ActionID,
+		MissingMain: commit.MissingMain,
+		ImageSet:    commit.ImageSet,
+		TenantID:    commit.TenantID, ProductKey: commit.ProductKey, TargetPlatform: commit.TargetPlatform, ActionID: commit.ActionID,
 		SourceSnapshotVersion: commit.SourceSnapshotVersion,
 		Assets:                make([]canonicalApprovedAsset, len(commit.Assets)),
 	}

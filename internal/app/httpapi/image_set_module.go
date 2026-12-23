@@ -192,6 +192,17 @@ func (m fullImageModule) routes() []httproute.Descriptor {
 			{http.MethodPost, "/runs/:run_id/cancel", "cancel"}, {http.MethodPost, "/runs/:run_id/recover", "recover"}, {http.MethodPost, "/runs/:run_id/resume", "resume"},
 		} {
 			owner, action := owner, action
+			if action.name == "originals" && owner.kind.SupportsProductDelivery() {
+				p := protectedOriginalModule{bind: m.bind}
+				if app := m.application; app != nil {
+					p.sources, p.restricted = app.readSources, app.restrictedOrganization
+					if app.contexts != nil {
+						p.managed = app.contexts.Managed
+					}
+				}
+				routes = append(routes, p.route(owner))
+				continue
+			}
 			if (action.name == "originals" || strings.HasPrefix(action.name, "member-")) && !owner.kind.SupportsProductDelivery() {
 				continue
 			}
@@ -236,7 +247,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		m.handleDelivery(c, kind, contextID, action)
 		return
 	}
-	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "originals" && action != "recent" && !strings.HasPrefix(action, "member-") && c.Request.URL.RawQuery != "" {
+	if !acquisitionHTTPUUID(contextID) || action != "sources" && action != "recent" && !strings.HasPrefix(action, "member-") && c.Request.URL.RawQuery != "" {
 		writeFullImageError(c, imageagent.ErrValidation, false)
 		return
 	}
@@ -379,68 +390,13 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 		c.JSON(http.StatusOK, gin.H{"items": visible, "nextCursor": next, "unavailableCount": unavailable})
 		return
 	}
-	if action == "sources" || action == "originals" {
+	if action == "sources" {
 		if !emptyAcquisitionImageBody(c) {
 			return
 		}
-		query := c.Request.URL.Query()
-		for key, values := range query {
-			if (key != "effectiveCatalogVersion" && key != "applyReceiptId" && (action != "originals" || key != "publicationId") &&
-				(kind != imageagent.ImageSourceOwnProduct || key != "originalCatalogVersion")) || len(values) != 1 {
-				writeFullImageError(c, imageagent.ErrValidation, false)
-				return
-			}
-		}
-		version := uint64(0)
-		if raw := query.Get("effectiveCatalogVersion"); raw != "" {
-			version, err = fullImageCatalogVersion(raw)
-			if err != nil {
-				writeFullImageError(c, imageagent.ErrValidation, false)
-				return
-			}
-		}
-		originalVersion, err := fullImageCatalogVersion(query.Get("originalCatalogVersion"))
-		if err != nil {
-			writeFullImageError(c, err, false)
-			return
-		}
-		apply := query.Get("applyReceiptId")
-		if apply != "" && (!acquisitionHTTPUUID(apply) || version == 0) {
-			writeFullImageError(c, imageagent.ErrValidation, false)
-			return
-		}
-		source, e := a.readSources.ReadImageSetSource(ctx, exec, imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: contextID, Target: imageagent.ImageTargetSelection{Platform: "product"}, EffectiveCatalogVersion: version, OriginalCatalogVersion: originalVersion, ApplyReceiptID: apply, ListManagedOriginals: true})
+		source, e := readAuthorizedOriginals(c, ctx, exec, kind, a.readSources, false)
 		if e != nil {
 			writeFullImageError(c, e, false)
-			return
-		}
-		if action == "originals" {
-			if a.contexts == nil || a.contexts.Managed == nil || !source.OwnProduct || source.Source.OriginalPublicationID != query.Get("publicationId") || version == 0 {
-				writeFullImageError(c, imageagent.ErrRunNotFound, false)
-				return
-			}
-			for _, original := range source.Catalog.Assets {
-				if original.ID != c.Param("asset_id") || original.ManagedProductOriginalDigest() == "" {
-					continue
-				}
-				bound := source.Source
-				bound.OwnProduct = true
-				data, e := a.contexts.Managed.Read(ctx, exec, bound, original, 3<<20)
-				if e != nil {
-					writeFullImageError(c, e, false)
-					return
-				}
-				contentType := http.DetectContentType(data)
-				if contentType != "image/jpeg" && contentType != "image/png" {
-					writeFullImageError(c, imageagent.ErrValidation, false)
-					return
-				}
-				c.Header("Cache-Control", "private, no-store")
-				c.Header("X-Content-Type-Options", "nosniff")
-				c.Data(http.StatusOK, contentType, data)
-				return
-			}
-			writeFullImageError(c, imageagent.ErrRunNotFound, false)
 			return
 		}
 		ordered := imageSetOrderedOriginals(source)

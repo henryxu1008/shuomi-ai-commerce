@@ -21,6 +21,7 @@ import (
 )
 
 type messageListingDependencies struct {
+	originals     *goalOriginalsDependencies
 	goalImages    bool
 	goals         bool
 	items         *collection.Service

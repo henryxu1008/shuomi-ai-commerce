@@ -1,39 +1,47 @@
 import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
-import {goalImageView} from "../src/lib/contracts/listing-goal-image";
+import {goalImageView,goalOriginalView} from "../src/lib/contracts/listing-goal-image";
+import managedOriginalsBody from "./fixtures/listing-goal-managed-originals.json";
 import managedChooseBody from "./fixtures/listing-goal-managed-choose.json";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"requires isolated synthetic UI");
-for(const width of [1440,390])test("original Shopify goal chooses once, restores the exact user's child and binds current draft at "+width+"px",async({page,context,baseURL})=>{
+for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])test("original Shopify goal "+routeKind+" chooses once, restores the exact child and binds current draft at "+width+"px",async({page,context,baseURL})=>{
   const origin=baseURL!,at="2026-12-23T09:00:00Z",id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
   // Raw choose body captured through the Go handler, PostgreSQL and ManagedOriginals;
   // consume the exact option, source identity, private URL and label without filling in defaults.
   const captured=goalImageView.parse(managedChooseBody);
   expect(captured).toEqual(managedChooseBody);
   if(captured.state!=="choose")throw Error("Managed upload fixture did not return choose");
-  const source=captured.originals.find(o=>o.url.startsWith("/api/workbench/collections/items/"));
+  const direct=goalOriginalView.parse(managedOriginalsBody);
+  expect(direct).toEqual(managedOriginalsBody);
+  if(direct.state!=="originals")throw Error("Managed direct-original fixture has no source selection");
+  const candidates=routeKind==="direct"?direct.originals:captured.originals;
+  const source=candidates.find(o=>o.url.startsWith("/api/workbench/collections/items/"));
+  const actualVersion=routeKind==="direct"?direct.itemVersion:captured.itemVersion;
   const option=captured.options[0];
   if(!source||!option)throw Error("The captured upload or authorized edit option is missing");
   expect(source.label).toMatch(/^商品原图 [1-9]\d*$/);
   const privateOriginal=new URL(source.url,origin);
   const product=privateOriginal.pathname.split("/")[5];
   expect(privateOriginal.pathname).toBe(`/api/workbench/collections/items/${product}/images/originals/${source.id}`);
-  expect(privateOriginal.searchParams.get("effectiveCatalogVersion")).toBe(String(captured.itemVersion));
+  expect(privateOriginal.searchParams.get("effectiveCatalogVersion")).toBe(String(actualVersion));
   const conv=id(1),root=id(2),other=id(3),child=id(4),shop=id(5),batch=id(7);
   const path="/api/workbench/chat/conversations/"+conv,goal=path+"/listing/goals/"+root+"/selection",listing=path+"/listing/messages/"+root;
   const name="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
   await context.addCookies([{name,value:await encode({secret,salt:name,maxAge:600,token:{accessToken:"fixture",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}}),url:origin,httpOnly:true,sameSite:"Lax"}]);
   await page.setViewportSize({width,height:900});
   const requestText="把这款商品准备好并刊登到 Shopify";let asked=false,ordinaryWrites=0;
-  let archived=false,receipt=false,wrongReceipt=false,image=true,selected=false,bound=false,submitted=false,version=1,permission=true,readable=false,work="clear",full=false;
+  let archived=false,receipt=false,wrongReceipt=false,image=routeKind==="edit",selected=false,bound=false,submitted=false,version=routeKind==="direct"?actualVersion:1,permission=true,readable=false,work="clear",full=false;
   const writes:{path:string;body:Record<string,unknown>}[]=[];
   const selection=()=>selected?{selected:true,itemId:product,storeId:shop,itemVersion:version,mainImageApproved:image,mainImageState:image?"approved":"missing",childMessageIds:submitted?[child]:[]}:{selected:false};
   const record=()=>({bound:true,...(receipt?{sourceId:id(8),draft:{sourceId:id(8),storeId:shop,recordId:id(8),receiptId:id(3),observedAt:at,shopify:{id:"gid://shopify/Product/123",status:"DRAFT"},shopifyStatus:{id:"gid://shopify/Product/123",status:"DRAFT"}}}:{}),itemId:product,storeId:shop,storeName:"合成测试店",selectedProduct:{itemId:product,productKey:"TRAY",boundVersion:String(version),currentVersion:String(version),title:"Fixture tray"}});
   const imagePath=path+"/listing/goals/"+root+"/image/",hash="a".repeat(64),quoteDigest="b".repeat(64);
   let imageState:"choose"|"blocked"|"unknown"|"quote"|"processing"|"review"|"approved"="choose";
-  let enterprisePrice=false,originalsAllowed=true,modelsAllowed=true,previewLoads=true,imageReads=0,previewRevision=1;
-  let managedReads=0,staleSubject=false;
+  let enterprisePrice=false,originalsAllowed=true,modelsAllowed=routeKind==="edit",previewLoads=true,imageReads=0,previewRevision=1;
+  let assetCount=39;const capacityReason="已有 40 张已采用的图片，没有主图空位。";
+  let managedReads=0,staleSubject=false,editStarted=false,directKey="",refusedKey="",directKnown=false;
+  const nextDigest=direct.originals[0]?.selectionDigest===quoteDigest?hash:quoteDigest;
   const imageWrites:string[]=[];
   const quoteIdentity={runId:id(8),planRevision:1,planDigest:hash,quoteDigest};
   const reviewIdentity={runId:id(8),planRevision:1,resultDigest:hash,assetId:"verified-output",slotId:"identity-1",attempt:1,
@@ -61,7 +69,17 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
       if(p.startsWith(imagePath)){
         const action=p.slice(imagePath.length);expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
         imageWrites.push(action);
+        if(action==="adopt-original"&&routeKind==="direct"&&!directKey){
+          const key=req.headers()["idempotency-key"]!;
+          expect(body).toEqual({itemVersion:actualVersion,originalId:source.id,expectedSelectionDigest:refusedKey?nextDigest:direct.originals.find(o=>o.id===source.id)?.selectionDigest});
+          // The inventory changes AFTER the preflight GET but BEFORE admission. No action exists.
+          if(!refusedKey){expect(assetCount).toBe(39);assetCount=40;refusedKey=key;return json({code:"ORIGINAL_SELECTION_STALE",commandAccepted:false,requestKey:key},409);}
+          expect(assetCount).toBe(39);expect(key).not.toBe(refusedKey);directKey=key;
+          if(width===390)return json({code:"OUTCOME_UNKNOWN"},503);
+          image=true;directKnown=true;return json({state:"approved",itemVersion:version,requestKey:directKey});
+        }
         if(action==="prepare"&&imageState==="choose"){
+          editStarted=true;
           expect(body).toEqual({itemVersion:captured.itemVersion,originalId:source.id,optionId:option.id});imageState="quote";
           return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(imageView());
         }
@@ -78,8 +96,15 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
       if(p===goal&&!selected){expect(body).toEqual({itemId:product,storeId:shop});selected=true;return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(selection());}
       if(p===path+"/messages"&&!submitted){expect(body).toMatchObject({completeMissing:true,listingGoalMessageId:root,taskSelection:{subject:{kind:"own_product",id:product,catalogVersion:"1"},parameters:{targetLanguage:"en-US",description:true}}});
         submitted=true;work="outstanding";return json({state:"COMPLETE",userMessageId:child,sourceSequence:4});}
-      if(p===listing&&!bound){expect(body).toEqual({itemId:product,storeId:shop,goalItemVersion:captured.itemVersion});bound=true;return json(record());}
+      if(p===listing&&!bound){expect(body).toEqual({itemId:product,storeId:shop,goalItemVersion:actualVersion});bound=true;return json(record());}
       return json({code:"UNEXPECTED_WRITE"},409);
+    }
+    if(p===imagePath+"originals"){
+      if(directKey)return json({state:directKnown?"approved":"unknown",itemVersion:version,requestKey:directKey,...(!directKnown?{reason:"尚未确认"}:{})});
+      if(assetCount===40)return json({state:"blocked",itemVersion:version,reason:capacityReason});
+      if(editStarted)return json({state:"editing",itemVersion:version});
+      if(!originalsAllowed)return json({state:"blocked",itemVersion:version,reason:"没有可用于这件商品的已授权原图。"});
+      return json(routeKind==="direct"?(refusedKey?{...managedOriginalsBody,originals:direct.originals.map(o=>({...o,selectionDigest:nextDigest}))}:managedOriginalsBody):{state:"originals",itemVersion:version,originals:[{...source,selectionDigest:hash}]});
     }
     if(p===imagePath+"status"){imageReads++;return json(imageView());}
     if(p===goal)return readable?json(selection()):json({code:"FORBIDDEN"},403);
@@ -118,6 +143,41 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
   await panel.getByRole("button",{name:"用这件商品和店铺开始"}).click();
   if(width===390){await expect(panel.getByText(/未确认这次选择/)).toBeVisible();await expect(manual).toHaveCount(0);await panel.getByRole("button",{name:"重新核对原计划"}).click();}
   await expect(panel.getByText("标题：保留已有内容")).toBeVisible();await expect(manual).toHaveCount(0);
+  if(routeKind==="direct"){
+    await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();
+    const images=panel.getByRole("region",{name:"商品主图"}),check=images.getByRole("button",{name:"核对主图原记录"});
+    const adopt=images.getByRole("button",{name:/原图作主图/});await images.getByLabel("选择原图").selectOption(source.id);
+    const preview=images.getByRole("img",{name:"原图："+source.label});
+    await expect(preview).toBeVisible(); await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect(managedReads).toBeGreaterThan(0);await expect(adopt).toBeEnabled();expect(imageReads).toBe(0);await adopt.click();
+    await expect(images.getByText(capacityReason)).toBeVisible();await expect(adopt).toHaveCount(0);
+    await page.reload();await expect(images.getByText(capacityReason)).toBeVisible();
+    await check.click();await expect(images.getByText(capacityReason)).toBeVisible();await expect(images.getByLabel("选择原图")).toHaveCount(0);
+    expect(imageWrites).toEqual(["adopt-original"]);
+    assetCount=39;await check.click();
+    await expect(images.getByText(/上次采用未受理/)).toBeVisible();
+    expect(imageWrites).toEqual(["adopt-original"]);await expect(images.getByLabel("选择原图")).toHaveValue("");await expect(adopt).toBeDisabled();
+    await images.getByLabel("选择原图").selectOption(source.id);
+    await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await expect(adopt).toBeEnabled();await adopt.click();
+    if(width===390){
+      await expect(images.getByText(/尚未确认这次采用的结果/)).toBeVisible();
+      await page.reload();await expect(images.getByText(/不会重复提交/)).toBeVisible();await expect(adopt).toHaveCount(0);
+      directKnown=true;image=true;await check.click();
+    }
+    await expect(panel.getByText("主图：当前版本已核准")).toBeVisible();
+    expect(imageWrites).toEqual(["adopt-original","adopt-original"]);expect(imageReads).toBe(0);
+    const draft=panel.getByRole("button",{name:"暂不补描述，核对 Shopify 草稿"});
+    await expect(draft).toBeEnabled();await draft.click();
+    const boundPanel=page.getByRole("region",{name:"核对商品刊登"});
+    await expect(boundPanel.getByText(/本次目标只创建 Shopify 草稿/)).toBeVisible();
+    expect(writes.map(w=>w.path)).toEqual([goal,listing]);
+    // The real draft creation/receipt is covered by the separate HTTP+PG flow.
+    receipt=true;await page.reload();await page.getByRole("button",{name:"查看刊登",exact:true}).click();
+    await expect(boundPanel.getByText("已创建 Shopify 草稿",{exact:true})).toBeVisible();
+    expect(writes.map(w=>w.path)).toEqual([goal,listing]);expect(imageWrites).toEqual(["adopt-original","adopt-original"]);expect(imageReads).toBe(0);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);return;
+  }
   await expect(panel.getByText("描述未填写，可补齐，也可先核对草稿。")).toBeVisible();
   await page.reload();await expect(panel.getByText("描述未填写，可补齐，也可先核对草稿。")).toBeVisible();
   await expect(panel.getByLabel("目标店铺")).toHaveCount(0);await expect(manual).toHaveCount(0);
@@ -141,11 +201,15 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
   staleSubject=false;await page.reload();await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();await expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toHaveCount(0);
   const images=panel.getByRole("region",{name:"商品主图"}),check=images.getByRole("button",{name:"核对主图原记录"});
   const prepare=images.getByRole("button",{name:"查看一张主图的报价"}),confirm=images.getByRole("button",{name:"确认费用并处理主图"}),approve=images.getByRole("button",{name:"采用为商品主图"});
-  await expect(prepare).toBeDisabled();expect(imageWrites).toEqual([]);
+  await expect(images.getByRole("button",{name:/原图作主图/})).toBeDisabled();expect(imageWrites).toEqual([]);expect(imageReads).toBe(0);
   originalsAllowed=false;await check.click();await expect(images.getByText("没有可用于这件商品的已授权原图。")).toBeVisible();
-  originalsAllowed=true;modelsAllowed=false;await check.click();await expect(images.getByText(/没有可用的参考图编辑模型/)).toBeVisible();
+  originalsAllowed=true;modelsAllowed=false;await check.click();
+  await images.getByRole("button",{name:"需要修图"}).click();
+  await expect(images.getByText(/没有可用的参考图编辑模型/)).toBeVisible();
+  await images.getByRole("button",{name:"返回原图选择"}).click();await expect(images.getByRole("button",{name:/原图作主图/})).toBeDisabled();
+  await images.getByRole("button",{name:"需要修图"}).click();await expect(images.getByText(/没有可用的参考图编辑模型/)).toBeVisible();
   modelsAllowed=true;imageState="blocked";await check.click();await expect(images.getByText("没有授权的参考图编辑配置。")).toBeVisible();await expect(prepare).toHaveCount(0);
-  imageState="unknown";await page.reload();await expect(images.getByText(/只核对原记录，不会重新生成/)).toBeVisible();expect(imageWrites).toEqual([]);
+  editStarted=true;imageState="unknown";await page.reload();await expect(images.getByText(/只核对原记录，不会重新生成/)).toBeVisible();expect(imageWrites).toEqual([]);
   imageState="choose";await check.click();await images.getByLabel("选择原图").selectOption({label:source.label});
   await expect(images.getByLabel("选择原图")).toHaveValue(source.id);
   await images.getByLabel("参考图编辑模型").selectOption({label:option.label});

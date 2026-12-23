@@ -101,7 +101,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0", "direct-original/skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})
@@ -117,6 +117,9 @@ func isTitleToShopifyFixture(t *testing.T) bool {
 }
 
 type titleToShopifyFixture struct {
+	directMedia   *collectionSourceMediaDependencies
+	directPreview *protectedOriginalModule
+
 	goal         *syntheticListingGoal
 	ctx          context.Context
 	ownerDB      *gorm.DB
@@ -243,11 +246,14 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	if strings.Contains(t.Name(), "/natural-goal/") {
 		installSyntheticGoal(t, ctx, ownerDB, chatDB)
 	}
-	if strings.Contains(t.Name(), "/image-edit/") {
+	if strings.Contains(t.Name(), "/image-edit/") || strings.Contains(t.Name(), "/direct-original/") {
 		installGoalEditFixtureSchema(t, ctx, ownerDB, chatDB)
 	}
 	chat.attachMessageListings(ctx, chatDB, collections, fixture.listing)
 	require.NotNil(t, chat.messageListings)
+	if strings.Contains(t.Name(), "/direct-original/") {
+		fixture.installDirectPhotoReader(t, chat)
+	}
 	fixture.revocation = revocation
 	return fixture
 }
@@ -318,6 +324,9 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
 	var selected []httproute.Descriptor
+	if f.directPreview != nil {
+		selected = append(selected, f.directPreview.ownRoute())
+	}
 	for _, route := range collectionhttp.Routes(f.collections, (productReviewCapabilityBinder{}).Bind) {
 		if route.Path == collectionhttp.BasePath+"/commands" || route.Path == collectionhttp.BasePath+"/media" ||
 			(f.shop.firstDraft != nil && (route.Path == collectionhttp.BasePath+"/batches/:batch_id" || route.Path == collectionhttp.BasePath+"/items/:item_id")) {

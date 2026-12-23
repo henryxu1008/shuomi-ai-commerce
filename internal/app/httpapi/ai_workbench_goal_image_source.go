@@ -10,6 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -17,6 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
@@ -80,8 +82,8 @@ func (a *aiWorkbenchApplication) imageRoot(ctx context.Context, scope aiworkbenc
 func (r goalImageRoot) exec(id string) imageagent.ExecutionIdentity {
 	return imageagent.ExecutionIdentity{ScopeProtocol: imageagent.OrganizationScopeProtocol, TenantID: r.scope.OrganizationID, UserID: r.scope.ActorID, MemberID: r.owner.MemberID, BusinessTaskID: id}
 }
-func (r goalImageRoot) source(ctx context.Context, img *fullImageApplication, kind imageagent.ImageSourceContextKind, id string) (imageagent.ImageSetPreparation, error) {
-	p, err := img.readSources.ReadImageSetSource(ctx, r.exec(id), imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: id, EffectiveCatalogVersion: r.facts.version, OriginalCatalogVersion: r.facts.item.Item.Source.Version, ApplyReceiptID: r.apply, Target: imageagent.ImageTargetSelection{Platform: "product"}, DescribeOriginalSource: true, ListManagedOriginals: true})
+func (r goalImageRoot) source(ctx context.Context, reader imageapp.ImageSetSourceReader, kind imageagent.ImageSourceContextKind, id string) (imageagent.ImageSetPreparation, error) {
+	p, err := reader.ReadImageSetSource(ctx, r.exec(id), imageagent.PrepareImageSetInput{ContextKind: kind, ContextID: id, EffectiveCatalogVersion: r.facts.version, OriginalCatalogVersion: r.facts.item.Item.Source.Version, ApplyReceiptID: r.apply, Target: imageagent.ImageTargetSelection{Platform: "product"}, DescribeOriginalSource: true, ListManagedOriginals: true})
 	b, s := p.Source, r.facts.item.Item.Source
 	if err != nil {
 		return p, err
@@ -103,15 +105,20 @@ type goalImageOption struct {
 	Route                            imageagent.ImageRouteSelection
 	Label                            string `json:"-"`
 }
-type goalImageFrozen struct {
-	Pick                               goalImagePrepare
-	Option                             goalImageOption
+type goalImageTransfer struct {
 	Transfer                           preparation.TransferInput
-	TransferKey, ImageKey              string
+	TransferKey                        string
 	ItemRevision                       int64
 	StoreVersion                       uint64
 	Original                           collection.Source
 	Apply, Publication, OriginalDigest string
+}
+
+type goalImageFrozen struct {
+	goalImageTransfer
+	Pick     goalImagePrepare
+	Option   goalImageOption
+	ImageKey string
 }
 
 func goalImageMainTask(t *agentconfig.SetTemplate) string {
@@ -216,6 +223,33 @@ func (r goalImageRoot) options(ctx context.Context, img *fullImageApplication) (
 	}
 	return out, nil
 }
+
+// Both human adoption and editing use the same recorded transfer action.
+func (a *aiWorkbenchApplication) transferChosenOriginal(ctx context.Context, r goalImageRoot, f goalImageTransfer, originalID string, reader imageapp.ImageSetSourceReader) (string, error) {
+	if e := a.checkImageBeforeWrite(ctx, r); e != nil {
+		return "", e
+	}
+	supply := a.messageListings.supply.Preparations
+	if _, e := supply.Transfer(ctx, f.TransferKey, f.Transfer); e != nil {
+		return "", e
+	}
+	sid, e := f.transferSource(ctx, supply)
+	if e != nil {
+		return "", e
+	}
+	src, e := r.source(ctx, reader, imageagent.ImageSourceListing, sid)
+	if e != nil {
+		return "", e
+	}
+	ref, ok := originalRef(src, originalID)
+	if !ok || goalOriginalDigest(ref) != f.OriginalDigest {
+		return "", aiworkbench.ErrProposalStale
+	}
+	if e = a.checkImageBeforeWrite(ctx, r); e != nil {
+		return "", e
+	}
+	return sid, nil
+}
 func (r goalImageRoot) lookup(ctx context.Context, a *aiWorkbenchApplication, stage string) (workstore.GoalImageAction, bool, error) {
 	return a.store.GoalImageAction(ctx, r.scope, r.chat, r.message, r.owner.MemberID, r.facts.version, stage)
 }
@@ -237,7 +271,7 @@ func (f goalImageFrozen) matches(r goalImageRoot) bool {
 func (f goalImageFrozen) imageInput(id string) imageagent.PrepareImageSetInput {
 	return imageagent.PrepareImageSetInput{ContextKind: imageagent.ImageSourceListing, ContextID: id, RequestID: f.ImageKey, EffectiveCatalogVersion: f.Pick.ItemVersion, ApplyReceiptID: f.Apply, Template: &f.Option.Template, ExpectedModeRevision: f.Option.ModeRevision, Route: &f.Option.Route, Target: imageagent.ImageTargetSelection{Platform: "product"}, Text: &imageagent.ImageTextSelection{Mode: "none"}, SelectedTaskIDs: []string{f.Option.Task}, PerSlot: &imageagent.ImageSetSlotReferences{Selections: []imageagent.ImageSetSlotOriginal{{TaskID: f.Option.Task, OriginalID: f.Pick.OriginalID}}}}
 }
-func (f goalImageFrozen) transferSource(ctx context.Context, s *preparation.Service) (string, error) {
+func (f goalImageTransfer) transferSource(ctx context.Context, s *preparation.Service) (string, error) {
 	receipt, err := s.ReadTransfer(ctx, f.TransferKey, f.Transfer)
 	if err != nil {
 		return "", err
@@ -272,7 +306,7 @@ func (r goalImageRoot) freeze(ctx context.Context, a *aiWorkbenchApplication, im
 	if in.ItemVersion != r.facts.version {
 		return f, aiworkbench.ErrProposalStale
 	}
-	src, err := r.source(ctx, img, imageagent.ImageSourceOwnProduct, r.goal.ItemID)
+	src, err := r.source(ctx, img.readSources, imageagent.ImageSourceOwnProduct, r.goal.ItemID)
 	if err != nil {
 		return f, err
 	}
@@ -294,12 +328,31 @@ func (r goalImageRoot) freeze(ctx context.Context, a *aiWorkbenchApplication, im
 	if match.Task == "" {
 		return f, aiworkbench.ErrProposalStale
 	}
+	f.goalImageTransfer, err = r.freezeTransfer(ctx, a, o)
+	if err != nil {
+		return f, err
+	}
+	f.Pick, f.Option, f.ImageKey = in, match, uuid.NewString()
+	return f, nil
+}
+func (r goalImageRoot) freezeTransfer(ctx context.Context, a *aiWorkbenchApplication, o imageagent.AuthorizedAsset) (goalImageTransfer, error) {
+	t, err := r.originalTransferInput(ctx, a)
+	if err != nil {
+		return goalImageTransfer{}, err
+	}
+	return r.newTransfer(t, o), nil
+}
+func (r goalImageRoot) originalTransferInput(ctx context.Context, a *aiWorkbenchApplication) (preparation.TransferInput, error) {
 	item := r.facts.item.Item
 	batch, err := a.messageListings.items.ReadBatch(ctx, item.BatchID)
 	if err != nil || batch.ArchivedAt != nil || batch.ID != item.BatchID || batch.Revision < 1 || batch.Kind != "own" {
-		return f, aiworkbench.ErrProposalStale
+		return preparation.TransferInput{}, aiworkbench.ErrProposalStale
 	}
-	return goalImageFrozen{Pick: in, Option: match, Original: item.Source, OriginalDigest: goalOriginalDigest(o), Transfer: preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item.ID}}, TransferKey: uuid.NewString(), ImageKey: uuid.NewString(), ItemRevision: item.Revision, StoreVersion: r.facts.store.Version, Apply: r.apply, Publication: r.publication}, nil
+	return preparation.TransferInput{BatchID: batch.ID, ExpectedRevision: batch.Revision, ItemIDs: []string{item.ID}}, nil
+}
+func (r goalImageRoot) newTransfer(t preparation.TransferInput, o imageagent.AuthorizedAsset) goalImageTransfer {
+	item := r.facts.item.Item
+	return goalImageTransfer{Original: item.Source, OriginalDigest: goalOriginalDigest(o), Transfer: t, TransferKey: uuid.NewString(), ItemRevision: item.Revision, StoreVersion: r.facts.store.Version, Apply: r.apply, Publication: r.publication}
 }
 func goalOriginalDigest(o imageagent.AuthorizedAsset) string {
 	return collection.Digest([]string{o.ID, o.URL, o.SourceURL, o.ManagedProductOriginalDigest()})
@@ -310,14 +363,14 @@ func goalImageWriteError(err error) error {
 		return aiworkbench.ErrNotFound
 	case errors.Is(err, imageagent.ErrValidation):
 		return aiworkbench.ErrInvalid
-	case errors.Is(err, imageagent.ErrRevisionConflict), errors.Is(err, imageagent.ErrCommandBlocked), errors.Is(err, imageagent.ErrBudgetQuoteUnavailable):
+	case errors.Is(err, asset.ErrUploadedOriginalsChanged), errors.Is(err, imageagent.ErrRevisionConflict), errors.Is(err, imageagent.ErrCommandBlocked), errors.Is(err, imageagent.ErrBudgetQuoteUnavailable):
 		return aiworkbench.ErrProposalStale
 	default:
 		return messageListingError(err)
 	}
 }
 func (r goalImageRoot) verifiedRun(ctx context.Context, img *fullImageApplication, f goalImageFrozen, sourceID string) (imageagent.RunProjection, error) {
-	src, err := r.source(ctx, img, imageagent.ImageSourceListing, sourceID)
+	src, err := r.source(ctx, img.readSources, imageagent.ImageSourceListing, sourceID)
 	if err != nil {
 		return imageagent.RunProjection{}, err
 	}
@@ -367,13 +420,30 @@ func (a *aiWorkbenchApplication) inheritGoalImageTransfer(ctx context.Context, s
 	if e != nil || !ok {
 		return b, e
 	}
-	var f goalImageFrozen
-	if json.Unmarshal([]byte(act.Input), &f) != nil || f.Pick.ItemVersion != b.Selection.ItemVersion || g.ItemID != b.Selection.ItemID || g.StoreID != b.Selection.StoreID || f.StoreVersion != b.Selection.StoreVersion || len(f.Transfer.ItemIDs) != 1 || f.Transfer.ItemIDs[0] != g.ItemID || f.Transfer.Validate() != nil {
+	var f struct {
+		goalImageTransfer
+		Kind string
+		Pick struct{ ItemVersion uint64 }
+	}
+	if json.Unmarshal([]byte(act.Input), &f) != nil || f.Kind != "" && f.Kind != "original" || f.Pick.ItemVersion != b.Selection.ItemVersion || g.ItemID != b.Selection.ItemID || g.StoreID != b.Selection.StoreID || f.StoreVersion != b.Selection.StoreVersion || len(f.Transfer.ItemIDs) != 1 || f.Transfer.ItemIDs[0] != g.ItemID || f.Transfer.Validate() != nil {
 		return b, aiworkbench.ErrProposalStale
 	}
 	if beforeBind != nil {
 		item := beforeBind.item.Item
 		if f.Original != item.Source || item.ID != g.ItemID || item.BatchID != f.Transfer.BatchID || item.Revision != f.ItemRevision || beforeBind.version != f.Pick.ItemVersion {
+			return b, aiworkbench.ErrProposalStale
+		}
+	}
+	if beforeBind != nil && f.Kind == "original" {
+		ctx, r, err := a.imageRoot(ctx, scope, chat, b.MessageID, true)
+		if err != nil {
+			return b, err
+		}
+		status, err := a.readOriginalClaim(ctx, r, act)
+		if err != nil {
+			return b, err
+		}
+		if status["state"] != "approved" {
 			return b, aiworkbench.ErrProposalStale
 		}
 	}

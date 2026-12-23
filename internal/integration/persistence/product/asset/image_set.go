@@ -57,8 +57,7 @@ func (r *repository) ColorReworkSaveNotCommitted(ctx context.Context, scope prod
 
 // The successful action receipt is resolved before this function. Its head CAS
 // and complete asset set are committed in the same existing Asset transaction.
-func compareImageInventoryHead(tx *gorm.DB, commit productasset.ApprovalCommit) error {
-	expected := commit.ImageSet.ExpectedHead
+func compareImageInventoryHead(tx *gorm.DB, commit productasset.ApprovalCommit, expected productasset.ImageInventoryHead) error {
 	query := tx.Where("tenant_id = ? AND product_key = ? AND target_platform = ?", commit.TenantID, commit.ProductKey, commit.TargetPlatform)
 	if expected.ActionID == "" {
 		candidate := ApprovedInventoryHeadRecord{TenantID: commit.TenantID, ProductKey: commit.ProductKey, TargetPlatform: commit.TargetPlatform, ActionID: commit.ActionID}

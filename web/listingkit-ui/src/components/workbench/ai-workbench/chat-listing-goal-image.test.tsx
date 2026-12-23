@@ -1,7 +1,7 @@
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
-import {ChatListingGoalImage} from "./chat-listing-goal-image";
+import {ChatListingGoalImageEditor} from "./chat-listing-goal-image-editor";
 
 vi.mock("../acquisition/use-original-display",()=>({useOriginalDisplay:(url:string)=>({imageURL:url,failed:false})}));
 vi.mock("next/image",()=>({default:({src,alt,onLoad,onError}:{src:string;alt:string;onLoad?:()=>void;onError?:()=>void})=>
@@ -14,7 +14,7 @@ const review={runId:id,planRevision:1,resultDigest:hash,assetId:"asset",slotId:"
 const quote={runId:id,planRevision:1,planDigest:hash,quoteDigest:hash,images:1,unit:"ai-micropoint-v1",maxPoints:1000000,providerLabel:"测试编辑"};
 function card(){
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
- return render(<QueryClientProvider client={client}><ChatListingGoalImage scope={{userId:"user",organizationId:"org"}} access="member"
+ return render(<QueryClientProvider client={client}><ChatListingGoalImageEditor scope={{userId:"user",organizationId:"org"}} access="member"
   conversation={id} message={id} item={id} version={2} canWrite onAdopted={vi.fn()}/></QueryClientProvider>);
 }
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});

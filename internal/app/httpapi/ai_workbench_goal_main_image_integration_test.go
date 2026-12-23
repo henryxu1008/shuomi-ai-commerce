@@ -183,6 +183,7 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 		return auth.AuthorizeExecution(ctx, s, preparation.PermissionManage)
 	}, platformDefaultEnabled: true, quotes: quotes, inventories: assets.(asset.ImageSetInventoryReader), approvals: assets.(asset.ApprovalCommitReader), publicURLs: objects}
 	a.messageListings.contentImages = images
+	a.attachGoalOriginals(readers, "")
 	path := workbenchChatBase + "/" + chat + "/listing/goals/" + f.goal.id + "/image/"
 	read := func() goalEditView {
 		t.Helper()
@@ -198,6 +199,9 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 	}
 	state := read()
 	require.Equal(t, "choose", state.State, state.Reason)
+	direct := directPhotoView(t, s, path)
+	require.Equal(t, "originals", direct.State, direct.Reason)
+	require.NotEmpty(t, direct.Originals)
 	require.NotEmpty(t, state.Originals)
 	require.Len(t, state.Options, 1)
 	require.EqualValues(t, 1, state.ItemVersion)
@@ -264,6 +268,8 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 		pending := read()
 		require.Equal(t, "unknown", pending.State)
 		require.Equal(t, key, pending.RequestKey)
+		require.Equal(t, "editing", directPhotoView(t, s, path).State)
+		titleListingHTTP(t, s, "POST", path+"adopt-original", uuid.NewString(), directSelection(direct), 409)
 		require.Equal(t, pending, post("prepare", key, body))
 		titleListingHTTP(t, s, "POST", path+"prepare", uuid.NewString(), body, 409)
 		require.Zero(t, transport.submissions.Load())
