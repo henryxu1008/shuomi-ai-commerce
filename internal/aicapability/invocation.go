@@ -72,7 +72,6 @@ type CommerceGoalUsage struct {
 }
 
 type InvocationRecord struct {
-	TaskBudget              *InvocationTaskBudget         `json:",omitempty"`
 	PlatformVerification    *PlatformVerificationEvidence `json:"-"`
 	SettlementVersion       string                        `json:",omitempty"`
 	TextEstimate            TextEstimate                  `json:",omitzero"`
@@ -200,12 +199,23 @@ type EstimatedTextSendAuthorizer interface {
 	AuthorizeEstimatedTextSend(context.Context, InvocationRecord) error
 }
 
-// ValidCommerceGoalBinding is checked at claim, readback and reservation.
+// ValidForCommerceGoal binds the task approval to its native payer and monetary unit.
+// The grant is a private claim input; it is not part of the public invocation fact.
+func (b InvocationTaskBudget) ValidForCommerceGoal(r InvocationRecord) bool {
+	if !r.ValidCommerceGoalBinding() || !validTextDigest(b.Qualification) {
+		return false
+	}
+	if r.BillingMode == ModelUsageOnly {
+		return b.MaxMicropoints == 0
+	}
+	return b.MaxMicropoints > 0
+}
+
+// ValidCommerceGoalBinding checks the invocation identity, not spend authorization.
 // Aggregate micropoints are a different unit from token limits and CostMicros.
 func (r InvocationRecord) ValidCommerceGoalBinding() bool {
-	b := r.TaskBudget
 	if r.Operation != OperationCommerceGoalDecision || r.Capability != CapabilityAIWorkbenchChatPlanning ||
-		b == nil || !validTextDigest(b.Qualification) || !validTextFact(r.AgentRunID, 128) ||
+		!validTextFact(r.AgentRunID, 128) ||
 		r.BusinessTaskID != "" || r.PlatformVerification != nil ||
 		r.TextEstimate != (TextEstimate{}) || r.ProviderRejectionProof != nil || r.ImageCount != 0 ||
 		!validTextFact(r.RoutingKey, 128) || r.ProviderID != "openai" ||
@@ -216,10 +226,10 @@ func (r InvocationRecord) ValidCommerceGoalBinding() bool {
 	}
 	switch r.BillingMode {
 	case ModelUsageOnly:
-		return b.MaxMicropoints == 0 && r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && IsScopedCommandID("um-", r.RoutingKey)
+		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && IsScopedCommandID("um-", r.RoutingKey)
 	case ModelPlatformPoints:
 		t := r.OfficialTariff
-		return b.MaxMicropoints > 0 && r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
+		return r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
 			t.Rates.InputText > 0 && t.Rates.OutputText > 0 && t.Rates.CachedInputText <= t.Rates.InputText &&
 			t.Rates == (OfficialModelRates{InputText: t.Rates.InputText, OutputText: t.Rates.OutputText, CachedInputText: t.Rates.CachedInputText}) &&
 			t.UsageVersion == "openai-text-v1" && t.Channel == "openai-direct" && t.Currency == "USD" &&

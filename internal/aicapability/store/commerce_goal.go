@@ -27,8 +27,8 @@ func commerceRun(tx *gorm.DB, org, actor, member, run string) *gorm.DB {
 
 // The first immutable claim pins the run grant, not the caller of a later
 // round. Serialize first-claim races even when no invocation row exists.
-func (r *GormInvocationRecorder) claimCommerceGoal(ctx context.Context, f aicapability.InvocationRecord) (bool, error) {
-	if r == nil || r.db == nil || ctx == nil || !f.ValidCommerceGoalBinding() {
+func (r *GormInvocationRecorder) ClaimCommerceGoalInvocation(ctx context.Context, f aicapability.InvocationRecord, grant aicapability.InvocationTaskBudget) (bool, error) {
+	if r == nil || r.db == nil || ctx == nil || !grant.ValidForCommerceGoal(f) {
 		return false, aicapability.ErrInvalidInvocationUsage
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -50,11 +50,12 @@ func (r *GormInvocationRecorder) claimCommerceGoal(ctx context.Context, f aicapa
 			return err
 		}
 		replay := false
-		remaining := f.TaskBudget.MaxMicropoints
+		remaining := grant.MaxMicropoints
 		var blocked bool
 		for _, row := range rows {
 			old, err := validateModelFact(row)
-			if err != nil || !sameCommerceGrant(old, f) {
+			original, valid := decodeCommerceTaskPricing(row)
+			if err != nil || !valid || original.Budget != grant || !sameCommerceGrant(old, f) {
 				return errors.New("original commerce task authorization changed")
 			}
 			if row.InvocationID == f.InvocationID {
@@ -110,14 +111,14 @@ func (r *GormInvocationRecorder) claimCommerceGoal(ctx context.Context, f aicapa
 		bound := *r
 		bound.db = tx
 		var err error
-		acquired, err = bound.claimInvocation(ctx, f)
+		acquired, err = bound.claimWithPrivateGrant(ctx, f, &grant)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return err == nil && acquired, err
 }
 
 func sameCommerceGrant(a, b aicapability.InvocationRecord) bool {
-	return a.TaskBudget != nil && b.TaskBudget != nil && *a.TaskBudget == *b.TaskBudget && a.BillingMode == b.BillingMode &&
+	return a.BillingMode == b.BillingMode &&
 		a.RoutingKey == b.RoutingKey && a.ProviderID == b.ProviderID && a.ModelID == b.ModelID && a.CredentialReference == b.CredentialReference &&
 		a.ConfigurationVersion == b.ConfigurationVersion && a.PolicyVersion == b.PolicyVersion && a.OfficialTariff == b.OfficialTariff
 }
@@ -150,15 +151,18 @@ func (r *GormInvocationRecorder) ReadCommerceGoalInvocations(ctx context.Context
 	if len(rows) > maxCommerceRounds {
 		return nil, errors.New("commerce run lookup exceeds authorized round limit")
 	}
+	var first aicapability.InvocationTaskBudget
 	facts := make([]aicapability.InvocationRecord, 0, len(rows))
 	for _, row := range rows {
 		f, err := validateModelFact(row)
 		if err != nil {
 			return nil, err
 		}
-		if len(facts) > 0 && !sameCommerceGrant(facts[0], f) {
+		private, valid := decodeCommerceTaskPricing(row)
+		if !valid || len(facts) > 0 && (first != private.Budget || !sameCommerceGrant(facts[0], f)) {
 			return nil, errors.New("inconsistent commerce run authorization")
 		}
+		first = private.Budget
 		facts = append(facts, f)
 	}
 	return facts, nil
@@ -189,4 +193,50 @@ func (r *GormInvocationRecorder) CheckCommerceGoalSpend(ctx context.Context, f a
 		return aicapability.ErrInvalidInvocationUsage
 	}
 	return check.CheckCommerceGoalSpend(ctx, f)
+}
+
+// Grants are stored only in the versioned, canonical owner envelope. The public
+// Replay/FindInvocation projection never contains this authorization.
+func decodeCommerceTaskPricing(row invocationRow) (commerceTaskPricing, bool) {
+	var p commerceTaskPricing
+	raw := row.OfficialTariffJSON
+	if row.Operation != string(aicapability.OperationCommerceGoalDecision) || len(raw) > 8<<10 || json.Unmarshal([]byte(raw), &p) != nil || p.Version != commerceTaskPriceVersion {
+		return p, false
+	}
+	canonical, err := json.Marshal(p)
+	return p, err == nil && raw == string(canonical)
+}
+
+// ReadCommerceGoalGrant is a narrow internal owner proof. The exact immutable
+// dispatch, including original scope, routing, price and round limits, must match.
+func (r *GormInvocationRecorder) ReadCommerceGoalGrant(ctx context.Context, f aicapability.InvocationRecord) (aicapability.InvocationTaskBudget, error) {
+	var zero aicapability.InvocationTaskBudget
+	if r == nil || r.db == nil || ctx == nil || !f.ValidCommerceGoalBinding() {
+		return zero, aicapability.ErrInvalidInvocationUsage
+	}
+	var row invocationRow
+	db := r.InvocationTerminalDB(ctx, f.TenantID, f.InvocationID, r.db)
+	if err := db.WithContext(ctx).Where("tenant_id=? AND user_id=? AND member_id=? AND agent_run_id=? AND invocation_id=? AND operation=?", f.TenantID, f.UserID, f.MemberID, f.AgentRunID, f.InvocationID, f.Operation).Take(&row).Error; err != nil {
+		return zero, err
+	}
+	original, err := invocationRecordFromRow(row)
+	if err != nil || !samePointDispatchMetadata(invocationRowFromRecord(original), invocationRowFromRecord(f)) {
+		return zero, aicapability.ErrInvalidInvocationUsage
+	}
+	p, ok := decodeCommerceTaskPricing(row)
+	if !ok || !validStoredCommerceGrant(p.Budget, f) {
+		return zero, aicapability.ErrInvalidInvocationUsage
+	}
+	return p.Budget, nil
+}
+
+func validStoredCommerceGrant(grant aicapability.InvocationTaskBudget, f aicapability.InvocationRecord) bool {
+	if !grant.ValidForCommerceGoal(f) {
+		return false
+	}
+	if f.BillingMode == aicapability.ModelUsageOnly {
+		return true
+	}
+	upper, err := f.OfficialTariff.ReserveTextMicropoints(f.MaximumPromptTokens, f.MaximumCompletionTokens)
+	return err == nil && upper <= grant.MaxMicropoints
 }

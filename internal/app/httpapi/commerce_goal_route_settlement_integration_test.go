@@ -35,6 +35,14 @@ func (n goalNegativeFixture) settlementUnavailable(t *testing.T) {
 	_, facts, u := n.truth(ack.UserMessageID)
 	require.Len(t, facts, 1)
 	f := facts[0]
+	grant, err := n.invocations.ReadCommerceGoalGrant(n.ctx, f)
+	require.NoError(t, err)
+	require.Positive(t, grant.MaxMicropoints)
+	require.NotEmpty(t, grant.Qualification)
+	wrong := f
+	wrong.MaximumPromptTokens++
+	_, err = n.invocations.ReadCommerceGoalGrant(n.ctx, wrong)
+	require.Error(t, err)
 	require.True(t, f.UsageKnown)
 	require.NotNil(t, f.BillableUsage)
 	require.Equal(t, 94, f.TotalTokens)
@@ -55,6 +63,9 @@ func (n goalNegativeFixture) settlementUnavailable(t *testing.T) {
 	// replays settlement, not the conversation, provider, or ADK tool.
 	require.NoError(t, n.invocations.RecordInvocation(n.ctx, f))
 	_, _, closed := n.truth(ack.UserMessageID)
+	kept, err := n.invocations.ReadCommerceGoalGrant(n.ctx, f)
+	require.NoError(t, err)
+	require.Equal(t, grant, kept, "recovery reuses the immutable grant on the same original claim")
 	require.Equal(t, 1, closed.KnownRounds)
 	require.Zero(t, closed.PendingRounds)
 	require.Positive(t, closed.SettledMicropoints)

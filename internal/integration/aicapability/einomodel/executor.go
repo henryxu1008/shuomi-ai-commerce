@@ -49,6 +49,12 @@ type commerceDirectOwner interface {
 	CheckCommerceGoalSpend(context.Context, aicapability.InvocationRecord) error
 }
 
+// Both payers require the same original task authorization. Ordinary claims
+// do not carry it and cannot substitute for this atomic owner operation.
+type commerceGoalClaimer interface {
+	ClaimCommerceGoalInvocation(context.Context, aicapability.InvocationRecord, aicapability.InvocationTaskBudget) (bool, error)
+}
+
 var ErrCommerceUsageExceeded = errors.New("observed commerce usage exceeded qualified bounds")
 
 type InvocationTerminalReserver interface {
@@ -379,10 +385,6 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 		MaximumPromptTokens: quote.MaximumTokens - p.MaximumCompletionTokens, MaximumCompletionTokens: p.MaximumCompletionTokens,
 		StartedAt: now, Attempt: 1, Outcome: aicapability.InvocationDispatched, Currency: p.Currency,
 	}
-	if input.CommerceTaskBudget != nil {
-		b := *input.CommerceTaskBudget
-		record.TaskBudget = &b
-	}
 	if quote.EffectiveBudget.OutputTokens != 0 {
 		record.MaximumPromptTokens = quote.EffectiveBudget.BillableInputTokens
 		record.MaximumCompletionTokens = quote.EffectiveBudget.OutputTokens
@@ -511,10 +513,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	commerce := input.Operation == aicapability.OperationCommerceGoalDecision
 	commerceDirect := commerce && input.Profile.BillingMode == aicapability.ModelPlatformPoints
 	var commerceOwner commerceDirectOwner
-	if commerceDirect {
+	var commerceClaim commerceGoalClaimer
+	if commerce {
 		if e == nil {
 			return TextOutput{}, ErrNotDispatched
 		}
+		var ok bool
+		commerceClaim, ok = e.Ledger.(commerceGoalClaimer)
+		if !ok {
+			return TextOutput{}, ErrNotDispatched
+		}
+	}
+	if commerceDirect {
 		var ok bool
 		commerceOwner, ok = e.Ledger.(commerceDirectOwner)
 		if !ok || !commerceOwner.CommerceGoalDirectPrepared() {
@@ -788,7 +798,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if sharedClaimer == nil {
-		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+		var acquired bool
+		var err error
+		if commerce {
+			acquired, err = commerceClaim.ClaimCommerceGoalInvocation(ctx, record, *input.CommerceTaskBudget)
+		} else {
+			acquired, err = e.Ledger.ClaimInvocation(ctx, record)
+		}
 		// Only this typed pre-insert denial is definitely not sent. Ambiguous
 		// claims and duplicates continue to be unknown and never resend.
 		if commerce && !acquired && aicapability.CategoryOf(err) == aicapability.ErrorBudgetExceeded && errors.Is(err, aicapability.ErrTextBudgetInsufficient) {

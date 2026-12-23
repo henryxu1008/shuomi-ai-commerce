@@ -28,6 +28,9 @@ func (r *GormModelInvocationRepository) CheckCommerceGoalSpend(ctx context.Conte
 	if original.Outcome != aicapability.InvocationDispatched || modelPointFingerprint(original) != modelPointFingerprint(f) {
 		return orgresource.ErrInvalidOwnerProof
 	}
+	if _, err = r.originalCommerceGrant(ctx, original); err != nil {
+		return err
+	}
 	if err = r.authorizer.AuthorizeModelInvocation(ctx, original); err != nil {
 		return err
 	}
@@ -116,4 +119,42 @@ func (r *GormModelInvocationRepository) ReadCommerceGoalUsage(ctx context.Contex
 		}
 	}
 	return usage, nil
+}
+
+func (r *GormModelInvocationRepository) originalCommerceGrant(ctx context.Context, f aicapability.InvocationRecord) (aicapability.InvocationTaskBudget, error) {
+	var empty aicapability.InvocationTaskBudget
+	owner, ok := r.owner.(interface {
+		ReadCommerceGoalGrant(context.Context, aicapability.InvocationRecord) (aicapability.InvocationTaskBudget, error)
+	})
+	if !ok {
+		return empty, orgresource.ErrInvalidOwnerProof
+	}
+	grant, err := owner.ReadCommerceGoalGrant(ctx, f)
+	if err != nil {
+		return empty, err
+	}
+	if f.BillingMode != aicapability.ModelPlatformPoints || !grant.ValidForCommerceGoal(f) {
+		return empty, orgresource.ErrInvalidOwnerProof
+	}
+	return grant, nil
+}
+
+// Preserve all legacy receipt fingerprints. Only this new commercial operation
+// additionally commits the original private grant in its own debit proof.
+func (r *GormModelInvocationRepository) directDebitProof(ctx context.Context, f aicapability.InvocationRecord, base string) (string, *int64, error) {
+	if f.Operation != aicapability.OperationCommerceGoalDecision {
+		return base, nil, nil
+	}
+	grant, err := r.originalCommerceGrant(ctx, f)
+	if err != nil {
+		return "", nil, err
+	}
+	bound, err := f.OfficialTariff.ReserveTextMicropoints(f.MaximumPromptTokens, f.MaximumCompletionTokens)
+	if err != nil || bound > grant.MaxMicropoints {
+		return "", nil, orgresource.ErrInvalidOwnerProof
+	}
+	return modelPointHash(struct {
+		Terminal string
+		Grant    aicapability.InvocationTaskBudget
+	}{base, grant}), &bound, nil
 }

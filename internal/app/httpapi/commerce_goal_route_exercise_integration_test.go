@@ -160,7 +160,14 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 		base := create()
 		_, opened := read(base)
 		require.NotNil(t, opened.Offer, "model=%s q=%+v", v.model, qualified.TextProfiles)
+		identity := agent.ExecutionIdentity{OrganizationID: "B", ActorID: "admin", MemberID: "member-B-admin"}
+		conversation := strings.TrimPrefix(base, workbenchChatBase+"/")
+		approved, eligible, err := models.Resolve(ctx, identity, conversation)
+		require.NoError(t, err)
+		require.True(t, eligible)
 		offer := opened.Offer
+		require.Equal(t, approved.OfferRevision(identity, conversation), offer.Revision)
+		require.Equal(t, fmt.Sprint(approved.MaxMicropoints), offer.MaxMicropoints)
 		require.Equal(t, v.model, offer.Model)
 		require.Equal(t, v.mode, offer.BillingMode)
 		require.Equal(t, beforeKeys, keys.reads.Load())
@@ -196,7 +203,24 @@ func exerciseGoalRoutes(t *testing.T, ctx context.Context, f *acquisitionHTTPFix
 			require.True(t, attempts[fact.InvocationID])
 			require.False(t, ids[fact.InvocationID])
 			ids[fact.InvocationID] = true
-			require.NotNil(t, fact.TaskBudget)
+			grant, err := invocations.ReadCommerceGoalGrant(ctx, fact)
+			require.NoError(t, err)
+			require.Equal(t, ai.InvocationTaskBudget{MaxMicropoints: approved.MaxMicropoints, Qualification: approved.Qualification}, grant)
+			replay, found, err := invocations.FindInvocation(ctx, fact.TenantID, fact.MemberID, fact.InvocationID, fact.InputHash)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, fact.InvocationID, replay.InvocationID)
+			require.Equal(t, fact.TotalTokens, replay.TotalTokens)
+			b, err := json.Marshal(replay)
+			require.NoError(t, err)
+			require.NotContains(t, string(b), grant.Qualification)
+			for _, name := range []string{"taskbudget", "maxmicropoints", "qualification"} {
+				require.NotContains(t, strings.ToLower(string(b)), `"`+name+`"`)
+			}
+			wrong := fact
+			wrong.MemberID = "another-member"
+			_, err = invocations.ReadCommerceGoalGrant(ctx, wrong)
+			require.Error(t, err)
 			require.Equal(t, ai.InvocationSucceeded, fact.Outcome)
 			require.Equal(t, v.mode, fact.BillingMode)
 			require.True(t, fact.UsageKnown)

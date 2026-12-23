@@ -226,6 +226,12 @@ func (n goalNegativeFixture) blocked(r goalRouteAccounts, set aiworkbench.Commer
 	ack := n.send(base, key, body)
 	run, facts, u := n.truth(ack.UserMessageID)
 	require.Equal(t, agent.StopCost, run.State.StopReason, "ack=%+v fact-count=%d", ack, len(facts))
+	require.NotEmpty(t, facts)
+	for _, f := range facts {
+		grant, err := n.invocations.ReadCommerceGoalGrant(n.ctx, f)
+		require.NoError(t, err)
+		require.Equal(t, firstBound, grant.MaxMicropoints, "the refused second round cannot widen the first grant")
+	}
 	_, final := n.read(base)
 	require.NotNil(t, final.Messages[0].Usage)
 	require.Equal(t, "settled", final.Messages[0].Usage.State)

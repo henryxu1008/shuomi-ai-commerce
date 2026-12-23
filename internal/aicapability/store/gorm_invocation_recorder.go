@@ -32,12 +32,19 @@ func (r *GormInvocationRecorder) ClaimInvocation(ctx context.Context, record aic
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
 	if record.Operation == aicapability.OperationCommerceGoalDecision {
-		return r.claimCommerceGoal(ctx, record)
+		return false, aicapability.ErrInvalidInvocationUsage
 	}
 	return r.claimInvocation(ctx, record)
 }
 
 func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
+	return r.claimWithPrivateGrant(ctx, record, nil)
+}
+func (r *GormInvocationRecorder) claimWithPrivateGrant(ctx context.Context, record aicapability.InvocationRecord, grant *aicapability.InvocationTaskBudget) (bool, error) {
+	if (record.Operation == aicapability.OperationCommerceGoalDecision) != (grant != nil) || grant != nil && !grant.ValidForCommerceGoal(record) {
+		return false, aicapability.ErrInvalidInvocationUsage
+	}
+
 	if r == nil || r.db == nil {
 		return false, fmt.Errorf("ai invocation recorder database is nil")
 	}
@@ -62,6 +69,14 @@ func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aic
 		return false, err
 	}
 	row := invocationRowFromRecord(record)
+	publicRow := row
+	if grant != nil {
+		raw, err := json.Marshal(commerceTaskPricing{commerceTaskPriceVersion, record.OfficialTariff, *grant})
+		if err != nil {
+			return false, err
+		}
+		row.OfficialTariffJSON = string(raw)
+	}
 	insert := r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "invocation_id"}}, DoNothing: true}).Create(&row)
 	if insert.Error != nil {
 		return false, insert.Error
@@ -76,7 +91,7 @@ func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aic
 	if !found || existing.UserID != record.UserID || existing.AgentRunID != record.AgentRunID || existing.Operation != record.Operation {
 		return false, fmt.Errorf("ai invocation identity conflict")
 	}
-	if (existing.BillingMode != "" || record.BillingMode != "" || existing.OfficialTariff.Valid() || record.OfficialTariff.Valid()) && !samePointDispatchMetadata(invocationRowFromRecord(existing), row) {
+	if (existing.BillingMode != "" || record.BillingMode != "" || existing.OfficialTariff.Valid() || record.OfficialTariff.Valid()) && !samePointDispatchMetadata(invocationRowFromRecord(existing), publicRow) {
 		return false, fmt.Errorf("ai invocation frozen charge identity conflict")
 	}
 	return false, nil
@@ -321,6 +336,13 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 		if record.Outcome == aicapability.InvocationUsageObservedFailed && existing.Operation != row.Operation {
 			return fmt.Errorf("ai invocation identity conflict")
 		}
+		if record.Operation == aicapability.OperationCommerceGoalDecision {
+			orig, err := invocationRecordFromRow(existing)
+			if err != nil || orig.Operation != record.Operation || !samePointDispatchMetadata(invocationRowFromRecord(orig), row) {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+			row.OfficialTariffJSON = existing.OfficialTariffJSON
+		}
 		if (existing.BillingMode != nil || row.BillingMode != nil) && !samePointDispatchMetadata(existing, row) {
 			return fmt.Errorf("ai invocation frozen billing identity conflict")
 		}
@@ -477,7 +499,7 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
-	if record.TaskBudget != nil || record.Operation == aicapability.OperationCommerceGoalDecision {
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
 		if !record.ValidCommerceGoalBinding() {
 			return aicapability.ErrInvalidInvocationUsage
 		}
@@ -641,7 +663,7 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
-	if record.Operation == aicapability.OperationCommerceGoalDecision || record.TaskBudget != nil {
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
 		return record.ValidCommerceGoalBinding()
 	}
 	ownedVision := aicapability.IsScopedCommandID("um-vision-", record.RoutingKey)
@@ -818,8 +840,6 @@ func invocationRowFromRecord(record aicapability.InvocationRecord) invocationRow
 			version = aicapability.BailianPlainChatVerificationVersion
 		}
 		official, _ = json.Marshal(platformVerificationPricing{Version: version, Tariff: record.OfficialTariff, Probe: *record.PlatformVerification})
-	} else if record.TaskBudget != nil {
-		official, _ = json.Marshal(commerceTaskPricing{commerceTaskPriceVersion, record.OfficialTariff, *record.TaskBudget})
 	} else if record.SettlementVersion == aicapability.InvocationDirectSettlementV1 {
 		official, _ = json.Marshal(directInvocationPricing{Version: record.SettlementVersion, Tariff: record.OfficialTariff})
 	} else if record.TextEstimate != (aicapability.TextEstimate{}) {
@@ -901,12 +921,8 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		}
 		official, verification = price.Tariff, &price.Probe
 	case row.Operation == string(aicapability.OperationCommerceGoalDecision):
-		var p commerceTaskPricing
-		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &p) != nil || p.Version != commerceTaskPriceVersion {
-			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
-		}
-		canonical, _ := json.Marshal(p)
-		if !bytes.Equal(rawPrice, canonical) {
+		p, valid := decodeCommerceTaskPricing(row)
+		if !valid {
 			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
 		}
 		official, taskBudget = p.Tariff, &p.Budget
@@ -941,7 +957,6 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 		return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billable usage")
 	}
 	record := aicapability.InvocationRecord{
-		TaskBudget:             taskBudget,
 		PlatformVerification:   verification,
 		TextEstimate:           estimate,
 		SettlementVersion:      settlementVersion,
@@ -956,6 +971,9 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billing mode")
 		}
 		record.BillingMode = *row.BillingMode
+	}
+	if taskBudget != nil && !validStoredCommerceGrant(*taskBudget, record) {
+		return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
 	}
 	if err := validateUsage(record); err != nil {
 		return aicapability.InvocationRecord{}, err

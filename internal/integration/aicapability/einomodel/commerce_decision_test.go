@@ -24,12 +24,18 @@ type commerceDirectLedger struct {
 	test     *testing.T
 	scenario string
 	checks   int
+	grants   []ai.InvocationTaskBudget
 }
 
 func (l *commerceDirectLedger) CommerceGoalDirectPrepared() bool {
 	return l.scenario != "no-direct-owner"
 }
-func (l *commerceDirectLedger) ClaimInvocation(ctx context.Context, f ai.InvocationRecord) (bool, error) {
+func (l *commerceDirectLedger) ClaimInvocation(context.Context, ai.InvocationRecord) (bool, error) {
+	panic("ordinary claim cannot authorize a commerce task")
+}
+func (l *commerceDirectLedger) ClaimCommerceGoalInvocation(ctx context.Context, f ai.InvocationRecord, grant ai.InvocationTaskBudget) (bool, error) {
+	require.True(l.test, grant.ValidForCommerceGoal(f))
+	l.grants = append(l.grants, grant)
 	if l.scenario == "task-cap" {
 		return false, ai.NewError(ai.ErrorBudgetExceeded, "commerce_goal_task", ai.ErrTextBudgetInsufficient)
 	}
@@ -57,7 +63,7 @@ func (l *commerceDirectLedger) ReleaseAIInvocationUsage(context.Context, string,
 // Exercise the same Responses SDK + guard + single claim for two unrelated
 // model IDs. The injected final transport can dial only this loopback server.
 func TestCommerceDecisionResponsesRound(t *testing.T) {
-	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-funds", "future-model"}, {"member-limit", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
+	for _, tc := range []struct{ name, model string }{{"first", "future-model"}, {"second", "other-model"}, {"owned", "future-model"}, {"before-key", "future-model"}, {"missing-grant-claim", "future-model"}, {"owned-missing-grant-claim", "future-model"}, {"tampered-grant", "future-model"}, {"copy-grant", "future-model"}, {"changed-proof", "future-model"}, {"overrun", "future-model"}, {"owned-overrun", "future-model"}, {"no-direct-owner", "future-model"}, {"no-funds", "future-model"}, {"member-limit", "future-model"}, {"task-cap", "future-model"}, {"invalid", "future-model"}, {"extra-native-call", "future-model"}, {"unknown", "future-model"}, {"revoked", "future-model"}, {"unqualified", "third-model"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver, live, reader := paidOpenAIFixture(t)
 			p := &live.policy.Profile
@@ -91,6 +97,7 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 				require.Zero(t, reader.reads)
 				return
 			}
+			frozenGrant := *in.CommerceTaskBudget
 			quote, e := ai.QuoteText(in)
 			require.NoError(t, e)
 			if tc.name == "changed-proof" {
@@ -169,6 +176,15 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 				c.Host = target.Host
 				return tr.RoundTrip(c)
 			})}
+			if strings.HasSuffix(tc.name, "missing-grant-claim") {
+				exec.Ledger = struct {
+					InvocationLedger
+					commerceDirectOwner
+				}{ledger, ledger}
+			}
+			if tc.name == "tampered-grant" {
+				in.CommerceTaskBudget.Qualification = strings.Repeat("3", 64)
+			}
 			stages := 0
 			one := func() (TextOutput, error) {
 				return exec.GenerateWithGates(t.Context(), in, quote, func(s string) error {
@@ -178,6 +194,10 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 					return nil
 				}, func(context.Context) error {
 					stages++
+					if tc.name == "copy-grant" && stages == 1 {
+						in.CommerceTaskBudget.MaxMicropoints = 1
+						in.CommerceTaskBudget.Qualification = strings.Repeat("3", 64)
+					}
 					if tc.name == "before-key" {
 						return errors.New("denied")
 					}
@@ -191,7 +211,8 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 			}
 			out, e := one()
 			switch tc.name {
-			case "before-key":
+			case "before-key", "missing-grant-claim", "owned-missing-grant-claim", "tampered-grant":
+				require.Empty(t, ledger.grants)
 				require.ErrorIs(t, e, ErrNotDispatched)
 				require.Zero(t, sends.Load())
 				require.Zero(t, reader.reads)
@@ -249,7 +270,7 @@ func TestCommerceDecisionResponsesRound(t *testing.T) {
 				require.EqualValues(t, 8, out.Usage.BillableUsage.CachedInputText)
 				require.Len(t, ledger.records, 2)
 				record := ledger.records[1]
-				require.Equal(t, in.CommerceTaskBudget, record.TaskBudget)
+				require.Equal(t, []ai.InvocationTaskBudget{frozenGrant}, ledger.grants)
 				require.Equal(t, p.ClientName, record.RoutingKey)
 				require.True(t, record.UsageKnown)
 				require.Equal(t, 32, record.PromptTokens)

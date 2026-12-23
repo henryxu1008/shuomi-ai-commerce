@@ -1,6 +1,7 @@
 package orgresourceadapter
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func commerceFixture(t *testing.T, resource, native *gorm.DB) (*aistore.GormInvocationRecorder, *GormModelInvocationRepository, *modelTestAuthorizer, aicapability.InvocationRecord) {
+func commerceFixture(t *testing.T, resource, native *gorm.DB) (*aistore.GormInvocationRecorder, *GormModelInvocationRepository, *modelTestAuthorizer, aicapability.InvocationRecord, aicapability.InvocationTaskBudget) {
 	t.Helper()
 	_, rec, repo, auth, f := modelPointFixtureWithDatabases(t, resource, native, time.Now().UTC().Truncate(time.Microsecond))
 	f.InvocationID = "commerce-1"
@@ -28,8 +29,8 @@ func commerceFixture(t *testing.T, resource, native *gorm.DB) (*aistore.GormInvo
 	f.PromptVersion = aicapability.CommerceDecisionPrompt
 	f.CredentialReference = "credential-non-secret-reference"
 	f.ConfigurationVersion = "frozen-v1"
-	f.TaskBudget = &aicapability.InvocationTaskBudget{MaxMicropoints: 45, Qualification: strings.Repeat("a", 64)}
-	return rec, repo, auth, f
+	grant := aicapability.InvocationTaskBudget{MaxMicropoints: 45, Qualification: strings.Repeat("a", 64)}
+	return rec, repo, auth, f, grant
 }
 
 func prepareCommerceDirect(t *testing.T, native *gorm.DB) *gorm.DB {
@@ -59,10 +60,10 @@ func TestCommerceGoalIndependentClientsDirectDebitPostgres(t *testing.T) {
 }
 
 func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
-	old, _, auth, f := commerceFixture(t, resource, native)
+	old, _, auth, f, grant := commerceFixture(t, resource, native)
 	ctx := t.Context()
 	f.SettlementVersion = aicapability.InvocationDirectSettlementV1
-	_, err := old.ClaimInvocation(ctx, f)
+	_, err := old.ClaimCommerceGoalInvocation(ctx, f, grant)
 	require.Error(t, err, "an unprepared recorder must not fall back to a financial hold")
 	prepared := prepareCommerceDirect(t, native)
 	rec, err := aistore.NewDirectSettlementInvocationRecorder(prepared)
@@ -77,6 +78,22 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	otherRepo, err := NewGormModelInvocationRepository(resource.Session(&gorm.Session{NewDB: true}), TransactionConfig{}, otherRec, auth)
 	require.NoError(t, err)
 	otherRec.SetUsageSettler(otherRepo)
+	unclaimed := f
+	unclaimed.InvocationID = "ordinary-claim-instead"
+	acquired, err := rec.ClaimInvocation(ctx, unclaimed)
+	require.Error(t, err)
+	require.False(t, acquired)
+	present, err := rec.HasInvocationID(ctx, unclaimed.InvocationID)
+	require.NoError(t, err)
+	require.False(t, present)
+	unclaimed.Operation = aicapability.OperationAIWorkbenchChatPlan
+	acquired, err = rec.ClaimCommerceGoalInvocation(ctx, unclaimed, grant)
+	require.Error(t, err)
+	require.False(t, acquired)
+	present, err = rec.HasInvocationID(ctx, unclaimed.InvocationID)
+	require.NoError(t, err)
+	require.False(t, present)
+
 	read := func() aicapability.CommerceGoalUsage {
 		u, err := repo.ReadCommerceGoalUsage(ctx, f.TenantID, f.UserID, f.MemberID, f.AgentRunID)
 		require.NoError(t, err)
@@ -108,7 +125,11 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 			r *aistore.GormInvocationRecorder
 			f aicapability.InvocationRecord
 		}{{rec, f}, {otherRec, next}} {
-			go func() { <-start; ok, err := v.r.ClaimInvocation(ctx, v.f); out <- contender{v.f, ok, err} }()
+			go func() {
+				<-start
+				ok, err := v.r.ClaimCommerceGoalInvocation(ctx, v.f, grant)
+				out <- contender{v.f, ok, err}
+			}()
 		}
 		close(start)
 		first, second := <-out, <-out
@@ -121,32 +142,51 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 		require.ErrorIs(t, second.err, aicapability.ErrSharedPlatformSendPending)
 		f, next = first.f, second.f
 	} else {
-		ok, err := rec.ClaimInvocation(ctx, f)
+		ok, err := rec.ClaimCommerceGoalInvocation(ctx, f, grant)
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
+	for _, bad := range []aicapability.InvocationTaskBudget{
+		{MaxMicropoints: grant.MaxMicropoints + 1, Qualification: grant.Qualification},
+		{MaxMicropoints: grant.MaxMicropoints, Qualification: strings.Repeat("b", 64)},
+	} {
+		_, err := rec.ClaimCommerceGoalInvocation(ctx, f, bad)
+		require.Error(t, err)
+	}
+	if ok, err := rec.ClaimInvocation(ctx, f); err == nil || ok {
+		t.Fatal("generic claim must not authorize a commerce goal")
+	}
+	gotGrant, err := rec.ReadCommerceGoalGrant(ctx, f)
+	require.NoError(t, err)
+	require.Equal(t, grant, gotGrant)
+	wrong := f
+	wrong.UserID = "wrong"
+	_, err = rec.ReadCommerceGoalGrant(ctx, wrong)
+	require.Error(t, err)
+	original, err := rec.ReadModelInvocation(ctx, f.TenantID, f.InvocationID)
+	require.NoError(t, err)
+	wire, err := json.Marshal(original)
+	require.NoError(t, err)
+	require.NotContains(t, string(wire), "TaskBudget")
+	require.NotContains(t, string(wire), grant.Qualification)
 	for _, change := range []func(*aicapability.InvocationRecord){
-		func(x *aicapability.InvocationRecord) { x.TaskBudget.MaxMicropoints++ },
-		func(x *aicapability.InvocationRecord) { x.TaskBudget.Qualification = strings.Repeat("b", 64) },
 		func(x *aicapability.InvocationRecord) { x.CredentialReference = "different" },
 		func(x *aicapability.InvocationRecord) { x.OfficialTariff.PriceVersion = "changed" },
 		func(x *aicapability.InvocationRecord) { x.ModelID = "different" },
 		func(x *aicapability.InvocationRecord) { x.RoutingKey = "different" },
 	} {
 		x := f
-		b := *f.TaskBudget
-		x.TaskBudget = &b
 		x.InvocationID = "next"
 		change(&x)
-		_, err := rec.ClaimInvocation(ctx, x)
+		_, err := rec.ClaimCommerceGoalInvocation(ctx, x, grant)
 		require.Error(t, err)
 	}
-	ok, err := rec.ClaimInvocation(ctx, f)
+	ok, err := rec.ClaimCommerceGoalInvocation(ctx, f, grant)
 	require.False(t, ok)
 	require.NoError(t, err)
 	otherUser := f
 	otherUser.UserID = "unrelated"
-	ok, err = rec.ClaimInvocation(ctx, otherUser)
+	ok, err = rec.ClaimCommerceGoalInvocation(ctx, otherUser, grant)
 	require.False(t, ok)
 	require.Error(t, err)
 	otherUsage, err := repo.ReadCommerceGoalUsage(ctx, f.TenantID, "unrelated", f.MemberID, f.AgentRunID)
@@ -160,7 +200,7 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	require.Error(t, rec.ReserveAIInvocationUsage(ctx, f.TenantID, f.MemberID, f.InvocationID, 20, f.StartedAt))
 	require.Error(t, rec.ReleaseAIInvocationUsage(ctx, f.TenantID, f.InvocationID))
 	checkAcct(100, 0)
-	ok, err = otherRec.ClaimInvocation(ctx, next)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, next, grant)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
 	require.False(t, ok)
 	checkAcct(100, 0)
@@ -187,19 +227,19 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	require.Equal(t, 1, u.PendingRounds)
 	require.Equal(t, 1, u.AwaitingSettlementRounds)
 	require.Empty(t, u.ConfirmedIDs)
-	ok, err = otherRec.ClaimInvocation(ctx, next)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, next, grant)
 	require.False(t, ok)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
 	rec.SetUsageSettler(lostDirectSettlementReply{repo})
 	require.Error(t, rec.RecordInvocation(ctx, final))
 	checkAcct(93, 7)
 	require.Equal(t, []string{f.InvocationID}, read().ConfirmedIDs)
-	ok, err = otherRec.ClaimInvocation(ctx, next)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, next, grant)
 	require.False(t, ok)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
 	require.NoError(t, otherRec.RecordInvocation(ctx, final))
 	checkAcct(93, 7)
-	ok, err = otherRec.ClaimInvocation(ctx, next)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, next, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NoError(t, otherRec.CheckCommerceGoalSpend(ctx, next))
@@ -222,7 +262,7 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	third.InvocationID = "commerce-3"
 	// Task has 25 left after actual usage, below the strict round maximum 30.
 	require.NoError(t, resource.Model(&organizationResourceBucketRow{}).Where("organization_id=?", f.TenantID).Update("available", 100).Error)
-	ok, err = otherRec.ClaimInvocation(ctx, third)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, third, grant)
 	require.False(t, ok)
 	require.ErrorIs(t, err, aicapability.ErrTextBudgetInsufficient)
 	checkAcct(100, 10)
@@ -231,7 +271,7 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	over := f
 	over.AgentRunID = "overrun-task"
 	over.InvocationID = "overrun-1"
-	ok, err = otherRec.ClaimInvocation(ctx, over)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, over, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.NoError(t, otherRec.CheckCommerceGoalSpend(ctx, over))
@@ -240,7 +280,7 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	require.NoError(t, err)
 	require.Equal(t, []int64{60, 30, 30}, []int64{overUsage.ActualMicropoints, overUsage.SettledMicropoints, overUsage.PlatformMicropoints})
 	over.InvocationID = "overrun-2"
-	ok, err = otherRec.ClaimInvocation(ctx, over)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, over, grant)
 	require.False(t, ok)
 	require.ErrorIs(t, err, aicapability.ErrTextBudgetInsufficient)
 	checkAcct(70, 40)
@@ -250,7 +290,7 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	ns := f
 	ns.AgentRunID = "no-spend"
 	ns.InvocationID = "no-spend-1"
-	ok, err = otherRec.ClaimInvocation(ctx, ns)
+	ok, err = otherRec.ClaimCommerceGoalInvocation(ctx, ns, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Error(t, otherRec.CheckCommerceGoalSpend(ctx, ns))
@@ -265,22 +305,43 @@ func runCommerceDirect(t *testing.T, resource, native *gorm.DB, parallel bool) {
 	require.Equal(t, 1, noSend.NotSentRounds)
 	require.Equal(t, 1, noSend.KnownRounds)
 	checkAcct(0, 40)
+	// Corruption in the isolated owner fixture must not silently authorize a
+	// new round or let another grant claim an old debit.
+	dbrow := func() *gorm.DB { return native.Table("ai_invocations").Where("invocation_id=?", f.InvocationID) }
+	var raw string
+	require.NoError(t, dbrow().Pluck("official_tariff_json", &raw).Error)
+	for _, bad := range []string{"null", strings.Replace(raw, "commerce-goal-budget-v1", "commerce-goal-budget-v2", 1), strings.Replace(raw, grant.Qualification, "broken", 1)} {
+		require.NotEqual(t, raw, bad)
+		require.NoError(t, dbrow().UpdateColumn("official_tariff_json", bad).Error)
+		_, err = rec.ReadCommerceGoalGrant(ctx, f)
+		require.Error(t, err)
+		ok, err = rec.ClaimCommerceGoalInvocation(ctx, third, grant)
+		require.Error(t, err)
+		require.False(t, ok)
+		require.Error(t, repo.ConfirmDirectModelSettlement(ctx, f.TenantID, f.InvocationID))
+	}
+	otherGrant := strings.Replace(raw, grant.Qualification, strings.Repeat("e", 64), 1)
+	require.NoError(t, dbrow().UpdateColumn("official_tariff_json", otherGrant).Error)
+	require.Error(t, repo.ConfirmDirectModelSettlement(ctx, f.TenantID, f.InvocationID), "a syntactically valid but different grant cannot claim this existing debit")
+	require.NoError(t, dbrow().UpdateColumn("official_tariff_json", raw).Error)
+	require.NoError(t, repo.ConfirmDirectModelSettlement(ctx, f.TenantID, f.InvocationID))
+	checkAcct(0, 40)
 }
 func TestCommerceGoalOwnedUsageNeverReservesPlatformPoints(t *testing.T) {
 	resource, native := openSQLiteStore(t), openSQLiteStore(t)
-	rec, repo, _, f := commerceFixture(t, resource, native)
+	rec, repo, _, f, grant := commerceFixture(t, resource, native)
 	f.BillingMode = aicapability.ModelUsageOnly
-	f.TaskBudget.MaxMicropoints = 0
+	grant.MaxMicropoints = 0
 	f.Currency = ""
 	f.OfficialTariff = aicapability.OfficialModelTariff{}
 	f.RoutingKey = aicapability.ScopedCommandID("um-", "owned", "org", "actor", "model")
 	f.PolicyVersion = "openai-text-v1"
-	acq, err := rec.ClaimInvocation(t.Context(), f)
+	acq, err := rec.ClaimCommerceGoalInvocation(t.Context(), f, grant)
 	require.True(t, acq)
 	require.NoError(t, err)
 	another := f
 	another.InvocationID = "owned-next"
-	ok, err := rec.ClaimInvocation(t.Context(), another)
+	ok, err := rec.ClaimCommerceGoalInvocation(t.Context(), another, grant)
 	require.False(t, ok)
 	require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendPending)
 	require.Error(t, repo.ReserveAIInvocationUsage(t.Context(), f.TenantID, f.MemberID, f.InvocationID, 20, f.StartedAt))
@@ -299,7 +360,7 @@ func TestCommerceGoalOwnedUsageNeverReservesPlatformPoints(t *testing.T) {
 	require.Zero(t, u.SettledMicropoints)
 	require.Zero(t, u.PlatformMicropoints)
 	require.Equal(t, []string{f.InvocationID}, u.ConfirmedIDs)
-	ok, err = rec.ClaimInvocation(t.Context(), another)
+	ok, err = rec.ClaimCommerceGoalInvocation(t.Context(), another, grant)
 	require.NoError(t, err)
 	require.True(t, ok)
 	var count int64
@@ -309,7 +370,7 @@ func TestCommerceGoalOwnedUsageNeverReservesPlatformPoints(t *testing.T) {
 
 func TestCommerceGoalFirstGrantRaceAndZeroSettlementPostgres(t *testing.T) {
 	resource, native := rejectionPostgresDatabases(t)
-	_, _, auth, f := commerceFixture(t, resource, native)
+	_, _, auth, f, grant := commerceFixture(t, resource, native)
 	f.SettlementVersion = aicapability.InvocationDirectSettlementV1
 	prepared := prepareCommerceDirect(t, native)
 	rec, err := aistore.NewDirectSettlementInvocationRecorder(prepared)
@@ -318,9 +379,8 @@ func TestCommerceGoalFirstGrantRaceAndZeroSettlementPostgres(t *testing.T) {
 	require.NoError(t, err)
 	rec.SetUsageSettler(repo)
 	x := f
-	b := *f.TaskBudget
+	b := grant
 	b.MaxMicropoints = 80
-	x.TaskBudget = &b
 	x.InvocationID = "competing-grant"
 	ctx := t.Context()
 	start := make(chan struct{})
@@ -331,7 +391,15 @@ func TestCommerceGoalFirstGrantRaceAndZeroSettlementPostgres(t *testing.T) {
 	}
 	results := make(chan claimResult, 2)
 	for _, v := range []aicapability.InvocationRecord{f, x} {
-		go func() { <-start; ok, err := rec.ClaimInvocation(ctx, v); results <- claimResult{v, ok, err} }()
+		g := grant
+		if v.InvocationID == x.InvocationID {
+			g = b
+		}
+		go func() {
+			<-start
+			ok, err := rec.ClaimCommerceGoalInvocation(ctx, v, g)
+			results <- claimResult{v, ok, err}
+		}()
 	}
 	close(start)
 	a, bad := <-results, <-results
