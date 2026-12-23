@@ -105,6 +105,7 @@ it.each([
         expect(card.queryByRole("button",{name:/刊登/})).not.toBeInTheDocument();
       }
       if(scenario==="historical binding")expect(screen.getByRole("button",{name:"查看刊登"})).toBeVisible();
+      if(!description||source().listingAdopted)expect(screen.queryByRole("button",{name:"消息操作"})).toBeNull();
       expect(fixture.request.mock.calls.some(([call])=>call.method==="POST")).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   }
@@ -4874,4 +4875,78 @@ it.each(["send","clear"] as const)("does not restore a count from a different la
   }
   await setLanguage("de-DE");
   expect(quantity()).toHaveValue("");
+});
+
+it.each(["full","stale","revoked","points","no count","original message","pending review","scope switch","unknown","no models","points source"])("checks current product gaps without implicitly sending or binding (%s)",async scenario=>{
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.permissions.push("workbench.collection.read","workbench.supply.read","workbench.supply.manage");
+  const subject={kind:"own_product",id:operationId,catalogVersion:"8",publicationId:"pub-8"};
+  const full=scenario==="full"||scenario==="no models";
+  if(scenario==="no models"){fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";fixture.context.aiWorkbenchExecutionReadiness="UNAVAILABLE";}
+  const facts={titlePresent:true,descriptionPresent:full,sellingPointCount:full?2:0};
+  const source="33333333-3333-4333-8333-333333333333";
+  let changed=false,release: (()=>void)|undefined,signal:AbortSignal|undefined;
+  const pendingProposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,goalSummary:"补齐描述",
+    humanReviewRequired:true,detailsAvailable:true,titleProfileReady:false,executionAuthorized:false,
+    taskSelection:{subject,capability:"product.content.localize",parameters:{description:true,targetLanguage:"en-US"}}};
+  fixture.request.mockImplementation(async({route,path,signal:readSignal})=>{
+    if(route==="subject-read"){
+      if(scenario==="scope switch"&&changed){signal=readSignal;await new Promise<void>(resolve=>{release=resolve;});}
+      if(scenario==="unknown")return {subject,productKey:"sku"};
+      if(scenario==="revoked"&&changed)throw new AIWorkbenchError("FORBIDDEN");
+      return {subject:changed&&scenario==="stale"?{...subject,catalogVersion:"9",publicationId:"pub-9"}:subject,productKey:"sku",contentFacts:facts};
+    }
+    if(route==="message-listing-read")return {bound:false};
+    if(route==="conversation-read")return {conversation:{...conversation,NextSequence:2,businessScope:{version:"workbench-scope-v1",kind:"general"}},before:"",
+      messages:[{ID:source,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"准备这个商品",CreatedAt:conversation.CreatedAt}],
+      proposals:scenario==="pending review"?[pendingProposal]:scenario==="points source"?[{...pendingProposal,
+        taskSelection:{...pendingProposal.taskSelection,subject:{...subject,catalogVersion:"7",publicationId:"pub-7"},parameters:{sellingPoints:true,targetLanguage:"en-US"}}}]:[],messageListingAvailable:true,nativeSellingPointsAvailable:scenario!=="no models",nativeDescriptionAvailable:scenario!=="no models"};
+    if(route==="message")return {state:"COMPLETE",sourceSequence:3,userMessageId:source};
+    throw new Error(route+" "+path);
+  });
+  const mounted=render(tree());if(scenario!=="no models")await openProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"选择我的商品"}));await screen.findByText(/版本 8/);if(scenario!=="no models")closeProductResources();
+  fireEvent.click(await screen.findByRole("button",{name:"检查并补齐商品资料"}));
+  const panel=within(await screen.findByRole("region",{name:"商品资料缺项"}));
+  if(scenario==="unknown"){
+    await panel.findByText("无法读取最新资料，不能判断缺项。");
+    expect(panel.queryByRole("button",{name:/补英文/})).toBeNull();
+    expect(fixture.request.mock.calls.filter(([r])=>r.method!=="GET")).toHaveLength(0);
+    return;
+  }
+  await panel.findByText("标题：保留已有内容");
+  expect(panel.queryByRole("button",{name:"补英文标题"})).toBeNull();
+  if(full){
+    expect(panel.getByText("资料已齐，无需生成。")).toBeVisible();
+    expect(panel.queryByRole("button",{name:/补英文/})).toBeNull();
+  }else if(scenario==="pending review"){
+    expect(panel.getByRole("button",{name:"补英文卖点"})).toBeDisabled();
+    expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toBeDisabled();
+    expect(panel.getByText(/先从原消息完成审核/)).toBeVisible();
+  }else if(scenario==="original message"||scenario==="points source"){
+    fireEvent.click(panel.getByRole("button",{name:"核对 Shopify 草稿"}));
+    const open=panel.getByRole("button",{name:"从所选消息进入核对"});
+    expect(open).toBeDisabled();fireEvent.change(panel.getByLabelText("记录所属消息"),{target:{value:source}});
+    expect(open).toBeEnabled();fireEvent.click(open);
+    await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.method==="GET"&&r.path.endsWith("/listing/messages/"+source))).toBe(true));
+  }else{
+    fireEvent.click(panel.getByRole("button",{name:"补英文卖点"}));
+    const count=screen.getByRole("textbox",{name:"卖点条数（必填）"});
+    const send=screen.getByRole("button",{name:"发送消息"});
+    expect(send).toBeDisabled();
+    if(scenario!=="no count"){
+      fireEvent.change(count,{target:{value:"2"}});await waitFor(()=>expect(send).toBeEnabled());changed=true;fireEvent.click(send);
+      if(scenario==="points"){
+        await waitFor(()=>expect(fixture.request.mock.calls.filter(([r])=>r.route==="message")).toHaveLength(1));
+        expect(fixture.request.mock.calls.find(([r])=>r.route==="message")?.[0].body).toMatchObject({requestedSellingPointsCount:2,taskSelection:{subject,parameters:{sellingPoints:true,targetLanguage:"en-US"}}});
+        return;
+      }
+      if(scenario==="scope switch"){
+        await waitFor(()=>expect(release).toBeDefined());
+        fixture.context.effectiveMemberId="other-member";mounted.rerender(tree());
+        expect(signal?.aborted).toBe(true);await act(async()=>release?.());
+      }else await screen.findByText(/本次未发送/);
+    }
+  }
+  expect(fixture.request.mock.calls.filter(([r])=>r.method!=="GET")).toHaveLength(0);
 });

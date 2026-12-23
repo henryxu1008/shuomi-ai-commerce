@@ -547,7 +547,9 @@ export const aiResponseSchemas = {
  "task-cockpit-metrics": taskMetrics,
  "scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
  "task-scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
- "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128)}),
+ "subject-read":z.strictObject({subject:aiTaskSubject,productKey:z.string().min(1).max(128),
+   contentFacts:z.strictObject({titlePresent:z.boolean(),descriptionPresent:z.boolean(),sellingPointCount:z.number().int().nonnegative().safe()}).optional(),
+ }).refine(read=>read.subject.kind==="own_product" || read.contentFacts===undefined),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
     "conversation-create": z.object({ conversation, replay: z.boolean() }),
     "shop-title-receipts": z.strictObject({
