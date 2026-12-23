@@ -41,7 +41,7 @@ func goalImageChoices(inv asset.ImageSetInventory, pick asset.ImageSetChoice) ([
 		}
 	}
 	for _, prior := range inv.Assets {
-		if prior.Role == asset.RoleMain || prior.ID == "" || inv.ApprovalActionID == "" || len(picks) >= 40 {
+		if prior.Role == asset.RoleMain || prior.ID == "" || inv.ApprovalActionID == "" || len(picks) >= asset.MaxApprovedImages {
 			return nil, aiworkbench.ErrProposalStale
 		}
 		pos := asset.ImagePresentation{Group: "carousel", Order: next}

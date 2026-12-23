@@ -1,11 +1,26 @@
 import {createHash} from "node:crypto";
 import {encode} from "@auth/core/jwt";
 import {expect,test} from "@playwright/test";
+import {goalImageView} from "../src/lib/contracts/listing-goal-image";
+import managedChooseBody from "./fixtures/listing-goal-managed-choose.json";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"requires isolated synthetic UI");
 for(const width of [1440,390])test("original Shopify goal chooses once, restores the exact user's child and binds current draft at "+width+"px",async({page,context,baseURL})=>{
   const origin=baseURL!,at="2026-12-23T09:00:00Z",id=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
-  const conv=id(1),root=id(2),other=id(3),child=id(4),shop=id(5),product=id(6),batch=id(7);
+  // Raw choose body captured through the Go handler, PostgreSQL and ManagedOriginals;
+  // consume the exact option, source identity, private URL and label without filling in defaults.
+  const captured=goalImageView.parse(managedChooseBody);
+  expect(captured).toEqual(managedChooseBody);
+  if(captured.state!=="choose")throw Error("Managed upload fixture did not return choose");
+  const source=captured.originals.find(o=>o.url.startsWith("/api/workbench/collections/items/"));
+  const option=captured.options[0];
+  if(!source||!option)throw Error("The captured upload or authorized edit option is missing");
+  expect(source.label).toMatch(/^商品原图 [1-9]\d*$/);
+  const privateOriginal=new URL(source.url,origin);
+  const product=privateOriginal.pathname.split("/")[5];
+  expect(privateOriginal.pathname).toBe(`/api/workbench/collections/items/${product}/images/originals/${source.id}`);
+  expect(privateOriginal.searchParams.get("effectiveCatalogVersion")).toBe(String(captured.itemVersion));
+  const conv=id(1),root=id(2),other=id(3),child=id(4),shop=id(5),batch=id(7);
   const path="/api/workbench/chat/conversations/"+conv,goal=path+"/listing/goals/"+root+"/selection",listing=path+"/listing/messages/"+root;
   const name="shuomi."+createHash("sha256").update(JSON.stringify([origin,"https://chat-compose.invalid","chat-compose-fixture"])).digest("hex").slice(0,32)+".session-token";
   await context.addCookies([{name,value:await encode({secret,salt:name,maxAge:600,token:{accessToken:"fixture",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}}),url:origin,httpOnly:true,sameSite:"Lax"}]);
@@ -18,21 +33,23 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
   const imagePath=path+"/listing/goals/"+root+"/image/",hash="a".repeat(64),quoteDigest="b".repeat(64);
   let imageState:"choose"|"blocked"|"unknown"|"quote"|"processing"|"review"|"approved"="choose";
   let enterprisePrice=false,originalsAllowed=true,modelsAllowed=true,previewLoads=true,imageReads=0,previewRevision=1;
-  const originalId=id(9),privateOriginal="/api/workbench/collections/items/"+product+"/images/originals/"+originalId;
+  let managedReads=0,staleSubject=false;
   const imageWrites:string[]=[];
   const quoteIdentity={runId:id(8),planRevision:1,planDigest:hash,quoteDigest};
   const reviewIdentity={runId:id(8),planRevision:1,resultDigest:hash,assetId:"verified-output",slotId:"identity-1",attempt:1,
     actionId:id(0),expectedHead:{action_id:"",payload_hash:""},selectionDigest:quoteDigest};
-  const imageView=()=>({state:imageState,itemVersion:version,
-    ...(imageState==="choose"?{originals:originalsAllowed?[{id:originalId,label:"商品正面",url:privateOriginal+"?publicationId=pub-1&originalCatalogVersion=1&effectiveCatalogVersion=2"}]:[],options:modelsAllowed?[{id:hash,label:"合成参考图编辑"}]:[]}:{}),
+  const imageView=()=>imageState==="choose"?originalsAllowed&&modelsAllowed?managedChooseBody:
+    {...captured,originals:originalsAllowed?captured.originals:[],options:modelsAllowed?captured.options:[]}:
+    ({state:imageState,itemVersion:version,
     ...(imageState==="blocked"?{reason:"没有授权的参考图编辑配置。"}:{}),
-    ...(imageState==="quote"?{quote:{...quoteIdentity,maxPoints:enterprisePrice?0:1250000,images:1,unit:enterprisePrice?"provider-image-count-v1":"ai-micropoint-v1",providerLabel:"合成参考图编辑"}}:{}),
+    ...(imageState==="quote"?{quote:{...quoteIdentity,maxPoints:enterprisePrice?0:1250000,images:1,unit:enterprisePrice?"provider-image-count-v1":"ai-micropoint-v1",providerLabel:option.label}}:{}),
     ...(imageState==="review"?{review:{...reviewIdentity,attempt:previewRevision,resultDigest:previewRevision===1?hash:quoteDigest,itemVersion:version,url:origin+"/ui-fixture/result.png?rev="+previewRevision}}:{})});
   await context.route("**/*",route=>{
     const req=route.request(),url=new URL(req.url()),p=url.pathname;
     if(url.origin!==origin)return route.abort();
-    if(p===privateOriginal||p.startsWith("/ui-fixture/")){
-      if(p===privateOriginal){expect(req.headers()["x-expected-user-id"]).toBe("user");expect(req.headers()["x-expected-organization-id"]).toBe("org");}
+    if(p===privateOriginal.pathname||p.startsWith("/ui-fixture/")){
+      if(p===privateOriginal.pathname){expect(req.method()).toBe("GET");expect(url.href).toBe(privateOriginal.href);
+        expect(req.headers()["x-expected-user-id"]).toBe("user");expect(req.headers()["x-expected-organization-id"]).toBe("org");managedReads++;}
       if(p.endsWith("result.png")&&!previewLoads)return route.fulfill({status:404});
       return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2UAAAAASUVORK5CYII=","base64")});
     }
@@ -45,14 +62,14 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
         const action=p.slice(imagePath.length);expect(req.headers()["idempotency-key"]).toMatch(/^[a-f0-9-]{36}$/);
         imageWrites.push(action);
         if(action==="prepare"&&imageState==="choose"){
-          expect(body).toEqual({itemVersion:2,originalId,optionId:hash});imageState="quote";
+          expect(body).toEqual({itemVersion:captured.itemVersion,originalId:source.id,optionId:option.id});imageState="quote";
           return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(imageView());
         }
         if(action==="confirm"&&imageState==="quote"&&!enterprisePrice){
-          expect(body).toEqual({itemVersion:2,...quoteIdentity});imageState=width===390?"unknown":"processing";return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(imageView());
+          expect(body).toEqual({itemVersion:captured.itemVersion,...quoteIdentity});imageState=width===390?"unknown":"processing";return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(imageView());
         }
         if(action==="approve"&&imageState==="review"){
-          expect(body).toEqual({itemVersion:2,...reviewIdentity,attempt:previewRevision,resultDigest:previewRevision===1?hash:quoteDigest});expect(req.headers()["idempotency-key"]).toBe(reviewIdentity.actionId);
+          expect(body).toEqual({itemVersion:captured.itemVersion,...reviewIdentity,attempt:previewRevision,resultDigest:previewRevision===1?hash:quoteDigest});expect(req.headers()["idempotency-key"]).toBe(reviewIdentity.actionId);
           imageState="approved";image=true;return json(imageView());
         }
         return json({code:"UNEXPECTED_WRITE"},409);
@@ -61,7 +78,7 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
       if(p===goal&&!selected){expect(body).toEqual({itemId:product,storeId:shop});selected=true;return width===390?json({code:"OUTCOME_UNKNOWN"},503):json(selection());}
       if(p===path+"/messages"&&!submitted){expect(body).toMatchObject({completeMissing:true,listingGoalMessageId:root,taskSelection:{subject:{kind:"own_product",id:product,catalogVersion:"1"},parameters:{targetLanguage:"en-US",description:true}}});
         submitted=true;work="outstanding";return json({state:"COMPLETE",userMessageId:child,sourceSequence:4});}
-      if(p===listing&&!bound){expect(body).toEqual({itemId:product,storeId:shop,goalItemVersion:2});bound=true;return json(record());}
+      if(p===listing&&!bound){expect(body).toEqual({itemId:product,storeId:shop,goalItemVersion:captured.itemVersion});bound=true;return json(record());}
       return json({code:"UNEXPECTED_WRITE"},409);
     }
     if(p===imagePath+"status"){imageReads++;return json(imageView());}
@@ -76,7 +93,7 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
     if(p==="/api/workbench/stores")return json({items:permission?[{id:shop,name:"合成测试店",platform:"shopify",region:"US",externalStoreId:"",recordStatus:"active",serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"connected",version:1,createdAt:at,updatedAt:at}]:[],pagination:{page:1,pageSize:100,total:permission?1:0}});
     if(p==="/api/workbench/collections/batches")return json({items:[{id:batch,name:"商品测试",kind:"own",revision:1,count:1,supplyTransferSupported:true,createdAt:at}],total:1});
     if(p==="/api/workbench/collections/batches/"+batch+"/items")return json({items:[{id:product,batchId:batch,revision:1,createdAt:at,title:"Fixture tray",source:{productKey:"TRAY",publicationId:"pub",version:"1",kind:"own"}}],total:1});
-    if(p==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:{kind:"own_product",id:product,publicationId:"pub-"+version,catalogVersion:String(version)},productKey:"TRAY",gapWorkState:work,contentFacts:{titlePresent:true,descriptionPresent:full,sellingPointCount:0}});
+    if(p==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:{kind:"own_product",id:product,publicationId:"pub-"+version,catalogVersion:String(staleSubject?version+1:version)},productKey:"TRAY",gapWorkState:work,contentFacts:{titlePresent:true,descriptionPresent:full,sellingPointCount:0}});
     return json({code:"NOT_FOUND"},404);
   });
   await page.goto("/workbench/ai/chat/"+conv);
@@ -115,11 +132,13 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
   await expect(panel.getByRole("button",{name:"查看第 4 条消息的任务"})).toBeVisible();
   await expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toHaveCount(0);
   // Synthetic approval/version change in the adapter, not a claim to have contacted a model or Shopify.
-  full=true;version=2;work="clear";permission=false;await page.reload();
+  full=true;version=captured.itemVersion;work="clear";permission=false;await page.reload();
   await expect(panel.getByText(/无法核实商品当前版本或店铺授权/)).toBeVisible();
   readable=false;await page.reload();await expect(panel.getByText(/无法核实这条消息的原计划/)).toBeVisible();
   expect(writes).toHaveLength(2);
-  readable=true;permission=true;image=false;await page.reload();await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();await expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toHaveCount(0);
+  readable=true;permission=true;image=false;staleSubject=true;await page.reload();
+  await expect(panel.getByText(/无法核实商品当前版本或店铺授权/)).toBeVisible();expect(imageReads).toBe(0);
+  staleSubject=false;await page.reload();await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();await expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toHaveCount(0);
   const images=panel.getByRole("region",{name:"商品主图"}),check=images.getByRole("button",{name:"核对主图原记录"});
   const prepare=images.getByRole("button",{name:"查看一张主图的报价"}),confirm=images.getByRole("button",{name:"确认费用并处理主图"}),approve=images.getByRole("button",{name:"采用为商品主图"});
   await expect(prepare).toBeDisabled();expect(imageWrites).toEqual([]);
@@ -127,8 +146,14 @@ for(const width of [1440,390])test("original Shopify goal chooses once, restores
   originalsAllowed=true;modelsAllowed=false;await check.click();await expect(images.getByText(/没有可用的参考图编辑模型/)).toBeVisible();
   modelsAllowed=true;imageState="blocked";await check.click();await expect(images.getByText("没有授权的参考图编辑配置。")).toBeVisible();await expect(prepare).toHaveCount(0);
   imageState="unknown";await page.reload();await expect(images.getByText(/只核对原记录，不会重新生成/)).toBeVisible();expect(imageWrites).toEqual([]);
-  imageState="choose";await check.click();await images.getByLabel("选择原图").selectOption(originalId);await images.getByLabel("参考图编辑模型").selectOption(hash);
-  await expect(images.getByRole("img",{name:"原图：商品正面"})).toBeVisible();
+  imageState="choose";await check.click();await images.getByLabel("选择原图").selectOption({label:source.label});
+  await expect(images.getByLabel("选择原图")).toHaveValue(source.id);
+  await images.getByLabel("参考图编辑模型").selectOption({label:option.label});
+  await expect(images.getByLabel("参考图编辑模型")).toHaveValue(option.id);
+  const originalPreview=images.getByRole("img",{name:"原图："+source.label});
+  await expect(originalPreview).toBeVisible();
+  await expect.poll(()=>originalPreview.evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect(managedReads).toBeGreaterThan(0);
   await prepare.click();if(width===390)await expect(images.getByText(/暂时无法确认结果/)).toBeVisible();
   await page.reload();await expect(images.getByText(/最多扣 1.25 点/)).toBeVisible();expect(imageWrites).toEqual(["prepare"]);
   enterprisePrice=true;await check.click();await expect(images.getByText(/1 张不是金额上限/)).toBeVisible();await expect(confirm).toHaveCount(0);

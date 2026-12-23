@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 )
 
@@ -38,5 +40,19 @@ func TestGoalImagePreservesIndependentColorAndDetailOrders(t *testing.T) {
 	choices, e := goalImageChoices(inv, asset.ImageSetChoice{Kind: "generated", Presentation: *p("carousel", 1, "")})
 	if e != nil || choices[1].Presentation.Order != 3 || choices[2].Presentation.Order != 1 || choices[3].Presentation.Order != 1 || choices[4].Presentation.Order != 2 {
 		t.Fatal(choices, e)
+	}
+}
+
+func TestGoalImageDisplaysOriginalProductPositionsWithoutMutatingCatalog(t *testing.T) {
+	managed := imageagent.ManagedProductOriginal("private-upload", strings.Repeat("b", 64), 160, 200)
+	plain := imageagent.AuthorizedAsset{ID: "public-image", Type: imageagent.AuthorizedAssetSource, DisplayURL: "https://cdn.example.test/s.png", Label: "商品原始素材"}
+	s := imageagent.ImageSetPreparation{Catalog: imageagent.AssetCatalog{Assets: []imageagent.AuthorizedAsset{plain, managed}}, Source: imageagent.ImageSourceBinding{ContextKind: imageagent.ImageSourceOwnProduct, OperationID: "item", OriginalVersion: 1, EffectiveVersion: 1, OriginalPublicationID: "pub"}, OriginalPositions: map[string]int{plain.ID: 3, managed.ID: 1}}
+	before := goalOriginalDigest(managed)
+	rows := goalImageOriginalOptions(s)
+	if len(rows) != 2 || rows[0]["id"] != managed.ID || rows[0]["label"] != "商品原图 1" || rows[0]["url"] != imageSetOriginalDisplay(s.Source, managed) || rows[1]["id"] != plain.ID || rows[1]["label"] != "商品原图 3" || rows[1]["url"] != plain.DisplayURL {
+		t.Fatal(rows)
+	}
+	if s.Catalog.Assets[0].ID != plain.ID || s.Catalog.Assets[1].Label != "" || goalOriginalDigest(s.Catalog.Assets[1]) != before {
+		t.Fatal("display changed frozen original")
 	}
 }

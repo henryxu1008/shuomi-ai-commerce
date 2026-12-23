@@ -101,7 +101,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})

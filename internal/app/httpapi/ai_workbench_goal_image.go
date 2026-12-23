@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )
 
@@ -48,12 +50,18 @@ func goalImageUnknown(key string) gin.H {
 	return gin.H{"state": "unknown", "requestKey": key, "reason": "请求已记录，暂未读到确定结果。请刷新查看，不要重复提交。"}
 }
 func (a *aiWorkbenchApplication) goalImageRequest(c *gin.Context, ctx context.Context, r goalImageRoot, action string) (gin.H, error) {
-	approved, err := a.goalMainApproved(ctx, r.owner, r.facts)
+	approved, full, err := a.goalMainImageInventory(ctx, r.owner, r.facts)
 	if err != nil {
 		return nil, err
 	}
 	if approved && action == "status" {
 		return gin.H{"state": "approved"}, nil
+	}
+	if !approved && full {
+		if action == "status" {
+			return goalImageBlocked(fmt.Sprintf("该商品已批准 %d 张图片，未留主图位置。请先在商品图片中调整已采用的图片，再回来处理主图。", asset.MaxApprovedImages)), nil
+		}
+		return nil, aiworkbench.ErrProposalStale
 	}
 	img := a.messageListings.contentImages
 	if !a.messageListings.goalImages || img == nil || img.executionDisabled || img.readSources == nil || img.service == nil || img.runs() == nil || img.capacity == nil || img.selections == nil || img.inventories == nil || img.approvals == nil || img.quotes == nil {
@@ -227,26 +235,40 @@ func (a *aiWorkbenchApplication) checkImageBeforeWrite(ctx context.Context, r go
 	if !r.current(n) {
 		return aiworkbench.ErrProposalStale
 	}
-	yes, e := a.goalMainApproved(fresh, r.owner, n.facts)
+	yes, full, e := a.goalMainImageInventory(fresh, r.owner, n.facts)
 	if e != nil {
 		return e
 	}
-	if yes {
+	if yes || full {
 		return aiworkbench.ErrProposalStale
 	}
 	return nil
 }
+
+// The original's ID and URL remain the owner's. Private uploads intentionally
+// have no label or public URL; similar-looking originals must stay distinguishable.
+func goalImageOriginalOptions(src imageagent.ImageSetPreparation) []gin.H {
+	var originals []gin.H
+	for _, o := range imageSetOrderedOriginals(src) {
+		if o.Type != imageagent.AuthorizedAssetSource {
+			continue
+		}
+		label := fmt.Sprintf("备选原图 %d", len(originals)+1)
+		if pos := src.OriginalPositions[o.ID]; pos > 0 {
+			label = fmt.Sprintf("商品原图 %d", pos)
+		}
+		originals = append(originals, gin.H{"id": o.ID, "url": imageSetOriginalDisplay(src.Source, o), "label": label})
+	}
+	return originals
+}
+
 func (r goalImageRoot) imageOptions(ctx context.Context, img *fullImageApplication) (gin.H, error) {
 	src, err := r.source(ctx, img, imageagent.ImageSourceOwnProduct, r.goal.ItemID)
 	if err != nil {
 		return nil, err
 	}
-	var originals, options []gin.H
-	for _, o := range src.Catalog.Assets {
-		if o.Type == imageagent.AuthorizedAssetSource {
-			originals = append(originals, gin.H{"id": o.ID, "url": imageSetOriginalDisplay(src.Source, o), "label": o.Label})
-		}
-	}
+	var options []gin.H
+	originals := goalImageOriginalOptions(src)
 	if len(originals) == 0 {
 		return goalImageBlocked("这件商品还没有可编辑的已授权原图。"), nil
 	}

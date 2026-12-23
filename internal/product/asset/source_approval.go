@@ -123,7 +123,7 @@ func NewSourceApprovalService(selections SourceSelectionReader, repository Repos
 	return &SourceApprovalService{selections: selections, repository: repository, approvals: approvals}, nil
 }
 func (s *SourceApprovalService) Approve(ctx context.Context, input SourceApprovalCommand) (ApprovalReceipt, error) {
-	if ctx == nil || !validIdentityPart(input.ActionID) || len(input.Images)+len(input.Approved) < 1 || len(input.Images)+len(input.Approved) > 40 || !validIdentityPart(input.Selection.ItemID) || !validIdentityPart(input.Selection.OriginalPublicationID) || input.Selection.OriginalSnapshotVersion == 0 || input.Selection.EffectiveCatalogVersion == 0 || !validIdentityPart(input.Selection.TargetPlatform) {
+	if ctx == nil || !validIdentityPart(input.ActionID) || len(input.Images)+len(input.Approved) < 1 || len(input.Images)+len(input.Approved) > MaxApprovedImages || !validIdentityPart(input.Selection.ItemID) || !validIdentityPart(input.Selection.OriginalPublicationID) || input.Selection.OriginalSnapshotVersion == 0 || input.Selection.EffectiveCatalogVersion == 0 || !validIdentityPart(input.Selection.TargetPlatform) {
 		return ApprovalReceipt{}, ErrInvalidApproval
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)

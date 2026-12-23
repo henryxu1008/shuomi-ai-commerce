@@ -190,6 +190,12 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 		require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", path+"status", "", nil, 200), &v))
 		return v
 	}
+	if strings.Contains(t.Name(), "/capacity/image-edit/") {
+		f.checkGoalImageCapacity(t, s, path, item, detail.Item.Source, read, transport, allowedURL, func() {
+			finishGoalEditWorker(t, f.ctx, transport, repo, f.ownerDB, objects, original, selections)
+		})
+		return
+	}
 	state := read()
 	require.Equal(t, "choose", state.State, state.Reason)
 	require.NotEmpty(t, state.Originals)
@@ -384,6 +390,8 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 	require.EqualValues(t, 1, n)
 	require.NoError(t, f.ownerDB.Table("listing_preparations").Where("source_batch_id = ?", batch.ID).Count(&n).Error)
 	require.EqualValues(t, 1, n)
+
+	t.Run("managed-choose-contract", func(t *testing.T) { f.checkManagedGoalImageContract(t, a, s, own, readers, original) })
 
 }
 func mustEncodeGoalFixture(t *testing.T, v any) []byte {

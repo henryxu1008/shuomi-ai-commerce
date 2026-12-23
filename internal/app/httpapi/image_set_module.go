@@ -102,6 +102,18 @@ func fullImageMemberTemplate(template agentconfig.SetTemplate) agentconfig.SetTe
 	return template
 }
 
+// Catalog order is canonical for its digest, not the product's gallery order.
+func imageSetOrderedOriginals(source imageagent.ImageSetPreparation) []imageagent.AuthorizedAsset {
+	ordered := source.Catalog.Assets
+	if len(source.OriginalPositions) != 0 {
+		ordered = slices.Clone(ordered)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return source.OriginalPositions[ordered[i].ID] < source.OriginalPositions[ordered[j].ID]
+		})
+	}
+	return ordered
+}
+
 func imageSetOriginalDisplay(source imageagent.ImageSourceBinding, original imageagent.AuthorizedAsset) string {
 	if original.ManagedProductOriginalDigest() == "" {
 		return original.DisplayURL
@@ -431,14 +443,7 @@ func (m fullImageModule) handle(c *gin.Context, kind imageagent.ImageSourceConte
 			writeFullImageError(c, imageagent.ErrRunNotFound, false)
 			return
 		}
-		ordered := source.Catalog.Assets
-		if len(source.OriginalPositions) != 0 {
-			// The asset catalog is sorted by ID for its digest; presentation follows the product gallery.
-			ordered = slices.Clone(ordered)
-			sort.SliceStable(ordered, func(i, j int) bool {
-				return source.OriginalPositions[ordered[i].ID] < source.OriginalPositions[ordered[j].ID]
-			})
-		}
+		ordered := imageSetOrderedOriginals(source)
 		originals := make([]gin.H, 0, len(ordered))
 		for _, original := range ordered {
 			row := gin.H{"id": original.ID, "displayUrl": imageSetOriginalDisplay(source.Source, original), "width": original.Width, "height": original.Height}
