@@ -71,7 +71,9 @@ it("retains the original review command on UNKNOWN and permits only same-key exp
 it("archives the exact rejected translation before allowing an explicit new confirmation",async()=>{
  render(<ImageTextCopy {...base} onChange={vi.fn()}/>);
  fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"reviewed"}});
- fireEvent.click(await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"}));
+ const translate=await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"});
+ await waitFor(()=>expect(translate).toBeEnabled());
+ fireEvent.click(translate);
  await waitFor(()=>expect(f.panel).toHaveBeenCalled());
  const start={expectedModeRevision:"0",targetPlatform:"product",manualReviewOnly:true,contentSelection:{targetLanguage:"en",title:true,sellingPoints:true}};
  await act(async()=>f.panel.mock.lastCall![0].imageTranslation.persist(p.proposal_id,start));
@@ -226,7 +228,9 @@ it("does not retry or show a stale read if the pending request changes in flight
 it("does not replace or clear a concurrent translation request",async()=>{
  render(<ImageTextCopy {...base} onChange={vi.fn()}/>);
  fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"reviewed"}});
- fireEvent.click(await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"}));
+ const translate=await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"});
+ await waitFor(()=>expect(translate).toBeEnabled());
+ fireEvent.click(translate);
  await waitFor(()=>expect(f.panel).toHaveBeenCalled());
  const start={expectedModeRevision:"0",targetPlatform:"product",manualReviewOnly:true,contentSelection:{targetLanguage:"en",title:true,sellingPoints:true}};
  const get=()=>f.panel.mock.lastCall![0].imageTranslation;
