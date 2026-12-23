@@ -70,6 +70,13 @@ func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope,
 			return unavailable(write.Error)
 		}
 		if write.RowsAffected == 1 {
+			// Only a new binding is subject to the origin rule. An existing
+			// receipt remains replayable; denial rolls back this transaction.
+			if selection.TaskID == "" {
+				if err := checkManualListingOrigin(tx, scope, conversation, message); err != nil {
+					return err
+				}
+			}
 			created = true
 			result = aiworkbench.MessageListingBinding{MessageID: message, RequestKey: key, Selection: selection}
 			return nil
@@ -88,6 +95,27 @@ func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope,
 		return nil
 	})
 	return result, created && err == nil, err
+}
+
+// A new manual binding cannot reinterpret a stale or unapplied own-product
+// title/description proposal as ordinary chat. Other fields, including
+// Catalog-only selling points, do not grant or require listing provenance.
+func checkManualListingOrigin(tx *gorm.DB, scope aiworkbench.Scope, conversation, message string) error {
+	var parents []proposalRow
+	err := tx.Table("ai_workbench.execution_proposals").Select("content_selection").
+		Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND source_user_message_id=? AND kind=? AND context_kind='own_product'",
+			scope.OrganizationID, scope.ActorID, conversation, message, aiworkbench.ContentTaskKind).
+		Find(&parents).Error
+	if err != nil {
+		return unavailable(err)
+	}
+	for _, parent := range parents {
+		fields := parent.ContentSelection
+		if fields != nil && (fields.TitleOnly() || fields.DescriptionOnly()) {
+			return aiworkbench.ErrProposalStale
+		}
+	}
+	return nil
 }
 
 func (s *Store) FreezeMessageListingStage(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, stage aiworkbench.MessageListingStage) (aiworkbench.MessageListingStage, bool, error) {

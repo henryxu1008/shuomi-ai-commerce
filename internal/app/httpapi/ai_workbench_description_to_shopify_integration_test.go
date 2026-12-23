@@ -1,27 +1,38 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
-func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *httptest.Server, conversation, proposal, task, item, reviewID string, accepted review.View) {
+func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *httptest.Server, conversation, proposal, task string, selected aiworkbench.Subject, reviewID string, accepted review.View) {
 	t.Helper()
+	item := selected.ID
 	chat := workbenchChatBase + "/" + conversation
 	call := func(method, path, key string, body any, status int) []byte {
 		t.Helper()
@@ -76,6 +87,10 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	}
 	bind := bindMessageListingInput{ItemID: item, StoreID: f.shop.binding.StoreID, TaskID: task, ProposalID: proposal}
 	checkProjection("", nil)
+	// Omitting the proposal/task pair cannot downgrade a pending adopted
+	// source into a new independent manual selection.
+	manual := bindMessageListingInput{ItemID: item, StoreID: bind.StoreID}
+	call("POST", path, uuid.NewString(), manual, 409)
 	// Even an accepted but not applied Review provides no bind grant.
 	status, response, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), mustDescriptionBindJSON(t, bind))
 	require.NoError(t, err)
@@ -86,7 +101,8 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	require.Empty(t, detail.Product.Description)
 	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
 	require.NotNil(t, applied.Receipt)
-	require.Equal(t, detail.Item.Source.Version+1, applied.Receipt.ProductVersion)
+	require.Equal(t, selected.CatalogVersion, fmt.Sprint(applied.Receipt.ProductVersion-1))
+	require.NotEqual(t, selected.PublicationID, applied.Receipt.PublicationID)
 	head, err := f.snapshots.GetCurrentSnapshot(f.ctx, catalog.SnapshotIdentity{TenantID: "B", ProductKey: detail.Item.Source.ProductKey})
 	require.NoError(t, err)
 	require.Equal(t, oldTitle, head.Snapshot.Title)
@@ -98,6 +114,10 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 
 	usage := f.firstDraftUsageBeforeListing(t)
 	f.revocation.denied.Store(true)
+	denied, raw, readErr := acquisitionHTTPRequest(server, "GET", workbenchSubjectBase+"/own_product/"+item, "admin", "B", "", "")
+	require.NoError(t, readErr)
+	require.Contains(t, []int{403, 404, 503}, denied, string(raw))
+	require.NotContains(t, string(raw), "contentFacts")
 	checkProjection("", nil)
 	status, response, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), mustDescriptionBindJSON(t, bind))
 	require.NoError(t, err)
@@ -122,6 +142,22 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	require.Len(t, sourceView.Images, 2)
 	require.Equal(t, detail.Product.Images[0].URL, sourceView.Images[0].URL)
 	require.Equal(t, detail.Product.Images[1].URL, sourceView.Images[1].URL)
+	if strings.Contains(t.Name(), "/complete-gaps/") {
+		// An approved selection for r1 is not approval for the reviewed r3.
+		v := fmt.Sprint(detail.Item.Source.Version)
+		call("POST", listinghttp.ListingBasePath+"/images/approve", uuid.NewString(), map[string]any{
+			"selection": map[string]any{"itemId": transferred.SourceID, "originalPublicationId": detail.Item.Source.PublicationID, "originalSnapshotVersion": v, "effectiveCatalogVersion": v, "targetPlatform": "product"},
+			"images":    []asset.SourceImageChoice{{ID: sourceView.Images[1].ID, Role: asset.RoleMain}},
+		}, 200)
+		scope := asset.InventoryScope{TenantID: "B", ProductKey: detail.Item.Source.ProductKey, TargetPlatform: "product", SourceSnapshotVersion: detail.Item.Source.Version}
+		original, err := f.listing.Assets.GetApprovedInventory(f.ctx, scope)
+		require.NoError(t, err)
+		require.Len(t, original.Assets, 1)
+		require.Equal(t, sourceView.Images[1].URL, original.Assets[0].URL)
+		scope.SourceSnapshotVersion = applied.Receipt.ProductVersion
+		_, err = f.listing.Assets.GetApprovedInventory(f.ctx, scope)
+		require.ErrorIs(t, err, asset.ErrApprovedAssetsNotReady)
+	}
 	call("POST", listinghttp.ListingBasePath+"/images/approve", uuid.NewString(), map[string]any{
 		"selection": map[string]any{"itemId": transferred.SourceID, "originalPublicationId": detail.Item.Source.PublicationID, "originalSnapshotVersion": fmt.Sprint(detail.Item.Source.Version), "effectiveCatalogVersion": fmt.Sprint(applied.Receipt.ProductVersion), "applyReceiptId": reviewID, "targetPlatform": "product"},
 		"images":    []asset.SourceImageChoice{{ID: sourceView.Images[0].ID, Role: asset.RoleMain}, {ID: sourceView.Images[1].ID, Role: asset.RoleGallery}},
@@ -193,6 +229,20 @@ func (f *titleToShopifyFixture) checkDescriptionListing(t *testing.T, server *ht
 	require.Len(t, sent.Files, 2)
 	require.Equal(t, detail.Product.Images[0].URL, sent.Files[0].OriginalSource)
 	require.Equal(t, detail.Product.Images[1].URL, sent.Files[1].OriginalSource)
+	if strings.Contains(t.Name(), "/complete-gaps/") {
+		require.EqualValues(t, 3, head.Version)
+		require.Equal(t, []string{"Holds 600 mL.", "Stainless steel material"}, head.Snapshot.SellingPoints)
+		for _, point := range head.Snapshot.SellingPoints {
+			require.NotContains(t, sent.DescriptionHTML, point, "Shopify must not synthesize extra claims from Catalog selling points")
+		}
+		// Reopening the now-complete subject is a read, not a new generation,
+		// store operation, payment, or listing. Both reads resolve the same r3.
+		for range 2 {
+			current := readGapSubject(t, server, item, true, 2)
+			require.Equal(t, applied.Receipt.PublicationID, current.PublicationID)
+			require.Equal(t, "3", current.CatalogVersion)
+		}
+	}
 	require.Equal(t, usage, firstDraftUsage(t, f.ownerDB, "B"))
 	require.Zero(t, f.shop.publishes+f.shop.activates)
 }
@@ -202,4 +252,159 @@ func mustDescriptionBindJSON(t *testing.T, bind bindMessageListingInput) string 
 	raw, err := json.Marshal(bind)
 	require.NoError(t, err)
 	return string(raw)
+}
+
+// The second field selection comes from the subject read after the first
+// Review.Apply, not from an in-memory increment or a directly seeded product.
+func completeSellingPointGap(t *testing.T, server *httptest.Server, conversation string, selected aiworkbench.TaskSelection, db *gorm.DB, calls, plans *atomic.Int32) aiworkbench.Subject {
+	t.Helper()
+	chat := workbenchChatBase + "/" + conversation
+	call := func(method, path, key string, body any, status int) []byte {
+		t.Helper()
+		return titleListingHTTP(t, server, method, path, key, body, status)
+	}
+	beforeCalls, beforePlans := calls.Load(), plans.Load()
+	ledger := snapshotOwnedChannelPointLedger(t, db)
+	r1 := readGapSubject(t, server, selected.Subject.ID, false, 0)
+	require.Equal(t, selected.Subject, r1)
+	require.Equal(t, "1", r1.CatalogVersion)
+	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", SellingPoints: true}
+	count := 2
+	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, RequestedSellingPointsCount: &count}
+	var plan struct {
+		ProposalID string
+		Proposal   workbenchProposalCard
+	}
+	require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), body, 200), &plan))
+	require.NotEmpty(t, plan.ProposalID)
+	require.Equal(t, count, plan.Proposal.SellingPointsCount)
+	require.Equal(t, beforeCalls, calls.Load())
+	require.Equal(t, beforePlans, plans.Load())
+	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+	var confirmed, reviewed struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(call("POST", chat+"/proposals/"+plan.ProposalID+"/confirm", uuid.NewString(), nil, 200), &confirmed))
+	require.True(t, confirmed.Task.CanReview, confirmed.Task.Reason)
+	require.NoError(t, json.Unmarshal(call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), nil, 200), &reviewed))
+	reviewPath := titleBasePath + "/" + reviewed.Task.ReviewID
+	before := titleCall(t, server, "GET", reviewPath, "admin", "B", "", "", 200)
+	require.Len(t, before.Content.After, 1)
+	require.Equal(t, "selling_points", before.Content.After[0].Field)
+	require.JSONEq(t, `["600 mL capacity","Stainless steel material"]`, before.Content.After[0].Value)
+	edit, err := json.Marshal(review.DecisionInput{Action: "edit", ExpectedRevision: before.Revision, Content: []review.ContentValue{{Field: "selling_points", Value: `["Holds 600 mL.","Stainless steel material"]`}}})
+	require.NoError(t, err)
+	edited := titleCall(t, server, "POST", reviewPath+"/decisions", "admin", "B", uuid.NewString(), string(edit), 200)
+	accepted := titleDecision(t, server, edited, "accept", "admin", "", 200)
+	require.Equal(t, r1, readGapSubject(t, server, r1.ID, false, 0), "accept alone does not fill the gap")
+	applied := titleApply(t, server, accepted, uuid.NewString(), 200)
+	require.NotNil(t, applied.Receipt)
+	r2 := readGapSubject(t, server, r1.ID, false, 2)
+	require.Equal(t, "2", r2.CatalogVersion)
+	require.Equal(t, applied.Receipt.PublicationID, r2.PublicationID)
+	require.NotEqual(t, r1.PublicationID, r2.PublicationID)
+	// Stale first-page reads cannot launch description on r1 after Apply.
+	selected.Parameters = reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}
+	call("POST", chat+"/messages", uuid.NewString(), workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: true}, 409)
+	require.Equal(t, beforeCalls+1, calls.Load())
+	require.Equal(t, beforePlans, plans.Load())
+	return r2
+}
+
+func readGapSubject(t *testing.T, server *httptest.Server, item string, description bool, points int) aiworkbench.Subject {
+	t.Helper()
+	var view struct {
+		Subject      aiworkbench.Subject
+		ContentFacts json.RawMessage
+	}
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, server, "GET", workbenchSubjectBase+"/own_product/"+item, "", nil, 200), &view))
+	require.Equal(t, item, view.Subject.ID)
+	require.NotEmpty(t, view.ContentFacts, "existing or missing contents must be distinguishable from unavailable facts")
+	require.JSONEq(t, fmt.Sprintf(`{"titlePresent":true,"descriptionPresent":%t,"sellingPointCount":%d}`, description, points), string(view.ContentFacts))
+	return view.Subject
+}
+
+type observedGapRead struct {
+	ownProductReader
+	read atomic.Bool
+}
+
+func (r *observedGapRead) ReadItem(ctx context.Context, id string) (collection.ItemDetail, error) {
+	item, err := r.ownProductReader.ReadItem(ctx, id)
+	if err == nil {
+		r.read.Store(true)
+	}
+	return item, err
+}
+
+// Seed only an ordinary, completed same-Chat text turn using the Chat store.
+// Its reply is not a listing suggestion, task or proposal. The actor's read,
+// explicit item/store bind, and reopen go through actual HTTP endpoints.
+func (f *titleToShopifyFixture) checkExplicitGapListing(t *testing.T, app *aiWorkbenchApplication, server *httptest.Server, chat, item string) {
+	t.Helper()
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+	conversation, err := app.store.Get(f.ctx, scope, chat)
+	require.NoError(t, err)
+	frozen, err := app.scopes.reader.Freeze(f.ctx, scope, chat, "member-B-admin", *conversation.BusinessScope)
+	require.NoError(t, err)
+	key := uuid.NewString()
+	turn, _, err := app.store.AppendUser(f.ctx, scope, chat, key, aiworkbench.MessageInput{Content: "Check the catalog", PlainReply: aiworkbench.PlainReplyVersion}, func(history []aiworkbench.Message, inputID string) (aiworkbench.PreparedPlan, error) {
+		return aiworkbench.PreparedPlan{FrozenScope: &frozen, MemberID: frozen.MemberID, HistoryStartSequence: history[0].Sequence, InputHash: inputID, ModelProfile: []byte(`{"profile_id":"synthetic-history"}`), Deadline: time.Now().Add(time.Minute)}, nil
+	})
+	require.NoError(t, err)
+	closed, _, err := app.store.CompletePlan(f.ctx, scope, key, aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: "Which catalog item?"})
+	require.NoError(t, err)
+	require.Empty(t, closed.ProposalID)
+	require.Equal(t, turn.UserMessageID, closed.UserMessageID)
+	require.True(t, closed.PlainReplyCommand())
+	call := func(method, path, key string, body any) []byte {
+		t.Helper()
+		return titleListingHTTP(t, server, method, path, key, body, 200)
+	}
+	chatPath := workbenchChatBase + "/" + chat
+	var page struct{ Messages []projectedWorkbenchMessage }
+	require.NoError(t, json.Unmarshal(call("GET", chatPath, "", nil), &page))
+	separate := false
+	for _, m := range page.Messages {
+		if m.ID == turn.UserMessageID {
+			separate = true
+			require.Equal(t, aiworkbench.AuthorUser, m.Author)
+			require.Nil(t, m.ListingTitle)
+			require.Nil(t, m.ListingAdopted)
+			require.False(t, m.ListingBound)
+		}
+	}
+	require.True(t, separate)
+	path := chatPath + "/listing/messages/" + turn.UserMessageID
+	bind := bindMessageListingInput{ItemID: item, StoreID: f.shop.binding.StoreID}
+	var result, reopened messageListingView
+	require.NoError(t, json.Unmarshal(call("POST", path, uuid.NewString(), bind), &result))
+	require.Equal(t, item, result.ItemID)
+	require.EqualValues(t, 3, result.SelectedProduct.BoundVersion)
+	require.Empty(t, result.SourceID)
+	require.Nil(t, result.Draft)
+	require.NoError(t, json.Unmarshal(call("GET", path, "", nil), &reopened))
+	require.Equal(t, result.ItemID, reopened.ItemID)
+	require.Equal(t, result.SelectedProduct.BoundVersion, reopened.SelectedProduct.BoundVersion)
+	writes, lookups, _ := f.shop.firstDraft.provider.outcome()
+	require.Equal(t, 1, writes)
+	require.Equal(t, 1, lookups)
+}
+
+func checkGapReadMemberChange(t *testing.T, app *aiWorkbenchApplication, server *httptest.Server, item string) {
+	t.Helper()
+	original := app.agent.resolver
+	reader := &observedGapRead{ownProductReader: app.agent.ownProducts}
+	app.agent.ownProducts = reader
+	defer func() { app.agent.resolver = original; app.agent.ownProducts = reader.ownProductReader }()
+	var checks atomic.Int32
+	app.agent.resolver = storeChoiceApprovalResolver(func(ctx context.Context, policy httproute.OrganizationAccessPolicy, in workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
+		i, err := original.Resolve(ctx, policy, in)
+		if err == nil && reader.read.Load() {
+			checks.Add(1)
+			i.EffectiveMemberID = "member-B-replacement"
+		}
+		return i, err
+	})
+	body := titleListingHTTP(t, server, "GET", workbenchSubjectBase+"/own_product/"+item, "", nil, 403)
+	require.EqualValues(t, 1, checks.Load(), "same actor/org but a different member after reading the item")
+	require.NotContains(t, string(body), "contentFacts")
 }

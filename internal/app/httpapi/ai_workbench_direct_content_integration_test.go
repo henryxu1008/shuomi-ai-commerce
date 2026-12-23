@@ -192,6 +192,10 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 	var ordinary struct{ Conversation aiworkbench.Conversation }
 	require.NoError(t, json.Unmarshal(raw, &ordinary))
 	require.NotEmpty(t, ordinary.Conversation.ID)
+	if isDescriptionToShopifyFixture(t) && strings.Contains(t.Name(), "/complete-gaps/") {
+		checkGapReadMemberChange(t, app, server, selected.Subject.ID)
+		selected.Subject = completeSellingPointGap(t, server, ordinary.Conversation.ID, selected, db, calls, planningCalls)
+	}
 	if titleListing != nil && strings.Contains(t.Name(), "/two-variant-draft/") {
 		corrected := titleListing.correctMissingVariantOption(t, server, selected.Subject.ID)
 		selected.Subject.CatalogVersion = strconv.FormatUint(corrected.Source.Version, 10)
@@ -706,9 +710,15 @@ func checkUnifiedSavedProductContentHTTP(t *testing.T, ctx context.Context, db *
 				titleListing.rejectBeforeAdoption(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID)
 			}
 			if isDescriptionToShopifyFixture(t) {
-				beforeListingCalls := calls.Load()
-				titleListing.checkDescriptionListing(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject.ID, ordinaryReviewID, accepted)
+				beforeListingCalls, beforeListingPlans := calls.Load(), planningCalls.Load()
+				titleListing.checkDescriptionListing(t, server, ordinary.Conversation.ID, ordinaryProposalID, ordinaryTaskID, selected.Subject, ordinaryReviewID, accepted)
+				if strings.Contains(t.Name(), "/complete-gaps/") {
+					ledger := snapshotOwnedChannelPointLedger(t, db)
+					titleListing.checkExplicitGapListing(t, app, server, ordinary.Conversation.ID, selected.Subject.ID)
+					require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, db))
+				}
 				require.Equal(t, beforeListingCalls, calls.Load())
+				require.Equal(t, beforeListingPlans, planningCalls.Load())
 				return
 			}
 			applied := titleApply(t, server, accepted, uuid.NewString(), http.StatusOK)

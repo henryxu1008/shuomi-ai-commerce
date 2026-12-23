@@ -2074,11 +2074,15 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	require.NotEqual(t, 200, deniedStatus, "Chat must enforce its own admitted organizations")
 	a.config.AllowedOrganizationIDs = []string{"B"}
 	var sourcePreview struct {
-		Subject    aiworkbench.Subject
-		ProductKey string
+		Subject      aiworkbench.Subject
+		ProductKey   string
+		ContentFacts json.RawMessage
 	}
 	require.NoError(t, json.Unmarshal(call("GET", "/api/v1/workbench/chat/subjects/"+binding.ContextKind+"/"+binding.ContextID, "", nil, 200), &sourcePreview))
 	require.Equal(t, selected.Subject, sourcePreview.Subject)
+	if binding.ContextKind == "acquisition" {
+		require.Nil(t, sourcePreview.ContentFacts, "own-product facts are not an acquisition source contract")
+	}
 	var created struct{ Conversation aiworkbench.Conversation }
 	createBody := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "project", ProjectID: projectID}, false)
 	var createPayload map[string]any
