@@ -333,7 +333,10 @@ func configureBailianDailyFixture(t *testing.T, settings *ProductAgentDependenci
 		for _, op := range purposes {
 			purpose := string(op)
 			if op == aicapability.OperationProductContentDecision {
-				purpose = aicapability.ContentCombined
+				// Combined is an execution purpose, not an independent model setting.
+				_, e := service.ModelPurposes(ctx, "B", aicapability.ContentCombined)
+				require.ErrorIs(t, e, d.ErrNotFound)
+				purpose = d.ContentAgentDefault
 			}
 			view, e := service.ModelPurposes(ctx, "B", purpose)
 			require.NoError(t, e)
