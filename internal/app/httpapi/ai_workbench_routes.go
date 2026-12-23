@@ -182,6 +182,9 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		if json.Unmarshal(raw, &keys) != nil {
 			return aiworkbench.ErrInvalid
 		}
+		if _, present := keys["completeMissing"]; present && (!message.CompleteMissing || !message.input().ValidSelection()) {
+			return aiworkbench.ErrInvalid
+		}
 		if _, present := keys["requestedSellingPointPosition"]; present && message.RequestedSellingPointPosition == nil {
 			return aiworkbench.ErrInvalid
 		}
@@ -346,6 +349,7 @@ func workbenchReplyOrError(c *gin.Context, status int, value any, replyErr error
 }
 
 type workbenchMessageBody struct {
+	CompleteMissing               bool                             `json:"completeMissing,omitempty"`
 	PlainReply                    string                           `json:"plainReply,omitempty"`
 	PrepareProductContent         bool                             `json:"prepareProductContent,omitempty"`
 	RevisionTaskID                string                           `json:"revisionTaskId,omitempty"`
@@ -367,7 +371,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{CompleteMissing: b.CompleteMissing, PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }
@@ -720,7 +724,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 				case "skill-authoring-catalog", "skill-authoring-list", "skill-authoring-start", "skill-authoring-recover-generation", "skill-authoring-validate", "skill-authoring-save", "skill-authoring-save-package", "skill-authoring-save-recover":
 					a.skillAuthoring(c, ctx, scope, spec.action)
 				case "subject-read":
-					a.readTaskSubject(c, ctx)
+					a.readTaskSubject(c, ctx, scope)
 				case "scope-options", "task-scope-options":
 					a.scopeOptions(c, ctx, scope, spec.action == "task-scope-options")
 				case "list-conversations":

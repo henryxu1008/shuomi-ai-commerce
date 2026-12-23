@@ -230,7 +230,25 @@ func (c PlanningCommand) PlainReplyCommand() bool {
 		c.PlannerInvocationID != "" && c.UserMessageID != "" && (c.State != PlanningComplete || c.Mode == PlanClarify && c.AssistantMessageID != "")
 }
 
+// A missing-field request carries one exact saved subject and no revision,
+// history, or additional scope. The original content route still owns planning.
+func (m MessageInput) validMissingField() bool {
+	s := m.TaskSelection
+	return s != nil && s.Valid() && s.Subject.Kind == "own_product" && s.Parameters.TargetLanguage == "en-US" &&
+		(s.Parameters.TitleOnly() || s.Parameters.DescriptionOnly() || s.Parameters.SellingPointsOnly()) &&
+		(m.RequestedSellingPointsCount != nil) == s.Parameters.SellingPoints &&
+		m.PlainReply == "" && m.RevisionTaskID == "" && m.RequestedSellingPointPosition == nil &&
+		m.RecentProductHistory == nil && !m.UseRecentProjectHistory && !m.ShortDescriptionPilot &&
+		m.ChatImages == nil && m.TextSkill == nil && m.OperationID == "" && m.TargetPlatform == "" &&
+		m.TemplateID == "" && m.TemplateRevision == "" && m.KnowledgeBaseID == "" &&
+		(m.StoreChoice == nil || m.StoreChoice.Kind == "none") &&
+		(m.BudgetVersion == "" || m.BudgetVersion == aicapability.AuthorizedTextBudgetVersion)
+}
+
 func (m MessageInput) ValidSelection() bool {
+	if m.CompleteMissing && !m.validMissingField() {
+		return false
+	}
 	if m.RevisionTaskID != "" {
 		id, err := uuid.Parse(m.RevisionTaskID)
 		if err != nil || id.String() != m.RevisionTaskID || !m.WantsDirectContent() || m.PlainReply != "" || m.StoreChoice != nil && m.StoreChoice.Kind != "none" {

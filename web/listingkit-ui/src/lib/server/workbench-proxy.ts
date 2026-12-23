@@ -788,6 +788,11 @@ export async function buildWorkbenchUpstreamRequest(
           }
           headers.set("Content-Type","application/json");
         }
+      } else if(action==="subject-read"&&!hasExactNoQuery(request)){
+        const params=new URL(request.url).searchParams, conversation=params.get("conversationId");
+        if(path[2]!=="own_product"||params.size!==1||!conversation||!isAcquisitionUUID(conversation)||!(await requestHasNoBody(request)))
+          return protocolError(400,"INVALID_REQUEST","Subject conversation query is invalid");
+        query="?conversationId="+conversation;
       } else if (action === "project-plan-readiness") {
         const params = new URL(request.url).searchParams;
         const conversation = params.get("conversationId");
@@ -1242,7 +1247,7 @@ export async function buildWorkbenchUpstreamRequest(
     expectedStoreId:route.requestContract==="ai-shop-title-receipt"?path[4]:
       route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:
       route.requestContract==="ai-chat-gallery-retire-outline"&&typeof body==="string"?path[7]+":"+JSON.parse(body).basisDigest:
-      (route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
+      (route.requestContract==="ai-chat-gallery-status"||route.requestContract==="ai-chat-gallery-recover")?path[7]:(route.requestContract==="ai-chat-gallery-confirm"||route.requestContract==="ai-chat-gallery-storyboard-confirm")?headers.get("Idempotency-Key")??undefined:route.requestContract==="ai-chat-gallery-image"?path[9]:route.requestContract==="ai-chat-gallery-origin"?path[7]+":"+path[9]:route.requestContract==="ai-message-listing-delivery"&&typeof body==="string"?body:analysisContract?JSON.stringify(analysisBinding(path,headers.get("Idempotency-Key")??undefined)):route.requestContract==="ai-subject-read"?`${path[2]}:${path[3]}${query?":gaps":""}`: imageSetContract ? JSON.stringify(imageSetResponseBinding(path,route.requestContract.slice(10) as ImageSetRoute,route.requestContract==="image-set-delivery-confirm"&&typeof body==="string"?JSON.parse(body).actionId:undefined)) : expectedCollectionMedia ?? (
       route.requestContract.startsWith("supply-amazon-")&&typeof body==="string"?body:
       route.requestContract==="supply-shopify-draft-media-confirm"?headers.get("Idempotency-Key")??undefined:
       route.requestContract.startsWith("supply-shein-")&&route.requestContract!=="supply-shein-completion-preview"&&route.requestContract!=="supply-shein-sales-mapping-preview"&&typeof body==="string"?JSON.stringify({...JSON.parse(body),key:headers.get("Idempotency-Key")??JSON.parse(body).key}):
@@ -1509,7 +1514,11 @@ export async function buildWorkbenchBrowserResponse(
           if(!matchesDeliveryQuery(query,messageDeliveryView.parse(checked)))return unavailable();
         }catch{return unavailable()}
       }
-      if(contract==="ai-subject-read"&&expectedStoreId&&checked&&("subject" in checked)&&`${checked.subject.kind}:${checked.subject.id}`!==expectedStoreId)return unavailable();
+      if(contract==="ai-subject-read"&&expectedStoreId&&checked&&("subject" in checked)){
+        const hasState="gapWorkState" in checked&&checked.gapWorkState!==undefined;
+        if(`${checked.subject.kind}:${checked.subject.id}${hasState?":gaps":""}`!==expectedStoreId ||
+          hasState&&!("contentFacts" in checked&&checked.contentFacts))return unavailable();
+      }
       return checked ? new NextResponse(JSON.stringify(checked), { status: upstream.status, headers: safeJSONHeaders() }) : unavailable();
     }
     const standard = parseWorkbenchErrorEnvelopePayload(payload);

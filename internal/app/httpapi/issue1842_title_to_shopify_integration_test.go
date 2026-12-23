@@ -101,9 +101,11 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	t.Run("0", func(t *testing.T) {
-		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
-	})
+	for _, scenario := range []string{"0", "complete-gaps/0"} {
+		t.Run(scenario, func(t *testing.T) {
+			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+		})
+	}
 }
 
 func isDescriptionToShopifyFixture(t *testing.T) bool {

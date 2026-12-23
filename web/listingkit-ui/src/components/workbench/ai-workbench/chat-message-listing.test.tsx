@@ -72,7 +72,7 @@ const channel = {productId:draft.shopify.id,published:true,active:true};
 const path = (id:string)=>`chat/conversations/${conversation}/listing/messages/${id}`;
 
 function open(message:string,onClose=vi.fn()){
-  return render(<ChatMessageListing scope={scope} conversation={conversation} message={message} memberId="member" authorizationKey="merchant/member"
+  return render(<ChatMessageListing scope={scope} conversation={conversation} message={message} manualAllowed memberId="member" authorizationKey="merchant/member"
     canManage canSubmit onClose={onClose} onChanged={vi.fn()}/>);
 }
 
@@ -281,6 +281,19 @@ it.each([
   expect(await screen.findByRole("alert")).toHaveTextContent("与这次采用的商品或版本不符");
   expect(screen.queryByText("所选商品")).toBeNull();
   expect(fixture.request.mock.calls.map(([request])=>request.method)).toEqual(["GET"]);
+});
+
+it("withdraws unbound manual selection when the original message is no longer eligible",async()=>{
+  fixture.request.mockResolvedValue({bound:false});
+  const component=(allowed:boolean)=><ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+    canManage canSubmit manualAllowed={allowed} onClose={vi.fn()} onChanged={vi.fn()}/>;
+  const {rerender}=render(component(true));
+  await screen.findByRole("option",{name:"Shopify Test"});
+  fireEvent.change(screen.getByLabelText("目标店铺"),{target:{value:storeId}});
+  rerender(component(false));
+  expect(await screen.findByText(/无法核实这条消息可用于手动刊登/)).toBeVisible();
+  expect(screen.queryByLabelText("目标店铺")).toBeNull();
+  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
 });
 
 it("offers only the applied item and checks the returned binding before continuing",async()=>{

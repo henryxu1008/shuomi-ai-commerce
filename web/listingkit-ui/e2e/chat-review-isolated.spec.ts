@@ -1319,3 +1319,80 @@ for (const width of [390,1440]) for(const mode of ["edit and apply","reject","na
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   });
 }
+
+for(const width of [390,1440])test("checks missing content and selects an exact ordinary listing message at "+width+"px",async({page,context,baseURL})=>{
+  test.setTimeout(120_000);
+  const origin=baseURL!,at="2026-12-23T08:00:00Z",uuid=(n:number)=>"550e8400-e29b-41d4-a716-44665544000"+n;
+  const id=uuid(1),product=uuid(2),intake=uuid(3),ordinary=uuid(4),path="/api/workbench/chat/conversations/"+id;
+  const writes:string[]=[],listingReads:string[]=[],bindings:unknown[]=[],store=uuid(6);
+  let full=false,workState="outstanding",olderReads=0;
+  await signIn(context,origin);await page.setViewportSize({width,height:900});
+  await page.route("**/*",route=>{
+    const request=route.request(),url=new URL(request.url());
+    if(url.origin!==origin)return route.abort();
+    if(!url.pathname.startsWith("/api/"))return route.continue();
+    const json=(value:unknown)=>route.fulfill({json:value});
+    if(request.method()==="POST"&&url.pathname===path+"/listing/messages/"+ordinary){
+      bindings.push(request.postDataJSON());return json({bound:true,itemId:product,storeId:store,storeName:"合成店铺",
+        selectedProduct:{itemId:product,productKey:"tray",boundVersion:"3",currentVersion:"3",title:"Desk tray"}});
+    }
+    if(request.method()!=="GET"){writes.push(url.pathname);return route.fulfill({status:409,json:{code:"UNEXPECTED_WRITE"}});}
+    if(url.pathname==="/api/workbench/context")return json({
+      user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
+      aiWorkbenchAvailable:true,aiWorkbenchPlanningReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",
+      organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.read","workbench.chat.use","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage"],
+        capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+    if(url.pathname===path)return json({conversation:{ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"商品准备",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:54,
+      CreatedAt:at,UpdatedAt:at,businessScope:{version:"workbench-scope-v1",kind:"general"}},
+      messages:url.searchParams.get("before")?(olderReads++,[{ID:uuid(7),ConversationID:id,Sequence:1,Author:"USER",Content:"之前给 A 补描述",CreatedAt:at}]):[{ID:intake,ConversationID:id,Sequence:51,Author:"USER",Content:"录入商品",CreatedAt:at,kind:"OWN_PRODUCT_INTAKE"},
+        {ID:ordinary,ConversationID:id,Sequence:52,Author:"USER",Content:"确认商品资料",CreatedAt:at,...(bindings.length>0?{listingBound:true}:{listingManualAllowed:true})},
+        {ID:uuid(8),ConversationID:id,Sequence:53,Author:"USER",Content:"商品 B 的新方案",CreatedAt:at,listingSuggested:true}],
+      proposals:url.searchParams.get("before")?[]:[{id:uuid(9),digest:"a".repeat(64),sourceSequence:53,goalSummary:"商品 B 的新方案",
+        detailsAvailable:false,executionAuthorized:false,titleProfileReady:false,humanReviewRequired:true}],
+      before:url.searchParams.get("before")?"":"51",ownProductIntakeAvailable:true,messageListingAvailable:true,nativeDescriptionAvailable:true,nativeSellingPointsAvailable:true});
+    if(url.pathname===path+"/own-product-intakes/"+intake)return json({state:"saved",messageId:intake,itemId:product,title:"Desk tray"});
+    if(url.pathname==="/api/workbench/chat/subjects/own_product/"+product)return json({subject:{kind:"own_product",id:product,publicationId:full?"pub-3":"pub-1",catalogVersion:full?"3":"1"},
+      productKey:"tray",...(url.searchParams.get("conversationId")===id&&{gapWorkState:workState}),contentFacts:{titlePresent:true,descriptionPresent:full,sellingPointCount:full?2:0}});
+    if(url.pathname.includes("/listing/messages/")){listingReads.push(url.pathname);return json(bindings.length&&url.pathname.endsWith(ordinary)?
+      {bound:true,itemId:product,storeId:store,storeName:"合成店铺",selectedProduct:{itemId:product,productKey:"tray",boundVersion:"3",currentVersion:"3",title:"Desk tray"}}:{bound:false});}
+    if(url.pathname==="/api/workbench/stores")return json({items:[{id:store,name:"合成店铺",platform:"shopify",region:"US",externalStoreId:"",recordStatus:"active",
+      serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"connected",version:1,createdAt:at,updatedAt:at}],pagination:{page:1,pageSize:100,total:1}});
+    return route.fulfill({status:404,json:{code:"NOT_FOUND"}});
+  });
+  await page.goto("/workbench/ai/chat/"+id);
+  const inspect=page.getByRole("button",{name:"检查并补齐商品资料"});
+  await inspect.click();
+  const panel=page.getByRole("region",{name:"商品资料缺项"});
+  await expect(panel.getByText("标题：保留已有内容")).toBeVisible();
+  const choosePoints=panel.getByRole("button",{name:"补英文卖点"}),refresh=panel.getByRole("button",{name:"重新检查"});
+  await expect(choosePoints).toBeDisabled();await expect(panel.getByText(/先从原消息完成审核/)).toBeVisible();
+  await page.getByRole("button",{name:"加载更早消息"}).click();await expect.poll(()=>olderReads).toBeGreaterThan(0);
+  await expect(choosePoints).toBeDisabled();
+  await page.reload();await expect(inspect).toBeVisible({timeout:30_000});await inspect.click();await expect(choosePoints).toBeDisabled();
+  workState="clear";await refresh.click();await expect(choosePoints).toBeEnabled();
+  await panel.getByRole("button",{name:"补英文卖点"}).click();
+  const count=page.getByRole("textbox",{name:"卖点条数（必填）"});
+  await expect(count).toHaveValue("");await expect(page.getByRole("button",{name:"发送消息",exact:true})).toBeDisabled();
+  await count.fill("2");workState="unverified";
+  await page.getByRole("button",{name:"发送消息",exact:true}).click();
+  await expect(page.getByText(/原方案或审核状态，本次未发送/)).toBeVisible();await expect(choosePoints).toBeDisabled();
+  workState="clear";await refresh.click();await choosePoints.click();await count.fill("2");full=true;
+  await page.getByRole("button",{name:"发送消息",exact:true}).click();
+  await expect(page.getByText(/商品资料已变化，本次未发送/)).toBeVisible();
+  await expect(panel.getByText("资料已齐，无需生成。")).toBeVisible();
+  await panel.getByRole("button",{name:"核对 Shopify 草稿"}).click();
+  const next=panel.getByRole("button",{name:"从所选消息进入核对"});await expect(next).toBeDisabled();
+  await expect(panel.getByLabel("记录所属消息").locator("option")).toHaveCount(2);
+  await panel.getByLabel("记录所属消息").selectOption(ordinary);await next.click();
+  await expect.poll(()=>listingReads.includes(path+"/listing/messages/"+ordinary)).toBe(true);
+  const listing=page.getByRole("region",{name:"核对商品刊登"}),bind=listing.getByRole("button",{name:"核对所选商品"});
+  await expect(listing.getByText("已选商品：Desk tray")).toBeVisible();
+  await expect(bind).toBeDisabled();await expect(listing.getByLabel("目标店铺")).toHaveValue("");
+  expect(bindings).toEqual([]);await listing.getByLabel("目标店铺").selectOption(store);await bind.click();
+  await expect.poll(()=>bindings).toEqual([{itemId:product,storeId:store}]);
+  expect(listingReads).not.toContain(path+"/listing/messages/"+intake);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await page.reload();await expect(inspect).toBeVisible({timeout:30_000});await inspect.click();
+  await expect(panel.getByText("资料已齐，无需生成。")).toBeVisible();
+  expect(bindings).toEqual([{itemId:product,storeId:store}]);expect(writes).toEqual([]);
+});

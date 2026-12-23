@@ -18,7 +18,7 @@ for(const mode of ["normal","lost","offline"])test("ordinary reply with a tempor
  await page.addInitScript(({slot,choice})=>{if(!sessionStorage.getItem("seeded")){sessionStorage.setItem(slot,JSON.stringify(choice));sessionStorage.setItem("seeded","1")}}, {slot,choice});
  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  const receipt={state:"COMPLETE",sourceSequence:1,plainReply:"chat-plain-reply-v2",userMessageId:"22222222-2222-4222-8222-222222222222",assistantMessageId:"44444444-4444-4444-8444-444444444444"};
- const messages=[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:"hello",CreatedAt:stamp},{ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"Hello there!",CreatedAt:stamp}];
+ const messages=[{ID:receipt.userMessageId,ConversationID:id,Sequence:1,Author:"USER",Content:"hello",CreatedAt:stamp,listingManualAllowed:true},{ID:receipt.assistantMessageId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"Hello there!",CreatedAt:stamp}];
  let answered=false,posts=0,key="",reads=0,listingReads=0;
  await page.route("**/*",async route=>{
  const req=route.request(),url=new URL(req.url()),path=url.pathname;

@@ -34,6 +34,7 @@ const (
 )
 
 type Store struct {
+	prepareProductGap   func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection) ([]ProductGapSource, error)
 	db                  *gorm.DB
 	isolatedListingCopy bool
 }
@@ -828,6 +829,24 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		}
 		fingerprint = listing.fingerprint(fingerprint)
 	}
+	var preparedGaps []ProductGapSource
+	var gapErr error
+	if input.CompleteMissing {
+		if listing != nil {
+			return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrInvalid
+		}
+		if original, replay, err := s.ReplayCommand(ctx, scope, conversationID, key, input); replay || err != nil {
+			return original, replay, err
+		}
+		// No transaction, key or conversation lock is held across Product,
+		// Run or Review reads. Recheck the original key below even on refusal:
+		// another request may have completed while those owners were consulted.
+		if s.prepareProductGap == nil {
+			gapErr = aiworkbench.ErrUnavailable
+		} else {
+			preparedGaps, gapErr = s.prepareProductGap(ctx, scope, conversationID, *input.TaskSelection)
+		}
+	}
 	var result aiworkbench.PlanningCommand
 	var replay bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -846,12 +865,23 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			replay = err == nil
 			return err
 		}
+		if gapErr != nil {
+			return &aiworkbench.MessageNotAcceptedError{Cause: gapErr}
+		}
 		row, err := s.lookupConversation(tx, scope, conversationID, true)
 		if err != nil {
 			return err
 		}
 		if row.Lifecycle != "ACTIVE" {
 			return aiworkbench.ErrConversationArchived
+		}
+		if input.CompleteMissing {
+			if row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
+				return aiworkbench.ErrInvalid
+			}
+			if err := s.matchProductGapSources(tx, scope, conversationID, input.TaskSelection.Subject, preparedGaps); err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
 		}
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		messageID := uuid.NewString()

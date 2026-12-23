@@ -95,3 +95,14 @@ it("emits only preview text and leaves an interrupted request unknown without re
  expect(onPreview.mock.calls).toEqual([["早安"]]);
  expect(fetcher).toHaveBeenCalledOnce();
 });
+
+it.each(["own","acquisition","wrong-source","negative","unverified-claim"])("validates owned content-presence facts on the actual subject-read route: %s",async scenario=>{
+ const id="550e8400-e29b-41d4-a716-446655440000",kind=["acquisition","wrong-source"].includes(scenario)?"acquisition":"own_product";
+ const facts={titlePresent:true,descriptionPresent:false,sellingPointCount:scenario==="negative"?-1:0,...(scenario==="unverified-claim"&&{humanApproved:true})};
+ vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({subject:{id,kind,catalogVersion:"1",publicationId:"pub-1"},
+  productKey:"tray",...(scenario!=="acquisition"&&{contentFacts:facts})})));
+ const read=requestAIWorkbench({route:"subject-read",method:"GET",scope:{userId:"actor",organizationId:"org"},path:"chat/subjects/"+kind+"/"+id});
+ if(scenario==="own")await expect(read).resolves.toMatchObject({contentFacts:facts});
+ else if(scenario==="acquisition")expect(await read).not.toHaveProperty("contentFacts");
+ else await expect(read).rejects.toThrow();
+});

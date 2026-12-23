@@ -2,22 +2,29 @@ package httpapi
 
 import (
 	"context"
+	"net/url"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 )
 
 // Read-only selection preview delegates identity and current effective version
 // to the original subject owner. The browser cannot choose a product key.
-func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Context) {
+func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	if a.agent == nil || !a.agent.workbenchKind(aiworkbench.ContentTaskKind) {
 		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 		return
 	}
 	kind, id := c.Param("context_kind"), c.Param("context_id")
-	if !acquisitionHTTPUUID(id) || (kind != "own_product" && kind != "acquisition") || c.Request.URL.RawQuery != "" {
+	q, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
+	conversation := q.Get("conversationId")
+	if queryErr != nil || !acquisitionHTTPUUID(id) || (kind != "own_product" && kind != "acquisition") || c.Request.URL.RawQuery != "" &&
+		(kind != "own_product" || len(q) != 1 || len(q["conversationId"]) != 1 || !acquisitionHTTPUUID(conversation)) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -27,9 +34,13 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		return
 	}
 	var b agent.Binding
+	reply := gin.H{}
 	if kind == "own_product" {
 		source, e := a.agent.ownSource(ctx, i, id, nil)
 		b, err = source.Binding, e
+		if e == nil {
+			reply["contentFacts"] = ownSubjectContentFacts(source.Effective.Snapshot)
+		}
 	} else {
 		b, err = a.agent.currentAcquisitionBinding(ctx, i, id, "product")
 	}
@@ -37,11 +48,44 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	if _, err = a.agent.freshIdentity(ctx); err != nil {
+	if conversation != "" {
+		state, _, err := a.currentProductGapWork(ctx, scope, conversation, i.EffectiveMemberID, b)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		reply["gapWorkState"] = state
+	}
+	current, err := a.agent.freshIdentity(ctx)
+	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
 	}
-	workbenchReply(c, 200, gin.H{"subject": aiworkbench.Subject{Kind: b.ContextKind, ID: b.ContextID, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID}, "productKey": b.ProductKey})
+	if kind == "own_product" && current.EffectiveMemberID != i.EffectiveMemberID {
+		writeAIWorkbenchError(c, agentconfig.ErrForbidden)
+		return
+	}
+	reply["subject"] = aiworkbench.Subject{Kind: b.ContextKind, ID: b.ContextID, CatalogVersion: b.CatalogVersion, PublicationID: b.PublicationID}
+	reply["productKey"] = b.ProductKey
+	workbenchReply(c, 200, reply)
+}
+
+// Only existence and count cross the subject boundary; this does not certify
+// locale, review status, listing eligibility, or even require any model.
+type subjectContentFacts struct {
+	TitlePresent       bool `json:"titlePresent"`
+	DescriptionPresent bool `json:"descriptionPresent"`
+	SellingPointCount  int  `json:"sellingPointCount"`
+}
+
+func ownSubjectContentFacts(s catalog.ProductSnapshot) subjectContentFacts {
+	points := 0
+	for _, text := range s.SellingPoints {
+		if strings.TrimSpace(text) != "" {
+			points++
+		}
+	}
+	return subjectContentFacts{TitlePresent: strings.TrimSpace(s.Title) != "", DescriptionPresent: strings.TrimSpace(s.PlainDescription()) != "", SellingPointCount: points}
 }
 
 func (a *productAgentApplication) workbenchKind(kind string) bool {

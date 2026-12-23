@@ -106,6 +106,7 @@ const (
 )
 
 type MessageInput struct {
+	CompleteMissing               bool   `json:",omitempty"`
 	PlainReply                    string `json:",omitempty"`
 	BudgetVersion                 string `json:",omitempty"`
 	PrepareProductContent         bool   `json:",omitempty"`
