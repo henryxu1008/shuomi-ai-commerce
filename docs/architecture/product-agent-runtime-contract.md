@@ -192,6 +192,31 @@ cancelled、unauthorized、binding_conflict、invalid_model_output、tool_error�
 audit_unavailable、dependency_unavailable、model_outcome_unknown、checkpoint_conflict。
 不透传原始 SQL/provider 错误；面向 UI 区分“未执行”“已停止”“结果待核实”。
 
+### 4.4 调研与选品：按原键找回一次运行
+
+**设计范围：** 操作人刷新页面或重开同一结果，从原记录找回同一份建议，不重新调用模型。这是对既有运行合同的应用层去重，不是第三种运行方式。基于 `424dc620`，新切片待独立架构复核；不授权部署、付费、扩充数据来源或新的执行入口。
+
+**可删的接线。** [`marketResearchApplication.readRun`](../../internal/app/httpapi/market_research_execution.go) 与 [`productSelectionApplication.readRun`](../../internal/app/httpapi/product_selection_execution.go) 各有一份 45 行的原键读取流程。只在 `internal/app/httpapi` 提取一个包内函数，使两者成为薄适配：各自传已有 `currentIdentity`、两个原 Store、固定的 context kind/已注册 Agent ID 与版本、领域历史授权方法。研究只在历史授权位置保留 `researchHistoryError`；选品原样传错。不能在函数出口做全局错误翻译。没有新注册表、接口层或第二份查询。直接 GET、原键重复 start 命中及 resume 前置读取继续走原方法；后两者的执行部分不进共享函数。
+
+| 次序 | 共享函数必须沿用的动作 | 失败时的边界 |
+| --- | --- | --- |
+| 1 | 校验路径 contextID/key 都是 UUID；按当前业务应用重新取得获准的 org/actor/effective member，再检查两个 Store 可用。 | 不采用浏览器提供的身份或授权，不提前读快照、正文或凭据。 |
+| 2 | 原 Agent Store `LookupContext(org, actor, 固定 kind, contextID, 原 key)`；原 AgentConfig Store 用该 run 自带的完整 `ConfigurationSnapshotRef`（ID **和** digest）`LoadSnapshot`。 | 查错照原样返回，不当作无记录；仅 lookup 明确未命中才在此处返回 `agentconfig.ErrNotFound`，不换 key。 |
+| 3 | 核实 frozen scope/member、该领域 AgentID/version、contextID/key；只在 run request 的比较副本清空自指 configuration ref，然后与 frozen request **全值相等**（含原 Binding、mode ref、版本、限额等）。原 run/ref 不变。 | 不匹配冲突，不以当前模式、配置、候选或最新快照补齐。 |
+| 4 | 用完整原 Binding 调该领域 `Inspector.AuthorizeHistory`，返回的 org/actor/member 须与当前身份相等。 | 未授权既不投影部分候选/正文，也不尝试结清过期运行。 |
+| 5 | 只有授权成功且原状态 RUNNING、当前时间严格晚于原 deadline + 30 秒，才调用原 Store `FinalizeExpiredRunning(scope, binding, key, observedRevision, now)`；使用其返回记录/错误。 | 事务、并发 revision fence、迟到写入、清 checkpoint 与未知终态均由原 Store 处理；读取不启动/恢复 ADK。 |
+
+**适配器保留什么（Must）。** [研究](domains/research/market-research-evidence-analysis-v1.md) 固定 `ResearchSelectionContextKind` 与 Research 定义。逐项验证项目、2–5 个原候选、原有效 link、证据 digest、`amazon_data` 原观察及 Collection 权限；发送前要求当前 revision/selected link，历史不要求仍选中或 revision 未变，原 link/来源必须仍可读。来源撤权或解除绑定时，保留原 403 和 `operationMayExist`，不可退化为通用 404。[选品](domains/research/product-selection-comparison-agent.md) 固定 `SelectionContextKind` 与 Selection 定义，沿原 Collection Inspector 验全部商品，不能套研究项目/来源限制。归档一件后，原 run 可为 404，而原 prepare receipt 是 403；两者都不表示可以重新发送。
+
+**不合并 start/resume、投影或账本。** 研究 start 只有在未尝试 claim、请求未取消、原 mode 已变且二次原键 lookup 明确不存在时，才返回 `false, ErrChanged`；否则不能据此放弃原 key。选品的 start bool 在 HTTP 被丢弃，合法的 start/read/resume 路由错误仍保守返回 `runMayExist=true`。领域 `projectRun` 仍从原 `ModeSnapshotRef` 读取模式，经现有 `decisionUsage` 区分已确认用量为零、未发送及未知；超时、账本未知不得重发或补扣。ADK、精确 consumer/发送前全候选检查、准备回执、人工恢复、账本和业务数据 owner 不变。
+
+**合成验收（实施前置；非运行报告）。**
+
+- Must：用两种 kind 运行同一组原键找回用例。跨 org/actor/member、错 kind、错 key、错误 ref/digest 或篡改冻结 request 均不能获得结果；查库失败不证明不存在。撤权且已过期，验证没有 finalizer 调用；有权且已过期，验证只有原 Store fence、旧 revision 不可再提交，模型/工具发送计数不增加。保留两个 Store 的原失败结果，不新增自动重试。
+- Must：保留原 HTTP `TestResearchHTTPUsesOriginalConfigurationToolLedgerAndRecovery`、`TestResearchHTTPReferenceZeroUsageKeepsOriginalReadonlyJourney`、`TestSelectionHTTPUsesRealConfigurationToolModelLedgerAndReceipt`、`TestOwnedDecisionHTTP`；检查换选但原 link 有效仍读历史、撤 link 隐去全部结果及选品归档的 404/403 分流。
+- Must：`TestDecisionUsageDistinguishesNoSendZeroAndUnknown`、`TestDecisionResumeUsesFrozenRun`、两个 `Test{Research,Selection}ModelUsesExactConsumerAndFreshAllCandidateDispatchGate` 和 `TestExpiredRunningFinalizerFencesLateRuntimeCommit` 不得弱化。若为复用而需统一授权/错误/MayExist、增加状态、或修改原 Store/模型账本，则停止扩大范围。
+- Should：review 直接比较两个适配器的固定参数与既有调用方；不以总行数、另写一个框架或多做一次真实模型调用作为验收。
+
 ## 5. 复用框架，不自建通用引擎
 
 ### 5.1 当前选型与迁移设计候选（#1795）

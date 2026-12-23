@@ -13,7 +13,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"sort"
 	"strconv"
-	"time"
 )
 
 type researchInput struct {
@@ -198,49 +197,12 @@ func (a *marketResearchApplication) recent(ctx context.Context, project, cursor 
 }
 
 func (a *marketResearchApplication) readRun(ctx context.Context, contextID, key string) (agent.Record, agentconfig.Snapshot, error) {
-	if !agentconfig.UUID(contextID) || !agentconfig.UUID(key) {
-		return agent.Record{}, agentconfig.Snapshot{}, agent.ErrInvalid
-	}
-	id, e := a.currentIdentity(ctx)
-	if e != nil {
-		return agent.Record{}, agentconfig.Snapshot{}, e
-	}
-	if a.store == nil || a.configuration == nil {
-		return agent.Record{}, agentconfig.Snapshot{}, agent.ErrUnavailable
-	}
-	scope := agent.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
-	run, found, e := a.store.LookupContext(ctx, scope, agent.ResearchSelectionContextKind, contextID, key)
-	if e != nil {
-		return run, agentconfig.Snapshot{}, e
-	}
-	if !found {
-		return run, agentconfig.Snapshot{}, agentconfig.ErrNotFound
-	}
-	frozen, e := a.configuration.LoadSnapshot(ctx, scope, run.State.Request.ConfigurationSnapshotRef)
-	if e != nil {
-		return run, frozen, e
-	}
-	expected := run.State.Request
-	expected.ConfigurationSnapshotRef = agent.ConfigurationSnapshotRef{}
-	if frozen.Scope != scope || frozen.MemberID != id.MemberID || frozen.AgentID != agentconfig.ResearchAgentID || frozen.AgentVersion != agentconfig.ResearchAgentVersion || frozen.Request != expected || expected.Binding.ContextID != contextID || expected.Key != key {
-		return run, frozen, agent.ErrConflict
-	}
-	current, e := a.inspector.AuthorizeHistory(ctx, expected.Binding)
-	if e == nil && current != (collection.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID, MemberID: id.MemberID}) {
-		e = agentconfig.ErrForbidden
-	}
-	if e != nil {
-		return run, frozen, researchHistoryError(e)
-	}
-	// Only the existing Agent expiration owner fences an abandoned runtime.
-	// This never redispatches a model or resolves uncertain charges by guessing.
-	if run.State.Phase == agent.Running && time.Now().After(run.State.Deadline.Add(30*time.Second)) {
-		run, e = a.store.FinalizeExpiredRunning(ctx, scope, expected.Binding, key, run.State.Revision, time.Now())
-		if e != nil {
-			return run, frozen, e
-		}
-	}
-	return run, frozen, nil
+	return readDecisionRun(ctx, contextID, key, agent.ResearchSelectionContextKind,
+		commercetool.AgentRef{ID: agentconfig.ResearchAgentID, Version: agentconfig.ResearchAgentVersion},
+		a.currentIdentity, a.store, a.configuration, func(ctx context.Context, binding agent.Binding) (collection.Scope, error) {
+			scope, err := a.inspector.AuthorizeHistory(ctx, binding)
+			return scope, researchHistoryError(err)
+		})
 }
 func (a *marketResearchApplication) start(ctx context.Context, contextID, key string, ref agent.ConfigurationSnapshotRef) (agent.Record, bool, error) {
 	// Errors without an authoritative absence check cannot release the original key.
