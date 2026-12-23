@@ -17,8 +17,8 @@ const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ?
 const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
 
 type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
-export type AppliedOwnTitle = { itemId: string; version: string; title: string };
-export type AppliedOwnDescription = { itemId: string; version: string; description: string; reviewId: string; publicationId: string };
+type AppliedOwnTitle = { itemId: string; version: string; title: string };
+type AppliedOwnDescription = { itemId: string; version: string; description: string; reviewId: string; publicationId: string };
 export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedCopyAction = (adopted: AppliedOwnCopy) => ReactNode;
