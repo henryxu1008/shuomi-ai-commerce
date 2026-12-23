@@ -1,0 +1,687 @@
+{
+  "chat": "0f17e7a8-4668-4d05-bbec-aceeb3a17de5",
+  "message": "3652f6b7-8605-465d-a28f-3f928cd85868",
+  "source": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+  "preparation": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+  "originals": {
+    "itemVersion": 1,
+    "originals": [
+      {
+        "id": "6eb04862-6d61-5468-bd52-a0bea9242ed8",
+        "label": "商品原图 1",
+        "selectionDigest": "787da1ee8b6fb9df706fc7c2434214e91d672aa763a145ee3e16f4963641b99e",
+        "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "state": "originals"
+  },
+  "sources": {
+    "colorOptions": [
+      {
+        "name": "color",
+        "groups": [
+          {
+            "value": "black",
+            "originalIds": []
+          },
+          {
+            "value": "white",
+            "originalIds": []
+          }
+        ]
+      }
+    ],
+    "contextId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "contextKind": "own_product",
+    "evidence": {
+      "variants": "[{\"ID\":\"black-m\",\"Title\":\"\",\"SKU\":\"black-m\",\"Attributes\":[{\"name\":\"color\",\"value\":\"black\",\"trace\":{}},{\"name\":\"size\",\"value\":\"M\",\"trace\":{}}]},{\"ID\":\"white-m\",\"Title\":\"\",\"SKU\":\"white-m\",\"Attributes\":[{\"name\":\"color\",\"value\":\"white\",\"trace\":{}},{\"name\":\"size\",\"value\":\"M\",\"trace\":{}}]}]"
+    },
+    "manualReplacementAvailable": false,
+    "originals": [
+      {
+        "displayUrl": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "height": 0,
+        "id": "6eb04862-6d61-5468-bd52-a0bea9242ed8",
+        "originalPosition": 1,
+        "width": 0
+      },
+      {
+        "displayUrl": "https://images.example.org/own-detail.png",
+        "height": 0,
+        "id": "9672e2f7-2411-5cf2-ac66-b7fd2265cb38",
+        "originalPosition": 2,
+        "width": 0
+      }
+    ],
+    "selectedGallery": [
+      {
+        "generated": false,
+        "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "generated": true,
+        "url": "https://cdn.example.test/image-agent/public/B/8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918/78aad072-b356-597a-a5c7-613e4b006455/1/overview/1/0-b172855d35fd1b50864b5b1e9f898dc5d0734a1c85279cf763fac1e46ad61481.png"
+      },
+      {
+        "generated": false,
+        "url": "https://images.example.org/own-detail.png"
+      }
+    ],
+    "source": {
+      "ContextKind": "own_product",
+      "ProductID": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "OperationID": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "OriginalPublicationID": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "CatalogHash": "catalog-v2:617534e1fe030898ff50639ad945a78649a0accdbea3d217d0d4718fcb476c03",
+      "OriginalVersion": "1",
+      "EffectiveVersion": "1"
+    }
+  },
+  "inventory": {
+    "assets": [
+      {
+        "presentation": {
+          "group": "carousel",
+          "order": 1
+        },
+        "source_approval": {
+          "original_publication_id": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+          "original_snapshot_version": 1,
+          "actor_id": "admin",
+          "member_id": "member-B-admin",
+          "reference_hash": "9358174eac251e9f4d45fd1943af3bab8e697ad79c75e0801ef68e66705379b5"
+        },
+        "id": "source-fe7830199d96aad7afee0a17eabffd36ac96d3f035f4b86a6574321b439533fc",
+        "run_id": "",
+        "plan_revision": 0,
+        "slot_id": "",
+        "attempt": 0,
+        "role": "main",
+        "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "source_asset_id": "6eb04862-6d61-5468-bd52-a0bea9242ed8"
+      },
+      {
+        "presentation": {
+          "group": "carousel",
+          "order": 2
+        },
+        "generation_evidence": {
+          "intent_id": "0ecd84ca492fd37c4d2d955817e758a208d386bfcbd7ff956b8048030dcf3d61",
+          "fingerprint": "365f88e5ec7e1ec75af5f9582432ee65e2fa8d7277160116eea5ff0e414cdccc",
+          "settlement_proof_digest": "ecb7fb5ffbcf164c24a912980346c7efbcaca807fe5c0b3eddcffba74119f43a",
+          "artifact_hash": "b172855d35fd1b50864b5b1e9f898dc5d0734a1c85279cf763fac1e46ad61481"
+        },
+        "selection_receipt": {
+          "action_id": "d9398e14-0cb7-44cc-a23d-7812ccee87a4",
+          "asset_id": "selected-396aa61e355e318ea804df9897fcf50e82938452b73c6b43ea7bd74bdb7533eb"
+        },
+        "id": "retained-da4ac2f569d1ab6594e4883ada79c89e6514cc5bcaa52c119fabffbefcb484ac",
+        "run_id": "78aad072-b356-597a-a5c7-613e4b006455",
+        "plan_revision": 1,
+        "slot_id": "overview",
+        "attempt": 1,
+        "role": "gallery",
+        "url": "https://cdn.example.test/image-agent/public/B/8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918/78aad072-b356-597a-a5c7-613e4b006455/1/overview/1/0-b172855d35fd1b50864b5b1e9f898dc5d0734a1c85279cf763fac1e46ad61481.png",
+        "source_asset_id": "6eb04862-6d61-5468-bd52-a0bea9242ed8",
+        "width": 1024,
+        "height": 1024,
+        "operations": [
+          "render_source_edit"
+        ]
+      },
+      {
+        "presentation": {
+          "group": "carousel",
+          "order": 3
+        },
+        "source_approval": {
+          "original_publication_id": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+          "original_snapshot_version": 1,
+          "actor_id": "admin",
+          "member_id": "member-B-admin",
+          "reference_hash": "ae5c0e55fd0f8f8bf84dea1f57c12d29875ffc79c09df69dbd9ca7900a64533a"
+        },
+        "id": "retained-48c432471f533dbeb5e962551186788eeee6c7ac9207028f87a10d6c60aa7538",
+        "run_id": "",
+        "plan_revision": 0,
+        "slot_id": "",
+        "attempt": 0,
+        "role": "gallery",
+        "url": "https://images.example.org/own-detail.png",
+        "source_asset_id": "9672e2f7-2411-5cf2-ac66-b7fd2265cb38",
+        "width": 1024,
+        "height": 1024
+      }
+    ],
+    "scope": {
+      "tenant_id": "B",
+      "product_key": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "target_platform": "product",
+      "source_snapshot_version": "1"
+    }
+  },
+  "sourceDetail": {
+    "source": {
+      "id": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+      "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+      "collectionItemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "collectionRevision": 1,
+      "source": {
+        "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+        "publicationId": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+        "version": "1",
+        "kind": "own"
+      }
+    },
+    "product": {
+      "title": "Saved own product",
+      "attributes": [
+        {
+          "name": "capacity",
+          "value": "600 mL",
+          "trace": {}
+        },
+        {
+          "name": "lid",
+          "value": "manual flip lid",
+          "trace": {}
+        },
+        {
+          "name": "material",
+          "value": "stainless steel",
+          "trace": {}
+        }
+      ],
+      "variants": [
+        {
+          "source_id": "black-m",
+          "sku": "black-m",
+          "attributes": [
+            {
+              "name": "color",
+              "value": "black",
+              "trace": {}
+            },
+            {
+              "name": "size",
+              "value": "M",
+              "trace": {}
+            }
+          ],
+          "price": {
+            "currency": "CNY",
+            "amount": 0
+          },
+          "trace": {}
+        },
+        {
+          "source_id": "white-m",
+          "sku": "white-m",
+          "attributes": [
+            {
+              "name": "color",
+              "value": "white",
+              "trace": {}
+            },
+            {
+              "name": "size",
+              "value": "M",
+              "trace": {}
+            }
+          ],
+          "price": {
+            "currency": "CNY",
+            "amount": 0
+          },
+          "trace": {}
+        }
+      ],
+      "images": [
+        {
+          "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "role": "main",
+          "trace": {
+            "sources": [
+              {
+                "type": "user_input",
+                "platform": "own_product",
+                "source_id": "3c4c2284-e008-536d-8560-4476af289883",
+                "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "captured_at": "0001-01-01T00:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "url": "https://images.example.org/own-detail.png",
+          "role": "detail",
+          "trace": {
+            "sources": [
+              {
+                "type": "user_input",
+                "platform": "own_product",
+                "source_id": "a33e97d6-d3f5-56ad-9b87-033a8f4b578f",
+                "url": "https://images.example.org/own-detail.png",
+                "captured_at": "0001-01-01T00:00:00Z"
+              }
+            ]
+          }
+        }
+      ],
+      "sources": [
+        {
+          "type": "user_input",
+          "detail": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+          "platform": "own_product",
+          "source_id": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+          "reference_type": "user_input",
+          "checksum": "sha256:6d83137dc35acfc40793201852e98833e0f1af2266b807bbbbe0e9006e798e5c",
+          "captured_at": "0001-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "images": [
+      {
+        "id": "6eb04862-6d61-5468-bd52-a0bea9242ed8",
+        "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "width": 0,
+        "height": 0
+      },
+      {
+        "id": "9672e2f7-2411-5cf2-ac66-b7fd2265cb38",
+        "url": "https://images.example.org/own-detail.png",
+        "width": 0,
+        "height": 0
+      }
+    ]
+  },
+  "targetRules": {
+    "shopify": {
+      "currency": "USD",
+      "productCheck": {
+        "priceCount": 2
+      }
+    },
+    "merchant": {
+      "shopify": {
+        "shopKey": "b7c96a29-67bd-4cab-8bed-ec9a7597ab78",
+        "currency": "USD"
+      },
+      "platform": "shopify",
+      "organization_id": "B",
+      "store_id": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+      "site": "shopify",
+      "store_version": 2,
+      "connection_revision": 1,
+      "application_revision": "shopify-admin-2026-10",
+      "application_id": "gid://shopify/App/812",
+      "application_type": "",
+      "supplier_identity_hash": "747984570541e20c9d669af6fb434abc9a6e43bc4f990875db1419dec2e1d10b",
+      "service_expires_at": "0001-01-01T00:00:00Z"
+    }
+  },
+  "bind": {
+    "bound": true,
+    "selectedProduct": {
+      "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "boundVersion": "1",
+      "currentVersion": "1",
+      "title": "Saved own product"
+    },
+    "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+    "storeName": "Isolated Online Store",
+    "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+    "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+    "stages": [
+      "transfer"
+    ]
+  },
+  "record": {
+    "shopify": {
+      "title": "Saved own product",
+      "currency": "USD",
+      "options": [
+        {
+          "name": "color",
+          "values": [
+            "black",
+            "white"
+          ]
+        },
+        {
+          "name": "size",
+          "values": [
+            "M"
+          ]
+        }
+      ],
+      "variants": [
+        {
+          "sku": "black-m",
+          "price": "12.50",
+          "values": [
+            "black",
+            "M"
+          ]
+        },
+        {
+          "sku": "white-m",
+          "price": "13.50",
+          "values": [
+            "white",
+            "M"
+          ]
+        }
+      ],
+      "images": [
+        {
+          "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "url": "https://cdn.example.test/image-agent/public/B/8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918/78aad072-b356-597a-a5c7-613e4b006455/1/overview/1/0-b172855d35fd1b50864b5b1e9f898dc5d0734a1c85279cf763fac1e46ad61481.png"
+        },
+        {
+          "url": "https://images.example.org/own-detail.png"
+        }
+      ]
+    },
+    "id": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+    "targetId": "c21c5543-8012-5106-b607-998826c975c4",
+    "revision": 1,
+    "source": {
+      "id": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+      "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+      "collectionItemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "collectionRevision": 1,
+      "source": {
+        "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+        "publicationId": "f7bca7fb-1005-5d51-893d-e45d521c4b82",
+        "version": "1",
+        "kind": "own"
+      }
+    },
+    "effectiveVersion": "1",
+    "productHash": "d306e63e986ee30a6911f9d1bc8817e32d41a4fb4d3bbb645468a1251c89288e",
+    "inventoryHash": "005a5d10323b3445fd7c14edcfd872c3b9112c3486783d173110bc596c068ec6",
+    "rulesHash": "6e688e539374f1929d0e8f25bf86579b0ddbb91525023928139c20ce13342135",
+    "merchant": {
+      "shopify": {
+        "shopKey": "b7c96a29-67bd-4cab-8bed-ec9a7597ab78",
+        "currency": "USD"
+      },
+      "platform": "shopify",
+      "organization_id": "B",
+      "store_id": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+      "site": "shopify",
+      "store_version": 2,
+      "connection_revision": 1,
+      "application_revision": "shopify-admin-2026-10",
+      "application_id": "gid://shopify/App/812",
+      "application_type": "",
+      "supplier_identity_hash": "747984570541e20c9d669af6fb434abc9a6e43bc4f990875db1419dec2e1d10b",
+      "service_expires_at": "0001-01-01T00:00:00Z"
+    },
+    "createdAt": "2026-12-23T13:20:13.158967Z",
+    "input": {
+      "shopify": {
+        "currency": "USD",
+        "prices": [
+          "12.50",
+          "13.50"
+        ],
+        "imageIds": [
+          "source-fe7830199d96aad7afee0a17eabffd36ac96d3f035f4b86a6574321b439533fc",
+          "retained-da4ac2f569d1ab6594e4883ada79c89e6514cc5bcaa52c119fabffbefcb484ac",
+          "retained-48c432471f533dbeb5e962551186788eeee6c7ac9207028f87a10d6c60aa7538"
+        ]
+      },
+      "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+      "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+      "expectedRevision": 0,
+      "effectiveVersion": "1"
+    }
+  },
+  "savedTarget": {
+    "bound": true,
+    "selectedProduct": {
+      "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "boundVersion": "1",
+      "currentVersion": "1",
+      "title": "Saved own product"
+    },
+    "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+    "storeName": "Isolated Online Store",
+    "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+    "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+    "targetId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+    "targetStage": {
+      "key": "6e472018-6ce4-498b-9f50-7714a8e81c6e",
+      "digest": "6c365d7fa95661d5d9297582d0efb85a631088ddaa206ba5ca2122184c03ccc4",
+      "version": "1"
+    },
+    "stages": [
+      "target",
+      "transfer"
+    ]
+  },
+  "planBeforeConfirm": {
+    "cancelled": false,
+    "id": "e89927a1-3e54-54a4-96a4-c5bda83653d9",
+    "input": {
+      "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+      "expectedRevision": 1,
+      "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+      "sourceIds": [
+        "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc"
+      ],
+      "rule": "standard",
+      "publicationMode": "platform_draft"
+    },
+    "storeBindingHash": "efc62a1028dfbcd52fb3d2a602de5d84526e9c2fa1d4019c8e541b72f3bd01b7",
+    "count": 1,
+    "revision": 1,
+    "createdAt": "2026-12-23T13:20:13.310933Z"
+  },
+  "savedPlan": {
+    "bound": true,
+    "selectedProduct": {
+      "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "boundVersion": "1",
+      "currentVersion": "1",
+      "title": "Saved own product"
+    },
+    "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+    "storeName": "Isolated Online Store",
+    "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+    "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+    "targetId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+    "targetStage": {
+      "key": "6e472018-6ce4-498b-9f50-7714a8e81c6e",
+      "digest": "6c365d7fa95661d5d9297582d0efb85a631088ddaa206ba5ca2122184c03ccc4",
+      "version": "1"
+    },
+    "planId": "e89927a1-3e54-54a4-96a4-c5bda83653d9",
+    "stages": [
+      "plan",
+      "target",
+      "transfer"
+    ]
+  },
+  "preview": {
+    "plan": {
+      "cancelled": false,
+      "id": "e89927a1-3e54-54a4-96a4-c5bda83653d9",
+      "input": {
+        "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+        "expectedRevision": 1,
+        "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+        "sourceIds": [
+          "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc"
+        ],
+        "rule": "standard",
+        "publicationMode": "platform_draft"
+      },
+      "storeBindingHash": "efc62a1028dfbcd52fb3d2a602de5d84526e9c2fa1d4019c8e541b72f3bd01b7",
+      "count": 1,
+      "revision": 1,
+      "createdAt": "2026-12-23T13:20:13.310933Z"
+    },
+    "items": [
+      {
+        "item": {
+          "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+          "sourceVersion": "1",
+          "revision": 1
+        },
+        "facts": {
+          "shopifyConfirmation": {
+            "shopDomain": "first-draft-b.myshopify.com",
+            "title": "Saved own product",
+            "description": "",
+            "currency": "USD",
+            "options": [
+              {
+                "name": "color",
+                "values": [
+                  "black",
+                  "white"
+                ]
+              },
+              {
+                "name": "size",
+                "values": [
+                  "M"
+                ]
+              }
+            ],
+            "variants": [
+              {
+                "sku": "black-m",
+                "price": "12.50",
+                "values": [
+                  "black",
+                  "M"
+                ]
+              },
+              {
+                "sku": "white-m",
+                "price": "13.50",
+                "values": [
+                  "white",
+                  "M"
+                ]
+              }
+            ],
+            "images": [
+              {
+                "url": "https://images.example.org/own.png?asset=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "url": "https://cdn.example.test/image-agent/public/B/8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918/78aad072-b356-597a-a5c7-613e4b006455/1/overview/1/0-b172855d35fd1b50864b5b1e9f898dc5d0734a1c85279cf763fac1e46ad61481.png"
+              },
+              {
+                "url": "https://images.example.org/own-detail.png"
+              }
+            ]
+          },
+          "publicationSummary": [
+            "Saved own product",
+            "Shopify 草稿 · USD · 2 个规格 · 3 张图片"
+          ],
+          "manualTargetRequired": false,
+          "hasTarget": true,
+          "ready": true,
+          "target": {
+            "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+            "recordId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+            "revision": 1
+          },
+          "publicationMode": "platform_draft",
+          "reviewRequired": false,
+          "reviewRejected": false,
+          "uploadConfirmed": false
+        },
+        "step": "upload"
+      }
+    ],
+    "count": 1,
+    "actionable": 1,
+    "counts": {
+      "upload": 1
+    },
+    "hash": "ce2b4382c6c6407a79a57f26bb316ca6e972f3daf8bfad46a60b8436886497eb"
+  },
+  "draftCommand": {
+    "bound": true,
+    "selectedProduct": {
+      "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "boundVersion": "1",
+      "currentVersion": "1",
+      "title": "Saved own product"
+    },
+    "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+    "storeName": "Isolated Online Store",
+    "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+    "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+    "targetId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+    "targetStage": {
+      "key": "6e472018-6ce4-498b-9f50-7714a8e81c6e",
+      "digest": "6c365d7fa95661d5d9297582d0efb85a631088ddaa206ba5ca2122184c03ccc4",
+      "version": "1"
+    },
+    "planId": "e89927a1-3e54-54a4-96a4-c5bda83653d9",
+    "stages": [
+      "draft",
+      "plan",
+      "target",
+      "transfer"
+    ]
+  },
+  "draft": {
+    "bound": true,
+    "selectedProduct": {
+      "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+      "productKey": "own-f7bca7fb-1005-5d51-893d-e45d521c4b82",
+      "boundVersion": "1",
+      "currentVersion": "1",
+      "title": "Saved own product"
+    },
+    "itemId": "55465a27-b5ba-5774-9f31-8083d3536e34",
+    "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+    "storeName": "Isolated Online Store",
+    "preparationId": "eb402d5c-81fb-5010-82c3-394b205a3cf2",
+    "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+    "targetId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+    "targetStage": {
+      "key": "6e472018-6ce4-498b-9f50-7714a8e81c6e",
+      "digest": "6c365d7fa95661d5d9297582d0efb85a631088ddaa206ba5ca2122184c03ccc4",
+      "version": "1"
+    },
+    "planId": "e89927a1-3e54-54a4-96a4-c5bda83653d9",
+    "stages": [
+      "draft",
+      "plan",
+      "target",
+      "transfer"
+    ],
+    "draft": {
+      "shopify": {
+        "id": "gid://shopify/Product/55",
+        "status": "DRAFT"
+      },
+      "sourceId": "2ab3bcab-a4e6-519c-a44d-9e1a4ca12ccc",
+      "storeId": "f63b594d-cd02-45cd-96a7-8f53d38742c3",
+      "recordId": "0635b17a-acdf-5cb7-90b9-39e7ba0fa841",
+      "receiptId": "01a2a30f-39f4-7b24-8ff4-ddcdf5a0135c",
+      "observedAt": "2026-12-23T13:20:13.897834Z"
+    }
+  }
+}

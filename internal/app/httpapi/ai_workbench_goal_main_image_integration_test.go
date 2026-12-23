@@ -184,6 +184,12 @@ func (f *titleToShopifyFixture) checkGoalMainImage(t *testing.T, a *aiWorkbenchA
 	}, platformDefaultEnabled: true, quotes: quotes, inventories: assets.(asset.ImageSetInventoryReader), approvals: assets.(asset.ApprovalCommitReader), publicURLs: objects}
 	a.messageListings.contentImages = images
 	a.attachGoalOriginals(readers, "")
+	if f.mixedImages != nil {
+		*f.mixedImages = *images
+		f.listing.Approvals.WithUploadedOriginals(nil, f.imageSources.RequireCurrentUploadedOriginal)
+		f.checkMixedCarousel(t, s, chat, item, images, transport, repo, objects, original)
+		return
+	}
 	path := workbenchChatBase + "/" + chat + "/listing/goals/" + f.goal.id + "/image/"
 	read := func() goalEditView {
 		t.Helper()

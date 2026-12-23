@@ -1,8 +1,10 @@
+import mixedCarousel from "../../../../e2e/fixtures/listing-goal-mixed-carousel.json";
+import {imageSetSourcesSchema} from "@/lib/contracts/product-image-set";
 import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
 import {afterEach, expect, it, vi} from "vitest";
 import {confirmShopifyDraftMedia, previewShopifyDraftMedia, readSupplyPublicationStatus, shopifySupplyRules, supplyInventory} from "@/lib/api/supply-chain";
 import {SupplyAPIError} from "@/lib/api/supply-error";
-import {inventorySchema, publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
+import {inventorySchema, parseSupplyResponse, publicationSchema, type ShopifySupplyTarget, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {ShopifyDraftEditor, ShopifyDraftResult} from "./shopify-draft";
 import {ShopifyMediaPreviewPanel} from "./shopify-media-preview";
 import {shopifyMediaPreviewSchema} from "@/lib/contracts/shopify-media-preview";
@@ -707,4 +709,38 @@ it("rejects a matching SKU with another source row when restoring an existing dr
  render(editor());
  expect(await screen.findByText(/库存规格与商品不一致/)).toBeVisible();
  expect(screen.getByRole("button",{name:/保存.*库存/})).toBeDisabled();
+});
+it("accepts the same captured Go responses through the BFF source, record, plan and preview contracts",()=>{
+ const {source,sourceDetail,record,planBeforeConfirm:plan,preview}=mixedCarousel;
+ expect(parseSupplyResponse("source",sourceDetail,source)).not.toBeNull();
+ expect(parseSupplyResponse("record",record,record.id)).not.toBeNull();
+ expect(parseSupplyResponse("upload-plan",plan,plan.id)).not.toBeNull();
+ expect(parseSupplyResponse("upload-plan-preview",preview,plan.id)).not.toBeNull();
+ expect(parseSupplyResponse("upload-plan-preview",preview,record.id)).toBeNull();
+ expect(preview.items[0].facts.shopifyConfirmation.images.map(image=>image.url)).toEqual(mixedCarousel.sources.selectedGallery.map(image=>image.url));
+});
+
+it.each(["authorized","wrong-organization","wrong-version","different-order","variant-locked"])("only prefills all three mixed main/gallery assets from an exact authorized projection (%s)",async state=>{
+ const inventory=inventorySchema.parse(mixedCarousel.inventory),projection=imageSetSourcesSchema.parse(mixedCarousel.sources),ref=projection.source,approved=[...inventory.assets].sort((a,b)=>a.presentation!.order-b.presentation!.order);
+ expect(approved.map(a=>a.role)).toEqual(["main","gallery","gallery"]);
+ expect(approved.map(a=>a.url)).toEqual(projection.selectedGallery?.map(r=>r.url));
+ const owner={organizationId:inventory.scope.tenant_id,userId:"user"},s:SupplySourceDetail={source:{id:sourceId,preparationId:sourceId,collectionItemId:projection.contextId,collectionRevision:1,source:{kind:"own",productKey:ref.ProductID,publicationId:ref.OriginalPublicationID,version:ref.OriginalVersion}},
+   ...(ref.ApplyReceiptID?{adopted:{version:ref.EffectiveVersion,applyReceiptId:ref.ApplyReceiptID,title:"Fixture"}}:{}),product:{title:"Fixture",variants:[{sku:"ONE",price:{amount:12.5,currency:"USD"}}]},images:[]};
+ const rules={merchant:{store_id:storeId},shopify:{currency:"USD",productCheck:{priceCount:1}}};
+ vi.mocked(shopifySupplyRules).mockResolvedValue(rules as Awaited<ReturnType<typeof shopifySupplyRules>>);
+ vi.mocked(supplyInventory).mockResolvedValue(state==="wrong-organization"?{...inventory,scope:{...inventory.scope,tenant_id:"not-this-tenant"}}:state==="variant-locked"?{...inventory,assets:approved.map((a,i)=>i?a:{...a,presentation:{...a.presentation!,variant_id:"SKU-X"}})}:inventory);
+ const read=vi.spyOn(globalThis,"fetch").mockImplementation(async()=>Response.json(state==="wrong-version"?{...projection,source:{...ref,EffectiveVersion:String(Number(ref.EffectiveVersion)+1)}}:
+   state==="different-order"?{...projection,selectedGallery:[...projection.selectedGallery!].reverse()}:projection));
+ const execute=vi.fn();
+ render(<ShopifyDraftEditor chat scope={owner} source={s} storeId={storeId} storeName="合成测试店" disabled={false} command={{busy:false,execute}}/>);
+ if(state==="wrong-organization"){
+   await waitFor(()=>expect(supplyInventory).toHaveBeenCalled());expect(screen.queryByRole("checkbox",{name:/选择图片/})).toBeNull();
+   expect(read).not.toHaveBeenCalled();expect(execute).not.toHaveBeenCalled();return;
+ }
+ const boxes=await screen.findAllByRole("checkbox",{name:/选择图片/});
+ if(state!=="authorized"){expect(boxes).toHaveLength(3);for(const box of boxes)expect(box).not.toBeChecked();expect(execute).not.toHaveBeenCalled();return;}
+ if(ref.ApplyReceiptID)fireEvent.click(screen.getByRole("button",{name:/使用已采用套图/}));
+ for(const box of boxes)expect(box).toBeChecked();expect(execute).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"保存价格和图片"}));
+ expect(execute).toHaveBeenCalledExactlyOnceWith("save-target",expect.objectContaining({shopify:{currency:"USD",prices:["12.50"],imageIds:approved.map(a=>a.id)}}));
 });

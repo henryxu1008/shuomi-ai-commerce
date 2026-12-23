@@ -101,7 +101,7 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0", "direct-original/skip-all/natural-goal/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0", "direct-original/skip-all/natural-goal/0", "mixed-carousel/image-edit/skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})
@@ -119,6 +119,7 @@ func isTitleToShopifyFixture(t *testing.T) bool {
 type titleToShopifyFixture struct {
 	directMedia   *collectionSourceMediaDependencies
 	directPreview *protectedOriginalModule
+	mixedImages   *fullImageApplication
 
 	goal         *syntheticListingGoal
 	ctx          context.Context
@@ -254,6 +255,9 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 	if strings.Contains(t.Name(), "/direct-original/") {
 		fixture.installDirectPhotoReader(t, chat)
 	}
+	if strings.Contains(t.Name(), "/mixed-carousel/") {
+		fixture.mixedImages = &fullImageApplication{}
+	}
 	fixture.revocation = revocation
 	return fixture
 }
@@ -324,6 +328,13 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 func (f *titleToShopifyFixture) routes() []httproute.Descriptor {
 	all := listinghttp.ListingRoutes(f.listing, (productReviewCapabilityBinder{}).Bind)
 	var selected []httproute.Descriptor
+	if f.mixedImages != nil {
+		for _, route := range (fullImageModule{ownProduct: true, application: f.mixedImages, bind: (productReviewCapabilityBinder{now: time.Now}).Bind}).routes() {
+			if route.Path == ownProductImageSetBase+"/sources" {
+				selected = append(selected, route)
+			}
+		}
+	}
 	if f.directPreview != nil {
 		selected = append(selected, f.directPreview.ownRoute())
 	}

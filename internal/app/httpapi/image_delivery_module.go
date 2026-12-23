@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -313,15 +314,22 @@ func writeDeliveryError(c *gin.Context, err error) {
 
 // Only a complete public carousel for the current own product may replace
 // the default view. Do not project SKU, color, detail or historical images.
-func (a *fullImageApplication) selectedProductGallery(ctx context.Context, id imageagent.ExecutionIdentity, b imageagent.ImageSourceBinding) []gin.H {
+func (a *fullImageApplication) selectedProductGallery(ctx context.Context, id imageagent.ExecutionIdentity, prepared imageagent.ImageSetPreparation) []gin.H {
+	b := prepared.Source
 	scope := asset.InventoryScope{TenantID: id.TenantID, ProductKey: b.ProductID, TargetPlatform: "product", SourceSnapshotVersion: b.EffectiveVersion}
 	current, err := a.inventories.ReadImageSetInventory(ctx, scope)
 	if err != nil || current.Scope != scope || !current.Head.Valid() || current.ApprovalActionID == "" || current.Head.ActionID != current.ApprovalActionID {
 		return nil
 	}
-	source := asset.SourceSelection{ContextKind: string(b.ContextKind), TenantID: id.TenantID, ActorID: id.UserID, MemberID: id.MemberID, ItemID: b.OperationID, ProductKey: b.ProductID, OriginalPublicationID: b.OriginalPublicationID, OriginalSnapshotVersion: b.OriginalVersion, EffectiveCatalogVersion: b.EffectiveVersion, ApplyReceiptID: b.ApplyReceiptID}
-	images, err := imageapp.ReadProductImageSelection(ctx, a.approvals, source, current.ApprovalActionID)
-	if err != nil || len(images) != len(current.Assets) {
+	source := asset.SourceSelection{
+		ContextKind: string(b.ContextKind), ItemID: b.OperationID, ProductKey: b.ProductID,
+		TenantID: id.TenantID, ActorID: id.UserID, MemberID: id.MemberID,
+		OwnProduct: prepared.OwnProduct, GeneratedArtwork: prepared.GeneratedArtwork, HistoricalSource: prepared.HistoricalSource,
+		OriginalPublicationID: b.OriginalPublicationID, OriginalSnapshotVersion: b.OriginalVersion,
+		EffectiveCatalogVersion: b.EffectiveVersion, ApplyReceiptID: b.ApplyReceiptID,
+	}
+	images, err := imageapp.ReadProductImageSelection(ctx, a.approvals, source, current.ApprovalActionID, prepared.Catalog)
+	if err != nil || !reflect.DeepEqual(images, current.Assets) {
 		return nil
 	}
 	out := make([]gin.H, len(images))
