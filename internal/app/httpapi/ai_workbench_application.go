@@ -339,7 +339,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	if cfg.ContentTasks {
 		a.workbenchScopes = app
 	}
-	app.service = &aiworkbench.Service{Store: store, Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
+	app.service = &aiworkbench.Service{Store: store.WithProductGapGuard(app.checkProductGapDispatch), Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
 	if cfg.Schedules != nil {
 		app.schedules, app.scheduleStop = cfg.Schedules, cfg.ScheduleStop
 		if app.contentSchedulesEnabled() {
@@ -354,7 +354,8 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 }
 
 func (p *workbenchPlanner) Admission(ctx context.Context, scope aiworkbench.Scope, id string, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
-	if (ctx.Value(contentVerificationMessageKey{}) != nil || ctx.Value(confirmedChatVerificationKey{}) != nil) && !input.WantsDirectContent() {
+	if (ctx.Value(contentVerificationMessageKey{}) != nil || ctx.Value(confirmedChatVerificationKey{}) != nil) &&
+		(!input.WantsDirectContent() || input.CompleteMissing) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if input.BudgetVersion != "" && (input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion || input.TaskSelection == nil || input.ShortDescriptionPilot || input.TextSkill != nil || len(input.ChatImages) != 0) {

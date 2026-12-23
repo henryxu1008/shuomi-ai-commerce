@@ -23,6 +23,7 @@ type projectedWorkbenchMessage struct {
 	RevisionHint             string                            `json:"revisionHint,omitempty"`
 	ListingSuggested         bool                              `json:"listingSuggested,omitempty"`
 	ListingBound             bool                              `json:"listingBound,omitempty"`
+	ListingManualAllowed     bool                              `json:"listingManualAllowed,omitempty"`
 	ListingAdopted           *messageListingAdopted            `json:"listingAdopted,omitempty"`
 	ListingTitle             *messageListingChoice             `json:"listingTitle,omitempty"`
 }

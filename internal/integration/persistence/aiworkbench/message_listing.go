@@ -101,21 +101,45 @@ func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope,
 // title/description proposal as ordinary chat. Other fields, including
 // Catalog-only selling points, do not grant or require listing provenance.
 func checkManualListingOrigin(tx *gorm.DB, scope aiworkbench.Scope, conversation, message string) error {
+	blocked, err := protectedListingOrigins(tx, scope, conversation, []string{message})
+	if err != nil {
+		return err
+	}
+	if blocked[message] {
+		return aiworkbench.ErrProposalStale
+	}
+	return nil
+}
+
+// The conversation page and transaction use the same exact source rule.
+// Absence of a *visible* adopted result is not permission to bind manually.
+func (s *Store) ProtectedListingOrigins(ctx context.Context, scope aiworkbench.Scope, conversation string, messages []string) (map[string]bool, error) {
+	if !validScope(scope) || !validKey(conversation) || len(messages) > 50 {
+		return nil, aiworkbench.ErrInvalid
+	}
+	return protectedListingOrigins(s.db.WithContext(ctx), scope, conversation, messages)
+}
+
+func protectedListingOrigins(tx *gorm.DB, scope aiworkbench.Scope, conversation string, messages []string) (map[string]bool, error) {
+	blocked := make(map[string]bool)
+	if len(messages) == 0 {
+		return blocked, nil
+	}
 	var parents []proposalRow
-	err := tx.Table("ai_workbench.execution_proposals").Select("content_selection").
-		Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND source_user_message_id=? AND kind=? AND context_kind='own_product'",
-			scope.OrganizationID, scope.ActorID, conversation, message, aiworkbench.ContentTaskKind).
+	err := tx.Table("ai_workbench.execution_proposals").Select("source_user_message_id,content_selection").
+		Where("organization_id=? AND owner_user_id=? AND conversation_id=? AND source_user_message_id IN ? AND kind=? AND context_kind='own_product'",
+			scope.OrganizationID, scope.ActorID, conversation, messages, aiworkbench.ContentTaskKind).
 		Find(&parents).Error
 	if err != nil {
-		return unavailable(err)
+		return nil, unavailable(err)
 	}
 	for _, parent := range parents {
 		fields := parent.ContentSelection
 		if fields != nil && (fields.TitleOnly() || fields.DescriptionOnly()) {
-			return aiworkbench.ErrProposalStale
+			blocked[parent.SourceUserMessageID] = true
 		}
 	}
-	return nil
+	return blocked, nil
 }
 
 func (s *Store) FreezeMessageListingStage(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, stage aiworkbench.MessageListingStage) (aiworkbench.MessageListingStage, bool, error) {

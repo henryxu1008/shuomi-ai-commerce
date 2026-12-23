@@ -34,6 +34,7 @@ const (
 )
 
 type Store struct {
+	checkProductGap     func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection, *Store) error
 	db                  *gorm.DB
 	isolatedListingCopy bool
 }
@@ -852,6 +853,21 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		}
 		if row.Lifecycle != "ACTIVE" {
 			return aiworkbench.ErrConversationArchived
+		}
+		if input.CompleteMissing {
+			if listing != nil || row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
+				return aiworkbench.ErrInvalid
+			}
+			if s.checkProductGap == nil {
+				return aiworkbench.ErrUnavailable
+			}
+			// The conversation lock serializes different message keys. Reuse
+			// this transaction for Workbench reads, not another pooled connection.
+			locked := *s
+			locked.db = tx
+			if err := s.checkProductGap(ctx, scope, conversationID, *input.TaskSelection, &locked); err != nil {
+				return &aiworkbench.MessageNotAcceptedError{Cause: err}
+			}
 		}
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		messageID := uuid.NewString()

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -14,13 +15,16 @@ import (
 
 // Read-only selection preview delegates identity and current effective version
 // to the original subject owner. The browser cannot choose a product key.
-func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Context) {
+func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	if a.agent == nil || !a.agent.workbenchKind(aiworkbench.ContentTaskKind) {
 		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 		return
 	}
 	kind, id := c.Param("context_kind"), c.Param("context_id")
-	if !acquisitionHTTPUUID(id) || (kind != "own_product" && kind != "acquisition") || c.Request.URL.RawQuery != "" {
+	q, queryErr := url.ParseQuery(c.Request.URL.RawQuery)
+	conversation := q.Get("conversationId")
+	if queryErr != nil || !acquisitionHTTPUUID(id) || (kind != "own_product" && kind != "acquisition") || c.Request.URL.RawQuery != "" &&
+		(kind != "own_product" || len(q) != 1 || len(q["conversationId"]) != 1 || !acquisitionHTTPUUID(conversation)) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -44,6 +48,14 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, err)
 		return
 	}
+	if conversation != "" {
+		state, err := a.currentProductGapWork(ctx, scope, conversation, i.EffectiveMemberID, b)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		reply["gapWorkState"] = state
+	}
 	current, err := a.agent.freshIdentity(ctx)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
@@ -60,18 +72,20 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 
 // Only existence and count cross the subject boundary; this does not certify
 // locale, review status, listing eligibility, or even require any model.
-func ownSubjectContentFacts(s catalog.ProductSnapshot) gin.H {
+type subjectContentFacts struct {
+	TitlePresent       bool `json:"titlePresent"`
+	DescriptionPresent bool `json:"descriptionPresent"`
+	SellingPointCount  int  `json:"sellingPointCount"`
+}
+
+func ownSubjectContentFacts(s catalog.ProductSnapshot) subjectContentFacts {
 	points := 0
 	for _, text := range s.SellingPoints {
 		if strings.TrimSpace(text) != "" {
 			points++
 		}
 	}
-	return gin.H{
-		"titlePresent":       strings.TrimSpace(s.Title) != "",
-		"descriptionPresent": strings.TrimSpace(s.PlainDescription()) != "",
-		"sellingPointCount":  points,
-	}
+	return subjectContentFacts{TitlePresent: strings.TrimSpace(s.Title) != "", DescriptionPresent: strings.TrimSpace(s.PlainDescription()) != "", SellingPointCount: points}
 }
 
 func (a *productAgentApplication) workbenchKind(kind string) bool {

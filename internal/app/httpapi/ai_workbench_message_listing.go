@@ -75,8 +75,11 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 	if err != nil {
 		return false
 	}
+	protected, originErr := a.store.ProtectedListingOrigins(ctx, scope, conversation.ID, ids)
 	for i := range page {
 		_, page[i].ListingBound = bindings[page[i].ID]
+		m := page[i]
+		page[i].ListingManualAllowed = originErr == nil && !m.ListingBound && !protected[m.ID] && m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT")
 	}
 	origins, err := a.messageListingOrigins(ctx, scope, conversation, ids)
 	if err == nil {
