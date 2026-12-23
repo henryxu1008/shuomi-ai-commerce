@@ -97,3 +97,71 @@ func TestListingAdviceChecksEveryCandidateAndUsesOnlyCitedFacts(t *testing.T) {
 	require.ErrorIs(t, e, agent.ErrUnavailable)
 	require.Equal(t, ListingAdvice{}, missing)
 }
+
+// Exercise the original inspect projection and proposal validator: citing a
+// price or attribute alone is legal and must not strip the source warning.
+func TestListingAdvicePreservesOnlyTheCitedValuesOwnSourceQualifier(t *testing.T) {
+	i, ctx, choices, _ := inspectionFixture(t)
+	_, original, err := i.Prepare(ctx, uuid.NewString(), choices)
+	require.NoError(t, err)
+	r := original.Products[0].Ref
+	detail := collection.ItemDetail{Item: collection.Item{Source: collection.Source{Kind: "own"}}, Product: catalog.ProductSnapshot{
+		Title: "Saved product",
+		Attributes: []catalog.Attribute{
+			{Name: "fiber", Value: "cotton", Trace: catalog.Trace{IsInferred: true}},
+			{Name: "color", Value: "red"},
+		},
+		Variants: []catalog.Variant{
+			{Price: &catalog.Price{Amount: 12, Currency: "CNY"}, Trace: catalog.Trace{NeedsReview: true}},
+			{Price: &catalog.Price{Amount: 27, Currency: "CNY"}},
+		},
+	}}
+	original.Products[0] = project(r, detail)
+	// A marker on the SAME path on the other product must not qualify ours.
+	detail.Product.Variants[1].Trace.NeedsReview = true
+	original.Products[1] = project(original.Products[1].Ref, detail)
+	recommend := func(in Inspection, path string) *Recommendation {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		require.NoError(t, err)
+		parsed, err := ParseInspection(raw)
+		require.NoError(t, err)
+		for _, f := range parsed.Products[0].Facts {
+			if f.Path != path {
+				continue
+			}
+			p := Proposal{RecommendedItemID: r.ItemID, Overview: "Compare the saved facts", Assessments: []Assessment{{
+				ItemID: r.ItemID, Advice: "Verify before listing", EvidenceIDs: []string{f.ID},
+			}}}
+			require.NoError(t, ValidateProposal(parsed, p))
+			return projectSelectionRecommendation(parsed, p)
+		}
+		t.Fatalf("missing fixture path %s", path)
+		return nil
+	}
+	for _, tc := range []struct{ path, qualifier string }{
+		{"variants.0.price", "source_uncertain"}, {"attributes.0", "source_uncertain"},
+		{"variants.1.price", ""}, {"attributes.1", ""}, {"title", ""},
+		{"variants.0.uncertainty", ""},
+	} {
+		rr := recommend(original, tc.path)
+		require.NotNil(t, rr)
+		require.Len(t, rr.Evidence, 1, "a source qualifier is not a second citation")
+		require.Equal(t, tc.path, rr.Evidence[0].Path)
+		require.Equal(t, tc.qualifier, rr.Evidence[0].Qualifier)
+	}
+	// Old records can record a dropped marker under Missing or truncate that
+	// list itself. Neither case is evidence that this source was confirmed.
+	var kept []Fact
+	for _, f := range original.Products[0].Facts {
+		if f.Path != "variants.0.uncertainty" {
+			kept = append(kept, f)
+		}
+	}
+	original.Products[0].Facts = kept
+	for _, missing := range []string{"variants.0.uncertainty", "additional_facts_omitted"} {
+		original.Products[0].Missing = []string{missing}
+		require.Nil(t, recommend(original, "variants.0.price"))
+		require.NotNil(t, recommend(original, "title"), "unrelated non-group fields are not qualified")
+	}
+}

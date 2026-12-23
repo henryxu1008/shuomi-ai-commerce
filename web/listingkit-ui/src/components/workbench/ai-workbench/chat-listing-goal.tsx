@@ -2,6 +2,7 @@
 
 import {useLayoutEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient,type QueryClient} from "@tanstack/react-query";
+import {WorkbenchAPIError} from "@/lib/api/workbench-stores";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
@@ -65,6 +66,10 @@ function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,
   const shops=useQuery({queryKey:shopsKey,enabled:!!selected||expanded,
     retry:false,gcTime:0,staleTime:0,queryFn:({signal})=>listChatShopifyStores(scope.organizationId,signal)});
   const eligible=shops.isSuccess&&!shops.isFetching?shops.data:undefined;
+  // An explicitly revoked store must not come back selected when access is
+  // restored. A pending refetch or an outage proves nothing about that choice.
+  if(item?.advice&&store&&!selected&&((eligible&&!eligible.some(s=>s.id===store))||
+    (shops.isError&&shops.error instanceof WorkbenchAPIError&&shops.error.status===403)))setStore("");
   const chosenShop=eligible?.find(shop=>shop.id===(selected?.storeId??store));
   const adviceAllowed=canChoose&&!archived&&!selectedInHistory&&ready?.selected===false;
   const [previousAccess,setPreviousAccess]=useState(adviceAllowed);
@@ -97,7 +102,7 @@ function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,
           const g=client.getQueryState<typeof ready>(key),s=client.getQueryState<typeof eligible>(shopsKey);
           if(g?.status!=="success"||g.fetchStatus!=="idle"||g.data?.selected!==false||
              s?.status!=="success"||s.fetchStatus!=="idle"||!s.data?.some(row=>row.id===store)){
-            setItem(undefined);setStore("");setAdviceEpoch(n=>n+1);setAdviceNotice("原计划或店铺授权已变化，请重新选择。");return;
+            return; // Never submit against an unverified goal/store; observers handle confirmed revocation.
           }
         }
         const view=await requestAIWorkbench({scope,path,route:"listing-goal-select",method:"POST",key:commandKey(kind,[item.id,store]),signal:ctrl.signal,body:{itemId:item.id,storeId:store}});

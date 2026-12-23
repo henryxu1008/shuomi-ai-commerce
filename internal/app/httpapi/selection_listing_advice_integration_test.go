@@ -27,6 +27,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/shopifyguard"
 	effectsstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
+	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
 	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -41,7 +42,7 @@ import (
 )
 
 func TestSavedSelectionListingAdvice(t *testing.T) {
-	for _, name := range []string{"selectable", "no-winner", "non-own"} {
+	for _, name := range []string{"selectable", "no-winner", "non-own", "inferred-price", "review-attribute"} {
 		t.Run(name, func(t *testing.T) { testProductAgentOwners(t, "selection") })
 	}
 }
@@ -136,6 +137,12 @@ func exerciseListingAdvice(t *testing.T, f *acquisitionHTTPFixture, parent *prod
 	recent := req("admin", "B", recentPath, 200)
 	require.Contains(t, string(recent), result.RunID)
 
+	if wanted := selectionTraceCitation(t); wanted != "" {
+		require.Equal(t, "source_uncertain", out.Recommendation.Evidence[0].Qualifier)
+		assertSelectionSourceQualifier(t, f.owner, actor, result, wanted)
+		selectionAdviceChat(t, f, parent, items, deps, permissions, out.Recommendation.ItemID, func() { _, data := get(); require.JSONEq(t, string(first), string(data)) }, counts)
+		return
+	}
 	olderCursor := selectionAdviceSecondPage(t, server, application, guardedStore, actor, input, result, recentPath)
 	selectionAdviceChat(t, f, parent, items, deps, permissions, out.Recommendation.ItemID, func() { _, data := get(); require.JSONEq(t, string(first), string(data)) }, counts)
 	// Substituting a different actor, org, membership or run key never returns the private advice.
@@ -365,4 +372,83 @@ func selectionAdviceSecondPage(t *testing.T, s *httptest.Server, a *productSelec
 	require.Nil(t, v.Recommendation)
 	require.Empty(t, v.Overview)
 	return next
+}
+
+func selectionTraceCitation(t *testing.T) string {
+	switch t.Name() {
+	case "TestSavedSelectionListingAdvice/inferred-price":
+		return "variants.0.price"
+	case "TestSavedSelectionListingAdvice/review-attribute":
+		return "attributes.0"
+	}
+	return ""
+}
+
+// The manual-entry DTO intentionally has no trace flags. Supply synthetic domain
+// input at canonical publication, in Collection's own transaction; never rewrite
+// a saved snapshot, model response, inspection, audit or recommendation.
+type selectionTraceFixturePublisher struct {
+	collectionstore.OwnPublisher
+	tx    *gorm.DB
+	cited string
+}
+
+func (p selectionTraceFixturePublisher) PublishOwn(ctx context.Context, scope collection.Scope, id string, in sourcing.SourceEnvelope) (collection.Source, error) {
+	snap, err := sourcing.ToSnapshot(in)
+	if err != nil {
+		return collection.Source{}, err
+	}
+	snap.Variants[0].Trace.IsInferred = p.cited == "variants.0.price"
+	snap.Attributes[0].Trace.NeedsReview = p.cited == "attributes.0"
+	w, err := catalogstore.NewTransactionWriter(p.tx)
+	if err != nil {
+		return collection.Source{}, err
+	}
+	publisher, err := catalog.NewPublisher(w)
+	if err != nil {
+		return collection.Source{}, err
+	}
+	zero := uint64(0)
+	key := "own-" + id
+	result, err := publisher.Publish(ctx, catalog.PublishRequest{Identity: catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: key}, PublicationID: id, ExpectedBaseVersion: &zero, Snapshot: snap})
+	if err != nil {
+		return collection.Source{}, err
+	}
+	return collection.Source{Kind: "own", ProductKey: key, PublicationID: result.PublicationID, Version: result.Version}, nil
+}
+func assertSelectionSourceQualifier(t *testing.T, db *gorm.DB, ctx context.Context, result selectionRunDTO, wanted string) {
+	t.Helper()
+	cited := result.Proposal.Assessments[0].EvidenceIDs
+	require.Len(t, cited, 1)
+	reader, err := catalogstore.NewBoundedSnapshotReader(db, sourcing.MaxEncodedSnapshotBytes)
+	require.NoError(t, err)
+	for _, p := range result.Inspection.Products {
+		if p.Ref.ItemID != result.Proposal.RecommendedItemID {
+			continue
+		}
+		head, err := reader.GetCurrentSnapshot(ctx, catalog.SnapshotIdentity{TenantID: "B", ProductKey: p.Ref.ProductKey})
+		require.NoError(t, err)
+		require.Equal(t, p.Ref.PublicationID, head.PublicationID)
+		sourcePath := "attributes.0.uncertainty"
+		if wanted == "variants.0.price" {
+			sourcePath = "variants.0.uncertainty"
+		}
+		require.Equal(t, wanted == "variants.0.price", head.Snapshot.Variants[0].Trace.IsInferred)
+		require.Equal(t, wanted == "attributes.0", head.Snapshot.Attributes[0].Trace.NeedsReview)
+		var selected, uncertain string
+		for _, fact := range p.Facts {
+			if fact.Path == wanted {
+				selected = fact.ID
+			}
+			if fact.Path == sourcePath {
+				require.JSONEq(t, "true", string(fact.Value))
+				uncertain = fact.ID
+			}
+		}
+		require.NotEmpty(t, uncertain)
+		require.Equal(t, cited[0], selected)
+		require.NotEqual(t, selected, uncertain)
+		return
+	}
+	t.Fatal("missing actual winning candidate")
 }

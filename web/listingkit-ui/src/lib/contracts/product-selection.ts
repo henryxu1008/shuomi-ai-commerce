@@ -29,7 +29,7 @@ const ref = z.strictObject({
 });
 const product = collectionDetailSchema.shape.product.shape;
 const pair = z.tuple([text(512), text(512)]);
-const value = z
+export const selectionFactValueSchema = z
   .union([
     text(512),
     z.number().finite(),
@@ -61,7 +61,7 @@ export const selectionInspectionSchema = z
               z.strictObject({
                 id: z.string().regex(/^fact:[0-9a-f]{64}$/),
                 path: text(128).min(1),
-                value,
+                value: selectionFactValueSchema,
               }),
             )
             .max(32),
@@ -212,9 +212,13 @@ export const selectionRunSchema = withDecisionUsage(selectionRunBaseSchema.shape
   });
 const adviceIdentity={runId:collectionID,contextId:collectionID,requestKey:collectionID,revision:configVersion};
 const notBlank=(n:number)=>text(n).refine(s=>s.trim().length>0);
+// A qualifier describes the cited value's source, not an additional model citation.
+const listingEvidence=z.strictObject({
+  path:notBlank(128),value:text(512),qualifier:z.literal("source_uncertain").optional(),
+}).refine(e=>!e.qualifier||/^(?:attributes\.\d+|variants\.\d+\.(?:sku|price|stock|attributes))$/.test(e.path));
 const recommendedProduct=z.strictObject({
   itemId:collectionID,title:notBlank(512),advice:notBlank(512),
-  evidence:z.array(z.strictObject({path:notBlank(128),value:text(512)})).min(1).max(6),
+  evidence:z.array(listingEvidence).min(1).max(6),
 });
 export const listingAdviceSchema=z.discriminatedUnion("status",[
   z.strictObject({...adviceIdentity,status:z.literal("selectable"),overview:notBlank(512),recommendation:recommendedProduct}),

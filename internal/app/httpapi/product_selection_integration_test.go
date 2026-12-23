@@ -98,7 +98,11 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	require.NoError(t, err)
 	require.NoError(t, collectionstore.InstallSchema(f.owner))
 	repository, err := collectionstore.NewRepository(ctx, f.owner, func(tx *gorm.DB) (collectionstore.OwnPublisher, error) {
-		return productsourcing.NewOwnProductWriter(tx, authority)
+		writer, e := productsourcing.NewOwnProductWriter(tx, authority)
+		if e == nil && selectionTraceCitation(t) != "" {
+			return selectionTraceFixturePublisher{OwnPublisher: writer, tx: tx, cited: selectionTraceCitation(t)}, nil
+		}
+		return writer, e
 	})
 	require.NoError(t, err)
 	sources, err := productsourcing.NewPublishedAcquisitionReader(ctx, f.owner, live, permissions)
@@ -115,6 +119,10 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	in := selectionInput{ContextID: uuid.NewString()}
 	for _, title := range []string{"已保存商品A", "已保存商品B"} {
 		m := collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: title}}
+		if selectionTraceCitation(t) != "" {
+			m.Product.Attributes = map[string]string{"material": "cotton blend"}
+			m.Product.Variants = []collection.OwnVariant{{SourceID: "s-1", Title: "Small", SKU: "A-1", Attributes: map[string]string{"size": "small"}, Currency: "USD", Price: 12.5}}
+		}
 		if adviceFixture && strings.Contains(t.Name(), "/non-own") && len(in.Candidates) == 0 {
 			m = collection.Mutation{Action: "add_acquisition", SourceOperationID: acquisitionID}
 		}

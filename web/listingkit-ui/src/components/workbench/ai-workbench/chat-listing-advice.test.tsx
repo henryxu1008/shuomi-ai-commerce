@@ -1,5 +1,5 @@
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
-import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ChatListingGoal} from "./chat-listing-goal";
 import capture from "../../../../e2e/fixtures/listing-selection-advice.json";
@@ -10,7 +10,7 @@ const shopRow={id:shop,name:"My store",platform:"shopify",region:"US",externalSt
 const origin={org:"org-a",user:"user-a",member:"member-a",conversation:row.operationId,message:row.requestKey};
 function setup(){
  let selected=false;const writes:unknown[]=[];let reads=0,recent=0;
- const handle={goalStatus:200,shopStatus:200,detail:()=>Promise.resolve(Response.json(advice))};
+ const handle={goalStatus:200,shopStatus:200,shops:[shopRow],detail:()=>Promise.resolve(Response.json(advice))};
  vi.stubGlobal("fetch",async(path:string,init:RequestInit={})=>{
    const u=new URL(path,"http://test.invalid");if(init.method==="POST"){writes.push(JSON.parse(String(init.body)));selected=true;}
    if(path.includes("recent-runs")){recent++;return Response.json({items:[row],nextCursor:""});}
@@ -18,7 +18,7 @@ function setup(){
    if(path.includes("/selection")&&handle.goalStatus!==200)return Response.json({code:"FORBIDDEN"},{status:handle.goalStatus});
    if(u.pathname.endsWith("/stores")&&handle.shopStatus!==200)return Response.json({code:"FORBIDDEN"},{status:handle.shopStatus});
    if(path.includes("/selection"))return Response.json(selected?{selected:true,itemId:product,storeId:shop,itemVersion:1,childMessageIds:[],mainImageApproved:true,mainImageState:"approved"}:{selected:false});
-   if(u.pathname.endsWith("/stores"))return Response.json({items:[shopRow],pagination:{page:1,pageSize:100,total:1}});
+   if(u.pathname.endsWith("/stores"))return Response.json({items:handle.shops,pagination:{page:1,pageSize:100,total:handle.shops.length}});
    if(u.pathname.endsWith("/batches"))return Response.json({items:[{id:batch,name:"普通批次",kind:"own",revision:1,count:1,supplyTransferSupported:true,createdAt:row.startedAt}],total:1});
    if(u.pathname.endsWith("/items"))return Response.json({items:[{id:product,batchId:batch,revision:1,createdAt:row.startedAt,title:"手动商品",source:{productKey:"SKU",publicationId:"pub",version:"1",kind:"own"}}],total:1});
    return Response.json({code:"NOT_FOUND"},{status:404});
@@ -75,4 +75,34 @@ it.each(["goal","shop"])("cancels a pending confirm if the %s authority is revok
  let resolve!:(v:Response)=>void;s.handle.detail=()=>new Promise<Response>(r=>{resolve=r;});await s.click("用这件商品和店铺开始");await waitFor(()=>expect(s.reads()).toBe(3));
  if(owner==="shop")s.handle.shopStatus=403;else s.handle.goalStatus=403;await act(async()=>{await s.invalidate(owner==="shop");});await act(async()=>resolve(Response.json(advice)));
  expect(s.writes).toEqual([]);
+});
+
+const sourceNote="源资料由 AI 推断或待审核，需核实";
+const price={path:"variants.0.price",value:'{"amount":14.5,"currency":"USD"}'};
+const attr={path:"attributes.1",value:'{"Name":"材质","Value":"羊毛"}'};
+const projection=(evidence:unknown[])=>({...advice,recommendation:{...advice.recommendation,evidence}});
+it.each([
+  [price,"SKU 1 · 原币价格：14.5 USD"],[attr,"属性 2：材质：羊毛"],
+  [{path:"variants.1.attributes",value:'[["颜色","蓝"],["尺码","S"]]'},"SKU 2 · 属性：颜色：蓝；尺码：S"],
+] as const)("shows uncertainty next to the actual single cited value, without inventing a citation (%j)",async(fact,label)=>{
+ const s=setup(),cited={...fact,qualifier:"source_uncertain"};s.handle.detail=()=>Promise.resolve(Response.json(projection([cited])));
+ await s.begin();await s.open();await s.inspect();const refs=await screen.findByRole("list",{name:"推荐依据"});
+ expect(within(refs).getAllByRole("listitem")).toHaveLength(1);expect(refs).toHaveTextContent(label);expect(refs).toHaveTextContent(sourceNote);expect(refs).not.toHaveTextContent(fact.value);
+ await s.pick();await s.store();s.handle.detail=()=>Promise.resolve(Response.json(projection([fact])));await s.click("用这件商品和店铺开始");
+ await screen.findByText(/这份建议已变化或无法核实/);expect(s.writes).toEqual([]);
+});
+it("preserves unflagged cited values and a separately cited uncertainty fact without double labeling",async()=>{
+ const s=setup();s.handle.detail=()=>Promise.resolve(Response.json(projection([price,attr,{path:"attributes.1.uncertainty",value:"true"}])));
+ await s.begin();await s.open();await s.inspect();const refs=within(await screen.findByRole("list",{name:"推荐依据"})).getAllByRole("listitem");
+ expect(refs).toHaveLength(3);expect(refs[0]).toHaveTextContent("SKU 1 · 原币价格：14.5 USD");expect(refs[1]).toHaveTextContent("属性 2：材质：羊毛");
+ for(const r of refs.slice(0,2))expect(r).not.toHaveTextContent(sourceNote);
+ expect(refs[2]).toHaveTextContent("属性 2 · 待核实："+sourceNote);await s.pick();await s.store();await s.click("用这件商品和店铺开始");
+ await waitFor(()=>expect(s.writes).toEqual([{itemId:product,storeId:shop}]));
+});
+it.each(["denied","excluded","outage","unchanged"])("on store-list recovery only reselects manually after actual revocation (%s)",async mode=>{
+ const s=setup();await s.begin();await s.open();await s.inspect();await s.pick();await s.store();
+ if(mode==="denied")s.handle.shopStatus=403;if(mode==="outage")s.handle.shopStatus=503;if(mode==="excluded")s.handle.shops=[];
+ await act(async()=>{await s.invalidate(true);});if(mode!=="unchanged")await screen.findByText("目前没有可核实的 Shopify 店铺。");
+ s.handle.shopStatus=200;s.handle.shops=[shopRow];await act(async()=>{await s.invalidate(true);});await screen.findByRole("option",{name:"My store"});
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(["denied","excluded"].includes(mode)?"":shop);expect(s.writes).toEqual([]);
 });

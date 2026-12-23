@@ -5,7 +5,7 @@ import {Button} from "@/components/ui/button";
 import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
 import {readListingAdvice,type AdviceReference} from "@/lib/api/product-selection";
 import {selectionRecentSchema,type ListingAdvice} from "@/lib/contracts/product-selection";
-import {factLabel} from "@/lib/contracts/product-selection-fact-label";
+import {factLabel,listingFactValue,uncertainSourceNote} from "@/lib/contracts/product-selection-fact-label";
 import type {z} from "zod";
 
 export type AdviceChoice={ref:AdviceReference;result:Extract<ListingAdvice,{status:"selectable"}>};
@@ -73,7 +73,7 @@ export function ChatListingAdvice({scope,disabled,onChoose,onReset}:{
       {result&&<div className="space-y-2" aria-live="polite">
         {result.status==="no_advice"?<p>这条记录还没有可复用的建议。</p>:<>
           <p>{result.overview}</p>{recommendation&&<><h4 className="font-medium">{recommendation.title}</h4><p>{recommendation.advice}</p>
-            <ul className="list-inside list-disc text-muted-foreground" aria-label="推荐依据">{recommendation.evidence.map((e,i)=><li key={i}>{factLabel(e.path)}：{e.value}</li>)}</ul></>}
+            <ul className="list-inside list-disc text-muted-foreground" aria-label="推荐依据">{recommendation.evidence.map((e,i)=><li key={i}>{factLabel(e.path)}：{listingFactValue(e)}{e.qualifier==="source_uncertain"&&<small className="ml-1">（{uncertainSourceNote}）</small>}</li>)}</ul></>}
           {result.status==="historical"?<p>仅供回看，目前不能从这份建议预选商品。</p>:
             <Button type="button" size="sm" variant="outline" disabled={disabled||loading} onClick={choose}>预选这件商品</Button>}
         </>}

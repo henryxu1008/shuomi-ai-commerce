@@ -107,14 +107,14 @@ const projected={runId:other,contextId:id,requestKey:other,revision:"2",status:"
 function getAdvice(path=advicePath,headers:Record<string,string>={}){
  return new Request("https://console.example/api/workbench/product-selection/"+path,{headers:{"X-Expected-User-ID":"user-a","X-Expected-Organization-ID":"org-a",cookie:"shuomi_effective_organization=org-a",...headers}});
 }
-it.each([["selectable",projected],["historical",{...projected,status:"historical"}],["overview only",{...projected,status:"historical",recommendation:undefined}],
+it.each([["selectable",projected],["qualified source",{...projected,recommendation:{...rec,evidence:[{path:"variants.0.price",value:'{"amount":2,"currency":"USD"}',qualifier:"source_uncertain"}]}}],["historical",{...projected,status:"historical"}],["overview only",{...projected,status:"historical",recommendation:undefined}],
  ["no advice",{runId:other,contextId:id,requestKey:other,revision:"2",status:"no_advice"}]])("reads only the exact authorized listing advice (%s)",async(_,body)=>{
  const fetcher=vi.fn<(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>>(async()=>Response.json(body));vi.stubGlobal("fetch",fetcher);
  const response=await proxyPOD(getAdvice(),"secret","user-a");expect(response.status).toBe(200);expect(await response.json()).toEqual(JSON.parse(JSON.stringify(body)));
  expect(fetcher.mock.calls[0][0]).toBe("https://api.example/api/v1/workbench/product-selection/"+advicePath);
  const init=fetcher.mock.calls[0][1];expect(init?.method).toBe("GET");expect(init?.body).toBeUndefined();expect(new Headers(init?.headers).get("X-Requested-Organization-ID")).toBe("org-a");
 });
-it.each([{contextId:other},{requestKey:id},{revision:"0"},{recommendation:undefined},{recommendation:{...rec,evidence:[]}},{status:"no_advice"},{privateNotes:"secret"}])
+it.each([{contextId:other},{requestKey:id},{revision:"0"},{recommendation:undefined},{recommendation:{...rec,evidence:[]}},{status:"no_advice"},{privateNotes:"secret"},...["known",null,false,{}].map(qualifier=>({recommendation:{...rec,evidence:[{path:"variants.0.price",value:"2",qualifier}]}})),{recommendation:{...rec,evidence:[{...evidence,qualifier:"source_uncertain"}]}}])
 ("fails closed on malformed or unbound advice %j",async patch=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...projected,...patch})));
  const r=await proxyPOD(getAdvice(),"secret","user-a");expect(r.status).toBe(502);expect(await r.json()).toEqual({code:"DEPENDENCY_UNAVAILABLE"});

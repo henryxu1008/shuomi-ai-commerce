@@ -707,6 +707,16 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			}
 			require.Len(t, disclosure.Products, 2, "proposal must cite the actual tool disclosure")
 			proposal := selection.Proposal{Overview: "根据已保存资料，先核实完整成本", RecommendedItemID: disclosure.Products[0].Ref.ItemID, Assessments: []selection.Assessment{{ItemID: disclosure.Products[0].Ref.ItemID, Advice: "先核实今日供货条件", EvidenceIDs: []string{disclosure.Products[0].Facts[0].ID}}}}
+			if wanted := selectionTraceCitation(t); wanted != "" {
+				var cited []string
+				for _, fact := range disclosure.Products[0].Facts {
+					if fact.Path == wanted {
+						cited = append(cited, fact.ID)
+					}
+				}
+				require.Len(t, cited, 1)
+				proposal.Assessments[0].EvidenceIDs = cited
+			}
 			if strings.HasPrefix(t.Name(), "TestSavedSelectionListingAdvice/no-winner") {
 				proposal.RecommendedItemID = ""
 			}

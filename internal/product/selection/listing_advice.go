@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
@@ -28,6 +30,8 @@ type Recommendation struct {
 type AdviceEvidence struct {
 	Path  string `json:"path"`
 	Value string `json:"value"`
+	// Qualifier describes the saved source, not an additional model citation.
+	Qualifier string `json:"qualifier,omitempty"`
 }
 
 // ProjectListingAdvice is called only after current member and private history
@@ -120,7 +124,11 @@ func projectSelectionRecommendation(history Inspection, proposal Proposal) *Reco
 			}
 			r := &Recommendation{ItemID: a.ItemID, Advice: a.Advice, Title: "推荐商品"}
 			facts := make(map[string]AdviceEvidence, len(p.Facts))
+			sourceMarkers := map[string]bool{}
 			for _, f := range p.Facts {
+				if strings.HasSuffix(f.Path, ".uncertainty") {
+					sourceMarkers[f.Path] = bytes.Equal(bytes.TrimSpace(f.Value), []byte("true"))
+				}
 				var value string
 				if len(f.Value) == 0 || f.Value[0] != '"' || json.Unmarshal(f.Value, &value) != nil {
 					var b bytes.Buffer
@@ -135,11 +143,20 @@ func projectSelectionRecommendation(history Inspection, proposal Proposal) *Reco
 				facts[f.ID] = AdviceEvidence{Path: f.Path, Value: value}
 			}
 			for _, id := range a.EvidenceIDs {
-				if f, ok := facts[id]; ok {
-					r.Evidence = append(r.Evidence, f)
-				} else {
+				f, ok := facts[id]
+				if !ok {
 					return nil
 				}
+				if marker := sourceMarkerFor(f.Path); marker != "" {
+					if uncertain, present := sourceMarkers[marker]; present && uncertain {
+						f.Qualifier = "source_uncertain"
+					} else if present || slices.Contains(p.Missing, marker) || slices.Contains(p.Missing, "additional_facts_omitted") {
+						// Historical bounded inspections can keep a value but omit its
+						// qualifier. Do not offer an unqualified recommendation.
+						return nil
+					}
+				}
+				r.Evidence = append(r.Evidence, f)
 			}
 			if len(r.Evidence) != 0 {
 				return r
@@ -147,4 +164,18 @@ func projectSelectionRecommendation(history Inspection, proposal Proposal) *Reco
 		}
 	}
 	return nil
+}
+
+// Only the original source group that owns this value may qualify it. Do not
+// reclassify a marker cited by the assessment itself as a second citation.
+func sourceMarkerFor(path string) string {
+	parts := strings.Split(path, ".")
+	if len(parts) < 2 || parts[1] == "" || strings.Trim(parts[1], "0123456789") != "" {
+		return ""
+	}
+	if len(parts) == 2 && parts[0] == "attributes" ||
+		len(parts) == 3 && parts[0] == "variants" && slices.Contains([]string{"sku", "attributes", "price", "stock"}, parts[2]) {
+		return parts[0] + "." + parts[1] + ".uncertainty"
+	}
+	return ""
 }
