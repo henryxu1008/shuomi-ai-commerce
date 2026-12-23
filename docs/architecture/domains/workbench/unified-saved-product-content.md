@@ -2,6 +2,25 @@
 
 **Design Basis · Independent Architecture · IMPLEMENTATION_READY。** 阶段 1 独立设计复核通过；涉及公共预算、规划、HTTP 或现有刊登 UI 合同时，按 #1781/#1842 的唯一写入归属及接入顺序接入。 [#1795 统一商品内容决定](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795)，基线 `bed3f22fb9e5fa8fb26031a54c4ac73961e5f64a`。适用 [商品任务上下文](product-content-task-context.md)、[任务共享预算](../ai/workbench-task-model-budget.md)、[已授权额度内执行](../ai/agent-authorized-budget-execution.md)、[项目卖点现行合同](../ai/model-neutral-project-selling-points.md)及 [Product Agent Runtime](../../product-agent-runtime-contract.md)。
 
+<a id="content-harness-first-slice"></a>
+## 电商 Harness 首片：普通 Chat 的商品内容方法选择
+
+设计基线 `424dc620`，待独立复核。目的不是新增标题、卖点或描述功能，而是让新增**同类、已获准**字段不再要求在 Chat 准入、旧规划保护和原生内容装配三处各写一次分流。沿 [#1795](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1795) 实施；[#1781](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1781) 的模型发送和结算、[#1783](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1783) 的上下文合同不变。
+
+**接线。** 在现有 `internal/app/httpapi` 商品内容装配处，按原 `WorkScope.DirectSelection` / `ContentSelection` 识别纯标题、纯卖点、纯描述；空、未知或组合字段不能默认为标题。沿用原领域选择、原用途和原资格读取函数，不新增公开 Skill ID、权限表、可动态注册的分派器或持久字段。单字段方法只描述其请求形态、适用来源与上下文、原生 profile 处理及待审输出；不能签发授权、缓存已验证权限或代替业务校验。须实际删掉消费者中的重复选择，不是把原 if 链原样搬往另一层。
+
+| 接缝 | 复用行为 | 必须保留的差异 |
+| --- | --- | --- |
+| 普通消息进入 `workbenchPlanner.admission`；原计划恢复进入 `Decide` | 对给定作用域和工作选择，只识别一次适用的正式单字段方法。两处复用同一资格选择语义，分别保留准入校验与原账本读取。 | 正式采集标题限采集来源、en-US；自有描述有自己的请求形态及近期历史冲突；自有卖点在缺少明确条数时也能识别为正式方法并拒绝该请求，不能掉回旧付费规划。项目、未选店铺/已选店铺、试用、普通回复和直接组合等各按原合同，不因选中字段互相转入。 |
+| `acceptDirectContent` → `acceptNativeContent` → `nativeContentProfile` | 使用同一单字段方法选择；正式与隔离装配分别从各自原 owner 读取 profile；有条件才进入已存在的原生提案构造。 | 选择先于就绪；正式选中但资格、凭据准备或发送策略不可用时停止，不降级到隔离、通用规划或其他字段。保留正式标题已有来源优先级、确认验证专用入口、单条卖点修订校验、撤权及错误顺序。非原生的合法组合保留原业务路径，未选择原生不等于已获任何授权。 |
+| 确认、运行、回到原消息 | 原提案 → `prepareNativeContent` → 冻结 AgentConfig → 既有 ADK → 原 Review / Catalog。刷新仍按原任务、原审核或草稿标识查询。 | 各字段保留真实 prompt、schema、来源、history、语言/数量限制；正式与隔离的付款主体、余额、发前复核、可信用量、扣费、拒绝和 UNKNOWN 语义不变。旧运行不重绑、不重发；资料已齐的确定性刊登不走模型。 |
+
+**第一批交付与验证：**
+
+- Must：从原 HTTP 消息入口，以替身供应商和独立数据库覆盖至少两种已有真实装配（正式采集标题与自有卖点可分别使用各自合法的商品）；把自有描述作为第三种复用对照。相同输入应保持原响应、原消息/提案关联、原运行和同样次数的派发与结算；准备提案不额外调模型。不能为证明“同一商品”而给自有标题或采集卖点授予新资格。再拿已有自有商品通用内容路径验证同版本约束，前一份结果采用后不得用旧版提案覆盖新版。
+- Must：覆盖缺条数、错来源、项目/试用/店铺、混合字段、特殊核验、正式已选但不可用和撤权；核对沿原错误或原合法路径处理，无新增发送或写入。旧规划已有调用（或读取结果不明）保持 UNKNOWN；确认响应丢失或重放只查原身份，不重复调用、不重复扣费。用已有正常 HTTP、隔离 PostgreSQL 和模型替身用例（如 `TestUnifiedSavedProductContentHTTP`、`TestNativeSellingPointsUsesWorkbenchAndDirectLedger`、`TestNativeDescriptionUsesWorkbenchAndDirectLedger`）加确实欠缺的对照，不另建验收器。跳过的用例不算通过。
+- Should：用适配前后的两种已准入方法对照实际改动点和测试证据，再评估其他消费者；不以目录重排或减少重复行数代替业务结果。此批不变更线上开关、公共 API、存储结构、模型协议、工具/账本/状态权威或已有确认步骤；不进行真实调用、商店写入和部署。整条上架样板属于下一交付：在同一 Chat 采用正确内容并复用已批准图片，沿原授权创建或找回 Shopify 草稿；不是首批已验收成果。
+
 ## 用户结果
 
 从普通硕米 Chat 或绑定项目当前步骤，运营可为同一已保存自有商品指定内容字段、语言和所需条数，获得可确认的方案，经原人工审核采用。第一批验证英文标题及精确 1、2、5 条英文卖点，第二批验证非英语及多字段。项目步骤和普通会话各保留原授权来源与返回路径。商品、版本、字段和语言已经通过明确操作确认时直接准备方案，生成调用由原业务确认启动；缺失业务事实时优先使用现有澄清和选择，确需理解开放需求时消费原规划入口。两入口的首批新能力仅用于默认人工审核模式。方案、确认和领取及发送分别核对原 `ManualReviewOnly`、默认模式及活跃版本，自动模式或已生效模式变化时停止该新请求发送。同一冻结的模式约束跟随 AgentConfig 和原审核。采用前商品原版本保持，刊登、模型发布、实际计量、渠道资格及实例启用各沿原权限。

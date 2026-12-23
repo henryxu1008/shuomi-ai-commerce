@@ -96,11 +96,11 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 				return governed.QualifiedRoute{}, agent.ErrUnavailable
 			}
 			route.Profile, _, err = a.qualifiesFormalTitle(ctx, input.OrganizationID, route.Profile)
-		} else if err == nil && a.isolatedNativeTitleAvailable() && agentconfig.BailianNativeTitleProfile(input.Profile) {
+		} else if err == nil && a.isolatedNativeAvailable(a.config.nativeTitle) && agentconfig.BailianNativeTitleProfile(input.Profile) {
 			route.Profile = nativeTitleExecutionProfile(route.Profile)
 		} else if err == nil && agentconfig.NativeTextWorkbenchProfile(input.Profile) &&
-			(input.Profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && a.isolatedNativeSellingPointsAvailable() ||
-				input.Profile.PromptVersion == agentconfig.NativeDescriptionPromptVersion && a.isolatedNativeDescriptionAvailable()) {
+			(input.Profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && a.isolatedNativeAvailable(a.config.nativeSellingPoints) ||
+				input.Profile.PromptVersion == agentconfig.NativeDescriptionPromptVersion && a.isolatedNativeAvailable(a.config.nativeDescription)) {
 			route.Profile = nativeTextExecutionProfile(route.Profile, input.Profile.PromptVersion)
 		} else if err == nil && (input.Profile.PromptVersion == agentconfig.ScopedContentPromptVersion ||
 			input.Profile.PromptVersion == agentconfig.BailianScopedContentPromptVersion ||
@@ -191,10 +191,10 @@ func buildContentProductApplication(ctx context.Context, parent *productAgentApp
 		return nil, err
 	}
 	if a.hasFormalTitleAssembly() || a.config.nativeTitle != nil || a.config.nativeSellingPoints != nil || a.config.nativeDescription != nil {
-		if a.config.nativeTitle != nil && !a.isolatedNativeTitleAvailable() ||
-			a.config.nativeSellingPoints != nil && !a.isolatedNativeSellingPointsAvailable() ||
-			a.config.nativeDescription != nil && !a.isolatedNativeDescriptionAvailable() {
-			return nil, fmt.Errorf("isolated native content requires the shared platform send gate: %w", agent.ErrUnavailable)
+		for _, isolated := range []*isolatedNativeContentConfig{a.config.nativeTitle, a.config.nativeSellingPoints, a.config.nativeDescription} {
+			if isolated != nil && !a.isolatedNativeAvailable(isolated) {
+				return nil, fmt.Errorf("isolated native content requires the shared platform send gate: %w", agent.ErrUnavailable)
+			}
 		}
 		native := runtimeConfig
 		native.Model, native.Script = nil, nil

@@ -35,7 +35,7 @@ func (a *aiWorkbenchApplication) validRevisionSource(ctx context.Context, scope 
 
 const directContentGoal = "按已选字段和语言为商品生成待审核的内容。"
 
-func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding) (aiworkbench.PlanPreparer, error) {
+func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity authidentity.AuthenticatedIdentity, input aiworkbench.MessageInput, scope *aiworkbench.FrozenScope, projectStep bool, binding agent.Binding, native bool) (aiworkbench.PlanPreparer, error) {
 	selection, valid := input.WorkScope().DirectSelection()
 	if !valid || scope == nil || scope.Scope.Kind != "general" && !projectStep || !input.ValidSelection() ||
 		input.BudgetVersion != "" && input.BudgetVersion != aicapability.AuthorizedTextBudgetVersion {
@@ -98,9 +98,7 @@ func (p *workbenchPlanner) acceptDirectContent(ctx context.Context, identity aut
 			return nil, aiworkbench.ErrProposalStale
 		}
 	}
-	if !verifying && (a.nativeSellingPointsSelected(identity.TenantID) && selection.SellingPointsOnly() ||
-		a.nativeDescriptionSelected(identity.TenantID) && input.NativeDescriptionRequest()) && !projectStep &&
-		!scope.Scope.TrialQuoteOnly && (scope.StoreChoice == nil || scope.StoreChoice.Kind == "none") {
+	if !verifying && native {
 		return p.acceptNativeContent(ctx, scope, binding, selection, configuration, mode)
 	}
 	var evidenceVersion string
@@ -299,31 +297,27 @@ func (a *aiWorkbenchApplication) directProductContentAvailability(ctx context.Co
 		return ready
 	}
 	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
-		a.agent.nativeWorkbenchTitle != nil &&
-		(a.agent.isolatedNativeSellingPointsAvailable() || a.agent.isolatedNativeDescriptionAvailable()) {
-		if a.agent.isolatedNativeSellingPointsAvailable() {
+		a.agent.nativeWorkbenchTitle != nil {
+		if a.agent.isolatedNativeAvailable(a.agent.config.nativeSellingPoints) {
 			base, err := a.agent.selectedProfile(ctx, actor.OrganizationID, aicapability.ContentSellingPoints)
 			ready.sellingPoints = err == nil && agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeSellingPointsPromptVersion))
 		}
-		if a.agent.isolatedNativeDescriptionAvailable() {
+		if a.agent.isolatedNativeAvailable(a.agent.config.nativeDescription) {
 			base, err := a.agent.selectedProfile(ctx, actor.OrganizationID, aicapability.ContentDescription)
 			ready.description = err == nil && agentconfig.NativeTextWorkbenchProfile(nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion))
 		}
-	}
-	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
-		a.agent.nativeWorkbenchTitle != nil && a.agent.formalTitleSelected(actor.OrganizationID) {
-		_, _, err := a.agent.currentFormalTitle(ctx, actor.OrganizationID)
-		ready.acquisitionTitle = err == nil && a.store.CanPrepareTitleHistory(ctx)
-	}
-	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
-		a.agent.nativeWorkbenchTitle != nil && a.agent.platformTextDescriptionSelected(actor.OrganizationID) {
-		_, _, err := a.agent.currentPlatformTextDescription(ctx, actor.OrganizationID)
-		ready.description = err == nil
-	}
-	if chat.BusinessScope.Kind == "general" && !chat.BusinessScope.TrialQuoteOnly &&
-		a.agent.nativeWorkbenchTitle != nil && a.agent.platformTextSellingPointsSelected(actor.OrganizationID) {
-		_, _, err := a.agent.currentPlatformTextSellingPoints(ctx, actor.OrganizationID)
-		ready.sellingPoints = err == nil
+		if a.agent.formalTitleSelected(actor.OrganizationID) {
+			_, _, err := a.agent.currentFormalTitle(ctx, actor.OrganizationID)
+			ready.acquisitionTitle = err == nil && a.store.CanPrepareTitleHistory(ctx)
+		}
+		if a.agent.platformTextDescriptionSelected(actor.OrganizationID) {
+			_, _, err := a.agent.currentPlatformTextDescription(ctx, actor.OrganizationID)
+			ready.description = err == nil
+		}
+		if a.agent.platformTextSellingPointsSelected(actor.OrganizationID) {
+			_, _, err := a.agent.currentPlatformTextSellingPoints(ctx, actor.OrganizationID)
+			ready.sellingPoints = err == nil
+		}
 	}
 	if a.agent.titleRoutes == nil || a.agent.bailianContentPreRead == nil || !a.agent.config.Limits.Valid() {
 		return ready

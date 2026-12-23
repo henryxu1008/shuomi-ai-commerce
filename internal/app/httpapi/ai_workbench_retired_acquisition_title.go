@@ -15,17 +15,13 @@ func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner
 	if a == nil || a.agent == nil || !ref.Valid() {
 		return false, nil
 	}
-	title := kind == "acquisition" && selection.TitleOnly() && selection.TargetLanguage == "en-US" &&
-		a.agent.formalTitleSelected(owner.OrganizationID)
-	description := kind == "own_product" && selection.DescriptionOnly() &&
-		a.agent.platformTextDescriptionSelected(owner.OrganizationID)
-	sellingPoints := kind == "own_product" && selection.SellingPointsOnly() &&
-		a.agent.platformTextSellingPointsSelected(owner.OrganizationID)
+	method := a.agent.nativeContentMethod(owner.OrganizationID, selection)
+	if !method.formal || method.subjectKind != kind || kind == "acquisition" && selection.TargetLanguage != "en-US" {
+		return false, nil
+	}
+	sellingPoints := selection.SellingPointsOnly()
 	if grant := a.agent.confirmedChatVerification(); sellingPoints && grant != nil &&
 		ref.ConversationID == grant.ConversationID && ref.CommandKey == grant.MessageKey {
-		sellingPoints = false
-	}
-	if !title && !description && !sellingPoints {
 		return false, nil
 	}
 	scope, err := a.authorizedFrozenScope(ctx, owner, ref, false)
@@ -46,22 +42,4 @@ func (a *aiWorkbenchApplication) retiredLegacyContent(ctx context.Context, owner
 		eligible = direct.ReadyForDirectGeneration()
 	}
 	return eligible && direct == selection && command.WorkScope.TaskSelection.Subject.Kind == kind, nil
-}
-
-func (a *productAgentApplication) isFormalTitleSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
-	direct, eligible := work.DirectSelection()
-	return a.formalTitleSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
-		eligible && direct.TitleOnly() && direct.TargetLanguage == "en-US" && work.TaskSelection.Subject.Kind == "acquisition"
-}
-
-func (a *productAgentApplication) isPlatformTextDescriptionSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
-	direct, eligible := work.DirectSelection()
-	return a.platformTextDescriptionSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
-		eligible && direct.DescriptionOnly() && work.TaskSelection.Subject.Kind == "own_product"
-}
-
-func (a *productAgentApplication) isPlatformTextSellingPointsSelection(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) bool {
-	direct, _ := work.DirectSelection()
-	return a.platformTextSellingPointsSelected(org) && einoplanner.IsGeneralScopeWithoutStore(scope) && !scope.Scope.TrialQuoteOnly &&
-		direct.SellingPointsOnly() && work.TaskSelection.Subject.Kind == "own_product"
 }

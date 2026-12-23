@@ -67,8 +67,8 @@ func (a *aiWorkbenchApplication) contentReturnRoute(ctx context.Context, task ai
 	if selection == nil || *selection != *view.TaskSelection {
 		return ""
 	}
-	if p.ContentSelection.DescriptionOnly() && p.UsesNativeDescriptionExecution() != a.agent.nativeDescriptionSelected(task.Scope.OrganizationID) ||
-		p.ContentSelection.SellingPointsOnly() && p.UsesNativeSellingPointsExecution() != a.agent.nativeSellingPointsSelected(task.Scope.OrganizationID) {
+	if method := a.agent.nativeContentMethod(task.Scope.OrganizationID, p.ContentSelection); method.subjectKind == "own_product" &&
+		(p.UsesNativeDescriptionExecution() || p.UsesNativeSellingPointsExecution()) != (method.isolated != nil || method.formal) {
 		return ""
 	}
 	_, cmd, err := a.store.HistoryForCommand(authorized, task.Scope, task.WorkbenchContextRef.CommandKey)
@@ -229,8 +229,8 @@ func (a *productAgentApplication) frozenTitleProfileReady(ctx context.Context, s
 			return false
 		}
 	}
-	if request.RuntimeVersion.UsesNativeContentADK() && a.formalNativeContentSelected(scope.OrganizationID, request.ContentSelection) {
-		current, _, err := a.currentFormalNativeContent(ctx, scope.OrganizationID, request.ContentSelection)
+	if method := a.nativeContentMethod(scope.OrganizationID, request.ContentSelection); request.RuntimeVersion.UsesNativeContentADK() && method.formal {
+		current, _, err := method.readFormal(ctx, scope.OrganizationID)
 		return err == nil && current == snapshot.ExecutionModelProfile
 	}
 	current, err := a.currentWorkbenchExecutionProfile(ctx, scope.OrganizationID, request.PromptVersion, request.WorkbenchContextRef, agentconfig.ContentPurpose(request.ContentSelection))
