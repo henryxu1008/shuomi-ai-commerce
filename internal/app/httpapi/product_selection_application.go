@@ -14,6 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection/tools/selectioninspect"
@@ -27,6 +28,7 @@ type selectionExecutionContextKey struct{}
 type productSelectionApplication struct {
 	parent        *productAgentApplication
 	inspector     selection.Inspector
+	catalog       catalog.SnapshotReader
 	resolver      organizationIdentityResolver
 	authorizer    *authz.ListingKitAuthorizer
 	configuration *configstore.Store

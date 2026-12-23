@@ -1,6 +1,7 @@
 import { podRequest } from "./pod";
 import { collectionID } from "../contracts/product-collection";
 import {
+  listingAdviceSchema,
   selectionInspectionSchema,
   selectionInputSchema,
   selectionIntentSchema,
@@ -73,4 +74,12 @@ export function executeSelection(
     i,
     "product-selection",
   );
+}
+
+export type AdviceReference={operationId:string;requestKey:string;runId:string;revision:string};
+export async function readListingAdvice(scope:ConfigurationScope,ref:AdviceReference,signal:AbortSignal){
+  const value=await podRequest(scope,"contexts/"+collectionID.parse(ref.operationId)+"/runs/"+collectionID.parse(ref.requestKey)+"/listing-advice",listingAdviceSchema,signal,undefined,"product-selection");
+  if(value.contextId!==ref.operationId||value.requestKey!==ref.requestKey||value.runId!==ref.runId||value.revision!==ref.revision)
+    throw Error("选品记录已更新，请重新查看。");
+  return value;
 }

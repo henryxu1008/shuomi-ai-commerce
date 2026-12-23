@@ -38,6 +38,7 @@ type selectionHTTPService interface {
 	start(context.Context, string, string, agent.ConfigurationSnapshotRef) (agent.Record, bool, error)
 	readRun(context.Context, string, string) (agent.Record, agentconfig.Snapshot, error)
 	resume(context.Context, string, string, agent.ConfigurationSnapshotRef, uint64, string) (agent.Record, bool, error)
+	listingAdvice(context.Context, string, string) (listingAdviceDTO, error)
 	projectRun(context.Context, agent.Record, agentconfig.Snapshot) (selectionRunDTO, error)
 }
 type productSelectionModule struct{ app *productSelectionApplication }
@@ -180,7 +181,7 @@ func productSelectionRoutes(app selectionHTTPService, bind func(context.Context,
 			c.JSON(http.StatusOK, out)
 		})})
 	}
-	return routes
+	return append(routes, selectionListingAdviceRoute(app, bind))
 }
 func validateProductSelectionDescriptor(d httproute.Descriptor) error {
 	for _, expected := range productSelectionRoutes(nil, nil) {

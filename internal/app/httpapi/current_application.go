@@ -14,6 +14,7 @@ import (
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	marketdomain "github.com/henryxu1008/shuomi-ai-commerce/internal/product/supplymarket"
@@ -1169,6 +1170,11 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		selectionRuntime, e = buildProductSelectionApplication(ctx, productRuntime, planCollections, supplied.agentConfigurationDB, workbench.authDependencies.organizationResolver, authorizer)
 		if e != nil {
 			return nil, fmt.Errorf("build current product selection: %w", e)
+		}
+		// Reuse the admitted Collection/Catalog pool, not the Agent execution pool.
+		selectionRuntime.catalog, e = catalogstore.NewBoundedSnapshotReader(supplied.productAcquisitionDB, sourcing.MaxEncodedSnapshotBytes)
+		if e != nil {
+			return nil, fmt.Errorf("build selection listing advice reader: %w", e)
 		}
 		modules = append(modules, productSelectionModule{app: selectionRuntime})
 		intakeRuntime, e = buildCurrentOwnIntake(productRuntime, supplied.collectionSourceMedia, workbench.authDependencies.organizationResolver, authorizer)

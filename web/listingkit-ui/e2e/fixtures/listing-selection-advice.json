@@ -1,0 +1,38 @@
+{
+  "row": {
+    "runId": "82e6735b-6fde-4812-80af-1b523dc94611",
+    "operationId": "3ad2c07a-2b1a-4899-9470-972ec8cd089f",
+    "contextKind": "product-selection-v1",
+    "requestKey": "f259d02e-e2a8-430b-8374-7c66ea5e7751",
+    "productKey": "",
+    "targetPlatform": "product",
+    "phase": "human_review_required",
+    "revision": "2",
+    "startedAt": "2026-12-23T13:59:55.2943944Z"
+  },
+  "advice": {
+    "runId": "82e6735b-6fde-4812-80af-1b523dc94611",
+    "contextId": "3ad2c07a-2b1a-4899-9470-972ec8cd089f",
+    "requestKey": "f259d02e-e2a8-430b-8374-7c66ea5e7751",
+    "revision": "2",
+    "status": "selectable",
+    "overview": "根据已保存资料，先核实完整成本",
+    "recommendation": {
+      "itemId": "3af46377-03a9-5b6c-a924-305270db0676",
+      "title": "已保存商品A",
+      "advice": "先核实今日供货条件",
+      "evidence": [
+        {
+          "path": "variants.0.price",
+          "value": "{\"amount\":12.5,\"currency\":\"USD\"}",
+          "qualifier": "source_uncertain"
+        }
+      ]
+    }
+  },
+  "attributeEvidence": {
+    "path": "attributes.0",
+    "value": "{\"Name\":\"material\",\"Value\":\"cotton blend\"}",
+    "qualifier": "source_uncertain"
+  }
+}

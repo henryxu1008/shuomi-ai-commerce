@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -84,7 +85,7 @@ func mustSelectionJSON(t *testing.T, v any) json.RawMessage {
 	require.NoError(t, err)
 	return raw
 }
-func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32, failure string) {
+func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixture, parent *productAgentApplication, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, calls *atomic.Int32, failure, acquisitionID string) {
 	t.Helper()
 	ctx := context.Background()
 	limited := &atomic.Bool{}
@@ -97,7 +98,11 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	require.NoError(t, err)
 	require.NoError(t, collectionstore.InstallSchema(f.owner))
 	repository, err := collectionstore.NewRepository(ctx, f.owner, func(tx *gorm.DB) (collectionstore.OwnPublisher, error) {
-		return productsourcing.NewOwnProductWriter(tx, authority)
+		writer, e := productsourcing.NewOwnProductWriter(tx, authority)
+		if e == nil && selectionTraceCitation(t) != "" {
+			return selectionTraceFixturePublisher{OwnPublisher: writer, tx: tx, cited: selectionTraceCitation(t)}, nil
+		}
+		return writer, e
 	})
 	require.NoError(t, err)
 	sources, err := productsourcing.NewPublishedAcquisitionReader(ctx, f.owner, live, permissions)
@@ -110,9 +115,18 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: "B", EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin", Roles: []string{"listingkit_admin"}, TokenExpiresAt: time.Now().Add(time.Minute)})
 	actor, err = (productReviewCapabilityBinder{}).Bind(actor, "Bearer admin")
 	require.NoError(t, err)
+	adviceFixture := strings.HasPrefix(t.Name(), "TestSavedSelectionListingAdvice/")
 	in := selectionInput{ContextID: uuid.NewString()}
 	for _, title := range []string{"已保存商品A", "已保存商品B"} {
-		receipt, err := collections.Mutate(actor, uuid.NewString(), collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: title}})
+		m := collection.Mutation{Action: "create_product", Product: &collection.OwnProduct{Title: title}}
+		if selectionTraceCitation(t) != "" {
+			m.Product.Attributes = map[string]string{"material": "cotton blend"}
+			m.Product.Variants = []collection.OwnVariant{{SourceID: "s-1", Title: "Small", SKU: "A-1", Attributes: map[string]string{"size": "small"}, Currency: "USD", Price: 12.5}}
+		}
+		if adviceFixture && strings.Contains(t.Name(), "/non-own") && len(in.Candidates) == 0 {
+			m = collection.Mutation{Action: "add_acquisition", SourceOperationID: acquisitionID}
+		}
+		receipt, err := collections.Mutate(actor, uuid.NewString(), m)
 		require.NoError(t, err)
 		item, err := collections.ReadItem(actor, receipt.ItemID)
 		require.NoError(t, err)
@@ -120,7 +134,13 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	}
 	a, err := buildProductSelectionApplication(ctx, parent, collections, f.owner, deps.organizationResolver, permissions)
 	require.NoError(t, err)
+	if adviceFixture {
+		a.catalog = snapshots
+	}
 	changingModel := &mutationAfterProposalModel{GovernedModel: a.model, mutate: func(ctx context.Context) error {
+		if adviceFixture {
+			return nil
+		}
 		_, e := collections.Mutate(ctx, uuid.NewString(), collection.Mutation{Action: "revise_product", ItemID: in.Candidates[0].ItemID, ExpectedRevision: 1, ExpectedSourceVersion: 1, ExpectedPublicationID: in.Candidates[0].OriginalPublicationID, Product: &collection.OwnProduct{Title: "调用返回时已修订的商品"}})
 		return e
 	}}
@@ -345,6 +365,10 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 		return
 	}
 	require.True(t, result.Validated, string(raw))
+	if adviceFixture {
+		exerciseListingAdvice(t, f, parent, a, guard, collections, actor, deps, permissions, server, in, path, result, limited, memberReplaced, calls)
+		return
+	}
 	if parent.config.OwnedResearchSelection {
 		require.Contains(t, string(raw), `"tokens":60`)
 		require.NotContains(t, string(raw), "costMicros")
