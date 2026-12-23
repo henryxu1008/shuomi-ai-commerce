@@ -25,12 +25,8 @@ func TestMissingFieldSerializesDifferentKeysBeforeProposal(t *testing.T) {
 	require.NoError(t, err)
 	selection := aiworkbench.TaskSelection{Subject: aiworkbench.Subject{Kind: "own_product", ID: uuid.NewString(), CatalogVersion: "1", PublicationID: "p1"}, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Title: true}}
 	request := aiworkbench.MessageInput{CompleteMissing: true, Content: "Complete title", TaskSelection: &selection}
-	g := store.WithProductGapGuard(func(ctx context.Context, o aiworkbench.Scope, chat string, s aiworkbench.TaskSelection, locked *Store) error {
-		pending, err := locked.HasOutstandingProductGapPlan(ctx, o, chat, s.Subject)
-		if pending {
-			return aiworkbench.ErrProposalStale
-		}
-		return err
+	g := store.WithProductGapGuard(func(ctx context.Context, o aiworkbench.Scope, chat string, sel aiworkbench.TaskSelection) ([]ProductGapSource, error) {
+		return store.ProductGapSources(ctx, o, chat, sel.Subject)
 	})
 	prepare := func(h []aiworkbench.Message, id string) (aiworkbench.PreparedPlan, error) {
 		p, err := testPlanPreparer(h, id)
@@ -119,4 +115,87 @@ func TestMissingFieldSerializesDifferentKeysBeforeProposal(t *testing.T) {
 	_, err = store.FinalizePlanning(ctx, owner, ordinaryKey, aiworkbench.PlanningFailedBeforeDispatch)
 	require.NoError(t, err)
 	lookup(selection.Subject, false)
+}
+
+// A blocked external read must not occupy a Workbench connection, key or
+// conversation lock. One pool slot makes accidental nesting observable.
+func TestMissingFieldSlowPreflightDoesNotHoldWorkbenchLocks(t *testing.T) {
+	db := workbenchDB(t)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	store, err := New(db)
+	require.NoError(t, err)
+	owner := aiworkbench.Scope{OrganizationID: "gap-org", ActorID: "actor"}
+	business := aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}
+	for _, scenario := range []string{"new-proposal", "same-key-after-refusal"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			chat, _, err := store.CreateScoped(ctx, owner, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member-a"}, &business, nil)
+			require.NoError(t, err)
+			ordinary, _, prepare := listingCopyFixtureInput(t, owner, chat.ID, business)
+			gap := ordinary
+			gap.CompleteMissing = true
+			key := uuid.NewString()
+			entered, release := make(chan struct{}), make(chan struct{})
+			slow := store.WithProductGapGuard(func(ctx context.Context, scope aiworkbench.Scope, id string, sel aiworkbench.TaskSelection) ([]ProductGapSource, error) {
+				seen, err := store.ProductGapSources(ctx, scope, id, sel.Subject)
+				if err != nil {
+					return nil, err
+				}
+				close(entered)
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				if scenario == "same-key-after-refusal" {
+					return nil, aiworkbench.ErrProposalStale
+				}
+				return seen, nil
+			})
+			type result struct {
+				c      aiworkbench.PlanningCommand
+				replay bool
+				err    error
+			}
+			done := make(chan result, 1)
+			go func() { c, r, e := slow.AppendUser(ctx, owner, chat.ID, key, gap, prepare); done <- result{c, r, e} }()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("preflight could not read over the one-connection pool")
+			}
+			var winner aiworkbench.PlanningCommand
+			if scenario == "new-proposal" {
+				winner, _, err = store.AppendUser(ctx, owner, chat.ID, uuid.NewString(), ordinary, prepare)
+			} else {
+				fast := store.WithProductGapGuard(func(ctx context.Context, scope aiworkbench.Scope, id string, sel aiworkbench.TaskSelection) ([]ProductGapSource, error) {
+					return store.ProductGapSources(ctx, scope, id, sel.Subject)
+				})
+				winner, _, err = fast.AppendUser(ctx, owner, chat.ID, key, gap, prepare)
+			}
+			close(release)
+			require.NoError(t, err)
+			require.Equal(t, aiworkbench.PlanningComplete, winner.State)
+			require.NotEmpty(t, winner.ProposalID)
+			r := <-done
+			if scenario == "new-proposal" {
+				// The normal planner is already COMPLETE. Only checking the
+				// current proposal set (not checking READY/UNKNOWN) catches it.
+				require.ErrorIs(t, r.err, aiworkbench.ErrProposalStale)
+				_, err := store.GetCommand(ctx, owner, key)
+				require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+			} else {
+				require.NoError(t, r.err)
+				require.True(t, r.replay)
+				require.Equal(t, winner.ProposalID, r.c.ProposalID)
+				require.Equal(t, winner.RequestFingerprint, r.c.RequestFingerprint)
+			}
+			messages, err := store.ListMessages(ctx, owner, chat.ID, 10)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+		})
+	}
 }

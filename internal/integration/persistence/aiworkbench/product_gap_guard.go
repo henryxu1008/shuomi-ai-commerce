@@ -3,16 +3,39 @@ package aiworkbenchpersistence
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"gorm.io/gorm"
 )
 
-// WithProductGapGuard configures a copy for the normal message service. The
-// caller must use the provided transaction-bound Store for Workbench reads.
-func (s *Store) WithProductGapGuard(check func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection, *Store) error) *Store {
+// WithProductGapGuard installs the ordinary service's lock-free admission.
+func (s *Store) WithProductGapGuard(prepare func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection) ([]ProductGapSource, error)) *Store {
 	copy := *s
-	copy.checkProductGap = check
+	copy.prepareProductGap = prepare
 	return &copy
+}
+
+// Called under the original conversation lock. Both reads use only this
+// Workbench transaction. Sorted immutable proposals and confirmed task records
+// must exactly match what the other owners allowed outside the lock.
+func (s *Store) matchProductGapSources(tx *gorm.DB, scope aiworkbench.Scope, conversation string, subject aiworkbench.Subject, observed []ProductGapSource) error {
+	pending, err := hasOutstandingProductGapPlan(tx, scope, conversation, subject)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return aiworkbench.ErrProposalStale
+	}
+	current, err := s.productGapSources(tx, scope, conversation, subject)
+	if err != nil {
+		return err
+	}
+	if !slices.EqualFunc(observed, current, func(a, b ProductGapSource) bool { return reflect.DeepEqual(a, b) }) {
+		return aiworkbench.ErrProposalStale
+	}
+	return nil
 }
 
 // A paid planner may have committed its source command without a proposal yet.
@@ -22,16 +45,19 @@ func (s *Store) HasOutstandingProductGapPlan(ctx context.Context, scope aiworkbe
 	if s == nil || s.db == nil {
 		return false, aiworkbench.ErrUnavailable
 	}
-	if !validScope(scope) || !validKey(conversation) || subject.Kind != "own_product" ||
-		!validKey(subject.ID) || subject.CatalogVersion == "" || subject.PublicationID == "" {
+	if !validProductGapSource(scope, conversation, subject) {
 		return false, aiworkbench.ErrInvalid
 	}
+	return hasOutstandingProductGapPlan(s.db.WithContext(ctx), scope, conversation, subject)
+}
+
+func hasOutstandingProductGapPlan(db *gorm.DB, scope aiworkbench.Scope, conversation string, subject aiworkbench.Subject) (bool, error) {
 	identity, err := json.Marshal(subject)
 	if err != nil {
 		return false, aiworkbench.ErrInvalid
 	}
 	var pending bool
-	err = s.db.WithContext(ctx).Raw(`SELECT EXISTS (SELECT 1 FROM ai_workbench.commands
+	err = db.Raw(`SELECT EXISTS (SELECT 1 FROM ai_workbench.commands
         WHERE organization_id=? AND actor_id=? AND conversation_id=? AND operation=?
           AND state IN (?,?) AND work_scope->'task_selection'->'subject' = CAST(? AS jsonb)
           AND work_scope->'task_selection'->>'capability' = ?

@@ -34,7 +34,7 @@ const (
 )
 
 type Store struct {
-	checkProductGap     func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection, *Store) error
+	prepareProductGap   func(context.Context, aiworkbench.Scope, string, aiworkbench.TaskSelection) ([]ProductGapSource, error)
 	db                  *gorm.DB
 	isolatedListingCopy bool
 }
@@ -829,6 +829,24 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 		}
 		fingerprint = listing.fingerprint(fingerprint)
 	}
+	var preparedGaps []ProductGapSource
+	var gapErr error
+	if input.CompleteMissing {
+		if listing != nil {
+			return aiworkbench.PlanningCommand{}, false, aiworkbench.ErrInvalid
+		}
+		if original, replay, err := s.ReplayCommand(ctx, scope, conversationID, key, input); replay || err != nil {
+			return original, replay, err
+		}
+		// No transaction, key or conversation lock is held across Product,
+		// Run or Review reads. Recheck the original key below even on refusal:
+		// another request may have completed while those owners were consulted.
+		if s.prepareProductGap == nil {
+			gapErr = aiworkbench.ErrUnavailable
+		} else {
+			preparedGaps, gapErr = s.prepareProductGap(ctx, scope, conversationID, *input.TaskSelection)
+		}
+	}
 	var result aiworkbench.PlanningCommand
 	var replay bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -847,6 +865,9 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			replay = err == nil
 			return err
 		}
+		if gapErr != nil {
+			return &aiworkbench.MessageNotAcceptedError{Cause: gapErr}
+		}
 		row, err := s.lookupConversation(tx, scope, conversationID, true)
 		if err != nil {
 			return err
@@ -855,17 +876,10 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			return aiworkbench.ErrConversationArchived
 		}
 		if input.CompleteMissing {
-			if listing != nil || row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
+			if row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
 				return aiworkbench.ErrInvalid
 			}
-			if s.checkProductGap == nil {
-				return aiworkbench.ErrUnavailable
-			}
-			// The conversation lock serializes different message keys. Reuse
-			// this transaction for Workbench reads, not another pooled connection.
-			locked := *s
-			locked.db = tx
-			if err := s.checkProductGap(ctx, scope, conversationID, *input.TaskSelection, &locked); err != nil {
+			if err := s.matchProductGapSources(tx, scope, conversationID, input.TaskSelection.Subject, preparedGaps); err != nil {
 				return &aiworkbench.MessageNotAcceptedError{Cause: err}
 			}
 		}

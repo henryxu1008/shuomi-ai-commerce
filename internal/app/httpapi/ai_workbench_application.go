@@ -339,7 +339,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	if cfg.ContentTasks {
 		a.workbenchScopes = app
 	}
-	app.service = &aiworkbench.Service{Store: store.WithProductGapGuard(app.checkProductGapDispatch), Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
+	app.service = &aiworkbench.Service{Store: store.WithProductGapGuard(app.prepareProductGapDispatch), Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
 	if cfg.Schedules != nil {
 		app.schedules, app.scheduleStop = cfg.Schedules, cfg.ScheduleStop
 		if app.contentSchedulesEnabled() {

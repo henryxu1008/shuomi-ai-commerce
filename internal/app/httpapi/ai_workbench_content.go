@@ -49,7 +49,7 @@ func (a *aiWorkbenchApplication) readTaskSubject(c *gin.Context, ctx context.Con
 		return
 	}
 	if conversation != "" {
-		state, err := a.currentProductGapWork(ctx, scope, conversation, i.EffectiveMemberID, b)
+		state, _, err := a.currentProductGapWork(ctx, scope, conversation, i.EffectiveMemberID, b)
 		if err != nil {
 			writeAIWorkbenchError(c, err)
 			return
