@@ -38,6 +38,7 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
+	CommerceGoals            *CommerceGoalModels
 	PlainReplyOrganizationID string
 
 	intakeProposal          *isolatedIntakeProposal
@@ -74,6 +75,7 @@ type AIWorkbenchDependencies struct {
 }
 
 type aiWorkbenchApplication struct {
+	commerceGoals            *commerceGoalApplication
 	chatGallery              *asset.GalleryDelivery
 	chatGalleryCapacity      imageagent.ImageConfigurationCapacity
 	galleryStoryboardEnabled bool
@@ -883,6 +885,12 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 		(command.ConversationID == grant.ConversationID || command.IdempotencyKey == grant.MessageKey) {
 		return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
 	}
+	if profile, ok := aiworkbench.DecodeCommerceGoalProfile(command.ModelProfile); ok {
+		if trial, err := p.workbench.isContentVerificationSuccessor(ctx, command.Scope, command.ConversationID); err != nil || trial {
+			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
+		}
+		return p.workbench.replyCommerceGoal(ctx, command, history, profile)
+	}
 	modelSnapshot, snapshotErr := aicapability.DecodeTextProfileSnapshot(command.ModelProfile)
 	if ctx == nil || snapshotErr != nil || modelSnapshot.Capacity != (aicapability.TextCapacityEvidence{}) || !time.Now().Before(command.Deadline) ||
 		modelSnapshot.Budget != (aicapability.TextBudgetRequest{}) && modelSnapshot.AllocationVersion == "" ||
@@ -1385,6 +1393,12 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 }
 
 func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.PlanningCommand, callErr error) aiworkbench.PlanningState {
+	if _, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok {
+		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
+			return aiworkbench.PlanningFailedBeforeDispatch
+		}
+		return aiworkbench.PlanningUnknown
+	}
 	operation := aicapability.OperationAIWorkbenchChatPlan
 	if len(c.WorkScope.ChatImages) != 0 {
 		operation = aicapability.OperationAIWorkbenchChatImages

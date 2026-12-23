@@ -49,6 +49,24 @@ func (e *execution) preRead(ctx context.Context, s *flowState) bool {
 	return false
 }
 
+func (e *execution) currentGoalSources(ctx context.Context, s *flowState) bool {
+	if s.State.Request.Binding.ContextKind != agent.MessageGoalContextKind {
+		return true
+	}
+	// Do not turn a previous successful read into continuing permission to
+	// disclose it. Recheck the private owner proof, not its public projection.
+	for _, obs := range s.State.History {
+		if obs.Tool != (commercetool.ToolRef{}) {
+			if err := e.runtime.config.GoalAuthorizeObservations(ctx, s.State.Request.Binding, clone(s.State.History)); err != nil {
+				s.stop(agent.StopUnauthorized)
+				return false
+			}
+			break
+		}
+	}
+	return true
+}
+
 func (e *execution) model(ctx context.Context, s *flowState) {
 	limits := s.State.Request.Limits
 	if s.State.Usage.Steps >= limits.Steps {
@@ -59,7 +77,33 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(agent.StopModelCalls)
 		return
 	}
+	if !e.currentGoalSources(ctx, s) {
+		return
+	}
 	in := s.State.ModelInput(e.runtime.config.Definition)
+	if s.State.Request.Binding.ContextKind == agent.MessageGoalContextKind {
+		// Do not let a formatter or the model rewrite the durable owner proof.
+		in = cloneModelInput(in)
+		// Expose the actual version-pinned menu to the quote and decision, not
+		// the internal Commerce Tool schema/owner pins or a fixed workflow.
+		for _, ref := range e.runtime.config.Definition.AllowedTools {
+			if slices.Contains(e.runtime.config.PreReadTools, ref) {
+				continue
+			}
+			in.GoalTools = append(in.GoalTools, agent.GoalTool{Ref: ref, Description: e.runtime.tools[ref].Description})
+		}
+		for i, obs := range in.History {
+			if obs.Tool == (commercetool.ToolRef{}) {
+				continue
+			}
+			out, err := e.runtime.config.GoalModelOutput(obs)
+			if err != nil || !json.Valid(out) || len(out) > agent.MaxModelOutputBytes {
+				s.stop(agent.StopTool)
+				return
+			}
+			in.History[i].Output = out
+		}
+	}
 	quote, err := e.runtime.config.Model.Quote(ctx, cloneModelInput(in))
 	if errors.Is(err, agent.ErrDescriptionInputLimit) {
 		s.stop(agent.StopDescriptionInputLimit)
@@ -77,7 +121,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(agent.StopDependency)
 		return
 	}
-	if !e.guard(ctx, s) {
+	if !e.guard(ctx, s) || !e.currentGoalSources(ctx, s) {
 		return
 	}
 	if stop := s.State.Usage.Reserve(limits, quote); stop != "" {
@@ -122,7 +166,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 		s.stop(stop)
 		return
 	}
-	if !e.guard(ctx, s) {
+	if !e.guard(ctx, s) || !e.currentGoalSources(ctx, s) {
 		return
 	}
 	if observedInvalid || evidenceMissing {
@@ -153,6 +197,12 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 	if result.Action.DomainProposal != nil && result.Action.Kind != "propose" {
 		s.stop(agent.StopInvalidOutput)
 		return
+	}
+	if input := result.Action.ObservationInput; input != nil {
+		if result.Action.Kind != "tool" || s.State.Request.RuntimeVersion != agent.RuntimeADKV2 || s.State.Request.Binding.ContextKind != agent.MessageGoalContextKind || !input.ValidRefs(true, false) {
+			s.stop(agent.StopInvalidOutput)
+			return
+		}
 	}
 	next := *s
 	next.Action = clone(result.Action)
@@ -205,8 +255,32 @@ func (e *execution) tool(ctx context.Context, s *flowState) {
 	ctx, cancel := context.WithTimeout(ctx, def.Timeout.Duration)
 	defer cancel()
 	meta := commercetool.CallMetadata{CallID: callID(s), AgentID: e.runtime.config.Definition.ID, AgentVersion: e.runtime.config.Definition.Version, AgentRunID: s.State.RunID, BusinessTaskID: s.State.Request.Binding.ContextID, TraceID: s.State.TraceID}
-	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, Tool: def.Ref, CallID: meta.CallID})
-	result, err := e.runtime.config.Gateway.Invoke(ctx, def.Ref, meta, s.State.Request.Binding)
+	// The SDK arguments are only a reference to one prior audited tool call.
+	// Never accept a model-supplied Binding or pass the whole run to the owner.
+	var previous agent.Observation
+	var referenced agent.ObservationToolGateway
+	input := s.Action.ObservationInput
+	if input != nil {
+		var ok bool
+		referenced, ok = e.runtime.config.Gateway.(agent.ObservationToolGateway)
+		if !ok || def.Risk != commercetool.RiskRead {
+			s.stop(agent.StopTool)
+			return
+		}
+		previous, ok = input.Previous(s.State.RunID, s.State.History)
+		if !ok {
+			s.stop(agent.StopTool)
+			return
+		}
+	}
+	s.State.History = append(s.State.History, agent.Observation{Step: s.State.Usage.Steps, Tool: def.Ref, CallID: meta.CallID, ObservationInput: input})
+	var result commercetool.Result
+	var err error
+	if referenced != nil {
+		result, err = referenced.InvokeObserved(ctx, def.Ref, meta, s.State.Request.Binding, clone(previous), clone(*input))
+	} else {
+		result, err = e.runtime.config.Gateway.Invoke(ctx, def.Ref, meta, s.State.Request.Binding)
+	}
 	observation := &s.State.History[len(s.State.History)-1]
 	metadata, _ := json.Marshal(struct{ InvocationID, AuditStatus string }{result.AIInvocationID, string(result.AuditStatus)})
 	if len(metadata) > maxCallMetadataBytes {

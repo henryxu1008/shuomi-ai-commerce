@@ -97,14 +97,27 @@ const revisionHint=z.enum(["title","description","sellingPoints","clarify","poin
 export type ChatRevisionHint=z.infer<typeof revisionHint>;
 const listingAdopted = z.strictObject({itemId:id,taskId:id,proposalId:id,field:z.literal("description"),
   reviewId:id,productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId});
-const message = z.object({
+const commerceGoalText=z.string().max(24*1024).refine(text=>!!text.trim()&&!text.includes("\0")&&new TextEncoder().encode(text).length<=24*1024);
+const goalRefFields=new Set(["ID","Sequence","ConversationID","Author","CreatedAt","Content","kind","commerceGoal"]);
+const message = z.preprocess((raw,ctx)=>{
+  if(raw&&typeof raw==="object"&&"kind" in raw&&raw.kind==="COMMERCE_GOAL_REF"&&Object.keys(raw).some(k=>!goalRefFields.has(k))){
+    ctx.addIssue({code:"custom",message:"Unexpected field on a goal reference"});
+    return z.NEVER;
+  }
+  return raw;
+},z.object({
+  commerceGoal:z.strictObject({text:commerceGoalText}).optional(),
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE","COMMERCE_GOAL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
+  if(m.kind==="COMMERCE_GOAL_REF"){
+    if(m.Author!=="ASSISTANT"||m.Content!=="此回复引用了经营资料。")
+      ctx.addIssue({code:"custom",message:"Invalid goal reference"});
+  }else if(m.commerceGoal)ctx.addIssue({code:"custom",message:"Unexpected goal projection"});
   if(m.listingManualAllowed && (m.Author!=="USER" || m.kind && m.kind!=="TEXT"))ctx.addIssue({code:"custom",message:"Invalid manual listing origin"});
   if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
     ctx.addIssue({code:"custom",message:"Invalid adopted listing origin"});
@@ -112,7 +125,7 @@ const message = z.object({
     ctx.addIssue({code:"custom",message:"Invalid ordinary reply"});
   if(m.revisionHint && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.imageCount || m.listingBound || m.listingSuggested || !m.Content.trim()))
     ctx.addIssue({code:"custom",message:"Invalid revision hint"});
-  if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});});
+  if((m.kind==="AGENT_SKILL_REF")!==(!!m.turnKey)||m.kind==="AGENT_SKILL_REF"&&(m.Author!=="ASSISTANT"||m.Content!=="技能草稿"))ctx.addIssue({code:"custom",message:"Invalid skill reference"});if(m.kind==="STORE_OVERVIEW_REF"){if(m.Author!=="ASSISTANT"||m.Content!=="店铺概况"||!m.storeQueryStatus||Boolean(m.currentStoreOverview)===Boolean(m.storeOverviewUnavailable))ctx.addIssue({code:"custom",message:"Invalid store reference"});}else if(m.storeQueryStatus||m.currentStoreOverview||m.storeOverviewUnavailable)ctx.addIssue({code:"custom",message:"Unexpected store projection"});}));
 const proposal = z.object({
   estimatedMicropoints: positiveMicropoints.optional(), maximumMicropoints: positiveMicropoints.optional(),
   shortDescriptionPilot: z.boolean().optional(),
@@ -589,7 +602,11 @@ export const aiResponseSchemas = {
         maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         maximumOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
-      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }),
+      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>v.messages.every(m=>m.kind!=="COMMERCE_GOAL_REF" || (
+        m.ConversationID===v.conversation.ID && (!m.commerceGoal || (
+          !v.scopeUnavailable && v.conversation.businessScope?.kind==="general" && !v.conversation.businessScope.trialQuoteOnly
+        ))
+      ))),
     "conversation-metadata": z.object({ conversation }),
     "listing-reference-read": chatListingReferenceVersion,
     "listing-reference-save": chatListingReferenceVersion,

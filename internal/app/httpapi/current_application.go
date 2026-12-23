@@ -1595,6 +1595,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			workbench.handler.SetAIWorkbenchExecution(module.(aiWorkbenchModule).ExecutionKind(), module.(aiWorkbenchModule).ExecutionReadiness)
 		}
 	}
+	if supplied.aiWorkbench != nil && supplied.aiWorkbench.CommerceGoals != nil && (supplied.projectCenterDB == nil || supplied.marketResearchDB == nil) {
+		return nil, errors.New("commerce goals require project and research owners")
+	}
 	if supplied.projectCenterDB != nil {
 		for _, other := range []*gorm.DB{sourceAccountDB, supplied.commercialOwnerDB, supplied.storeCenterDB, supplied.productAcquisitionDB, supplied.agentCustomizationDB} {
 			if other == supplied.projectCenterDB {
@@ -1660,6 +1663,14 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				return nil, fmt.Errorf("build current research analysis: %w", e)
 			}
 			modules = append(modules, marketResearchAnalysisModule{app: researchRuntime})
+			if supplied.aiWorkbench != nil && supplied.aiWorkbench.CommerceGoals != nil {
+				if projectChat == nil || researchRuntime == nil {
+					return nil, errors.New("commerce goals require chat and research owners")
+				}
+				if err := projectChat.attachCommerceGoals(supplied.aiWorkbench.CommerceGoals, researchOwner.projects, researchOwner.service, researchRuntime.inspector, researchRuntime.store); err != nil {
+					return nil, err
+				}
+			}
 		}
 
 		if workbench.handler != nil {

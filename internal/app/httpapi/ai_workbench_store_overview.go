@@ -19,6 +19,7 @@ type projectedWorkbenchMessage struct {
 	aiworkbench.Message
 	StoreOverview            *storecenter.VisibleStoreOverview `json:"currentStoreOverview,omitempty"`
 	StoreOverviewUnavailable bool                              `json:"storeOverviewUnavailable,omitempty"`
+	CommerceGoal             *commerceGoalView                 `json:"commerceGoal,omitempty"`
 	OrdinaryReply            bool                              `json:"ordinaryReply,omitempty"`
 	RevisionHint             string                            `json:"revisionHint,omitempty"`
 	ListingGoalSelected      bool                              `json:"listingGoalSelected,omitempty"`

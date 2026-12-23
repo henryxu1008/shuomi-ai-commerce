@@ -214,6 +214,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	projected := a.projectStoreMessages(ctx, scope, messages)
 	for i, m := range projected {
 		projected[i].OrdinaryReply = ordinaryReplies[m.ID]
+		if m.Author == aiworkbench.AuthorAssistant && m.Content == aiworkbench.CommerceGoalContent && ordinaryReplies[m.ID] {
+			a.projectCommerceGoal(ctx, scope, id, identity.EffectiveMemberID, &projected[i])
+		}
 	}
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
 	var reviewLinks map[string][]chatContentResult
@@ -247,9 +250,19 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if ordinary {
 		fresh, _, member, gateErr := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, false)
 		if gateErr == nil && member == identity.EffectiveMemberID {
-			var routeErr error
-			plainProfile, routeErr = a.plan.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))
-			ready = routeErr == nil
+			// Read-only capability discovery. A goal-capable ordinary turn does not
+			// advertise legacy streamed deltas: evidence must be reauthorized on GET.
+			var goalSelected bool
+			if a.commerceGoals != nil {
+				profile, selected, resolveErr := a.commerceGoals.models.Resolve(fresh, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
+				goalSelected = selected || resolveErr != nil
+				ready = selected && resolveErr == nil && profile.Valid() && a.goalExecutionAllowed(fresh, scope, member)
+			}
+			if !goalSelected {
+				var routeErr error
+				plainProfile, routeErr = a.plan.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))
+				ready = routeErr == nil
+			}
 		}
 	}
 	if ordinary || messageListingAvailable {

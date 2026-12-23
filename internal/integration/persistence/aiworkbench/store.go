@@ -1378,6 +1378,11 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		selection := command(receipt).WorkScope
+		if terminal.CommerceGoalRef {
+			if _, ok := aiworkbench.DecodeCommerceGoalProfile(command(receipt).ModelProfile); !ok || selection.PlainReply != aiworkbench.PlainReplyVersion || terminal.AssistantText != aiworkbench.CommerceGoalContent || terminal.RevisionHint != "" || terminal.ListingSuggested {
+				return aiworkbench.ErrInvalid
+			}
+		}
 		if terminal.RevisionHint != "" && (selection.PlainReply != aiworkbench.PlainReplyVersion || terminal.ListingSuggested || !slices.Contains(aiworkbench.PlainRevisionHints(), terminal.RevisionHint)) {
 			return aiworkbench.ErrInvalid
 		}
