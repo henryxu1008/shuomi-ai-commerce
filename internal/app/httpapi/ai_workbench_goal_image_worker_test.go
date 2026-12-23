@@ -18,15 +18,13 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/assetpublication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal/temporaltest"
 	imagetools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
-	sdkactivity "go.temporal.io/sdk/activity"
-	sdkclient "go.temporal.io/sdk/client"
-	"go.temporal.io/sdk/testsuite"
 	"gorm.io/gorm"
 )
 
@@ -149,21 +147,7 @@ func finishGoalEditWorker(t *testing.T, ctx context.Context, w *goalEditWorkflow
 	capacity, _ := imageapp.NewConfigurationCapacity(8)
 	activity, err := imagetemporal.NewActivities(imagetemporal.ActivityDependencies{ConfigurationCapacity: capacity, Repository: repo, ExecutionAuthorizer: provider, StagedSlotExecutor: goalImageExecutor{engine, imagetools.NewImageSetResultBuilder()}, ArtifactStore: artifacts, ImageSetPublisher: publisher, ImageSetApprovals: assetRepo.(asset.ApprovalCommitReader), GenerationRecovery: recovery, GenerationOutputRecovery: engine.ReadGenerationOutput})
 	require.NoError(t, err)
-	policy, err := current.Run.Budget.Policy()
-	require.NoError(t, err)
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
-	env.SetTestTimeout(30 * time.Second)
-	env.SetStartWorkflowOptions(sdkclient.StartWorkflowOptions{TaskQueue: imagetemporal.OrganizationTaskQueue})
-	env.RegisterActivityWithOptions(activity.ExecuteSlotV3, sdkactivity.RegisterOptions{Name: "fixture-goal-execute"})
-	deadline := current.Run.ImageAdmission.Deadline
-	env.ExecuteWorkflow(imagetemporal.ImageSlotWorkflowV3, imagetemporal.SlotWorkflowV3Input{ImageSet: current.Plan.Set, RunID: id.RunID, TargetPlatform: current.Run.TargetPlatform, Identity: id, PlanRevision: current.Plan.Revision, Slot: slot, Attempt: 1, AssetCatalog: current.AssetCatalog, ExecuteActivityName: "fixture-goal-execute", ExternalEffectFinalization: true, BudgetAuthorization: true, BudgetPolicy: policy, DeadlineAt: deadline, LifecycleDeadlineAt: deadline})
-	require.NoError(t, env.GetWorkflowError())
-	var result imagetemporal.SlotWorkflowV3Result
-	require.NoError(t, env.GetWorkflowResult(&result))
-	require.Equal(t, imageagent.SlotStatusAccepted, result.Status, "%+v", result)
-	stored, err := activity.PersistImageSetSlotResult(ctx, imagetemporal.PersistSlotResultV3ActivityInput{RunID: id.RunID, Identity: id, PlanRevision: current.Plan.Revision, AttemptKey: imageagent.SlotAttemptKey(current.Plan.Revision, slot, 1), Result: result})
-	require.NoError(t, err)
+	stored := temporaltest.RunAdmittedSlot(t, ctx, activity, id, current, slot)
 	require.Equal(t, imageagent.SlotStatusAccepted, stored.Slot.Status)
 	require.Len(t, stored.Candidates, 1)
 	effectID := imageagent.SlotExternalEffectIdentity{RunScope: scope, PlanRevision: current.Plan.Revision, SlotID: slot.ID, Attempt: 1}
