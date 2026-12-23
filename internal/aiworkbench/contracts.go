@@ -263,6 +263,7 @@ func PlainRevisionHints() []string {
 }
 
 type PlanTerminal struct {
+	CommerceGoalRef  bool   `json:",omitempty"`
 	RevisionHint     string `json:",omitempty"`
 	ListingSuggested bool   `json:",omitempty"`
 	AssistantText    string

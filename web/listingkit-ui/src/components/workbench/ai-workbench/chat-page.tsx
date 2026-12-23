@@ -1995,7 +1995,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
-      </small>{item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
+      </small>{item.kind==="COMMERCE_GOAL_REF" ? historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&item.commerceGoal
+        ? <p>{item.commerceGoal.text}</p> : <p>{historyProjectionFresh&&!detail.isFetching?"当前无法查看这条回复引用的资料。":"正在核对这条回复引用的资料…"}</p>
+        : item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
         <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
           components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
       </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?

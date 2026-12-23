@@ -1,0 +1,350 @@
+{
+  "samples": [
+    {
+      "conversation": {
+        "before": "",
+        "conversation": {
+          "businessScope": {
+            "version": "workbench-scope-v1",
+            "kind": "general"
+          },
+          "ID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+          "Scope": {
+            "OrganizationID": "B",
+            "ActorID": "admin"
+          },
+          "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+          "Favorite": false,
+          "Archived": false,
+          "MetadataRevision": 1,
+          "NextSequence": 3,
+          "CreatedAt": "2026-12-23T22:34:36.175259+08:00",
+          "UpdatedAt": "2026-12-23T22:34:36.80333+08:00"
+        },
+        "messages": [
+          {
+            "ID": "04114c99-b1e5-464e-be5c-55b82048195d",
+            "ConversationID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+            "Sequence": 1,
+            "Author": "USER",
+            "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+            "kind": "TEXT",
+            "CreatedAt": "2026-12-23T14:34:36.197321Z"
+          },
+          {
+            "ID": "2350e3c0-68fe-4c06-a520-bac3106eb604",
+            "ConversationID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+            "Sequence": 2,
+            "Author": "ASSISTANT",
+            "Content": "此回复引用了经营资料。",
+            "kind": "COMMERCE_GOAL_REF",
+            "CreatedAt": "2026-12-23T14:34:36.80333Z",
+            "commerceGoal": {
+              "text": "值得先核实单件水槽下收纳架：两款已存报价分别为 29.99 和 24.99 美元。已保存的经营评估仍缺少成本数据，不能据此判断销量或利润。下一步先核实同规格到岸成本，再决定是否准备上架。\n\n资料出处：\n• 已存报价观测 · Adjustable under-sink organizer · us · 2026-12-23T14:34:36Z · 包装 1 piece · 29.99 USD · 采集时展示价\n• 已存报价观测 · Fixed under-sink organizer · us · 2026-12-23T14:34:36Z · 包装 1 piece · 24.99 USD · 采集时展示价\n• 当前已保存经营评估 · 2026-12-23T14:34:36.122924Z"
+            }
+          }
+        ],
+        "plainReplyAvailable": true,
+        "proposals": []
+      },
+      "path": "/api/v1/workbench/chat/conversations/625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+      "receipt": {
+        "assistantMessageId": "2350e3c0-68fe-4c06-a520-bac3106eb604",
+        "plainReply": "chat-plain-reply-v2",
+        "sourceSequence": 1,
+        "state": "COMPLETE",
+        "userMessageId": "04114c99-b1e5-464e-be5c-55b82048195d"
+      },
+      "tools": [
+        "discover",
+        "samples",
+        "inspect",
+        "assessment"
+      ]
+    },
+    {
+      "conversation": {
+        "before": "",
+        "conversation": {
+          "businessScope": {
+            "version": "workbench-scope-v1",
+            "kind": "general"
+          },
+          "ID": "a5dbc276-8f54-4ee5-bc50-9c76b8a35e13",
+          "Scope": {
+            "OrganizationID": "B",
+            "ActorID": "admin"
+          },
+          "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+          "Favorite": false,
+          "Archived": false,
+          "MetadataRevision": 1,
+          "NextSequence": 3,
+          "CreatedAt": "2026-12-23T22:34:39.880033+08:00",
+          "UpdatedAt": "2026-12-23T22:34:40.133568+08:00"
+        },
+        "messages": [
+          {
+            "ID": "b2f48361-0cd2-44d3-a608-2ab223edeb4a",
+            "ConversationID": "a5dbc276-8f54-4ee5-bc50-9c76b8a35e13",
+            "Sequence": 1,
+            "Author": "USER",
+            "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+            "kind": "TEXT",
+            "CreatedAt": "2026-12-23T14:34:39.894637Z"
+          },
+          {
+            "ID": "df6c9efc-6cd9-4721-ba10-cc39b288afc4",
+            "ConversationID": "a5dbc276-8f54-4ee5-bc50-9c76b8a35e13",
+            "Sequence": 2,
+            "Author": "ASSISTANT",
+            "Content": "此回复引用了经营资料。",
+            "kind": "COMMERCE_GOAL_REF",
+            "CreatedAt": "2026-12-23T14:34:40.133568Z",
+            "commerceGoal": {
+              "text": "两条已存报价采于不同时间：2026-12-21T14:34:39Z USD 24.99；2026-12-23T14:34:39Z USD 29.99。先核实同日价格，不按差价排名。\n\n资料出处：\n• 已存报价观测 · Fixed under-sink organizer · us · 2026-12-21T14:34:39Z · 包装 1 piece · 24.99 USD · 采集时展示价\n• 已存报价观测 · Adjustable under-sink organizer · us · 2026-12-23T14:34:39Z · 包装 1 piece · 29.99 USD · 采集时展示价"
+            }
+          }
+        ],
+        "plainReplyAvailable": true,
+        "proposals": []
+      },
+      "path": "/api/v1/workbench/chat/conversations/a5dbc276-8f54-4ee5-bc50-9c76b8a35e13",
+      "receipt": {
+        "assistantMessageId": "df6c9efc-6cd9-4721-ba10-cc39b288afc4",
+        "plainReply": "chat-plain-reply-v2",
+        "sourceSequence": 1,
+        "state": "COMPLETE",
+        "userMessageId": "b2f48361-0cd2-44d3-a608-2ab223edeb4a"
+      },
+      "tools": [
+        "discover",
+        "samples",
+        "inspect"
+      ]
+    },
+    {
+      "conversation": {
+        "before": "",
+        "conversation": {
+          "businessScope": {
+            "version": "workbench-scope-v1",
+            "kind": "general"
+          },
+          "ID": "ce8d2de8-b63a-4f49-898f-b30a47529c98",
+          "Scope": {
+            "OrganizationID": "B",
+            "ActorID": "admin"
+          },
+          "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+          "Favorite": false,
+          "Archived": false,
+          "MetadataRevision": 1,
+          "NextSequence": 3,
+          "CreatedAt": "2026-12-23T22:34:44.71893+08:00",
+          "UpdatedAt": "2026-12-23T22:34:45.000252+08:00"
+        },
+        "messages": [
+          {
+            "ID": "bd16a47d-b0ce-42e2-8d96-6bbcadba047c",
+            "ConversationID": "ce8d2de8-b63a-4f49-898f-b30a47529c98",
+            "Sequence": 1,
+            "Author": "USER",
+            "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+            "kind": "TEXT",
+            "CreatedAt": "2026-12-23T14:34:44.762903Z"
+          },
+          {
+            "ID": "ddf01b08-3d96-4c0a-b58f-f933ee63b750",
+            "ConversationID": "ce8d2de8-b63a-4f49-898f-b30a47529c98",
+            "Sequence": 2,
+            "Author": "ASSISTANT",
+            "Content": "此回复引用了经营资料。",
+            "kind": "COMMERCE_GOAL_REF",
+            "CreatedAt": "2026-12-23T14:34:45.000252Z",
+            "commerceGoal": {
+              "text": "这个项目没有足够的已保存样本；需要补充同日同口径报价，不能据此判断需求。\n\n资料出处：\n• 这个项目没有可见的已保存样本"
+            }
+          }
+        ],
+        "plainReplyAvailable": true,
+        "proposals": []
+      },
+      "path": "/api/v1/workbench/chat/conversations/ce8d2de8-b63a-4f49-898f-b30a47529c98",
+      "receipt": {
+        "assistantMessageId": "ddf01b08-3d96-4c0a-b58f-f933ee63b750",
+        "plainReply": "chat-plain-reply-v2",
+        "sourceSequence": 1,
+        "state": "COMPLETE",
+        "userMessageId": "bd16a47d-b0ce-42e2-8d96-6bbcadba047c"
+      },
+      "tools": [
+        "discover",
+        "samples"
+      ]
+    },
+    {
+      "conversation": {
+        "before": "",
+        "conversation": {
+          "businessScope": {
+            "version": "workbench-scope-v1",
+            "kind": "general"
+          },
+          "ID": "7d25ba19-4031-46d2-bd3a-944297bd5022",
+          "Scope": {
+            "OrganizationID": "B",
+            "ActorID": "admin"
+          },
+          "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+          "Favorite": false,
+          "Archived": false,
+          "MetadataRevision": 1,
+          "NextSequence": 3,
+          "CreatedAt": "2026-12-23T22:34:47.681724+08:00",
+          "UpdatedAt": "2026-12-23T22:34:47.817754+08:00"
+        },
+        "messages": [
+          {
+            "ID": "a445781d-4c3f-4fb9-b8fc-ef06fc26958d",
+            "ConversationID": "7d25ba19-4031-46d2-bd3a-944297bd5022",
+            "Sequence": 1,
+            "Author": "USER",
+            "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+            "kind": "TEXT",
+            "CreatedAt": "2026-12-23T14:34:47.700532Z"
+          },
+          {
+            "ID": "1253d93e-fbce-488a-beeb-79cdf2a6d5cf",
+            "ConversationID": "7d25ba19-4031-46d2-bd3a-944297bd5022",
+            "Sequence": 2,
+            "Author": "ASSISTANT",
+            "Content": "此回复引用了经营资料。",
+            "kind": "COMMERCE_GOAL_REF",
+            "CreatedAt": "2026-12-23T14:34:47.817754Z",
+            "commerceGoal": {
+              "text": "本次只读到部分资料，请核实原样本版本和读取权限；这不代表没有市场需求。\n\n资料出处：\n• 这页没有可核实的样本，不能判断资料为空"
+            }
+          }
+        ],
+        "plainReplyAvailable": true,
+        "proposals": []
+      },
+      "path": "/api/v1/workbench/chat/conversations/7d25ba19-4031-46d2-bd3a-944297bd5022",
+      "receipt": {
+        "assistantMessageId": "1253d93e-fbce-488a-beeb-79cdf2a6d5cf",
+        "plainReply": "chat-plain-reply-v2",
+        "sourceSequence": 1,
+        "state": "COMPLETE",
+        "userMessageId": "a445781d-4c3f-4fb9-b8fc-ef06fc26958d"
+      },
+      "tools": [
+        "discover",
+        "samples"
+      ]
+    },
+    {
+      "conversation": {
+        "before": "",
+        "conversation": {
+          "businessScope": {
+            "version": "workbench-scope-v1",
+            "kind": "general"
+          },
+          "ID": "b2ae4473-a05d-4b7e-8e9a-0fe50ea8d10b",
+          "Scope": {
+            "OrganizationID": "B",
+            "ActorID": "admin"
+          },
+          "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+          "Favorite": false,
+          "Archived": false,
+          "MetadataRevision": 1,
+          "NextSequence": 3,
+          "CreatedAt": "2026-12-23T22:34:52.829214+08:00",
+          "UpdatedAt": "2026-12-23T22:34:53.983053+08:00"
+        },
+        "messages": [
+          {
+            "ID": "3c63ab3c-bec3-4425-ba23-8a0df51999a8",
+            "ConversationID": "b2ae4473-a05d-4b7e-8e9a-0fe50ea8d10b",
+            "Sequence": 1,
+            "Author": "USER",
+            "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+            "kind": "TEXT",
+            "CreatedAt": "2026-12-23T14:34:52.879303Z"
+          },
+          {
+            "ID": "d5818eaa-4d80-43dd-a930-042aaf778ec8",
+            "ConversationID": "b2ae4473-a05d-4b7e-8e9a-0fe50ea8d10b",
+            "Sequence": 2,
+            "Author": "ASSISTANT",
+            "Content": "此回复引用了经营资料。",
+            "kind": "COMMERCE_GOAL_REF",
+            "CreatedAt": "2026-12-23T14:34:53.983053Z",
+            "commerceGoal": {
+              "text": "本次只读到部分资料，还有未读样本；应继续核对剩余资料，不能判断市场需求。\n\n资料出处：\n• 已保存样本 · Organizer 15 · amazon_data\n• 已保存样本 · Organizer 16 · amazon_data\n• 已保存样本 · Organizer 4 · amazon_data\n• 已保存样本 · Organizer 12 · amazon_data\n• 已保存样本 · Organizer 13 · amazon_data\n• 已保存样本 · Organizer 14 · amazon_data\n• 已保存样本 · Organizer 8 · amazon_data\n• 已保存样本 · Organizer 1 · amazon_data\n• 已保存样本 · Organizer 5 · amazon_data\n• 已保存样本 · Organizer 9 · amazon_data\n• 已保存样本 · Organizer 3 · amazon_data\n• 已保存样本 · Organizer 18 · amazon_data\n• 已保存样本 · Organizer 17 · amazon_data\n• 已保存样本 · Organizer 6 · amazon_data\n• 已保存样本 · Organizer 7 · amazon_data\n• 已保存样本 · Organizer 0 · amazon_data\n• 已保存样本 · Organizer 20 · amazon_data\n• 已保存样本 · Organizer 2 · amazon_data\n• 已保存样本 · Organizer 19 · amazon_data\n• 已保存样本 · Organizer 11 · amazon_data"
+            }
+          }
+        ],
+        "plainReplyAvailable": true,
+        "proposals": []
+      },
+      "path": "/api/v1/workbench/chat/conversations/b2ae4473-a05d-4b7e-8e9a-0fe50ea8d10b",
+      "receipt": {
+        "assistantMessageId": "d5818eaa-4d80-43dd-a930-042aaf778ec8",
+        "plainReply": "chat-plain-reply-v2",
+        "sourceSequence": 1,
+        "state": "COMPLETE",
+        "userMessageId": "3c63ab3c-bec3-4425-ba23-8a0df51999a8"
+      },
+      "tools": [
+        "discover",
+        "samples"
+      ]
+    }
+  ],
+  "archived": {
+    "before": "",
+    "conversation": {
+      "businessScope": {
+        "version": "workbench-scope-v1",
+        "kind": "general"
+      },
+      "ID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+      "Scope": {
+        "OrganizationID": "B",
+        "ActorID": "admin"
+      },
+      "Title": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架",
+      "Favorite": false,
+      "Archived": false,
+      "MetadataRevision": 1,
+      "NextSequence": 3,
+      "CreatedAt": "2026-12-23T22:34:36.175259+08:00",
+      "UpdatedAt": "2026-12-23T22:34:36.80333+08:00"
+    },
+    "messages": [
+      {
+        "ID": "04114c99-b1e5-464e-be5c-55b82048195d",
+        "ConversationID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+        "Sequence": 1,
+        "Author": "USER",
+        "Content": "我想在美国 Shopify 店试卖收纳用品，用现有资料找值得核实的方向，说明为什么并准备上架。",
+        "kind": "TEXT",
+        "CreatedAt": "2026-12-23T14:34:36.197321Z"
+      },
+      {
+        "ID": "2350e3c0-68fe-4c06-a520-bac3106eb604",
+        "ConversationID": "625eeb79-7d25-42c6-a54f-c45a79a9f95d",
+        "Sequence": 2,
+        "Author": "ASSISTANT",
+        "Content": "此回复引用了经营资料。",
+        "kind": "COMMERCE_GOAL_REF",
+        "CreatedAt": "2026-12-23T14:34:36.80333Z"
+      }
+    ],
+    "plainReplyAvailable": true,
+    "proposals": []
+  }
+}

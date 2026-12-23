@@ -1247,7 +1247,8 @@ export async function buildWorkbenchUpstreamRequest(
       cache: "no-store",
     },
     responseContract: route.responseContract,
-    expectedStoreId:route.requestContract==="ai-goal-image-adopt-original"?headers.get("Idempotency-Key")??undefined:
+    expectedStoreId:route.requestContract==="ai-conversation-read"?JSON.stringify([path[2],headers.get("X-Requested-Organization-ID"),authenticatedActorSubject]):
+      route.requestContract==="ai-goal-image-adopt-original"?headers.get("Idempotency-Key")??undefined:
       route.requestContract==="ai-shop-title-receipt"?path[4]:
       route.requestContract==="ai-chat-gallery-preview"?expectedGalleryPreviewRole:
       route.requestContract==="ai-chat-gallery-retire-outline"&&typeof body==="string"?path[7]+":"+JSON.parse(body).basisDigest:
@@ -1504,6 +1505,9 @@ export async function buildWorkbenchBrowserResponse(
     if (!parsedBody || !payload) return unavailable();
     if (upstream.ok) {
       const checked = parseAIWorkbenchResponse(contract.slice(3) as AIWorkbenchRoute, upstream.status, payload);
+      if(contract==="ai-conversation-read"&&checked&&"messages" in checked&&Array.isArray(checked.messages)&&"conversation" in checked&&
+          checked.messages.some(message=>message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal)&&
+          JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId)return unavailable();
       if(contract==="ai-shop-title-receipt"&&(!checked || !("receipt" in checked) ||
           !checked.receipt || !("taskId" in checked.receipt) || checked.receipt.taskId!==expectedStoreId))return unavailable();
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&

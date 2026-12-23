@@ -314,6 +314,23 @@ it("does not request original history for duplicate deep-link parameters", async
   expect(fixture.request.mock.calls.some(([r])=>r.path.includes("limit=1&"))).toBe(false);
 });
 
+it.each(["ORGANIZATION_ACCESS_REVOKED","DEPENDENCY_UNAVAILABLE"] as const)(
+  "hides the commerce goal on a failed authority reread without rerunning the original message (%s)", async code => {
+    const text="资料出处：**保留原名** <native> [样本](https://example.invalid) 测试",ref={ID:operationId,ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"此回复引用了经营资料。",kind:"COMMERCE_GOAL_REF",CreatedAt:conversation.CreatedAt};
+    let mode:"authorized"|"error"|"withheld"="authorized";
+    fixture.request.mockImplementation(async ({route})=>{
+      if(route!=="conversation-read")throw Error("unexpected route "+route);
+      if(mode==="error")throw new AIWorkbenchError(code);
+      return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[
+        mode==="withheld"?ref:{...ref,commerceGoal:{text}}
+      ],proposals:[],before:""};
+    });
+    render(tree());const paragraph=await screen.findByText(text);expect(paragraph).toBeVisible();expect(paragraph.textContent).toBe(text);expect(within(paragraph).queryByRole("link")).toBeNull();
+    mode="error";act(()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"))});
+    expect(await screen.findByText("会话不可用")).toBeVisible();expect(screen.queryByText(text)).not.toBeInTheDocument();
+    mode="withheld";fireEvent.click(screen.getByRole("button",{name:"重试"}));expect(await screen.findByText("当前无法查看这条回复引用的资料。")).toBeVisible();
+    expect(screen.queryByText(text)).not.toBeInTheDocument();expect(fixture.request.mock.calls.some(([req])=>req.method==="POST")).toBe(false);
+  });
 it("formats ordinary assistant replies without making user text or remote resources interactive", async () => {
   const reply = [
     "## Result", "", "- Plain **summary**", "", "| Item | Status |", "| --- | --- |", "| Title | Ready |",

@@ -3,6 +3,7 @@ package einoruntime
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -217,8 +218,14 @@ func (d *adkExecution) Generate(ctx context.Context, messages []*schema.Message,
 			s.stop(agent.StopTool)
 			return nil, agent.ErrUnavailable
 		}
+		id := callID(s)
+		if s.State.Request.Binding.ContextKind == agent.MessageGoalContextKind {
+			// The generated SDK tool request and its gateway audit use the same
+			// receipt, not the preceding model decision's step.
+			id = agent.StepCallID(s.State.RunID, s.State.Usage.Steps+1)
+		}
 		return schema.AssistantMessage("", []schema.ToolCall{{
-			ID: callID(s), Function: schema.FunctionCall{Name: name, Arguments: "{}"},
+			ID: id, Function: schema.FunctionCall{Name: name, Arguments: adkToolArguments(s.Action)},
 		}}), nil
 	}
 	return schema.AssistantMessage("Governed decision received.", nil), nil
@@ -310,10 +317,20 @@ func (t adkGovernedTool) Info(context.Context) (*schema.ToolInfo, error) {
 	return &schema.ToolInfo{Name: t.name, Desc: "Run the authorized tool for the bound business input"}, nil
 }
 
+// Generated solely from the accepted governed action, never from a
+// destination record, scope, SKU or publication supplied by the model.
+func adkToolArguments(a agent.Action) string {
+	if a.ObservationInput == nil {
+		return "{}"
+	}
+	raw, _ := json.Marshal(a.ObservationInput)
+	return string(raw)
+}
+
 func (t adkGovernedTool) InvokableRun(ctx context.Context, arguments string, _ ...tool.Option) (string, error) {
 	s := t.last
 	// The Gateway derives input from the trusted Binding, not SDK arguments.
-	validArguments := arguments == "{}"
+	validArguments := arguments == adkToolArguments(s.Action)
 	if t.nativeContent() {
 		validArguments = validNativeContentSourceArguments(arguments) && t.nativeSourceCall != ""
 	}

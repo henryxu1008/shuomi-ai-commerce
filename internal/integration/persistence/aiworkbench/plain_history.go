@@ -27,6 +27,22 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 		Where("c.state=? AND c.mode=? AND c.proposal_id IS NULL AND c.work_scope->>'plain_reply' IN ?", aiworkbench.PlanningComplete, aiworkbench.PlanClarify, []string{aiworkbench.OriginalPlainReplyVersion, aiworkbench.PlainReplyVersion})
 }
 
+// CommerceGoalOrigin verifies that this exact assistant placeholder was committed
+// for this member and a matching original USER command, not merely that the
+// text looks like a reference. This lookup does not open or run an agent.
+func (s *Store) CommerceGoalOrigin(ctx context.Context, owner aiworkbench.Scope, conversation, assistant, member string) (aiworkbench.PlanningCommand, string, bool) {
+	var pair plainPair
+	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.assistant_message_id=?", assistant).Take(&pair).Error; err != nil {
+		return aiworkbench.PlanningCommand{}, "", false
+	}
+	c, _, err := pair.verified()
+	if err != nil || c.AssistantMessageID != assistant || pair.ReplyText != aiworkbench.CommerceGoalContent || c.TerminalDigest != digest(aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true}) {
+		return aiworkbench.PlanningCommand{}, "", false
+	}
+	_, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
+	return c, pair.UserText, ok
+}
+
 type PlainHint struct {
 	Listing  bool
 	Revision string
@@ -42,6 +58,15 @@ func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
 	terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: p.ReplyText}
 	if c.TerminalDigest == digest(terminal) {
 		return c, PlainHint{}, nil
+	}
+	if p.ReplyText == aiworkbench.CommerceGoalContent {
+		if _, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok {
+			ref := terminal
+			ref.CommerceGoalRef = true
+			if c.TerminalDigest == digest(ref) {
+				return c, PlainHint{}, nil
+			}
+		}
 	}
 	if c.WorkScope.PlainReply == aiworkbench.PlainReplyVersion {
 		terminal.ListingSuggested = true
@@ -71,11 +96,20 @@ func priorPlainHistory(tx *gorm.DB, owner aiworkbench.Scope, conversation, membe
 		return nil, err
 	}
 	profile, _ := aicapability.DecodeTextProfileSnapshot(modelProfile)
+	goal, haveGoal := aiworkbench.DecodeCommerceGoalProfile(modelProfile)
 	// Only a contiguous tail of the selected local account/model may be sent.
 	// Encountering a different route or a malformed captured profile ends the tail.
 	for index, p := range pairs {
-		prior, decodeErr := aicapability.DecodeTextProfileSnapshot(command(p.Receipt).ModelProfile)
-		if decodeErr != nil || !profile.Profile.AcceptsPlainReplyHistory(prior.Profile) {
+		previous := command(p.Receipt).ModelProfile
+		var sameRoute bool
+		if haveGoal {
+			prior, ok := aiworkbench.DecodeCommerceGoalProfile(previous)
+			sameRoute = ok && prior == goal
+		} else {
+			prior, err := aicapability.DecodeTextProfileSnapshot(previous)
+			sameRoute = err == nil && profile.Profile.AcceptsPlainReplyHistory(prior.Profile)
+		}
+		if !sameRoute {
 			pairs = pairs[:index]
 			break
 		}

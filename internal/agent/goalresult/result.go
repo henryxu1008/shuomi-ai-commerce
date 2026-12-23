@@ -1,0 +1,110 @@
+// Package goalresult validates the ordinary reply to an original business
+// goal. It owns citation structure, not any business decision or permission.
+package goalresult
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	strict "sigs.k8s.io/json"
+)
+
+const Kind = "message-goal-answer-v1"
+
+type Result struct {
+	Text             string                   `json:"text"`
+	Sources          []agent.ObservationInput `json:"sources,omitempty"`
+	ListingSuggested bool                     `json:"listingSuggested,omitempty"`
+	RevisionHint     string                   `json:"revisionHint,omitempty"`
+}
+type Validator struct {
+	// The source owner enumerates only the actual references disclosed in this
+	// audited observation. An empty page may itself be cited as evidence of scope.
+	LocalRefs func(agent.Observation) ([]string, error)
+}
+
+func decode(p agent.DomainProposal) (Result, bool) {
+	var r Result
+	if p.Kind != Kind || len(p.Payload) == 0 || len(p.Payload) > agent.MaxModelOutputBytes || !utf8.Valid(p.Payload) {
+		return r, false
+	}
+	errs, err := strict.UnmarshalStrict(p.Payload, &r)
+	if err != nil || len(errs) > 0 || len(r.Text) > 8<<10 || !utf8.ValidString(r.Text) || strings.TrimSpace(r.Text) == "" || strings.ContainsRune(r.Text, 0) || len(r.Sources) > agent.MaxObservationRefs || len(r.RevisionHint) > 64 || r.ListingSuggested && r.RevisionHint != "" {
+		return Result{}, false
+	}
+	return r, true
+}
+
+func (v Validator) ValidateDomain(_ context.Context, req agent.Request, p agent.DomainProposal, history []agent.Observation) (agent.Validation, error) {
+	out := agent.Validation{PolicyVersion: req.PolicyVersion}
+	answer, ok := decode(p)
+	if !ok || !req.Binding.Valid() || req.Binding.ContextKind != agent.MessageGoalContextKind || req.Key != req.Binding.ContextID {
+		return out, nil
+	}
+	tools := map[string]agent.Observation{}
+	for _, o := range history {
+		if o.Tool == (commercetool.ToolRef{}) {
+			continue
+		}
+		if _, dup := tools[o.CallID]; dup || !agent.ValidID(o.CallID) || o.Step < 1 || o.Tool.Validate() != nil || o.NotDispatched || o.ObservedUsage != nil || o.InvocationID != "" || o.AuditStatus != commercetool.AuditStatusRecorded || !json.Valid(o.Output) {
+			return out, nil
+		}
+		tools[o.CallID] = o
+	}
+	if len(tools) > 0 && (len(answer.Sources) == 0 || answer.ListingSuggested || answer.RevisionHint != "") {
+		return out, nil
+	}
+	seen := map[string]bool{}
+	for _, c := range answer.Sources {
+		o, ok := tools[c.CallID]
+		if !ok || seen[c.CallID] || !c.ValidRefs(false, true) || v.LocalRefs == nil {
+			return out, nil
+		}
+		seen[c.CallID] = true
+		refs, err := v.LocalRefs(o)
+		if err != nil {
+			return out, err
+		}
+		available := map[string]bool{}
+		for _, r := range refs {
+			if !agent.ValidLocalRef(r) || available[r] {
+				return out, agent.ErrInvalid
+			}
+			available[r] = true
+		}
+		if len(c.Refs) == 0 && len(available) > 0 {
+			return out, nil
+		}
+		for _, r := range c.Refs {
+			if !available[r] {
+				return out, nil
+			}
+		}
+	}
+	out.Valid = true
+	return out, nil
+}
+
+// FromRecord only decodes a terminal validated result. It grants no
+// disclosure: the caller must recheck all observed sources on each read.
+func FromRecord(r agent.Record) (Result, bool) {
+	s := r.State
+	if !s.Request.Binding.Valid() || s.Request.Binding.ContextKind != agent.MessageGoalContextKind || s.Request.Key != s.Request.Binding.ContextID || s.Phase != agent.HumanReviewRequired || s.StopReason != "" || s.PendingInvocationID != "" || s.Validation == nil || !s.Validation.Valid || s.Validation.PolicyVersion != s.Request.PolicyVersion || s.DomainProposal == nil {
+		return Result{}, false
+	}
+	raw, err := json.Marshal(s.DomainProposal)
+	if err != nil {
+		return Result{}, false
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != s.Validation.CandidateHash {
+		return Result{}, false
+	}
+	return decode(*s.DomainProposal)
+}

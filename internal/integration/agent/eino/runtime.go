@@ -22,24 +22,28 @@ import (
 )
 
 type Config struct {
-	ADKSourceTool          commercetool.ToolRef
-	BlockDynamicADKTools   func(agent.Request) bool
-	Script                 agent.ScriptGateway
-	SingleCallReadOnly     bool
-	StopOnInvalidCandidate func(agent.Request) bool
-	PreReadTools           []commercetool.ToolRef
-	Definition             commercetool.AgentDefinition
-	Tools                  []commercetool.Definition
-	Model                  agent.GovernedModel
-	NativeTitleContext     func(context.Context, agent.ModelInput) (any, error)
-	NativeContent          func(context.Context, agent.ModelInput, NativeContentRound) (*schema.Message, error)
-	NativeContentSkills    map[string]NativeContentSkill
-	Gateway                agent.ToolGateway
-	Validator              agent.Validator
-	DomainProposalKind     string
-	DomainValidator        agent.DomainValidator
-	Authorizer             agent.Authorizer
-	Store                  agent.Store
+	// GoalModelOutput removes server-only resource proofs from the model's
+	// view; they remain intact in the owning run for resolution and rereads.
+	GoalAuthorizeObservations func(context.Context, agent.Binding, []agent.Observation) error
+	GoalModelOutput           func(agent.Observation) (json.RawMessage, error)
+	ADKSourceTool             commercetool.ToolRef
+	BlockDynamicADKTools      func(agent.Request) bool
+	Script                    agent.ScriptGateway
+	SingleCallReadOnly        bool
+	StopOnInvalidCandidate    func(agent.Request) bool
+	PreReadTools              []commercetool.ToolRef
+	Definition                commercetool.AgentDefinition
+	Tools                     []commercetool.Definition
+	Model                     agent.GovernedModel
+	NativeTitleContext        func(context.Context, agent.ModelInput) (any, error)
+	NativeContent             func(context.Context, agent.ModelInput, NativeContentRound) (*schema.Message, error)
+	NativeContentSkills       map[string]NativeContentSkill
+	Gateway                   agent.ToolGateway
+	Validator                 agent.Validator
+	DomainProposalKind        string
+	DomainValidator           agent.DomainValidator
+	Authorizer                agent.Authorizer
+	Store                     agent.Store
 }
 type Runtime struct {
 	config Config
@@ -208,6 +212,18 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	default:
 		return agent.Record{}, false, agent.ErrInvalid
 	}
+	validGoal := agent.ValidGoalSummary(request.GoalSummary)
+	if request.Binding.ContextKind == agent.MessageGoalContextKind {
+		validGoal = agent.ValidMessageGoalText(request.GoalSummary)
+		if r.config.GoalModelOutput == nil || r.config.GoalAuthorizeObservations == nil || request.RuntimeVersion != agent.RuntimeADKV2 || request.Key != request.Binding.ContextID || request.GoalSummary == "" || request.ScriptSelected() || !request.ScheduledSource.Absent() {
+			return agent.Record{}, false, agent.ErrInvalid
+		}
+		for _, tool := range r.tools {
+			if tool.Risk != commercetool.RiskRead {
+				return agent.Record{}, false, agent.ErrInvalid
+			}
+		}
+	}
 	if r.config.SingleCallReadOnly && (expected != 0 || request.Limits.ModelCalls != 1) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
@@ -217,7 +233,7 @@ func (r *Runtime) runWithClaimAttempt(ctx context.Context, request agent.Request
 	if !request.ValidScript() || request.ScriptSelected() && (nilPort(r.config.Script) || expected != 0) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
-	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !agent.ValidGoalSummary(request.GoalSummary) || !request.ValidExecutionLimits() || request.Limits.Steps > (1<<29) {
+	if ctx == nil || r == nil || !request.Binding.Valid() || !request.ValidContentSelection() || !agent.ValidID(request.Key) || !agent.ValidID(request.PolicyVersion) || !agent.ValidID(request.PromptVersion) || !validGoal || !request.ValidExecutionLimits() || request.Limits.Steps > (1<<29) {
 		return agent.Record{}, false, agent.ErrInvalid
 	}
 	var skillDigest string

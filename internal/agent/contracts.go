@@ -60,6 +60,7 @@ const (
 )
 
 type Binding struct {
+	MessageGoal                                               MessageGoalRef `json:",omitzero"`
 	ContextKind, ContextID                                    string
 	ProductKey, CatalogVersion, PublicationID, TargetPlatform string
 	Selection                                                 [MaxSelectionProducts]SelectionProductRef `json:",omitzero"`
@@ -70,6 +71,12 @@ type Binding struct {
 }
 
 func (b Binding) Valid() bool {
+	if b.ContextKind == MessageGoalContextKind {
+		return b.validMessageGoal()
+	}
+	if b.MessageGoal != (MessageGoalRef{}) {
+		return false
+	}
 	if b.ContextKind == OwnProductIntakeContextKind {
 		return b.validOwnProductIntake()
 	}
@@ -206,6 +213,7 @@ type ObservedUsage struct {
 	Known              bool
 }
 type Action struct {
+	ObservationInput *ObservationInput `json:",omitempty"`
 	// Untrusted model IDs; the governed adapter validates and removes these
 	// before handing validated ContextCitationRefs to the runtime.
 	ContextCitationIDs []string `json:",omitempty"`
@@ -264,7 +272,16 @@ var ErrModelInvalidOutput = errors.New("model returned invalid output with obser
 // result that identified missing evidence. The run stops and cannot resume.
 var ErrModelDescriptionEvidenceMissing = errors.New("model found insufficient evidence for short description")
 
+// GoalTool is a public choice, not the owner's request schema. A model can
+// request a tool using the original binding or local references; the gateway
+// constructs the private domain arguments. No permission is conveyed here.
+type GoalTool struct {
+	Ref         commercetool.ToolRef `json:"ref"`
+	Description string               `json:"description"`
+}
+
 type ModelInput struct {
+	GoalTools                                  []GoalTool                      `json:"goalTools,omitempty"`
 	WorkbenchContextRef                        WorkbenchContextRef             `json:",omitzero"`
 	SkillVersionRef                            SkillVersionRef                 `json:",omitzero"`
 	ContentSelection                           reviewproposal.ContentSelection `json:",omitzero"`
@@ -334,6 +351,7 @@ type DomainValidator interface {
 func StepCallID(runID string, step int) string { return runID + ":step:" + strconv.Itoa(step) }
 
 type Observation struct {
+	ObservationInput     *ObservationInput `json:",omitempty"`
 	Step                 int
 	Tool                 commercetool.ToolRef
 	CallID, InvocationID string
