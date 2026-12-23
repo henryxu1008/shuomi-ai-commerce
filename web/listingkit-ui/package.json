@@ -47,7 +47,7 @@
     "react-konva": "19.2.7",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.18.2",
     "server-only": "0.0.1",
     "tailwind-merge": "^3.5.0",
     "zod": "^4.6.6"
