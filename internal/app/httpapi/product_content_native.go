@@ -57,30 +57,72 @@ func platformTextSellingPointsProfile(profile aicapability.ModelProfile) bool {
 	return profile.PromptVersion == agentconfig.NativeSellingPointsPromptVersion && agentconfig.NativeTextWorkbenchProfile(profile)
 }
 
-// Selection precedes readiness. A selected but unavailable native route
-// must not turn an old single-field task into a different kind of request.
-func (a *productAgentApplication) nativeDescriptionSelected(org string) bool {
-	return a.config.nativeDescription != nil || a.platformTextDescriptionSelected(org)
+// A method describes an existing single-field assembly. Selecting one does
+// not establish a current credential, permission, balance or send policy.
+type nativeContentMethod struct {
+	subjectKind, prompt string
+	formal              bool
+	readFormal          func(context.Context, string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error)
+	isolated            *isolatedNativeContentConfig
+	request             func(aiworkbench.MessageInput) bool
+	goal, reply         string
 }
 
-func (a *productAgentApplication) nativeSellingPointsSelected(org string) bool {
-	return a.config.nativeSellingPoints != nil || a.platformTextSellingPointsSelected(org)
-}
-
-func (a *productAgentApplication) formalNativeContentSelected(org string, selection reviewproposal.ContentSelection) bool {
-	return selection.TitleOnly() && a.formalTitleSelected(org) ||
-		selection.DescriptionOnly() && a.platformTextDescriptionSelected(org) ||
-		selection.SellingPointsOnly() && a.platformTextSellingPointsSelected(org)
-}
-
-func (a *productAgentApplication) currentFormalNativeContent(ctx context.Context, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
-	if selection.DescriptionOnly() {
-		return a.currentPlatformTextDescription(ctx, org)
+func (a *productAgentApplication) nativeContentMethod(org string, selection reviewproposal.ContentSelection) nativeContentMethod {
+	switch agentconfig.ContentPurpose(selection) {
+	case aicapability.ContentTitle:
+		return nativeContentMethod{
+			subjectKind: "acquisition", formal: a.formalTitleSelected(org), readFormal: a.currentFormalTitle,
+			isolated: a.config.nativeTitle, request: aiworkbench.MessageInput.NativeTitleRequest,
+			goal: "按已选商品资料生成待审核的美式英文标题（en-US）。依次阅读用户要求，保留仍有效的限制，以后续更正或撤销为准。若仍有冲突，请说明需要澄清之处。", reply: "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。",
+		}
+	case aicapability.ContentSellingPoints:
+		return nativeContentMethod{
+			subjectKind: "own_product", prompt: agentconfig.NativeSellingPointsPromptVersion,
+			formal: a.platformTextSellingPointsSelected(org), readFormal: a.currentPlatformTextSellingPoints, isolated: a.config.nativeSellingPoints,
+			request: func(input aiworkbench.MessageInput) bool {
+				return input.RequestedSellingPointsCount != nil && input.ValidSelection()
+			},
+			goal: "按已选商品资料生成待审核的卖点。", reply: "已准备好卖点方案。确认后生成卖点，结果会先交给你审核。",
+		}
+	case aicapability.ContentDescription:
+		return nativeContentMethod{
+			subjectKind: "own_product", prompt: agentconfig.NativeDescriptionPromptVersion,
+			formal: a.platformTextDescriptionSelected(org), readFormal: a.currentPlatformTextDescription, isolated: a.config.nativeDescription,
+			request: aiworkbench.MessageInput.NativeDescriptionRequest,
+			goal:    "按已选商品资料生成待审核的商品描述。", reply: "已准备好商品描述方案。确认后生成描述，结果会先交给你审核。",
+		}
+	default:
+		return nativeContentMethod{}
 	}
-	if selection.SellingPointsOnly() {
-		return a.currentPlatformTextSellingPoints(ctx, org)
+}
+
+// A missing count is still a selling-points request. Both new Chat messages
+// and old planner commands must select the method before checking readiness.
+func (a *productAgentApplication) chatContentMethod(org string, scope *aiworkbench.FrozenScope, work aiworkbench.WorkScope) nativeContentMethod {
+	if !einoplanner.IsGeneralScopeWithoutStore(scope) || scope.Scope.TrialQuoteOnly || work.TaskSelection == nil {
+		return nativeContentMethod{}
 	}
-	return a.currentFormalTitle(ctx, org)
+	selection, _ := work.DirectSelection() // restricts acquisition to en-US title
+	method := a.nativeContentMethod(org, selection)
+	if method.subjectKind != work.TaskSelection.Subject.Kind {
+		return nativeContentMethod{}
+	}
+	return method
+}
+
+func (m nativeContentMethod) admit(input aiworkbench.MessageInput, frozen *aiworkbench.FrozenScope) (bool, error) {
+	if !m.formal && m.isolated == nil {
+		return false, nil
+	}
+	match := m.request(input)
+	if m.formal && !match {
+		return false, aiworkbench.ErrInvalid
+	}
+	if m.prompt == agentconfig.NativeDescriptionPromptVersion && input.RecentProductHistory != nil && input.OwnDescriptionSelection(&frozen.Scope) {
+		return false, aiworkbench.ErrProposalStale
+	}
+	return match, nil
 }
 
 func (a *productAgentApplication) currentPlatformTextSellingPoints(ctx context.Context, org string) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
@@ -136,16 +178,8 @@ func (a *productAgentApplication) currentFormalTitle(ctx context.Context, org st
 	return a.qualifiesFormalTitle(ctx, org, route.Profile)
 }
 
-func (a *productAgentApplication) isolatedNativeTitleAvailable() bool {
-	return a.config.nativeTitle != nil && a.config.nativeTitle.sendPolicy != nil && a.isolatedNativeContentSendReady()
-}
-
-func (a *productAgentApplication) isolatedNativeSellingPointsAvailable() bool {
-	return a.config.nativeSellingPoints != nil && a.config.nativeSellingPoints.sendPolicy != nil && a.isolatedNativeContentSendReady()
-}
-
-func (a *productAgentApplication) isolatedNativeDescriptionAvailable() bool {
-	return a.config.nativeDescription != nil && a.config.nativeDescription.sendPolicy != nil && a.isolatedNativeContentSendReady()
+func (a *productAgentApplication) isolatedNativeAvailable(config *isolatedNativeContentConfig) bool {
+	return config != nil && config.sendPolicy != nil && a.isolatedNativeContentSendReady()
 }
 
 func (a *productAgentApplication) isolatedNativeContentSendReady() bool {
@@ -154,17 +188,8 @@ func (a *productAgentApplication) isolatedNativeContentSendReady() bool {
 	return a.config.TextTransport != nil && shared && ok && ledger.DirectSettlementPrepared()
 }
 
-func (a *productAgentApplication) nativeContentAvailable(org string, selection reviewproposal.ContentSelection) bool {
-	if a.nativeWorkbenchTitle == nil {
-		return false
-	}
-	if selection.SellingPointsOnly() {
-		return a.platformTextSellingPointsSelected(org) || a.isolatedNativeSellingPointsAvailable()
-	}
-	if selection.DescriptionOnly() {
-		return a.platformTextDescriptionSelected(org) || a.isolatedNativeDescriptionAvailable()
-	}
-	return a.formalTitleSelected(org) || a.isolatedNativeTitleAvailable()
+func (m nativeContentMethod) available(a *productAgentApplication) bool {
+	return a.nativeWorkbenchTitle != nil && (m.formal || a.isolatedNativeAvailable(m.isolated))
 }
 
 func nativeTitleExecutionProfile(base aicapability.ModelProfile) aicapability.ModelProfile {
@@ -195,9 +220,12 @@ func nativeTextExecutionProfile(base aicapability.ModelProfile, prompt string) a
 	return profile
 }
 
-func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, error) {
-	if a.formalNativeContentSelected(org, selection) {
-		profile, _, err := a.currentFormalNativeContent(ctx, org, selection)
+func (method nativeContentMethod) profile(ctx context.Context, a *productAgentApplication, org string, selection reviewproposal.ContentSelection) (aicapability.ModelProfile, error) {
+	if method.readFormal == nil {
+		return aicapability.ModelProfile{}, aiworkbench.ErrUnavailable
+	}
+	if method.formal {
+		profile, _, err := method.readFormal(ctx, org)
 		return profile, err
 	}
 	base, err := a.selectedProfile(ctx, org, agentconfig.ContentPurpose(selection))
@@ -205,13 +233,10 @@ func (a *productAgentApplication) nativeContentProfile(ctx context.Context, org 
 		return aicapability.ModelProfile{}, err
 	}
 	var profile aicapability.ModelProfile
-	switch {
-	case selection.SellingPointsOnly():
-		profile = nativeTextExecutionProfile(base, agentconfig.NativeSellingPointsPromptVersion)
-	case selection.DescriptionOnly():
-		profile = nativeTextExecutionProfile(base, agentconfig.NativeDescriptionPromptVersion)
-	case selection.TitleOnly():
+	if method.prompt == "" {
 		profile = nativeTitleExecutionProfile(base)
+	} else {
+		profile = nativeTextExecutionProfile(base, method.prompt)
 	}
 	if agentconfig.NativeTextWorkbenchProfile(profile) || agentconfig.NativeTitleProfile(profile) {
 		return profile, nil
@@ -234,7 +259,8 @@ func nativeTitleNeedsSourceDiagnostics(in agent.ModelInput) bool {
 func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context, p aiworkbench.ExecutionProposal,
 	identity authidentity.AuthenticatedIdentity, frozen aiworkbench.FrozenScope, profile aicapability.ModelProfile,
 ) error {
-	if !a.nativeContentAvailable(p.Scope.OrganizationID, p.ContentSelection) || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
+	method := a.nativeContentMethod(p.Scope.OrganizationID, p.ContentSelection)
+	if !method.available(a) || !einoplanner.IsGeneralScopeWithoutStore(&frozen) || frozen.Scope.TrialQuoteOnly ||
 		frozen.MemberID != identity.EffectiveMemberID ||
 		p.Scope != (aiworkbench.Scope{OrganizationID: identity.TenantID, ActorID: identity.UserID}) {
 		return aiworkbench.ErrUnavailable
@@ -242,8 +268,8 @@ func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context
 	if p.ExecutionLimits.Steps > a.config.Limits.Steps || p.ExecutionLimits.Runtime > a.config.Limits.Runtime {
 		return agentconfig.ErrChanged
 	}
-	if a.formalNativeContentSelected(p.Scope.OrganizationID, p.ContentSelection) {
-		current, policy, err := a.currentFormalNativeContent(ctx, p.Scope.OrganizationID, p.ContentSelection)
+	if method.formal {
+		current, policy, err := method.readFormal(ctx, p.Scope.OrganizationID)
 		if err != nil || current != profile {
 			return aiworkbench.ErrUnavailable
 		}
@@ -262,7 +288,7 @@ func (a *productAgentApplication) checkNativeContentProposal(ctx context.Context
 		member := agent.ExecutionIdentity{OrganizationID: identity.TenantID, ActorID: identity.UserID, MemberID: identity.EffectiveMemberID}
 		return a.checkNativeTitleBalance(ctx, member)
 	}
-	current, err := a.nativeContentProfile(ctx, p.Scope.OrganizationID, p.ContentSelection)
+	current, err := method.profile(ctx, a, p.Scope.OrganizationID, p.ContentSelection)
 	if err != nil || current != profile {
 		return aiworkbench.ErrProposalStale
 	}
@@ -332,7 +358,7 @@ func (x workbenchExecution) prepareNativeContent(ctx context.Context, p aiworkbe
 		return aiworkbench.PreparedTask{}, aiworkbench.ErrInvalid
 	}
 	member := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: identity.EffectiveMemberID}
-	if !a.formalNativeContentSelected(p.Scope.OrganizationID, p.ContentSelection) {
+	if !a.nativeContentMethod(p.Scope.OrganizationID, p.ContentSelection).formal {
 		if err := a.checkNativeTitleBalance(ctx, member); err != nil {
 			return aiworkbench.PreparedTask{}, err
 		}
@@ -361,10 +387,11 @@ func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiwo
 	selection reviewproposal.ContentSelection, config agentconfig.OrganizationAgent, mode agentconfig.ExecutionModeRecord,
 ) (aiworkbench.PlanPreparer, error) {
 	a := p.agent
-	if !a.nativeContentAvailable(frozen.Owner.OrganizationID, selection) || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
+	method := a.nativeContentMethod(frozen.Owner.OrganizationID, selection)
+	if !method.available(a) || !einoplanner.IsGeneralScopeWithoutStore(frozen) {
 		return nil, aiworkbench.ErrUnavailable
 	}
-	profile, err := a.nativeContentProfile(ctx, frozen.Owner.OrganizationID, selection)
+	profile, err := method.profile(ctx, a, frozen.Owner.OrganizationID, selection)
 	if err != nil {
 		return nil, aiworkbench.ErrUnavailable
 	}
@@ -372,26 +399,16 @@ func (p *workbenchPlanner) acceptNativeContent(ctx context.Context, frozen *aiwo
 	if err != nil {
 		return nil, err
 	}
-	goal := "按已选商品资料生成待审核的美式英文标题（en-US）。依次阅读用户要求，保留仍有效的限制，以后续更正或撤销为准。若仍有冲突，请说明需要澄清之处。"
-	assistantText := "已准备好英文标题方案。确认后生成标题，结果会先交给你审核。"
-	switch {
-	case selection.SellingPointsOnly():
-		goal = "按已选商品资料生成待审核的卖点。"
-		assistantText = "已准备好卖点方案。确认后生成卖点，结果会先交给你审核。"
-	case selection.DescriptionOnly():
-		goal = "按已选商品资料生成待审核的商品描述。"
-		assistantText = "已准备好商品描述方案。确认后生成描述，结果会先交给你审核。"
-	}
 	proposal := &aiworkbench.ExecutionProposal{
-		Scope: frozen.Owner, ConversationID: frozen.ConversationID, Kind: aiworkbench.ContentTaskKind, GoalSummary: goal,
+		Scope: frozen.Owner, ConversationID: frozen.ConversationID, Kind: aiworkbench.ContentTaskKind, GoalSummary: method.goal,
 		OperationID: binding.ContextID, ProductKey: binding.ProductKey, ContextKind: binding.ContextKind,
 		CatalogVersion: binding.CatalogVersion, PublicationID: binding.PublicationID, TargetPlatform: binding.TargetPlatform,
 		ContentSelection: selection, ExecutionLimits: agent.Limits{Steps: a.config.Limits.Steps, Runtime: a.config.Limits.Runtime},
 		ExecutionModelProfile: raw, AgentID: a.definition.ID, AgentVersion: a.definition.Version,
 		ObservedAgentRevision: config.Revision, ObservedActivationEpoch: config.ActivationEpoch, ObservedModeRevision: mode.Revision,
 	}
-	terminal := &aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: goal,
-		AssistantText: assistantText, Proposal: proposal}
+	terminal := &aiworkbench.PlanTerminal{Mode: aiworkbench.PlanReady, GoalSummary: method.goal,
+		AssistantText: method.reply, Proposal: proposal}
 	return func([]aiworkbench.Message, string) (aiworkbench.PreparedPlan, error) {
 		return aiworkbench.PreparedPlan{DirectContent: terminal, NativeSellingPoints: selection.SellingPointsOnly(), ProductTaskContext: true, FrozenScope: frozen, MemberID: frozen.MemberID}, nil
 	}, nil
@@ -432,7 +449,7 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	if err != nil {
 		return nil, errors.Join(agent.ErrModelNotDispatched, err)
 	}
-	if !a.nativeContentAvailable(member.OrganizationID, in.ContentSelection) ||
+	if !a.nativeContentMethod(member.OrganizationID, in.ContentSelection).available(a) ||
 		a.confirmedChatVerificationReserved(in.WorkbenchContextRef.ConversationID, snap.Request.Key) {
 		return nil, agent.ErrModelNotDispatched
 	}
@@ -469,14 +486,14 @@ func (a *productAgentApplication) generateNativeContent(ctx context.Context, exe
 	}
 	admitSpend := func(sendCtx context.Context) error { return a.checkNativeTitleBalance(sendCtx, member) }
 	admission := governed.NativeProductContentAdmission{AdmitSpend: admitSpend, BeforeSend: beforeSend, ValidateTerminal: validateTerminal}
-	if a.formalNativeContentSelected(member.OrganizationID, snap.Request.ContentSelection) {
+	if method := a.nativeContentMethod(member.OrganizationID, snap.Request.ContentSelection); method.formal {
 		source = nil
 		admission.Policy = func(liveCtx context.Context, metadata aicapability.TextInputIdentity) (aicapability.SharedPlatformSendPolicy, error) {
 			roles, ok := a.config.Ledger.(interface{ SharedPlatformDispatchPrepared(context.Context) bool })
 			if metadata.Operation != aicapability.OperationProductContentDecision || !ok || !roles.SharedPlatformDispatchPrepared(liveCtx) {
 				return aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 			}
-			current, policy, err := a.currentFormalNativeContent(liveCtx, metadata.OrganizationID, snap.Request.ContentSelection)
+			current, policy, err := method.readFormal(liveCtx, metadata.OrganizationID)
 			if err != nil || current != snap.ExecutionModelProfile {
 				return aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 			}

@@ -413,28 +413,11 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 	work := input.WorkScope()
-	formalTitle := p.agent.isFormalTitleSelection(scope.OrganizationID, frozen, work)
-	if formalTitle && !input.NativeTitleRequest() {
-		return nil, aiworkbench.ErrInvalid
+	native, err := p.agent.chatContentMethod(scope.OrganizationID, frozen, work).admit(input, frozen)
+	if err != nil {
+		return nil, err
 	}
-	formalDescription := !projectStep && p.agent.isPlatformTextDescriptionSelection(scope.OrganizationID, frozen, work)
-	if formalDescription && !input.NativeDescriptionRequest() {
-		return nil, aiworkbench.ErrInvalid
-	}
-	formalSellingPoints := !projectStep && p.agent.isPlatformTextSellingPointsSelection(scope.OrganizationID, frozen, work)
-	if formalSellingPoints && (input.RequestedSellingPointsCount == nil || !input.ValidSelection()) {
-		return nil, aiworkbench.ErrInvalid
-	}
-	nativeTitle := formalTitle || p.agent.config.nativeTitle != nil && input.NativeTitleRequest() && !projectStep &&
-		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescriptionRoute := p.agent.nativeDescriptionSelected(scope.OrganizationID) && !projectStep &&
-		einoplanner.IsGeneralScopeWithoutStore(frozen) && !frozen.Scope.TrialQuoteOnly
-	nativeDescription := nativeDescriptionRoute && input.NativeDescriptionRequest()
-	ownDescription := !projectStep && einoplanner.IsGeneralScopeWithoutStore(frozen) && input.OwnDescriptionSelection(&frozen.Scope)
-	if ownDescription && nativeDescriptionRoute && input.RecentProductHistory != nil {
-		return nil, aiworkbench.ErrProposalStale
-	}
-	if !nativeTitle && !nativeDescription && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
+	if !native && !input.WantsDirectContent() && input.BudgetVersion == "" && authorizedBudgetStartRequired(frozen, work, projectStep) {
 		return nil, aiworkbench.ErrProposalStale
 	}
 	if fixed == nil && input.StoreChoice != nil {
@@ -445,9 +428,10 @@ func (p *workbenchPlanner) admission(ctx context.Context, scope aiworkbench.Scop
 		return nil, err
 	}
 
-	if input.WantsDirectContent() || nativeTitle || nativeDescription {
-		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding)
+	if input.WantsDirectContent() || native {
+		return p.acceptDirectContent(ctx, identity, input, frozen, projectStep, binding, native)
 	}
+	ownDescription := !projectStep && einoplanner.IsGeneralScopeWithoutStore(frozen) && input.OwnDescriptionSelection(&frozen.Scope)
 	if input.ShortDescriptionPilot {
 		if !input.WorkScope().ValidShortDescriptionPilot() || frozen == nil || frozen.Scope.Kind != "general" {
 			return nil, aiworkbench.ErrInvalid
@@ -909,9 +893,7 @@ func (p *workbenchPlanner) Decide(ctx context.Context, command aiworkbench.Plann
 	if command.WorkScope.PlainReply != "" {
 		return p.replyPlain(ctx, command, history, modelSnapshot)
 	}
-	if p.agent.isFormalTitleSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
-		p.agent.isPlatformTextDescriptionSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) ||
-		p.agent.isPlatformTextSellingPointsSelection(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope) {
+	if p.agent.chatContentMethod(command.Scope.OrganizationID, command.FrozenScope, command.WorkScope).formal {
 		_, err := p.agent.config.Ledger.ReadModelInvocation(ctx, command.Scope.OrganizationID, command.PlannerInvocationID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return aiworkbench.PlanTerminal{}, governed.ErrNotDispatched
