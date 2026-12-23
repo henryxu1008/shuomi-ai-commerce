@@ -251,6 +251,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 				product.Description += strings.Repeat(" Additional saved product specification.", 112)
 			}
 		}
+		if isDescriptionToShopifyFixture(t) {
+			product.Images = append(product.Images, "https://images.example.org/own-detail.png")
+			product.Description = ""
+			product.Attributes = map[string]string{"capacity": "600 mL", "material": "stainless steel", "lid": "manual flip lid"}
+		}
 		if isTitleToShopifyFixture(t) {
 			require.Len(t, product.Variants, 3)
 			product.Variants = product.Variants[:2]

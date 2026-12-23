@@ -33,7 +33,7 @@ type messageListingItemFacts struct {
 	title   string
 }
 
-type messageListingTitle struct {
+type messageListingChoice struct {
 	ItemID     string `json:"itemId"`
 	TaskID     string `json:"taskId"`
 	ProposalID string `json:"proposalId"`
@@ -78,45 +78,44 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 	for i := range page {
 		_, page[i].ListingBound = bindings[page[i].ID]
 	}
-	proposals, err := a.store.MessageListingProposals(ctx, scope, conversation.ID, ids)
-	if err != nil {
-		return true
-	}
-	choices := make(map[string]messageListingTitle)
-	ambiguous := make(map[string]bool)
-	for _, proposal := range proposals {
-		if a.proposalHistoryUnavailable(ctx, scope, proposal, id) {
-			continue
-		}
-		// The execution card hides the old selection once Review.Apply advances
-		// the product. This read uses the historically authorized proposal.
-		selection := proposal.Selection()
-		card, err := a.proposalReceiptCard(ctx, scope, proposal)
-		if err != nil || card.ConfirmedTaskID == "" || selection == nil || selection.Subject.Kind != "own_product" {
-			continue
-		}
-		if card.TaskSelection == nil {
-			if a.agent == nil || !a.agent.workbenchKind(proposal.Kind) {
-				continue
+	origins, err := a.messageListingOrigins(ctx, scope, conversation, ids)
+	if err == nil {
+		for i := range page {
+			origin := origins[page[i].ID]
+			if origin.adopted != nil {
+				page[i].ListingAdopted = origin.adopted
+			} else {
+				page[i].ListingTitle = origin.choice
 			}
-			subject := selection.Subject
-			original, err := a.agent.ownSource(ctx, id, subject.ID, &ownSourceSelection{CatalogVersion: subject.CatalogVersion, PublicationID: subject.PublicationID})
-			if err != nil || original.Binding.ProductKey != proposal.ProductKey {
-				continue
-			}
-		}
-		source := proposal.SourceUserMessageID
-		if _, exists := choices[source]; exists {
-			ambiguous[source] = true
-		}
-		choices[source] = messageListingTitle{ItemID: selection.Subject.ID, TaskID: card.ConfirmedTaskID, ProposalID: proposal.ID}
-	}
-	for i := range page {
-		if choice, ok := choices[page[i].ID]; ok && !ambiguous[page[i].ID] {
-			page[i].ListingTitle = &choice
 		}
 	}
 	return true
+}
+
+// Preserve the historical title hint (it exists before Apply). Unlike that
+// hint, the description origin below only exists for an exact, current Apply.
+func (a *aiWorkbenchApplication) messageListingTitleHint(ctx context.Context, scope aiworkbench.Scope, id authidentity.AuthenticatedIdentity, proposal aiworkbench.ExecutionProposal) *messageListingChoice {
+	if a.proposalHistoryUnavailable(ctx, scope, proposal, id) {
+		return nil
+	}
+	// The execution card hides the old selection once Review.Apply advances
+	// the product. This read uses the historically authorized proposal.
+	selection := proposal.Selection()
+	card, err := a.proposalReceiptCard(ctx, scope, proposal)
+	if err != nil || card.ConfirmedTaskID == "" || selection == nil || selection.Subject.Kind != "own_product" {
+		return nil
+	}
+	if card.TaskSelection == nil {
+		if a.agent == nil || !a.agent.workbenchKind(proposal.Kind) {
+			return nil
+		}
+		subject := selection.Subject
+		original, err := a.agent.ownSource(ctx, id, subject.ID, &ownSourceSelection{CatalogVersion: subject.CatalogVersion, PublicationID: subject.PublicationID})
+		if err != nil || original.Binding.ProductKey != proposal.ProductKey {
+			return nil
+		}
+	}
+	return &messageListingChoice{ItemID: selection.Subject.ID, TaskID: card.ConfirmedTaskID, ProposalID: proposal.ID}
 }
 
 type bindMessageListingInput struct {
@@ -175,7 +174,7 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	}
 	binding, found := bindings[messageID]
 	if action == "message-listing-bind" {
-		binding, err = a.bindMessageListing(c, ctx, scope, owner, conversationID, messageID, binding)
+		binding, err = a.bindMessageListing(c, ctx, scope, owner, conversation, messageID, binding)
 		if err != nil {
 			writeAIWorkbenchError(c, messageListingError(err))
 			return
@@ -276,7 +275,8 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 	workbenchReply(c, http.StatusOK, view)
 }
 
-func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, conversation, message string, prior aiworkbench.MessageListingBinding) (aiworkbench.MessageListingBinding, error) {
+func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, owner collection.Scope, chat aiworkbench.Conversation, message string, prior aiworkbench.MessageListingBinding) (aiworkbench.MessageListingBinding, error) {
+	conversation := chat.ID
 	var in bindMessageListingInput
 	key, err := workbenchKey(c)
 	if err != nil || workbenchJSONLimit(c, &in, 2048) != nil || !acquisitionHTTPUUID(in.ItemID) || !acquisitionHTTPUUID(in.StoreID) ||
@@ -324,7 +324,7 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 	}
 	if in.TaskID != "" {
 		selection.TaskID, selection.ProposalID, selection.ProposalDigest = in.TaskID, in.ProposalID, ""
-		selection.ProposalDigest, err = a.messageListingAdoption(ctx, scope, conversation, message, selection, item)
+		selection.ProposalDigest, err = a.messageListingAdoption(ctx, scope, chat, message, selection, item)
 		if err != nil {
 			return aiworkbench.MessageListingBinding{}, err
 		}
@@ -366,15 +366,26 @@ func (a *aiWorkbenchApplication) currentMessageListingItem(ctx context.Context, 
 	return messageListingItemFacts{item: detail, store: shop, version: version, title: title}, err
 }
 
-func (a *aiWorkbenchApplication) messageListingAdoption(ctx context.Context, scope aiworkbench.Scope, conversation, message string, selection aiworkbench.MessageListingSelection, item collection.Item) (string, error) {
+func (a *aiWorkbenchApplication) messageListingAdoption(ctx context.Context, scope aiworkbench.Scope, chat aiworkbench.Conversation, message string, selection aiworkbench.MessageListingSelection, item collection.Item) (string, error) {
 	if a.agent == nil || a.agent.reviews == nil {
 		return "", aiworkbench.ErrUnavailable
 	}
-	proposal, err := a.store.GetProposal(ctx, scope, selection.ProposalID)
-	if err != nil || proposal.ConversationID != conversation || proposal.SourceUserMessageID != message ||
-		proposal.ProductKey != item.Source.ProductKey || !proposal.ContentSelection.TitleOnly() {
+	origins, err := a.messageListingOrigins(ctx, scope, chat, []string{message})
+	if err != nil {
+		return "", err
+	}
+	o := origins[message]
+	if o.choice == nil || o.choice.ItemID != item.ID || o.choice.TaskID != selection.TaskID || o.choice.ProposalID != selection.ProposalID || o.proposal.ProductKey != item.Source.ProductKey {
 		return "", aiworkbench.ErrNotFound
 	}
+	if o.adopted != nil {
+		if o.adopted.ProductVersion != selection.ItemVersion {
+			return "", aiworkbench.ErrProposalStale
+		}
+		return o.proposal.Digest, nil
+	}
+	// Existing title hints still need their original Apply check on first bind.
+	proposal, conversation := o.proposal, chat.ID
 	task, err := a.store.GetTask(ctx, scope, selection.TaskID)
 	if err != nil || task.ConversationID != conversation || task.SourceMessageID != message ||
 		task.ProposalID != proposal.ID || task.ProposalDigest != proposal.Digest || task.ProductKey != item.Source.ProductKey {

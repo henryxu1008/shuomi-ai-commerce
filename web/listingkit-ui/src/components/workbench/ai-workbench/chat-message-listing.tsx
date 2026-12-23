@@ -32,7 +32,7 @@ import type {OwnShopifyPreview} from "@/lib/contracts/ai-workbench";
 import {CollectionPicker} from "../pod/collection-picker";
 import {ResourceDialog} from "../resources/resource-dialog";
 import styles from "./chat-message-listing.module.css";
-import type {AppliedOwnTitle} from "../task-center/review-session";
+import type {AppliedOwnCopy} from "../task-center/review-session";
 
 // Both previews use the same strict schema. Ignore only insignificant decimal zeroes.
 export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnShopifyPreview["draft"]){
@@ -45,9 +45,9 @@ export function sameShopifyDraft(reviewed:OwnShopifyPreview["draft"],actual:OwnS
 type View = Extract<z.infer<typeof messageListingView>,{bound:true}>;
 type BindInput = z.infer<typeof messageListingBind>;
 type TitleChoice = {itemId:string;taskId:string;proposalId:string};
-export type AppliedListingTitle = TitleChoice & AppliedOwnTitle;
+export type AppliedListingCopy = TitleChoice & AppliedOwnCopy;
 
-function matchesAppliedTitle(view:View, applied?:AppliedListingTitle) {
+function matchesAppliedCopy(view:View, applied?:AppliedListingCopy) {
   return !applied || (view.itemId === applied.itemId && view.selectedProduct.itemId === applied.itemId &&
     view.selectedProduct.boundVersion === applied.version);
 }
@@ -123,9 +123,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedTitle,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedTitle?:AppliedListingTitle;intakeProduct?:IntakeProduct;onClose:()=>void;onChanged:()=>void;
+  imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -167,6 +167,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const [confirmedSource,setConfirmedSource]=useState<{id:string;approval:OwnShopifyPreview}>();
   const appliedOriginals=useRef(false);
   const intakeItemId=intakeProduct?.id;
+  const description = appliedCopy && "description" in appliedCopy;
 
   const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair",refreshFrom?:View,verified?:(view:View)=>void)=>{
     try {
@@ -178,7 +179,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           setError("这条消息的商品或草稿记录已变化，请返回原消息重新查看。");
           return "pending";
         }
-        if (result.bound && (!matchesOrigin(result,intakeItemId) || !matchesAppliedTitle(result,appliedTitle))) {
+        if (result.bound && (!matchesOrigin(result,intakeItemId) || !matchesAppliedCopy(result,appliedCopy))) {
           setUncertain(undefined);
           setView(undefined);
           setDetails(undefined);
@@ -244,7 +245,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner,intakeItemId,appliedTitle]);
+  },[path,scope,owner,intakeItemId,appliedCopy]);
 
   useEffect(()=>{
     const controller = new AbortController();
@@ -408,7 +409,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       throw failure;
     });
     if (signal.aborted || !value.bound) return;
-    if(!matchesOrigin(value,intakeItemId) || !matchesAppliedTitle(value,appliedTitle)){
+    if(!matchesOrigin(value,intakeItemId) || !matchesAppliedCopy(value,appliedCopy)){
       setView(undefined);
       setError(differentListing);
       return;
@@ -421,6 +422,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   }
 
   function bind(value:BindInput,approval?:OwnShopifyPreview){
+    if(description && !adoptedEligible)return;
     void run(signal=>save("bind",value,signal,async bound=>{
       if(!intakeProduct?.reviewed||!canManage||bound.itemId!==value.itemId||bound.storeId!==value.storeId||
         bound.rechecked||bound.stages?.length||bound.sourceId||bound.draft||bound.channel||bound.targetId||bound.planId||
@@ -604,14 +606,14 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
             {stores.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
           </Select>
         </label>
-        {appliedTitle ? <>
+        {appliedCopy ? <>
           <div className="grid gap-1">
-            <p className="text-sm text-muted-foreground">已采用的商品标题</p>
-            <p className="font-medium">{appliedTitle.title}</p>
+            <p className="text-sm text-muted-foreground">{description?"已采用的商品描述":"已采用的商品标题"}</p>
+            <p className={description?"font-medium whitespace-pre-wrap break-words":"font-medium"}>{"description" in appliedCopy?(adoptedEligible?appliedCopy.description:"暂时无法核对采用记录，请重新读取原消息。"):appliedCopy.title}</p>
           </div>
-          <details className="text-sm text-muted-foreground"><summary>商品资料记录</summary>已采用的商品版本 {appliedTitle.version}</details>
-          <Button disabled={busy || !storeId} onClick={() => bind({storeId, itemId:appliedTitle.itemId,
-            taskId:appliedTitle.taskId, proposalId:appliedTitle.proposalId})}>使用此消息已采用的标题</Button>
+          {adoptedEligible && <details className="text-sm text-muted-foreground"><summary>商品资料记录</summary>已采用的商品版本 {appliedCopy.version}</details>}
+          <Button disabled={busy || !storeId || !adoptedEligible} onClick={() => bind({storeId, itemId:appliedCopy.itemId,
+            taskId:appliedCopy.taskId, proposalId:appliedCopy.proposalId})}>{description?"使用此消息已采用的描述":"使用此消息已采用的标题"}</Button>
         </> : intakeProduct?<><p>{intakeProduct.title||"刚保存的自有商品"}</p>
           {storeId&&staleIntake&&onCurrentVersion?<Button disabled={busy} onClick={()=>onCurrentVersion(intakeProduct.id,storeId)}>核对当前版本</Button>:storeId?<Button disabled={busy} onClick={()=>bind({itemId:intakeProduct.id,storeId})}>核对刚保存的商品</Button>:null}
         </>:<><CollectionPicker scope={scope} authorizationKey={authorizationKey} kind="product" disabled={busy}

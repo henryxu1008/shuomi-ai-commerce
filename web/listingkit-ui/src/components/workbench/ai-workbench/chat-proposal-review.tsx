@@ -16,7 +16,7 @@ import {useTaskAction} from "./use-task-action";
 import {ChatContentStatus} from "./chat-content-status";
 import type {AIWorkbenchTask, ChatContentSummary, ChatRevisionHint} from "@/lib/contracts/ai-workbench";
 import {contentFieldLabels, contentSelectionLabel, sameContentSelection } from "@/lib/contracts/content-selection";
-import { ProposalSession, type AppliedOwnTitle } from "../task-center/review-session";
+import { ProposalSession, type AppliedOwnCopy } from "../task-center/review-session";
 import styles from "./chat-page.module.css";
 
 const noop = () => {};
@@ -35,7 +35,7 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
   watchProgress: boolean;
   onChanged?: (product:{itemId:string},applied?:AIWorkbenchTask["taskSelection"])=>void;
   onLocked: (anchor: ChatReviewAnchor, locked: boolean) => void;
-  renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnTitle) => ReactNode;
+  renderListingAction?: (anchor: ChatReviewAnchor, sourceMessageId: string, adopted: AppliedOwnCopy) => ReactNode;
 }) {
   const { proposalId, taskId, messageId, reviewId, submission } = anchor;
   const { roles, permissions } = useWorkbenchContext();
@@ -118,14 +118,15 @@ export function ChatProposalReview({ scope, authorizationKey, conversationId, an
       scope={JSON.stringify([scope, authorizationKey])} roles={roles} permissions={permissions}
       interactionLocked={recheckingHistory || taskUnverified} recoveryOnly={recoveryOnly}
       onLocked={setSessionLocked} onDenied={noop} onChanged={updated=>{
-        if(anchor.summary)refreshHistory();
+        if(anchor.summary || updated.state==="applied" && updated.policy==="product-content-review-v1" &&
+          updated.content.selection.description)refreshHistory();
         if(updated.state==="applied")void refetchTask();
         const subject=task?.taskSelection?.subject;
         if(subject?.kind==="own_product")latestChange.current?.({itemId:subject.id},updated.state==="applied"?task?.taskSelection:undefined);
       }}
       renderAppliedContentAction={proposal=>task && !field && <InlineRevision task={task} scope={scope}
         proposal={proposal} beginSelection={beginSelection} onSelect={onSelect}/>}
-      renderAppliedTitleAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
+      renderAppliedCopyAction={adopted => task?.chatOrigin && renderListingAction?.(anchor, task.chatOrigin.messageId, adopted)}
       acceptsProposal={proposal => {
         if (proposal.policy === "title-review-v1") return !field && sessionReview.kind === "product.title.optimize";
         const selection = proposal.content.selection;

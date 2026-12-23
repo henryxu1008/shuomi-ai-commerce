@@ -63,7 +63,7 @@ func TestEffectiveProductRequiresExactOriginalOwnerAndAppliedTitleOnlyReceipt(t 
 	require.Equal(t, applied, result)
 	content, err := reader.AdoptedContent(ctx, scope, original)
 	require.NoError(t, err)
-	require.Equal(t, &AdoptedSourceContent{ApplyReceiptID: id, Version: 2, Title: "Reviewed title"}, content)
+	require.Equal(t, &AdoptedSourceContent{ApplyReceiptID: id, PublicationID: applied.PublicationID, Version: 2, Title: "Reviewed title"}, content)
 
 	_, err = reader.AdoptedContent(ctx, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: "other-actor", MemberID: scope.MemberID}, original)
 	require.ErrorIs(t, err, record.ErrNotReady)

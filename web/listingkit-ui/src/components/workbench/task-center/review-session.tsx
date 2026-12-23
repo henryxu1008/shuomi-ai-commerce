@@ -17,18 +17,20 @@ const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ?
 const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
 
 type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
-export type AppliedOwnTitle = { itemId: string; version: string; title: string };
+type AppliedOwnTitle = { itemId: string; version: string; title: string };
+type AppliedOwnDescription = { itemId: string; version: string; description: string; reviewId: string; publicationId: string };
+export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
-type AppliedTitleAction = (adopted: AppliedOwnTitle) => ReactNode;
+type AppliedCopyAction = (adopted: AppliedOwnCopy) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedTitleAction, renderAppliedContentAction }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
   suspended?: boolean;
   acceptsProposal?: (proposal: ProductTitleProposal) => boolean;
-  renderAppliedTitleAction?: AppliedTitleAction;
+  renderAppliedCopyAction?: AppliedCopyAction;
   renderAppliedContentAction?: AppliedContentAction;
 }) {
   const [read, setRead] = useState(0);
@@ -121,15 +123,15 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
         }} />
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}
-          renderAppliedTitleAction={interactionLocked ? undefined : renderAppliedTitleAction}
+          renderAppliedCopyAction={interactionLocked ? undefined : renderAppliedCopyAction}
           renderAppliedContentAction={interactionLocked ? undefined : renderAppliedContentAction} /> : null}
       </> : <p role="status">当前无法在会话中查看这项审核，请打开原任务。</p>}
     </>}
   </>;
 }
 
-function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts, renderAppliedTitleAction, renderAppliedContentAction }: {
-  proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean; renderAppliedTitleAction?: AppliedTitleAction;
+function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnProducts, renderAppliedCopyAction, renderAppliedContentAction }: {
+  proposal: ProductTitleProposal; organizationId: string; userId: string; canReadOwnProducts: boolean; renderAppliedCopyAction?: AppliedCopyAction;
   renderAppliedContentAction?: AppliedContentAction;
 }) {
   // The authorized Review response already carries the immutable own binding.
@@ -145,15 +147,21 @@ function OwnProductApplyReturn({ proposal, organizationId, userId, canReadOwnPro
   useEffect(() => { if (own) refreshEligibility(); }, [own, proposal.apply_receipt?.publication_id, refreshEligibility]);
   if (!own || !proposal.apply_receipt || proposal.policy !== "product-content-review-v1") return null;
   const fields = proposal.content.after;
-  const titleAction = fields.length === 1 && fields[0].field === "title" && proposal.apply_receipt.actor === userId
-    ? renderAppliedTitleAction?.({itemId:own, version:proposal.apply_receipt.product_version, title:fields[0].value}) : null;
+  const listingAction = fields.length === 1 && proposal.apply_receipt.actor === userId
+    ? fields[0].field === "title"
+      ? renderAppliedCopyAction?.({itemId:own, version:proposal.apply_receipt.product_version, title:fields[0].value})
+      : fields[0].field === "description" && proposal.apply_receipt.proposal_id === proposal.proposal_id
+        ? renderAppliedCopyAction?.({itemId:own, version:proposal.apply_receipt.product_version, description:fields[0].value,
+          reviewId:proposal.proposal_id, publicationId:proposal.apply_receipt.publication_id})
+        : null
+    : null;
   const contentAction = renderAppliedContentAction?.(proposal);
   return <section aria-label="自有商品应用结果" className="mt-4 space-y-3">
-    <p>{titleAction ? "标题已应用到自有商品。现在可以核对刊登资料。" : renderAppliedContentAction ? "文案已应用到自有商品。" : "自有商品内容已应用，返回优选申请后会重新核对当前资格。"}</p>
+    <p>{listingAction ? (fields[0].field === "description" ? "描述已应用到自有商品。现在可以核对刊登资料。" : "标题已应用到自有商品。现在可以核对刊登资料。") : renderAppliedContentAction ? "文案已应用到自有商品。" : "自有商品内容已应用，返回优选申请后会重新核对当前资格。"}</p>
     {contentAction}
     <div className="flex flex-wrap gap-3">
-      {titleAction}
-      <Button asChild variant={titleAction ? "outline" : "default"}><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
+      {listingAction}
+      <Button asChild variant={listingAction ? "outline" : "default"}><Link href="/workbench/supply/applications/new" prefetch={false} onClick={refreshEligibility}>返回优选申请并刷新资格</Link></Button>
       <Button asChild variant="outline"><Link href={`/workbench/data/mine/own/${own}`} prefetch={false}>查看自有商品</Link></Button>
       {canReadOwnProducts && <Button asChild variant="outline">
         <Link href={{ pathname: sheinDraftPreparationHref, query: { item: own, version: proposal.apply_receipt.product_version } }} prefetch={false}>SHEIN 草稿准备</Link>

@@ -100,8 +100,18 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 	}
 }
 
+func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
+	t.Run("0", func(t *testing.T) {
+		testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+	})
+}
+
+func isDescriptionToShopifyFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPDescriptionToShopify/")
+}
+
 func isTitleToShopifyFixture(t *testing.T) bool {
-	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/")
+	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/") || isDescriptionToShopifyFixture(t)
 }
 
 type titleToShopifyFixture struct {
@@ -192,7 +202,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
 	// The draft-only provider has no channel permissions. The end-to-end
 	// case uses the same isolated Online Store as the manual intake cases.
-	if strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) && !proposalToChannelFixture(t) {
+	if isDescriptionToShopifyFixture(t) || strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) && !proposalToChannelFixture(t) {
 		installFirstShopifyDraftSchema(t, ctx, ownerDB)
 		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope, false)
 		if proposalToDraftFixture(t) {
@@ -207,7 +217,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		require.NoError(t, err)
 	}
 	fixture := newTitleListingApplication(t, ctx, ownerDB, db, collections, snapshots, effective, authority, requestAuthority, shop)
-	if shop.firstDraft != nil && !proposalToDraftFixture(t) {
+	if shop.firstDraft != nil && !proposalToDraftFixture(t) && !isDescriptionToShopifyFixture(t) {
 		secondScope := collection.Scope{OrganizationID: "A", ActorID: "admin2", MemberID: "member-A-admin2"}
 		secondContext, cancel := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(cancel)
@@ -258,7 +268,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	var inventory record.ApprovedAssetReader = titleListingAssets{}
 	var approvals *asset.SourceApprovalService
 	selections := listingapp.SourceImageReader{Sources: sources, Products: effective, Authorization: authority}
-	if isChatOwnIntakeFixture(t) {
+	if isChatOwnIntakeFixture(t) || isDescriptionToShopifyFixture(t) {
 		require.NoError(t, assetstore.InstallSourceApprovalSchema(ownerDB))
 		inventory, approvals, err = composeSourceApprovals(ownerDB, selections)
 		require.NoError(t, err)
@@ -368,7 +378,7 @@ func titleListingSourceMessage(t *testing.T, server *httptest.Server, conversati
 func (f *titleToShopifyFixture) rejectBeforeAdoption(t *testing.T, server *httptest.Server, conversation, proposal, task, item string) {
 	t.Helper()
 	source := titleListingSourceMessage(t, server, conversation, item)
-	require.Equal(t, messageListingTitle{ItemID: item, ProposalID: proposal, TaskID: task}, *source.ListingTitle)
+	require.Equal(t, messageListingChoice{ItemID: item, ProposalID: proposal, TaskID: task}, *source.ListingTitle)
 	path := workbenchChatBase + "/" + conversation + "/listing/messages/" + source.ID
 	titleListingHTTP(t, server, http.MethodPost, path, uuid.NewString(), bindMessageListingInput{
 		ItemID: item, StoreID: f.shop.binding.StoreID, TaskID: task, ProposalID: proposal}, http.StatusConflict)

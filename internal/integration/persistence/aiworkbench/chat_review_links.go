@@ -9,10 +9,11 @@ import (
 )
 
 type ChatReviewSource struct {
-	Proposal          aiworkbench.ExecutionProposal
-	Task              aiworkbench.BusinessTask
-	DirectDescription bool
-	SplitPlan         bool
+	Proposal            aiworkbench.ExecutionProposal
+	Task                aiworkbench.BusinessTask
+	DirectDescription   bool
+	SelectedDescription bool
+	SplitPlan           bool
 }
 
 // Resolve the entire scoped proposal set before filtering by task or review
@@ -62,9 +63,23 @@ func (s *Store) ChatReviewSources(ctx context.Context, scope aiworkbench.Scope, 
 	for _, r := range tasks {
 		byProposal[r.ProposalID] = append(byProposal[r.ProposalID], r)
 	}
+	// A freshly constructed ordinary reader must not reinterpret an existing
+	// isolated, single-description plan as an ordinary command after restart.
+	// Installed schema is authoritative for exclusion, never for enabling it.
+	checkPlans := s.isolatedListingCopy
+	if !checkPlans {
+		for _, row := range rows {
+			if row.ContentSelection != nil && row.ContentSelection.Description {
+				if err := db.Raw("SELECT to_regclass('ai_workbench.isolated_listing_copy_plans') IS NOT NULL").Scan(&checkPlans).Error; err != nil {
+					return nil, unavailable(err)
+				}
+				break
+			}
+		}
+	}
 	var result []ChatReviewSource
 	for _, group := range groups {
-		sources, ok := s.replyReviewSources(ctx, scope, member, group, byProposal)
+		sources, ok := s.replyReviewSources(ctx, scope, member, group, byProposal, checkPlans)
 		if ok {
 			result = append(result, sources...)
 		}
@@ -72,22 +87,22 @@ func (s *Store) ChatReviewSources(ctx context.Context, scope aiworkbench.Scope, 
 	return result, nil
 }
 
-func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope, member string, rows []proposalRow, tasks map[string][]taskRow) ([]ChatReviewSource, bool) {
+func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope, member string, rows []proposalRow, tasks map[string][]taskRow, checkPlans bool) ([]ChatReviewSource, bool) {
 	first := proposal(rows[0])
 	var plan listingCopyPlanRow
-	if s.isolatedListingCopy && !first.WorkbenchContextRef.Absent() {
+	if checkPlans && !first.WorkbenchContextRef.Absent() {
 		var err error
 		plan, err = readListingCopyPlan(s.db.WithContext(ctx), scope, first.ConversationID, first.WorkbenchContextRef.CommandKey)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, false
 		}
 	}
-	directDescription := false
+	directDescription, selectedDescription := false, false
 	if plan.CommandKey == "" && len(rows) != 1 {
 		return nil, false
 	}
 	if plan.CommandKey != "" {
-		if !s.orderListingCopyProposals(ctx, scope, member, plan, rows) {
+		if !s.isolatedListingCopy || !s.orderListingCopyProposals(ctx, scope, member, plan, rows) {
 			return nil, false
 		}
 	} else if first.ContentSelection.Description {
@@ -95,6 +110,11 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 		if err != nil || parent.MemberID != member {
 			return nil, false
 		}
+		// Historical review links can also exist for controlled pilots. They
+		// are not the result of an ordinary, explicit own-product selection.
+		selected := first.Selection()
+		selectedDescription = selected != nil && selected.Subject.Kind == "own_product" && selected.Parameters.DescriptionOnly() &&
+			!parent.WorkScope.ShortDescriptionPilot && parent.WorkScope.TaskSelection != nil && *parent.WorkScope.TaskSelection == *selected
 		if first.UsesNativeDescriptionExecution() || parent.DirectContentAccepted() {
 			if !parent.MatchesDirectContentProposal(first) || !first.ContentSelection.DescriptionOnly() && !parent.HasDirectCopyHistory() {
 				return nil, false
@@ -137,7 +157,7 @@ func (s *Store) replyReviewSources(ctx context.Context, scope aiworkbench.Scope,
 				}
 			}
 		}
-		sources = append(sources, ChatReviewSource{Proposal: p, Task: t, DirectDescription: directDescription, SplitPlan: plan.CommandKey != ""})
+		sources = append(sources, ChatReviewSource{Proposal: p, Task: t, DirectDescription: directDescription, SelectedDescription: selectedDescription, SplitPlan: plan.CommandKey != ""})
 	}
 	return sources, true
 }
