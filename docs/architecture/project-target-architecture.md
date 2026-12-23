@@ -22,6 +22,16 @@ Eino ADK is the sole general-purpose business Agent Runtime ([current runtime co
 
 For the [conversational listing product goal](../product/ai-commerce-agent-platform-strategy.md), a clear, permitted request can call the existing domain operation directly; only genuine uncertainty requires model reasoning or a bounded tool loop. Draft creation, approval/application, publication and recovery use the current domain service and durable execution identity, not decisions reconstructed from conversation text. Platform-specific rules belong to Marketplace/Listing, provider wire formats belong to Integration, and business result validation belongs to its current domain owner. Do not require a separate Agent per platform, content field or model. See [AI Capability](domains/ai/ai-capability-platform.md) for the model/business split and [Workbench](domains/workbench/ai-workbench-chat-business-task.md) for user-facing continuity. This is an ownership and design rule, not admission of new actions or a declaration that every consumer already supports them.
 
+## Commerce Harness delivery sequence
+
+The Harness is the existing composition of Eino ADK, Workbench, governed model and tool calls, and domain services. It is not a new service or an authority above them. A content field defines its evidence, output and checks; language, count and style are inputs. A Skill can supply a versioned method but cannot grant an action. Only a genuinely different decision loop or tool/context boundary warrants a separate Agent. A deterministic domain operation needs neither an Agent nor a model call.
+
+1. Consolidate how ordinary Chat selects already supported saved-product content methods. Start with title and selling points; use description to demonstrate reuse without another Chat branch. Preserve every existing admission boundary. See the [first implementation slice](domains/workbench/unified-saved-product-content.md#content-harness-first-slice).
+2. Exercise the result in the original conversation: adopt content on the correct product version, reuse approved images, call the existing Listing service for a Shopify **draft**, reopen and read back that same draft. Reuse prior evidence for unchanged steps. Image work goes through its existing workflow only if needed; a draft is not a published product.
+3. Apply the same test of reuse to research and selection: share request lookup/start/resume only where the two services have demonstrably identical behavior. Their evidence, permissions, domain validation and result owners remain distinct. Migrate another consumer only when it delivers a real user outcome; no platform-wide migration gate.
+
+These are delivery priorities for the [existing roadmap](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1859), not permission to expose new operations. Gauge progress by whether a second admitted use can run through the same application path and the merchant can recover the correct result, not by the number of Agents, registries or wrappers added.
+
 ## Runtime and consistency
 
 - `internal/app/*` assembles domain modules, native clients, database pools and workers. It does not absorb new domain policy.
