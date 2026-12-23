@@ -3,6 +3,9 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -10,8 +13,6 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
-	"net/http"
-	"strconv"
 )
 
 // This endpoint deliberately exposes no autonomous action: read is a projection,
@@ -27,7 +28,7 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 	if write {
 		cp, lp = authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage
 	}
-	ctx, member, err := a.goalAccess(ctx, scope, chat, cp, lp)
+	ctx, member, err := a.goalAccess(ctx, scope, chat, cp, lp, !write)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
 		return
@@ -85,7 +86,7 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 	}
 	// Recheck the principal after reads crossing owners, before writing or
 	// disclosing the selection. A revoked or replaced member gets no IDs.
-	fresh, m, err := a.goalAccess(ctx, scope, chat, cp, lp)
+	fresh, m, err := a.goalAccess(ctx, scope, chat, cp, lp, !write)
 	if err != nil || m != member {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
@@ -103,12 +104,12 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 	}
 	workbenchReply(c, http.StatusOK, gin.H{"selected": true, "itemId": selected.ItemID, "storeId": selected.StoreID, "itemVersion": facts.version, "childMessageIds": ids, "mainImageApproved": approved, "mainImageState": imageState})
 }
-func (a *aiWorkbenchApplication) goalAccess(ctx context.Context, scope aiworkbench.Scope, chat, chatPermission, listingPermission string) (context.Context, string, error) {
+func (a *aiWorkbenchApplication) goalAccess(ctx context.Context, scope aiworkbench.Scope, chat, chatPermission, listingPermission string, allowArchived bool) (context.Context, string, error) {
 	if a.messageListings == nil || !a.messageListings.goals {
 		return ctx, "", aiworkbench.ErrNotFound
 	}
 	original, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
-	ctx, c, member, err := a.checkGeneralConversation(ctx, scope, chat, chatPermission, false)
+	ctx, c, member, err := a.checkGeneralConversation(ctx, scope, chat, chatPermission, allowArchived)
 	if !ok || err != nil || member != original.EffectiveMemberID || c.BusinessScope.TrialQuoteOnly {
 		return ctx, "", aiworkbench.ErrNotFound
 	}
@@ -116,7 +117,7 @@ func (a *aiWorkbenchApplication) goalAccess(ctx context.Context, scope aiworkben
 	return ctx, member, err
 }
 func (a *aiWorkbenchApplication) prepareGoalGap(ctx context.Context, scope aiworkbench.Scope, chat, message, item string) error {
-	ctx, member, err := a.goalAccess(ctx, scope, chat, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage)
+	ctx, member, err := a.goalAccess(ctx, scope, chat, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage, false)
 	if err != nil {
 		return err
 	}

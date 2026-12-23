@@ -616,10 +616,7 @@ func (f *titleToShopifyFixture) confirmSyntheticGoalDraft(t *testing.T, server *
 	require.Equal(t, 1, writes)
 	require.Equal(t, 1, lookups)
 	if f.goal != nil {
-		for _, step := range []string{"publish", "continue-publication"} {
-			call("POST", path+"/"+step, uuid.NewString(), map[string]any{}, 404)
-		}
-		require.Zero(t, f.shop.publishes+f.shop.activates)
+		f.checkDraftOnlyGoal(t, server, path, reopened)
 	}
 	return sent
 }

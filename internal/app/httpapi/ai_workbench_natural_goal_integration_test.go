@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shopify"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -135,6 +137,8 @@ func (f *titleToShopifyFixture) startSyntheticGoal(t *testing.T, a *aiWorkbenchA
 	// manual selection on its own earlier message remains compatible.
 	require.False(t, readSyntheticGoal(t, s, selection(manualID)).Selected)
 	titleListingHTTP(t, s, "POST", chat+"/listing/messages/"+manualID, uuid.NewString(), chosen, 200)
+	// The same installed new schema must not filter delivery actions on a manually bound hint.
+	titleListingHTTP(t, s, "POST", chat+"/listing/messages/"+manualID+"/delivery-check", "", map[string]string{"unexpected": "invalid"}, 400)
 	key := uuid.NewString()
 	raw := titleListingHTTP(t, s, "POST", selection(id), key, chosen, 200)
 	require.JSONEq(t, string(raw), string(titleListingHTTP(t, s, "POST", selection(id), key, chosen, 200)))
@@ -275,4 +279,84 @@ func (f *titleToShopifyFixture) checkOptionalGoalDraft(t *testing.T, s *httptest
 	require.Empty(t, sent.DescriptionHTML)
 	require.Equal(t, detail.Product.Title, sent.Title)
 	require.Zero(t, f.shop.publishes+f.shop.activates)
+	f.checkArchivedGoal(t, s, path, goalPath)
+}
+
+// The draft is already confirmed and its acknowledgement recovered. None of these
+// later operations is part of preparing a draft, even with a real receipt ID.
+func (f *titleToShopifyFixture) checkDraftOnlyGoal(t *testing.T, s *httptest.Server, path string, saved messageListingView) {
+	t.Helper()
+	usage := firstDraftUsage(t, f.ownerDB, "B")
+	stages := func() []string {
+		t.Helper()
+		var keys []string
+		require.NoError(t, f.ownerDB.Table("ai_workbench.message_listing_stages").Where("message_id=?", f.goal.id).Order("kind").Pluck("request_key", &keys).Error)
+		return keys
+	}
+	before := stages()
+	require.NotEmpty(t, before)
+	for _, step := range []string{"delivery-check", "delivery_repair", "delivery-recheck", "publish", "continue-publication", "resume-publication-preview", "resume-publication"} {
+		var body any
+		if step == "delivery-check" || step == "delivery_repair" || step == "publish" {
+			body = map[string]string{"sourceId": saved.SourceID, "storeId": saved.StoreID, "receiptId": saved.Draft.ReceiptID}
+		}
+		titleListingHTTP(t, s, "POST", path+"/"+step, uuid.NewString(), body, 404)
+	}
+	require.Equal(t, before, stages())
+	require.Equal(t, usage, firstDraftUsage(t, f.ownerDB, "B"))
+	var checked messageListingView
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", path, "", nil, 200), &checked))
+	require.Equal(t, saved.Draft, checked.Draft)
+	writes, lookups, _ := f.shop.firstDraft.provider.outcome()
+	require.Equal(t, 1, writes)
+	require.Equal(t, 1, lookups)
+	require.Zero(t, f.shop.additions+f.shop.publishes+f.shop.activates)
+}
+
+// Use the original message and the real Chat archive endpoint in a case where
+// a description is still missing, so "already complete" cannot explain the refusal.
+func (f *titleToShopifyFixture) checkArchivedGoal(t *testing.T, s *httptest.Server, chat, path string) {
+	t.Helper()
+	choice := readSyntheticGoal(t, s, f.goal.selection)
+	var saved messageListingView
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", path, "", nil, 200), &saved))
+	require.NotNil(t, saved.Draft)
+	subject := readGapSubject(t, s, choice.ItemID, false, 0)
+	var meta struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", chat, "", nil, 200), &meta))
+	require.False(t, meta.Conversation.Archived)
+	req, err := http.NewRequest("PATCH", s.URL+chat, strings.NewReader(`{"archived":true}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer admin")
+	req.Header.Set("X-Requested-Organization-ID", "B")
+	req.Header.Set("If-Match", fmt.Sprint(meta.Conversation.MetadataRevision))
+	resp, err := s.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, 200, resp.StatusCode)
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&meta))
+	require.True(t, meta.Conversation.Archived)
+
+	usage := firstDraftUsage(t, f.ownerDB, "B")
+	titleListingHTTP(t, s, "POST", f.goal.selection, uuid.NewString(), map[string]string{"itemId": choice.ItemID, "storeId": choice.StoreID}, 404)
+	bind := bindMessageListingInput{ItemID: choice.ItemID, StoreID: choice.StoreID, GoalItemVersion: &choice.ItemVersion}
+	require.Contains(t, string(titleListingHTTP(t, s, "POST", path, uuid.NewString(), bind, 409)), "CONVERSATION_ARCHIVED")
+	selected := aiworkbench.TaskSelection{Subject: subject, Capability: aiworkbench.ContentTaskKind, Parameters: reviewproposal.ContentSelection{TargetLanguage: "en-US", Description: true}}
+	body := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: true, CompleteMissing: true, ListingGoalMessageID: f.goal.id}
+	raw := titleListingHTTP(t, s, "POST", chat+"/messages", uuid.NewString(), body, 404)
+	require.Contains(t, string(raw), `"messageAccepted":false`)
+
+	require.Equal(t, choice, readSyntheticGoal(t, s, f.goal.selection))
+	var after messageListingView
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", path, "", nil, 200), &after))
+	require.Equal(t, saved.Draft, after.Draft)
+	var reread struct{ Conversation aiworkbench.Conversation }
+	require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", chat, "", nil, 200), &reread))
+	require.Equal(t, meta.Conversation.NextSequence, reread.Conversation.NextSequence)
+	require.Equal(t, usage, firstDraftUsage(t, f.ownerDB, "B"))
+	writes, lookups, _ := f.shop.firstDraft.provider.outcome()
+	require.Equal(t, 1, writes)
+	require.Equal(t, 1, lookups)
+	require.Zero(t, f.shop.additions+f.shop.publishes+f.shop.activates)
 }

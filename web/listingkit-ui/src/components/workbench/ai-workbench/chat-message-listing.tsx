@@ -123,9 +123,9 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,draftOnlyGoal=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,draftOnlyGoal=false,archivedGoal=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
-  draftOnlyGoal?:boolean;imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
+  draftOnlyGoal?:boolean;archivedGoal?:boolean;imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
 }){
   const {organizationId,userId}=actorScope;
   const scope=useMemo(()=>({organizationId,userId}),[organizationId,userId]);
@@ -197,7 +197,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           return "pending";
         }
         setUncertain(undefined);
-        const intents=listTargetIntents(owner);
+        const intents=archivedGoal?[]:listTargetIntents(owner);
         let superseded=false,pendingVerification=false;
         for(const intent of intents){
           const checked=await requestAIWorkbench({route:"message-listing-target-check",method:"POST",path:`${path}/target-check`,scope,key:intent.key,body:intent.command,signal});
@@ -249,7 +249,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
       throw failure;
     }
-  },[path,scope,owner,originItemId,appliedCopy,conversation,message,draftOnlyGoal]);
+  },[path,scope,owner,originItemId,appliedCopy,conversation,message,draftOnlyGoal,archivedGoal]);
 
   useEffect(()=>{
     const controller = new AbortController();

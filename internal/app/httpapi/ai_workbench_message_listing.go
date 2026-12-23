@@ -139,6 +139,17 @@ type bindMessageListingInput struct {
 	ProposalID      string  `json:"proposalId,omitempty"`
 }
 
+// An explicitly selected goal authorizes preparation and recovery of its one
+// draft only. Other channels, delivery edits, and future post-draft actions
+// remain available only through their existing, separately authorized flows.
+func listingGoalDraftStage(k aiworkbench.MessageListingStageKind) bool {
+	switch k {
+	case aiworkbench.MessageListingTransfer, aiworkbench.MessageListingTarget, "target-check", aiworkbench.MessageListingPlan, aiworkbench.MessageListingDraft, messageListingContinueDraft:
+		return true
+	}
+	return false
+}
+
 func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
 	conversationID, messageID := c.Param("conversation_id"), c.Param("message_id")
 	if !acquisitionHTTPUUID(conversationID) || !acquisitionHTTPUUID(messageID) || c.Request.URL.RawQuery != "" {
@@ -185,7 +196,7 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		return
 	}
 	binding, found := bindings[messageID]
-	if action == "message-listing-action" && (stageKind == aiworkbench.MessageListingPublish || stageKind == messageListingContinuePublication || stageKind == messageListingResumePublicationPreview || stageKind == messageListingResumePublication) {
+	if action == "message-listing-action" && !listingGoalDraftStage(stageKind) {
 		_, goal, e := a.store.OptionalListingGoal(ctx, scope, conversationID, messageID, owner.MemberID)
 		if e != nil || goal {
 			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
