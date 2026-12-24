@@ -1,4 +1,5 @@
 import type {CommerceGoalOffer,CommerceGoalUsage} from "@/lib/contracts/ai-workbench";
+import {formatMicropoints} from "@/lib/contracts/ai-points";
 
 // The composer sends through the current configured route; a previous offer
 // without a configured route remains an old readback fact, not a new grant.
@@ -21,5 +22,9 @@ export function GoalUsage({usage:u}:{usage:CommerceGoalUsage}){
   const unresolved=u.state==="pending"||u.state==="unknown";
   const state=unresolved?"用量待核对，不会重复发送":u.state==="not_sent"?(u.inputCountState==="sent"?"未进行模型生成":"未调用模型"):"用量已记录";
   const count=u.inputCountState==="sent"?" · 已发送输入计数请求，未进行对应模型生成":u.inputCountState==="unknown"?" · 输入计数或生成状态待核对":"";
-  return <p aria-label="本次经营任务用量">{state}{u.modelCalls>0?` · 已调用 ${u.modelCalls} 次`:""}{count}</p>;
+  const cap=formatMicropoints(u.maxMicropoints);
+  const points=unresolved&&u.settledMicropoints==="0"?`任务上限 ${cap} AI 点；用量尚待核对`:`已扣 ${formatMicropoints(u.settledMicropoints)} / ${cap} AI 点`;
+  return <div aria-label="本次经营任务用量"><p>{state}{u.modelCalls>0?` · 已调用 ${u.modelCalls} 次`:""}{count}</p>
+    <details><summary>查看用量详情</summary><p>{u.billingMode==="platform_points"?points:"企业自有渠道；平台不扣 AI 点，供应商费用以其账单为准。"}</p></details>
+  </div>;
 }

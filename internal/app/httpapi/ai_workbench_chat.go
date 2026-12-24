@@ -267,7 +267,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 					if ready {
 						executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 						goalOffer = commerceOffer(profile, executionID, id)
-						if goalOffer != nil && dynamicGoal && configuredCommerceProfile(profile) {
+						if goalOffer != nil && a.configuredCommerceChat(scope.OrganizationID) && configuredCommerceProfile(profile) {
 							goalOffer.RouteRevision = profile.ConfiguredRouteRevision(executionID, id)
 						}
 					}

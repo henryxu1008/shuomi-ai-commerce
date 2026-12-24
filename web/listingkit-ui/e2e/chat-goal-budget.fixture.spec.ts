@@ -107,10 +107,12 @@ for(const width of [1440,390])for(const mode of modes)test("single send: "+mode+
      s.reconcile();await read.click();await expect(usage).toContainText("用量已记录");
      expect(s.lookups.every(key=>key===s.posts[0].key)).toBe(true);
    }else if(mode==="native-unknown-receipt"){
-     await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage).not.toContainText("AI 点");
+     await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage.getByText(/平台不扣 AI 点/)).not.toBeVisible();
      await page.reload();await expect(read).toBeVisible();s.reconcile();await read.click();await expect(usage).toContainText("用量已记录");
    }else await expect(usage).toContainText("用量已记录");
-   await expect(usage).toContainText("已调用 3 次");await expect(usage).not.toContainText(/费用|AI 点/);
+   await expect(usage).toContainText("已调用 3 次");await expect(usage.getByText(/平台不扣 AI 点/)).not.toBeVisible();
+   await usage.getByText("查看用量详情").click();await expect(usage.getByText(/平台不扣 AI 点/)).toBeVisible();
+   await usage.getByText("查看用量详情").click();
    await noFeeOrMode();const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);expect(s.posts).toHaveLength(1);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
    await usage.screenshot({path:info.outputPath("single-send-"+mode+"-"+width+".png")});s.revoke();await page.evaluate(()=>window.dispatchEvent(new Event("blur")));

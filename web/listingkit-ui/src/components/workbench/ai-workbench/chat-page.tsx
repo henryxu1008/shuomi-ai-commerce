@@ -2189,7 +2189,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {!proposalSourceMessageId ? activeProposalCard : null}
-    {planningUsage ? <p role="status">本次方案已记录 {planningUsage.tokens.toLocaleString("zh-CN")} Token 用量。</p> : null}
+    {planningUsage ? <div><p role="status">本次方案已记录 {planningUsage.tokens.toLocaleString("zh-CN")} Token 用量。</p>
+      <details><summary>查看方案用量详情</summary><p>已扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p></details>
+    </div> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
     {lastConfirmedTask && lastConfirmedTask.proposalId!==activeProposal?.id ? <Card className="space-y-3 p-4">
@@ -2414,6 +2416,13 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
       {proposal.sellingPointPosition!==undefined&&<><dt>修改范围</dt><dd>只改第 {proposal.sellingPointPosition} 条卖点，其他内容保持原样。</dd></>}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {(trialState==="quote_only"||trialState==="one_shot_ready")&&proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>历史预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>历史费用上限</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
+      {trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
+        (proposal.usageOnly||proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
+          {proposal.usageOnly&&<><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数；供应商费用以其账单为准。</dd></>}
+          {proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
+          {projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency)?
+            <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></>:null}
+        </dl></details></dd></>:null}
       <dt>执行权限</dt><dd>{proposal.executionMode?`${executionModeLabels[proposal.executionMode]} · 版本 ${proposal.modeRevision}`:confirmedTaskId?"未提供权限记录":"权限模式不可用，请重新提出方案"}</dd><dt>结果处理</dt><dd>{proposal.executionMode?executionModeAdoptionText[proposal.executionMode]:confirmedTaskId?"查看原任务的处理记录":"原提案仍可查看，暂不能执行"}</dd></dl>
     {!confirmedTaskId && canUse && proposal.detailsAvailable && trialState ? <p>{({
       ready: "本次试用已核对，等待确认执行。",

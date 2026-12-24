@@ -1,4 +1,4 @@
-import {render,screen} from "@testing-library/react";
+import {fireEvent,render,screen} from "@testing-library/react";
 import {describe,expect,it} from "vitest";
 import type {CommerceGoalOffer,CommerceGoalUsage} from "@/lib/contracts/ai-workbench";
 import {GoalControls,GoalUsage} from "./chat-commerce-goal";
@@ -34,12 +34,19 @@ describe("commerce task presentation",()=>{
     expect(receipt()).toHaveTextContent("用量已记录 · 已调用 2 次");
     view.rerender(<GoalUsage usage={{...usage,state:"unknown"}}/>);
     expect(receipt()).toHaveTextContent("用量待核对，不会重复发送");
-    expect(receipt()).not.toHaveTextContent(/费用|AI 点|已扣/);
+    expect(screen.getByText("已扣 0.125 / 2.5 AI 点")).not.toBeVisible();
+    fireEvent.click(screen.getByText("查看用量详情"));expect(screen.getByText("已扣 0.125 / 2.5 AI 点")).toBeVisible();
+    fireEvent.click(screen.getByText("查看用量详情"));
     view.rerender(<GoalUsage usage={{...usage,state:"pending",modelCalls:0,settledMicropoints:"0"}}/>);
     expect(receipt()).toHaveTextContent("用量待核对");
+    expect(screen.getByText(/任务上限 2.5 AI 点/)).not.toBeVisible();
+    fireEvent.click(screen.getByText("查看用量详情"));expect(screen.getByText(/任务上限 2.5 AI 点/)).toBeVisible();
+    expect(screen.queryByText(/已扣 0 /)).toBeNull();fireEvent.click(screen.getByText("查看用量详情"));
     view.rerender(<GoalUsage usage={{...usage,state:"not_sent",modelCalls:0,settledMicropoints:"0"}}/>);
     expect(receipt()).toHaveTextContent("未调用模型");
     view.rerender(<GoalUsage usage={{...usage,billingMode:"usage_only",maxMicropoints:"0",settledMicropoints:"0",inputCountState:"sent"}}/>);
     expect(receipt()).toHaveTextContent("已发送输入计数请求");
+    expect(screen.getByText(/供应商费用以其账单为准/)).not.toBeVisible();fireEvent.click(screen.getByText("查看用量详情"));
+    expect(screen.getByText(/供应商费用以其账单为准/)).toBeVisible();
   });
 });

@@ -132,6 +132,17 @@ func commerceMessage(input aiworkbench.MessageInput) bool {
 		(aiworkbench.ValidCommerceDigest(input.CommerceGoalApproval) || aiworkbench.ValidCommerceDigest(input.CommerceGoalRouteRevision))
 }
 
+// A configured send belongs only to the native Chat runtime and its exact
+// planning port. Dynamic model resolution is also used by older full-workbench
+// owners; it is not sufficient to replace their configured ordinary route.
+func (a *aiWorkbenchApplication) configuredCommerceChat(org string) bool {
+	if a == nil || a.commerceGoalRuntime == nil || !a.dynamicCommerceChat(org) || a.service == nil || a.service.Execute != nil {
+		return false
+	}
+	owner, ok := a.service.Plan.(commerceGoalPlanningPort)
+	return ok && owner.app == a
+}
+
 // The current-message direct route is only admitted on the actual native
 // enterprise-owned configuration. Fixed platform/legacy permissions are not
 // inferred from the presence of a quote.

@@ -128,7 +128,7 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 	text := input.Content
 	approval := input.CommerceGoalApproval
 	configured := input.CommerceGoalRouteRevision
-	if configured != "" && !a.dynamicCommerceChat(scope.OrganizationID) {
+	if configured != "" && !a.configuredCommerceChat(scope.OrganizationID) {
 		return nil, true, aiworkbench.ErrProposalStale
 	}
 	if a.commerceGoals == nil || a.commerceGoals.models.governed && approval == "" && configured == "" {
@@ -287,7 +287,7 @@ func (p goalToolAccess) revalidate(ctx context.Context, b agent.Binding, h []age
 
 func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiworkbench.PlanningCommand, h []aiworkbench.Message, profile CommerceGoalProfile) (aiworkbench.PlanTerminal, error) {
 	refusal := aiworkbench.PlanTerminal{}
-	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || !profile.MatchesMessageRoute(c.WorkScope, agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || c.WorkScope.CommerceGoalRouteRevision != "" && (!a.dynamicCommerceChat(c.Scope.OrganizationID) || !configuredCommerceProfile(profile)) || !(a.plainReplyEnabled(c.Scope.OrganizationID) || a.dynamicCommerceChat(c.Scope.OrganizationID)) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
+	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || !profile.MatchesMessageRoute(c.WorkScope, agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || c.WorkScope.CommerceGoalRouteRevision != "" && (!a.configuredCommerceChat(c.Scope.OrganizationID) || !configuredCommerceProfile(profile)) || !(a.plainReplyEnabled(c.Scope.OrganizationID) || a.dynamicCommerceChat(c.Scope.OrganizationID)) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
 		return refusal, governed.ErrNotDispatched
 	}
 	last := h[len(h)-1]
