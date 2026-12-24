@@ -8,7 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"gorm.io/gorm"
@@ -18,7 +18,7 @@ type issue36TrialModule struct{ routes []httproute.Descriptor }
 
 func (issue36TrialModule) Name() string                { return "issue36-local-trial" }
 func (issue36TrialModule) Enabled(*config.Config) bool { return true }
-func (m issue36TrialModule) Register(reg *kernelmodule.Registry) error {
+func (m issue36TrialModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }
@@ -27,7 +27,7 @@ func (m issue36TrialModule) Register(reg *kernelmodule.Registry) error {
 // ApprovedAsset, Store Center and Listing PostgreSQL boundary. It only
 // assembles existing owner routes; schema installation and sample preparation
 // belong to a separate one-shot local installer.
-func buildIssue36TrialModule(ctx context.Context, db *gorm.DB, resolver *workbenchcontext.Resolver, authorizer *authz.ListingKitAuthorizer, logs func(string) *logrus.Entry) (kernelmodule.Module, error) {
+func buildIssue36TrialModule(ctx context.Context, db *gorm.DB, resolver *workbenchcontext.Resolver, authorizer *authz.ListingKitAuthorizer, logs func(string) *logrus.Entry) (modulecontract.Module, error) {
 	if err := localtrial.VerifyRuntimePermissions(ctx, db, "issue36_trial_runtime", "store_center"); err != nil {
 		return nil, err
 	}

@@ -28,7 +28,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	sourceaccountstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 type startupPermissionTraceKey struct{}
@@ -175,7 +175,7 @@ func TestCurrentApplicationStartupSchemaContextPostgres(t *testing.T) {
 		module, err := defaultCurrentApplicationFactories(startup).buildSourceAccount(db, currentRoleTestAuthorizer())
 		require.NoError(t, err)
 		cancel()
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		require.NoError(t, module.Register(registry))
 		router := gin.New()
 		for _, route := range registry.Routes() {

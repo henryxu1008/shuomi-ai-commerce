@@ -9,9 +9,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	knowledgehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -48,7 +48,7 @@ func TestCurrentKnowledgePostgresLiveAuthorizationAndRestart(t *testing.T) {
 		require.NoError(t, e)
 		handler, e := knowledgehttp.NewHandler(service)
 		require.NoError(t, e)
-		reg := kernelmodule.NewRegistry()
+		reg := modulecontract.NewRegistry()
 		require.NoError(t, knowledgehttp.NewModule(handler).Register(reg))
 		httpServer := buildCurrentApplicationHTTPServer(reg.Routes(), *auth.authDependencies)
 		return httptest.NewServer(httpServer.Handler)

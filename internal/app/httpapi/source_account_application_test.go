@@ -14,7 +14,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 	sourceaccounthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -37,7 +37,7 @@ func TestMountedSourceAccountReportsIdentityExpiringAfterResolutionAsAuthenticat
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	if err := sourceaccounthttpapi.NewModule(handler).Register(registry); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestNewSourceAccountApplicationRequiresExplicitSchemaWithoutDDL(t *testing.
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}
@@ -112,7 +112,7 @@ func TestNewSourceAccountApplicationRejectsNilDatabase(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}

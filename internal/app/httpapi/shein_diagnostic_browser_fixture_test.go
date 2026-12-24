@@ -16,8 +16,8 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	contextapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
 
@@ -167,7 +167,7 @@ func TestSheinDiagnosticBrowserFixture(t *testing.T) {
 	require.NoError(t, json.Unmarshal(organizationWire, &organizationReceipt))
 	before := diagnosticBusinessState(t, db)
 	current.Store(application()) // new app, reader, repository and evaluator after actual POST
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, contextapi.NewModule(contextapi.NewHandlerWithWorkbenchAuthorizer(authorizer)).Register(registry))
 	contextApp := buildHTTPServerFromRoutesAtWithAuthDependencies("127.0.0.1", 0, registry.Routes(), routeAuthDependencies{workbenchVerifier: f, organizationResolver: resolver, authorizer: authorizer, auditRecorder: workbenchcontext.NewStructuredAuditRecorder(logrus.New())})
 	contextServer := httptest.NewServer(contextApp.Handler)

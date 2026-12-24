@@ -325,8 +325,23 @@ func TestTrackedRetiredPathsDetectTrackedFilesUnderRetiredPackage(t *testing.T) 
 	}
 }
 
+func TestRetiredKernelRootRejectsRootAndNestedTrackedFiles(t *testing.T) {
+	paths := phase2RetiredLegacyPaths()
+	for _, file := range []string{"internal/kernel/root.go", "internal/kernel/module/registry.go"} {
+		present := presentRetiredPathsInTrackedFiles(paths, []string{file})
+		if len(present) != 1 || present[0] != "internal/kernel" {
+			t.Errorf("retired kernel root not detected for %s: %v", file, present)
+		}
+	}
+	present := presentRetiredPathsInTrackedFiles(paths, []string{"internal/modulecontract/registry.go", "internal/browserkernel/catalog.go"})
+	if len(present) != 0 {
+		t.Errorf("active module/browser contract incorrectly retired: %v", present)
+	}
+}
+
 func phase2RetiredLegacyPaths() []string {
 	return []string{
+		"internal/kernel",
 		"internal/core/lifecycle",
 		"internal/infra/database",
 		"internal/infra/redisclient",

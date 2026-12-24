@@ -18,10 +18,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shein"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
 	model "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -203,7 +203,7 @@ func TestDraftCoexistenceRetainedCopy(t *testing.T) {
 	require.NoError(t, err)
 	completion, err := composeCompletionDrafts(actor, product, deps, permissions, core.collections, materials.app)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, contextapi.NewModule(contextapi.NewHandlerWithWorkbenchAuthorizer(permissions)).Register(registry))
 	routes := append(registry.Routes(), module.routes...)
 	routes = append(routes, full.routes...)

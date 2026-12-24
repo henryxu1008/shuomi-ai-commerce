@@ -25,8 +25,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -46,7 +46,7 @@ type aiWorkbenchModule struct {
 
 func (aiWorkbenchModule) Name() string                { return "ai-workbench" }
 func (aiWorkbenchModule) Enabled(*config.Config) bool { return true }
-func (m aiWorkbenchModule) Register(reg *kernelmodule.Registry) error {
+func (m aiWorkbenchModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }
@@ -148,7 +148,7 @@ func WithAIWorkbench(deps AIWorkbenchDependencies) CurrentApplicationOption {
 	return func(o *currentApplicationOptions) { o.aiWorkbench = &deps; o.aiWorkbenches++ }
 }
 
-func buildAIWorkbenchModule(ctx context.Context, cfg AIWorkbenchDependencies, agentRuntime *productAgentApplication) (kernelmodule.Module, error) {
+func buildAIWorkbenchModule(ctx context.Context, cfg AIWorkbenchDependencies, agentRuntime *productAgentApplication) (modulecontract.Module, error) {
 	app, err := buildAIWorkbenchApplication(ctx, cfg, agentRuntime)
 	if err != nil {
 		return nil, err

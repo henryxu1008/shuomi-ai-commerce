@@ -6,8 +6,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	capacitystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storagecapacity"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -37,8 +37,8 @@ func TestStorageRollbackRejectsActualHTTPAssemblyBeforeBuilders(t *testing.T) {
 			called = true
 			return workbenchContextBuildResult{}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 	}
 	server, err := buildCurrentApplication(context.Background(), &gorm.DB{}, currentApplicationTestConfig(), logrus.New(), factories, WithCommercialOwnerDatabase(db))
 	require.Error(t, err)

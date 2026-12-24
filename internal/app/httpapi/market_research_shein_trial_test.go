@@ -16,8 +16,8 @@ import (
 	dataservicesapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/dataservices"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/zenrows"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/dataacquisition"
 	rh "github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/httpapi"
@@ -28,7 +28,7 @@ func TestSHEINTrialRoutesRequireExplicitAdmission(t *testing.T) {
 	for _, r := range currentWorkbenchApplicationRoutes {
 		routes = append(routes, httproute.Descriptor{Method: r.Method, Path: r.Path})
 	}
-	registry := kernel.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, (researchModule{}).Register(registry))
 	routes = append(routes, registry.Routes()...)
 	routes = append(routes, marketResearchAnalysisRoutes(nil, nil)...)
@@ -99,7 +99,7 @@ func sheinTrialTestHTTP(t *testing.T, ctx context.Context, module *dataservicesa
 	require.ErrorIs(t, err, dataacquisition.ErrUnavailable)
 	app, err := composeMarketResearchSHEINTrial(ctx, module, deps, projects, bind)
 	require.NoError(t, err)
-	registry := kernel.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, (researchModule{trial: app}).Register(registry))
 	router := gin.New()
 	for _, route := range registry.Routes() {

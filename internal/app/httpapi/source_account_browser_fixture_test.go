@@ -6,7 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"io"
 	"net"
 	"net/http"
@@ -103,7 +103,7 @@ func startSourceAccountFixtureApplication(db *gorm.DB, identity *sourceAccountBr
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}

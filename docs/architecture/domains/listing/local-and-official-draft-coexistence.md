@@ -41,7 +41,7 @@ Threat Model：防止不可信 URL/表单/恢复 intent 选错分支、伪造/�
 
 ## 3. 最小选择：同一数据 owner，明确分开的接口用途
 
-保留正式 `listingModule` / `supplyRuntime`。本地装配改为独立的窄 kernel module `controlled-local-drafts`，只更换模块身份、路径声明与消费接线，不成为新的领域事实 owner。
+保留正式 `listingModule` / `supplyRuntime`。本地装配改为独立的窄 modulecontract.Module `controlled-local-drafts`，只更换模块身份、路径声明与消费接线，不成为新的领域事实 owner。
 
 正式 base 保持 `F=/api/v1/workbench/supply-preparations`。本地使用不与其动态路径冲突的同级 base `L=/api/v1/workbench/local-platform-drafts`。BFF 同步明确这两个有限路径集合，不注册旧本地地址别名或失败后换分支。
 
@@ -69,7 +69,7 @@ Threat Model：防止不可信 URL/表单/恢复 intent 选错分支、伪造/�
 | 事实/合同 owner | 现有实现及计划改动 | 注入/消费者闭环 |
 | --- | --- | --- |
 | 配置准入 | `runtime/currentapplication/{controlled_local_draft,listing_config,runtime}.go`；仅移除两者互斥，保留各自完整前置 | `cmd/current-application` bridge → `WithSupplyChain`/`WithControlledLocalDraft`；同一批准 Asset reader/pool重用、关闭责任不重复 |
-| HTTP 装配 | `app/httpapi/{listing_application,controlled_local_draft,current_application}.go`；独立本地模块和路径白名单 | kernel module/route descriptor、允许模块列表与 BFF 全部验证用途；`supplyRuntime` 只给正式消费者 |
+| HTTP 装配 | `app/httpapi/{listing_application,controlled_local_draft,current_application}.go`；独立本地模块和路径白名单 | modulecontract.Module/route descriptor、允许模块列表与 BFF 全部验证用途；`supplyRuntime` 只给正式消费者 |
 | 商品/R1/图片 | 原 Catalog/Source/Completion/Asset owner | 两 app 消费同一现有只读端口，既有批准路径不变；无资料副本表 |
 | 本地身份/派生 | `listing/record/target/local_trial.go`、原 completion/sales preview | `NewLocalTrialTargetService` 仍固定 policy+compiled rules；不注入正式 transport |
 | 正式身份/规则 | 原 `NewTargetService`、`RuleReader`、`OfficialTargetMerchantStore` | 正式模块消费真实 Store/官方 registry、effective product/当前规则；拒绝 localTrial，不使用本地 reader |

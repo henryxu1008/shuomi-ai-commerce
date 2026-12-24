@@ -15,8 +15,8 @@ import (
 	estore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/ecoservices"
 	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/servicepayments"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"
 	"net/http"
 	"time"
@@ -49,7 +49,7 @@ func (ecoservicesRouteModule) Name() string { return ehttp.ModuleName }
 func (m ecoservicesRouteModule) Enabled(c *config.Config) bool {
 	return m.handler != nil && c != nil && c.Workbench.Enabled
 }
-func (m ecoservicesRouteModule) Register(registry *kernelmodule.Registry) error {
+func (m ecoservicesRouteModule) Register(registry *modulecontract.Registry) error {
 	registry.AddRoutes(ehttp.Routes(m.handler)...)
 	return nil
 }

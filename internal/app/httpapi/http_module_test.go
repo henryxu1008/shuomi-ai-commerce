@@ -11,7 +11,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 func TestBuildHTTPServerBundleFromModulesSkipsDisabledModules(t *testing.T) {
@@ -32,15 +32,15 @@ func TestBuildHTTPServerBundleFromModulesSkipsDisabledModules(t *testing.T) {
 		},
 	}
 
-	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []kernelmodule.Module{
+	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []modulecontract.Module{
 		runtimeBundleTestModule{
 			name:     "enabled",
-			register: func(reg *kernelmodule.Registry) error { reg.AddRoutes(enabledRoute); return nil },
+			register: func(reg *modulecontract.Registry) error { reg.AddRoutes(enabledRoute); return nil },
 		},
 		runtimeBundleTestModule{
 			name:     "disabled",
 			disabled: true,
-			register: func(reg *kernelmodule.Registry) error { reg.AddRoutes(disabledRoute); return nil },
+			register: func(reg *modulecontract.Registry) error { reg.AddRoutes(disabledRoute); return nil },
 		},
 	})
 	require.NoError(t, err)
@@ -64,11 +64,11 @@ func TestBuildHTTPServerBundleFromModulesSkipsDisabledModules(t *testing.T) {
 func TestBuildHTTPServerBundleFromModulesSkipsNilModules(t *testing.T) {
 	t.Parallel()
 
-	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []kernelmodule.Module{
+	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []modulecontract.Module{
 		nil,
 		runtimeBundleTestModule{
 			name: "enabled",
-			register: func(reg *kernelmodule.Registry) error {
+			register: func(reg *modulecontract.Registry) error {
 				reg.AddRoutes(httproute.Descriptor{
 					Method: http.MethodGet,
 					Path:   "/enabled",
@@ -97,10 +97,10 @@ func TestBuildHTTPServerBundleFromModulesSkipsNilModules(t *testing.T) {
 func TestBuildRuntimeBundleFromModulesCollectsRoutes(t *testing.T) {
 	t.Parallel()
 
-	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []kernelmodule.Module{
+	bundle, err := buildRuntimeBundleFromModules(&config.Config{}, []modulecontract.Module{
 		runtimeBundleTestModule{
 			name: "custom",
-			register: func(reg *kernelmodule.Registry) error {
+			register: func(reg *modulecontract.Registry) error {
 				reg.AddRoutes(httproute.Descriptor{
 					Method: http.MethodGet,
 					Path:   "/health",
@@ -116,7 +116,7 @@ func TestBuildRuntimeBundleFromModulesCollectsRoutes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"GET /health"}, routeKeys(bundle.routes))
 	failure := fmt.Errorf("fixture registration failure")
-	_, err = buildRuntimeBundleFromModules(&config.Config{}, []kernelmodule.Module{runtimeBundleTestModule{name: "broken", register: func(*kernelmodule.Registry) error { return failure }}})
+	_, err = buildRuntimeBundleFromModules(&config.Config{}, []modulecontract.Module{runtimeBundleTestModule{name: "broken", register: func(*modulecontract.Registry) error { return failure }}})
 	require.ErrorIs(t, err, failure)
 }
 
@@ -132,12 +132,12 @@ func routeKeys(routes []httproute.Descriptor) []string {
 type runtimeBundleTestModule struct {
 	name     string
 	disabled bool
-	register func(*kernelmodule.Registry) error
+	register func(*modulecontract.Registry) error
 }
 
 func (m runtimeBundleTestModule) Name() string                { return m.name }
 func (m runtimeBundleTestModule) Enabled(*config.Config) bool { return !m.disabled }
-func (m runtimeBundleTestModule) Register(reg *kernelmodule.Registry) error {
+func (m runtimeBundleTestModule) Register(reg *modulecontract.Registry) error {
 	if m.register != nil {
 		return m.register(reg)
 	}

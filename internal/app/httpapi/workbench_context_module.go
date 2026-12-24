@@ -11,7 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	workbenchcontexthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
 )
@@ -19,7 +19,7 @@ import (
 const workbenchAuthorizationContractVersion = "zitadel-authorization-v2"
 
 type workbenchContextBuildResult struct {
-	module           kernelmodule.Module
+	module           modulecontract.Module
 	authDependencies *routeAuthDependencies
 	handler          *workbenchcontexthttpapi.Handler
 }
@@ -38,7 +38,7 @@ type workbenchContextFactories struct {
 	newGrantResolver       func(workbenchcontext.AuthorizationClient, *workbenchcontext.GrantCache) *workbenchcontext.GrantResolver
 	newResolver            func(workbenchcontext.GrantLoader, string, string, workbenchcontext.OrganizationBusinessStatusChecker) *workbenchcontext.Resolver
 	newHandler             func() *workbenchcontexthttpapi.Handler
-	newModule              func(*workbenchcontexthttpapi.Handler) kernelmodule.Module
+	newModule              func(*workbenchcontexthttpapi.Handler) modulecontract.Module
 	newAuditRecorder       func(*logrus.Logger) workbenchcontext.AuditRecorder
 }
 

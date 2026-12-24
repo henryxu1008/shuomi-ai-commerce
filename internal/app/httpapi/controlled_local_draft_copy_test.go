@@ -12,10 +12,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
 	model "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -124,7 +124,7 @@ func TestControlledLocalDraftRetainedCopy(t *testing.T) {
 	require.NotNil(t, materials.app.Approvals)
 	completion, err := composeCompletionDrafts(actor, product, deps, permissions, core.collections, materials.app)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, contextapi.NewModule(contextapi.NewHandlerWithWorkbenchAuthorizer(permissions)).Register(registry))
 	routes := registry.Routes()
 	routes = append(routes, module.routes...)

@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	workbenchcontexthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
 	"github.com/sirupsen/logrus"
@@ -41,16 +41,16 @@ func (f *acquisitionHTTPFixture) browserServer(t *testing.T) *httptest.Server {
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: workbenchcontexthttpapi.NewModule(workbenchcontexthttpapi.NewHandler()), authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 		},
-		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "commercial", routes: currentWorkbenchApplicationRoutes[4:5]}, nil
 		},
-		buildAcquisition: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (kernelmodule.Module, error) {
+		buildAcquisition: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (modulecontract.Module, error) {
 			return buildProductAcquisitionModule(context.Background(), f.db, d, auth, f.provider, false, testHTTPResourceCharges{db: f.db})
 		},
-		buildBrowserCapture: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (kernelmodule.Module, error) {
+		buildBrowserCapture: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (modulecontract.Module, error) {
 			return buildBrowserCaptureModule(context.Background(), f.db, d, auth)
 		},
 	}

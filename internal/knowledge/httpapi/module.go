@@ -5,7 +5,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"net/http"
 	"time"
 )
@@ -14,12 +14,12 @@ const ModuleName = "knowledge"
 
 type routeModule struct{ handler *Handler }
 
-func NewModule(handler *Handler) kernelmodule.Module { return routeModule{handler} }
-func (routeModule) Name() string                     { return ModuleName }
+func NewModule(handler *Handler) modulecontract.Module { return routeModule{handler} }
+func (routeModule) Name() string                       { return ModuleName }
 func (m routeModule) Enabled(c *config.Config) bool {
 	return m.handler != nil && c != nil && c.Workbench.Enabled
 }
-func (m routeModule) Register(registry *kernelmodule.Registry) error {
+func (m routeModule) Register(registry *modulecontract.Registry) error {
 	for _, d := range Routes(m.handler) {
 		registry.AddRoutes(d)
 	}

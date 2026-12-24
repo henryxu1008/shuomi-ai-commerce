@@ -18,7 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/gin-gonic/gin"
@@ -144,7 +144,7 @@ func newAccountFixtureWithIssuerPath(t *testing.T, issuerPath string) *accountFi
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: f.provider.URL + issuerPath, ClientID: "fixture-client", ClientSecret: "fixture-secret", ProjectID: "project", AuthorizationAPIURL: f.provider.URL}}}
 	built, err := buildWorkbenchContextModule(cfg, logger, factories)
 	require.NoError(t, err)
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	require.NoError(t, built.module.Register(reg))
 	server := buildHTTPServerFromRoutesAtWithAuthDependencies("127.0.0.1", 0, reg.Routes(), *built.authDependencies)
 	f.server = httptest.NewServer(server.Handler)

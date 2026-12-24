@@ -30,7 +30,7 @@ import (
 	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	contextapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
@@ -240,7 +240,7 @@ func TestCommercialHTTPPostgresBFFClientZeroWrites(t *testing.T) {
 	authorizer := currentRoleTestAuthorizer()
 	module, err := buildUnifiedCommercialRead(ctx, openCommercialFixtureReader(t, dbConfig), openCommercialFixtureReader(t, storeConfig), authorizer)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 	billingModule, err := buildCommercialBillingModule(ctx, openCommercialFixtureReader(t, billingConfig), openCommercialFixtureReader(t, moneyConfig), authorizer, appCfg)
 	require.NoError(t, err)

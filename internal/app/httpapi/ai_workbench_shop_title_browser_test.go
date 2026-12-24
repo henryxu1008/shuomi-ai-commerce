@@ -15,8 +15,8 @@ import (
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -102,7 +102,7 @@ func bridgeIsolatedTitleAuthority(t *testing.T, app *aiWorkbenchApplication, roo
 	h.SetAIWorkbenchAvailable(true)
 	h.SetAIWorkbenchAdmission(func(org string) bool { return org == g.org })
 	h.SetAIWorkbenchExecution(wb.ContentTaskKind, nil)
-	r := module.NewRegistry()
+	r := modulecontract.NewRegistry()
 	require.NoError(t, wctx.NewModule(h).Register(r))
 	ctx := context.Background()
 	_, err := configuration.Execute(ctx, agentconfig.Command{Scope: agent.Scope{OrganizationID: g.org, ActorID: g.actor}, Key: uuid.NewString(), AgentID: agentconfig.ContentAgentID, Operation: "enable", Absent: true})

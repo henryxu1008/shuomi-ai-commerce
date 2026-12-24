@@ -10,7 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	agentstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"io"
 	"net/http"
@@ -34,7 +34,7 @@ func TestAgentConfigurationUsesCurrentEnterpriseWithoutTextRuntime(t *testing.T)
 	deps.authorizer = auth
 	module, e := buildAgentConfigurationModule(context.Background(), f.owner, deps.organizationResolver, auth, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, e)
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(reg))
 	app := buildCurrentApplicationHTTPServer(reg.Routes(), deps)
 	server := httptest.NewServer(app.Handler)
@@ -191,7 +191,7 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 		}}
 		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil)
 		require.NoError(t, err)
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		require.NoError(t, module.Register(registry))
 		server := httptest.NewServer(buildCurrentApplicationHTTPServer(registry.Routes(), deps).Handler)
 		t.Cleanup(server.Close)

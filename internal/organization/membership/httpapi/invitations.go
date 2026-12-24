@@ -7,7 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	flow "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/inviteflow"
 	"io"
@@ -47,7 +47,7 @@ func projectInvitation(ctx context.Context, service *flow.Service, inv flow.Invi
 type InvitationFactory func(*http.Request) (*flow.Service, error)
 
 func (h *Handler) ConfigureInvitations(factory InvitationFactory) { h.invitations = factory }
-func (h *Handler) registerInvitations(reg *kernel.Registry) {
+func (h *Handler) registerInvitations(reg *modulecontract.Registry) {
 	if h.invitations == nil {
 		return
 	}

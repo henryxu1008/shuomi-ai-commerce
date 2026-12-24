@@ -15,7 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/subjectverification"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/tencentesign"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/supplymarket"
 	domain "github.com/henryxu1008/shuomi-ai-commerce/internal/subjectverification"
 	verificationhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/subjectverification/httpapi"
@@ -35,7 +35,7 @@ func (subjectVerificationModule) Name() string { return "subject-verification" }
 func (subjectVerificationModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m subjectVerificationModule) Register(reg *kernelmodule.Registry) error {
+func (m subjectVerificationModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.handler.Routes(accountOrganizationTarget)...)
 	reg.AddRoutes(m.personal.Routes()...)
 	return nil
@@ -43,7 +43,7 @@ func (m subjectVerificationModule) Register(reg *kernelmodule.Registry) error {
 
 // This opt-in private file is absent by default, so unconfigured installations
 // expose an explicit unavailable capability and make no provider requests.
-func buildSubjectVerificationModule(ctx context.Context, db *gorm.DB, cfg *config.Config) (kernelmodule.Module, error) {
+func buildSubjectVerificationModule(ctx context.Context, db *gorm.DB, cfg *config.Config) (modulecontract.Module, error) {
 	m := subjectVerificationModule{}
 	personal, err := buildPersonalVerification(ctx, db, cfg)
 	if err != nil {

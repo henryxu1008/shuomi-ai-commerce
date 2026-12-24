@@ -20,8 +20,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	zitadelmembership "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadel/membership"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	memberhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/httpapi"
 )
@@ -29,7 +29,7 @@ import (
 const memberPointLimitBase = "/api/v1/account/organization/resources/member-ai-point-limits"
 const memberPointLimitModuleName = "account-member-ai-point-limits"
 
-func buildMemberPointLimitModule(ctx context.Context, cfg *config.Config, commercialOwnerDB *gorm.DB, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+func buildMemberPointLimitModule(ctx context.Context, cfg *config.Config, commercialOwnerDB *gorm.DB, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 	if ctx == nil || cfg == nil || commercialOwnerDB == nil || authorizer == nil {
 		return nil, orgresource.ErrInvalidInput
 	}
@@ -64,7 +64,7 @@ func (memberPointLimitModule) Name() string { return memberPointLimitModuleName 
 func (m memberPointLimitModule) Enabled(cfg *config.Config) bool {
 	return m.service != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m memberPointLimitModule) Register(reg *kernelmodule.Registry) error {
+func (m memberPointLimitModule) Register(reg *modulecontract.Registry) error {
 	if m.service == nil {
 		return orgresource.ErrInvalidInput
 	}

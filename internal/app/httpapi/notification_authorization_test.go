@@ -13,7 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	n "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter"
 	nh "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
@@ -71,7 +71,7 @@ func TestPlatformAnnouncementHistoryUsesVerifiedRolesWithoutEnterpriseScope(t *t
 }
 
 func TestNotificationAssemblyWithoutWorkbenchExecutionOwner(t *testing.T) {
-	sources, err := notificationBusinessSources([]kernelmodule.Module{aiWorkbenchModule{application: &aiWorkbenchApplication{conversationOnly: true}}}, currentApplicationOptions{}, nil)
+	sources, err := notificationBusinessSources([]modulecontract.Module{aiWorkbenchModule{application: &aiWorkbenchApplication{conversationOnly: true}}}, currentApplicationOptions{}, nil)
 	require.NoError(t, err)
 	names := map[string]int{}
 	for _, source := range sources {

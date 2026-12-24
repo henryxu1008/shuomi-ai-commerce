@@ -8,7 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	tmstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/toolmarket"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/toolmarketauth"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	tm "github.com/henryxu1008/shuomi-ai-commerce/internal/toolmarket"
 	tmhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/toolmarket/httpapi"
 	"gorm.io/gorm"
@@ -27,12 +27,12 @@ type toolMarketModule struct{ routes []httproute.Descriptor }
 
 func (toolMarketModule) Name() string                    { return tmhttp.ModuleName }
 func (m toolMarketModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m toolMarketModule) Register(r *kernelmodule.Registry) error {
+func (m toolMarketModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }
 
-func buildToolMarket(ctx context.Context, d ToolMarketDependencies, deps routeAuthDependencies, a *authz.ListingKitAuthorizer, readiness tm.Readiness) (kernelmodule.Module, error) {
+func buildToolMarket(ctx context.Context, d ToolMarketDependencies, deps routeAuthDependencies, a *authz.ListingKitAuthorizer, readiness tm.Readiness) (modulecontract.Module, error) {
 	if d.DB == nil {
 		return nil, tm.ErrUnavailable
 	}

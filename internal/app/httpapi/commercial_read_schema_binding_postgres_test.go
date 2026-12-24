@@ -23,8 +23,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
@@ -87,7 +87,7 @@ func TestCommercialReadVerifiedPublicSchemaPostgres(t *testing.T) {
 		t.Helper()
 		module, err := buildUnifiedCommercialRead(ctx, pool, pool, currentRoleTestAuthorizer())
 		require.NoError(t, err, "current read composition must not write or repair")
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		require.NoError(t, module.Register(registry))
 		require.Len(t, registry.Routes(), 1)
 		router := gin.New()

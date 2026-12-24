@@ -21,8 +21,8 @@ import (
 	accountprofilestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	membership "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -210,7 +210,7 @@ func (accountAuditModule) Name() string { return "account-audit" }
 func (m accountAuditModule) Enabled(cfg *config.Config) bool {
 	return m.query != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m accountAuditModule) Register(modules *kernelmodule.Registry) error {
+func (m accountAuditModule) Register(modules *modulecontract.Registry) error {
 	if m.query == nil {
 		return registry.ErrUnavailable
 	}
@@ -349,7 +349,7 @@ func writeAccountAuditError(c *gin.Context, err error) {
 	}
 	writeWorkbenchProtocolError(c, status, code, "Operation history request could not be completed")
 }
-func buildAccountAuditModule(ctx context.Context, sourceDB, membershipDB, resourceDB *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer, membershipProjectID string) (kernelmodule.Module, error) {
+func buildAccountAuditModule(ctx context.Context, sourceDB, membershipDB, resourceDB *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer, membershipProjectID string) (modulecontract.Module, error) {
 	repository, err := store.NewRepository(ctx, sourceDB)
 	if err != nil {
 		return nil, err

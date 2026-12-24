@@ -2194,7 +2194,7 @@ func businessHTTPPackages(root string) map[string]struct{} {
 		filepath.Clean(filepath.Join(root, "app", "httpapi")) + string(os.PathSeparator):                   {},
 		filepath.Clean(filepath.Join(root, "httproute")) + string(os.PathSeparator):                        {},
 		filepath.Clean(filepath.Join(root, "imageagent", "httpapi")) + string(os.PathSeparator):            {},
-		filepath.Clean(filepath.Join(root, "kernel", "module")) + string(os.PathSeparator):                 {},
+		filepath.Clean(filepath.Join(root, "modulecontract")) + string(os.PathSeparator):                   {},
 		filepath.Clean(filepath.Join(root, "sourceaccountregistry", "httpapi")) + string(os.PathSeparator): {},
 		filepath.Clean(filepath.Join(root, "taskrpcapi")) + string(os.PathSeparator):                       {},
 		filepath.Clean(filepath.Join(root, "listingkit", "studio_session_handler.go")):                     {},
@@ -2239,6 +2239,21 @@ func businessHTTPPackages(root string) map[string]struct{} {
 	// #627 admits only the frozen Cockpit HTTP adapter; calculations stay framework-free.
 	allowedHTTPPackages[filepath.Clean(filepath.Join(root, "operationscockpit", "httpapi"))+string(os.PathSeparator)] = struct{}{}
 	return allowedHTTPPackages
+}
+
+func TestModuleContractHTTPBoundaryRegistration(t *testing.T) {
+	root := filepath.Join("..", "internal")
+	allowed := businessHTTPPackages(root)
+	for path, want := range map[string]bool{
+		"modulecontract/registry_test.go":       true,
+		"modulecontract/nested/fixture.go":      true,
+		"kernel/module/registry_test.go":        false,
+		"modulecontract_extra/registry_test.go": false,
+	} {
+		if got := pathAllowed(filepath.Join(root, filepath.FromSlash(path)), allowed); got != want {
+			t.Errorf("HTTP boundary allows %s = %v, want %v", path, got, want)
+		}
+	}
 }
 
 func TestDataServiceHTTPBoundaryRegistration(t *testing.T) {

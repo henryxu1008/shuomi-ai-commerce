@@ -13,7 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	profileStore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 const accountBusinessProfilePath = "/api/v1/account/business-profile"
@@ -25,7 +25,7 @@ func (accountProfileModule) Name() string { return "account-profile" }
 func (m accountProfileModule) Enabled(cfg *config.Config) bool {
 	return m.repository != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m accountProfileModule) Register(reg *kernelmodule.Registry) error {
+func (m accountProfileModule) Register(reg *modulecontract.Registry) error {
 	if m.repository == nil {
 		return errors.New("account profile repository unavailable")
 	}

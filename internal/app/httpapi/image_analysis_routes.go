@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	module "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"net/http"
 	"strings"
 	"time"
@@ -43,7 +43,7 @@ func validateImageAnalysisRouteDescriptor(d httproute.Descriptor) (bool, error) 
 
 func (imageAnalysisModule) Name() string                { return "product-image-analysis" }
 func (imageAnalysisModule) Enabled(*config.Config) bool { return true }
-func (m imageAnalysisModule) Register(r *module.Registry) error {
+func (m imageAnalysisModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(imageAnalysisRoutes(m.app)...)
 	return nil
 }

@@ -27,9 +27,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	googleadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/googlemerchant"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -569,7 +569,7 @@ func runGoogleWorkbenchBrowser(
 	handler, err := storehttp.NewHandler(stores)
 	require.NoError(t, err)
 	require.NoError(t, handler.SetGoogleConnections(connections))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, storehttp.NewModule(handler).Register(registry))
 	registry.AddRoutes(listinghttp.GoogleRoutes(publication, func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil })...)
 	for _, route := range registry.Routes() {

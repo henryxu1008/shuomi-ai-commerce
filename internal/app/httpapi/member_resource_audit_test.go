@@ -10,8 +10,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/accountaudit"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/stretchr/testify/require"
@@ -43,7 +43,7 @@ func TestAccountAuditHTTPReadsNativeMemberResourceFactsWithFreshAuthorization(t 
 	require.NoError(t, err)
 	query, err := accountaudit.NewCurrentAuditSources(&auditHTTPHistory{}, emptyAdditionalAuditHTTP{}, emptyAdditionalAuditHTTP{}, nil, reader, memberResourceAuditReader{repository: reader})
 	require.NoError(t, err)
-	modules := kernelmodule.NewRegistry()
+	modules := modulecontract.NewRegistry()
 	require.NoError(t, (accountAuditModule{query: query}).Register(modules))
 	grants := &auditHTTPGrants{role: authz.EnterpriseRoleKey("B", 1)}
 	authorizer, _ := newCurrentRoleTestAuthorizer(nil, nil)

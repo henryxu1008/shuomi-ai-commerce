@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/operationscockpitauth"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/operationscockpit"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	c "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit"
 	cockpithttp "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shopdiagnosis"
@@ -33,11 +33,11 @@ func (operationsCockpitModule) Name() string { return cockpithttp.ModuleName }
 func (operationsCockpitModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m operationsCockpitModule) Register(r *kernelmodule.Registry) error {
+func (m operationsCockpitModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }
-func buildOperationsCockpit(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capabilities storecenter.RuntimeCapabilities, observations *o.Service) (kernelmodule.Module, error) {
+func buildOperationsCockpit(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capabilities storecenter.RuntimeCapabilities, observations *o.Service) (modulecontract.Module, error) {
 	if !capabilities.OperationsCockpit {
 		return nil, c.ErrUnavailable
 	}

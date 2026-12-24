@@ -13,7 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"io"
 	"mime"
 	"net/url"
@@ -60,7 +60,7 @@ type modelRoutePricingModule struct {
 
 func (modelRoutePricingModule) Name() string                { return "model-route-pricing" }
 func (modelRoutePricingModule) Enabled(*config.Config) bool { return true }
-func (m modelRoutePricingModule) Register(r *kernelmodule.Registry) error {
+func (m modelRoutePricingModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes()...)
 	return nil
 }

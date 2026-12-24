@@ -12,7 +12,7 @@ The current product uses a business-domain-first modular monolith. Product, List
 
 ## Agent and Tool boundary
 
-`internal/commercetool` owns Tool Definition, Schema, Registry, Agent Allowlist, Invocation Policy and the Tool Audit Port. `kernel/module.Registry` performs startup contribution collection; it is not the Tool Runtime.
+`internal/commercetool` owns Tool Definition, Schema, Registry, Agent Allowlist, Invocation Policy and the Tool Audit Port. `modulecontract.Registry` performs startup contribution collection; it is not the Tool Runtime.
 
 Agents call current Service/Query ports through the composition root. Tool effects remain explicit: read, compute, propose, write and publish have different permissions and confirmation requirements. The existing `depguard: commercetool_boundaries` rule enforces package direction.
 

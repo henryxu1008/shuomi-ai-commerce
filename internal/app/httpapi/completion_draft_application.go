@@ -8,8 +8,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/completiondraft"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/completiondraft"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"gorm.io/gorm"
 	"time"
@@ -26,7 +26,7 @@ type completionDraftModule struct {
 
 func (completionDraftModule) Name() string                  { return "supply-completion-drafts" }
 func (completionDraftModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m completionDraftModule) Register(r *kernelmodule.Registry) error {
+func (m completionDraftModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

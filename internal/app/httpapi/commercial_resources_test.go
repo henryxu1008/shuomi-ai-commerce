@@ -12,8 +12,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
 	"github.com/gin-gonic/gin"
@@ -109,9 +109,9 @@ func TestCommercialResourcesAdmissionAndIndependentInjection(t *testing.T) {
 					deps := newRouteAuthDependencies()
 					return workbenchContextBuildResult{module: currentApplicationTestModule{name: "base", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
 				},
-				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-				buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-				buildCommercialResources: func(_ context.Context, db *gorm.DB) (kernelmodule.Module, error) {
+				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+				buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+				buildCommercialResources: func(_ context.Context, db *gorm.DB) (modulecontract.Module, error) {
 					calls++
 					if db != resourceDB {
 						t.Fatal("wrong resource owner pool")
@@ -124,7 +124,7 @@ func TestCommercialResourcesAdmissionAndIndependentInjection(t *testing.T) {
 					}
 					return commercialResourcesModule{reader: &resourceBalanceFixture{}}, nil
 				},
-				buildCommercialBilling: func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (kernelmodule.Module, error) {
+				buildCommercialBilling: func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (modulecontract.Module, error) {
 					t.Fatal("resource read requires no money DB")
 					return nil, nil
 				},

@@ -24,9 +24,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -47,7 +47,7 @@ type fullImageModule struct {
 
 func (fullImageModule) Name() string                { return "product-image-set" }
 func (fullImageModule) Enabled(*config.Config) bool { return true }
-func (m fullImageModule) Register(reg *kernelmodule.Registry) error {
+func (m fullImageModule) Register(reg *modulecontract.Registry) error {
 	if m.application == nil || m.bind == nil {
 		return imageagent.ErrCommandBlocked
 	}

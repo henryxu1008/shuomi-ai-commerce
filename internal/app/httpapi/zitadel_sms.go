@@ -15,7 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadelsms"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 const zitadelSMSPath = "/api/v1/identity/notifications/sms"
@@ -26,7 +26,7 @@ func (zitadelSMSModule) Name() string { return "zitadel-sms" }
 func (zitadelSMSModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m zitadelSMSModule) Register(reg *kernelmodule.Registry) error {
+func (m zitadelSMSModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(httproute.Descriptor{
 		Method: http.MethodPost, Path: zitadelSMSPath, Module: m.Name(),
 		AuthPolicy: httproute.AuthPolicyPublic, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyNone,
@@ -37,7 +37,7 @@ func (m zitadelSMSModule) Register(reg *kernelmodule.Registry) error {
 
 // The provider authenticates its bounded raw request with HMAC. No bearer
 // identity, organization, code store or application retry loop is involved.
-func buildZitadelSMSModule(ctx context.Context, log *logrus.Entry) (kernelmodule.Module, error) {
+func buildZitadelSMSModule(ctx context.Context, log *logrus.Entry) (modulecontract.Module, error) {
 	m := zitadelSMSModule{handler: zitadelSMSHandler{Log: log}}
 	path := strings.TrimSpace(os.Getenv("ZITADEL_SMS_CONFIG_FILE"))
 	if path == "" {

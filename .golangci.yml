@@ -249,13 +249,15 @@ linters-settings:
             desc: "runtime infrastructure is domain neutral"
 
       phase2_retired_runtime_paths:
-        # Phase 2 moved these runtime packages to app, runtime infrastructure, integration,
-        # or shared owners. Apply this rule to every production Go file so a
-        # legacy import cannot be reintroduced from an unclassified package.
+        # Retired runtime/assembly roots have moved to their current owners.
+        # Apply this rule to every production internal Go file so a legacy
+        # import cannot be reintroduced from an unclassified package.
         files:
           - "**/internal/*.go"
           - "**/internal/**/*.go"
         deny:
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel$"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/lifecycle$"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/lifecycle/"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra/database$"

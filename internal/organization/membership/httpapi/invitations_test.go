@@ -6,7 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	flow "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/inviteflow"
 	"net/http"
 	"net/http/httptest"
@@ -37,7 +37,7 @@ func TestInvitationRecipientRouteNeedsNoTargetOrganizationGrant(t *testing.T) {
 			return authidentity.SelfProfile{UserID: identity.UserID, Email: &email, EmailVerified: &verified}, nil
 		}}), nil
 	})
-	reg := kernel.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	if err := NewModule(h).Register(reg); err != nil {
 		t.Fatal(err)
 	}

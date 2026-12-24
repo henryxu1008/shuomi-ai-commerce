@@ -2,12 +2,12 @@ package httpapi
 
 import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	officialhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi/official"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/official"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
-func buildOfficialKnowledgeModule() (kernelmodule.Module, error) {
+func buildOfficialKnowledgeModule() (modulecontract.Module, error) {
 	catalog, err := official.NewEmbeddedCatalog()
 	if err != nil {
 		return nil, err
@@ -26,7 +26,7 @@ func (officialKnowledgeModule) Name() string { return "official-knowledge" }
 func (m officialKnowledgeModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m officialKnowledgeModule) Register(registry *kernelmodule.Registry) error {
+func (m officialKnowledgeModule) Register(registry *modulecontract.Registry) error {
 	for _, descriptor := range officialhttp.Routes(m.handler) {
 		registry.AddRoutes(descriptor)
 	}

@@ -136,10 +136,10 @@ Temporal 持跨进程可恢复业务工作流和 workflow-level retry；ADK 持�
 internal/commercetool
 ```
 
-它不进入 `internal/kernel/module`。Kernel Registry 目前只负责启动期装配：routes、
-worker pools、Temporal workers、task handlers 和 workflow names。Tool lookup、权限、
-Schema、风险策略和执行审计属于运行时安全行为。把两者合并会使 Kernel Registry 演变
-为跨领域 god registry。
+它不进入 `internal/modulecontract`。`modulecontract.Registry` 目前仅收集启动期 HTTP 路由；
+模块启用及实际装配由 `internal/app` 完成，旧 worker pool、worker、task handler 和 workflow
+注册职责已经退役。Tool lookup、权限、Schema、风险策略和执行审计属于运行时安全行为，不能并入
+`modulecontract.Registry`。
 
 依赖方向如下：
 
@@ -559,7 +559,7 @@ guidance，绝不应用 proposal。未来任何人工批准的变更仍必须由
 ## 18. 应用装配与运行时的关系
 
 App Composition 构造具体领域 Tool 和不可变 Registry。它可以通过显式 Builder 收集
-Tool 列表，但不能把 Tool Runtime 行为加入 `kernel/module.Registry`。
+Tool 列表，但不能把 Tool Runtime 行为加入 `modulecontract.Registry`。
 
 Phase 2A 不暴露用户可访问的 Tool Execution Endpoint。测试和小型 Conformance
 Harness 直接使用 Registry。Phase 2B Agent Runtime 获得 Bound Tool Set，并将其适配
@@ -664,7 +664,7 @@ Phase 2A 复用或提升现有组件：
 
 ## 23. 被否决的方案
 
-### 扩展 `kernel/module.Registry` 注册表
+### 扩展 `modulecontract.Registry` 注册表
 
 否决原因：启动期 Contribution Collection 与受控运行时 Tool Execution 的所有权和安全
 语义不同。合并后会产生 God Registry，并让无关模块耦合 Agent Policy。

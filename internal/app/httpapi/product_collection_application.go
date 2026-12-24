@@ -12,7 +12,7 @@ import (
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
@@ -78,7 +78,7 @@ func newOwnProductHistoryReader(db *gorm.DB) (sourcing.OwnHistoryReadStore, erro
 	return productsourcing.NewOwnHistoryReader(db)
 }
 
-func buildProductCollectionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, supply ...bool) (kernelmodule.Module, error) {
+func buildProductCollectionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, supply ...bool) (modulecontract.Module, error) {
 	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, supply...)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func (productCollectionModule) Name() string { return "product-collection" }
 func (productCollectionModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m productCollectionModule) Register(reg *kernelmodule.Registry) error {
+func (m productCollectionModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }

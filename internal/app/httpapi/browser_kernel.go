@@ -7,7 +7,7 @@ import (
 	kh "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	kp "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/browserkernel"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"
 )
 
@@ -25,11 +25,11 @@ type browserKernelModule struct{ handler *kh.Handler }
 
 func (browserKernelModule) Name() string                { return kh.Module }
 func (browserKernelModule) Enabled(*config.Config) bool { return true }
-func (m browserKernelModule) Register(reg *kernelmodule.Registry) error {
+func (m browserKernelModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(kh.Routes(m.handler)...)
 	return nil
 }
-func buildBrowserKernelModule(ctx context.Context, source *gorm.DB, o currentApplicationOptions) (kernelmodule.Module, error) {
+func buildBrowserKernelModule(ctx context.Context, source *gorm.DB, o currentApplicationOptions) (modulecontract.Module, error) {
 	db := o.browserKernelDB
 	if db == nil || o.browserKernels != 1 {
 		return nil, errors.New("browser kernel requires one owner pool")

@@ -1,4 +1,4 @@
-package module
+package modulecontract
 
 import (
 	"net/http"

@@ -15,7 +15,7 @@ import (
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	workbenchcontexthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
 )
@@ -45,7 +45,7 @@ func TestWorkbenchModuleBuildDisabledIsInert(t *testing.T) {
 			return nil
 		},
 		newHandler: func() *workbenchcontexthttpapi.Handler { called++; return workbenchcontexthttpapi.NewHandler() },
-		newModule:  func(*workbenchcontexthttpapi.Handler) kernelmodule.Module { called++; return nil },
+		newModule:  func(*workbenchcontexthttpapi.Handler) modulecontract.Module { called++; return nil },
 	}
 
 	result, err := buildWorkbenchContextModule(&config.Config{}, logrus.New(), factories)
@@ -105,7 +105,7 @@ func TestWorkbenchModuleBuildConstructsChainOnceWithOneBoundedHTTPClient(t *test
 			counts["handler"]++
 			return workbenchcontexthttpapi.NewHandler()
 		},
-		newModule: func(handler *workbenchcontexthttpapi.Handler) kernelmodule.Module {
+		newModule: func(handler *workbenchcontexthttpapi.Handler) modulecontract.Module {
 			counts["module"]++
 			return workbenchcontexthttpapi.NewModule(handler)
 		},
@@ -157,7 +157,7 @@ func TestWorkbenchRuntimeBundleConsumesInjectedAuthenticationDependencies(t *tes
 
 func TestWorkbenchCompositionRegistersRoutesExactlyOnceWhenEnabled(t *testing.T) {
 	workbenchModule := workbenchcontexthttpapi.NewModule(workbenchcontexthttpapi.NewHandler())
-	modules := []kernelmodule.Module{workbenchModule}
+	modules := []modulecontract.Module{workbenchModule}
 
 	bundle, err := buildRuntimeBundleFromModules(&config.Config{Workbench: config.WorkbenchConfig{Enabled: true}}, modules)
 

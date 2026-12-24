@@ -15,8 +15,8 @@ import (
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	storehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/httpapi"
 )
@@ -81,7 +81,7 @@ func currentAmazonSessionProof(ctx context.Context) [32]byte {
 	return sha256.Sum256([]byte("storecenter/amazon/workbench-session/v1\x00" + token))
 }
 
-func buildCurrentStoreCenterModule(ctx context.Context, records *gorm.DB, authorizer *authz.ListingKitAuthorizer, charges orgresource.ConsumerChargePort, applications *storeapp.OfficialApplicationRegistry, capabilities storecenter.RuntimeCapabilities) (kernelmodule.Module, error) {
+func buildCurrentStoreCenterModule(ctx context.Context, records *gorm.DB, authorizer *authz.ListingKitAuthorizer, charges orgresource.ConsumerChargePort, applications *storeapp.OfficialApplicationRegistry, capabilities storecenter.RuntimeCapabilities) (modulecontract.Module, error) {
 	if records == nil {
 		return nil, errors.New("store center requires its native record pool")
 	}

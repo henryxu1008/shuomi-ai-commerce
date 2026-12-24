@@ -15,7 +15,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	profileStore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -148,7 +148,7 @@ func TestAccountIdentityMapsVerificationCodeToOfficialProviderField(t *testing.T
 }
 
 func TestAccountIdentityRegistersOfficialOperationsWithCorrectMethods(t *testing.T) {
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, (accountIdentityModule{client: &accountIdentitySelfServiceSpy{}}).Register(registry))
 	want := map[string][]string{
 		accountIdentityProfilePath:         {http.MethodGet, http.MethodPut},
@@ -192,7 +192,7 @@ func TestAccountBusinessProfileMutationRequiresLiveOrganizationResolution(t *tes
 	require.NoError(t, err)
 	repository, err := profileStore.New(db)
 	require.NoError(t, err)
-	modules := kernelmodule.NewRegistry()
+	modules := modulecontract.NewRegistry()
 	require.NoError(t, (accountProfileModule{repository: repository}).Register(modules))
 	var mutation *httproute.Descriptor
 	for _, route := range modules.Routes() {

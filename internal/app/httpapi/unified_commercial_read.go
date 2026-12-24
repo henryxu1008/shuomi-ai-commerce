@@ -12,8 +12,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"gorm.io/gorm"
 )
@@ -26,7 +26,7 @@ type serviceSummaryReader interface {
 	ReadServiceSummary(context.Context, string, time.Time) (storecenter.ServiceSummary, error)
 }
 
-func buildUnifiedCommercialRead(ctx context.Context, resourceDB, storeDB *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+func buildUnifiedCommercialRead(ctx context.Context, resourceDB, storeDB *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 	if ctx == nil || authorizer == nil {
 		return nil, errors.New("commercial read authorization unavailable")
 	}
@@ -51,7 +51,7 @@ func (unifiedCommercialModule) Name() string { return "commercial-read" }
 func (unifiedCommercialModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m unifiedCommercialModule) Register(registry *kernelmodule.Registry) error {
+func (m unifiedCommercialModule) Register(registry *modulecontract.Registry) error {
 	registry.AddRoutes(httproute.Descriptor{Method: http.MethodGet, Path: "/api/v1/workbench/commercial/overview", Module: m.Name(), Permission: authz.PermissionWorkbenchCommercialRead, AuthPolicy: httproute.AuthPolicyCurrentIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 15 * time.Second, RejectUnreadRequestBody: true, Handler: m.read})
 	return nil
 }

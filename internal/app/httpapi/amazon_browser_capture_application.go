@@ -11,7 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -42,12 +42,12 @@ func (amazonCaptureModule) Name() string { return "amazon-browser-capture" }
 func (amazonCaptureModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m amazonCaptureModule) Register(reg *kernelmodule.Registry) error {
+func (m amazonCaptureModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }
 
-func buildAmazonCaptureModule(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capabilities acquisitionstore.RuntimeCapabilities) (kernelmodule.Module, error) {
+func buildAmazonCaptureModule(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capabilities acquisitionstore.RuntimeCapabilities) (modulecontract.Module, error) {
 	if db == nil || deps.organizationResolver == nil || permissions == nil || collectionstore.VerifySchema(ctx, db) != nil {
 		return nil, sourcing.ErrSourcePublicationUnavailable
 	}

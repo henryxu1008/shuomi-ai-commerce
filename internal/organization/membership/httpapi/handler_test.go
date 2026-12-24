@@ -14,7 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	"github.com/stretchr/testify/require"
 )
@@ -97,7 +97,7 @@ func TestDirectoryQueryParameterBounds(t *testing.T) {
 }
 
 func TestCommandRoutesHaveExactManagePermission(t *testing.T) {
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	h := NewCommandHandler(nil, func(*http.Request) (CommandService, error) { return &commandStub{}, nil })
 	if err := NewModule(h).Register(reg); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestReadHTTPBoundary(t *testing.T) {
 }
 
 func TestMemberRoutesRequireCurrentIdentityAndLiveGrants(t *testing.T) {
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	if err := NewModule(NewHandler(nil)).Register(reg); err != nil {
 		t.Fatal(err)
 	}

@@ -1705,7 +1705,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 		"internal/imageagent/artifactretry": {"Retry": false, "RetryConfig": false, "RetryAttempt": false},
 		"internal/integration/openai":       {"ClientConfig": false},
 		"internal/authidentity/aiidentity":  {"Identity": false, "Identity.AgentRunID": false, "Identity.TenantID": false, "Identity.UserID": false, "Identity.BusinessTaskID": false, "Identity.TraceID": false, "WithIdentity": false, "FromContext": false},
-		"internal/kernel/module":            {"Module": false, "Registry": false, "NewRegistry": false, "Registry.AddRoutes": false, "Registry.Routes": false, "Registry.routes": false},
+		"internal/modulecontract":           {"Module": false, "Registry": false, "NewRegistry": false, "Registry.AddRoutes": false, "Registry.Routes": false, "Registry.routes": false},
 		"internal/core/config":              {"Config": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "NewDefaultConfig": false, "BuildConfig": false, "ValidateListingKitConfig": false, "ValidateWorkbenchConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false, "ValidationError": false, "formatValidationErrors": false, "classifyValidationError": false, "moduleFromField": false, "validationModuleRank": false},
 		"internal/runtimeinfra/logging":     {"LogConfig": false, "DefaultLogConfig": false, "LogManager": false, "NewLogManager": false, "InitGlobalLogger": false, "GetGlobalLogManager": false, "GetGlobalLogger": false},
 		"internal/pkg/appenv":               {"ComponentLoggers": false, "SetupLoggerWithLevel": false},
@@ -1717,7 +1717,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 			continue
 		}
 		owner := filepath.ToSlash(filepath.Dir(relative))
-		if owner != "internal/kernel/module" && owner != "internal/app/httpapi" && owner != "internal/core/config" && owner != "internal/runtimeinfra/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/authidentity/aiidentity" && owner != "internal/imageagent/artifactretry" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/runtimeinfra/database" {
+		if owner != "internal/modulecontract" && owner != "internal/app/httpapi" && owner != "internal/core/config" && owner != "internal/runtimeinfra/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/authidentity/aiidentity" && owner != "internal/imageagent/artifactretry" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/runtimeinfra/database" {
 			continue
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", filepath.FromSlash(relative)), nil, 0)
@@ -1739,14 +1739,16 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 				}
 			}
 		}
-		if owner == "internal/kernel/module" {
+		if owner == "internal/modulecontract" {
 			for _, spec := range file.Imports {
 				imported, err := decodeGoImportPath(spec.Path.Value)
 				if err != nil {
 					t.Fatalf("decode import in %s: %v", relative, err)
 				}
-				if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool") {
-					t.Errorf("%s retains the retired kernel workerpool import %s", relative, imported)
+				if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal") &&
+					imported != "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config" &&
+					imported != "github.com/henryxu1008/shuomi-ai-commerce/internal/httproute" {
+					t.Errorf("%s imports %s outside the startup route contract", relative, imported)
 				}
 			}
 		}
@@ -1764,7 +1766,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 						receiver = typ.Name
 					}
 				}
-				if owner == "internal/kernel/module" && ((receiver == "Registry" && slices.Contains(retiredRegistryMethods, name)) || (receiver == "WorkflowRegistry" && name == "Register") || (receiver == "" && name == "isNilInterface")) {
+				if owner == "internal/modulecontract" && ((receiver == "Registry" && slices.Contains(retiredRegistryMethods, name)) || (receiver == "WorkflowRegistry" && name == "Register") || (receiver == "" && name == "isNilInterface")) {
 					t.Errorf("%s retains retired kernel method/helper %s.%s", relative, receiver, name)
 				}
 				if owner == "internal/app/httpapi" && receiver == "runtimeBundle" && name == "pools" {
@@ -1800,7 +1802,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 						continue
 					}
 					name := typ.Name.Name
-					if (owner == "internal/kernel/module" && slices.Contains(retiredKernelTypes, name)) || (owner == "internal/core/config" && slices.Contains(retiredConfig, name)) {
+					if (owner == "internal/modulecontract" && slices.Contains(retiredKernelTypes, name)) || (owner == "internal/core/config" && slices.Contains(retiredConfig, name)) {
 						t.Errorf("%s retains retired owner declaration %s", relative, name)
 					}
 					if slices.Contains(retiredSupport[owner], name) {
@@ -1821,7 +1823,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 										}
 									}
 								}
-								if (owner == "internal/kernel/module" && name == "Registry" && slices.Contains(retiredRegistryFields, fieldName.Name)) || (owner == "internal/app/httpapi" && name == "runtimeBundle" && fieldName.Name == "workerPools") || (owner == "internal/core/config" && name == "Config" && slices.Contains([]string{"Logging", "Redis", "Prompts"}, fieldName.Name)) {
+								if (owner == "internal/modulecontract" && name == "Registry" && slices.Contains(retiredRegistryFields, fieldName.Name)) || (owner == "internal/app/httpapi" && name == "runtimeBundle" && fieldName.Name == "workerPools") || (owner == "internal/core/config" && name == "Config" && slices.Contains([]string{"Logging", "Redis", "Prompts"}, fieldName.Name)) {
 									t.Errorf("%s retains retired field %s.%s", relative, name, fieldName.Name)
 								}
 								key := name + "." + fieldName.Name

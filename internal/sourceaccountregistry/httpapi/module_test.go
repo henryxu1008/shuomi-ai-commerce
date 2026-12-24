@@ -6,13 +6,13 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 )
 
 func TestModuleRegistersExactSourceAccountRoutes(t *testing.T) {
 	handler := mustHandler(t, &fakeService{})
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	if err := NewModule(handler).Register(registry); err != nil {
 		t.Fatal(err)
 	}

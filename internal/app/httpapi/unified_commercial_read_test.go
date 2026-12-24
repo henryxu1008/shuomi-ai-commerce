@@ -8,8 +8,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"net/http"
@@ -39,7 +39,7 @@ func TestUnifiedOverviewUsesIndependentAvailabilityAndTrustedScope(t *testing.T)
 	resources := &resourceBalanceFixture{}
 	stores := &unifiedSummaryFixture{fail: true}
 	module := unifiedCommercialModule{resources: resources, stores: stores}
-	routes := kernelmodule.NewRegistry()
+	routes := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(routes))
 	grants := &auditHTTPGrants{role: authz.EnterpriseRoleKey("B", 1)}
 	server := buildCurrentApplicationHTTPServer(routes.Routes(), routeAuthDependencies{workbenchVerifier: applicationVerifier{}, organizationResolver: workbenchcontext.NewResolver(grants, "project", "v1", nil), authorizer: currentRoleTestAuthorizer()})

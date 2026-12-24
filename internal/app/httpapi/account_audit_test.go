@@ -14,8 +14,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	accountprofilestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 
@@ -72,7 +72,7 @@ func TestAccountAuditHTTPProjectsImagePointsUnderLiveOrgPermission(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	modules := kernelmodule.NewRegistry()
+	modules := modulecontract.NewRegistry()
 	if err := (accountAuditModule{query: query}).Register(modules); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestAccountAuditHTTPUsesFreshOrgReadPermission(t *testing.T) {
 	history := &auditHTTPHistory{}
 	query, _ := accountaudit.New(history)
 	module := accountAuditModule{query: query}
-	modules := kernelmodule.NewRegistry()
+	modules := modulecontract.NewRegistry()
 	if err := module.Register(modules); err != nil {
 		t.Fatal(err)
 	}

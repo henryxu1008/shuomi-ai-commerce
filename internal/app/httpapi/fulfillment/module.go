@@ -13,7 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"io"
 	"mime"
@@ -40,9 +40,9 @@ type Module struct {
 	address      map[string]bool
 }
 
-func (Module) Name() string                         { return "fulfillment" }
-func (Module) Enabled(c *config.Config) bool        { return c != nil && c.Workbench.Enabled }
-func (m *Module) Register(r *kernel.Registry) error { r.AddRoutes(m.Routes()...); return nil }
+func (Module) Name() string                                 { return "fulfillment" }
+func (Module) Enabled(c *config.Config) bool                { return c != nil && c.Workbench.Enabled }
+func (m *Module) Register(r *modulecontract.Registry) error { r.AddRoutes(m.Routes()...); return nil }
 
 func NewUnconfigured(authorization app.Authorization, bind func(context.Context, string) (context.Context, error)) *Module {
 	return &Module{dependencies: Dependencies{Authorization: authorization, Bind: bind}}
