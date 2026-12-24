@@ -8,14 +8,26 @@ test "${ACCOUNT_NATIVE_MODULES_ENABLED:-}" = 1
 case "${ACCOUNT_APPLICATION_PORT:-}" in ''|*[!0-9]*) echo 'application port required' >&2; exit 1 ;; esac
 test "$ACCOUNT_APPLICATION_PORT" -ge 1 && test "$ACCOUNT_APPLICATION_PORT" -le 65535
 if test -f /state/.complete; then
- test "$(cat /state/.complete)" = native-modules-v1 && test -s /runtime/current-application.json
+ # Existing installations retain their original contract; never add roles or
+ # schema to a retained database while starting a newer image.
+ case "$(cat /state/.complete)" in
+  native-modules-v1) ;;
+  native-modules-v2)
+   jq -e '.productAgent.enabled==false and .aiWorkbench==null and .marketResearch.database.user=="product_research_runtime" and .modelRoutePricing.writer.user=="model_route_config_writer" and ((.modelRoutePricing.bindings//[])|length==0) and ((.modelRoutePricing.commerceDecisionEvidence//[])|length==0) and .channelCredentials.managementWriter.user=="title_credential_writer" and .nativeModelOwnerCredentials==true and .modelRoutePricing.writer.password==null and .channelCredentials.reader==null and .channelCredentials.managementWriter.password==null and .channelCredentials.protectionKey==null' /runtime/current-application.json >/dev/null
+   test -s /model-private/credentials.json ;;
+  *) echo 'Unknown native module installation marker' >&2; exit 1 ;;
+ esac
+ test -s /runtime/current-application.json
  test -s /qualification-storage-secret/root-password || { echo 'Retained qualification storage requires its original private root secret' >&2; exit 1; }
  echo 'Native module facts and configuration retained'
  exit 0
 fi
 test ! -f /state/.started || { echo 'Inspect interrupted empty installation before retry; facts retained' >&2; exit 1; }
 test -s /base/current-application.json
-jq -e '.productCollections == true and .dataServices != null' /base/current-application.json >/dev/null
+jq -e '.productCollections == true and .dataServices != null and .projectCenter==null and .marketResearch==null and .modelRoutePricing==null and .channelCredentials==null and .referrals.instanceID=="local-account-center-compose" and (.referrals.signupOrganizationID|type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"))' /base/current-application.json >/dev/null
+test -s /secrets/acquisition-owner/acquisition-db-password
+test -s /secrets/product-agent-owner/product-agent-db-password
+test ! -e /model-private/credentials.json
 touch /state/.started
 export PGHOST=127.0.0.1 PGPORT=5433 PGUSER=business_cluster_admin
 export PGPASSWORD="$(cat /secrets/admin/admin-password)"
@@ -64,6 +76,46 @@ SQL
 psql -X -v ON_ERROR_STOP=1 -d product_agent -c 'GRANT SELECT ON public.ai_invocations TO product_agent_runtime;'
 AGENT_CONFIGURATION_SCHEMA_DSN="host=127.0.0.1 port=5433 user=business_cluster_admin password=$PGPASSWORD dbname=product_agent sslmode=disable" agent-configuration-schema-init --runtime-role product_agent_runtime
 
+# Fresh business owners, not additional Agent services. The original narrow
+# installers own their schema and grants. No provider credential, selection,
+# model evidence, project admission or execution policy is generated here.
+prepare_role() {
+ role=$1; database=$2; limit=$3
+ openssl rand -hex 24 | tr -d '\n' > "/state/$role-password"
+ test "$(wc -c < "/state/$role-password")" -eq 48
+ {
+  printf "\\set password '%s'\n" "$(cat "/state/$role-password")"
+  cat <<'SQL'
+CREATE ROLE :"role" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT :limit PASSWORD :'password';
+ALTER ROLE :"role" SET statement_timeout='10s';
+GRANT CONNECT ON DATABASE :"database" TO :"role";
+SQL
+ } | psql -X -v ON_ERROR_STOP=1 -d postgres -v role="$role" -v database="$database" -v limit="$limit"
+}
+prepare_role product_research_runtime product_acquisition 4
+prepare_role product_review_runtime product_acquisition 4
+prepare_role model_route_config_writer product_agent 2
+prepare_role title_credential_writer product_agent 2
+prepare_role ai_channel_secret_reader product_agent 2
+product_run_dsn="host=127.0.0.1 port=5433 user=product_agent_owner password=$(cat /secrets/product-agent-owner/product-agent-db-password) dbname=product_agent sslmode=disable"
+product_review_dsn="host=127.0.0.1 port=5433 user=acquisition_owner password=$(cat /secrets/acquisition-owner/acquisition-db-password) dbname=product_acquisition sslmode=disable"
+MARKET_RESEARCH_SCHEMA_DSN="$product_review_dsn" market-research-schema-init --runtime-role product_research_runtime
+PRODUCT_REVIEW_SCHEMA_DSN="$product_review_dsn" product-agent-runtime-prepare --target review
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target run
+AGENT_CONFIGURATION_SCHEMA_DSN="$product_run_dsn" agent-configuration-schema-init --runtime-role product_agent_runtime --model-route-pricing-only --model-route-writer-role model_route_config_writer
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target managed-model-channels
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target platform-openai-text
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target platform-text-setup-registration
+unset product_run_dsn product_review_dsn
+openssl rand -base64 32 | tr -d '\n' > /state/channel-protection-key
+test "$(wc -c < /state/channel-protection-key)" -eq 44
+# Only this installer and the serving application can mount the model owner
+# secret bundle. Derived business manifests carry metadata, never these values.
+jq -n --rawfile routes /state/model_route_config_writer-password --rawfile credentials /state/title_credential_writer-password --rawfile protection /state/channel-protection-key \
+ '{routeWriterPassword:$routes,credentialWriterPassword:$credentials,protectionKey:$protection}' > /model-private/credentials.json.tmp
+chmod 600 /model-private/credentials.json.tmp
+mv /model-private/credentials.json.tmp /model-private/credentials.json
+
 create_owner tool_market tool_market_owner tool_market_runtime
 psql -X -v ON_ERROR_STOP=1 -d tool_market <<'SQL'
 ALTER ROLE tool_market_owner NOLOGIN;
@@ -83,19 +135,24 @@ store-center-schema-init -config "$work/store-owner.json" --operations-cockpit
 openssl rand -hex 24 | tr -d '\n' > /qualification-storage-secret/root-password
 openssl rand -hex 16 | tr -d '\n' > /runtime/qualification-access-key
 openssl rand -hex 24 | tr -d '\n' > /runtime/qualification-secret-key
-jq --arg appURL "${account_public_app:-https://localhost:$ACCOUNT_APPLICATION_PORT}/capture/1688" --rawfile nc /state/notification_center-runtime-password --rawfile ac /state/agent_customization-runtime-password --rawfile pc /state/ai_projects-runtime-password --rawfile rc /state/reports-runtime-password --rawfile tc /state/tool_market-runtime-password --rawfile pr /state/product-runtime-password --rawfile token /base/membership-read.pat --rawfile ak /runtime/qualification-access-key --rawfile sk /runtime/qualification-secret-key '
+jq --arg appURL "${account_public_app:-https://localhost:$ACCOUNT_APPLICATION_PORT}/capture/1688" --rawfile nc /state/notification_center-runtime-password --rawfile ac /state/agent_customization-runtime-password --rawfile pc /state/ai_projects-runtime-password --rawfile rc /state/reports-runtime-password --rawfile tc /state/tool_market-runtime-password --rawfile pr /state/product-runtime-password --rawfile token /base/membership-read.pat --rawfile ak /runtime/qualification-access-key --rawfile sk /runtime/qualification-secret-key \
+ --rawfile research /state/product_research_runtime-password --rawfile review /state/product_review_runtime-password '
  def db($name;$role;$password): {host:"127.0.0.1",port:5433,user:$role,password:($password|rtrimstr("\n")),database:$name,maxConnections:4};
  .notificationCenterDatabase=db("notification_center";"notification_center_runtime";$nc) |
  .agentCustomizationDatabase=db("agent_customization";"agent_customization_runtime";$ac) |
  .projectCenter={database:db("ai_projects";"ai_projects_runtime";$pc)} |
  .reportCenter={database:db("reports";"report_center_runtime";$rc)} |
  .toolMarket={database:db("tool_market";"tool_market_runtime";$tc),captureAppURL:$appURL,packageDirectory:"/private/tool-release"} |
- .productAgent={enabled:false,database:db("product_agent";"product_agent_runtime";$pr)} |
+ .productAgent={enabled:false,database:db("product_agent";"product_agent_runtime";$pr),reviewDatabase:db("product_acquisition";"product_review_runtime";$review)} |
+ .marketResearch={database:db("product_acquisition";"product_research_runtime";$research)} |
+ .nativeModelOwnerCredentials=true |
+ .modelRoutePricing={writer:(db("product_agent";"model_route_config_writer";"")|del(.password)|.maxConnections=2),platformMaintainerOrganization:.referrals.signupOrganizationID,platformTextSetupTemplates:["platform-bailian-text-setup-v1","platform-grsai-text-setup-v1"]} |
+ .channelCredentials={managementWriter:(db("product_agent";"title_credential_writer";"")|del(.password)|.maxConnections=2),protectionKeyId:"local-channel-v1"} |
  .storeCenter.operationsCockpit=true |
  .identity.tenantDirectoryToken=($token|rtrimstr("\n")) |
  .supplyMarket={storage:{region:"us-east-1",bucket:"qualifications",accessKeyId:($ak|rtrimstr("\n")),secretAccessKey:($sk|rtrimstr("\n")),mode:"aws",endpoint:"http://127.0.0.1:9000"}}
  ' /base/current-application.json > /runtime/current-application.json.tmp
 chmod 600 /runtime/*
 mv /runtime/current-application.json.tmp /runtime/current-application.json
-printf '%s\n' native-modules-v1 > /state/.complete
-echo 'Existing native owners and serving configuration installed; no sample business data or provider calls'
+printf '%s\n' native-modules-v2 > /state/.complete
+echo 'Research and model configuration owners prepared; model execution and Shopify remain unconfigured; no provider calls or business data'

@@ -32,7 +32,10 @@ func TestCapacityComposePreservesFinalModuleManifest(t *testing.T) {
 				"knowledge":               map[string]any{"enabled": true, "storage": map[string]any{"bucket": "knowledge", "endpoint": "http://knowledge-objects:9000", "secretAccessKey": "fixture-knowledge"}},
 				"ecoservices":             map[string]any{"enabled": true, "nonPaymentOnly": true, "storage": map[string]any{"bucket": "ecoservices", "endpoint": "http://127.0.0.1:9101", "secretAccessKey": "fixture-ecoservices"}},
 				"productCollections":      true, "dataServices": map[string]any{"enabled": true},
-				"projectCenter": map[string]any{"database": map[string]any{"database": "ai_projects"}},
+				"projectCenter":               map[string]any{"database": map[string]any{"database": "ai_projects"}},
+				"nativeModelOwnerCredentials": true,
+				"modelRoutePricing":           map[string]any{"writer": map[string]any{"user": "model_route_config_writer", "database": "product_agent"}},
+				"channelCredentials":          map[string]any{"managementWriter": map[string]any{"user": "title_credential_writer", "database": "product_agent"}, "protectionKeyId": "local-channel-v1"},
 			}
 			if chat {
 				base["aiWorkbench"] = map[string]any{"enabled": true, "conversationOnly": true, "allowedOrganizationIds": []string{"org-fixture"}}
@@ -410,6 +413,30 @@ func TestCapacityEffectiveComposeUsesFinalPrivateManifest(t *testing.T) {
 					}
 					if strings.Join(app.Command, " ") != "-config /private/storage-capacity/current-application.json" {
 						t.Fatal("application bypasses capacity manifest")
+					}
+					modelOwnerMounts := 0
+					for name, svc := range document.Services {
+						for _, mount := range svc.Volumes {
+							if mount.Source != "model-owner-private" {
+								continue
+							}
+							modelOwnerMounts++
+							if !(name == "native-modules-init" && mount.Target == "/model-private" && !mount.ReadOnly || name == "current-application" && mount.Target == "/private/model-owners" && mount.ReadOnly) {
+								t.Fatalf("model owner secrets accessible to wrong service: %s", name)
+							}
+						}
+					}
+					if modelOwnerMounts != 2 {
+						t.Fatal("only the native installer and its serving owner may mount the model credential bundle")
+					}
+					qualificationKeys := 0
+					for _, m := range document.Services["qualification-storage-init"].Volumes {
+						if m.Target == "/runtime" && m.Source == "module-runtime" && m.ReadOnly {
+							qualificationKeys++
+						}
+					}
+					if qualificationKeys != 1 {
+						t.Fatal("qualification storage lost its own original key mount")
 					}
 					if init.NetworkMode != "none" || len(init.DependsOn) != 2+depth {
 						t.Fatal("capacity initializer must stay offline and wait for exactly the selected producers")

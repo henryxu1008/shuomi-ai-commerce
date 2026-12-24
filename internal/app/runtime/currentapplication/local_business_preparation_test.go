@@ -1,0 +1,149 @@
+package currentapplication
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+// The fresh installer prepares the original owners, not an execution grant.
+// Verify this same combination can be loaded with no model, price, or project.
+func TestFreshLocalBusinessPreparationWithoutModelQualification(t *testing.T) {
+	c := dataServicesRuntimeConfig(t)
+	c.DataServices.ExecutionEnabled = false
+	db := func(name, user string, max int) DatabaseConfig {
+		return DatabaseConfig{Host: "127.0.0.1", Port: 5433, Database: name, User: user, Password: "synthetic", MaxConnections: max}
+	}
+	c.ProductAcquisitionDatabase = ptrLocalBusinessDB(db("product_acquisition", "source_acquisition_runtime", 4))
+	c.DataServices.Database = db("product_acquisition", "data_services_runtime", 4)
+	c.ProjectCenter = &ProjectCenterConfig{Database: db("ai_projects", "ai_projects_runtime", 4)}
+	c.MarketResearch = &ResearchConfig{Database: db("product_acquisition", "product_research_runtime", 4)}
+	c.ProductAgent = &ProductAgentConfig{Database: db("product_agent", "product_agent_runtime", 4), ReviewDatabase: db("product_acquisition", "product_review_runtime", 4)}
+	c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: ptrLocalBusinessDB(db("product_agent", "model_route_config_writer", 2)), PlatformMaintainerOrganization: "local-bootstrap-org", PlatformTextSetupTemplates: []string{"platform-bailian-text-setup-v1", "platform-grsai-text-setup-v1"}}
+	c.ChannelCredentials = &ChannelCredentialsConfig{ManagementWriter: ptrLocalBusinessDB(db("product_agent", "title_credential_writer", 2)), ProtectionKeyID: "local-channel-v1"}
+	c.NativeModelOwnerCredentials = true
+	c.ModelRoutePricing.Writer.Password, c.ChannelCredentials.ManagementWriter.Password = "", ""
+	path := nativeModelOwnerFixture(t)
+	require.NoError(t, c.loadNativeModelOwnerCredentials(path))
+	require.NotEmpty(t, c.ModelRoutePricing.Writer.Password)
+	require.NotEmpty(t, c.ChannelCredentials.ManagementWriter.Password)
+	require.Equal(t, DatabaseConfig{}, c.ChannelCredentials.Reader, "the dormant credential reader is not a serving management secret")
+	c.AIWorkbench = &AIWorkbenchConfig{Enabled: true, ConversationOnly: true, AllowedOrganizationIDs: []string{"local-bootstrap-org"}, Database: db("product_agent", "ai_workbench_runtime", 4)}
+	require.NoError(t, c.validate())
+	defs, err := c.modelRouteDefinitions()
+	require.NoError(t, err)
+	require.Empty(t, defs)
+	catalog, err := qualified.NewCatalog(defs)
+	require.NoError(t, err)
+	shared := &qualified.SharedCatalog{Catalog: catalog}
+	require.Empty(t, shared.ModelOperations("local-bootstrap-org"))
+	require.True(t, c.channelManagementEnabled())
+	require.False(t, c.needsChannelSecrets())
+	setup, err := c.platformTextSetupScopes()
+	require.NoError(t, err)
+	require.Len(t, setup, 2)
+	var opens int
+	secret, pool, err := openChannelCredentials(context.Background(), c, func(context.Context, DatabaseConfig) (*gorm.DB, error) {
+		opens++
+		return nil, nil
+	})
+	require.NoError(t, err)
+	require.Nil(t, secret)
+	require.Nil(t, pool)
+	require.Zero(t, opens, "preparation must not open an execution secret reader")
+	require.False(t, c.ProductAgent.Enabled)
+	require.False(t, c.AIWorkbench.ContentTasks)
+	require.Nil(t, c.AIWorkbench.CommerceDecision)
+	require.Empty(t, c.ModelRoutePricing.CommerceDecisionEvidence)
+	require.Nil(t, c.StoreCenter, "no store authorization is implied by model configuration")
+	c.ProductAgent.Enabled = true
+	require.Error(t, c.validate(), "creating a model owner does not qualify the execution consumer")
+	c.ProductAgent.Enabled = false
+	c.AIWorkbench.ConversationOnly = false
+	c.AIWorkbench.ContentTasks = true
+	c.AIWorkbench.CommerceDecision = &aiworkbench.CommerceGoalDeployment{}
+	require.Error(t, c.validate(), "an empty commerce deployment cannot enable execution")
+}
+
+func ptrLocalBusinessDB(db DatabaseConfig) *DatabaseConfig { return &db }
+
+func nativeModelOwnerFixture(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	path := filepath.Join(root, "credentials.json")
+	data, err := json.Marshal(map[string]string{"routeWriterPassword": strings.Repeat("a", 48), "credentialWriterPassword": strings.Repeat("b", 48), "protectionKey": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0600))
+	privatizeSyntheticTestFile(t, path)
+	return path
+}
+
+func TestNativeModelOwnerBundleRejectsInvalidOrUnrelatedSecrets(t *testing.T) {
+	_, err := DecodeConfigDocument([]byte(`{"nativeModelOwnerCredentials":"/unrelated/file"}`))
+	require.Error(t, err, "manifest may only opt into the fixed private mount, never provide a path")
+	_, err = DecodeConfigDocument([]byte(`{"nativeModelOwnerCredentials":true,"nativeModelOwnerCredentialsPath":"/unrelated/file"}`))
+	require.Error(t, err)
+	config := func() *Config {
+		return &Config{NativeModelOwnerCredentials: true, ModelRoutePricing: &ModelRoutePricingConfig{Writer: &DatabaseConfig{User: "model_route_config_writer"}}, ChannelCredentials: &ChannelCredentialsConfig{ManagementWriter: &DatabaseConfig{User: "title_credential_writer"}, ProtectionKeyID: "local-channel-v1"}}
+	}
+	check := func(t *testing.T, c *Config, path string) {
+		t.Helper()
+		before := *c.ChannelCredentials
+		writer := *c.ModelRoutePricing.Writer
+		management := *c.ChannelCredentials.ManagementWriter
+		require.EqualError(t, c.loadNativeModelOwnerCredentials(path), "native model owner credentials unavailable or invalid")
+		require.Equal(t, writer, *c.ModelRoutePricing.Writer)
+		require.Equal(t, management, *c.ChannelCredentials.ManagementWriter)
+		require.Equal(t, before, *c.ChannelCredentials)
+	}
+	path := nativeModelOwnerFixture(t)
+	valid, err := os.ReadFile(path)
+	require.NoError(t, err)
+	t.Run("missing", func(t *testing.T) { check(t, config(), filepath.Join(filepath.Dir(path), "missing.json")) })
+	t.Run("directory", func(t *testing.T) { check(t, config(), filepath.Dir(path)) })
+	t.Run("symlink", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "redirect.json")
+		if err := os.Symlink(path, link); err != nil {
+			t.Skip("OS does not permit creating a synthetic symlink")
+		}
+		check(t, config(), link)
+	})
+	for name, mutate := range map[string]func(*Config){
+		"embedded-secret": func(c *Config) { c.ChannelCredentials.ProtectionKey = "legacy-inline-secret" },
+		"wrong-owner":     func(c *Config) { c.ModelRoutePricing.Writer.User = "other_writer" },
+		"dormant-reader":  func(c *Config) { c.ChannelCredentials.Reader.User = "ai_channel_secret_reader" },
+	} {
+		t.Run(name, func(t *testing.T) { c := config(); mutate(c); check(t, c, path) })
+	}
+	for name, value := range map[string]string{
+		"missing-value":     `{}`,
+		"unrelated-field":   strings.TrimSuffix(string(valid), "}") + `,"sourceAccountDatabase":"synthetic"}`,
+		"duplicate-field":   strings.TrimSuffix(string(valid), "}") + `,"routeWriterPassword":"synthetic"}`,
+		"bad-key":           strings.Replace(string(valid), base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))), "invalid", 1),
+		"bad-type":          strings.Replace(string(valid), `"`+strings.Repeat("a", 48)+`"`, "1", 1),
+		"trailing-document": string(valid) + `{}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := nativeModelOwnerFixture(t)
+			require.NoError(t, os.WriteFile(bad, []byte(value), 0600))
+			check(t, config(), bad)
+		})
+	}
+	// Existing non-native environments need neither the new volume nor any
+	// replacement of the original configured secret fields.
+	legacy := config()
+	legacy.NativeModelOwnerCredentials = false
+	legacy.ChannelCredentials.ProtectionKey = "original-inline-secret"
+	require.NoError(t, legacy.loadNativeModelOwnerCredentials(filepath.Join(filepath.Dir(path), "missing.json")))
+	require.Equal(t, "original-inline-secret", legacy.ChannelCredentials.ProtectionKey)
+}

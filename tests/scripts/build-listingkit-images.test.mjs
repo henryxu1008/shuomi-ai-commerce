@@ -392,7 +392,7 @@ test('account acceptance fixture is built only for the opt-in acceptance target'
     'account-audit-ledger-schema-init', 'agent-configuration-schema-init', 'agent-customization-schema-init',
     'ai-workbench-schema-init', 'commercial-owner-schema-migrate', 'ecoservices-schema-init',
     'knowledge-schema-init', 'notification-center-schema-init',
-    'organization-membership-schema-init', 'product-acquisition-init', 'project-center-schema-init',
+    'organization-membership-schema-init', 'product-acquisition-init', 'product-agent-runtime-prepare', 'project-center-schema-init',
     'referral-schema-init', 'report-center-schema-init', 'source-account-registry-schema-init', 'store-center-schema-init',
   ]);
 
@@ -400,17 +400,20 @@ test('account acceptance fixture is built only for the opt-in acceptance target'
   assert.match(compose, /^  acceptance-fixture:\s+build: \{[^}]+target: acceptance \}\s+profiles: \[acceptance\]/m);
 });
 
-test('Research schema owner tool is opt-in', () => {
+test('Research schema owner is reused by fresh installation and standalone maintenance, never serving', () => {
   const { stages, closure } = accountComposeBuildGraph();
   const isolated = ['market-research-schema-builder', 'market-research-schema-tool'];
   for (const [name, { block }] of stages) {
-    if (isolated.includes(name)) continue;
+    if (isolated.includes(name) || name === 'schema-init') continue;
     assert.doesNotMatch(block, /market-research-schema-init/, name);
-    assert.ok([...closure(name)].every(dep => !isolated.includes(dep)), name);
+    if (!closure(name).has('schema-init')) assert.ok([...closure(name)].every(dep => !isolated.includes(dep)), name);
   }
   assert.deepEqual([...closure('market-research-schema-tool')].sort(), ['go-modules', ...isolated]);
   assert.match(stages.get(isolated[0]).block, /go build[^\n]+\/out\/market-research-schema-init \.\/cmd\/market-research-schema-init/);
   const tool = stages.get(isolated[1]).block;
   assert.match(tool, /COPY --from=market-research-schema-builder \/out\/market-research-schema-init \/usr\/local\/bin\/market-research-schema-init/);
   assert.match(tool, /ENTRYPOINT \["\/usr\/local\/bin\/market-research-schema-init"\]/);
+  assert.match(stages.get('schema-init').block, /COPY --from=market-research-schema-builder \/out\/market-research-schema-init \/usr\/local\/bin\/market-research-schema-init/);
+  assert.match(stages.get('go-builder').block, /go build[^\n]+\/out\/product-agent-runtime-prepare \.\/cmd\/product-agent-runtime-prepare/);
+  assert.ok(!closure('runtime').has('go-builder') && !closure('data-services-runtime').has('go-builder'));
 });

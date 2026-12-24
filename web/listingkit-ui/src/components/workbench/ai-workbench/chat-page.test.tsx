@@ -17,7 +17,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -29,7 +29,7 @@ vi.mock("@/lib/api/store-connection",async original=>({...await original<object>
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("../pod/collection-picker",()=>({CollectionPicker:({onSelect,disabled,isEligible}:{onSelect:(item:unknown)=>void;disabled:boolean;isEligible?:(item:{source:{kind:string;operationId?:string}})=>boolean})=>{const own={id:operationId,title:"Imported own product",source:{kind:"own",productKey:"product",version:"1",publicationId:operationId}},acquired={id:operationId,title:"采集商品",source:{kind:"acquisition",operationId,productKey:"product"}};return <>{(!isEligible||isEligible(own))&&<button disabled={disabled} onClick={()=>onSelect(own)}>选择我的商品</button>}{(!isEligible||isEligible(acquired))&&<button disabled={disabled} onClick={()=>onSelect(acquired)}>选择采集商品</button>}</>}}));
 vi.mock("./chat-listing-panel", () => ({ ChatListingPanel: () => <h2>商品刊登</h2> }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }), useSearchParams: () => fixture.search }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: fixture.push }), useSearchParams: () => fixture.search, usePathname: () => "/workbench/ai/chat/new" }));
 
 const conversationId = "550e8400-e29b-41d4-a716-446655440000";
 const scopeConfirmation = "a".repeat(64);
@@ -1172,6 +1172,7 @@ beforeEach(() => {
   fixture.context.roles = ["listingkit_operator"]; fixture.context.permissions = ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"];
   fixture.context.isSwitching = false;
   fixture.context.projectCenterAvailable = false;
+  fixture.context.marketResearchAvailable = false;
   fixture.projectRequest.mockReset();
   fixture.skillRequest.mockReset().mockResolvedValue({items:[]});
   fixture.context.aiWorkbenchAvailable = true;
@@ -1415,6 +1416,27 @@ it("allows conversation creation but does not offer planning while the model nee
   expect(screen.queryByRole("button", { name: "发送消息" })).toBeNull();
   expect(screen.queryByLabelText("需求")).toBeNull();
   expect(fixture.request.mock.calls.every(call => call[0].method !== "POST")).toBe(true);
+});
+
+it.each([true,false])("prepared business owners distinguish visible research from model execution (read access %s)",async allowed=>{
+  fixture.context.aiWorkbenchPlanningReadiness="UNAVAILABLE";
+  fixture.context.aiWorkbenchStoreRouteReadiness="UNAVAILABLE";
+  fixture.context.projectCenterAvailable=true;
+  fixture.context.marketResearchAvailable=true;
+  fixture.context.permissions.push("workbench.ai.credentials.manage");
+  if(allowed)fixture.context.permissions.push("workbench.project.read","workbench.collection.read");
+  fixture.request.mockImplementation(async ({route})=>route==="scope-options"?scopeOptions:{conversation,messages:[],proposals:[],before:""});
+  const view=render(<QueryClientProvider client={client}><ChatLanding/></QueryClientProvider>);
+  await screen.findByRole("heading",{name:"有什么想交给硕米？"});
+  await selectGeneralScope();
+  expect(screen.getByRole("button",{name:"新建会话"})).toBeEnabled();
+  expect(screen.getByRole("link",{name:"查看模型与服务"})).toHaveAttribute("href",expect.stringContaining("/workbench/account/organization/model-route-pricing?purpose=text&org=org-a"));
+  expect(!!screen.queryByText(/当前可使用项目中心和市场研究/)).toBe(allowed);
+  view.rerender(tree());
+  await screen.findByText("开始讨论");
+  expect(screen.queryByRole("button",{name:"发送消息"})).toBeNull();
+  expect(!!screen.queryByText(/当前可使用项目中心和市场研究/)).toBe(allowed);
+  expect(fixture.request.mock.calls.every(call=>call[0].method!=="POST")).toBe(true);
 });
 
 it.each(["AVAILABLE", "UNAVAILABLE"])("creates a real conversation with planning readiness %s", async readiness => {

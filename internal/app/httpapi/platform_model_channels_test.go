@@ -40,6 +40,36 @@ func TestPlatformChannelPriceWritesRequireTheSameNativeAuthorization(t *testing.
 	require.Equal(t, http.StatusServiceUnavailable, request("platform-org", "project"), "native maintainer reaches the pricing owner")
 }
 
+func TestPreparedLocalPlatformModelOwnerDoesNotGrantAuthority(t *testing.T) {
+	// The local installer uses the already bootstrapped organization, not a new
+	// platform privilege. The user's actual role/grant/member is still required.
+	const org, project = "local-bootstrap-org", "local-bootstrap-project"
+	p := &PlatformModelChannels{MaintainerOrganization: org, ProjectID: project}
+	identity := func() authidentity.AuthenticatedIdentity {
+		return authidentity.AuthenticatedIdentity{UserID: "operator", TenantID: org, HomeOrganizationID: org, EffectiveOrganizationID: org,
+			EffectiveMemberID: "original-grant", Roles: []string{"platform_admin"}, TokenExpiresAt: time.Now().Add(time.Minute),
+			OrganizationGrants: []authidentity.OrganizationGrant{{AuthorizationID: "original-grant", OrganizationID: org, ProjectID: project, Roles: []string{"platform_admin"}}}}
+	}
+	require.True(t, p.allows(identity()))
+	for name, mutate := range map[string]func(*authidentity.AuthenticatedIdentity){
+		"ordinary enterprise admin in same organization": func(i *authidentity.AuthenticatedIdentity) { i.Roles = []string{"listingkit_admin"} },
+		"other effective organization":                   func(i *authidentity.AuthenticatedIdentity) { i.EffectiveOrganizationID = "other" },
+		"other home organization":                        func(i *authidentity.AuthenticatedIdentity) { i.HomeOrganizationID = "other" },
+		"other project":                                  func(i *authidentity.AuthenticatedIdentity) { i.OrganizationGrants[0].ProjectID = "other" },
+		"changed member":                                 func(i *authidentity.AuthenticatedIdentity) { i.EffectiveMemberID = "new-grant" },
+		"revoked grant":                                  func(i *authidentity.AuthenticatedIdentity) { i.OrganizationGrants = nil },
+		"revoked grant role": func(i *authidentity.AuthenticatedIdentity) {
+			i.OrganizationGrants[0].Roles = []string{"listingkit_admin"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			i := identity()
+			mutate(&i)
+			require.False(t, p.allows(i))
+		})
+	}
+}
+
 func TestPlatformStoreRouteChoiceApprovalRequiresNativeMaintainer(t *testing.T) {
 	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)
 	require.NoError(t, err)

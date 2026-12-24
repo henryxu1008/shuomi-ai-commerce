@@ -6,6 +6,14 @@
 sh deployments/docker/start.sh start
 ```
 
+新空项目的原生模块安装会同时准备市场研究、项目中心、商品资料和原有模型配置 owner。
+本地平台模型配置使用已初始化的本地 IAM 组织、项目和原 `platform_admin` 当前成员授权；
+不会新增或授予 IAM 业务角色，也不会创建示例渠道、模型、价格、店铺或用途资格。没有配置模型时，研究和资料管理仍可使用，模型调用不启用。
+模型配置所需的管理凭据只由原生安装器写入独立私有卷，应用只读；后续清单合成与资格存储不能读取该卷。执行密钥读取角色此时不交给应用。
+`--chat` 仍保留原会话和历史合同；已登记的 v1 保留安装不会在启动时自动迁移。
+模型账号的登记与严格 Responses 经营用途资格、当前项目资料和目标渠道授权、任务级费用范围是不同的事实。
+在这些真实事实尚未接入原运行 owner 时，经营任务和 Shopify 草稿不得被当作已开放；详见[模型配置运行手册](../../docs/operations/runbooks/model-route-pricing.md)。
+
 这是全项目唯一日常业务启动入口。可将 `start` 换成 `check`（只离线检查配置，不验证镜像是否已下载）、`status` 或 `stop`（停止但保留数据）。四个短命令都会先核对私有发布镜像清单；缺失、未选全或误改服务配置时，不启动、停止或查询容器。宿主需有 Node.js 18+ 和支持 `config --no-env-resolution` 的 Docker Compose，无需 npm 安装。
 
 业务服务由一份 [`compose.yaml`](compose.yaml) 装配，不用手工排列模块文件。短信、个人/企业核验、Chatwoot、公开 CRL 和公网入口默认都不开；通过同一命令加[相应选项](../../docs/operations/docker/modules.md#optional-integrations)，例如 `sh deployments/docker/start.sh --sms-volume check`。其他模块的准备和授权边界见[账户与模块手册](../../docs/operations/docker/account-compose.md#daily-start)。有容器在运行不代表已授权调用模型、店铺或支付。

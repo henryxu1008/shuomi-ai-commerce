@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,139 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testing.T) {
+	jq, err := exec.LookPath("jq")
+	if err != nil {
+		t.Skip("jq is required for the actual native manifest filter")
+	}
+	raw, err := os.ReadFile("../deployments/docker/modules/native-modules-init.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, filter, ok := strings.Cut(string(raw), " def db(")
+	filter, _, ended := strings.Cut(filter, "\n ' /base/current-application.json")
+	if !ok || !ended {
+		t.Fatal("native manifest owner filter missing")
+	}
+	args := []string{"--arg", "appURL", "https://localhost:39862/capture/1688"}
+	for _, name := range []string{"nc", "ac", "pc", "rc", "tc", "pr", "token", "ak", "sk", "research", "review"} {
+		args = append(args, "--arg", name, "synthetic-"+name)
+	}
+	args = append(args, " def db("+filter)
+	c := exec.Command(jq, args...)
+	c.Stdin = strings.NewReader(`{"referrals":{"instanceID":"local-account-center-compose","signupOrganizationID":"actual-bootstrap-org"},"identity":{"projectID":"actual-project"},"productCollections":true,"dataServices":{},"storeCenter":{"enabled":true}}`)
+	out, err := c.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prepared struct {
+		NativeModelOwnerCredentials bool `json:"nativeModelOwnerCredentials"`
+		ProductAgent                struct {
+			Enabled                  bool `json:"enabled"`
+			Database, ReviewDatabase struct{ User, Database, Password string }
+		} `json:"productAgent"`
+		MarketResearch struct {
+			Database struct{ User, Database string }
+		} `json:"marketResearch"`
+		ModelRoutePricing struct {
+			Writer struct {
+				User, Database, Password string
+				MaxConnections           int
+			}
+			PlatformMaintainerOrganization     string
+			Bindings, CommerceDecisionEvidence []json.RawMessage
+		} `json:"modelRoutePricing"`
+		ChannelCredentials struct {
+			Reader, ManagementWriter struct {
+				User, Database, Password string
+				MaxConnections           int
+			}
+			ProtectionKey string
+		} `json:"channelCredentials"`
+		AIWorkbench, SupplyChain json.RawMessage
+	}
+	if err := json.Unmarshal(out, &prepared); err != nil {
+		t.Fatal(err)
+	}
+	if prepared.ProductAgent.Enabled || prepared.ProductAgent.Database.User != "product_agent_runtime" || prepared.ProductAgent.ReviewDatabase.User != "product_review_runtime" ||
+		prepared.MarketResearch.Database.User != "product_research_runtime" || prepared.MarketResearch.Database.Database != "product_acquisition" ||
+		!prepared.NativeModelOwnerCredentials || prepared.ModelRoutePricing.Writer.User != "model_route_config_writer" || prepared.ModelRoutePricing.Writer.MaxConnections != 2 || prepared.ModelRoutePricing.PlatformMaintainerOrganization != "actual-bootstrap-org" || prepared.ModelRoutePricing.Writer.Password != "" ||
+		prepared.ChannelCredentials.Reader.User != "" || prepared.ChannelCredentials.Reader.Password != "" || prepared.ChannelCredentials.ManagementWriter.User != "title_credential_writer" || prepared.ChannelCredentials.ManagementWriter.Password != "" ||
+		prepared.ChannelCredentials.ManagementWriter.MaxConnections != 2 || prepared.ChannelCredentials.ProtectionKey != "" ||
+		len(prepared.ModelRoutePricing.Bindings) != 0 || len(prepared.ModelRoutePricing.CommerceDecisionEvidence) != 0 || len(prepared.AIWorkbench) != 0 || len(prepared.SupplyChain) != 0 {
+		t.Fatal("fresh manifest must prepare only the existing owners and no model, store or task admission")
+	}
+	// The actual shipped secret-bundle filter contains only the three serving
+	// management values, never the dormant reader. It is separate from the
+	// shared manifest (which still carries its own qualification storage keys).
+	_, bundle, ok := strings.Cut(string(raw), " '{routeWriterPassword:")
+	bundle, _, ended = strings.Cut(bundle, "' > /model-private/credentials.json.tmp")
+	if !ok || !ended {
+		t.Fatal("native model credential bundle filter missing")
+	}
+	privateArgs := []string{"-n", "--arg", "routes", "synthetic-route-secret", "--arg", "credentials", "synthetic-credential-secret", "--arg", "protection", "synthetic-protection-secret", "{routeWriterPassword:" + bundle}
+	secret, err := exec.Command(jq, privateArgs...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]string
+	if json.Unmarshal(secret, &values) != nil || len(values) != 3 || values["routeWriterPassword"] != "synthetic-route-secret" || values["credentialWriterPassword"] != "synthetic-credential-secret" || values["protectionKey"] != "synthetic-protection-secret" {
+		t.Fatal("native model credentials must contain only the three management facts")
+	}
+	for _, value := range values {
+		if strings.Contains(string(out), value) {
+			t.Fatal("model secret leaked into shared manifest")
+		}
+	}
+	if !strings.Contains(string(out), "synthetic-ak") || !strings.Contains(string(out), "synthetic-sk") {
+		t.Fatal("qualification storage lost its original access keys")
+	}
+}
+
+func TestNativeV1RetainedDoesNotReenterFreshBusinessInstallation(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is required for the shipped installer")
+	}
+	raw, err := os.ReadFile("../deployments/docker/modules/native-modules-init.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := strings.NewReplacer("/usr/local/lib/account-compose/deployment-origins.sh", "./origins.sh", "/state/", "./state/", "/runtime/", "./runtime/", "/qualification-storage-secret/", "./qualification/", "\r\n", "\n").Replace(string(raw))
+	root := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const manifest = `{"productAgent":{"enabled":false},"original":"retained-v1"}`
+	write("installer", script)
+	write("origins.sh", "account_resolve_origins() { :; }\n")
+	write("state/.complete", "native-modules-v1\n")
+	write("runtime/current-application.json", manifest)
+	write("qualification/root-password", "synthetic-retained-secret")
+	// No base, DB credentials or owner secret files are provided. A fresh
+	// install (or any attempt to run its database steps) must fail in this fixture.
+	c := exec.Command(sh, "installer")
+	c.Dir = root
+	c.Env = append(os.Environ(), "ACCOUNT_NATIVE_MODULES_ENABLED=1", "ACCOUNT_APPLICATION_PORT=39862")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("retained native startup must remain read-only: %v %s", err, out)
+	}
+	after, err := os.ReadFile(filepath.Join(root, "runtime/current-application.json"))
+	if err != nil || string(after) != manifest {
+		t.Fatal("retained v1 manifest changed")
+	}
+	if _, err := os.Stat(filepath.Join(root, "state/.started")); !os.IsNotExist(err) {
+		t.Fatal("retained startup reentered initialization")
+	}
+}
 
 func TestSetupConsumedInstallersDoNotPassPasswordsInArguments(t *testing.T) {
 	for _, name := range []string{"database/business-db-init.sh", "modules/native-modules-init.sh", "modules/retained-module-init.sh", "modules/product-module-init.sh", "modules/private-storage-init.sh"} {

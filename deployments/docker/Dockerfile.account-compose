@@ -39,6 +39,7 @@ COPY cmd/organization-membership-schema-init ./cmd/organization-membership-schem
 COPY cmd/source-account-registry-schema-init ./cmd/source-account-registry-schema-init
 COPY cmd/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate
 COPY cmd/product-acquisition-init ./cmd/product-acquisition-init
+COPY cmd/product-agent-runtime-prepare ./cmd/product-agent-runtime-prepare
 COPY internal ./internal
 
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -57,7 +58,17 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/organization-membership-schema-init ./cmd/organization-membership-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/source-account-registry-schema-init ./cmd/source-account-registry-schema-init && \
     CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/commercial-owner-schema-migrate ./cmd/commercial-owner-schema-migrate && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-acquisition-init ./cmd/product-acquisition-init && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/product-agent-runtime-prepare ./cmd/product-agent-runtime-prepare
+
+# Reuse the Research owner in fresh installs and standalone maintenance;
+# never include schema tooling in serving images.
+FROM go-modules AS market-research-schema-builder
+COPY cmd/market-research-schema-init ./cmd/market-research-schema-init
+COPY internal ./internal
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/market-research-schema-init ./cmd/market-research-schema-init
 
 FROM alpine:3.22 AS runtime
 RUN apk add --no-cache ca-certificates tzdata
@@ -94,6 +105,8 @@ COPY --from=go-builder /out/referral-schema-init /usr/local/bin/referral-schema-
 COPY --from=go-builder /out/organization-membership-schema-init /usr/local/bin/organization-membership-schema-init
 COPY --from=go-builder /out/source-account-registry-schema-init /usr/local/bin/source-account-registry-schema-init
 COPY --from=go-builder /out/product-acquisition-init /usr/local/bin/product-acquisition-init
+COPY --from=go-builder /out/product-agent-runtime-prepare /usr/local/bin/product-agent-runtime-prepare
+COPY --from=market-research-schema-builder /out/market-research-schema-init /usr/local/bin/market-research-schema-init
 COPY --chmod=0755 deployments/docker/modules/product-module-init.sh /usr/local/bin/data-services-init
 COPY --from=go-builder /out/commercial-owner-schema-migrate /usr/local/bin/commercial-owner-schema-migrate
 COPY --chmod=0755 deployments/docker/database/init.sh /usr/local/bin/account-schema-init
@@ -125,14 +138,7 @@ RUN apk add --no-cache ca-certificates
 COPY --from=account-acceptance-builder /out/account-acceptance-fixture /usr/local/bin/account-acceptance-fixture
 ENTRYPOINT ["/usr/local/bin/account-acceptance-fixture"]
 
-# Opt-in Research owner tool; never built for normal schema initialization.
-FROM go-modules AS market-research-schema-builder
-COPY cmd/market-research-schema-init ./cmd/market-research-schema-init
-COPY internal ./internal
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/market-research-schema-init ./cmd/market-research-schema-init
-
+# Standalone Research owner tool for explicitly authorized maintenance.
 FROM alpine:3.22 AS market-research-schema-tool
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=market-research-schema-builder /out/market-research-schema-init /usr/local/bin/market-research-schema-init
