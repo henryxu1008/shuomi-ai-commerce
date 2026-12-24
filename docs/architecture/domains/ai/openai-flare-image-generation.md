@@ -322,7 +322,7 @@ UI/IA 继续遵循[当前 Figma Authority](../../../product/final-ui-ia-authorit
 | 统一算费 | `aicapability.OfficialModelTariff` / `OfficialModelBilling`；`imageagent.ImageBilling` 为同类型别名 | 传完整 `UsageBound` 和证据版本；预留 R 和实际 A 都消费同一冻结 tariff/FX，不设 PointsPerImage。 |
 | 原报价、intent 与发起 | `imageagent` 原 generation metadata、quote/intent、run budget 和 slot effect | R 必须与原 Billing 一致；校验已选企业配置、协议、credential/config 摘要及全部预算。保留结构可比较和值语义，不新增 current/permit/账本。 |
 | worker 装配 | `app/worker/imageagent.generationProviderFactory` | `resolve` 和 `prepare` 显式增加准确 OpenAI 官方直连分支；当前 Bailian/GRSAI 分支不能兜底接收 Flare。 |
-| 请求与来源 | 当前 `ai.RouteBoundImageEditor`、`integration/openai.SourceImageAdapter` 和原 artwork executor | 沿原认证配置/HTTP 能力补有界直连 codec 和 raw observer；准确来源读取、排序/摘要和原使用授权不变。原 source-edit 的型号白名单和 quality 消费也需显式接线。 |
+| 请求与来源 | 当前 `imagecontract.RouteBoundImageEditor`、`integration/openai.SourceImageAdapter` 和原 artwork executor | 沿原认证配置/HTTP 能力补有界直连 codec 和 raw observer；准确来源读取、排序/摘要和原使用授权不变。原 source-edit 的型号白名单和 quality 消费也需显式接线。 |
 | 实际 usage/结果证据 | `einomodel.ObserveOfficialOpenAIImageUsage`、原 `GenerationSuccess` / slot fact | 原始有界响应在字段存在性仍可区分时映射；使用原观察回调先记录已发生用量、结果摘要及恢复材料，不只返回图片或整数 totals。 |
 | 唯一扣点/素材发布 | 原 `orgresource` 预留/结算事务，原 staging/publication/人工批准 | 按 R/A 原键只结算一次；素材保存在原 owner，失败走原恢复入口，不引入另一套 invocation 或付费重试 owner。 |
 
