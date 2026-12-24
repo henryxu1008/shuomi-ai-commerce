@@ -7,8 +7,9 @@ test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE!=="1"||process.env.AUTH_SECRET!==s
 
 const legacyCases=["success","lost","offline","unavailable","wrong-owner","voice-scope"] as const;
 const generalCases=["success","lost","offline","unavailable"] as const;
-const cases=[...legacyCases.map(mode=>({mode,general:false})),...generalCases.map(mode=>({mode,general:true}))];
-for(const {mode,general} of cases)test("first plain send uses its original conversation: "+mode+(general?" (general)":"") ,async({page,context,baseURL},info)=>{
+const cases=[...legacyCases.map(mode=>({mode,general:false,migration:false})),...generalCases.map(mode=>({mode,general:true,migration:false})),
+ {mode:"success" as const,general:true,migration:true}];
+for(const {mode,general,migration} of cases)test("first plain send uses its original conversation: "+mode+(migration?" (general migration)":general?" (general)":""),async({page,context,baseURL},info)=>{
  const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic-first-send",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,
@@ -36,7 +37,7 @@ for(const {mode,general} of cases)test("first plain send uses its original conve
   assistantMessageId:"33333333-3333-4333-8333-333333333333"};
  let creates=0,reads=0,lookup=0,createKey="",accepted=false,available=mode!=="unavailable";
  const seen:{key:string;content:string}[]=[];
- let postedText=inputText,organization="org";
+ let postedText=inputText,organization="org",generalActive=general&&!migration;
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),p=url.pathname;
   if(url.origin!==origin)return route.abort();
@@ -51,7 +52,7 @@ for(const {mode,general} of cases)test("first plain send uses its original conve
     selectionRequired:false,aiWorkbenchAvailable:true,
     // Preserve the original product cases; the general Chat contract has
     // no product-execution kind.
-    ...(general?{aiWorkbenchGeneralComposeAvailable:true}:{aiWorkbenchExecutionKind:"product.content.localize"}),
+    ...(generalActive?{aiWorkbenchGeneralComposeAvailable:true}:{aiWorkbenchExecutionKind:"product.content.localize"}),
     aiWorkbenchChatTurnsReady:false,
     aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",
     organizations:(mode==="voice-scope"?["org","other-org"]:["org"]).map(id=>({id,name:id==="org"?"原合成企业":"第二合成企业",
@@ -95,6 +96,47 @@ for(const {mode,general} of cases)test("first plain send uses its original conve
  const voice=page.getByRole("button",{name:"开始语音输入",exact:true});
  await page.goto("/workbench/ai/chat/new");
  await expect(input).toBeEnabled({timeout:30000});
+ const oldImage={
+  pointer:"77777777-7777-4777-8777-777777777777",
+  caption:inputText,
+  png:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  textKey:'ai-workbench:compose:["user","org","general"]',
+  pointerKey:'chat-image-draft:["user","org","member","new:general"]',
+  skillKey:'chat-library-choice:["user","org","/workbench/ai/chat/new"]',
+ };
+ if(migration){
+  await page.evaluate(async o=>{
+   sessionStorage.setItem(o.textKey,o.caption);
+   sessionStorage.setItem(o.pointerKey,o.pointer);
+   sessionStorage.setItem(o.skillKey,"/workbench/agents/skills/official/use?"+new URLSearchParams({
+    skill_actor:"user",skill_org:"org",skill_target:"product-image",skill_id:"88888888-8888-4888-8888-888888888888",
+    skill_version:"1",skill_digest:"a".repeat(64),skill_chat:"/workbench/ai/chat/new"}));
+   await new Promise<void>((resolve,reject)=>{
+    const open=indexedDB.open("shuomi-chat-images",1);
+    open.onupgradeneeded=()=>open.result.createObjectStore("drafts");
+    open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+     const db=open.result,tx=db.transaction("drafts","readwrite");
+     tx.objectStore("drafts").put({pictures:[new Blob([Uint8Array.from(atob(o.png),c=>c.charCodeAt(0))],{type:"image/png"})]},
+       JSON.stringify(["user","org","member",o.pointer]));
+     tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+   });
+  },oldImage);
+  await page.reload();
+  await expect(input).toHaveValue(oldImage.caption);
+  generalActive=true;
+  await page.reload();
+  const clear=page.getByRole("button",{name:"取消原技能选择",exact:true});
+  await expect(clear).toBeVisible();
+  await expect(input).toHaveValue("");
+  await input.fill(inputText);
+  await expect(page.getByRole("button",{name:"开始对话",exact:true})).toBeDisabled();
+  expect(creates).toBe(0);expect(seen).toHaveLength(0);
+  await clear.click();
+  await expect(clear).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"开始对话",exact:true})).toBeEnabled();
+ }
  await input.fill(inputText);
  const originalNavigationX=(await navigation.boundingBox())?.x;
  if(mode==="success"){
@@ -187,6 +229,27 @@ for(const {mode,general} of cases)test("first plain send uses its original conve
   await switchTo("原合成企业");
   await expect(input).toHaveValue("");
   expect(await page.evaluate(()=>JSON.stringify({...sessionStorage}))).not.toContain("旧企业不应收到这段听写");
+ }
+ if(migration){
+  // The new message deliberately uses identical text: only the general-text
+  // slot may be cleared, not the old caption or its paired IndexedDB blob.
+  const stored=await page.evaluate(async o=>{
+   const image=await new Promise<Blob>((resolve,reject)=>{
+    const open=indexedDB.open("shuomi-chat-images",1);open.onerror=()=>reject(open.error);
+    open.onsuccess=()=>{
+     const db=open.result,tx=db.transaction("drafts","readonly");
+     const get=tx.objectStore("drafts").get(JSON.stringify(["user","org","member",o.pointer]));
+     get.onsuccess=()=>resolve(get.result.pictures[0]);get.onerror=()=>reject(get.error);
+     tx.oncomplete=()=>db.close();
+    };
+   });
+   return {caption:sessionStorage.getItem(o.textKey),pointer:sessionStorage.getItem(o.pointerKey),
+    skill:sessionStorage.getItem(o.skillKey),png:btoa(String.fromCharCode(...new Uint8Array(await image.arrayBuffer())))};
+  },oldImage);
+  expect(stored).toEqual({caption:oldImage.caption,pointer:oldImage.pointer,skill:null,png:oldImage.png});
+  generalActive=false;
+  await page.goto("/workbench/ai/chat/new");
+  await expect(input).toHaveValue(oldImage.caption);
  }
  expect(creates).toBe(1);expect(seen).toHaveLength(mode==="offline"?2:1);
  expect(lookup).toBe(mode==="lost"||mode==="offline"?1:0);
