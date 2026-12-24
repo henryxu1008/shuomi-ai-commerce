@@ -76,6 +76,9 @@ func (p *TextTests) resolveOwnedGRSaiImage(ctx context.Context, m credential.Met
 }
 
 func (s *PlatformChannels) ownedAccount(reg credential.Registration, m credential.Metadata, now time.Time) bool {
+	if s.OwnedCommerceActionEnabled(m.OrganizationID) && reg.Template == credential.OfficialMiniTemplate && m.OwnedTextAccount() && m.Provider == "openai" && reg.Revision > 0 && reg.Matches(m) {
+		return true
+	}
 	if reg.Template == credential.GRSaiImageTemplate {
 		return reg.Revision > 0 && m.OwnedGRSaiImageAccount() && reg.Matches(m) && s.CanRegisterOwnedGRSaiImage(m.OrganizationID)
 	}
@@ -106,7 +109,7 @@ type ownedTextAccount struct {
 
 func (s *PlatformChannels) readOwnedAccount(ctx context.Context, org, conn string) (ownedTextAccount, error) {
 	var a ownedTextAccount
-	if org == "" || org != s.OwnedTextOrganization() || !credential.IsRegisteredConnection(conn) || s.Reader == nil || s.Catalog == nil || s.Catalog.Managed == nil {
+	if org == "" || org != s.OwnedTextOrganization() && !s.OwnedCommerceActionEnabled(org) || !credential.IsRegisteredConnection(conn) || s.Reader == nil || s.Catalog == nil || s.Catalog.Managed == nil {
 		return a, d.ErrNeedsConfiguration
 	}
 	owner := s.Catalog.Managed
@@ -157,19 +160,22 @@ func (s *PlatformChannels) ownedTextTarget(ctx context.Context, org, conn, model
 
 type OwnedTextModel struct {
 	d.EnterpriseBailianModelDraft
-	Ready     bool     `json:"ready"`
-	Abilities []string `json:"abilities,omitempty"`
+	Ready                  bool     `json:"ready"`
+	Abilities              []string `json:"abilities,omitempty"`
+	CommerceActionVerified bool     `json:"commerceActionVerified,omitempty"`
 }
 type OwnedTextProvider struct {
 	*PlatformTextProvider
-	Revision    string           `json:"revision"`
-	CanRegister bool             `json:"canRegister"`
-	Models      []OwnedTextModel `json:"models"`
+	Revision               string           `json:"revision"`
+	CanRegister            bool             `json:"canRegister"`
+	Models                 []OwnedTextModel `json:"models"`
+	CommerceActionTestOnly bool             `json:"commerceActionTestOnly,omitempty"`
 }
 
 func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, rows []credential.ManagedConnection) (map[string]OwnedTextProvider, error) {
 	providers := map[string]OwnedTextProvider{}
-	if org == "" || org != s.OwnedTextOrganization() {
+	commerceOnly := s.OwnedCommerceActionEnabled(org) && org != s.OwnedTextOrganization()
+	if org == "" || org != s.OwnedTextOrganization() && !commerceOnly {
 		return providers, nil
 	}
 	for _, row := range rows {
@@ -186,9 +192,23 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 		if a.meta.Revision != row.Revision || a.registration != *row.Registration {
 			return nil, d.ErrConflict
 		}
-		v := OwnedTextProvider{PlatformTextProvider: describeTextAccount(a.meta), Revision: a.revision, CanRegister: len(a.drafts.Models) < d.EnterpriseBailianModelDraftLimit, Models: []OwnedTextModel{}}
+		v := OwnedTextProvider{PlatformTextProvider: describeTextAccount(a.meta), Revision: a.revision, CanRegister: len(a.drafts.Models) < d.EnterpriseBailianModelDraftLimit, Models: []OwnedTextModel{}, CommerceActionTestOnly: commerceOnly}
 		models := make([]categoryModel, 0, len(a.drafts.Models))
 		for _, m := range a.drafts.Models {
+			if commerceOnly {
+				proof, err := s.OwnedCommerceActionProof(ctx, org, row.ConnectionID, m.Model)
+				if err != nil {
+					return nil, err
+				}
+				// An eligible strict test is not normal-chat readiness or a
+				// certified capacity. No existing media/ordinary test is opened.
+				row := OwnedTextModel{EnterpriseBailianModelDraft: m, CommerceActionVerified: proof != ""}
+				if row.CommerceActionVerified {
+					row.Abilities = []string{"text"}
+				}
+				v.Models = append(v.Models, row)
+				continue
+			}
 			target := a.target(m)
 			_, err := s.TextTests.ownedProof(ctx, target)
 			if err != nil && !errors.Is(err, d.ErrNotFound) {
@@ -197,9 +217,11 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 			models = append(models, categoryModel{target: target, text: err == nil})
 			v.Models = append(v.Models, OwnedTextModel{EnterpriseBailianModelDraft: m, Ready: err == nil})
 		}
-		categories := s.modelCategories(ctx, models)
-		for i := range v.Models {
-			v.Models[i].Abilities = categories[v.Models[i].Model]
+		if !commerceOnly {
+			categories := s.modelCategories(ctx, models)
+			for i := range v.Models {
+				v.Models[i].Abilities = categories[v.Models[i].Model]
+			}
 		}
 		providers[row.ConnectionID] = v
 	}
@@ -207,12 +229,15 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 }
 func (s *PlatformChannels) OwnedTextDraft(ctx context.Context, org, actor, member, conn, key string, in *EnterpriseBailianDraftInput, allow func(context.Context) error, selected func() bool) (d.EnterpriseBailianModelDraft, error) {
 	var zero d.EnterpriseBailianModelDraft
-	if allow == nil || allow(ctx) != nil || org == "" || org != s.OwnedTextOrganization() || s.Writer == nil || !credential.IsRegisteredConnection(conn) {
+	if allow == nil || allow(ctx) != nil || org == "" || org != s.OwnedTextOrganization() && !s.OwnedCommerceActionEnabled(org) || s.Writer == nil || !credential.IsRegisteredConnection(conn) {
 		return zero, ErrModelQueryForbidden
 	}
 	if in == nil {
 		reg, e := s.Catalog.Managed.Registrations.Registration(ctx, org, conn)
 		if e != nil || reg.OrganizationID != org || reg.ConnectionID != conn {
+			return zero, d.ErrNotFound
+		}
+		if org != s.OwnedTextOrganization() && reg.Template != credential.OfficialMiniTemplate {
 			return zero, d.ErrNotFound
 		}
 		scope := d.OwnedTextDraftScope(org, conn, reg.Template)

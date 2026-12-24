@@ -392,6 +392,22 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		return result, nil
 	}
 	cat := result.Rows[0].Category
+	if p == string(ai.OperationCommerceGoalDecision) {
+		if catalog, ok := s.Catalog.(interface {
+			PendingCommerceActionOptions(context.Context, string) ([]ModelOption, error)
+		}); ok {
+			pending, err := catalog.PendingCommerceActionOptions(ctx, org)
+			if err != nil {
+				return result, err
+			}
+			for _, option := range pending {
+				if option.Ready || option.Quote != "" || option.BillingMode != "" || option.Price != nil || option.Category != ModelCategoryText || option.Source != "enterprise" || !validReference(option.Reference) || !ValidFact(option.Model, 128) || (option.Reason != "MODEL_EVIDENCE_MISSING" && option.Reason != "MODEL_CAPACITY_MISSING") {
+					return result, ErrInvalid
+				}
+				result.Options = append(result.Options, option)
+			}
+		}
+	}
 	if c, ok := s.Catalog.(chatVisionCatalog); ok && p == string(ai.OperationAIWorkbenchChatImages) {
 		rows, err := c.ChatVisionChoices(ctx, org)
 		if err != nil {

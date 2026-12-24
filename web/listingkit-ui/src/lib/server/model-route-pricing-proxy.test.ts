@@ -2,6 +2,29 @@ import {readFileSync} from "node:fs";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {proxyModelRoutePricing} from "./model-route-pricing-proxy";
 
+it("keeps strict commerce action tests in the existing enterprise test owner",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="future-business-model",key="70c77e2d-929d-4afb-87fc-23962790c619",ability="commerce-action-v1";
+ const headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"},target={connectionId,model,modelVersion:"v1",credentialRevision:"2",ability};
+ const offer={modelVersion:"v1",id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()};
+ const body={model,modelVersion:"v1",credentialRevision:"2",ability,expectedMemberId:"m",offerId:offer.id,quoteToken:offer.quoteToken};
+ const context={organizationId:"org-a",actorId:"maintainer",memberId:"m"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const path=(family:string)=>"/"+family+"/"+connectionId+"/text-test";
+ const get=(family:string,receipt=false)=>proxyModelRoutePricing(request(undefined,headers,path(family)+"?model="+model+"&"+(receipt?"requestKey":"offerKey")+"="+key+"&ability="+ability,"GET"),"token","maintainer");
+ const post=(family:string)=>proxyModelRoutePricing(request(body,headers,path(family)),"token","maintainer");
+ expect((await get("platform-channels")).status).toBe(400);
+ expect((await post("platform-channels")).status).toBe(400);
+ expect(fetch).not.toHaveBeenCalled();
+ fetch.mockResolvedValueOnce(Response.json({...context,result:{...target,status:"ready",offer}}));
+ expect((await get("managed-channels")).status).toBe(200);
+ const known={...target,status:"failed",reason:"probe_reply_unverified",currency:"USD",costMicros:30,usage:{input:24,output:6,total:30}};
+ fetch.mockResolvedValueOnce(Response.json({...context,requestKey:key,result:known}));
+ expect((await post("managed-channels")).status).toBe(200);
+ fetch.mockResolvedValueOnce(Response.json({...context,requestKey:key,result:{...target,status:"unknown",reason:"probe_usage_unverified"}}));
+ expect((await get("managed-channels",true)).status).toBe(200);
+ expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 it.each(["platform-channels","managed-channels"])("binds %s media offers and results to a specific capability",async family=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model="new-image-model",key="70c77e2d-929d-4afb-87fc-23962790c619";
  const path="/"+family+"/"+connectionId+"/text-test", headers={"Idempotency-Key":key,"X-Expected-Member-ID":"m"};

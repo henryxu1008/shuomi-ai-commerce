@@ -45,6 +45,7 @@ type TextTestAccount struct {
 	CredentialRevision int64  `json:"credentialRevision"`
 }
 type TextTests struct {
+	ownedCommerceProject string // current application IAM project; not a tenant/model allowlist
 	directories          sync.Map
 	presetTransport      http.RoundTripper
 	ownedPresetTransport http.RoundTripper
@@ -91,6 +92,43 @@ func NewTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secr
 	if !cfg.Valid() || ledger == nil || secrets == nil || transport == nil || publicDocs == nil {
 		return nil, d.ErrInvalid
 	}
+	return newTextTests(cfg, ledger, secrets, transport, publicDocs)
+}
+
+// NewOwnedCommerceActionTests activates only the strict enterprise protocol
+// test on the existing receipt/claim owner. It does not open any historical
+// fixed-account pilot or qualify normal text, other providers or business runs.
+func NewOwnedCommerceActionTests(project string, ledger *store.GormInvocationRecorder, secrets credential.SecretReader, transport, publicDocs http.RoundTripper) (*TextTests, error) {
+	if ledger == nil || secrets == nil || transport == nil || publicDocs == nil {
+		return nil, d.ErrInvalid
+	}
+	p, err := newTextTests(TextTestConfig{}, ledger, secrets, transport, publicDocs)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.EnableOwnedCommerceActionTests(project); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// EnableOwnedCommerceActionTests is used only when composing the existing
+// model-test owner, before serving requests. It is not an organization/model
+// enrollment record and does not alter ordinary-test or execution policy.
+func (p *TextTests) EnableOwnedCommerceActionTests(project string) error {
+	if p == nil || !d.ValidFact(project, 128) || p.ownedCommerceProject != "" {
+		return d.ErrInvalid
+	}
+	if _, ok := p.secrets.(interface {
+		ResolveOwnedText(context.Context, credential.Metadata) (credential.Secret, error)
+	}); !ok {
+		return d.ErrInvalid
+	}
+	p.ownedCommerceProject = project
+	return nil
+}
+
+func newTextTests(cfg TextTestConfig, ledger *store.GormInvocationRecorder, secrets credential.SecretReader, transport, publicDocs http.RoundTripper) (*TextTests, error) {
 	signer, err := NewFixedMiniQuoteSigner(time.Minute)
 	if err != nil {
 		return nil, err
@@ -287,6 +325,9 @@ func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observati
 }
 
 func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observation, op PlatformOpenAITextProbeOperator, owned bool) (textTestQuote, string) {
+	if t.ability == ai.CommerceActionTestAbility {
+		return p.commerceActionQuote(t, key, rate, op, owned)
+	}
 	cfg, m := p.cfg, t.meta
 	version := ai.TextTestVersion
 	base := m.BaseURL
@@ -425,7 +466,11 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 
 func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key, ability string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool, owned bool) (TextTestView, error) {
 	var v TextTestView
+	strictAction := ability == ai.CommerceActionTestAbility
 	allowed := func(c context.Context) bool {
+		if strictAction {
+			return owned && s.ownedCommerceTestActor(c, op, authorize)
+		}
 		if owned {
 			return s.ownedTestActor(c, op, authorize)
 		}
@@ -441,7 +486,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	if !owned && op != p.cfg.Operator {
 		return v, ErrModelQueryForbidden
 	}
-	if ability != "" && !ValidMediaAbility(ability) || !ai.ValidOpenAIResponsesRequestKey(key) || !credential.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(model) || in != nil && (receipt || in.Model != model) {
+	if ability != "" && !ValidMediaAbility(ability) && !strictAction || !ai.ValidOpenAIResponsesRequestKey(key) || !credential.IsRegisteredConnection(conn) || !ai.ValidRegisteredPlatformTextModel(model) || in != nil && (receipt || in.Model != model) {
 		return v, d.ErrInvalid
 	}
 	read := func(c context.Context) (TextTestView, bool, error) {
@@ -454,6 +499,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return old, err
 	}
 	target := func(c context.Context) (textTestTarget, error) {
+		if strictAction {
+			return s.ownedCommerceActionTarget(c, op.Organization, conn, model)
+		}
 		return s.abilityTarget(c, op.Organization, conn, model, ability, owned)
 	}
 	eligible := func(t textTestTarget) string {
@@ -461,7 +509,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		if !owned {
 			return p.eligible(t, now)
 		}
-		if t.meta.OrganizationID != op.Organization || t.meta.ConnectionID != conn || t.model != model || !t.meta.Enabled || !t.meta.KeyPresent || t.meta != t.meta.WithIdentity() || now.Before(p.cfg.From) || !now.Before(p.cfg.Until) {
+		if t.meta.OrganizationID != op.Organization || t.meta.ConnectionID != conn || t.model != model || !t.meta.Enabled || !t.meta.KeyPresent || t.meta != t.meta.WithIdentity() || !strictAction && (now.Before(p.cfg.From) || !now.Before(p.cfg.Until)) {
 			return "not-configured"
 		}
 		return ""
@@ -494,8 +542,14 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return err == nil && live == t && eligible(live) == ""
 	}
 	var rate testrates.Observation
+	rateAbility := ability
+	if strictAction {
+		// Reuse the official text tariff. This fact proves price applicability,
+		// not context capacity or a strict protocol capability.
+		rateAbility = ""
+	}
 	if in == nil {
-		observation, why := p.rates.ResolveAbility(ctx, t.meta.Provider, model, ability, liveTarget)
+		observation, why := p.rates.ResolveAbility(ctx, t.meta.Provider, model, rateAbility, liveTarget)
 		if why != "" {
 			v.Reason = why
 			return v, nil
@@ -511,7 +565,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		}
 	} else {
 		// POST, including a replay after restart, must never fetch a new price.
-		cached, ok := p.rates.CurrentAbility(t.meta.Provider, model, ability, time.Now().UTC())
+		cached, ok := p.rates.CurrentAbility(t.meta.Provider, model, rateAbility, time.Now().UTC())
 		if !ok {
 			v.Reason = "price-expired"
 			return v, nil
@@ -526,6 +580,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	now := time.Now().UTC()
 	if in == nil {
 		upper := p.cfg.Until
+		if strictAction {
+			upper = rate.Until
+		}
 		if !rate.ValidBefore.IsZero() && rate.ValidBefore.Before(upper) {
 			upper = rate.ValidBefore
 		}
@@ -559,7 +616,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 			return false
 		}
 		at := time.Now().UTC()
-		currentRate, ok := p.rates.CurrentAbility(t.meta.Provider, model, ability, at)
+		currentRate, ok := p.rates.CurrentAbility(t.meta.Provider, model, rateAbility, at)
 		return ok && currentRate == rate && at.Before(expiry)
 	}
 	e := &ai.TextTestEvidence{VisionSnapshot: t.visionSnapshot(rate), Ability: ability, ImageMicros: rate.ImageMicros, Project: op.Project, RequestKey: key, OfferID: q.id, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Expires: expiry, InputMicros: q.price.Input, OutputMicros: q.price.Output, CachedMicros: q.price.Cached, WorstMicros: q.worst}
@@ -582,6 +639,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		fact.InvocationID = ai.OwnedTextTestInvocationID(op.Organization, key)
 		fact.PlatformVerification.Account = ai.OwnedTextTestAccount(op.Organization, t.meta.Provider)
 		e.Owned = ownedTestEvidence(t, rate)
+		if strictAction {
+			fact.PolicyVersion = ai.OwnedCommerceActionTestPolicy
+		}
 	}
 	claimed, err := p.ledger.ClaimTextTest(ctx, fact, current)
 	if !claimed || err != nil {
@@ -661,6 +721,8 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 		var err error
 		if e.Owned != nil && t.presetImage() && t.meta.Provider == "grsai" {
 			secret, err = p.resolveOwnedGRSaiImage(ctx, t.meta)
+		} else if t.ability == ai.CommerceActionTestAbility {
+			secret, err = p.resolveOwnedCommerceAction(ctx, t.meta)
 		} else if e.Owned != nil {
 			secret, err = p.resolveOwned(ctx, t.meta)
 		} else {

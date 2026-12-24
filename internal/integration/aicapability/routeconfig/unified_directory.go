@@ -65,13 +65,16 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.HasMore = new(bool)
 	}
 	p := s.TextTests
+	// Do not replace the original pilot's directory/provider admission when
+	// both startup owners are present. The dynamic owner adds new tenants.
+	commerceOwned := owned && op.Organization != s.OwnedTextOrganization() && s.OwnedCommerceActionEnabled(op.Organization)
 	tenant := credential.PlatformOwner
 	if owned {
 		tenant = op.Organization
 	}
 	allowed := func(c context.Context) bool {
 		if owned {
-			return s.ownedTestActor(c, op, authorize)
+			return s.ownedTestActor(c, op, authorize) || commerceOwned && s.ownedCommerceTestActor(c, op, authorize)
 		}
 		return p != nil && s.PresetEnterpriseOrganization() != "" && op == p.cfg.Operator && s.openAIProbeActor(op, authorize, c)
 	}
@@ -84,6 +87,9 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	owner := s.Catalog.Managed
 	reg, e := owner.Registrations.Registration(ctx, tenant, conn)
 	if e != nil || reg.ConnectionID != conn || reg.OrganizationID != tenant || reg.Revision <= 0 {
+		return result, credential.ErrConflict
+	}
+	if commerceOwned && reg.Template != credential.OfficialMiniTemplate {
 		return result, credential.ErrConflict
 	}
 	m, e := owner.Metadata.Metadata(ctx, tenant, conn)
@@ -133,7 +139,9 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "unsupported"
 	} else {
 		var secret credential.Secret
-		if owned {
+		if commerceOwned {
+			secret, e = p.resolveOwnedCommerceAction(ctx, m)
+		} else if owned {
 			secret, e = p.resolveOwned(ctx, m)
 		} else if bailian {
 			reader, ok := p.secrets.(PlatformBailianDirectorySecrets)

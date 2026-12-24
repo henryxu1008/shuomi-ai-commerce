@@ -1116,7 +1116,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		}
 	}
 	if channelErr != nil {
-		if cfg.needsChannelSecrets() || (cfg.ModelRoutePricing != nil && cfg.ModelRoutePricing.TextTests != nil) || cfg.hasFixedMini() || cfg.hasOpenAIPlatformTextProbe() {
+		if cfg.needsChannelSecrets() || (cfg.ModelRoutePricing != nil && cfg.ModelRoutePricing.TextTests != nil) || cfg.hasOwnedCommerceActionTests() || cfg.hasFixedMini() || cfg.hasOpenAIPlatformTextProbe() {
 			return channelErr
 		}
 		channelSecrets = nil
@@ -1331,6 +1331,25 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				platformChannels.TextTests, e = qualified.NewTextTests(*tests, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewPinnedDocumentTransport(tests.OpenAIDocsIP, tests.DocumentPins, tests.MiniMaxDocumentSet))
 				if e != nil {
 					return e
+				}
+			}
+			if cfg.hasOwnedCommerceActionTests() {
+				if platformChannels.TextTests != nil {
+					if e := platformChannels.TextTests.EnableOwnedCommerceActionTests(cfg.Identity.ProjectID); e != nil {
+						return e
+					}
+				} else {
+					ledger, e := aistore.NewStartupInvocationRecorder(startupContext, agentDB)
+					if e != nil {
+						return e
+					}
+					if !ledger.SharedPlatformDispatchPrepared(startupContext) {
+						return errors.New("enterprise commerce action test ledger unavailable")
+					}
+					platformChannels.TextTests, e = qualified.NewOwnedCommerceActionTests(cfg.Identity.ProjectID, ledger, channelSecrets, governed.NewRegisteredChannelTransport(), testrates.NewDocumentTransport(""))
+					if e != nil {
+						return e
+					}
 				}
 			}
 			if approval := cfg.ModelRoutePricing.fixedMini; approval != nil {
@@ -1570,7 +1589,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 	}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
-	if platformChannels != nil && platformChannels.TextTests != nil && cfg.ModelRoutePricing.TextTests.EnterpriseRates {
+	if platformChannels != nil && platformChannels.TextTests != nil && cfg.ModelRoutePricing.TextTests != nil && cfg.ModelRoutePricing.TextTests.EnterpriseRates {
 		pricingCtx, stopPricing := context.WithCancel(ctx)
 		done := make(chan struct{})
 		go func() {

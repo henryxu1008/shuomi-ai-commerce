@@ -176,7 +176,7 @@ func (c *Config) validateChannelCredentials() error {
 			}
 		}
 	}
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe()) {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasOwnedCommerceActionTests() && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe()) {
 		return nil
 	}
 	return c.validateChannelSecretReader()
@@ -201,7 +201,7 @@ func (c *Config) channelManagementEnabled() bool {
 }
 
 func openChannelCredentials(ctx context.Context, c *Config, open func(context.Context, DatabaseConfig) (*gorm.DB, error)) (credential.SecretReader, *gorm.DB, error) {
-	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && !c.hasOfficialDirectoryGrant() && !c.hasCompatibleDirectoryGrant() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe() && c.enterpriseBailianCatalogOwner() == "") {
+	if c == nil || c.ChannelCredentials == nil || c.ProductAgent == nil || (!c.needsChannelSecrets() && !c.channelModelQueryEnabled() && !c.hasOfficialDirectoryGrant() && !c.hasCompatibleDirectoryGrant() && !(c.ModelRoutePricing != nil && c.ModelRoutePricing.TextTests != nil) && !c.hasOwnedCommerceActionTests() && !c.hasFixedMini() && !c.hasOpenAIPlatformTextProbe() && c.enterpriseBailianCatalogOwner() == "") {
 		return nil, nil, nil
 	}
 	if open == nil || c.validateChannelCredentials() != nil || (!c.needsChannelSecrets() && c.validateChannelSecretReader() != nil) {

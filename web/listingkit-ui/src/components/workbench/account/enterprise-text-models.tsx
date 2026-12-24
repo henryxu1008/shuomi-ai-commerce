@@ -29,8 +29,8 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  const [selected,setSelected]=useState<string>();
  const {connectionId,revision}=connection,template=connection.registration?.template;
  const openAI=template==="openai-mini-v1",paged=template===enterpriseBailianCatalogTemplate;
- const {models,currency,maxCostMicros,canRegister}=provider;
- const matching=models.filter(item=>matchesCategory(item.abilities,category));
+ const {models,currency,maxCostMicros,canRegister,commerceActionTestOnly}=provider;
+ const matching=models.filter(item=>commerceActionTestOnly&&category==="text"||matchesCategory(item.abilities,category));
  const current=matching.find(item=>item.model===selected)??matching[0];
  const notice=textRegistrationOnlyNotice(template,"enterprise");
  const unavailable=!connection.enabled||!connection.keyPresent||connection.readOnly;
@@ -44,7 +44,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  return <section className={styles.form} aria-label="企业自有型号">
   <div className={styles.sectionHeader}>
    <div><h3>已添加型号（{matching.length}）</h3>
-    <p>企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。</p>
+    <p>{commerceActionTestOnly?"企业直接向服务商付费。经营动作测试核实协议与用量，不代表经营用途已可执行。":"企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。"}</p>
    </div>
    {!unavailable&&!picker&&!consumeFreshKey&&<Button variant="outline" disabled={disabled} onClick={()=>setPicker("load")}>获取型号与参考价</Button>}
   </div>
@@ -65,6 +65,14 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
    const mini=openAI&&(item.model.toLowerCase()==="gpt-5.4-mini"||item.model.toLowerCase().startsWith("gpt-5.4-mini-"));
    const cap=mini?"US$0.000240":(currency==="USD"?"US$":"¥")+formatCurrencyMicros(maxCostMicros);
    const terms="测试会请模型回复 OK。自动查价后"+(openAI?"核对输入、生成回复各一次":"生成一次")+"，单次最多支付 "+cap+"。";
+   const strictControls=<div className={styles.sectionHeader}>
+     <p>{item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
+     <div className={styles.actions}>
+      <PlatformTextTest owner="enterprise" ability="commerce-action-v1" scope={scope} member={member} connectionId={connectionId}
+       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
+       terms={"仅发送固定合成测试，不执行任何业务工具。一次输入计数、一次严格动作回复，供应商费用上限 US$"+formatCurrencyMicros(maxCostMicros)+"；不消耗平台积分。"} onVerified={refresh}/>
+     </div>
+    </div>;
    const controls=<div className={styles.sectionHeader}>
      <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??"待测试"}</p>
      <div className={styles.actions}>
@@ -79,7 +87,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     {matching.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
      aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
     {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
-    {current===item&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
+    {current===item&&(commerceActionTestOnly?strictControls:unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
      <ModelAbilities owner="enterprise" category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
