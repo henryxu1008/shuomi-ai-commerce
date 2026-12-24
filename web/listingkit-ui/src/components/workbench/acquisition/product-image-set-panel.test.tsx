@@ -2112,6 +2112,46 @@ it.each([
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(2);
 });
 
+it.each(["loading","first-page-failed","next-page-failed","unavailable","blocked","partial-recovery","released","completed"])("keeps the conditional GRSai old-task warning honest with %s history",async history=>{
+ const pending={...projection(),unitVersion:providerImageUsageUnit,points:"0",slots:projection().slots.map(slot=>({...slot,recipe:{...slot.recipe,Quote:{Points:"0",BillingMode:"usage_only",Model:"gpt-image-2.6"}}}))};
+ const prior={runId:templateId,contextKind:"acquisition",contextId:operation,status:"blocked",targetPlatform:"product",createdAt:now};
+ const released={...prior,releaseSummary:{unitVersion:"ai-micropoint-v1",releasedPoints:"10000000"}};
+ const partial={...prior,outputRecoverySummary:{unitVersion:"ai-micropoint-v1",settledPoints:"10000000",slots:[{slotId:"main",attempt:1,points:"10000000",unavailable:true}]}};
+ const terminal={...prior,status:"completed"};
+ let finishRecent:(response:Response)=>void=()=>{};
+ const original=fetch.getMockImplementation()!;
+ fetch.mockImplementation(async(input,init)=>{
+  const url=new URL(String(input),"https://app.test");
+  if(url.pathname.endsWith(`/runs/${runId}`))return Response.json(pending);
+  if(url.pathname.endsWith("/images/runs")){
+   if(history==="loading")return new Promise<Response>(resolve=>{finishRecent=resolve});
+   if(history==="first-page-failed"||url.searchParams.has("cursor"))return Response.json({code:"IMAGE_UNAVAILABLE"},{status:503});
+   return Response.json({items:history==="released"?[released]:history==="completed"?[terminal]:history==="blocked"?[prior]:history==="partial-recovery"?[partial]:[],
+    nextCursor:history==="next-page-failed"?"older-page":"",unavailableCount:history==="unavailable"?1:0});
+  }
+  return original(input,init);
+ });
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByRole("button",{name:"确认生成 2 张图片"});
+ const warning=/同一商品如有结果待核实的旧任务，旧任务仍可能扣费/;
+ if(history==="loading"){
+  await waitFor(()=>expect(fetch.mock.calls.some(([input])=>String(input).endsWith("/images/runs"))).toBe(true));
+  expect(screen.getByText(warning)).toBeVisible();
+  await act(async()=>finishRecent(Response.json({items:[terminal],nextCursor:""})));
+  await waitFor(()=>expect(screen.queryByText(/旧任务仍可能扣费/)).toBeNull());
+ }else{
+  await waitFor(()=>expect(screen.queryByText(/正在读取企业配置与真实商品素材/)).toBeNull());
+  if(history==="released"||history==="completed")expect(screen.queryByText(/旧任务仍可能扣费/)).toBeNull();
+  else expect(screen.getByText(warning)).toBeVisible();
+  if(history==="next-page-failed"){
+   fireEvent.click(screen.getByRole("button",{name:"加载更多图片任务"}));
+   await screen.findByRole("alert");
+   expect(screen.getByText(warning)).toBeVisible();
+  }
+ }
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("keeps a genuine UNKNOWN recovery request locked during read-only verification",async()=>{
  state=projection("blocked",templateId);
  Object.assign(state,{approvalAvailable:false,regenerationAvailable:false,recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}});

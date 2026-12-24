@@ -143,6 +143,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const onMethodChange=useCallback((value:SkillSelection|undefined,ready:boolean)=>{setMethod(value);setMethodReady(ready)},[]);
  const [priorRuns,setPriorRuns]=useState<ImageSetRun[]>([]);
  const [recent,setRecent]=useState<z.infer<typeof imageSetRecentSchema>["items"]>([]),[inventory,setInventory]=useState<ImageSetInventory>();
+ const [recentRead,setRecentRead]=useState(false);
  const [recentCursor,setRecentCursor]=useState("");
  const [recentUnavailable,setRecentUnavailable]=useState(0);
  const [requirements,setRequirements]=useState<ImageSetRequirements>(),[platform,setPlatform]=useState<"product"|"shein">("product");
@@ -243,9 +244,10 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const fail=useCallback((value:unknown)=>{setError(value instanceof ImageSetError?value.code:value instanceof Error?value.message:"IMAGE_UNAVAILABLE")},[]);
  const remember=useCallback((p:ImageSetRun)=>{if(!active.current)return;if(routeRun.current!==p.runId){routeRun.current=p.runId;setRouteDraft(undefined);setSeparatePlanFrom("")}setRun(p);localStorage.setItem(storageKey+":run",p.runId)},[storageKey]);
  const readRecentRuns=useCallback(async(signal?:AbortSignal)=>{
+  setRecentRead(false);
   const page=await imageSetRequest(stableScope,"recent",imageSetRecentSchema,{signal});
   if(!active.current||signal?.aborted)return;
-  setRecent(page.items);setRecentCursor(page.nextCursor);setRecentUnavailable(page.unavailableCount??0);
+  setRecent(page.items);setRecentCursor(page.nextCursor);setRecentUnavailable(page.unavailableCount??0);setRecentRead(true);
  },[stableScope]);
  const checkPending=useCallback((expected:string|null)=>{
   if(savedIntentRaw.current!==expected||localStorage.getItem(storageKey+":intent")!==expected)throw new Error(changedIntent);
@@ -338,7 +340,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
     const restoredIntent=saved?parseImageIntent(saved):undefined;
     if(restoredIntent){savedIntentRaw.current=saved;setIntent(restoredIntent)}
     else if(saved)localStorage.removeItem(storageKey+":intent");
-    setLoading(true);
+    setLoading(true);setRecentRead(false);
     if(memberRead)setMemberSettings(undefined);
     const request={signal:controller.signal,query:settingsQuery};
     let currentSettings:z.infer<typeof imageMemberSettingsSchema>|undefined;
@@ -698,6 +700,10 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
  const selectedPositionsReady=!official||currentOfficialPositions(selected.map(item=>item.choice.official_placement?fromPosition(item.choice.official_placement):undefined),requirements,false);
  const reviewingReferences=run?.status==="awaiting_plan_approval"&&!!run.plan.PerSlotReferences;
  const quote=run?.slots[0]?.recipe.Quote;
+ // A recent page is not a complete settlement receipt. A partial recovery summary
+ // can leave other slots unresolved; only a released or clearly finished run is safe to exclude.
+ const mayHaveUnresolvedHistory=loading||!recentRead||!!recentCursor||recentUnavailable>0||
+  recent.some(item=>item.runId!==run?.runId&&!item.releaseSummary&&["executing","evaluating","repairing","blocked","failed"].includes(item.status));
  const planConfirmation=!executionDisabled&&run?.status==="awaiting_plan_approval"?(
   <div className="space-y-3 rounded-xl bg-success p-4">
    <p className="wrap-anywhere">图片模型：{run.slots[0]?.recipe.Quote.Model??"原计划冻结模型"} · {run.slots[0]?.recipe.Quote.Quality??"原计划质量"} · {run.slots[0]?.recipe.Quote.Resolution??"1024x1024"}{run.plan.Route?` · 可选版本 ${run.plan.Route.RevisionID}`:" · 企业默认版本"}。修改模型需重新准备计划。</p>
@@ -708,7 +714,7 @@ function ScopedImageSetPanel({initialImageTaskId,guidedReuse=false,ownProduct=fa
    ):(
     <p>本次生成 {run.images} 张。主图与详情图分别调用模型；原图及正式素材复用不调用模型。{quote?.Provider?`确认后，计划选用的原图和生成要求将发给 ${imageProviderName(quote.Provider)}。`:null}</p>
    )}
-   {run.unitVersion===providerImageUsageUnit&&imageRunProvider(run)==="GRSai"&&recent.some(item=>item.runId!==run.runId&&item.status==="blocked")?<p>同一商品还有待核实的旧任务，旧任务仍可能扣费。</p>:null}
+   {run.unitVersion===providerImageUsageUnit&&imageRunProvider(run)==="GRSai"&&mayHaveUnresolvedHistory?<p>同一商品如有结果待核实的旧任务，旧任务仍可能扣费。</p>:null}
    {routeRejectedPlan?<p role="status">该计划模型版本已被明确拒绝，请重新准备计划；原计划和确认请求已保留。</p>:null}
    {outdatedReferencePlan?<p role="status">选图或生成设置已更改。请重新准备计划，再确认生成。</p>:null}
    <Button disabled={locked||routeRejectedPlan||outdatedReferencePlan||!available||!run.generationAllowed} onClick={()=>void send({
