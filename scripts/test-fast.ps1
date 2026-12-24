@@ -12,7 +12,7 @@ $fastTestPackages = @(
     "./cmd/current-application"
     "./internal/app/httpapi"
     "./internal/integration/acquisition/..."
-    "./internal/listingadmin"
+    "./internal/storecenter/racetest"
     "./internal/integration/orgresource"
 )
 

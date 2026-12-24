@@ -14,9 +14,9 @@ import (
 )
 
 func TestSheinWorkerNumericPersistenceClosureStaysRetired(t *testing.T) {
-	for _, relative := range []string{"internal/sheinlogin", "internal/app/runtime/sheinloginworker"} {
+	for _, relative := range []string{"internal/sheinlogin", "internal/app/runtime/sheinloginworker", "internal/listingadmin"} {
 		_, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative)))
-		require.True(t, os.IsNotExist(err), "retired login owner %s", relative)
+		require.True(t, os.IsNotExist(err), "retired numeric owner %s", relative)
 	}
 	// Walk source text, including inactive build-tag files. A test-only historical
 	// CI target cannot become a production facade under another filename.
@@ -27,8 +27,11 @@ func TestSheinWorkerNumericPersistenceClosureStaysRetired(t *testing.T) {
 		if strings.Contains(relative, "/sheinloginmanaged/") {
 			t.Errorf("retired bridge remains: %s", path)
 		}
-		if strings.Contains(relative, "/listingadmin/") && !strings.HasSuffix(path, "_test.go") {
-			t.Errorf("numeric production owner remains: %s", path)
+		if strings.Contains(relative, "/listingadmin/") {
+			t.Errorf("retired numeric owner remains: %s", path)
+		}
+		if strings.Contains(relative, "/storecenter/racetest/") && !strings.HasSuffix(path, "_test.go") {
+			t.Errorf("StoreCenter race target must remain test-only: %s", path)
 		}
 		for quoted := range facts.imports {
 			imported := strings.Trim(quoted, `"`)

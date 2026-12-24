@@ -3475,6 +3475,9 @@ func TestTemuListingClosureSourcesAreRetired(t *testing.T) {
 		"internal/core/config":  {"SensitiveWordsConfig", "DefaultSensitiveWordsConfig", "GetWordsForLanguage", "AddStaticWords", "AddDynamicWords"},
 	} {
 		root := filepath.Join("..", filepath.FromSlash(relative))
+		if _, err := os.Lstat(root); relative == "internal/listingadmin" && os.IsNotExist(err) {
+			continue // the former owner must stay absent
+		}
 		index, err := loadGoFileIndex(root, "")
 		if err != nil {
 			t.Fatal(err)
@@ -4383,8 +4386,8 @@ func TestCurrentCommandsDoNotCompileLegacyBusinessBackends(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(content), "go test -race ./internal/listingadmin -count=1") {
-			t.Errorf("%s must run the retained listingadmin tests with the race detector", relative)
+		if !strings.Contains(string(content), "go test -race ./internal/storecenter/racetest -count=1") {
+			t.Errorf("%s must run the retained StoreCenter receipt concurrency test with the race detector", relative)
 		}
 		for _, retired := range []string{
 			"TestConcurrentClaimForDispatchOnlyOneWorkerWins",
@@ -4662,6 +4665,13 @@ func TestTemuImageAPIAndVisionResourcesAreRetired(t *testing.T) {
 			}
 		}
 	}
+	makefile, err := os.ReadFile(filepath.Join("..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(makefile), "./internal/promptmgmt") {
+		t.Error("Makefile must not select the retired tenant Prompt test package")
+	}
 	for _, relative := range []string{"internal/prompt", "internal/promptmgmt", "internal/shared/tenantctx", "prompts"} {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired tenant Prompt root %s must be absent: %v", relative, err)
@@ -4704,9 +4714,8 @@ func TestNumericStoreManagementClosureIsRetired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) == 0 {
-		t.Fatal("retained listingadmin package is absent")
-	}
+	// The former listingadmin root must stay absent; old symbol checks below
+	// remain as defense if a file is ever reintroduced.
 	contains := func(names []string, name string) bool {
 		for _, candidate := range names {
 			if candidate == name {
@@ -5047,7 +5056,7 @@ func TestNumericContentConfigurationClosureIsRetired(t *testing.T) {
 		SetSensitiveWordRepository SetGenerationTopicPolicyRepository SetGenerationTopicOverrideRepository tenantGenerationTopicPolicyPromptBlock NewSensitiveWordServiceForContext`)
 	for _, relative := range []string{"internal/listingadmin", "internal/marketplace/shein/offlinepackage", "internal/marketplace/shein/draft"} {
 		paths, err := filepath.Glob(filepath.Join("..", filepath.FromSlash(relative), "*.go"))
-		if err != nil || len(paths) == 0 {
+		if err != nil || (relative != "internal/listingadmin" && len(paths) == 0) {
 			t.Fatalf("retained package is absent: %s (%v)", relative, err)
 		}
 		for _, path := range paths {
