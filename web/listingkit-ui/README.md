@@ -51,5 +51,16 @@ pnpm test:e2e
 pnpm build
 ```
 
+经营建议进入自有商品草稿的投影、兼容性与原回执只读恢复由常规 `pnpm test` 覆盖。
+该业务的真实隔离 PostgreSQL / Gin / BFF / Edge 浏览器验收由 Go 测试夹具启动，
+不属于默认 `pnpm test:e2e` 的静态浏览器套件。仅在已有任务专用本机 PostgreSQL
+（`ISSUE398_TEST_DSN`）及本前端依赖、Edge 的隔离环境中，从仓库根目录运行：
+
+```bash
+RESEARCH_LISTING_EDGE=1 go test -v ./internal/app/httpapi -run '^TestUnifiedSavedProductContentHTTPDescriptionToShopify/research-goal/skip-all/natural-goal/0$' -count=1 -timeout 8m
+```
+
+该夹具调用 `e2e/research-listing-isolated.config.ts` 两次，分别核验原消息选择和撤回资料后的原草稿回读；真实模型及 Shopify 请求均由合成替身替代。缺少必要的夹具配置会失败，不会退回普通浏览器套件或跳过验收。
+
 既有 Auth.js 服务端加密 session/JWT 和受保护 BFF 继续负责凭据传输；
 不在浏览器 session payload 暴露 access/ID token，不接受浏览器伪造身份或企业。

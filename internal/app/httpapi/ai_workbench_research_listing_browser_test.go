@@ -15,6 +15,7 @@ import (
 
 func runResearchListingBrowser(t *testing.T, backend, chat, user, assistant, item, batch, shop string, receiptProduct ...string) {
 	t.Helper()
+	require.LessOrEqual(t, len(receiptProduct), 1)
 	root, err := filepath.Abs("../../../web/listingkit-ui")
 	require.NoError(t, err)
 	local, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -35,6 +36,7 @@ func runResearchListingBrowser(t *testing.T, backend, chat, user, assistant, ite
 	}
 	cmd.Env = append(cmd.Env, "RESEARCH_LISTING_EDGE=1", "RESEARCH_LISTING_WEB_PORT="+port, "RESEARCH_LISTING_BACKEND="+backend, "RESEARCH_LISTING_CHAT="+chat, "RESEARCH_LISTING_USER="+user, "RESEARCH_LISTING_ASSISTANT="+assistant, "RESEARCH_LISTING_ITEM="+item, "RESEARCH_LISTING_BATCH="+batch, "RESEARCH_LISTING_SHOP="+shop)
 	if len(receiptProduct) == 1 {
+		require.NotEmpty(t, receiptProduct[0])
 		cmd.Env = append(cmd.Env, "RESEARCH_LISTING_RECEIPT_PRODUCT="+receiptProduct[0])
 	}
 	out, err := cmd.CombinedOutput()
