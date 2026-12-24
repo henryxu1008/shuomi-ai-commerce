@@ -1,4 +1,4 @@
-package resilience
+package artifactretry
 
 import (
 	"context"

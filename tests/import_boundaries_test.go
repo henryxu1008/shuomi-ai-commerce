@@ -491,7 +491,7 @@ func TestGlobalPortsFacadePackageStaysRetired(t *testing.T) {
 func TestLegacyResiliencePackageStaysRetired(t *testing.T) {
 	path := filepath.Join("..", "internal", "pkg", "resilience")
 	if _, err := os.Stat(path); err == nil {
-		t.Fatalf("%s still exists; use internal/shared/resilience for runtime-neutral resilience behavior", path)
+		t.Fatalf("%s still exists; use internal/imageagent/artifactretry for recovery-bundle persistence", path)
 	} else if !os.IsNotExist(err) {
 		t.Fatalf("stat %s: %v", path, err)
 	}

@@ -800,7 +800,7 @@ linters-settings:
           - "go.opentelemetry.io/otel/trace$"
 
       listing_task_canonical_subject_boundaries:
-        # Both retired owners must stay absent from all current Go consumers.
+        # The retired task and shared roots must stay absent from all Go consumers.
         list-mode: lax
         files:
           - "**/*.go"
@@ -809,10 +809,10 @@ linters-settings:
             desc: "Use current record identity contracts; the old task owner is retired."
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/task/"
             desc: "Do not recreate the retired task owner below a child package."
-          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr$"
-            desc: "The legacy convenience-only pointer helpers are retired."
-          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr/"
-            desc: "Do not recreate retired pointer helpers below a child package."
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/shared$"
+            desc: "Use the current owner; the old shared root is retired."
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/shared/"
+            desc: "Do not recreate retired shared helpers below a child package."
 
       canonical_inspection_tool_boundaries:
         # The first canonical-product Tool is a read-only adapter over two

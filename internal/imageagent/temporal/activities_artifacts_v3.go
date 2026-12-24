@@ -12,13 +12,13 @@ import (
 	sdktemporal "go.temporal.io/sdk/temporal"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/artifactretry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/imagex"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/resilience"
 )
 
 func (a *Activities) preserveSlotRecoveryBundle(ctx context.Context, identity imageagent.SlotExternalEffectIdentity, prepared objectstore.PreparedSlotArtifacts) error {
-	return resilience.Retry(ctx, resilience.RetryConfig{
+	return artifactretry.Retry(ctx, artifactretry.RetryConfig{
 		MaxAttempts: recoveryBundlePersistenceAttempts, InitialDelay: recoveryBundlePersistenceInitialDelay,
 		MaxDelay: recoveryBundlePersistenceMaxDelay, Multiplier: 2, RandomizationFactor: 0,
 		IsRetryable: func(err error) bool {

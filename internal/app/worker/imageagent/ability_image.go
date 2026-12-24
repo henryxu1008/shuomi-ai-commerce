@@ -11,12 +11,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 )
 
 type abilitySecretReader interface {

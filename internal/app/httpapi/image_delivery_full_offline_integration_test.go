@@ -40,6 +40,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/assetpublication"
@@ -58,7 +59,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 )
 
 const offlineDeskDirection = "Show the actual cable clip holding two charging cables on the edge of a home-office desk."

@@ -614,71 +614,28 @@ func TestSharedImportPathDecodesGoStringLiterals(t *testing.T) {
 	}
 }
 
-func TestSharedPackagesDoNotImportAppDomainPlatformOrIntegration(t *testing.T) {
-	index, err := loadGoFileIndex(filepath.Join("..", "internal", "shared"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	forbidden := []string{
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/app",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/listing",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/sourceproduct",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/productpolicy",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/agent",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/resourcecatalog",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/commercial",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/organization",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration",
-	}
-	for path, facts := range index.files {
-		rel, err := filepath.Rel(filepath.Join("..", "internal", "shared"), path)
+func TestAIIdentityAndArtifactRetryRemainDependencyLeaves(t *testing.T) {
+	for _, owner := range []string{"internal/authidentity/aiidentity", "internal/imageagent/artifactretry"} {
+		root := filepath.Join("..", filepath.FromSlash(owner))
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("%s must exist as a directory: %v", owner, err)
+		}
+		index, err := loadGoFileIndex(root, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		for imp := range facts.imports {
-			clean, err := decodeGoImportPath(imp)
-			if err != nil {
-				t.Errorf("%s has invalid Go import literal %q: %v", filepath.ToSlash(rel), imp, err)
-				continue
-			}
-			for _, prefix := range forbidden {
-				if importMatchesPrefix(clean, prefix) {
-					t.Errorf("%s imports forbidden package %s", filepath.ToSlash(rel), imp)
+		for path, facts := range index.files {
+			for imp := range facts.imports {
+				clean, err := decodeGoImportPath(imp)
+				if err != nil {
+					t.Errorf("%s has invalid Go import literal %q: %v", filepath.ToSlash(path), imp, err)
+					continue
+				}
+				if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal") {
+					t.Errorf("%s imports forbidden internal package %s", filepath.ToSlash(path), clean)
 				}
 			}
-		}
-	}
-}
-
-func TestSharedResilienceDoesNotImportInternalPackages(t *testing.T) {
-	index, err := loadGoFileIndex(filepath.Join("..", "internal", "shared", "resilience"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, facts := range index.files {
-		for imp := range facts.imports {
-			clean, err := decodeGoImportPath(imp)
-			if err != nil {
-				t.Errorf("%s has invalid Go import literal %q: %v", filepath.ToSlash(path), imp, err)
-				continue
-			}
-			if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal") {
-				t.Errorf("%s imports forbidden internal package %s", filepath.ToSlash(path), clean)
-			}
-		}
-	}
-}
-
-func TestSharedPackageTargetsExist(t *testing.T) {
-	// The retired hashx/mathx/strx owners are covered by the complete closure guard.
-	for _, name := range []string{"resilience"} {
-		info, err := os.Stat(filepath.Join("..", "internal", "shared", name))
-		if err != nil || !info.IsDir() {
-			t.Errorf("internal/shared/%s must exist as a directory: %v", name, err)
 		}
 	}
 }
@@ -725,11 +682,7 @@ func integrationProviderAdapterImportViolations(root string) ([]string, error) {
 }
 
 func isAllowedIntegrationProviderAdapterImport(providerRoot string, hasLegacyProviderDependencies bool, importPath string) bool {
-	if importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr") {
-		return false
-	}
 	if hasLegacyProviderDependencies && (importPath == "github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract" ||
-		importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/shared") ||
 		importPath == "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage") {
 		return true
 	}
@@ -767,6 +720,10 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 			},
 			forbidden: []string{
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/resilience",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/artifactretry",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/enrichment",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage/child",
@@ -779,6 +736,10 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 			allowed: []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract", "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage", "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"},
 			forbidden: []string{
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/resilience",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/artifactretry",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage/child",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/enrichment",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal",
@@ -791,6 +752,10 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 			forbidden: []string{
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/resilience",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/artifactretry",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage/child",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/enrichment",
