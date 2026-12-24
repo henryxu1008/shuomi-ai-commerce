@@ -33,7 +33,7 @@ export const miniReasons:Partial<Record<NonNullable<MiniResult["reason"]>,string
  "no-priced-approval":"测试授权或参考价已失效，请联系平台管理员。",
  "previous-evidence-expired":"上次测试结果已过期。",
  "verification-configuration-changed":"模型设置已更改，上次结果不再适用。",
- "prior-test-awaits-verification":"上次测试费用尚未确认，未重复发送。",
+ "prior-test-awaits-verification":"上次测试结果待核实，未重复发送。",
  "test-budget-exhausted":"本次平台测试额度已用完。",
  "original-test-record-exists":"此账号已有一次测试，请在原浏览器查看结果。",
 };
@@ -44,7 +44,7 @@ export function describeMini(v:MiniResult){
  if(v.status==="unavailable")return cause??"平台尚未启用该型号的测试。";
  if(!cause)return pending;
  if(v.reason==="probe_usage_unverified")return cause;
- return "测试失败，"+cause+(v.status==="unknown"&&v.reason?.startsWith("probe_")?"费用待核实。":"");
+ return "测试失败，"+cause+(v.status==="unknown"&&v.reason?.startsWith("probe_")?"结果待核实。":"");
 }
 
 function subscribe(listener:()=>void){
@@ -143,7 +143,7 @@ export function PlatformFixedMiniTest({scope,member,connectionId,revision,disabl
    <TestTube2 size={15} aria-hidden/>{busy?"测试中…":original?"查看测试结果":"测试模型"}
   </Button>
   <p role="status" id={description} className={css.modelTestStatus}>
-   {unavailable||(busy?"正在测试，请稍候…":message||"让模型只回复 OK。核对用量、生成回复各一次，平台最多支付 US$0.000240。")}
+   {unavailable||(busy?"正在测试，请稍候…":message||"让模型只回复 OK。")}
   </p>
  </>;
 }

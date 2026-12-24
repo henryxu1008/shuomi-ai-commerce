@@ -39,15 +39,9 @@ const usage={generation:"原创图案",editing:"手动商品图",vision:"Chat �
 function mayPublish(row:AbilityItem,data:AbilitiesReply){
  return row.verified&&!!row.proof&&!!price(row)&&!row.reason&&!row.publicationBlocked&&!!data.availableOrganizations?.length;
 }
-function terms(owned:boolean,row:AbilityItem,currency:string){
- const vision=row.ability==="vision",cny=(row.currency??currency)==="CNY";
- const cap=vision?(cny?"¥0.07":"US$0.01"):(cny?"¥0.70":"US$0.10");
- const operation=vision?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
- if(row.imageTokens||row.presetPrice){
-  const payer=owned?"企业":"平台";
-  return operation+(row.imageTokens?"1024×1024，low 画质。":"使用最低可用档。")+payer+"付费，不扣点。生成与编辑共用测试额度，同一付款方单次及每分钟合计预留 "+cap+"。实际按用量计费，超额由"+payer+"承担，并暂停该账号的图片调用。";
- }
- return operation+(owned?"企业直接付费":"平台付费")+"，不扣点。"+(vision?"与文本测试":"生图与编辑")+"共用额度，单次及每分钟合计最多 "+cap+"。";
+function terms(row:AbilityItem){
+ const operation=row.ability==="vision"?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
+ return operation+(row.imageTokens?"1024×1024，low 画质。":"");
 }
 
 // The owner is determined by the endpoint. Only read the selected model,
@@ -71,7 +65,7 @@ export function useDeferredModelCategories(scope:ModelRouteScope,owner:Target["o
 }
 
 export function ModelAbilities({children,heading,category="all",...target}:Props){
- const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,currency,renderAccess}=target;
+ const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,renderAccess}=target;
  const owned=owner==="enterprise";
  const client=useQueryClient();
  const activeCategory=useRef(category);
@@ -143,7 +137,7 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
     </div>
     <div className={css.row}>
      <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
-      model={model} modelVersion={modelVersion} ability={row.ability} terms={terms(owned,row,currency)}
+      model={model} modelVersion={modelVersion} ability={row.ability} terms={terms(row)}
       disabled={busy} unavailable={unavailable} onVerified={refresh}/>
     </div>
     {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:

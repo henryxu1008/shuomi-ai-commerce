@@ -1863,15 +1863,8 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
    {...props} historyOnly={textTests}/>;
   if(!textTests)return legacy;
   const origin=selectedModelOrigin(row,name);
-  const miniLimit=name.toLowerCase()==="gpt-5.4-mini"||name.toLowerCase().startsWith("gpt-5.4-mini-");
-  const structuredOpenAI=row.registeredText?.enterpriseOrganizations!==undefined&&isAdditionalTextModel(row,name);
-  const structuredMessage="测试会请模型按指定格式回复 OK。";
-  const terms=textPreset&&row.textProvider?structuredMessage+"自动查价后生成一次，平台最多支付 "+(row.textProvider.currency==="CNY"?"¥":"US$")+formatCurrencyMicros(row.textProvider.maxCostMicros)+"。":
-   enterpriseBailian?structuredMessage+"自动查价后生成一次，平台最多支付 ¥0.07。":
-   template==="bailian-responses-v1"||template==="platform-bailian-text-setup-v1"?"请只回复 OK。自动查价后生成一次，平台最多支付 ¥0.07。":
-   template==="openai-mini-v1"||template==="openai-responses-v1"?(structuredOpenAI?structuredMessage:"请只回复 OK。")+
-    "自动查价后核对输入、生成回复各一次，平台最多支付 US$"+(miniLimit?"0.000240":"0.01")+"。":
-   "此账号的接口尚未支持文字测试，检查条件不会发送测试消息。";
+  const terms=textPreset||enterpriseBailian||["bailian-responses-v1","platform-bailian-text-setup-v1","openai-mini-v1","openai-responses-v1"].includes(template)
+   ?"测试会请模型回复 OK。":"此账号的接口尚未支持文字测试，检查条件不会发送测试消息。";
   // The first price association can advance the channel revision. Keep this
   // receipt visible while the request lock remains scoped to the exact version.
   return <><PlatformTextTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,name,unavailable])} {...props}
@@ -2117,7 +2110,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
      {detailPriceInfo&&<p>{detailPriceInfo}</p>}
      {enterpriseBailian&&enterpriseAccess(draftDetail.model)}
      {textTests?<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{directTextTest(draftDetail.model,false)}</section>:
-      <p>当前账号的调用能力尚未核验。这个型号不参与企业选用，不调用模型，也不会产生费用。</p>}
+      <p>当前账号的调用能力尚未核验。这个型号不参与企业选用，也不会调用模型。</p>}
      </>)}
     </div>:pinned?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>
      :workspace&&visibleModels.length>0?<p role="status">{activeChannelId&&!modelSearch?"该渠道下没有可定价的型号，请从列表中选择。":"请选择要查看的型号。"}</p>:null}

@@ -174,17 +174,17 @@ it.each([
  t.post.mockImplementation(async key=>t.reply({...target,status:"verified",costMicros:100,currency:"CNY",
   ...(ability==="editing"||ability==="generation"?{images:1}:{usage:t.result.usage})},key));
  const component=(unavailable?:string)=><PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision}
-  model={t.target.model} modelVersion={t.target.modelVersion} ability={ability} disabled={false} terms="本次费用上限" unavailable={unavailable} onVerified={async()=>true}/>;
+  model={t.target.model} modelVersion={t.target.modelVersion} ability={ability} disabled={false} terms="测试合成内容" unavailable={unavailable} onVerified={async()=>true}/>;
  const {rerender}=render(component(ability?"该账号已暂停测试。":undefined));
  const read=screen.getByRole("button",{name:"查看"+label+"测试结果"});
  await t.user.click(read);
  const retry=await screen.findByRole("button",{name:"重新测试"+label});
  expect(retry).toHaveAccessibleDescription(cause);
- expect(retry).toHaveAccessibleDescription(/本次费用上限/);
+ expect(retry).toHaveAccessibleDescription(/测试合成内容/);
  if(status==="failed"){
   expect(retry).toHaveAccessibleDescription(/测试失败.*预留/);
   expect(retry).not.toHaveAccessibleDescription(/已计费/);
- }else expect(retry).toHaveAccessibleDescription(/用量.*可能已计费/);
+ }else expect(retry).toHaveAccessibleDescription(/用量未核实/);
  if(ability){
   expect(retry).toBeDisabled();
   await t.user.click(retry);
@@ -212,12 +212,12 @@ it.each(["platform","enterprise"] as const)("only starts a fresh %s test on a se
  localStorage.setItem(slot,old);
  t.read.mockImplementation(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
  render(<PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision} model={sol}
-  modelVersion={t.target.modelVersion} disabled={false} terms="每次最多 US$0.01" onVerified={async()=>true}/>);
+  modelVersion={t.target.modelVersion} disabled={false} terms="测试会请模型回复 OK。" onVerified={async()=>true}/>);
  const review=screen.getByRole("button",{name:"查看测试结果"});
  expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull();
  await t.user.click(review);
  const retry=await screen.findByRole("button",{name:"重新测试"});
- expect(retry).toHaveAccessibleDescription(/用量.*可能已计费.*US\$0.01/);
+ expect(retry).toHaveAccessibleDescription(/用量未核实.*回复 OK/);
  await t.user.click(review);
  expect(t.calls.map(c=>c.key)).toEqual([old,old]);
  expect(t.post).not.toHaveBeenCalled();
@@ -341,7 +341,7 @@ it("allows an explicit image test with missing platform FX, but stops both abili
  t.mount();await t.select();
  const edit=await screen.findByRole("button",{name:"测试图片编辑"});
  expect(edit).toBeEnabled();
- expect(edit).toHaveAccessibleDescription(/1024×1024.*low.*平台.*每分钟.*预留.*US\$0\.10.*超.*平台/);
+ expect(edit).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(screen.getAllByText(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/)).toHaveLength(2);
  expect(screen.getAllByText(/汇率.*70 点/)).toHaveLength(2);
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
@@ -374,7 +374,7 @@ it("tests an enterprise image ability with its own key and exposes only the corr
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
  const test=await screen.findByRole("button",{name:"测试图片生成"});
- expect(test).toHaveAccessibleDescription(/1024×1024.*low.*企业.*不扣点.*US\$0\.10.*超.*企业/);
+ expect(test).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(t.calls).toHaveLength(0);
  await t.user.click(test);
  expect(await screen.findByText(/测试成功.*US\$0\.010250/)).toBeVisible();
@@ -411,7 +411,7 @@ it("keeps generation and editing tests and grants separate for a non-text model"
  });
  t.mount();
  const button=await screen.findByRole("button",{name:"测试图片编辑"});
- expect(button).toHaveAccessibleDescription(/1 张.*¥0\.70/);
+ expect(button).toHaveAccessibleDescription(/编辑 1 张测试图/);
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(t.calls).toHaveLength(0);
@@ -531,7 +531,8 @@ it.each(["overview","account"] as const)("links a tested Beijing model and grant
  const t=setupEnterpriseBailian(entry);
  t.mount();
  const test=await screen.findByRole("button",{name:"测试模型"});
- expect(test).toHaveAccessibleDescription(/回复 OK.*一次.*平台最多支付 ¥0\.07/);
+ expect(test).toHaveAccessibleDescription(/回复 OK/);
+ expect(test).not.toHaveAccessibleDescription(/费用|支付|¥|US\$/);
  expect(screen.queryByText(/完成型号登记后再设置价格/)).toBeNull();
  expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
  await t.user.click(test);
@@ -667,7 +668,7 @@ it.each(["overview","account"] as const)("tests a catalog preset manually, then 
  t.mount();
  const button=await screen.findByRole("button",{name:"测试模型"});
  expect(t.calls).toEqual([]);
- expect(button).toHaveAccessibleDescription(/回复 OK.*一次.*平台最多支付 ¥0\.07/);
+ expect(button).toHaveAccessibleDescription(/回复 OK/);
  expect(button).not.toHaveAccessibleDescription(/JSON|reply/);
  expect(screen.getByRole("button",{pressed:true,name:new RegExp(t.model)})).toHaveTextContent("待测试");
  await t.user.click(button);
@@ -690,7 +691,8 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  const t=enterpriseOpenAI(entry);
  t.mount();await t.select();
  const test=screen.getByRole("button",{name:"测试模型"});
- expect(test).toHaveAccessibleDescription(/回复 OK.*核对输入、生成回复各一次.*0\.01/);
+ expect(test).toHaveAccessibleDescription(/回复 OK/);
+ expect(test).not.toHaveAccessibleDescription(/费用|支付|¥|US\$/);
  expect(screen.queryByRole("button",{name:/补参考价|核对用量|价格与企业开放/})).toBeNull();
  await t.user.click(test);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
@@ -706,7 +708,7 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
   registeredText:true,channel:{connectionId,priceId:"",organizations:[]},textModel:{model:t.model,priceId:t.price.id,organizations:[tenant]}});
  expect(t.post).toHaveBeenCalledTimes(1);
  await t.user.click(screen.getByRole("button",{name:new RegExp(mini)}));
- expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/请只回复 OK.*0\.000240/);
+ expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/回复 OK/);
  expect(screen.queryByText(/自动参考价未生效/)).toBeNull();
 });
 
@@ -840,7 +842,7 @@ it("keeps the successful reply and manual option when automatic pricing is pendi
 it.each(["overview","account"] as const)("tests a saved Beijing draft on %s without enterprise pricing or a second confirmation",async entry=>{
  const model="qwen-future-47",t=setup(entry,model,true);t.mount();
  const button=await screen.findByRole("button",{name:"测试模型"});
- expect(button).toHaveAccessibleDescription(/OK.*平台.*0.07/);
+ expect(button).toHaveAccessibleDescription(/回复 OK/);
  expect(t.calls).toHaveLength(0);
  await t.user.dblClick(button);
  expect(await screen.findByText(/测试成功/)).toHaveTextContent("收到");
@@ -859,7 +861,7 @@ it("keeps a lost text-test receipt across remounts and never repeats an uncertai
  t.post.mockRejectedValueOnce(new Error("lost"));
  const page=t.mount();
  const button=await screen.findByRole("button",{name:"测试模型"});
- expect(button).toHaveAccessibleDescription(/0.000240/);
+ expect(button).toHaveAccessibleDescription(/回复 OK/);
  await t.user.click(button);
  await screen.findByText(/待核实/);
  page.unmount();t.mount();
@@ -932,7 +934,7 @@ it("shows the same test cap for the Mini alias and does not send when the rate e
  const model="gpt-5.4-mini",t=setup("account",model);t.mount();
  await t.user.click(await screen.findByRole("button",{name:/^gpt-5\.4-mini\s/}));
  const button=screen.getByRole("button",{name:"测试模型"});
- expect(button).toHaveAccessibleDescription(/0\.000240/);
+ expect(button).toHaveAccessibleDescription(/回复 OK/);
  t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-expired"}));
  await t.user.click(button);
  await screen.findByText(/报价已失效.*未发送/);
@@ -949,7 +951,7 @@ it("does not submit an offer after a different account model is selected",async(
  await waitFor(()=>expect(t.quote).toHaveBeenCalledTimes(1));
  await t.user.click(screen.getByRole("button",{name:new RegExp(mini)}));
  release(t.reply({...t.target,status:"ready",offer:t.offer}));
- await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/0.000240/));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/回复 OK/));
  expect(t.post).not.toHaveBeenCalled();
 });
 
@@ -1009,7 +1011,7 @@ it.each([["siliconflow-cn-chat-v1",true],["grsai-product-image-v1",true],["grsai
  }
  const button=await screen.findByRole("button",{name:"测试图片编辑"});
  expect(screen.getByText(/业务使用.*超过 ¥0\.70/)).toBeVisible();
- expect(button).toHaveAccessibleDescription(/企业.*不扣点.*¥0\.70.*超.*企业/);
+ expect(button).toHaveAccessibleDescription(/编辑 1 张测试图/);
  expect(screen.getByText(/¥0\.18.*张/)).toBeVisible();
  if(template==="grsai-product-image-v1")expect(screen.getByText(/2 万积分.*1 元/)).toBeVisible();
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();

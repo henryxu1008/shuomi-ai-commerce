@@ -84,7 +84,7 @@ function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notic
  return <>
   <span id={details} role="status">{notice}
    {!ready&&new Date(Math.ceil(until/1000)*1000).toLocaleTimeString("zh-CN",{hour12:false})+" 后可重新测试。"}
-   重新测试可能产生费用。{terms}</span>
+   {terms}</span>
   <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-describedby={details}
    disabled={disabled||!ready} onClick={event=>{if(event.detail<2)start()}}>重新测试{ability&&abilityLabels[ability]}</Button>
  </>;
@@ -150,7 +150,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
       localStorage.removeItem(requestSlot);
      setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter,
       notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
-       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实，可能已计费。"}:null);
+       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实。"}:null);
      setMessage(result.newTestAfter?"":describe(result));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
