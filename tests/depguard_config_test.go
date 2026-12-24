@@ -14,11 +14,11 @@ func TestPhase2TargetDirectionDepguardRulesCoverApprovedBoundaries(t *testing.T)
 	configPath := filepath.Join("..", ".golangci.yml")
 	rules := loadDepguardRules(t, configPath)
 	targetRule := requireDepguardRule(t, rules, "target_domain_concrete_infrastructure")
-	platformRule := requireDepguardRule(t, rules, "platform_domain_dependencies")
+	runtimeInfraRule := requireDepguardRule(t, rules, "runtimeinfra_domain_dependencies")
 	targetFiles := stringSet(targetRule.Files)
-	platformFiles := stringSet(platformRule.Files)
+	runtimeInfraFiles := stringSet(runtimeInfraRule.Files)
 	targetDeny := depguardDenyPackageSet(targetRule)
-	platformDeny := depguardDenyPackageSet(platformRule)
+	runtimeInfraDeny := depguardDenyPackageSet(runtimeInfraRule)
 
 	domains := []string{
 		"listing", "product", "marketplace", "agent", "knowledge",
@@ -37,8 +37,8 @@ func TestPhase2TargetDirectionDepguardRulesCoverApprovedBoundaries(t *testing.T)
 		packagePath := "github.com/henryxu1008/shuomi-ai-commerce/internal/" + domain
 		for _, suffix := range []string{"$", "/"} {
 			pattern := packagePath + suffix
-			if _, ok := platformDeny[pattern]; !ok {
-				t.Errorf("platform_domain_dependencies must deny %s", pattern)
+			if _, ok := runtimeInfraDeny[pattern]; !ok {
+				t.Errorf("runtimeinfra_domain_dependencies must deny %s", pattern)
 			}
 		}
 	}
@@ -47,8 +47,8 @@ func TestPhase2TargetDirectionDepguardRulesCoverApprovedBoundaries(t *testing.T)
 		"**/internal/runtimeinfra/*.go",
 		"**/internal/runtimeinfra/**/*.go",
 	} {
-		if _, ok := platformFiles[glob]; !ok {
-			t.Errorf("platform_domain_dependencies must cover %s", glob)
+		if _, ok := runtimeInfraFiles[glob]; !ok {
+			t.Errorf("runtimeinfra_domain_dependencies must cover %s", glob)
 		}
 	}
 

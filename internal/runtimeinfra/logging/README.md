@@ -1,3 +1,3 @@
-# Platform Logging
+# Logging Runtime
 
-Owns logging bootstrap and logging integration support.
+Owns backend logging initialization, component loggers and rotating log files.
