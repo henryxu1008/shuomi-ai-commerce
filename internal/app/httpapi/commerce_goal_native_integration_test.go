@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -35,6 +36,17 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+// Count all SQL on this independent accounting handle, without retaining
+// statements or reading/mutating any other tenant's platform records.
+type nativeGoalAccountingWitness struct {
+	logger.Interface
+	calls *atomic.Int32
+}
+
+func (w nativeGoalAccountingWitness) Trace(context.Context, time.Time, func() (string, int64), error) {
+	w.calls.Add(1)
+}
+
 type nativeGoalRolePolicy struct{ goalAgentCustomModule }
 
 func (p nativeGoalRolePolicy) RoleModules(ctx context.Context, org string, keys []string) (map[string][]string, error) {
@@ -51,7 +63,7 @@ func (p nativeGoalRolePolicy) RoleModules(ctx context.Context, org string, keys 
 // existing disposable fixture supplies actual PG schemas and registered
 // synthetic model receipts; no real provider or deployed instance is used.
 func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
-	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
+	testProductAgentOwnersWithFixtures(t, "content flow chat managed-compatible", nil, nil, &productContentHTTPFixture{
 		commerceTaskFunds: 200_000_000, plainReply: true,
 		transport: func(*testing.T, *atomic.Int32) http.RoundTripper {
 			return platformProbeRoundTrip(func(*http.Request) (*http.Response, error) { return nil, fmt.Errorf("unexpected legacy transport") })
@@ -150,9 +162,21 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 				return loop.Client().Transport.RoundTrip(mapped)
 			})
 
+			// Reuse the isolated fixture's existing pool with an independent
+			// GORM handle. The native usage-only path must never issue SQL
+			// through this platform accounting owner, even on refresh.
+			commercialPool, err := legacy.PointAccountingDB.DB()
+			require.NoError(t, err)
+			var accountingSQL atomic.Int32
+			commercial, err := gorm.Open(postgres.New(postgres.Config{Conn: commercialPool}), &gorm.Config{
+				Logger:               nativeGoalAccountingWitness{Interface: logger.Discard, calls: &accountingSQL},
+				DisableAutomaticPing: true,
+			})
+			require.NoError(t, err)
+			require.False(t, ledger.CommerceGoalDirectPrepared())
 			chatCfg := AIWorkbenchDependencies{DB: chat.DB, ConversationOnly: true, AllowedOrganizationIDs: []string{"B"}, resolver: deps.organizationResolver, authorizer: auth,
 				DynamicCommerceGoal:         &DynamicCommerceGoalDependencies{RunDB: run, Ledger: ledger, ChannelCredentials: keys, CurrentTextPolicies: q.SharedTextReader{Service: service}, transport: transport},
-				dynamicCommerceAccountingDB: legacy.PointAccountingDB}
+				dynamicCommerceAccountingDB: commercial}
 			module, err := buildAIWorkbenchModule(ctx, chatCfg, nil)
 			require.NoError(t, err)
 			m := module.(aiWorkbenchModule)
@@ -165,7 +189,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Equal(t, "UNAVAILABLE", m.TitleReadiness(ctx, "B"))
 			app.attachProjectScopes(projectStore)
 			rt := app.commerceGoalRuntime
-			models, err := newDynamicCommerceGoalModels(app, rt.routes, rt.executor, rt.points, nil)
+			models, err := newDynamicCommerceGoalModels(app, rt.routes, rt.executor, rt.usage, nil)
 			require.NoError(t, err)
 			require.NoError(t, app.attachCommerceGoals(models, owners, owner.research, analysis.Inspector{Research: owner.research, Products: selection.Inspector{Collections: owner.products}}, store))
 			server := httptest.NewServer(buildCurrentApplicationHTTPServer(m.routes, deps).Handler)
@@ -225,6 +249,12 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Len(t, facts, 1)
 			require.True(t, facts[0].UsageKnown)
 			require.Equal(t, ai.ModelUsageOnly, facts[0].BillingMode)
+			usage, err := rt.usage.ReadCommerceGoalUsage(ctx, "B", "admin", "member-B-admin", rec.State.RunID)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, usage.KnownRounds)
+			require.EqualValues(t, 0, usage.ActualMicropoints)
+			require.EqualValues(t, 0, usage.SettledMicropoints)
+			require.Equal(t, ai.ModelUsageOnly, usage.BillingMode)
 			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
@@ -267,7 +297,9 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Equal(t, beforeKeys, keys.reads.Load())
 			require.EqualValues(t, 2, count.Load())
 			require.EqualValues(t, 2, create.Load())
-			t.Log("actual storage-only Chat, purpose-qualified model, count/create, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner")
+			require.False(t, ledger.CommerceGoalDirectPrepared())
+			require.Zero(t, accountingSQL.Load(), "native usage-only has no platform accounting or sweep")
+			t.Log("actual storage-only Chat, purpose-qualified model, count/create, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")
 		},
 	})
 }

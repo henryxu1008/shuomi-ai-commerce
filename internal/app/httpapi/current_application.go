@@ -1500,9 +1500,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
 		}
-		if projectChat.commerceGoalRuntime != nil {
-			modelPointRecovery = projectChat.commerceGoalRuntime.points.RecoverDue
-		}
+		// Native commerce is usage-only; it does not own platform recovery.
 		if imageRuntime != nil && projectChat.store != nil && projectChat.ownIntake != nil && projectChat.proposals != nil {
 			imageRuntime.verifyChatGallery = projectChat.verifyChatGallery
 		}
@@ -1693,7 +1691,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 					if models != nil {
 						return nil, errors.New("dynamic commerce cannot borrow a legacy model owner")
 					}
-					models, e = newDynamicCommerceGoalModels(projectChat, dynamic.routes, dynamic.executor, dynamic.points, nil)
+					models, e = newDynamicCommerceGoalModels(projectChat, dynamic.routes, dynamic.executor, dynamic.usage, nil)
 					if e != nil {
 						return nil, e
 					}

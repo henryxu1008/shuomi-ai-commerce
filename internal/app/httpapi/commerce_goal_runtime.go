@@ -34,7 +34,7 @@ type DynamicCommerceGoalDependencies struct {
 type commerceGoalRuntime struct {
 	routes   *routeconfig.SharedModelService
 	executor *governed.Executor
-	points   *resourceadapter.GormModelInvocationRepository
+	usage    CommerceGoalUsageReader
 }
 
 // Shared deployment ceiling, independent of the tenant, provider or model.
@@ -110,7 +110,8 @@ func (a *aiWorkbenchApplication) configureDynamicCommerceGoal(ctx context.Contex
 	if err != nil {
 		return err
 	}
-	cfg.Ledger.SetUsageSettler(points)
+	// Native goals record enterprise-owned usage in the original invocation
+	// ledger only. They have no platform settlement or recovery authority.
 	executor := &governed.Executor{Ledger: cfg.Ledger, Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata, Admission: governed.NewBoundedAdmission(),
 		AuthorizeInvocation: auth.AuthorizeModelInvocation, BaseTransport: cfg.transport,
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
@@ -119,7 +120,7 @@ func (a *aiWorkbenchApplication) configureDynamicCommerceGoal(ctx context.Contex
 			}
 			return auth.authorize(ctx, in.OrganizationID, in.ActorID, in.MemberID)
 		}}
-	a.commerceGoalRuntime = &commerceGoalRuntime{routes: routes, executor: executor, points: points}
+	a.commerceGoalRuntime = &commerceGoalRuntime{routes: routes, executor: executor, usage: points}
 	// The same Chat command owner admits, stores, executes and reads receipts.
 	// No legacy plan or proposal execution port is installed.
 	a.service = &aiworkbench.Service{Store: a.store, Plan: commerceGoalPlanningPort{app: a}}
