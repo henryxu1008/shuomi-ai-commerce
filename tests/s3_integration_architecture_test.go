@@ -64,7 +64,7 @@ func scanProductionS3Uses(t *testing.T, constructorsOnly bool) map[string]int {
 		if filepath.Clean(root) == filepath.Join("..", "hack") {
 			scanRoot = filepath.Dir(root)
 		}
-		err := filepath.WalkDir(scanRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		err := walkInventoryRoot(scanRoot, filepath.Clean(root) == filepath.Join("..", "tmp"), func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}

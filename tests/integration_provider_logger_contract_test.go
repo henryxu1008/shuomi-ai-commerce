@@ -1,15 +1,73 @@
 package tests
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+// walkInventoryRoot retains the original inventory traversal. In a clean
+// checkout the root tmp scratch directory is optional; only a missing root
+// itself is tolerated. Existing scratch files and errors below the root are
+// handled by the original scanner just as before.
+func walkInventoryRoot(root string, allowMissingRoot bool, visit fs.WalkDirFunc) error {
+	return filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if allowMissingRoot && path == root && entry == nil && errors.Is(walkErr, fs.ErrNotExist) {
+			return nil
+		}
+		return visit(path, entry, walkErr)
+	})
+}
+
+func TestScratchInventoryRootOnlySkipsAbsentRoot(t *testing.T) {
+	scratch := filepath.Join(t.TempDir(), "tmp")
+	var files []string
+	visit := func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			files = append(files, path)
+		}
+		return nil
+	}
+	if err := walkInventoryRoot(scratch, true, visit); err != nil || len(files) != 0 {
+		t.Fatalf("absent scratch root: files=%v err=%v", files, err)
+	}
+	if err := walkInventoryRoot(scratch, false, visit); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a missing required root must still fail: %v", err)
+	}
+	nested := filepath.Join(scratch, "nested")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(nested, "fixture.go")
+	if err := os.WriteFile(fixture, []byte("package fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := walkInventoryRoot(scratch, true, visit); err != nil || !reflect.DeepEqual(files, []string{fixture}) {
+		t.Fatalf("present scratch root must still visit nested files: files=%v err=%v", files, err)
+	}
+	err := walkInventoryRoot(scratch, true, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == fixture {
+			return fs.ErrNotExist
+		}
+		return nil
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing file/error below present scratch root must not be suppressed: %v", err)
+	}
+}
 
 type providerConstructorCounts struct {
 	openAI int
@@ -25,7 +83,7 @@ func scanProviderConstructors(t *testing.T, roots ...string) map[string]provider
 		if filepath.Clean(root) == filepath.Join("..", "hack") {
 			scanRoot = filepath.Dir(root)
 		}
-		err := filepath.WalkDir(scanRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		err := walkInventoryRoot(scanRoot, filepath.Clean(root) == filepath.Join("..", "tmp"), func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -139,7 +197,7 @@ func TestProductionLLMManagerAdapterCallersPassLogger(t *testing.T) {
 		if filepath.Clean(root) == filepath.Join("..", "hack") {
 			scanRoot = filepath.Dir(root)
 		}
-		err := filepath.WalkDir(scanRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		err := walkInventoryRoot(scanRoot, filepath.Clean(root) == filepath.Join("..", "tmp"), func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}

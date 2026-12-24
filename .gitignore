@@ -70,8 +70,6 @@ logs
 .gocache/
 .local/
 tmp/*
-!tmp/go.mod
-!tmp/README.md
 .tmp/
 .playwright-cli/
 .tools/
