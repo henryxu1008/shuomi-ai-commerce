@@ -247,7 +247,7 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
    (textDirectory.owner==="enterprise"?"从目录选择型号，再点击「添加型号」。添加不会调用模型。测试通过后，可按业务选用。":"添加后点击「测试模型」。测试通过并关联有效参考价后，可设置开放企业。"):
    bailianDraft?(bailianDirectory?"从目录选择型号。添加只保存草稿，不会调用或启用型号。":"当前账号尚未开放百炼目录，暂时无法添加型号。"):
    availableModel?"使用当前 OpenAI 账号。添加只保存型号，不请求 OpenAI，也不会定价或向企业开放。":
-   dynamic?"保存在当前账号，不请求供应商、不会产生费用。之后可以在型号详情补齐核验和参考价，再决定是否向企业开放。":"使用已接入的 Responses 文本服务。添加后不可直接使用，请先核对调用、用量和价格。"}</p>
+   dynamic?"保存在当前账号，不请求供应商。之后可以在型号详情补齐核验和参考价，再决定是否向企业开放。":"使用已接入的 Responses 文本服务。添加后不可直接使用，请先核对调用、用量和价格。"}</p>
   {!!rows.length&&<div className={styles.directory} role="status">{rows.map((row,i)=><p key={i}>{row}</p>)}</div>}
   <div className={styles.actions}>
    {!rows.length&&<Button disabled={disabled||busy||remaining<=0||loading||!models.length||models.length>remaining} onClick={()=>void add(publicationRevision)}>{availableModel?"添加为草稿":"添加型号"}</Button>}

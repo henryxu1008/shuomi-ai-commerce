@@ -377,7 +377,9 @@ it("tests an enterprise image ability with its own key and exposes only the corr
  expect(test).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(t.calls).toHaveLength(0);
  await t.user.click(test);
- expect(await screen.findByText(/测试成功.*US\$0\.010250/)).toBeVisible();
+ const success=await screen.findByText(/测试成功.*图片生成已通过/);
+ expect(success).toBeVisible();
+ expect(success).not.toHaveTextContent(/参考费|费用|支付|US\$|¥|0\.010250/);
  expect(await screen.findByText(/本企业.*原创图案.*选用/)).toBeVisible();
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(t.calls[1].body).toMatchObject({ability:"generation"});

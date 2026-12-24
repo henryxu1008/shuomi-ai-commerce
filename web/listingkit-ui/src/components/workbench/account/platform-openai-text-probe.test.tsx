@@ -48,9 +48,12 @@ it("requires explicit confirmation and shows narrow text and usage evidence with
  const launch=await screen.findByRole("button",{name:"测试能否使用"});
  expect(writes()).toHaveLength(0);
  fireEvent.click(launch);
- expect(screen.getByText(/平台服务商账号承担.*不改价格或企业开放/)).toBeVisible();
+ expect(screen.getByText(/固定短文本.*不改价格或企业开放/)).toBeVisible();
  click("取消");expect(writes()).toHaveLength(0);
- click("测试能否使用");click("确认并测试");
+ click("测试能否使用");
+ const prompt=screen.getByText("将发 1 条固定短文本，不改价格或企业开放。");
+ expect(prompt).not.toHaveTextContent(/费用|支付|US\$|¥/);
+ click("确认并测试");
  expect(await screen.findByText("文字与用量已核验")).toBeVisible();
  expect(screen.getByText("测试回复：OK")).toBeVisible();
  expect(screen.getByText(/输入 24，输出 2，合计 26 token/)).toBeVisible();

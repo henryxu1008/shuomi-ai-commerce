@@ -67,7 +67,7 @@ function describe(result:TextTestResult){
  const detail=[result.latencyMs!==undefined?`${result.latencyMs} 毫秒`:"",
   result.images?`已生成 ${result.images} 张图片`:"",
   result.usage?`输入 ${result.usage.input}、输出 ${result.usage.output} token`:"",
-  result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
+  result.status==="failed"&&result.reason==="probe_image_budget_exceeded"&&result.costMicros!==undefined&&result.currency?`实际费用 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
  const outcome=result.status==="verified"?(result.ability?"测试成功，"+abilityLabels[result.ability]+"已通过。":result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
