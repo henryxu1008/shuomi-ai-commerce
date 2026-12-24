@@ -15,7 +15,7 @@ import (
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/accountaudit"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	accountprofilestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"

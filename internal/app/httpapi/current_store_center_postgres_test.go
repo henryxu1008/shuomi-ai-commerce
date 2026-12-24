@@ -15,7 +15,7 @@ import (
 	storeschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/storecenter"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shein"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/temu"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"

@@ -12,7 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"

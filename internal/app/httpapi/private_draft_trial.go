@@ -5,7 +5,7 @@ import (
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	model "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"

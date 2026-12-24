@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	agentstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/stretchr/testify/require"

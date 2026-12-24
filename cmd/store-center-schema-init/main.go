@@ -17,7 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	storeschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/storecenter"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	observationschema "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storeobservations"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"

@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	knowledgehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi"

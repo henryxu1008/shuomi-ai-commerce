@@ -30,7 +30,7 @@ func TestConcreteImportsStayWithinCurrentOwnerAllowlist(t *testing.T) {
 	// These are the same current owner exceptions previously recorded in the
 	// runtime consumer document. New dependencies still require explicit review.
 	allowed := map[string]map[string]bool{
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging":      {"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config": true, "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv": true},
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging":  {"github.com/henryxu1008/shuomi-ai-commerce/internal/config": true, "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv": true},
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage": {"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent": true},
 	}
 	for _, target := range targets {

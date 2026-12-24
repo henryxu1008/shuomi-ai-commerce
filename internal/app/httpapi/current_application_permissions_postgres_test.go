@@ -29,7 +29,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	registrySchema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )

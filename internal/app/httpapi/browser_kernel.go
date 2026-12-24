@@ -5,7 +5,7 @@ import (
 	"errors"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel"
 	kh "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	kp "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/browserkernel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"

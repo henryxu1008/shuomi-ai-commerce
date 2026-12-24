@@ -6,7 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/jackc/pgx/v5"
 	"gorm.io/driver/postgres"

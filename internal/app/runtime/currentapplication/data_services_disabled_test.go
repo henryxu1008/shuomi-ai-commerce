@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"testing"
 
-	core "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	core "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"

@@ -62,7 +62,7 @@ func TestLegacySubscriptionMeteringClosureIsRetired(t *testing.T) {
 			return true
 		})
 	}
-	for _, path := range []string{"Makefile", "scripts/test-fast.ps1", "internal/core/config/loader_builder.go", "deployments/docker/account/bootstrap.sh", "deployments/docker/database/init.sh", "deployments/docker/database/business-db-init.sh", "tools/dev/acquisition-compose/bootstrap.sh", "tools/dev/acquisition-compose/init.sh", "tools/dev/referrals-compose/bootstrap.sh", "tools/dev/referrals-compose/init.sh", "tools/dev/acquisition-compose/docker-compose.yml", "go.mod"} {
+	for _, path := range []string{"Makefile", "scripts/test-fast.ps1", "internal/config/loader_builder.go", "deployments/docker/account/bootstrap.sh", "deployments/docker/database/init.sh", "deployments/docker/database/business-db-init.sh", "tools/dev/acquisition-compose/bootstrap.sh", "tools/dev/acquisition-compose/init.sh", "tools/dev/referrals-compose/bootstrap.sh", "tools/dev/referrals-compose/init.sh", "tools/dev/acquisition-compose/docker-compose.yml", "go.mod"} {
 		data, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(path)))
 		if err != nil {
 			t.Fatal(err)

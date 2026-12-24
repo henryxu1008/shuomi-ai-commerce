@@ -10,6 +10,7 @@
 | --- | --- |
 | `cmd/current-application` | 当前后端应用命令 |
 | `cmd/listingkit-setup` | 宿主显式启动的本机安装与模块管理；[构建和使用](../operations/runbooks/local-installation-management.md)，不注入业务服务 |
+| `internal/config` | 进程级启动配置合同、YAML/环境加载、默认值和启动前验证；实际模块装配在 `internal/app`，各领域自有配置、业务规则及提供商合同仍归原 owner |
 | `internal/app` | composition root、配置装配、HTTP、worker 与运行注入 |
 | `internal/product` | sourcing / catalog / asset / review / proposal，来源与商品事实 |
 | `internal/listing` | materials / completiondraft / preparation / record / submission |

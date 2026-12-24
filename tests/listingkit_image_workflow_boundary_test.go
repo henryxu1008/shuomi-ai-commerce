@@ -482,7 +482,7 @@ func listingKitImageBoundaryRules() []listingKitImageBoundaryRule {
 	all := func(string) bool { return true }
 	listingKitOrConfig := func(path string) bool {
 		return strings.HasPrefix(path, "internal/listingkit/") ||
-			strings.HasPrefix(path, "internal/core/config/") ||
+			strings.HasPrefix(path, "internal/config/") ||
 			strings.HasPrefix(path, "config/")
 	}
 	listingKit := func(path string) bool { return strings.HasPrefix(path, "internal/listingkit/") }
@@ -496,7 +496,7 @@ func listingKitImageBoundaryRules() []listingKitImageBoundaryRule {
 	frontend := func(path string) bool { return strings.HasPrefix(path, "web/listingkit-ui/src/") }
 	phase3ProductRuntime := func(path string) bool { return isPhase3ProductHardCutProductionFile(path) }
 	notRetiredConfigRegistry := func(path string) bool {
-		return listingKitOrConfig(path) && path != "internal/core/config/retired_product_runtime.go"
+		return listingKitOrConfig(path) && path != "internal/config/retired_product_runtime.go"
 	}
 	return []listingKitImageBoundaryRule{
 		{name: "retired Studio route", paths: all, match: regexp.MustCompile(`(?i)(?:/api/v1/listing-kits/studio(?:[/\s?"']|$)|/api/listing-kits/studio(?:[/\s?"']|$)|path\s*\[\s*0\s*\]\s*===?\s*["']studio["'])`)},

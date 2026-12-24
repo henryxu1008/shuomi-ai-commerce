@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	topupconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/wallettopup/config"
 )

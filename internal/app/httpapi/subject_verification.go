@@ -12,7 +12,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	zitadel "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/subjectverification"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/tencentesign"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

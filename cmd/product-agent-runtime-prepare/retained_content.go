@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/productagentruntime"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	sigjson "sigs.k8s.io/json"

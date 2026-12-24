@@ -253,6 +253,7 @@ func TestPhase2RetiredRuntimePathsHavePermanentDepguardRules(t *testing.T) {
 	}
 	for _, path := range []string{
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/kernel",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/core",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/core/lifecycle",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/database",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/redisclient",

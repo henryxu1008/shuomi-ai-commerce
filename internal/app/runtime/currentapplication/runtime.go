@@ -38,7 +38,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/websearch"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"

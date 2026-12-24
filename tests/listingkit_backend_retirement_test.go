@@ -26,7 +26,7 @@ func TestLegacyListingKitInputConfigurationClosureIsRetired(t *testing.T) {
 		return string(content)
 	}
 	listingKitConfigFound := false
-	for _, path := range trackedFiles(t, "internal/core/config") {
+	for _, path := range trackedFiles(t, "internal/config") {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			continue
 		}
@@ -70,7 +70,7 @@ func TestLegacyListingKitInputConfigurationClosureIsRetired(t *testing.T) {
 		t.Fatal("current ListingKitConfig owner must remain")
 	}
 	for _, path := range []string{"config.go", "defaults.go", "loader.go", "loader_builder.go"} {
-		content := read("internal/core/config/" + path)
+		content := read("internal/config/" + path)
 		for _, retired := range []string{"listingkit.imageUpload.", "ListingKitImageUpload", "TASK_PROCESSOR_LISTINGKIT_IMAGE_UPLOAD_"} {
 			if strings.Contains(content, retired) {
 				t.Errorf("%s retains retired upload construction/binding %s", path, retired)
@@ -367,17 +367,17 @@ func TestLegacyHTTPAuthSupportClosureIsRetired(t *testing.T) {
 	retired := map[string][]string{
 		"internal/app/httpapi":         strings.Fields("httpModule newCoreHTTPModule buildHTTPServerBundleFromModules buildRegisteredRoutesForModules buildIsolatedApplicationHTTPServer Options startupTimer newStartupTimer storeCenterBuildResult storeCenterModuleBuilder storeCenterFactories defaultStoreCenterFactories buildDefaultStoreCenterModule buildStoreCenterModule storeCenterStartupError newStoreCenterStartupError unavailableConnectionStatusProvider buildZitadelSMSService runtimeBundle.buildServerBundle buildHTTPServerFromRoutes buildHTTPServerFromRoutesAt mountRoutes routeAuthorization buildRouteAuthorization routeAuthHandlers routeAuthorization.withWorkbench NewCurrentApplicationWithBrowserCapture NewCurrentApplicationWithMembership NewCurrentApplicationWithAcquisition NewCurrentApplicationWithAcquisitionAndReferrals NewSourceAccountApplication NewAccountAuditApplication NewSheinRecordApplication buildProductResourceCharges validateCurrentApplicationRoutes validateCurrentApplicationRoutesForAcquisition validateCurrentApplicationRoutesForSourcing validateCurrentApplicationRoutesWithFeatures validateCurrentApplicationRoutesWithAccountProfile validateCurrentApplicationRoutesWithBrowser validateCurrentApplicationRoutesWithBrowserFeatures"),
 		"internal/authruntime/zitadel": strings.Fields("AuthorizationConfig middleware NewMiddleware newMiddleware ParseRoles StringSliceToSet firstNonEmptyValue valueInSet"),
-		"internal/core/config":         {"ListingKitZitadelSMSConfig", "phoneVerificationExpiryMinutes"},
+		"internal/config":              {"ListingKitZitadelSMSConfig", "phoneVerificationExpiryMinutes"},
 	}
 	retiredFields := map[string][]string{
-		"internal/app/httpapi:runtimeBundle":           {"authDependencies"},
-		"internal/app/httpapi:routeAuthDependencies":   {"identityMiddleware"},
-		"internal/core/config:ListingKitZitadelConfig": {"AuthorizationRequired", "AllowedTenantIDs", "AllowedUserIDs", "AllowedRoles", "SMS"},
+		"internal/app/httpapi:runtimeBundle":         {"authDependencies"},
+		"internal/app/httpapi:routeAuthDependencies": {"identityMiddleware"},
+		"internal/config:ListingKitZitadelConfig":    {"AuthorizationRequired", "AllowedTenantIDs", "AllowedUserIDs", "AllowedRoles", "SMS"},
 	}
 	required := map[string][]string{
 		"internal/app/httpapi":         strings.Fields("NewCurrentApplication NewCurrentApplicationWithOptions buildCurrentApplication buildRuntimeBundleFromModules validateCurrentApplicationRoutesInternal buildCurrentApplicationHTTPServer buildHTTPServerFromRoutesAtWithAuthDependencies mountRoutesWithAuthDependencies routeAuthDependencies routeAuthHandlersWithDependencies workbenchAuthenticationMiddleware buildSourceAccountModule buildAccountAuditModule buildLocalTrialListingRoutes buildCurrentStoreCenterModule buildZitadelSMSModule buildCurrentResourceCharges buildCurrentResourceChargesWithOwners"),
 		"internal/authruntime/zitadel": strings.Fields("Config IntrospectionResponse discoveryDocument normalizeConfig NewVerifier ParseRolesForProject parseRoles addRoleClaimValue"),
-		"internal/core/config":         strings.Fields("Config ListingKitZitadelConfig ValidateListingKitConfig BuildConfig rejectRetiredProductRuntimeConfig"),
+		"internal/config":              strings.Fields("Config ListingKitZitadelConfig ValidateListingKitConfig BuildConfig rejectRetiredProductRuntimeConfig"),
 	}
 	found := map[string]bool{}
 	index, err := loadGoFileIndex(filepath.Join("..", "internal"), "")
@@ -467,7 +467,7 @@ func TestLegacyHTTPAuthSupportClosureIsRetired(t *testing.T) {
 			}
 		}
 	}
-	rejection, err := os.ReadFile(filepath.Join("..", "internal", "core", "config", "retired_product_runtime.go"))
+	rejection, err := os.ReadFile(filepath.Join("..", "internal", "config", "retired_product_runtime.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestLegacySheinLoginIdentitySyncClosureIsRetired(t *testing.T) {
 		"internal/sheinlogin", "internal/shein",
 	}
 	for _, relative := range append(append([]string{}, retiredRoots...), []string{
-		"internal/core/config/type_redis.go",
+		"internal/config/type_redis.go",
 		"internal/storecenter/shein_login.go", "internal/storecenter/shein_login_schema.go",
 		"internal/storecenter/shein_login_test.go", "internal/storecenter/shein_login_postgres_test.go",
 		"config/shein-login-worker.current.example.json",
@@ -543,7 +543,7 @@ func TestLegacySheinLoginIdentitySyncClosureIsRetired(t *testing.T) {
 		}
 		owner := filepath.ToSlash(filepath.Dir(path))
 		check := func(name string) {
-			if owner == "internal/storecenter" && (strings.HasPrefix(name, "SheinLogin") || strings.HasPrefix(name, "SheinBinding") || strings.HasPrefix(name, "SheinIdentity") || strings.HasPrefix(name, "AuditActionShein") || slices.Contains([]string{"NewSheinLoginRepository", "AutoMigrateSheinLoginForTests", "InstallSheinLoginCapability", "VerifySheinLoginRuntime", "sheinLoginTable", "sheinLoginDDL", "verifySheinLoginSchema"}, name)) || owner == "internal/core/config" && name == "RedisConfig" {
+			if owner == "internal/storecenter" && (strings.HasPrefix(name, "SheinLogin") || strings.HasPrefix(name, "SheinBinding") || strings.HasPrefix(name, "SheinIdentity") || strings.HasPrefix(name, "AuditActionShein") || slices.Contains([]string{"NewSheinLoginRepository", "AutoMigrateSheinLoginForTests", "InstallSheinLoginCapability", "VerifySheinLoginRuntime", "sheinLoginTable", "sheinLoginDDL", "verifySheinLoginSchema"}, name)) || owner == "internal/config" && name == "RedisConfig" {
 				t.Errorf("%s recreates retired login declaration %s", path, name)
 			}
 		}
@@ -1213,7 +1213,7 @@ func TestLegacyIdleProviderBootstrapClosureIsRetired(t *testing.T) {
 		}
 	}
 	retained := map[string]map[string]bool{
-		"internal/core/config":   {"Config": false, "NewDefaultConfig": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "newViper": false, "loadWithViper": false, "BuildConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false},
+		"internal/config":        {"Config": false, "NewDefaultConfig": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "newViper": false, "loadWithViper": false, "BuildConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false},
 		"internal/imagecontract": {"RouteBoundImageEditor": false},
 		"internal/pkg/imagex":    {"Inspect": false, "FromBytesWithFormat": false},
 	}
@@ -1245,7 +1245,7 @@ func TestLegacyIdleProviderBootstrapClosureIsRetired(t *testing.T) {
 			switch declaration := declaration.(type) {
 			case *ast.FuncDecl:
 				name := declaration.Name.Name
-				if owner == "internal/core/config" && name == "LoadFromBytes" {
+				if owner == "internal/config" && name == "LoadFromBytes" {
 					t.Errorf("%s retains retired byte-loader entry point", path)
 				}
 				if declaration.Recv != nil {
@@ -1264,13 +1264,13 @@ func TestLegacyIdleProviderBootstrapClosureIsRetired(t *testing.T) {
 				for _, spec := range declaration.Specs {
 					switch spec := spec.(type) {
 					case *ast.TypeSpec:
-						if owner == "internal/core/config" && spec.Name.Name == "LoadFromBytes" {
+						if owner == "internal/config" && spec.Name.Name == "LoadFromBytes" {
 							t.Errorf("%s retains retired byte-loader alias", path)
 						}
 						names = append(names, spec.Name.Name)
 					case *ast.ValueSpec:
 						for _, name := range spec.Names {
-							if owner == "internal/core/config" && name.Name == "LoadFromBytes" {
+							if owner == "internal/config" && name.Name == "LoadFromBytes" {
 								t.Errorf("%s retains retired byte-loader value", path)
 							}
 						}
@@ -1676,7 +1676,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 			t.Errorf("retired Temporal module bundle %s must be absent: %v", relative, err)
 		}
 	}
-	for _, relative := range []string{"internal/core/config/platform_common.go", "internal/core/config/platform_common_test.go", "internal/pkg/jsonx/marshal.go", "internal/core/config/type_server.go", "internal/core/config/validator_validator.go", "internal/authidentity/aiidentity/envelope.go", "internal/authidentity/aiidentity/envelope_test.go", "internal/authidentity/aiidentity/tenant_scope.go", "internal/authidentity/aiidentity/tenant_scope_test.go", "internal/runtimeinfra/logging/context.go", "internal/runtimeinfra/logging/helpers.go", "internal/runtimeinfra/logging/helpers_test.go", "internal/imageagent/artifactretry/breaker.go", "internal/imageagent/artifactretry/breaker_test.go", "internal/imageagent/artifactretry/ratelimit.go", "internal/imageagent/artifactretry/ratelimit_test.go", "internal/integration/openai/cached_client.go", "internal/integration/openai/resilient_client.go", "internal/pkg/httpclient/builder.go", "internal/pkg/httpclient/builder_test.go", "internal/authidentity/aiidentity/request_roles.go", "internal/core/config/common_types.go", "internal/core/config/common_types_test.go", "internal/core/config/type_rabbitmq.go", "internal/core/config/type_redis.go"} {
+	for _, relative := range []string{"internal/config/platform_common.go", "internal/config/platform_common_test.go", "internal/pkg/jsonx/marshal.go", "internal/config/type_server.go", "internal/config/validator_validator.go", "internal/authidentity/aiidentity/envelope.go", "internal/authidentity/aiidentity/envelope_test.go", "internal/authidentity/aiidentity/tenant_scope.go", "internal/authidentity/aiidentity/tenant_scope_test.go", "internal/runtimeinfra/logging/context.go", "internal/runtimeinfra/logging/helpers.go", "internal/runtimeinfra/logging/helpers_test.go", "internal/imageagent/artifactretry/breaker.go", "internal/imageagent/artifactretry/breaker_test.go", "internal/imageagent/artifactretry/ratelimit.go", "internal/imageagent/artifactretry/ratelimit_test.go", "internal/integration/openai/cached_client.go", "internal/integration/openai/resilient_client.go", "internal/pkg/httpclient/builder.go", "internal/pkg/httpclient/builder_test.go", "internal/authidentity/aiidentity/request_roles.go", "internal/config/common_types.go", "internal/config/common_types_test.go", "internal/config/type_rabbitmq.go", "internal/config/type_redis.go"} {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired idle support file %s must be absent: %v", relative, err)
 		}
@@ -1692,7 +1692,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 		"internal/runtimeinfra/logging":     {"contextKey", "loggerContextKey", "traceIDKey", "requestIDKey", "WithLogger", "FromContext", "WithTraceID", "GetTraceID", "WithRequestID", "GetRequestID", "WithFields", "WithField", "FieldComponent", "FieldPlatform", "FieldProductID", "FieldTraceID", "FieldRequestID", "FieldDurationMs", "FieldRetryCount", "FieldErrorCode", "FieldErrorType", "FieldOperation", "FieldStatus", "FieldUserID", "FieldSessionID", "LoggerHelper", "NewLoggerHelper", "LoggerHelper.LogOperation", "LoggerHelper.LogOperationWithResult", "LoggerHelper.LogProgress", "LoggerHelper.LogRetry", "LoggerHelper.LogAPICall", "LoggerHelper.LogCacheHit", "LoggerHelper.LogDatabaseQuery", "LoggerHelper.LogStateChange", "LoggerHelper.LogMetric", "WithComponent", "WithPlatform", "ShouldLog", "LoggerHelper.LogTaskStart", "LoggerHelper.LogTaskComplete", "LoggerHelper.LogTaskFailed", "WithTaskContext", "WithStoreContext", "FieldTaskID", "FieldTenantID", "FieldStoreID", "SetGlobalLogLevel", "LogManager.GetLoggerWithFields", "rotatingFileWriter.GetBackupFiles"},
 		"internal/imageagent/artifactretry": {"ErrCircuitOpen", "ErrTooManyRequests", "CircuitState", "StateClosed", "StateHalfOpen", "StateOpen", "CircuitBreakerCounts", "CircuitBreakerConfig", "CircuitBreaker", "NewCircuitBreaker", "CircuitBreaker.Execute", "CircuitBreaker.State", "CircuitBreaker.Counts", "convertCounts", "convertState", "RateLimiter", "NewRateLimiter", "RateLimiter.Wait", "RateLimiter.Allow"},
 		"internal/authidentity/aiidentity":  {"CurrentEnvelopeVersion", "ErrMissingIdentity", "ErrIdentityIntegrity", "ExecutionEnvelope", "PersistedExecutionEnvelope", "PersistedEnvelopeState", "PersistedEnvelopeAbsent", "PersistedEnvelopePartial", "PersistedEnvelopePresent", "envelopeContextKey", "ExecutionEnvelope.Validate", "CaptureExecutionEnvelope", "WithExecutionEnvelope", "ExecutionEnvelopeFromContext", "RestoreExecutionEnvelope", "EnsureExecutionEnvelopeContext", "PersistedExecutionEnvelopeFrom", "PersistedExecutionEnvelope.State", "PersistedExecutionEnvelope.ExecutionEnvelope", "PersistedExecutionEnvelope.executionEnvelope", "normalizePersistedEnvelope", "normalizeEnvelope", "validSource", "TenantIDFromContext", "NormalizePersistedTenantID", "TenantMatchesContext", "TenantCanCreateTask", "requestRolesContextKey", "RequestUserIDFromContext", "WithRequestRoles", "RequestRolesFromContext", "normalizeRequestRoles"},
-		"internal/core/config":              {"OpenAIConfig", "ValidateOpenAIConfig", "CostCalculationConfig.CalculateTotalCost", "LoadConfigWithFallback", "LoadAmazonCrawlerAPIConfigWithFallback", "validateAmazonCrawlerAPIConfig", "Validator", "NewValidator", "Validator.Validate", "Validator.ValidateAndLog", "Validator.ValidateWithError", "Config.Validate", "Config.ValidateAndLog", "Config.ValidateWithError", "ValidateConfigAndLog", "HTTPClientConfig", "DefaultHTTPClientConfig", "BuildHTTPClientConfig", "RetryConfig", "DefaultRetryConfig", "LoggingConfig", "PromptsConfig", "buildSplitByLevelConfig", "getStringFromMap"},
+		"internal/config":                   {"OpenAIConfig", "ValidateOpenAIConfig", "CostCalculationConfig.CalculateTotalCost", "LoadConfigWithFallback", "LoadAmazonCrawlerAPIConfigWithFallback", "validateAmazonCrawlerAPIConfig", "Validator", "NewValidator", "Validator.Validate", "Validator.ValidateAndLog", "Validator.ValidateWithError", "Config.Validate", "Config.ValidateAndLog", "Config.ValidateWithError", "ValidateConfigAndLog", "HTTPClientConfig", "DefaultHTTPClientConfig", "BuildHTTPClientConfig", "RetryConfig", "DefaultRetryConfig", "LoggingConfig", "PromptsConfig", "buildSplitByLevelConfig", "getStringFromMap"},
 		"internal/pkg/jsonx":                {"MarshalWithoutHTMLEscape", "MarshalIndentWithoutHTMLEscape", "MarshalPretty", "UnmarshalStrict", "ToJSONString", "ToJSONStringPretty", "IsValidJSON", "CompactJSON", "SaveToFile", "UnmarshalBytes"},
 		"internal/pkg/appenv":               {"SetupLogger", "LoggingConfig", "ApplyLoggingConfig", "InstanceInfo", "GetInstanceID", "GetPodName", "GetNamespace", "GetInstanceInfo", "ParsePlatformList", "ContainsPlatform", "VersionInfo", "PrintVersionInfo"},
 		"internal/pkg/imagex":               {"Format", "FormatJPEG", "FormatPNG", "FormatAuto", "ToBase64", "ToBase64JPEG", "ToBase64PNG", "FromBase64", "FromBytes", "ToBytes", "FromReader", "Encode", "Size", "FormatFromBytes", "HasTransparency", "OptimalFormat"},
@@ -1706,7 +1706,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 		"internal/integration/openai":       {"ClientConfig": false},
 		"internal/authidentity/aiidentity":  {"Identity": false, "Identity.AgentRunID": false, "Identity.TenantID": false, "Identity.UserID": false, "Identity.BusinessTaskID": false, "Identity.TraceID": false, "WithIdentity": false, "FromContext": false},
 		"internal/modulecontract":           {"Module": false, "Registry": false, "NewRegistry": false, "Registry.AddRoutes": false, "Registry.Routes": false, "Registry.routes": false},
-		"internal/core/config":              {"Config": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "NewDefaultConfig": false, "BuildConfig": false, "ValidateListingKitConfig": false, "ValidateWorkbenchConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false, "ValidationError": false, "formatValidationErrors": false, "classifyValidationError": false, "moduleFromField": false, "validationModuleRank": false},
+		"internal/config":                   {"Config": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "NewDefaultConfig": false, "BuildConfig": false, "ValidateListingKitConfig": false, "ValidateWorkbenchConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false, "ValidationError": false, "formatValidationErrors": false, "classifyValidationError": false, "moduleFromField": false, "validationModuleRank": false},
 		"internal/runtimeinfra/logging":     {"LogConfig": false, "DefaultLogConfig": false, "LogManager": false, "NewLogManager": false, "InitGlobalLogger": false, "GetGlobalLogManager": false, "GetGlobalLogger": false},
 		"internal/pkg/appenv":               {"ComponentLoggers": false, "SetupLoggerWithLevel": false},
 		"internal/pkg/imagex":               {"ImageInfo": false, "ImageInfo.Width": false, "ImageInfo.Height": false, "ImageInfo.Format": false, "ImageInfo.Size": false, "FromBytesWithFormat": false, "Inspect": false},
@@ -1717,7 +1717,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 			continue
 		}
 		owner := filepath.ToSlash(filepath.Dir(relative))
-		if owner != "internal/modulecontract" && owner != "internal/app/httpapi" && owner != "internal/core/config" && owner != "internal/runtimeinfra/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/authidentity/aiidentity" && owner != "internal/imageagent/artifactretry" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/runtimeinfra/database" {
+		if owner != "internal/modulecontract" && owner != "internal/app/httpapi" && owner != "internal/config" && owner != "internal/runtimeinfra/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/authidentity/aiidentity" && owner != "internal/imageagent/artifactretry" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/runtimeinfra/database" {
 			continue
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", filepath.FromSlash(relative)), nil, 0)
@@ -1746,7 +1746,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 					t.Fatalf("decode import in %s: %v", relative, err)
 				}
 				if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal") &&
-					imported != "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config" &&
+					imported != "github.com/henryxu1008/shuomi-ai-commerce/internal/config" &&
 					imported != "github.com/henryxu1008/shuomi-ai-commerce/internal/httproute" {
 					t.Errorf("%s imports %s outside the startup route contract", relative, imported)
 				}
@@ -1772,7 +1772,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 				if owner == "internal/app/httpapi" && receiver == "runtimeBundle" && name == "pools" {
 					t.Errorf("%s retains retired HTTP runtimeBundle.pools", relative)
 				}
-				if receiver == "" && owner == "internal/core/config" && slices.Contains(retiredConfig, name) {
+				if receiver == "" && owner == "internal/config" && slices.Contains(retiredConfig, name) {
 					t.Errorf("%s retains retired core config declaration %s", relative, name)
 				}
 				if receiver != "" {
@@ -1802,7 +1802,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 						continue
 					}
 					name := typ.Name.Name
-					if (owner == "internal/modulecontract" && slices.Contains(retiredKernelTypes, name)) || (owner == "internal/core/config" && slices.Contains(retiredConfig, name)) {
+					if (owner == "internal/modulecontract" && slices.Contains(retiredKernelTypes, name)) || (owner == "internal/config" && slices.Contains(retiredConfig, name)) {
 						t.Errorf("%s retains retired owner declaration %s", relative, name)
 					}
 					if slices.Contains(retiredSupport[owner], name) {
@@ -1823,7 +1823,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 										}
 									}
 								}
-								if (owner == "internal/modulecontract" && name == "Registry" && slices.Contains(retiredRegistryFields, fieldName.Name)) || (owner == "internal/app/httpapi" && name == "runtimeBundle" && fieldName.Name == "workerPools") || (owner == "internal/core/config" && name == "Config" && slices.Contains([]string{"Logging", "Redis", "Prompts"}, fieldName.Name)) {
+								if (owner == "internal/modulecontract" && name == "Registry" && slices.Contains(retiredRegistryFields, fieldName.Name)) || (owner == "internal/app/httpapi" && name == "runtimeBundle" && fieldName.Name == "workerPools") || (owner == "internal/config" && name == "Config" && slices.Contains([]string{"Logging", "Redis", "Prompts"}, fieldName.Name)) {
 									t.Errorf("%s retains retired field %s.%s", relative, name, fieldName.Name)
 								}
 								key := name + "." + fieldName.Name
@@ -2081,7 +2081,7 @@ func TestLegacySDSRuntimeClosureIsRetired(t *testing.T) {
 		"tools/cloakbrowser-poc/package-lock.json",
 		"tools/cloakbrowser-poc/sds-login.mjs",
 		"tools/cloakbrowser-poc/sds-login-redis.mjs",
-		"internal/core/config/sds_auth_redis_test.go",
+		"internal/config/sds_auth_redis_test.go",
 		"web/listingkit-ui/src/app/api/sds/categories/route.ts",
 		"web/listingkit-ui/src/app/api/sds/products/[productId]/route.ts",
 		"web/listingkit-ui/src/app/api/sds/products/route.ts",
@@ -2107,7 +2107,7 @@ func TestLegacySDSRuntimeClosureIsRetired(t *testing.T) {
 		if isRetired(relative) {
 			t.Errorf("retired SDS package source remains: %s", relative)
 		}
-		configOwner := strings.HasPrefix(relative, "internal/core/config/") && !strings.HasSuffix(relative, "_test.go")
+		configOwner := strings.HasPrefix(relative, "internal/config/") && !strings.HasSuffix(relative, "_test.go")
 		mode := parser.ImportsOnly
 		if configOwner {
 			mode = 0
@@ -2294,7 +2294,7 @@ func TestLegacyRedisProxyAndSharedClosureIsRetired(t *testing.T) {
 func TestLegacyHostConfigFeatureFlagTracingClosureIsRetired(t *testing.T) {
 	retiredPackages := []string{"internal/runtimeinfra/config", "internal/runtimeinfra/featureflag", "internal/runtimeinfra/observability"}
 	for _, relative := range append(append([]string{}, retiredPackages...),
-		"internal/core/config/manager.go", "internal/core/config/defaults_applier.go", "internal/core/config/merge.go",
+		"internal/config/manager.go", "internal/config/defaults_applier.go", "internal/config/merge.go",
 		"internal/runtimeinfra/config/codec.go", "internal/runtimeinfra/config/loader.go", "internal/runtimeinfra/config/path.go",
 		"internal/runtimeinfra/config/source.go", "internal/runtimeinfra/config/source_test.go", "internal/runtimeinfra/config/README.md",
 		"internal/runtimeinfra/featureflag/runtime.go", "internal/runtimeinfra/featureflag/runtime_test.go",
@@ -2309,7 +2309,7 @@ func TestLegacyHostConfigFeatureFlagTracingClosureIsRetired(t *testing.T) {
 		if !strings.HasSuffix(relative, ".go") {
 			continue
 		}
-		configOwner := strings.HasPrefix(relative, "internal/core/config/") && !strings.HasSuffix(relative, "_test.go")
+		configOwner := strings.HasPrefix(relative, "internal/config/") && !strings.HasSuffix(relative, "_test.go")
 		mode := parser.ImportsOnly
 		if configOwner {
 			mode = 0
@@ -2353,7 +2353,7 @@ func TestLegacyHostConfigFeatureFlagTracingClosureIsRetired(t *testing.T) {
 			}
 			for _, name := range names {
 				if slices.Contains(retiredDeclarations, name) {
-					t.Errorf("%s recreates retired core/config declaration %s", relative, name)
+					t.Errorf("%s recreates retired config declaration %s", relative, name)
 				}
 			}
 		}
@@ -2428,7 +2428,7 @@ func TestLegacyQueueProxyAndConfigTailClosureIsRetired(t *testing.T) {
 		"deployments/kubernetes/shein-listing/overlays/prod/secret.example.yaml",
 		"deployments/kubernetes/shein-listing/overlays/prod/external-secret.yaml",
 		"deployments/kubernetes/shein-listing/overlays/prod/kustomization.yaml",
-		"internal/core/config/type_updater.go",
+		"internal/config/type_updater.go",
 	}
 	for _, relative := range append(retiredPackages, retiredArtifacts...) {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
@@ -2535,7 +2535,7 @@ func TestNumericAcquisitionAndPlatformTailClosureIsRetired(t *testing.T) {
 			t.Errorf("retired numeric acquisition artifact %s must be absent: %v", relative, err)
 		}
 	}
-	assertRestoredDebugPathsAbsent(t, "internal/core/config/type_amazon.go", "internal/core/config/type_platform.go")
+	assertRestoredDebugPathsAbsent(t, "internal/config/type_amazon.go", "internal/config/type_platform.go")
 	for _, relative := range trackedFiles(t, ".") {
 		if !strings.HasSuffix(relative, ".go") {
 			continue
@@ -2616,12 +2616,12 @@ func TestRetiredListingOperationsClosure(t *testing.T) {
 
 func TestRetiredTaskAndListingRuntimeConfigClosure(t *testing.T) {
 	for _, relative := range []string{
-		"internal/core/config/type_listing_control_plane.go", "internal/core/config/type_processor.go",
-		"internal/core/config/type_worker.go", "internal/core/config/validator_worker.go",
-		"internal/core/config/loader_rabbitmq.go", "internal/core/config/validator_rabbitmq.go",
-		"internal/core/config/platform_config_registry.go", "internal/app/configadapter/workerpool.go",
-		"internal/app/configadapter/queue.go", "internal/core/config/processor_config_test.go",
-		"internal/core/config/platform_legacy_sync_test.go", "internal/app/configadapter/workerpool_test.go",
+		"internal/config/type_listing_control_plane.go", "internal/config/type_processor.go",
+		"internal/config/type_worker.go", "internal/config/validator_worker.go",
+		"internal/config/loader_rabbitmq.go", "internal/config/validator_rabbitmq.go",
+		"internal/config/platform_config_registry.go", "internal/app/configadapter/workerpool.go",
+		"internal/app/configadapter/queue.go", "internal/config/processor_config_test.go",
+		"internal/config/platform_legacy_sync_test.go", "internal/app/configadapter/workerpool_test.go",
 		"internal/app/configadapter/queue_test.go",
 	} {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
@@ -3474,7 +3474,7 @@ func TestTemuListingClosureSourcesAreRetired(t *testing.T) {
 	}
 	for relative, retired := range map[string][]string{
 		"internal/listingadmin": {"ProfitRuleAPI", "ProfitRuleReqDTO", "ProfitRuleRespDTO", "PricingRuleAPI", "PricingRuleReqDTO", "PricingRuleRespDTO", "NewGormProfitRuleAPI", "gormProfitRuleAPI", "ProfitRuleToRespDTO", "NewGormPricingRuleAPI", "gormPricingRuleAPI", "PricingRuleToRespDTO", "DailyListingCountGetReqDTO", "DailyListingCountSetReqDTO", "DailyListingCountRespDTO", "TryConsumeDailyQuotaReqDTO", "TryConsumeDailyQuotaRespDTO", "RollbackDailyQuotaReqDTO", "DailyListingCountAPI"},
-		"internal/core/config":  {"SensitiveWordsConfig", "DefaultSensitiveWordsConfig", "GetWordsForLanguage", "AddStaticWords", "AddDynamicWords"},
+		"internal/config":       {"SensitiveWordsConfig", "DefaultSensitiveWordsConfig", "GetWordsForLanguage", "AddStaticWords", "AddDynamicWords"},
 	} {
 		root := filepath.Join("..", filepath.FromSlash(relative))
 		if _, err := os.Lstat(root); relative == "internal/listingadmin" && os.IsNotExist(err) {
@@ -4382,7 +4382,7 @@ func TestCurrentCommandsDoNotCompileLegacyBusinessBackends(t *testing.T) {
 		t.Errorf("retired numeric mapping contract types.go must be absent: %v", err)
 	}
 	assertLegacyPlatformAPICallClosureRetired(t)
-	assertRestoredDebugPathsAbsent(t, "internal/core/config/type_platform.go")
+	assertRestoredDebugPathsAbsent(t, "internal/config/type_platform.go")
 	for _, relative := range []string{".github/workflows/ci.yml", ".github/workflows/commercial-readiness.yml"} {
 		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
 		if err != nil {
@@ -4610,7 +4610,7 @@ func TestRetiredListingCLIsHaveNoBuildOrDeploymentEntrypoints(t *testing.T) {
 		}
 	}
 	for _, relative := range []string{
-		"internal/core/config/config.go",
+		"internal/config/config.go",
 	} {
 		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
 		if err != nil {
@@ -5162,7 +5162,7 @@ func TestSheinCanonicalDraftContractIsRetained(t *testing.T) {
 func assertLegacyPlatformAPICallClosureRetired(t *testing.T) {
 	t.Helper()
 	retiredRoots := []string{"internal/shein/api/other", "internal/shein/api/warehouse", "internal/shein/client", "internal/amazon/api", "internal/temu/api", "internal/shein/api/category", "internal/shein/api/image", "internal/shein/api/marketing", "internal/shein/api/pricing", "internal/shein/api/translate", "internal/shein/pricing", "internal/shein/sherr"}
-	for _, relative := range append(append([]string{}, retiredRoots...), []string{"internal/core/config/common_types.go", "internal/core/config/common_types_test.go", "internal/core/config/type_rabbitmq.go", "internal/shein/authorizedbrand/resolver.go", "internal/shein/authorizedbrand/resolver_test.go", "internal/shein/api/product/response.go", "internal/core/config/amazon_marketplace.go", "internal/core/config/amazon_marketplace_test.go", "internal/core/config/loader_platform.go", "internal/shein/api/attribute/client.go", "internal/shein/api/other/client.go", "internal/shein/api/product/client.go", "internal/shein/api/product/client_test.go", "internal/shein/api/product/cost_price.go", "internal/shein/api/product/cost_price_test.go", "internal/shein/api/product/image_helpers.go", "internal/shein/api/product/image_helpers_test.go", "internal/shein/api/product/interface.go", "internal/shein/api/product/inventory.go", "internal/shein/api/product/inventory_manager.go", "internal/shein/api/product/language_list.go", "internal/shein/api/product/language_list_test.go", "internal/shein/api/product/name_length_config.go", "internal/shein/api/product/name_length_config_test.go", "internal/shein/api/product/price.go", "internal/shein/api/product/price_manager.go", "internal/shein/api/product/product_manager.go", "internal/shein/api/product/request.go", "internal/shein/api/product/shelf.go", "internal/shein/api/product/site_list.go", "internal/shein/api/product/site_list_test.go", "internal/shein/api/product/stock.go", "internal/shein/api/types.go", "internal/shein/api/warehouse/client.go", "internal/shein/api/warehouse/client_test.go", "internal/shein/client/base_client.go", "internal/shein/client/base_client_test.go", "internal/shein/client/error_handler.go", "internal/shein/client/logger_port.go"}...) {
+	for _, relative := range append(append([]string{}, retiredRoots...), []string{"internal/config/common_types.go", "internal/config/common_types_test.go", "internal/config/type_rabbitmq.go", "internal/shein/authorizedbrand/resolver.go", "internal/shein/authorizedbrand/resolver_test.go", "internal/shein/api/product/response.go", "internal/config/amazon_marketplace.go", "internal/config/amazon_marketplace_test.go", "internal/config/loader_platform.go", "internal/shein/api/attribute/client.go", "internal/shein/api/other/client.go", "internal/shein/api/product/client.go", "internal/shein/api/product/client_test.go", "internal/shein/api/product/cost_price.go", "internal/shein/api/product/cost_price_test.go", "internal/shein/api/product/image_helpers.go", "internal/shein/api/product/image_helpers_test.go", "internal/shein/api/product/interface.go", "internal/shein/api/product/inventory.go", "internal/shein/api/product/inventory_manager.go", "internal/shein/api/product/language_list.go", "internal/shein/api/product/language_list_test.go", "internal/shein/api/product/name_length_config.go", "internal/shein/api/product/name_length_config_test.go", "internal/shein/api/product/price.go", "internal/shein/api/product/price_manager.go", "internal/shein/api/product/product_manager.go", "internal/shein/api/product/request.go", "internal/shein/api/product/shelf.go", "internal/shein/api/product/site_list.go", "internal/shein/api/product/site_list_test.go", "internal/shein/api/product/stock.go", "internal/shein/api/types.go", "internal/shein/api/warehouse/client.go", "internal/shein/api/warehouse/client_test.go", "internal/shein/client/base_client.go", "internal/shein/client/base_client_test.go", "internal/shein/client/error_handler.go", "internal/shein/client/logger_port.go"}...) {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired platform API artifact %s must be absent: %v", relative, err)
 		}
@@ -5176,7 +5176,7 @@ func assertLegacyPlatformAPICallClosureRetired(t *testing.T) {
 	}
 	retiredByOwner := map[string][]string{
 		"internal/shein/authorizedbrand": {"Config", "ProductAPI", "Resolver", "NewResolver", "resolveFromItems", "findByCode", "findByName", "newResolved", "trimMatchKey"},
-		"internal/core/config":           {"ResolveAmazonMarketplaceID", "ResolveAmazonMarketplaceConfig", "firstEnabledAmazonMarketplaceID", "BuildPlatformConfig", "SPAPIConfig", "MarketplaceConfig", "AmazonConfigPaths", "PlatformConfig", "setTemuDefaults", "setSheinDefaults"},
+		"internal/config":                {"ResolveAmazonMarketplaceID", "ResolveAmazonMarketplaceConfig", "firstEnabledAmazonMarketplaceID", "BuildPlatformConfig", "SPAPIConfig", "MarketplaceConfig", "AmazonConfigPaths", "PlatformConfig", "setTemuDefaults", "setSheinDefaults"},
 		"internal/shein/api":             {"APIResponse", "APIError", "AuthenticationExpiredError", "IsAuthenticationExpired"},
 		"internal/shein/api/attribute":   {"Client", "NewClient", "AttributeAPI", "AttributeTemplate", "AttributeTemplateInfo", "ValidateAttributeResponse", "AttributeValueNameMulti", "PreAttributeValue", "AddCustomAttributeValueRequest", "AddCustomAttributeValueResponse"},
 		"internal/shein/api/category":    {"Client", "NewClient", "CategoryAPI", "CategoryInfo", "CategoryTreeResponse", "CategoryTreeNode", "SuggestCategoryResponse", "SuggestCategoryItem"},
@@ -5267,7 +5267,7 @@ func assertLegacyPlatformAPICallClosureRetired(t *testing.T) {
 					switch s := spec.(type) {
 					case *ast.TypeSpec:
 						check(s.Name.Name)
-						if owner == "internal/core/config" {
+						if owner == "internal/config" {
 							if st, ok := s.Type.(*ast.StructType); ok {
 								for _, field := range st.Fields.List {
 									for _, name := range field.Names {
@@ -6076,7 +6076,7 @@ func TestLegacyRestoredDebugClosureIsRetired(t *testing.T) {
 	for _, root := range []string{"internal", "cmd", "scripts", "tools"} {
 		assertNoBannedImportPrefixes(t, filepath.Join("..", root), []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/crawler", "github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit/phoneonboardingpreflight"}, nil)
 	}
-	for _, path := range []string{"internal/core/config/type_browser_collector.go", "tools/go.mod", "tools/go.sum", "tools/tools.go"} {
+	for _, path := range []string{"internal/config/type_browser_collector.go", "tools/go.mod", "tools/go.sum", "tools/tools.go"} {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(path))); err != nil {
 			t.Fatalf("current owner must remain: %s: %v", path, err)
 		}

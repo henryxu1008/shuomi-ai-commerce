@@ -7,7 +7,7 @@ import (
 	dataservicesapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/dataservices"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/dataservice"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/research"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 )
 
 const appHTTPTestBearerToken = "app-http-test-token"

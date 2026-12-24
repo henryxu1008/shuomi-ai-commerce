@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 )
 
 type sourceRecord struct {

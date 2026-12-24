@@ -9,7 +9,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/configadapter"
 	registryschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 

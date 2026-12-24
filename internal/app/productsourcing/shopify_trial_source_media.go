@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	s3integration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 )

@@ -10,7 +10,7 @@ import (
 	runtime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/fulfillment"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

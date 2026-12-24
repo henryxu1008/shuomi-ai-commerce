@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 )
 
 func TestImageAgentGrantRequiresExplicitMatchingOwnerDatabase(t *testing.T) {

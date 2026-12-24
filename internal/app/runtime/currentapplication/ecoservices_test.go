@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	b "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
-	core "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	core "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"

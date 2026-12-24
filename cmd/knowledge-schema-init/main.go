@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"strings"
 
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"time"
