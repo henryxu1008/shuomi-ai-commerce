@@ -453,7 +453,7 @@ func TestPortsManagementAPIPackageIsRetired(t *testing.T) {
 	}
 	for path, facts := range index.files {
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/ports/managementapi"`]; ok {
-			t.Fatalf("%s imports retired managementapi compatibility package; use listingadmin/local runtime types instead", path)
+			t.Fatalf("%s imports retired managementapi compatibility package; use the current domain-local runtime contracts instead", path)
 		}
 	}
 }
@@ -521,6 +521,9 @@ func TestListingAdminCompatibilityDoesNotExposeImportTaskResponseDTO(t *testing.
 func TestListingAdminDispatchEventCompatibilityAliasesStayRetired(t *testing.T) {
 	root := filepath.Join("..", "internal", "listingadmin")
 	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return // the entire former owner is now retired
+	}
 	if err != nil {
 		t.Fatalf("read %s: %v", root, err)
 	}
@@ -1469,7 +1472,7 @@ func TestListingAdminUsesManagementAPIPortAliases(t *testing.T) {
 	allowedFiles := map[string]struct{}{
 		filepath.Clean(filepath.Join(root, "management_compat.go")): {},
 	}
-	index, err := loadGoFileIndex(root, "")
+	index, err := loadGoFileSubtreeIndex(filepath.Join("..", "internal"), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1478,7 +1481,7 @@ func TestListingAdminUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types for compatibility DTOs", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts, not retired compatibility DTOs", path)
 		}
 	}
 }
@@ -1511,7 +1514,7 @@ func TestAmazonUsesManagementAPIPortAliases(t *testing.T) {
 	}
 	for path, facts := range index.files {
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1542,7 +1545,7 @@ func TestTemuContextUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1558,7 +1561,7 @@ func TestTemuFilterUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1574,7 +1577,7 @@ func TestTemuRulesUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1590,7 +1593,7 @@ func TestTemuHandlerBaseUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1606,7 +1609,7 @@ func TestTemuStoreUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1622,7 +1625,7 @@ func TestTemuSkuUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1638,7 +1641,7 @@ func TestTemuProductUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1654,7 +1657,7 @@ func TestTemuPricingUsesManagementAPIPortAliases(t *testing.T) {
 			continue
 		}
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1667,7 +1670,7 @@ func TestTemuAPIClientUsesManagementAPIPortAliases(t *testing.T) {
 	}
 	for path, facts := range index.files {
 		if _, ok := facts.imports[`"github.com/henryxu1008/shuomi-ai-commerce/internal/infra/clients/management/api"`]; ok {
-			t.Fatalf("%s imports concrete management API DTOs; use listingadmin/local runtime types", path)
+			t.Fatalf("%s imports concrete management API DTOs; use the current domain-local runtime contracts", path)
 		}
 	}
 }
@@ -1729,7 +1732,7 @@ func TestRetiredManagementRuntimeNamingHotspotsUseCapabilityNames(t *testing.T) 
 		}
 		for _, phrase := range phrases {
 			if strings.Contains(string(content), phrase) {
-				t.Fatalf("%s mentions %q; use runtime/repository/listingadmin capability names", path, phrase)
+				t.Fatalf("%s mentions %q; use current domain runtime/repository capability names", path, phrase)
 			}
 		}
 	}
@@ -3377,7 +3380,6 @@ func TestAppHTTPAPIListingKitSupportImportsStayAllowlisted(t *testing.T) {
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/asset/repository"`:       {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"`:            {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"`:     {},
-		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingadmin"`:           {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit"`:             {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit/httpapi"`:     {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit/reviewstore"`: {},

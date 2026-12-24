@@ -259,9 +259,9 @@ jobs:
       - name: Verify immutable settlement reversal concurrency
         run: go test -race -tags integration ./internal/integration/persistence/money -run '^(TestOrdinaryReversalPostgresRuntime|TestProviderTopUpPostgresConcurrentReceiptsAndZeroEarnings)$' -count=1 -v
 
-      - name: Run listing concurrency race tests
+      - name: Run StoreCenter receipt concurrency race test
         run: |
-          go test -race ./internal/listingadmin -count=1
+          go test -race ./internal/storecenter/racetest -count=1
 
   frontend:
     name: Frontend Checks

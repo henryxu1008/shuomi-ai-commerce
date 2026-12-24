@@ -1,6 +1,6 @@
-// This historical CI path remains test-only. The retained race target exercises
-// current Store persistence and audit contracts, without a login runtime owner.
-package listingadmin_test
+// This test-only package retains the dedicated Store persistence and audit race
+// target without broadening it to unrelated StoreCenter fixtures.
+package racetest_test
 
 import (
 	"context"

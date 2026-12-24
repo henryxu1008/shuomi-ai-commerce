@@ -217,6 +217,25 @@ func TestImageContractAndOwnerlessAdapterPathsStayRetired(t *testing.T) {
 	}
 }
 
+func TestStoreCenterRaceEntrypointsStayOwnerScoped(t *testing.T) {
+	if files := trackedFiles(t, "internal/listingadmin"); len(files) > 0 {
+		t.Errorf("retired listingadmin root returned: %v", files)
+	}
+	const testPath = "internal/storecenter/racetest/current_store_concurrency_test.go"
+	if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(testPath))); err != nil {
+		t.Errorf("retained StoreCenter receipt concurrency test is missing: %s: %v", testPath, err)
+	}
+	for _, relative := range []string{"Makefile", "scripts/test-fast.ps1"} {
+		content, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(relative)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(content), "./internal/storecenter/racetest") || strings.Contains(string(content), "./internal/listingadmin") {
+			t.Errorf("%s must use the dedicated StoreCenter race test package, not the retired numeric owner", relative)
+		}
+	}
+}
+
 func TestLocalArtifactPathDetectionCoversLocalRuntimeDirectories(t *testing.T) {
 	if !containsLocalArtifactPathPart(filepath.Join("internal", "sdslogin", ".local", "auth_state.json")) {
 		t.Fatal("expected .local runtime directory to be detected as a local artifact path")

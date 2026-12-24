@@ -15,6 +15,7 @@
 | `internal/listing` | materials / completiondraft / preparation / record / submission |
 | `internal/marketplace` | 平台合同、确定性校验、平台接入与提交边界 |
 | `internal/storecenter` | 当前企业店铺与可见性 owner |
+| `internal/storecenter/racetest` | 店铺持久化、并发回执和企业隔离专用测试入口，保持与其他店铺测试的执行范围隔离；无生产实现 |
 | `internal/authruntime`、`internal/authz`、`internal/workbenchcontext` | 官方身份适配、当前授权和企业上下文 |
 | `internal/commercial`、`internal/ledger` | 商业订单、Money / Resource 事实与结算 |
 | `internal/aicapability`、`internal/commercetool`、`internal/imageagent` | 能力、工具和图片执行合同 |
