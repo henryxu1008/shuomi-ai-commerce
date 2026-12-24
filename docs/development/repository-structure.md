@@ -28,6 +28,14 @@
 
 Framework、Transport、Workflow、Persistence、Provider SDK、Marketplace Client 不能反向进入中立 domain implementation packages。`internal/commercetool` 只持有工具合同、注册、准入和窄端口，受 `depguard: commercetool_boundaries` 约束；正式业务仍由领域 owner 执行。
 
+## Chat 经营任务：一个入口、一个执行器
+
+- 新的商品、调研、刊登能力放在原业务包，让工具通过既有 `commercetool` 注册；业务包持有事实、权限及重读校验。仅新增工具定义不会把它授权给经营助手。
+- `internal/agent` 是通用执行合同，不引入新业务包。原商品提案回放仍用根包既有的 `product/review/proposal`；这个例外不延伸到子包。新业务输入优先用 Tool/Skill 参数，不给通用 `Binding` 增字段。确需一种新的持久化执行主体时，在评审说明原因并提供旧记录回放测试。
+- `internal/aiworkbench` 管原会话、消息和任务。`internal/app/httpapi` 从原消息入口注入权限、用途、数据披露及账本依赖；`internal/app/commercegoal` 选择获准工具并启动既有 Eino ADK。适配器在 `internal/integration`，不在 HTTP 另起同用途 Runner。刷新只按原消息、身份和业务权限回读，不重新执行。
+- 例：新增一个只读调研工具，先在 `internal/product/research` 定义和验证，再由应用层明确加入合格工具菜单。通常不需要新建 Agent、HTTP 端点或第二份 Registry。原 HTTP 装配的少量旧执行入口可减少，不给新业务照搬。
+- 本地运行 `go test ./tests -run TestCommerceGoal` 和 `go test ./internal/app/commercegoal ./internal/product/research/goalread`。CI 沿用现有架构测试和 depguard，检查依赖方向及是否重复装配，不限制目录或文件个数。
+
 ## 命令与配置
 
 - 当前应用启动从[根 README](../../README.md)及 [Account Compose](../operations/docker/account-compose.md)选择已说明的模块组合。

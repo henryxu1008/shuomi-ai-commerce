@@ -60,16 +60,18 @@ func Definitions() []commercetool.Definition {
 	}
 	return ds
 }
-func New(p ProjectReader, r ResearchReader, i Inspector, agentID, agentVersion string, deps commercetool.InvocationDependencies) (*Gateway, error) {
+
+// BoundDefinitions returns only the tools admitted by this gateway’s registry.
+func (g *Gateway) BoundDefinitions() []commercetool.Definition { return g.bound.Definitions() }
+
+func New(p ProjectReader, r ResearchReader, i Inspector, def commercetool.AgentDefinition, deps commercetool.InvocationDependencies) (*Gateway, error) {
 	if p == nil || r == nil || i == nil {
 		return nil, agent.ErrUnavailable
 	}
 	g := &Gateway{projects: p, research: r, inspector: i, deps: deps}
 	var ts []commercetool.Tool
-	def := commercetool.AgentDefinition{ID: agentID, Version: agentVersion}
 	for _, d := range Definitions() {
 		ts = append(ts, commercetool.Tool{Definition: d, Executor: g})
-		def.AllowedTools = append(def.AllowedTools, d.Ref)
 	}
 	reg, e := commercetool.NewRegistry(ts...)
 	if e != nil {
