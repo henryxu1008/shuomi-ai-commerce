@@ -1596,6 +1596,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			workbench.handler.SetAIWorkbenchAvailable(true)
 			workbench.handler.SetImageDeliveryTasksAvailable(projectChat.imageRuntime != nil)
 			workbench.handler.SetAIWorkbenchAdmission(module.(aiWorkbenchModule).AdmittedOrganization)
+			workbench.handler.SetAIWorkbenchGeneralComposeAvailable(module.(aiWorkbenchModule).GeneralComposeAvailable)
 			workbench.handler.SetAIWorkbenchPlanningReadiness(module.(aiWorkbenchModule).PlanningReadiness)
 			workbench.handler.SetAIWorkbenchStoreRouteReadiness(module.(aiWorkbenchModule).StoreRouteReadiness)
 			workbench.handler.SetAIWorkbenchStoreChoiceSelected(module.(aiWorkbenchModule).StoreChoiceSelected)

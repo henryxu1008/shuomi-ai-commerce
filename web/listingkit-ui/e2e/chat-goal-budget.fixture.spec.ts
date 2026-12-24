@@ -11,10 +11,11 @@ const id=conv.ID,{OrganizationID:org,ActorID:actor}=conv.Scope,upstream=old.path
 const prompt="给我一个值得核实的经营方向。";
 const platform={revision:"a".repeat(64),model:"Fixture-A",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:5};
 const enterprise={...platform,revision:"b".repeat(64),model:"Fixture-B",billingMode:"usage_only",maxMicropoints:"0"};
-const modes=["platform","enterprise","unknown","unknown-receipt","unavailable","unavailable-new","new","ordinary-typed","goal-new","unavailable-goal-new"] as const;
+const modes=["platform","enterprise","unknown","unknown-receipt","unavailable","unavailable-new","new","ordinary-typed","goal-new","unavailable-goal-new","native-goal-new","native-ordinary-new","native-unavailable-goal-new"] as const;
 type Mode=typeof modes[number];
 async function setup(page:Page,context:BrowserContext,origin:string,width:number,mode:Mode){
- const offer=mode==="enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
+ const native=mode.startsWith("native-");
+ const offer=native?{...enterprise,textOnly:true}:mode==="enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
  let accepted=false,revoked=false,notFound=true,ordinary=false,reads=0,created=0,unlock=()=>{};
  const gate=new Promise<void>(resolve=>{unlock=resolve;});
  const json=(r:ServerResponse,s:number,data:unknown)=>{r.writeHead(s,{"Content-Type":"application/json"});r.end(JSON.stringify(data));};
@@ -30,7 +31,8 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
    if(unresolved&&messages.length===2)messages.pop();
    return json(res,200,{...view,conversation:{...conv,NextSequence:messages.length+1},messages,
      ...((mode==="ordinary-typed"||mode==="new")&&{plainReplyStreamingAvailable:true}),
-     ...(!revoked&&(mode.startsWith("unavailable")?{commerceGoalUnavailable:true}:{commerceGoalOffer:offer}))});
+     ...(native&&{plainReplyAvailable:false}),
+     ...(!revoked&&(mode.includes("unavailable")?{commerceGoalUnavailable:true}:{commerceGoalOffer:offer}))});
   }
   if(req.method==="POST"&&path===upstream+"/messages"){
    const bytes=[];for await(const part of req)bytes.push(Buffer.from(part));const body=JSON.parse(Buffer.concat(bytes).toString("utf8"));
@@ -62,7 +64,7 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
    if(!p.startsWith("/api/")||p===api||p===api+"/messages"||p.startsWith(api+"/plain-replies/"))return r.continue();
    if(mode.endsWith("new")&&p==="/api/workbench/chat/conversations/scopes")return r.fulfill({json:{options:[{scope:conv.businessScope,confirmation:"c".repeat(64)}],next:"",incomplete:false}});
    if(mode.endsWith("new")&&p==="/api/workbench/chat/conversations"&&r.request().method()==="POST"){created++;expect(r.request().postDataJSON()).toEqual({scopeSelection:{kind:"general"},scopeConfirmation:"c".repeat(64)});return r.fulfill({json:{conversation:{...conv,Title:"",NextSequence:1},replay:false}});}
-   if(p==="/api/workbench/context")return r.fulfill({json:{user:{id:actor},homeOrganizationId:org,effectiveOrganizationId:org,effectiveMemberId:"member-B-admin",selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:false,aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",organizations:[{id:org,name:"隔离企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]}});
+   if(p==="/api/workbench/context")return r.fulfill({json:{user:{id:actor},homeOrganizationId:org,effectiveOrganizationId:org,effectiveMemberId:"member-B-admin",selectionRequired:false,aiWorkbenchAvailable:true,...(native?{aiWorkbenchGeneralComposeAvailable:true}:{aiWorkbenchExecutionKind:"product.content.localize"}),aiWorkbenchChatTurnsReady:false,aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",organizations:[{id:org,name:"隔离企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]}});
    if(r.request().method()!=="GET")unexpected.push(r.request().method()+" "+p);return r.fulfill({status:404,json:{code:"NOT_FOUND"}});
   });await page.goto("/workbench/ai/chat/"+(mode.endsWith("new")?"new":id));
   return {offer,posts,lookups,unexpected,close,unlock,reads:()=>reads,creations:()=>created,revoke:()=>{revoked=true;},reconcile:()=>{notFound=false;}};
@@ -78,10 +80,22 @@ for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+
   await expect(input).toBeEnabled({timeout:25_000});await input.fill(prompt);
   const toggle=page.getByRole("checkbox",{name:"作为经营任务",exact:true});
   await expect(button).toHaveCount(0);await expect(cost).toHaveCount(0);
-  if(mode==="goal-new"||mode==="unavailable-goal-new"){
+  if(mode==="native-ordinary-new"){
+   // Native storage Chat deliberately has no ordinary model owner. Starting
+   // an ordinary draft must not submit a model request or select goal mode.
+   await expect(toggle).not.toBeChecked();
+   await page.getByRole("button",{name:"开始对话",exact:true}).click();
+   await expect(page).toHaveURL(new RegExp(id+"$"));
+   await expect(input).toHaveValue(prompt);
+   await expect(toggle).not.toBeChecked();
+   await expect(page.getByText(/当前无法普通回复/)).toBeVisible();
+   expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);
+   await page.reload();await expect(input).toHaveValue(prompt);expect(s.posts).toHaveLength(0);
+  }
+  if(mode==="goal-new"||mode==="unavailable-goal-new"||mode==="native-goal-new"||mode==="native-unavailable-goal-new"){
    await toggle.check();await expect(cost).toHaveCount(0);await page.getByRole("button",{name:"查看本次任务费用"}).click();
    await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(input).toHaveValue(prompt);await expect(toggle).toBeChecked();expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);
-   if(mode==="unavailable-goal-new"){await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await input.press("Enter");await expect(button).toHaveCount(0);expect(s.posts).toHaveLength(0);return;}
+   if(mode==="unavailable-goal-new"||mode==="native-unavailable-goal-new"){await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await input.press("Enter");await expect(button).toHaveCount(0);expect(s.posts).toHaveLength(0);return;}
   }
   if(mode==="new"||mode==="unavailable-new"){
    s.unlock();if(mode==="new"){await expect(page.getByRole("button",{name:"开始对话",exact:true})).toBeEnabled({timeout:20_000});await input.press("Enter");}else await page.getByRole("button",{name:"开始对话",exact:true}).click();
@@ -94,8 +108,8 @@ for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+
    s.unlock();if(mode==="ordinary-typed"){await expect(page.getByRole("button",{name:"发送消息",exact:true})).toBeEnabled();await input.press("Enter");}else await page.getByRole("button",{name:"发送消息",exact:true}).click();
    await expect(page.getByText("普通回复仍可使用。")).toBeVisible();if(mode==="ordinary-typed")expect(s.posts[0].accept).toBe("text/event-stream");expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);return;
   }
-  if(mode!=="goal-new"){await expect(toggle).not.toBeChecked();await toggle.check();}
-  await expect(cost).toContainText(s.offer.model);await expect(cost).toContainText(mode==="enterprise"?"供应商可能另行收费":"最多使用企业的 2 AI 点");
+  if(mode!=="goal-new"&&mode!=="native-goal-new"){await expect(toggle).not.toBeChecked();await toggle.check();}
+  await expect(cost).toContainText(s.offer.model);await expect(cost).toContainText(s.offer.billingMode==="usage_only"?"供应商可能另行收费":"最多使用企业的 2 AI 点");
   await input.press("Enter");expect(s.posts).toHaveLength(0);await expect(button).toBeFocused();
   await button.evaluate((el:HTMLButtonElement)=>{el.click();el.click();});await expect.poll(()=>s.posts.length).toBe(1);
   expect(s.posts[0].body).toEqual({content:prompt,plainReply:"chat-plain-reply-v2",commerceGoalApproval:s.offer.revision});
@@ -107,7 +121,7 @@ for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+
     s.reconcile();await read.click();await expect(usage).toContainText("已结算");
     expect(s.lookups.every(key=>key===s.posts[0].key)).toBe(true);
   }else if(mode==="unknown-receipt"){await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage).not.toContainText("已扣 0");await expect(usage).not.toContainText("暂占");await page.reload();await expect(read).toBeVisible();await expect(button).toHaveCount(0);s.reconcile();await read.click();await expect(usage).toContainText("已结算");}else await expect(usage).toContainText("已结算");
-  await expect(usage).toContainText(mode==="enterprise"?"企业自有渠道，已调用 3 次":"已扣 0.5 / 2 AI 点");
+  await expect(usage).toContainText(s.offer.billingMode==="usage_only"?"企业自有渠道，已调用 3 次":"已扣 0.5 / 2 AI 点");
   await expect(toggle).not.toBeChecked();await expect(cost).toHaveCount(0);const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await usage.screenshot({path:info.outputPath("budget-"+mode+"-"+width+".png")});s.revoke();await page.evaluate(()=>window.dispatchEvent(new Event("blur")));

@@ -18,7 +18,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -790,6 +790,21 @@ it("keeps a local draft instead of sending when the new general conversation has
   expect(fixture.request.mock.calls.map(([input]) => input.route).filter(route=>route!=="image-question-readiness")).toEqual(["scope-options", "conversation-create", "conversation-read"]);
 });
 
+it("keeps an old project create record without replaying it through the general-only entry", async () => {
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  fixture.context.aiWorkbenchExecutionKind=undefined;
+  const slot='ai-workbench:pending-create-v2:["user-a","org-a"]';
+  const original=JSON.stringify({key:operationId,owner:{userId:"user-a",organizationId:"org-a"},context:"project:"+conversationId,draft:"原项目需求",
+    projectTask:true,body:{scopeSelection:{kind:"project",projectId:conversationId},scopeConfirmation:scopeOptions.options[0].confirmation}});
+  sessionStorage.setItem(slot,original);
+  fixture.request.mockImplementation(async ({route}) => route==="scope-options"?scopeOptions:Promise.reject(new Error("unexpected request")));
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  expect(await screen.findByText("原商品或项目请求已保留，当前入口无法继续该请求。")).toBeVisible();
+  expect(screen.getByRole("button",{name:"核对原创建请求"})).toBeDisabled();
+  expect(sessionStorage.getItem(slot)).toBe(original);
+  expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+});
+
 it("keeps the first Choice message on its original intent key when creating a conversation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.aiWorkbenchStoreChoiceSelected = true;
@@ -1179,6 +1194,7 @@ beforeEach(() => {
   fixture.projectRequest.mockReset();
   fixture.skillRequest.mockReset().mockResolvedValue({items:[]});
   fixture.context.aiWorkbenchAvailable = true;
+  fixture.context.aiWorkbenchGeneralComposeAvailable=false;
   fixture.context.effectiveMemberId = "member-a";
   fixture.context.aiWorkbenchExecutionKind=undefined;fixture.context.aiWorkbenchExecutionReadiness="AVAILABLE";
   fixture.context.aiWorkbenchPlanningReadiness = "AVAILABLE";

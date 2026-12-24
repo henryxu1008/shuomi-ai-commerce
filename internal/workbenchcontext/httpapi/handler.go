@@ -31,6 +31,7 @@ type Handler struct {
 	projectExecutionAvailable      bool
 	storageCapacityAvailable       bool
 	aiWorkbenchAdmission           func(string) bool
+	generalComposeAvailable        func(string) bool
 	aiWorkbenchPlanningReadiness   func(context.Context, string) string
 	aiWorkbenchStoreRouteReadiness func(context.Context, string) string
 	aiWorkbenchStoreChoiceSelected func(string) bool
@@ -119,6 +120,14 @@ func (h *Handler) SetAIWorkbenchStoreChoiceSelected(selected func(string) bool) 
 func (h *Handler) SetAIWorkbenchChatIntentReadiness(read func(context.Context, string) string) {
 	if h != nil {
 		h.aiWorkbenchChatIntentReadiness = read
+	}
+}
+
+// SetAIWorkbenchGeneralComposeAvailable projects the general conversation
+// entry independently of any installed product execution kind or model.
+func (h *Handler) SetAIWorkbenchGeneralComposeAvailable(available func(string) bool) {
+	if h != nil {
+		h.generalComposeAvailable = available
 	}
 }
 
@@ -252,6 +261,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 	storeRouteReadiness := ""
 	chatIntentReadiness := ""
 	chatTurnsReady := false
+	generalComposeAvailable := false
 	titleReadiness := ""
 	available := false
 	if h.aiWorkbenchAvailable {
@@ -262,6 +272,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 					break
 				}
 				executionKind = h.aiWorkbenchExecutionKind
+				generalComposeAvailable = organization.Capabilities.ChatUse && h.generalComposeAvailable != nil && h.generalComposeAvailable(organization.ID)
 				chatTurnsReady = h.aiWorkbenchChatTurnsReady != nil && h.aiWorkbenchChatTurnsReady(c.Request.Context(), organization.ID)
 				executionReadiness = "UNAVAILABLE"
 				if h.aiWorkbenchExecutionReadiness != nil {
@@ -332,6 +343,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		SelectionRequired:              effectiveOrganizationID == nil && len(organizations) > 1,
 		Organizations:                  organizations,
 		AIWorkbenchAvailable:           available,
+		AIWorkbenchGeneralCompose:      generalComposeAvailable,
 		ImageDeliveryTasksAvailable:    imageTasksAvailable,
 		ProjectCenterAvailable:         h.projectCenterAvailable,
 		ProjectExecutionAvailable:      h.projectExecutionAvailable && available,
@@ -373,6 +385,7 @@ type contextResponse struct {
 	StorageCapacityAvailable       bool                   `json:"storageCapacityAvailable,omitempty"`
 	ImageDeliveryTasksAvailable    bool                   `json:"imageDeliveryTasksAvailable,omitempty"`
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`
+	AIWorkbenchGeneralCompose      bool                   `json:"aiWorkbenchGeneralComposeAvailable,omitempty"`
 	AIWorkbenchPlanningReadiness   string                 `json:"aiWorkbenchPlanningReadiness,omitempty"`
 	AIWorkbenchStoreRouteReadiness string                 `json:"aiWorkbenchStoreRouteReadiness,omitempty"`
 	AIWorkbenchStoreChoiceSelected bool                   `json:"aiWorkbenchStoreChoiceSelected,omitempty"`

@@ -5,7 +5,10 @@ import {expect,test} from "@playwright/test";
 const secret="codex-chat-compose-synthetic-ui-only";
 test.skip(process.env.CHAT_COMPOSE_UI_FIXTURE!=="1"||process.env.AUTH_SECRET!==secret,"isolated synthetic Chat endpoints only");
 
-for(const mode of ["success","lost","offline","unavailable","wrong-owner","voice-scope"] as const)test("first plain send uses its original conversation: "+mode,async({page,context,baseURL},info)=>{
+const legacyCases=["success","lost","offline","unavailable","wrong-owner","voice-scope"] as const;
+const generalCases=["success","lost","offline","unavailable"] as const;
+const cases=[...legacyCases.map(mode=>({mode,general:false})),...generalCases.map(mode=>({mode,general:true}))];
+for(const {mode,general} of cases)test("first plain send uses its original conversation: "+mode+(general?" (general)":"") ,async({page,context,baseURL},info)=>{
  const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)+".session-token";
  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic-first-send",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,
@@ -45,7 +48,11 @@ for(const mode of ["success","lost","offline","unavailable","wrong-owner","voice
   }
   if(p==="/api/workbench/context"||p==="/api/workbench/context/effective-organization"){
    return reply({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:organization,effectiveMemberId:organization==="org"?"member":"other-member",
-    selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:false,
+    selectionRequired:false,aiWorkbenchAvailable:true,
+    // Preserve the original product cases; the general Chat contract has
+    // no product-execution kind.
+    ...(general?{aiWorkbenchGeneralComposeAvailable:true}:{aiWorkbenchExecutionKind:"product.content.localize"}),
+    aiWorkbenchChatTurnsReady:false,
     aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",
     organizations:(mode==="voice-scope"?["org","other-org"]:["org"]).map(id=>({id,name:id==="org"?"原合成企业":"第二合成企业",
      roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],

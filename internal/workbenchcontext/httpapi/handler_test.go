@@ -177,6 +177,11 @@ func TestAIWorkbenchAvailabilityRequiresSelectedOrganizationAdmission(t *testing
 	handler := NewHandlerWithWorkbenchAuthorizer(authz.DefaultListingKitAuthorizer())
 	handler.SetAIWorkbenchAvailable(true)
 	handler.SetAIWorkbenchAdmission(func(organizationID string) bool { return organizationID == "org-a" })
+	composeOrganizations := []string{}
+	handler.SetAIWorkbenchGeneralComposeAvailable(func(org string) bool {
+		composeOrganizations = append(composeOrganizations, org)
+		return true
+	})
 	readOrganizations := []string{}
 	handler.SetAIWorkbenchPlanningReadiness(func(_ context.Context, organizationID string) string {
 		readOrganizations = append(readOrganizations, organizationID)
@@ -197,10 +202,17 @@ func TestAIWorkbenchAvailabilityRequiresSelectedOrganizationAdmission(t *testing
 	}
 	require.Equal(t, true, read()["aiWorkbenchAvailable"], "an admitted organization keeps Chat history access when its route needs configuration")
 	require.Equal(t, "NEEDS_CONFIGURATION", read()["aiWorkbenchPlanningReadiness"])
+	require.NotContains(t, read(), "aiWorkbenchGeneralComposeAvailable", "read-only or retired role must not advertise sending")
+	identity.OrganizationGrants[0].Roles = []string{"listingkit_admin"}
+	body := read()
+	require.Equal(t, true, body["aiWorkbenchGeneralComposeAvailable"])
+	require.NotContains(t, body, "aiWorkbenchExecutionKind")
 	identity.EffectiveOrganizationID = "org-b"
 	require.NotContains(t, read(), "aiWorkbenchAvailable", "a valid but non-admitted organization must not advertise Chat or Task Center")
 	require.NotContains(t, read(), "aiWorkbenchPlanningReadiness")
-	require.Equal(t, []string{"org-a", "org-a"}, readOrganizations, "do not resolve a non-admitted organization's model route")
+	require.NotContains(t, read(), "aiWorkbenchGeneralComposeAvailable")
+	require.Equal(t, []string{"org-a", "org-a", "org-a", "org-a"}, readOrganizations, "do not resolve a non-admitted organization's model route")
+	require.Equal(t, []string{"org-a"}, composeOrganizations)
 }
 
 func TestSourceAccountCapabilityDoesNotUseHomeOrAnotherOrganizationRole(t *testing.T) {
