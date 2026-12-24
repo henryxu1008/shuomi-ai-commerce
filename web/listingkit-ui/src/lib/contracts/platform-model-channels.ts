@@ -31,7 +31,6 @@ export const platformTextDirectoryInput=providerInput.extend({page:bailianDirect
 const textCurrency=z.enum(["USD","CNY"]);
 const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
 export const mediaAbility=z.enum(["vision","generation","editing"]);
-export type MediaAbility=z.infer<typeof mediaAbility>;
 export const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
 const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 const tokenRate=z.number().int().positive();
