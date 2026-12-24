@@ -17,7 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imageagenttemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 
 	"gorm.io/gorm"

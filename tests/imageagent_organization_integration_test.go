@@ -43,7 +43,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"

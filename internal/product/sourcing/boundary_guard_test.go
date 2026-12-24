@@ -23,7 +23,7 @@ func TestProductSourcingDoesNotDependOnListingKitMarketplaceOrRuntime(t *testing
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/httpbootstrap",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 	}
 	assertProductSourcingDoesNotImportPrefixes(t, productSourcingPackageDir(t), forbiddenPrefixes)
 }

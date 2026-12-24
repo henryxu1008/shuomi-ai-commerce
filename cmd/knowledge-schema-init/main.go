@@ -15,7 +15,7 @@ import (
 
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"time"
 )
 

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 func main() {

@@ -8,7 +8,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"gorm.io/gorm"
 )
 

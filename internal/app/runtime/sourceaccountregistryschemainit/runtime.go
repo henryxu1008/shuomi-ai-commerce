@@ -10,7 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/configadapter"
 	registryschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 type Dependencies struct {

@@ -14,7 +14,7 @@ import (
 func TestS3IntegrationAndImageAgentBoundaries(t *testing.T) {
 	assertNoBannedImportPrefixes(t, filepath.Join("..", "internal", "integration", "s3"), []string{
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra",
 	}, nil)
 	assertNoBannedImportPrefixes(t, filepath.Join("..", "internal", "imageagent"), []string{

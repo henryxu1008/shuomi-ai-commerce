@@ -11,7 +11,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/setupcontrol"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/privatefile"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 )
 
 func TestProjectCenterDisableUsesRuntimeFieldName(t *testing.T) {

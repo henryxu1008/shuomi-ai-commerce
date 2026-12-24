@@ -8,7 +8,7 @@ import (
 	"fmt"
 	runtimeSetup "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/setup"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/setupcontrol"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/privatefile"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 	"net"
 	"net/http"
 	"os"

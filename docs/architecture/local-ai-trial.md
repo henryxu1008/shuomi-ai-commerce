@@ -25,7 +25,7 @@ Figma沿产品依据，无新增页面；原资源明细若缺少新来源文案
 
 调用链：原owner受保护批准清单/既有资源库窄角色 → 一次性native `local-ai-trial-grant` → 专用authorizer/service → 当前GORM repository/事务runner/positive credit helper → 原资源账本 → 正常资源和模型消费。无常驻HTTP路由、不在serving启动时seed。native默认只读检查/读回，明确grant动作才写；严格小JSON、未知字段拒绝，DSN/凭据私密输入，错误脱敏，不输出或接受命令行明文密码。
 
-native 装配位于 `internal/app/localaitrial`，命令只接受私密配置路径、稳定 operation ID 和 `inspect|grant`，默认 inspect。配置至多16KiB，拒绝重复/未知字段、尾随JSON、非绝对路径/非常规文件；数据库配置复用 platform/database，用户名在开库前固定为 `commercial_owner_runtime`。配置内明确绑定批准的 organization ID、可信 operator ID、不可变 evidence ID 和默认关闭的 grant enabled；其中不提供 quantity/resource/source/campaign 参数。部署清单只允许既定 Local `394513833252618242`，不可将显示名作为企业身份。operator 已控制私密配置和受限连接，是现可信运维边界；不把本机配置当作新的浏览器认证。
+native 装配位于 `internal/app/localaitrial`，命令只接受私密配置路径、稳定 operation ID 和 `inspect|grant`，默认 inspect。配置至多16KiB，拒绝重复/未知字段、尾随JSON、非绝对路径/非常规文件；数据库配置复用 internal/runtimeinfra/database，用户名在开库前固定为 `commercial_owner_runtime`。配置内明确绑定批准的 organization ID、可信 operator ID、不可变 evidence ID 和默认关闭的 grant enabled；其中不提供 quantity/resource/source/campaign 参数。部署清单只允许既定 Local `394513833252618242`，不可将显示名作为企业身份。operator 已控制私密配置和受限连接，是现可信运维边界；不把本机配置当作新的浏览器认证。
 
 domain 授权接口每次核对 principal 和目标组织，只读 inspect 不要求允许新发放；grant 必须额外开启当前批准。execution DTO 不暴露资源或数量，adapter 固定 ai_point/10000/source 并复核规范身份和 fingerprint。成员月限、模型接线和技能准入只列入后续正常入口执行清单，本 native 不实现这些写入。
 

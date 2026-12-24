@@ -62,7 +62,7 @@ func temporalSDKDialViolations(root, ownerRoot string) ([]string, error) {
 				return true
 			}
 			if _, ok := aliases[qualifier.Name]; ok {
-				violations = append(violations, fmt.Sprintf("%s references %s.%s outside internal/platform/temporal", filepath.ToSlash(path), qualifier.Name, selector.Sel.Name))
+				violations = append(violations, fmt.Sprintf("%s references %s.%s outside internal/runtimeinfra/temporal", filepath.ToSlash(path), qualifier.Name, selector.Sel.Name))
 			}
 			return true
 		})
@@ -174,12 +174,12 @@ func connect() { _, _ = Dial(Options{}) }
 			if err := os.WriteFile(path, []byte(test.source), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			violations, err := temporalSDKDialViolations(root, filepath.Join(root, "platform", "temporal"))
+			violations, err := temporalSDKDialViolations(root, filepath.Join(root, "runtimeinfra", "temporal"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(violations) == 0 {
-				t.Fatal("scanner accepted Temporal SDK dial construction outside platform/temporal")
+				t.Fatal("scanner accepted Temporal SDK dial construction outside runtimeinfra/temporal")
 			}
 		})
 	}
@@ -187,7 +187,7 @@ func connect() { _, _ = Dial(Options{}) }
 
 func TestTemporalSDKDialOwnershipScannerAllowsPlatformOwner(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "platform", "temporal", "client.go")
+	path := filepath.Join(root, "runtimeinfra", "temporal", "client.go")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -201,18 +201,18 @@ func connect(ctx context.Context) { _, _ = sdkclient.DialContext(ctx, sdkclient.
 	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	violations, err := temporalSDKDialViolations(root, filepath.Join(root, "platform", "temporal"))
+	violations, err := temporalSDKDialViolations(root, filepath.Join(root, "runtimeinfra", "temporal"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(violations) != 0 {
-		t.Fatalf("allowed platform Temporal dial violations = %v", violations)
+		t.Fatalf("allowed runtime infrastructure Temporal dial violations = %v", violations)
 	}
 }
 
 func TestTemporalSDKDialOwnershipScannerRejectsDotImportInsidePlatformOwner(t *testing.T) {
 	root := t.TempDir()
-	ownerRoot := filepath.Join(root, "platform", "temporal")
+	ownerRoot := filepath.Join(root, "runtimeinfra", "temporal")
 	path := filepath.Join(ownerRoot, "client.go")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -229,13 +229,13 @@ func connect() { _, _ = Dial(Options{}) }
 		t.Fatal(err)
 	}
 	if len(violations) == 0 {
-		t.Fatal("scanner accepted a dot import in the platform Temporal owner")
+		t.Fatal("scanner accepted a dot import in the runtime infrastructure Temporal owner")
 	}
 }
 
 func TestTemporalSDKDialConstructionOwnedByPlatform(t *testing.T) {
 	internalRoot := filepath.Join("..", "internal")
-	violations, err := temporalSDKDialViolations(internalRoot, filepath.Join(internalRoot, "platform", "temporal"))
+	violations, err := temporalSDKDialViolations(internalRoot, filepath.Join(internalRoot, "runtimeinfra", "temporal"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,15 +247,15 @@ func TestTemporalSDKDialConstructionOwnedByPlatform(t *testing.T) {
 func TestPhase2TemporalPlatformSDKClientAllowlistIsFileScoped(t *testing.T) {
 	allowedFiles := temporalPlatformSDKClientAllowedFiles()
 	for _, allowed := range []string{"client.go", "client_test.go"} {
-		path := filepath.Join("..", "internal", "platform", "temporal", allowed)
+		path := filepath.Join("..", "internal", "runtimeinfra", "temporal", allowed)
 		if !pathAllowed(path, allowedFiles) {
 			t.Errorf("Temporal SDK client allowlist rejected %s", path)
 		}
 	}
 	for _, rejected := range []string{"worker.go", "workflow.go", "activity.go", "nested/client.go"} {
-		path := filepath.Join("..", "internal", "platform", "temporal", filepath.FromSlash(rejected))
+		path := filepath.Join("..", "internal", "runtimeinfra", "temporal", filepath.FromSlash(rejected))
 		if pathAllowed(path, allowedFiles) {
-			t.Errorf("Temporal SDK client allowlist accepted unrelated platform file %s", path)
+			t.Errorf("Temporal SDK client allowlist accepted unrelated runtime infrastructure file %s", path)
 		}
 	}
 }
@@ -440,11 +440,11 @@ func phase2ConcreteImporterCeilings() []importerCeiling {
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 136},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra", max: 4},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 82},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging", max: 9},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database", max: 23},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/redis", max: 8},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/queue/rabbitmq", max: 18},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/workerpool", max: 23},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging", max: 9},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database", max: 23},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/redis", max: 8},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/queue/rabbitmq", max: 18},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool", max: 23},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai", max: 28},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/geminiimage", max: 1},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai", max: 2},
@@ -496,11 +496,11 @@ func TestPhase2ClosureCeilingsRecordFreshInventory(t *testing.T) {
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 136},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra", max: 4},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 82},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging", max: 9},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database", max: 23},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/redis", max: 8},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/queue/rabbitmq", max: 18},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/workerpool", max: 23},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging", max: 9},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database", max: 23},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/redis", max: 8},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/queue/rabbitmq", max: 18},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool", max: 23},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai", max: 28},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/geminiimage", max: 1},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai", max: 2},
@@ -534,7 +534,7 @@ func TestTargetDomainsDoNotImportConcreteInfrastructure(t *testing.T) {
 		}
 		for imp := range facts.imports {
 			clean := strings.Trim(imp, `"`)
-			if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform") ||
+			if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra") ||
 				importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/integration") ||
 				importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/infra") ||
 				importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/app") {
@@ -545,7 +545,7 @@ func TestTargetDomainsDoNotImportConcreteInfrastructure(t *testing.T) {
 }
 
 func TestPlatformQueueRabbitMQDoesNotImportApplicationOrLegacyInfrastructure(t *testing.T) {
-	retired := filepath.Join("..", "internal", "platform", "queue", "rabbitmq")
+	retired := filepath.Join("..", "internal", "runtimeinfra", "queue", "rabbitmq")
 	if _, err := os.Stat(retired); !os.IsNotExist(err) {
 		t.Errorf("retired RabbitMQ package must be absent: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestPlatformQueueRabbitMQDoesNotImportApplicationOrLegacyInfrastructure(t *
 			if err != nil {
 				t.Fatalf("%s has invalid import %s: %v", filepath.ToSlash(path), imp, err)
 			}
-			if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/queue/rabbitmq") {
+			if importMatchesPrefix(clean, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/queue/rabbitmq") {
 				t.Errorf("%s imports retired RabbitMQ package %s", filepath.ToSlash(path), clean)
 			}
 		}
@@ -631,7 +631,7 @@ func TestSharedPackagesDoNotImportAppDomainPlatformOrIntegration(t *testing.T) {
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/commercial",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/organization",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration",
 	}
 	for path, facts := range index.files {
@@ -862,7 +862,7 @@ func TestIntegrationProviderAdaptersRejectNonContractProductAndRuntimeDependenci
 			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset\"\n" +
 			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing\"\n" +
 			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/app\"\n" +
-			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/platform\"\n" +
+			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra\"\n" +
 			"\t\"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace\"\n" +
 			")\n"
 		if err := os.WriteFile(filepath.Join(root, name, "fixture.go"), []byte(source), 0o600); err != nil {
@@ -934,8 +934,8 @@ func TestLegacyMonitoringPathIsRetired(t *testing.T) {
 }
 
 func TestPlatformObservabilityStaysRetired(t *testing.T) {
-	if _, err := os.Stat(filepath.Join("..", "internal", "platform", "observability")); !os.IsNotExist(err) {
-		t.Errorf("retired platform observability root must be absent: %v", err)
+	if _, err := os.Stat(filepath.Join("..", "internal", "runtimeinfra", "observability")); !os.IsNotExist(err) {
+		t.Errorf("retired runtime infrastructure observability root must be absent: %v", err)
 	}
 	index, err := loadGoFileIndex(filepath.Join("..", "internal"), "")
 	if err != nil {
@@ -947,7 +947,7 @@ func TestPlatformObservabilityStaysRetired(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode import in %s: %v", filepath.ToSlash(path), err)
 			}
-			if importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/observability") {
+			if importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/observability") {
 				t.Errorf("%s imports retired observability package %s", filepath.ToSlash(path), importPath)
 			}
 		}

@@ -2,7 +2,7 @@ package configadapter
 
 import (
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 // Database translates the application database schema into platform runtime configuration.

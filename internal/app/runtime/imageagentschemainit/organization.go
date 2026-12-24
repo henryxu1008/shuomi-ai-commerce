@@ -17,7 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	assetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 // InitializeOrganizationImageAgent is explicit one-shot maintenance for a new,

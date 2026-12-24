@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const issue398Database = "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+const issue398Database = "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 const issue398HTTP = "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 const issue605SourceStorage = "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
 

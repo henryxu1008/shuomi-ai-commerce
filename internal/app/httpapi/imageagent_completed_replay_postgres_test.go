@@ -21,7 +21,7 @@ import (
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal/temporaltest"
 	assetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"

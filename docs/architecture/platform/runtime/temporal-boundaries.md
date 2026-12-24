@@ -100,8 +100,8 @@ The current import guard permits the enumerated orchestration SDK/API imports in
 - `internal/imageagent/temporal`
 
 `go.temporal.io/sdk/client` is additionally allowed only in
-`internal/platform/temporal/client.go` and its `client_test.go`; this is not a
-blanket orchestration exception for `internal/platform/temporal`.
+`internal/runtimeinfra/temporal/client.go` and its `client_test.go`; this is not a
+blanket orchestration exception for `internal/runtimeinfra/temporal`.
 
 These are runtime or orchestration adapters, not new business owners. Keep them
 thin. The exact guarded imports and path exceptions are defined by

@@ -17,7 +17,7 @@ import (
 	researchstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/research"
 	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	marketstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/supplymarket"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"gorm.io/gorm"
 )
 

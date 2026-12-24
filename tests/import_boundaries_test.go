@@ -1931,7 +1931,7 @@ func TestProjectBoundaryDomainsDoNotImportListingKitFacade(t *testing.T) {
 		filepath.Join("..", "internal", "infra"),
 		filepath.Join("..", "internal", "integration"),
 		filepath.Join("..", "internal", "marketplace"),
-		filepath.Join("..", "internal", "platform"),
+		filepath.Join("..", "internal", "runtimeinfra"),
 		filepath.Join("..", "internal", "product", "sourcing"),
 		filepath.Join("..", "internal", "publishing"),
 		filepath.Join("..", "internal", "temu"),
@@ -1974,7 +1974,7 @@ func TestInfrastructurePackagesDoNotImportBusinessDomains(t *testing.T) {
 	for _, infraRoot := range []string{
 		filepath.Join("..", "internal", "infra"),
 		filepath.Join("..", "internal", "integration"),
-		filepath.Join("..", "internal", "platform"),
+		filepath.Join("..", "internal", "runtimeinfra"),
 	} {
 		t.Run(filepath.ToSlash(infraRoot), func(t *testing.T) {
 			assertPrefixes := assertNoBannedImportPrefixes
@@ -3020,8 +3020,8 @@ func TestTemporalSDKImportsStayInRuntimeAndOrchestrationAdapters(t *testing.T) {
 
 func temporalPlatformSDKClientAllowedFiles() map[string]struct{} {
 	return map[string]struct{}{
-		filepath.Clean(filepath.Join("..", "internal", "platform", "temporal", "client.go")):      {},
-		filepath.Clean(filepath.Join("..", "internal", "platform", "temporal", "client_test.go")): {},
+		filepath.Clean(filepath.Join("..", "internal", "runtimeinfra", "temporal", "client.go")):      {},
+		filepath.Clean(filepath.Join("..", "internal", "runtimeinfra", "temporal", "client_test.go")): {},
 	}
 }
 

@@ -41,7 +41,7 @@ import (
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	submission "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 

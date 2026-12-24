@@ -16,7 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"

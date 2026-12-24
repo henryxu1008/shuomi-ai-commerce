@@ -32,7 +32,7 @@
 | --- | --- | --- |
 | 用户计划、修订、时间、状态、授权范围及每个触发身份 | `internal/aiworkbench` 的 `ScheduledPlan` / `ScheduledOccurrence` 及其仓储端口 | 工作台 Schedule HTTP、Chat 的结构化“设为计划”操作；不拥有 AI 任务结果 |
 | Workbench 自有计划／触发持久化及登记命令 | `internal/integration/persistence/aiworkbench` 中原 ai_workbench schema 的显式 installer 与仓储 | Workbench Schedule Service；不保存 JWT、原 Owner 密钥或第二份资源账本 |
-| 定时触发 | 原 `internal/platform/temporal` client 的有界 adapter + application worker 注入 | 调用 Workbench 后台入口；Temporal 的 Schedule/Workflow 不是执行资格的权威来源 |
+| 定时触发 | 原 `internal/runtimeinfra/temporal` client 的有界 adapter + application worker 注入 | 调用 Workbench 后台入口；Temporal 的 Schedule/Workflow 不是执行资格的权威来源 |
 | 已确认业务任务与执行 | 原 BusinessTask / AgentRuntime / Review / Catalog / Resource owners | 每次触发只交接一份经授权执行意图，不重新实现 Agent/Review/扣费系统 |
 | 当前成员、对象、模型及预算资格 | 原 Identity/WorkbenchContext、Project/Store/Catalog/SRC、AgentConfig/Resource 只读及准入端口 | 首次创建及每次到点重新判定；不复用过期 token 或请求缓存 |
 

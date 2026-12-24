@@ -21,7 +21,7 @@ func TestSheinMarketplacePublishingDoesNotDependOnListingKitOrRootRuntime(t *tes
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 	}
 	assertPackageDoesNotImportRuntimePrefixes(t, sheinMarketplacePublishingPackageDir(t), forbiddenPrefixes)
 }

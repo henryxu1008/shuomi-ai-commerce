@@ -19,7 +19,8 @@
 | `internal/commercial`、`internal/ledger` | 商业订单、Money / Resource 事实与结算 |
 | `internal/aicapability`、`internal/commercetool`、`internal/imageagent` | 能力、工具和图片执行合同 |
 | `internal/integration` | Provider SDK、Marketplace Client、存储和浏览器等外部适配 |
-| `internal/platform`、`internal/kernel` | 平台装配、注册与最小内核合同 |
+| `internal/runtimeinfra` | 后端运行基础设施：database、logging、privatefile、Temporal 客户端；不是电商平台或平台管理 |
+| `internal/kernel/module` | 最小模块注册合同；实际应用装配在 `internal/app` |
 | `web/listingkit-ui` | Console / BFF，入口见其 README |
 | `extensions/product-capture` | 浏览器采集插件，入口见其 README |
 | [`deployments/docker`](../../deployments/docker/README.md) | Docker 启动、保留实例与可选环境的入口索引 |

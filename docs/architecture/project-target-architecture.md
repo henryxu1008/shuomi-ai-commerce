@@ -35,7 +35,7 @@ These are delivery priorities for the [existing roadmap](https://github.com/henr
 ## Runtime and consistency
 
 - `internal/app/*` assembles domain modules, native clients, database pools and workers. It does not absorb new domain policy.
-- `internal/platform/*` owns runtime mechanisms; `internal/integration/*` implements external protocols and persistence adapters.
+- `internal/runtimeinfra/*` owns runtime mechanisms; `internal/integration/*` implements external protocols and persistence adapters.
 - Temporal owns durable orchestration where it is already used. Agent Runtime does not replace it or create another submission/retry state machine.
 - Same-database facts use their current transaction owner. Existing cross-owner receipt/proof boundaries retain original operation identity, UNKNOWN and recovery ownership.
 - Neutral domain values remain independent of provider DTOs, browser state, HTTP middleware and persistence implementation details.

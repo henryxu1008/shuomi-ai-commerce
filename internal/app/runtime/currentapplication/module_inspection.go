@@ -13,7 +13,7 @@ import (
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	reportstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/reportcenter"
 	toolstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/toolmarket"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"gorm.io/gorm"
 )
 

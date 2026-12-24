@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	topupconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/wallettopup/config"
-	logger "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging"
+	logger "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging"
 	"os"
 	"path/filepath"
 	"strings"

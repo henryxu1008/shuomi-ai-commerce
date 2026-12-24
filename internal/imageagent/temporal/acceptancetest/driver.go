@@ -13,7 +13,7 @@ import (
 	sdkworker "go.temporal.io/sdk/worker"
 
 	imageagenttemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 )
 
 // OrganizationActivityAttempt identifies execution on the image queue while
