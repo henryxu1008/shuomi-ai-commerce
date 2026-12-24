@@ -127,14 +127,22 @@ func (a *aiWorkbenchApplication) configureDynamicCommerceGoal(ctx context.Contex
 	return nil
 }
 
-func explicitCommerceMessage(input aiworkbench.MessageInput) bool {
-	return input.PlainReply == aiworkbench.PlainReplyVersion && aiworkbench.ValidCommerceDigest(input.CommerceGoalApproval) && input.ValidSelection()
+func commerceMessage(input aiworkbench.MessageInput) bool {
+	return input.PlainReply == aiworkbench.PlainReplyVersion && input.ValidSelection() &&
+		(aiworkbench.ValidCommerceDigest(input.CommerceGoalApproval) || aiworkbench.ValidCommerceDigest(input.CommerceGoalRouteRevision))
+}
+
+// The current-message direct route is only admitted on the actual native
+// enterprise-owned configuration. Fixed platform/legacy permissions are not
+// inferred from the presence of a quote.
+func configuredCommerceProfile(p CommerceGoalProfile) bool {
+	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && p.Model.BillingMode == aicapability.ModelUsageOnly
 }
 
 func dynamicCommerceCommand(c aiworkbench.PlanningCommand) bool {
 	p, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
-	return ok && p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && p.Model.BillingMode == aicapability.ModelUsageOnly &&
-		c.PlainReplyCommand() && aiworkbench.ValidCommerceDigest(c.WorkScope.CommerceGoalApproval)
+	return ok && configuredCommerceProfile(p) && c.PlainReplyCommand() &&
+		(aiworkbench.ValidCommerceDigest(c.WorkScope.CommerceGoalApproval) || aiworkbench.ValidCommerceDigest(c.WorkScope.CommerceGoalRouteRevision))
 }
 
 // Only the explicit commerce profile may enter this planning port. Other
@@ -151,7 +159,7 @@ func (p commerceGoalPlanningPort) AuthorizeReceipt(ctx context.Context, scope ai
 
 func (p commerceGoalPlanningPort) Admission(ctx context.Context, scope aiworkbench.Scope, id string, in aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.app
-	if !explicitCommerceMessage(in) || !a.dynamicCommerceChat(scope.OrganizationID) {
+	if !commerceMessage(in) || !a.dynamicCommerceChat(scope.OrganizationID) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	fresh, conversation, member, err := a.checkPlainReplyConversation(ctx, scope, id)

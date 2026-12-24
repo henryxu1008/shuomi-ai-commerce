@@ -134,7 +134,7 @@ func (a *aiWorkbenchApplication) checkPlainReplyConversation(ctx context.Context
 
 func (p *workbenchPlanner) admitPlainReply(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, error) {
 	a := p.workbench
-	if !a.plainReplyEnabled(scope.OrganizationID) && !(input.CommerceGoalApproval != "" && a.dynamicCommerceChat(scope.OrganizationID)) {
+	if !a.plainReplyEnabled(scope.OrganizationID) && !(commerceMessage(input) && a.dynamicCommerceChat(scope.OrganizationID)) {
 		return nil, errPlainReplyUnavailable
 	}
 	if !input.ValidSelection() || input.PlainReply != aiworkbench.PlainReplyVersion || c.BusinessScope == nil || c.BusinessScope.Kind != "general" || c.BusinessScope.TrialQuoteOnly {

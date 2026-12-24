@@ -127,8 +127,12 @@ func (a *aiWorkbenchApplication) dynamicCommerceChat(org string) bool {
 func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, bool, error) {
 	text := input.Content
 	approval := input.CommerceGoalApproval
-	if a.commerceGoals == nil || a.commerceGoals.models.governed && approval == "" {
-		if approval != "" {
+	configured := input.CommerceGoalRouteRevision
+	if configured != "" && !a.dynamicCommerceChat(scope.OrganizationID) {
+		return nil, true, aiworkbench.ErrProposalStale
+	}
+	if a.commerceGoals == nil || a.commerceGoals.models.governed && approval == "" && configured == "" {
+		if approval != "" || configured != "" {
 			return nil, true, aiworkbench.ErrProposalStale
 		}
 		return nil, false, nil
@@ -136,7 +140,7 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 	identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 	profile, selected, err := a.commerceGoals.models.Resolve(ctx, identity, c.ID)
 	if err != nil || !selected {
-		if approval != "" {
+		if approval != "" || configured != "" {
 			return nil, true, aiworkbench.ErrProposalStale
 		}
 		return nil, selected, err
@@ -150,7 +154,7 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 	if !profile.Valid() || profile.Qualified() != a.commerceGoals.models.governed {
 		return nil, true, agent.ErrUnavailable
 	}
-	if approval != profile.OfferRevision(identity, c.ID) {
+	if configured != "" && !configuredCommerceProfile(profile) || !profile.MatchesMessageRoute(input.WorkScope(), identity, c.ID) {
 		return nil, true, aiworkbench.ErrProposalStale
 	}
 	if _, ok := goalProject(&f, profile); !ok {
@@ -283,7 +287,7 @@ func (p goalToolAccess) revalidate(ctx context.Context, b agent.Binding, h []age
 
 func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiworkbench.PlanningCommand, h []aiworkbench.Message, profile CommerceGoalProfile) (aiworkbench.PlanTerminal, error) {
 	refusal := aiworkbench.PlanTerminal{}
-	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || c.WorkScope.CommerceGoalApproval != profile.OfferRevision(agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || !(a.plainReplyEnabled(c.Scope.OrganizationID) || a.dynamicCommerceChat(c.Scope.OrganizationID)) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
+	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || !profile.MatchesMessageRoute(c.WorkScope, agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || c.WorkScope.CommerceGoalRouteRevision != "" && (!a.dynamicCommerceChat(c.Scope.OrganizationID) || !configuredCommerceProfile(profile)) || !(a.plainReplyEnabled(c.Scope.OrganizationID) || a.dynamicCommerceChat(c.Scope.OrganizationID)) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
 		return refusal, governed.ErrNotDispatched
 	}
 	last := h[len(h)-1]

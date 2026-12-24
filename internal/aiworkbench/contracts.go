@@ -107,6 +107,7 @@ const (
 
 type MessageInput struct {
 	CommerceGoalApproval          string `json:"commerceGoalApproval,omitempty"`
+	CommerceGoalRouteRevision     string `json:"commerceGoalRouteRevision,omitempty"`
 	ListingGoalMessageID          string `json:"listingGoalMessageId,omitempty"`
 	CompleteMissing               bool   `json:",omitempty"`
 	PlainReply                    string `json:",omitempty"`
@@ -135,6 +136,7 @@ type MessageInput struct {
 // command. It contains no mutable provider or model-selected execution facts.
 type WorkScope struct {
 	CommerceGoalApproval          string              `json:"commerce_goal_approval,omitempty"`
+	CommerceGoalRouteRevision     string              `json:"commerce_goal_route_revision,omitempty"`
 	ListingGoalMessageID          string              `json:"listing_goal_message_id,omitempty"`
 	PlainReply                    string              `json:"plain_reply,omitempty"`
 	DirectContentVersion          string              `json:"direct_content_version,omitempty"`
@@ -186,7 +188,7 @@ func (m MessageInput) WorkScope() WorkScope {
 	if m.RequestedSellingPointsCount != nil {
 		count = *m.RequestedSellingPointsCount
 	}
-	return WorkScope{CommerceGoalApproval: m.CommerceGoalApproval, ListingGoalMessageID: m.ListingGoalMessageID, PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
+	return WorkScope{CommerceGoalApproval: m.CommerceGoalApproval, CommerceGoalRouteRevision: m.CommerceGoalRouteRevision, ListingGoalMessageID: m.ListingGoalMessageID, PlainReply: m.PlainReply, RequestedSellingPointsCount: count, RevisionTaskID: m.RevisionTaskID, RequestedSellingPointPosition: position, ShortDescriptionPilot: m.ShortDescriptionPilot, TextSkill: m.TextSkill, ChatImages: m.ChatImages, OperationID: m.OperationID, TargetPlatform: m.TargetPlatform,
 		TaskSelection: m.TaskSelection,
 		TemplateID:    m.TemplateID, TemplateRevision: m.TemplateRevision, KnowledgeBaseID: m.KnowledgeBaseID, StoreChoice: m.StoreChoice}
 }

@@ -11,11 +11,11 @@ const id=conv.ID,{OrganizationID:org,ActorID:actor}=conv.Scope,upstream=old.path
 const prompt="给我一个值得核实的经营方向。";
 const platform={revision:"a".repeat(64),model:"Fixture-A",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:5};
 const enterprise={...platform,revision:"b".repeat(64),model:"Fixture-B",billingMode:"usage_only",maxMicropoints:"0"};
-const modes=["platform","enterprise","unknown","unknown-receipt","unavailable","unavailable-new","new","ordinary-typed","goal-new","unavailable-goal-new","native-goal-new","native-ordinary-new","native-unavailable-goal-new"] as const;
+const modes=["legacy-platform","legacy-enterprise","native-unknown","native-unknown-receipt","native-unknown-new","native-unavailable","ordinary-typed","new","native","native-new","native-unavailable-new"] as const;
 type Mode=typeof modes[number];
 async function setup(page:Page,context:BrowserContext,origin:string,width:number,mode:Mode){
  const native=mode.startsWith("native-");
- const offer=native?{...enterprise,textOnly:true}:mode==="enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
+ const offer=native?{...enterprise,textOnly:true,routeRevision:"c".repeat(64)}:mode==="legacy-enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
  let accepted=false,revoked=false,notFound=true,ordinary=false,reads=0,created=0,unlock=()=>{};
  const gate=new Promise<void>(resolve=>{unlock=resolve;});
  const json=(r:ServerResponse,s:number,data:unknown)=>{r.writeHead(s,{"Content-Type":"application/json"});r.end(JSON.stringify(data));};
@@ -24,7 +24,7 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
   const path=new URL(req.url??"/","http://localhost").pathname;
   if(req.headers["x-requested-organization-id"]!==org)return json(res,403,{code:"FORBIDDEN"});
   if(req.method==="GET"&&path===upstream){reads++;
-   const unresolved=mode==="unknown-receipt"&&notFound;
+   const unresolved=mode==="native-unknown-receipt"&&notFound;
    const messages=accepted?[{...view.messages[0],Content:prompt,...(!ordinary&&!revoked&&{commerceGoalUsage:unresolved?{...usage,settledMicropoints:"0",state:"unknown"}:usage})},
      ordinary?{ID:view.messages[1].ID,ConversationID:id,Sequence:2,CreatedAt:view.messages[1].CreatedAt,Content:"普通回复仍可使用。",kind:"TEXT",Author:"ASSISTANT"}:
      revoked?{...view.messages[1],commerceGoal:undefined}:view.messages[1]]:[];
@@ -36,20 +36,20 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
   }
   if(req.method==="POST"&&path===upstream+"/messages"){
    const bytes=[];for await(const part of req)bytes.push(Buffer.from(part));const body=JSON.parse(Buffer.concat(bytes).toString("utf8"));
-   posts.push({body,key:req.headers["idempotency-key"]?.toString(),accept:req.headers.accept});ordinary=!body.commerceGoalApproval;
+   posts.push({body,key:req.headers["idempotency-key"]?.toString(),accept:req.headers.accept});ordinary=!body.commerceGoalApproval&&!body.commerceGoalRouteRevision;
    if(ordinary&&req.headers.accept==="text/event-stream"){
     // Exercise the real ordinary SSE parser on the very same eligible dual route.
     const frame=(name:string,data:unknown)=>`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
     accepted=true;res.writeHead(200,{"Content-Type":"text/event-stream; charset=utf-8","Cache-Control":"no-store"});
     res.end(frame("answer_delta",{seq:1,text:"普通回复预览。"})+frame("committed",{seq:2,receipt:old.receipt}));return;
    }
-   if(mode==="unknown"){return json(res,503,{code:"OUTCOME_UNKNOWN"});}
-   if(mode==="unknown-receipt"){accepted=true;return json(res,200,{plainReply:"chat-plain-reply-v2",state:"PLANNER_UNKNOWN",sourceSequence:1,userMessageId:view.messages[0].ID});}
+   if((mode==="native-unknown"||mode==="native-unknown-new")){return json(res,503,{code:"OUTCOME_UNKNOWN"});}
+   if(mode==="native-unknown-receipt"){accepted=true;return json(res,200,{plainReply:"chat-plain-reply-v2",state:"PLANNER_UNKNOWN",sourceSequence:1,userMessageId:view.messages[0].ID});}
    await gate;accepted=true;return json(res,200,old.receipt);
   }
   if(req.method==="GET"&&path.startsWith(upstream+"/plain-replies/")){
    lookups.push(path.split("/").at(-1)!);
-   if(mode==="unknown"&&notFound)return json(res,404,{code:"NOT_FOUND"});
+   if((mode==="native-unknown"||mode==="native-unknown-new")&&notFound)return json(res,404,{code:"NOT_FOUND"});
    accepted=true;return json(res,200,old.receipt);
   }
   unexpected.push(req.method+" "+path);return json(res,404,{code:"NOT_FOUND"});
@@ -70,63 +70,61 @@ async function setup(page:Page,context:BrowserContext,origin:string,width:number
   return {offer,posts,lookups,unexpected,close,unlock,reads:()=>reads,creations:()=>created,revoke:()=>{revoked=true;},reconcile:()=>{notFound=false;}};
  }catch(e){await close();throw e;}
 }
-// The isolated BFF is real; billing routes/receipts below are deliberately
-// synthetic. There are no external accounts, providers, or charges.
-for(const width of [1440,390])for(const mode of modes)test("task budget: "+mode+" at "+width,async({page,context,baseURL},info)=>{
+// The isolated BFF is real; billing/routes/receipts below are deliberately
+// synthetic. No external provider, account, or charge is used.
+for(const width of [1440,390])for(const mode of modes)test("single send: "+mode+" at "+width,async({page,context,baseURL},info)=>{
  test.setTimeout(90_000);const s=await setup(page,context,baseURL!,width,mode);
  try{
-  const input=page.getByRole("textbox",{name:"需求",exact:true}),button=page.getByRole("button",{name:"同意并开始本次任务",exact:true}),
-   cost=page.getByLabel("本次任务费用",{exact:true}),usage=page.getByLabel("本次经营任务用量"),read=page.getByRole("button",{name:"核对原消息",exact:true});
-  await expect(input).toBeEnabled({timeout:25_000});await input.fill(prompt);
-  const toggle=page.getByRole("checkbox",{name:"作为经营任务",exact:true});
-  await expect(button).toHaveCount(0);await expect(cost).toHaveCount(0);
-  if(mode==="native-ordinary-new"){
-   // Native storage Chat deliberately has no ordinary model owner. Starting
-   // an ordinary draft must not submit a model request or select goal mode.
-   await expect(toggle).not.toBeChecked();
-   await page.getByRole("button",{name:"开始对话",exact:true}).click();
-   await expect(page).toHaveURL(new RegExp(id+"$"));
-   await expect(input).toHaveValue(prompt);
-   await expect(toggle).not.toBeChecked();
-   await expect(page.getByText(/当前无法普通回复/)).toBeVisible();
-   expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);
-   await page.reload();await expect(input).toHaveValue(prompt);expect(s.posts).toHaveLength(0);
+  const newChat=mode.endsWith("new"),native=mode.startsWith("native"),unavailable=mode.includes("unavailable");
+  const input=page.getByRole("textbox",{name:"需求",exact:true}),send=page.getByRole("button",{name:newChat?"开始对话":"发送消息",exact:true}),
+    usage=page.getByLabel("本次经营任务用量"),read=page.getByRole("button",{name:"核对原消息",exact:true});
+  const noFeeOrMode=async()=>{
+    await expect(page.getByRole("checkbox",{name:"作为经营任务",exact:true})).toHaveCount(0);
+    await expect(page.getByLabel("本次任务费用",{exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"同意并开始本次任务",exact:true})).toHaveCount(0);
+  };
+  await expect(input).toBeEnabled({timeout:25_000});await input.fill(prompt);await noFeeOrMode();
+  if(unavailable){
+    if(newChat){await send.click();await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});expect(s.creations()).toBe(1);}
+    await expect(input).toHaveValue(prompt);await expect(page.getByText(/当前没有可用的聊天模型或额度/)).toBeVisible();
+    await expect(page.getByRole("button",{name:"发送消息",exact:true})).toBeDisabled();
+    await input.press("Enter");expect(s.posts).toHaveLength(0);
+    await page.reload();await expect(input).toHaveValue(prompt);await noFeeOrMode();expect(s.posts).toHaveLength(0);return;
   }
-  if(mode==="goal-new"||mode==="unavailable-goal-new"||mode==="native-goal-new"||mode==="native-unavailable-goal-new"){
-   await toggle.check();await expect(cost).toHaveCount(0);await page.getByRole("button",{name:"查看本次任务费用"}).click();
-   await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(input).toHaveValue(prompt);await expect(toggle).toBeChecked();expect(s.creations()).toBe(1);expect(s.posts).toHaveLength(0);
-   if(mode==="unavailable-goal-new"||mode==="native-unavailable-goal-new"){await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await input.press("Enter");await expect(button).toHaveCount(0);expect(s.posts).toHaveLength(0);return;}
+  await expect(send).toBeEnabled();
+  if(native){
+   // A click alone causes exactly one original configured-route POST, even
+   // when the conversation must first be created. No fee approval or toggle.
+   await send.evaluate((el:HTMLButtonElement)=>{el.click();el.click();});
+   await expect.poll(()=>s.posts.length).toBe(1);
+   expect(s.posts[0].body).toEqual({content:prompt,plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:"c".repeat(64)});
+   expect(s.posts[0].accept??"").not.toContain("text/event-stream");s.unlock();
+   if(newChat){await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});expect(s.creations()).toBe(1);}
+   if(mode==="native-unknown"||mode==="native-unknown-new"){
+     await expect(read).toBeVisible();await read.click();await expect(page.getByText(/尚未查到本次任务的回执/)).toBeVisible();
+     await expect(page.getByRole("button",{name:"重新提交原消息"})).toHaveCount(0);
+     await page.reload();await expect(read).toBeVisible();expect(s.posts).toHaveLength(1);
+     s.reconcile();await read.click();await expect(usage).toContainText("用量已记录");
+     expect(s.lookups.every(key=>key===s.posts[0].key)).toBe(true);
+   }else if(mode==="native-unknown-receipt"){
+     await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage).not.toContainText("AI 点");
+     await page.reload();await expect(read).toBeVisible();s.reconcile();await read.click();await expect(usage).toContainText("用量已记录");
+   }else await expect(usage).toContainText("用量已记录");
+   await expect(usage).toContainText("已调用 3 次");await expect(usage).not.toContainText(/费用|AI 点/);
+   await noFeeOrMode();const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);expect(s.posts).toHaveLength(1);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+   await usage.screenshot({path:info.outputPath("single-send-"+mode+"-"+width+".png")});s.revoke();await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+   await expect(usage).toHaveCount(0);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
+   await expect(page.getByText("当前无法查看这条回复引用的资料。")).toBeVisible();await expect(usage).toHaveCount(0);
+   await page.reload();await noFeeOrMode();await expect(usage).toHaveCount(0);expect(s.posts).toHaveLength(1);
+  }else{
+   s.unlock();
+   if(mode==="ordinary-typed"||mode==="new")await input.press("Enter");else await send.click();
+   if(newChat){await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});expect(s.creations()).toBe(1);}
+   await expect(page.getByText("普通回复仍可使用。")).toBeVisible({timeout:25_000});
+   expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);
+   if(mode==="new"||mode==="ordinary-typed")expect(s.posts[0].accept).toBe("text/event-stream");
+   await noFeeOrMode();await page.reload();await expect(page.getByText("普通回复仍可使用。")).toBeVisible();expect(s.posts).toHaveLength(1);
   }
-  if(mode==="new"||mode==="unavailable-new"){
-   s.unlock();if(mode==="new"){await expect(page.getByRole("button",{name:"开始对话",exact:true})).toBeEnabled({timeout:20_000});await input.press("Enter");}else await page.getByRole("button",{name:"开始对话",exact:true}).click();
-   await expect(page).toHaveURL(new RegExp(id+"$"),{timeout:35_000});await expect(page.getByText("普通回复仍可使用。")).toBeVisible({timeout:25_000});expect(s.creations()).toBe(1);
-   expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);await expect(button).toHaveCount(0);if(mode==="new")expect(s.posts[0].accept).toBe("text/event-stream");return;
-  }
-  if(mode==="unavailable"||mode==="ordinary-typed"){
-   await expect(toggle).not.toBeChecked();await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toHaveCount(0);
-   if(mode==="unavailable"){await toggle.check();await expect(page.getByText(/当前没有可用的经营任务模型或额度/)).toBeVisible();await toggle.uncheck();}
-   s.unlock();if(mode==="ordinary-typed"){await expect(page.getByRole("button",{name:"发送消息",exact:true})).toBeEnabled();await input.press("Enter");}else await page.getByRole("button",{name:"发送消息",exact:true}).click();
-   await expect(page.getByText("普通回复仍可使用。")).toBeVisible();if(mode==="ordinary-typed")expect(s.posts[0].accept).toBe("text/event-stream");expect(s.posts.map(p=>p.body)).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2"}]);return;
-  }
-  if(mode!=="goal-new"&&mode!=="native-goal-new"){await expect(toggle).not.toBeChecked();await toggle.check();}
-  await expect(cost).toContainText(s.offer.model);await expect(cost).toContainText(s.offer.billingMode==="usage_only"?"供应商可能另行收费":"最多使用企业的 2 AI 点");
-  await input.press("Enter");expect(s.posts).toHaveLength(0);await expect(button).toBeFocused();
-  await button.evaluate((el:HTMLButtonElement)=>{el.click();el.click();});await expect.poll(()=>s.posts.length).toBe(1);
-  expect(s.posts[0].body).toEqual({content:prompt,plainReply:"chat-plain-reply-v2",commerceGoalApproval:s.offer.revision});
-  expect(s.posts[0].key).toMatch(/^[a-f0-9-]{36}$/);expect(s.posts[0].accept??"").not.toContain("text/event-stream");s.unlock();
-  if(mode==="unknown"){
-    await expect(read).toBeVisible();await read.click();await expect(page.getByText(/尚未查到本次任务的回执/)).toBeVisible();
-    await expect(page.getByRole("button",{name:"重新提交原消息"})).toHaveCount(0);
-    await page.reload();await expect(read).toBeVisible();expect(s.posts).toHaveLength(1);
-    s.reconcile();await read.click();await expect(usage).toContainText("已结算");
-    expect(s.lookups.every(key=>key===s.posts[0].key)).toBe(true);
-  }else if(mode==="unknown-receipt"){await expect(read).toBeVisible();await expect(usage).toContainText("用量待核对，不会重复发送");await expect(usage).not.toContainText("已扣 0");await expect(usage).not.toContainText("暂占");await page.reload();await expect(read).toBeVisible();await expect(button).toHaveCount(0);s.reconcile();await read.click();await expect(usage).toContainText("已结算");}else await expect(usage).toContainText("已结算");
-  await expect(usage).toContainText(s.offer.billingMode==="usage_only"?"企业自有渠道，已调用 3 次":"已扣 0.5 / 2 AI 点");
-  await expect(toggle).not.toBeChecked();await expect(cost).toHaveCount(0);const count=s.reads();await page.reload();await expect(usage).toBeVisible();expect(s.reads()).toBeGreaterThan(count);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  await usage.screenshot({path:info.outputPath("budget-"+mode+"-"+width+".png")});s.revoke();await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
-  await expect(usage).toHaveCount(0);await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
-  await expect(page.getByText("当前无法查看这条回复引用的资料。")).toBeVisible();await expect(usage).toHaveCount(0);
-  await page.reload();await expect(button).toHaveCount(0);await expect(usage).toHaveCount(0);expect(s.posts).toHaveLength(1);
  }finally{await s.close();expect(s.unexpected).toEqual([]);}
 });

@@ -12,6 +12,10 @@ it("keeps a natural-language goal on the ordinary message boundary without allow
  const approved={...input,commerceGoalApproval:"a".repeat(64)};const priced=await send(approved);expect(priced).not.toBeInstanceOf(Response);
  if(!(priced instanceof Response)){expect(JSON.parse(String(priced.init.body))).toEqual(approved);expect(new Headers(priced.init.headers).get("Accept")).not.toBe(plainReplyEventStream);}
  for(const patch of [{billingMode:"usage_only"},{model:"b"},{maxMicropoints:"1"},{commerceGoalApproval:"A".repeat(64)},{plainReply:"chat-plain-reply-v1"}])expect(await send({...approved,...patch})).toBeInstanceOf(Response);
+ const configured={...input,commerceGoalRouteRevision:"b".repeat(64)};
+ const current=await send(configured);expect(current).not.toBeInstanceOf(Response);
+ if(!(current instanceof Response)){expect(JSON.parse(String(current.init.body))).toEqual(configured);expect(new Headers(current.init.headers).get("Accept")).not.toBe(plainReplyEventStream);}
+ for(const extra of [{commerceGoalApproval:"a".repeat(64)},{commerceGoalRouteRevision:null},{commerceGoalRouteRevision:"A".repeat(64)},{plainReply:"chat-plain-reply-v1"},{maxMicropoints:"1"},{projectId:id}])expect(await send({...configured,...extra})).toBeInstanceOf(Response);
  const request=await send(input);expect(request).not.toBeInstanceOf(Response);
  if(!(request instanceof Response)){expect(JSON.parse(String(request.init.body))).toEqual(input);expect(new Headers(request.init.headers).get("Idempotency-Key")).toBe(key);}
  for(const extra of [{projectId:id},{itemId:id},{actorId:id},{organizationId:id},{memberId:id},{tool:"list_sources"},{evidence:[id]}])expect(await send({...input,...extra})).toBeInstanceOf(Response);
@@ -54,9 +58,12 @@ it("retains the validated server quote and original task amounts (the ordinary r
  const response=await read([],{plainReplyAvailable:true,commerceGoalUnavailable:true});expect((await response.json()).commerceGoalUnavailable).toBe(true);
 });
 it("preserves explicit current-text-only scope for an owned goal when ordinary replies are unavailable",async()=>{
- const owned={...offer,billingMode:"usage_only",maxMicropoints:"0",textOnly:true};
+ const owned={...offer,billingMode:"usage_only",maxMicropoints:"0",textOnly:true,routeRevision:"b".repeat(64)};
  const response=await read([],{plainReplyAvailable:false,commerceGoalOffer:owned});expect(response.status).toBe(200);
  expect((await response.json()).commerceGoalOffer).toEqual(owned);
+ expect((await read([],{plainReplyAvailable:true,commerceGoalOffer:owned})).status).toBe(502);
+ expect((await read([],{plainReplyAvailable:false,commerceGoalOffer:{...owned,routeRevision:owned.revision}})).status).toBe(502);
+ expect((await read([],{plainReplyAvailable:false,commerceGoalOffer:{...owned,textOnly:undefined}})).status).toBe(502);
 });
 it.each([{revision:"y".repeat(64)},{maxModelCalls:9},{maxMicropoints:"9223372036854775808"},{billingMode:"usage_only"},{providerKey:"private"},{textOnly:true}])("rejects invalid / mixed goal offer %j",async patch=>{expect((await read([],{commerceGoalOffer:{...offer,...patch}})).status).toBe(502)});
 it.each([{heldMicropoints:"1"},{heldMicropoints:"0"},{state:"not_sent",modelCalls:0},{settledMicropoints:"2000001"},{settledMicropoints:""},{billingMode:"usage_only"},{state:"assumed"},{modelCalls:9}])("rejects malformed original goal amount %j",async patch=>{expect((await read([{...user,commerceGoalUsage:{...usage,...patch}}])).status).toBe(502)});

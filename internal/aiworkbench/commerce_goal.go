@@ -70,6 +70,16 @@ func ValidCommerceDigest(s string) bool {
 // OfferRevision is not a grant or secret. One authenticated POST assents to
 // these exact terms for its original message; its idempotent receipt freezes them.
 func (p CommerceGoalProfile) OfferRevision(id agent.ExecutionIdentity, chat string) string {
+	return p.routeRevision("commerce-task-approval-v1", id, chat)
+}
+
+// ConfiguredRouteRevision is a non-secret consistency check for the configured
+// Chat path. It does not represent a separately approved fee or disclosure.
+func (p CommerceGoalProfile) ConfiguredRouteRevision(id agent.ExecutionIdentity, chat string) string {
+	return p.routeRevision("commerce-configured-route-v1", id, chat)
+}
+
+func (p CommerceGoalProfile) routeRevision(purpose string, id agent.ExecutionIdentity, chat string) string {
 	if !p.Qualified() || !p.Valid() || !agent.ValidID(id.OrganizationID) || !agent.ValidID(id.ActorID) || !agent.ValidID(id.MemberID) || !agent.ValidID(chat) {
 		return ""
 	}
@@ -79,8 +89,17 @@ func (p CommerceGoalProfile) OfferRevision(id agent.ExecutionIdentity, chat stri
 		Identity     agent.ExecutionIdentity
 		Conversation string
 		Profile      CommerceGoalProfile
-	}{"commerce-task-approval-v1", id, chat, p})
+	}{purpose, id, chat, p})
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// MatchesMessageRoute preserves the distinct provenance of historical explicit
+// approvals and current configured sends; an empty match is offline-only.
+func (p CommerceGoalProfile) MatchesMessageRoute(w WorkScope, id agent.ExecutionIdentity, chat string) bool {
+	if w.CommerceGoalRouteRevision != "" {
+		return w.CommerceGoalApproval == "" && w.CommerceGoalRouteRevision == p.ConfiguredRouteRevision(id, chat)
+	}
+	return w.CommerceGoalApproval == p.OfferRevision(id, chat)
 }
 
 type goalEnvelope struct {

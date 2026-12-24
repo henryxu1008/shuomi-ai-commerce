@@ -61,14 +61,18 @@ func TestCommerceGoalSourcePublicationPinsOneProjectAndRecipient(t *testing.T) {
 	}
 }
 
-func TestCommerceGoalWireOnlyOptionalOpaqueApproval(t *testing.T) {
+func TestCommerceGoalWireOnlyOptionalOpaqueRouteOrApproval(t *testing.T) {
 	base := `{"content":"hello","plainReply":"chat-plain-reply-v2"`
 	approval := `,"commerceGoalApproval":"` + strings.Repeat("a", 64) + `"`
+	route := `,"commerceGoalRouteRevision":"` + strings.Repeat("b", 64) + `"`
 	for _, tc := range []struct {
 		raw string
 		ok  bool
 	}{
-		{base + "}", true}, {base + approval + "}", true},
+		{base + "}", true}, {base + approval + "}", true}, {base + route + "}", true},
+		{base + route + approval + "}", false}, {base + route + route + "}", false},
+		{base + `,"commerceGoalRouteRevision":null}`, false}, {base + `,"commerceGoalRouteRevision":""}`, false},
+		{`{"content":"hello"` + route + `}`, false}, {base + route + `,"maxMicropoints":20}`, false},
 		{base + `,"commerceGoalApproval":null}`, false}, {base + `,"commerceGoalApproval":""}`, false},
 		{base + approval + approval + "}", false}, {base + approval + `,"maxMicropoints":20}`, false},
 		{`{"content":"hello"` + approval + `}`, false}, {`{"plainReply":"chat-plain-reply-v2"` + approval + `}`, false},

@@ -99,9 +99,9 @@ const listingAdopted = z.strictObject({itemId:id,taskId:id,proposalId:id,field:z
   reviewId:id,productVersion:collectionVersion,publicationId:aiTaskSubject.shape.publicationId});
 const goalRevision=z.string().regex(/^[0-9a-f]{64}$/);
 const goalMode=z.enum(["platform_points","usage_only"]);
-const goalOffer=z.strictObject({revision:goalRevision,model:z.string().min(1).max(512).refine(v=>v.trim()===v&&!/[\u0000-\u001f]/.test(v)),
+const goalOffer=z.strictObject({revision:goalRevision,routeRevision:goalRevision.optional(),model:z.string().min(1).max(512).refine(v=>v.trim()===v&&!/[\u0000-\u001f]/.test(v)),
   billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8),textOnly:z.literal(true).optional()})
-  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.textOnly||v.billingMode==="usage_only"));
+  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.textOnly||v.billingMode==="usage_only")&&(!v.routeRevision||v.routeRevision!==v.revision&&v.textOnly===true&&v.billingMode==="usage_only"));
 const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,settledMicropoints:micropoints,
   modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"]),inputCountState:z.enum(["sent","unknown"]).optional()})
   .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.inputCountState||v.billingMode==="usage_only")&&(v.inputCountState!=="unknown"||v.state==="pending"||v.state==="unknown")&&
@@ -307,7 +307,7 @@ const aiShortDescriptionPilotBody = z.strictObject({content: aiTitleMessageBody.
     !parameters.title && !parameters.sellingPoints && !parameters.seoKeywords);
 // V1 is retained only for reading a pending receipt. New sends always use v2.
 const plainReplyVersion = z.enum(["chat-plain-reply-v1","chat-plain-reply-v2"]);
-const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion,commerceGoalApproval:goalRevision.optional()}).refine(v=>!v.commerceGoalApproval||v.plainReply==="chat-plain-reply-v2");
+const aiPlainReplyBody = z.strictObject({content:aiTitleMessageBody.shape.content.refine(value=>Boolean(value.trim())),plainReply:plainReplyVersion,commerceGoalApproval:goalRevision.optional(),commerceGoalRouteRevision:goalRevision.optional()}).refine(v=>!(v.commerceGoalApproval&&v.commerceGoalRouteRevision)&&(!(v.commerceGoalApproval||v.commerceGoalRouteRevision)||v.plainReply==="chat-plain-reply-v2"));
 export const aiMessageBody=z.union([aiPlainReplyBody,aiBusinessMessageBody,z.strictObject({content:aiTitleMessageBody.shape.content,textSkill:aiTextSkillRef}),aiShortDescriptionPilotBody]);
 export const aiStoreRouteBody=z.strictObject({content:aiTitleMessageBody.shape.content});
 export const aiStoreOverviewBody=z.strictObject({status:z.enum(["ALL_NON_DELETED","ACTIVE"])});
@@ -619,7 +619,7 @@ export const aiResponseSchemas = {
       }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>(!v.commerceGoalOffer&&!v.commerceGoalUnavailable&&!v.commerceGoalNeedsModelRefresh&&!v.messages.some(m=>m.commerceGoalUsage) ||
         !v.scopeUnavailable&&v.conversation.businessScope?.kind==="general"&&!v.conversation.businessScope.trialQuoteOnly&&
-        (!v.commerceGoalNeedsModelRefresh||v.commerceGoalUnavailable===true)&&!(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
+        (!v.commerceGoalNeedsModelRefresh||v.commerceGoalUnavailable===true)&&!(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&!(v.commerceGoalOffer?.routeRevision&&v.plainReplyAvailable)&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
       &&v.messages.every(m=>{
         const origin=m.commerceGoal?.draftSourceMessageId;
         if(!origin&&!m.listingResearchSuggested)return true;
