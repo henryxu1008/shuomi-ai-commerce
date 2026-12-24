@@ -23,6 +23,18 @@ it("keeps strict commerce action tests in the existing enterprise test owner",as
  fetch.mockResolvedValueOnce(Response.json({...context,requestKey:key,result:{...target,status:"unknown",reason:"probe_usage_unverified"}}));
  expect((await get("managed-channels",true)).status).toBe(200);
  expect(fetch).toHaveBeenCalledTimes(3);
+ // The same directory route requires an explicit new-owner intent. No
+ // platform or paged vendor directory may borrow that admission.
+ const directory=(family:string,extra={})=>{
+  const req=request({expectedMemberId:"m",expectedRevision:"2",ability,...extra},{},"/"+family+"/"+connectionId+"/text-directory");
+  req.headers.delete("Idempotency-Key");return proxyModelRoutePricing(req,"token","maintainer");
+ };
+ expect((await directory("platform-channels")).status).toBe(400);
+ expect((await directory("managed-channels",{page:1})).status).toBe(400);
+ expect(fetch).toHaveBeenCalledTimes(3);
+ fetch.mockResolvedValueOnce(Response.json({...context,connectionId,expectedRevision:"2",result:{status:"listed",checkedAt:new Date().toISOString(),models:[{model}]}}));
+ expect((await directory("managed-channels")).status).toBe(200);
+ expect(fetch).toHaveBeenCalledTimes(4);
 });
 
 it.each(["platform-channels","managed-channels"])("binds %s media offers and results to a specific capability",async family=>{

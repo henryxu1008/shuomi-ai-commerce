@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -92,6 +93,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	models := []string{first, second}
 	var count, sends, directory int
 	mode := "valid"
+	snapshotMode := "absent-first"
 	keyValue, credentialRevision := "synthetic-owned", "1"
 	docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 		require.Empty(t, req.Header.Get("Authorization"))
@@ -100,6 +102,11 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 			if strings.HasSuffix(req.URL.Path, "/"+model+".md") {
 				proxy.URL.Path = strings.ReplaceAll(req.URL.Path, model, "future-openai")
 				body := strings.ReplaceAll(officialPricingFixture(t, proxy), "future-openai", model)
+				if model == first && snapshotMode == "absent-first" {
+					body = strings.ReplaceAll(body, "- Default snapshot: `"+model+"`\n", "")
+				} else if model == first && snapshotMode == "dated-first" {
+					body = strings.ReplaceAll(body, "- Default snapshot: `"+model+"`", "- Default snapshot: `"+model+"-2026-01-01`")
+				}
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
 		}
@@ -159,7 +166,8 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	require.NotEmpty(t, conn)
 	path := "/" + conn
 	draftRev := d.NoRevision
-	request(200, actor.Organization, "POST", path+"/text-directory", "", map[string]any{"expectedMemberId": actor.Member, "expectedRevision": "1"})
+	directoryBody := map[string]any{"expectedMemberId": actor.Member, "expectedRevision": "1", "ability": ai.CommerceActionTestAbility}
+	request(200, actor.Organization, "POST", path+"/text-directory", "", directoryBody)
 	for _, model := range models {
 		request(200, actor.Organization, "POST", path+"/text-drafts", uuid.NewString(), map[string]any{"expectedMemberId": actor.Member, "expectedCredentialRevision": "1", "expectedRevision": draftRev, "model": model})
 		current, e := repo.Current(ctx, d.OwnedTextDraftScope(actor.Organization, conn, cred.OfficialMiniTemplate))
@@ -191,6 +199,17 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	}
 	pending(first, "MODEL_EVIDENCE_MISSING")
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	var withoutSnapshot struct{ Result q.TextTestView }
+	require.NoError(t, json.Unmarshal([]byte(request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)), &withoutSnapshot))
+	require.Equal(t, "unsupported-protocol", withoutSnapshot.Result.Reason)
+	require.Nil(t, withoutSnapshot.Result.Offer)
+	require.EqualValues(t, 1, secrets.reads.Load())
+	require.Zero(t, sends)
+	snapshotMode = "same"
+	// A new catalog is used here only to simulate a refreshed public fact, not
+	// to replay a real provider request or change an existing durable receipt.
+	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+	require.NoError(t, err)
 	test := func(model, status string) q.TextTestView {
 		key := uuid.NewString()
 		query := path + "/text-test?ability=" + ai.CommerceActionTestAbility + "&offerKey=" + key + "&model=" + model
@@ -229,6 +248,53 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	view := request(200, actor.Organization, "GET", "", "", nil)
 	require.Contains(t, view, `"commerceActionVerified":true`)
 	require.Contains(t, view, `"commerceActionTestOnly":true`)
+	require.Contains(t, view, `"commerceActionTestEnabled":true`)
+	// Coexisting legacy pilot must not obtain the new strict test's directory
+	// admission outside its own window. Explicit new action intent uses only
+	// the new current-member test owner, even for the same registered account.
+	legacyAccount, err := management.CreateRegistration(ctx, cred.PlatformOwner, "fixture-admin", uuid.NewString(), cred.RegistrationInput{Name: "Synthetic legacy payer", Template: cred.OfficialMiniTemplate, APIKey: "synthetic-platform"})
+	require.NoError(t, err)
+	platform.FixedMiniPurposes = &q.FixedMiniPurposes{OrganizationID: actor.Organization, ConnectionID: legacyAccount.Connection.ConnectionID, CredentialRevision: 1, PriceID: "fixture-price"}
+	setupOverlap := func(active bool) {
+		now := time.Now().UTC()
+		cfg := q.TextTestConfig{Operator: q.PlatformOpenAITextProbeOperator{Organization: platform.MaintainerOrganization, Project: platform.ProjectID, Member: "maintainer-member", Actor: "maintainer-actor"}, Version: "fixture-legacy", Source: "official-public-v1", From: now.Add(-time.Minute), Until: now.Add(time.Hour), EnterpriseRates: true, OwnedText: true, UnifiedText: true, OpenAIEnterpriseText: true, BailianEnterpriseText: true, Accounts: []q.TextTestAccount{{ConnectionID: legacyAccount.Connection.ConnectionID, Provider: "openai", CredentialRevision: 1}}}
+		if !active {
+			cfg.From, cfg.Until = now.Add(-2*time.Hour), now.Add(-time.Hour)
+		}
+		platform.TextTests, err = q.NewTextTests(cfg, ledger, secrets, wire, docs)
+		require.NoError(t, err)
+		require.NoError(t, platform.TextTests.EnableOwnedCommerceActionTests(platform.ProjectID))
+	}
+	setupOverlap(true)
+	view = request(200, actor.Organization, "GET", "", "", nil)
+	require.Contains(t, view, `"commerceActionTestEnabled":true`)
+	require.Contains(t, view, `"commerceActionVerified":true`)
+	require.NotContains(t, view, `"commerceActionTestOnly"`)
+	require.NotContains(t, revoked(200, actor.Organization, "GET", "", "", nil), `"commerceActionTestEnabled"`)
+	legacyDirectory := map[string]any{"expectedMemberId": actor.Member, "expectedRevision": "1"}
+	request(200, actor.Organization, "POST", path+"/text-directory", "", legacyDirectory)
+	test(second, "verified")
+	setupOverlap(false)
+	keyReads := secrets.reads.Load()
+	oldDirectory := directory
+	request(409, actor.Organization, "POST", path+"/text-directory", "", legacyDirectory)
+	revoked(403, actor.Organization, "POST", path+"/text-directory", "", directoryBody)
+	require.Equal(t, keyReads, secrets.reads.Load())
+	require.Equal(t, oldDirectory, directory)
+	request(200, actor.Organization, "POST", path+"/text-directory", "", directoryBody)
+	require.Equal(t, keyReads+1, secrets.reads.Load())
+	require.Equal(t, oldDirectory+1, directory)
+	require.Contains(t, request(200, actor.Organization, "GET", "", "", nil), `"commerceActionTestOnly":true`)
+	// A structurally correct alias response still cannot attest an explicitly
+	// different snapshot; usage can be known without a successful proof.
+	snapshotMode = "dated-first"
+	setupOverlap(false)
+	mismatch := test(first, "failed")
+	require.NotNil(t, mismatch.Usage)
+	require.EqualValues(t, 30, mismatch.Usage.Total)
+	pending(first, "MODEL_EVIDENCE_MISSING")
+	snapshotMode = "same"
+	setupOverlap(false)
 	mode = "malformed-action"
 	bad := test(first, "failed")
 	require.NotNil(t, bad.Usage)
@@ -249,14 +315,14 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	unknown := test(second, "unknown")
 	require.Nil(t, unknown.Usage)
 	pending(second, "MODEL_EVIDENCE_MISSING")
-	require.Equal(t, 5, sends)
-	require.Equal(t, 5, count)
+	require.Equal(t, 7, sends)
+	require.Equal(t, 7, count)
 	// Another authenticated enterprise may manage its own accounts, not
 	// this account or its receipt. No credential or model dispatch is read.
 	other := actor
 	other.Organization, other.Member = "other-enterprise", "other-member"
 	otherRequest := newOwnedTextHTTPClient(t, f, other, true)
 	otherRequest(404, other.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
-	require.Equal(t, 5, sends)
-	require.EqualValues(t, 6, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
+	require.Equal(t, 7, sends)
+	require.EqualValues(t, 10, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
 }

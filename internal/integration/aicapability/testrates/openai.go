@@ -140,11 +140,14 @@ func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, 
 		return Price{}, false
 	}
 	md := parseOpenAI(detail)
-	snapshot, ok := md.textModel(p.Model, r.vision)
+	snapshot, explicit, ok := md.modelSnapshotEvidence(p.Model, r.vision, "text")
 	if !ok || (model != p.Model && model != snapshot) || !md.responses() || !md.sameRates(p, r) {
 		return Price{}, false
 	}
 	r.modalities.snapshot = snapshot
+	if explicit {
+		r.confirmedSnapshot = snapshot
+	}
 	r.modalities.abilities.Text = true
 	_, r.modalities.abilities.Vision = md.textModel(p.Model, true)
 	p.Model = model
@@ -311,24 +314,29 @@ func (md openAIDoc) textModel(slug string, vision bool) (string, bool) {
 }
 
 func (md openAIDoc) modelSnapshot(slug string, vision bool, output string) (string, bool) {
+	snapshot, _, ok := md.modelSnapshotEvidence(slug, vision, output)
+	return snapshot, ok
+}
+
+func (md openAIDoc) modelSnapshotEvidence(slug string, vision bool, output string) (string, bool, bool) {
 	found := false
 	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Status:") {
 			status, _, _ := strings.Cut(md.raw(n), "\n")
 			if strings.TrimSpace(status) != "Status: Deprecated" {
-				return "", false
+				return "", false, false
 			}
 		}
 		if n.Kind() == ast.KindParagraph && strings.HasPrefix(md.raw(n), "Model ID:") {
 			if found || md.raw(n) != "Model ID: `"+slug+"`" {
-				return "", false
+				return "", false, false
 			}
 			found = true
 		}
 	}
 	h := md.heading(2, "Model details")
 	if !found || h == nil || h.NextSibling() == nil || h.NextSibling().Kind() != ast.KindList {
-		return "", false
+		return "", false, false
 	}
 	details := map[string]string{}
 	for item := h.NextSibling().FirstChild(); item != nil; item = item.NextSibling() {
@@ -338,25 +346,29 @@ func (md openAIDoc) modelSnapshot(slug string, vision bool, output string) (stri
 		}
 		value, ok := strings.CutPrefix(tail, " ")
 		if _, dup := details[key]; dup || !ok || value == "" || item.ChildCount() != 1 {
-			return "", false
+			return "", false, false
 		}
 		details[key] = value
 	}
 	if !slices.Contains(strings.Split(details["Input modalities"], ", "), "text") || details["Output modalities"] != output {
-		return "", false
+		return "", false, false
 	}
 	if vision && !slices.Contains(strings.Split(details["Input modalities"], ", "), "image") {
-		return "", false
+		return "", false, false
 	}
 	raw := details["Default snapshot"]
 	if raw == "" && output == "image" {
-		return "", false
+		return "", false, false
 	}
-	if raw == "" || raw == "`"+slug+"`" {
-		return slug, true
+	if raw == "" {
+		return slug, false, true
+	}
+	if raw == "`"+slug+"`" {
+		return slug, true, true
 	}
 	id := strings.Trim(raw, "`")
-	return id, raw == "`"+id+"`" && openAIDated(slug, id)
+	valid := raw == "`"+id+"`" && openAIDated(slug, id)
+	return id, valid, valid
 }
 
 func (md openAIDoc) responses() bool {

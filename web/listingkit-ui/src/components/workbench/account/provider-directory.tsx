@@ -73,8 +73,9 @@ const directoryStatus:Record<PlatformTextDirectory["status"],string>={
  unsupported:"当前渠道暂不支持查询型号目录。",stale:"账号已变更，请刷新后重试。",
 };
 type CatalogView=PlatformTextDirectory&{openAI:boolean};
-export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,registered,selected,onChooseModel,disabled,consumeDirectoryRequest,onDirectoryChange,paged,openAI,owner}:{
+export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,registered,selected,onChooseModel,disabled,consumeDirectoryRequest,onDirectoryChange,paged,openAI,owner,ability}:{
  owner?:"enterprise"|"platform";
+ ability?:"commerce-action-v1";
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;registered:EnrolledModel[];selected:ReadonlySet<string>;
  disabled:boolean;paged:boolean;openAI:boolean;onChooseModel?:(model:string)=>void;consumeDirectoryRequest?:()=>void;
  onDirectoryChange?:(state:"loading"|"loaded"|"failed")=>void;
@@ -93,7 +94,7 @@ export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,
    const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-directory";
    const reply=await modelRouteRequest(scope,path,platformTextDirectoryReply,{
     method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
-    body:JSON.stringify({expectedMemberId:member,expectedRevision:revision,page}),
+    body:JSON.stringify({expectedMemberId:member,expectedRevision:revision,page,ability}),
    });
    if(controller.signal.aborted)return;
    if(reply.actorId!==scope.userId||reply.organizationId!==scope.organizationId||reply.memberId!==member||

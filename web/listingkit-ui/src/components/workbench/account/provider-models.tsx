@@ -182,7 +182,7 @@ export function DraftRegistration({connection,revision:publicationRevision,exist
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;refresh:(added?:string)=>Promise<void>;close:()=>void;
  dynamic?:boolean;initialModel?:string;reservedModel?:string;bailianDraft?:boolean;
  directory?:Pick<Props,"scope"|"member"|"operations"|"registered">;
- textDirectory?:{scope:ModelRouteScope;member:string;registered:EnrolledModel[];owner?:"enterprise"|"platform"};
+ textDirectory?:{scope:ModelRouteScope;member:string;registered:EnrolledModel[];owner?:"enterprise"|"platform";ability?:"commerce-action-v1"};
  bailianDirectory?:Pick<Props,"scope"|"member">;consumeDirectoryRequest?:()=>void;
 }){
  const fixed=dynamic?undefined:availableModel??fixedProviderModel(connection.registration?.template);

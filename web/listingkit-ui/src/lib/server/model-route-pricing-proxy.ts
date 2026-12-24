@@ -139,6 +139,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    if(settingsDraft&&!z.uuidv4().safeParse(request.headers.get("Idempotency-Key")).success)return routeFailure(400,"INVALID");
    if(diagnostic&&diagnosticInput.parse(parsed.data).expectedMemberId!==testMember)return routeFailure(400,"INVALID");
    if(textTest&&family!=="managed-channels"&&"ability" in parsed.data&&parsed.data.ability==="commerce-action-v1")return routeFailure(400,"INVALID");
+   if(textDirectory&&family!=="managed-channels"&&"ability" in parsed.data&&parsed.data.ability==="commerce-action-v1")return routeFailure(400,"INVALID");
    if(textTest&&"ability" in parsed.data&&(parsed.data.ability==="generation"||parsed.data.ability==="editing")){
     clearTimeout(timer);timer=setTimeout(abort,115000);
    }

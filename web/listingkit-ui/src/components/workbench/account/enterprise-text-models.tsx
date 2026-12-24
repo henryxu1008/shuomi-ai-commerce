@@ -29,12 +29,12 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  const [selected,setSelected]=useState<string>();
  const {connectionId,revision}=connection,template=connection.registration?.template;
  const openAI=template==="openai-mini-v1",paged=template===enterpriseBailianCatalogTemplate;
- const {models,currency,maxCostMicros,canRegister,commerceActionTestOnly}=provider;
- const matching=models.filter(item=>commerceActionTestOnly&&category==="text"||matchesCategory(item.abilities,category));
+ const {models,currency,maxCostMicros,canRegister,commerceActionTestOnly,commerceActionTestEnabled}=provider;
+ const matching=models.filter(item=>commerceActionTestEnabled&&category==="text"||matchesCategory(item.abilities,category));
  const current=matching.find(item=>item.model===selected)??matching[0];
  const notice=textRegistrationOnlyNotice(template,"enterprise");
  const unavailable=!connection.enabled||!connection.keyPresent||connection.readOnly;
- const textDirectory={scope,member,owner:"enterprise" as const,registered:models.map(item=>({
+ const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestEnabled?"commerce-action-v1" as const:undefined,registered:models.map(item=>({
   name:item.model,ready:item.ready,state:item.ready?"已通过测试":"已登记",
  }))};
  const consumeDirectoryRequest=!disabled&&(consumeFreshKey||picker==="load")?()=>{
@@ -87,7 +87,8 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     {matching.length>1?<Button variant="ghost" className="h-auto max-w-full whitespace-normal break-all"
      aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
     {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
-    {current===item&&(commerceActionTestOnly?strictControls:unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
+    {current===item&&commerceActionTestEnabled&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
+    {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
      <ModelAbilities owner="enterprise" category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;

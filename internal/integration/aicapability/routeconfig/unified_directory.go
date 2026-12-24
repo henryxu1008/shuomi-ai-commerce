@@ -51,12 +51,15 @@ type TextDirectoryResult struct {
 }
 
 func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
-	return s.textDirectory(ctx, op, conn, rev, page, authorize, false)
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, false, false)
 }
 func (s *PlatformChannels) OwnedTextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
-	return s.textDirectory(ctx, op, conn, rev, page, authorize, true)
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, true, false)
 }
-func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool, owned bool) (TextDirectoryResult, error) {
+func (s *PlatformChannels) OwnedCommerceActionDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, true, true)
+}
+func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool, owned, commerceOwned bool) (TextDirectoryResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	result := TextDirectoryResult{Status: "unavailable", Models: []DirectoryEntry{}, CheckedAt: time.Now().UTC()}
@@ -65,16 +68,16 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.HasMore = new(bool)
 	}
 	p := s.TextTests
-	// Do not replace the original pilot's directory/provider admission when
-	// both startup owners are present. The dynamic owner adds new tenants.
-	commerceOwned := owned && op.Organization != s.OwnedTextOrganization() && s.OwnedCommerceActionEnabled(op.Organization)
 	tenant := credential.PlatformOwner
 	if owned {
 		tenant = op.Organization
 	}
 	allowed := func(c context.Context) bool {
+		if commerceOwned {
+			return owned && s.ownedCommerceTestActor(c, op, authorize)
+		}
 		if owned {
-			return s.ownedTestActor(c, op, authorize) || commerceOwned && s.ownedCommerceTestActor(c, op, authorize)
+			return s.ownedTestActor(c, op, authorize)
 		}
 		return p != nil && s.PresetEnterpriseOrganization() != "" && op == p.cfg.Operator && s.openAIProbeActor(op, authorize, c)
 	}
@@ -94,6 +97,9 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	}
 	m, e := owner.Metadata.Metadata(ctx, tenant, conn)
 	currentAccount := func() bool {
+		if commerceOwned {
+			return s.commerceActionAccount(reg, m)
+		}
 		if owned {
 			return s.ownedAccount(reg, m, time.Now())
 		}

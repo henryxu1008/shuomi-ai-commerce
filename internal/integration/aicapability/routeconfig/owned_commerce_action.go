@@ -29,10 +29,14 @@ func (s *PlatformChannels) ownedCommerceActionTarget(ctx context.Context, org, c
 	if !s.OwnedCommerceActionEnabled(org) {
 		return textTestTarget{}, d.ErrNeedsConfiguration
 	}
-	t, err := s.ownedTextTarget(ctx, org, conn, model)
+	a, err := s.readCommerceActionAccount(ctx, org, conn)
 	if errors.Is(err, credential.ErrNotFound) {
-		return t, d.ErrNotFound
+		return textTestTarget{}, d.ErrNotFound
 	}
+	if err != nil {
+		return textTestTarget{}, err
+	}
+	t, err := a.modelTarget(model)
 	if err != nil {
 		return t, err
 	}
@@ -65,6 +69,9 @@ func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrate
 	snapshot := r.Snapshot
 	if snapshot == "" {
 		snapshot = t.model
+	}
+	if r.ConfirmedSnapshot == "" || r.ConfirmedSnapshot != snapshot {
+		return q, "unsupported-protocol"
 	}
 	cost, ok := ai.TextTestCost(q.input, q.output, 0, r.Input, r.Output, r.Cached)
 	if !ok || cost <= 0 || cost > ai.TestAbilityLimit(m.Provider, t.model, t.ability) {
@@ -126,7 +133,7 @@ func (c *SharedCatalog) PendingCommerceActionOptions(ctx context.Context, org st
 		if reg.Template != credential.OfficialMiniTemplate {
 			continue
 		}
-		a, err := s.readOwnedAccount(ctx, org, reg.ConnectionID)
+		a, err := s.readCommerceActionAccount(ctx, org, reg.ConnectionID)
 		if errors.Is(err, d.ErrNeedsConfiguration) || errors.Is(err, credential.ErrNotFound) {
 			continue
 		}

@@ -19,11 +19,12 @@ export const enterpriseBailianDraftReceipt=z.strictObject({...receipt,result:bai
 export type EnterpriseBailianDraftView=z.infer<typeof bailianDraftView>;
 const textProvider=z.strictObject({
  currency:z.enum(["USD","CNY"]),maxCostMicros:z.number().int().positive(),revision:routeFact,canRegister:z.boolean(),
- commerceActionTestOnly:z.literal(true).optional(),
+ commerceActionTestOnly:z.literal(true).optional(),commerceActionTestEnabled:z.literal(true).optional(),
  models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional(),abilities:modelAbilities.optional(),commerceActionVerified:z.literal(true).optional()})).max(32),
 }).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.at(-1)?.version===v.revision)&&
  (!v.canRegister||v.models.length<32)&&new Set(v.models.map(m=>m.model)).size===v.models.length&&
- v.models.every(model=>v.commerceActionTestOnly?!model.ready:!model.commerceActionVerified));
+ (!v.commerceActionTestOnly||v.commerceActionTestEnabled)&&
+ v.models.every(model=>(!v.commerceActionTestOnly||!model.ready)&&(v.commerceActionTestEnabled||!model.commerceActionVerified)));
 export type EnterpriseTextProvider=z.infer<typeof textProvider>;
 const inventoryModels=z.array(z.strictObject({model:enterpriseBailianModelID,abilities:modelAbilities})).min(1).max(32)
  .refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length);
@@ -52,7 +53,7 @@ export const managedChannels=z.strictObject({
   (c.registration?.template==="openai-mini-v1"||c.registration?.template===enterpriseBailianCatalogTemplate||isPresetRegistrationTemplate(c.registration?.template)||
    c.registration?.template==="grsai-product-image-v1"&&c.provider==="grsai"&&c.channel==="grsai-product-image"&&c.region==="global"&&c.baseUrl==="https://grsaiapi.com"&&p.currency==="CNY")&&
   // credentialRevision belongs to registration. A new test can verify the same draft after rotation.
-  c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&(!p.commerceActionTestOnly||c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&p.currency==="USD")&&p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
+  c.enabled&&c.keyPresent&&(!p.canRegister||!c.readOnly)&&(!p.commerceActionTestEnabled||c.registration?.template==="openai-mini-v1"&&c.provider==="openai"&&p.currency==="USD")&&p.models.every(m=>BigInt(m.credentialRevision)<=BigInt(c.revision))))&&
  new Set(v.bailianDirectoryTargets?.map(t=>t.connectionId)).size===(v.bailianDirectoryTargets?.length??0)&&
  (v.bailianDirectoryTargets??[]).every(t=>v.channels.some(c=>c.connectionId===t.connectionId&&c.revision===t.revision&&
   c.channel===enterpriseBailianCatalogTemplate&&c.enabled&&c.keyPresent))&&
