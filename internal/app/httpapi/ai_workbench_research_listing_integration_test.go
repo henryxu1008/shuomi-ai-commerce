@@ -37,8 +37,26 @@ func (f *titleToShopifyFixture) startResearchGoal(t *testing.T, a *aiWorkbenchAp
 	require.NoError(t, err)
 	o := newSavedGoalOwner(t, f.ownerDB, project.ID)
 	now := time.Now().UTC().Truncate(time.Second)
-	samples := o.save(t, true, goalStorageSample("B000123456", "Adjustable under-sink organizer", "1 piece", 29.99, now), goalStorageSample("B000123457", "Fixed under-sink organizer", "1 piece", 24.99, now))
+	// Deliberate title collision: a market observation has the exact same name,
+	// but a different source ID, price and image. Text equality grants nothing.
+	owned, err := f.collections.ReadItem(f.ctx, item)
+	require.NoError(t, err)
+	require.NotEmpty(t, owned.Product.Title)
+	sameName := goalStorageSample("B000123456", owned.Product.Title, "1 piece", 29.99, now)
+	sameName.MainImage = "https://m.media-amazon.com/images/I/research-competitor-only.jpg"
+	for _, image := range owned.Product.Images {
+		require.NotEqual(t, sameName.MainImage, image.URL)
+	}
+	samples := o.save(t, true, sameName, goalStorageSample("B000123457", "Fixed under-sink organizer", "1 piece", 24.99, now))
 	require.Len(t, samples, 2)
+	var sameNameIndex = -1
+	for n, market := range samples {
+		if market.Observation != nil && market.Observation.ASIN == sameName.ASIN {
+			require.Equal(t, owned.Product.Title, market.Observation.Title)
+			sameNameIndex = n
+		}
+	}
+	require.GreaterOrEqual(t, sameNameIndex, 0)
 	owners := researchProjects{service: projects, auth: pa}
 	o.research.Projects = owners
 	// Built-in owner grants remain; any custom fixture role only adds the
@@ -87,7 +105,8 @@ func (f *titleToShopifyFixture) startResearchGoal(t *testing.T, a *aiWorkbenchAp
 	require.False(t, readSyntheticGoal(t, s, path).Selected)
 	// The market observation is not an owned listing candidate, even when the
 	// same organization can read its collection sample.
-	sample := samples[0].Observation.Ref.Selection.ItemID
+	sampleSelection := samples[sameNameIndex].Observation.Ref.Selection
+	sample := sampleSelection.ItemID
 	require.NotEqual(t, item, sample)
 	titleListingHTTP(t, s, "POST", path, uuid.NewString(), map[string]string{"itemId": sample, "storeId": f.shop.binding.StoreID}, 404)
 	titleListingHTTP(t, s, "POST", base+"/listing/goals/"+cmd.AssistantMessageID+"/selection", uuid.NewString(), chosen, 404)
@@ -127,15 +146,36 @@ func (f *titleToShopifyFixture) startResearchGoal(t *testing.T, a *aiWorkbenchAp
 		receipt := base + "/listing/messages/" + cmd.UserMessageID
 		require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", receipt, "", nil, 200), &prior))
 		if archive {
-			_, e := o.products.Mutate(o.actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: sample, ExpectedRevision: samples[0].Observation.Ref.Selection.Revision})
+			_, e := o.products.Mutate(o.actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: sample, ExpectedRevision: sampleSelection.Revision})
 			require.NoError(t, e)
 		} else {
 			o.access.denied = true
 			defer func() { o.access.denied = false }()
 		}
 		titleListingHTTP(t, s, "GET", path, "", nil, 404)
-		require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", receipt, "", nil, 200), &after))
+		history := titleListingHTTP(t, s, "GET", receipt, "", nil, 200)
+		require.NoError(t, json.Unmarshal(history, &after))
 		require.Equal(t, prior.Draft, after.Draft)
+		for _, secret := range []string{sameName.MainImage, "29.99", "24.99", sample} {
+			require.NotContains(t, string(history), secret)
+		}
+		// A revoked source cannot become visible again via independent receipt
+		// projection. On historical archive the only permitted text is the neutral
+		// historical notice, never the previous source-dependent reply.
+		var assistantFound bool
+		for _, m := range read() {
+			if m.ID != cmd.AssistantMessageID {
+				continue
+			}
+			assistantFound = true
+			if archive && m.CommerceGoal != nil {
+				require.Equal(t, "这条回复引用的经营评估已成为历史记录，不能据此作当前判断。", m.CommerceGoal.Text)
+				require.Empty(t, m.CommerceGoal.DraftSourceMessageID)
+			} else {
+				require.Nil(t, m.CommerceGoal)
+			}
+		}
+		require.True(t, assistantFound)
 		if !archive {
 			require.NotNil(t, after.Draft)
 			require.NotNil(t, after.Draft.Shopify)

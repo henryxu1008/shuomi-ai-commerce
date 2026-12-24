@@ -283,6 +283,20 @@ func (f *titleToShopifyFixture) checkOptionalGoalDraft(t *testing.T, s *httptest
 	require.Equal(t, detail.Product.Title, sent.Title)
 	require.Zero(t, f.shop.publishes+f.shop.activates)
 	if f.researchGoalRevoke != nil {
+		// Explicitly match the final provider payload to the chosen owned SKU,
+		// its approved inventory and the human-entered prices, not the same-name
+		// research competitor (29.99 and its separate market image).
+		require.Equal(t, item, src.Source.CollectionItemID)
+		require.Equal(t, "own", src.Source.Source.Kind)
+		require.Len(t, sent.Variants, 2)
+		require.Equal(t, "12.50", sent.Variants[0].Price)
+		require.Equal(t, "13.50", sent.Variants[1].Price)
+		require.Equal(t, src.Images[0].URL, inv.Assets[0].URL)
+		require.Len(t, sent.Files, 1)
+		require.Equal(t, inv.Assets[0].URL, sent.Files[0].OriginalSource)
+		require.NotContains(t, sent.Files[0].OriginalSource, "research-competitor-only.jpg")
+	}
+	if f.researchGoalRevoke != nil {
 		f.researchGoalRevoke(false)
 	}
 	f.checkArchivedGoal(t, s, path, goalPath)
