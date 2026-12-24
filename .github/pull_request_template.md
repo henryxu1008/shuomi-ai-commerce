@@ -7,18 +7,18 @@
 
 Follow [Issue-driven development V1](https://github.com/qq550723504/shuomi-ai-commerce/blob/main/docs/engineering/issue-driven-development.md) and [AGENTS.md](https://github.com/qq550723504/shuomi-ai-commerce/blob/main/AGENTS.md). Keep the complete current delivery summary in this PR; update Issue progress only at milestones.
 
-- Execution Issue: Refs #<number>
+- Execution Issue: Refs #<number>, or explicitly authorized bounded maintenance scope / authorization reference (no new Issue required for qualifying N/A changes).
 - Parent Issue / slice (if applicable):
 - Scope owner / implementing session / independent Reviewer:
 - Acceptance covered by this PR; remaining slices or dependencies:
 - Goal alignment: approved parent outcome / current user-visible result; explain any mismatch or narrower acceptance sample (do not promote sample constraints into product requirements).
 - Reuse / simplest viable path: existing owner and component reused; explain only material new abstractions, special cases, extra model calls or user steps and why needed. Routine bounded changes: one short sentence or N/A with reason.
 
-| Issue acceptance criterion | Evidence / result | Verified SHA | Remaining limitation or blocker |
+| Acceptance criterion (Issue or authorized maintenance scope) | Evidence / result | Verified SHA | Remaining limitation or blocker |
 | --- | --- | --- | --- |
 | Replace with each applicable criterion | Test / CI / review link, or NOT_RUN with reason | | |
 
-Partial delivery uses Refs / Relates to and must not auto-close the parent Issue. Close an execution Issue only after all its acceptance is met and closure is authorized. Keep in-scope findings and CI fixes in this PR.
+Partial delivery uses Refs / Relates to and must not auto-close the parent Issue. Close an execution Issue only after all its acceptance is met and closure is authorized. Keep in-scope findings and CI fixes in this PR. Explicitly authorized local bugfixes that preserve business semantics, test repairs, documentation, copy, pure UI styling, and mechanical refactors may proceed within the existing scope/PR; record the authorization, scope, Design Basis: N/A rationale and validation here rather than creating a new Ready Issue or architecture document just for formality. Independent new product scope still requires the existing admission process; merge authorization is unchanged.
 
 # Product Boundary
 

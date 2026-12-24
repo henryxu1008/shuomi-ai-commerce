@@ -248,9 +248,12 @@ test("PR architecture gate keeps the required check while allowing document-only
   assert.match(architectureJob, /name: Architecture Contract Guards/);
   assert.match(architectureJob, /needs: changes/);
   assert.match(architectureJob, /if: \$\{\{ github\.event_name == 'pull_request' \}\}/);
-  assert.match(architectureJob, /name: Check changed documentation links/);
-  assert.match(architectureJob, /ci-document-links\.cjs "\$BASE_SHA" "\$HEAD_SHA"/);
-  assert.match(architectureJob, /needs\.changes\.outputs\.backend == 'false'/);
+  const documentationStep = architectureJob.match(/- name: Check changed documentation links\n([\s\S]*?)\n\s*- name:/);
+  assert.ok(documentationStep);
+  assert.match(documentationStep[1], /run: node \.github\/scripts\/ci-document-links\.cjs "\$BASE_SHA" "\$HEAD_SHA"/);
+  // The link checker must run for both mixed and documentation-only PRs.
+  // Code-only PRs are a no-op inside that script, not a skipped workflow step.
+  assert.doesNotMatch(documentationStep[1], /(?:if|continue-on-error):/);
   for (const marker of [
     "backend", "frontend", "release_authority", "capture_extension", "isolated_runtime",
   ]) {

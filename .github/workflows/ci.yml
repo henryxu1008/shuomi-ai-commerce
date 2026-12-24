@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Test CI policy evaluators and documentation link validation
-        run: node --test .github/scripts/pr-scope-guard.test.cjs .github/scripts/ci-change-classifier.test.cjs .github/scripts/ci-document-links.test.cjs
+        run: node --test .github/scripts/pr-scope-guard.test.cjs .github/scripts/ci-change-classifier.test.cjs .github/scripts/ci-document-links.test.cjs .github/scripts/local-test-entrypoints.test.cjs
 
       - name: Test source-only ListingKit image builds
         run: node --test tests/scripts/build-listingkit-images.test.mjs
@@ -91,7 +91,6 @@ jobs:
           fetch-depth: 0
 
       - name: Check changed documentation links
-        if: ${{ needs.changes.outputs.backend == 'false' && needs.changes.outputs.frontend == 'false' && needs.changes.outputs.release_authority == 'false' && needs.changes.outputs.capture_extension == 'false' && needs.changes.outputs.isolated_runtime == 'false' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
