@@ -25,12 +25,16 @@ func (cfg *Config) loadNativeModelOwnerCredentials(path string) error {
 		return denied
 	}
 	// V2 remains management-only. V3 adds the existing bounded reader only
-	// for the independently admitted enterprise test owner, never a generic
-	// model execution grant. Do not let a V2 bundle or inline secret enable it.
+	// for the independently admitted enterprise test owner. A separately
+	// admitted native dynamic commerce-only consumer may reuse this reader.
+	// Do not let a V2 bundle or inline secret enable execution.
 	ownedTests := cfg.hasOwnedCommerceActionTests()
+	if cfg.AIWorkbench != nil && cfg.AIWorkbench.DynamicCommerceGoal && !cfg.nativeDynamicCommerceGoalShape() {
+		return denied
+	}
 	reader := c.Reader
 	if ownedTests {
-		if cfg.ProductAgent == nil || cfg.needsChannelSecrets() || reader.User != "ai_channel_secret_reader" ||
+		if cfg.ProductAgent == nil || cfg.needsChannelSecrets() && !cfg.nativeDynamicCommerceGoalShape() || reader.User != "ai_channel_secret_reader" ||
 			reader.Password != "" || reader.MaxConnections != 2 || !sameDatabaseTarget(reader, cfg.ProductAgent.Database) ||
 			!sameDatabaseTarget(reader, *m.Writer) || !sameDatabaseTarget(reader, *c.ManagementWriter) {
 			return denied

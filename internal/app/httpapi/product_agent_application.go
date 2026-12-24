@@ -548,20 +548,33 @@ func freshLiveWorkbenchIdentity(ctx context.Context, resolver organizationIdenti
 }
 
 func (a *productAgentApplication) freshIdentity(ctx context.Context) (authidentity.AuthenticatedIdentity, error) {
+	return freshLiveAgentIdentity(ctx, a.resolver, a.authorizer, func(org string) bool {
+		if !a.config.Enabled {
+			return false
+		}
+		for _, allowed := range a.config.AllowedOrganizationIDs {
+			if allowed == org {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// Both the original Agent and the explicit commerce consumer require exactly
+// the live member and both existing Agent permissions. Admission is supplied
+// by their respective serving owner, not a second organization list.
+func freshLiveAgentIdentity(ctx context.Context, resolver organizationIdentityResolver, authorizer *authz.ListingKitAuthorizer, admitted func(string) bool) (authidentity.AuthenticatedIdentity, error) {
 	original, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 	capability, bound := ctx.Value(productReviewCapabilityContextKey{}).(productReviewRequestCapability)
 	if !ok || !bound || capability.actorID != original.UserID || capability.effectiveOrganizationID != original.EffectiveOrganizationID || original.TenantID != original.EffectiveOrganizationID || !capability.tokenExpiresAt.After(time.Now()) {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
 	}
-	allowed := false
-	for _, org := range a.config.AllowedOrganizationIDs {
-		allowed = allowed || org == original.EffectiveOrganizationID
-	}
-	if !a.config.Enabled || !allowed {
+	if resolver == nil || authorizer == nil || admitted == nil || !admitted(original.EffectiveOrganizationID) {
 		return authidentity.AuthenticatedIdentity{}, agent.ErrUnavailable
 	}
-	identity, err := a.resolver.Resolve(ctx, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: capability.actorID, HomeOrganizationID: capability.homeOrganizationID, TokenExpiresAt: capability.tokenExpiresAt}, BearerToken: capability.bearerToken, RequestedOrganizationID: capability.effectiveOrganizationID})
-	if err != nil || identity.UserID != original.UserID || identity.TenantID != original.TenantID || identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) || !authz.AllowedOrganization(ctx, a.authorizer, "", identity.EffectiveOrganizationID, identity.Roles, authz.PermissionLocalAgentWrite) || !authz.AllowedOrganization(ctx, a.authorizer, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchAgentUse) {
+	identity, err := resolver.Resolve(ctx, httproute.OrganizationAccessPolicyLiveWrite, workbenchcontext.ResolveInput{Identity: authidentity.AuthenticatedIdentity{UserID: capability.actorID, HomeOrganizationID: capability.homeOrganizationID, TokenExpiresAt: capability.tokenExpiresAt}, BearerToken: capability.bearerToken, RequestedOrganizationID: capability.effectiveOrganizationID})
+	if err != nil || identity.UserID != original.UserID || identity.TenantID != original.TenantID || identity.EffectiveOrganizationID != original.TenantID || !agent.ValidID(identity.EffectiveMemberID) || !authz.AllowedOrganization(ctx, authorizer, "", identity.EffectiveOrganizationID, identity.Roles, authz.PermissionLocalAgentWrite) || !authz.AllowedOrganization(ctx, authorizer, identity.UserID, identity.EffectiveOrganizationID, identity.Roles, authz.PermissionWorkbenchAgentUse) {
 		return authidentity.AuthenticatedIdentity{}, review.ErrForbidden
 	}
 	return identity, nil

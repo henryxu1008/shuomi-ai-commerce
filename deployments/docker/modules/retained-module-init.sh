@@ -19,7 +19,14 @@ source_hash=$(digest "$base")
 if [ "$role" = chat ]; then
  organizations=$(printf '%s' "${CHAT_ALLOWED_ORGANIZATION_IDS:?explicit trial organizations required}" | jq -ce 'select(type=="array" and length>0 and length<=64 and length==(unique|length) and all(.[]; type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")))')
 fi
+# V3 already contains the original invocation, tool and model-owner schema.
+# Keep the old marker byte-for-byte on retained starts. Only a fresh Chat
+# installer may admit the narrow dynamic consumer.
+if [ "$role" = chat ] && test ! -f /state/.complete && jq -e '.nativeModelOwnerCredentials==true and .modelRoutePricing.ownedCommerceActionTests==true and .productAgent.enabled==false and .productAgent.database.user=="product_agent_runtime" and .channelCredentials.reader=={host:"127.0.0.1",port:5433,user:"ai_channel_secret_reader",database:"product_agent",maxConnections:2}' "$base" >/dev/null; then
+ marker=chat-commerce-goal-v2
+fi
 if [ -f /state/.complete ]; then
+ if [ "$role" = chat ] && [ "$(cat /state/.complete)" = chat-commerce-goal-v2 ]; then marker=chat-commerce-goal-v2; fi
  test "$(cat /state/.complete)" = "$marker"
  test "$source_hash" = "$(cat /state/source-manifest.sha256)" || { echo 'Base manifest changed; inspect the retained installation' >&2; exit 1; }
  test -s "$runtime"
@@ -27,7 +34,7 @@ if [ -f /state/.complete ]; then
  case "$role" in
   chat)
    test -s /state/runtime-password
-   jq -e --argjson organizations "$organizations" --rawfile password /state/runtime-password '.aiWorkbench.enabled==true and .aiWorkbench.conversationOnly==true and .aiWorkbench.allowedOrganizationIds==$organizations and .aiWorkbench.database.password==$password' "$runtime" >/dev/null ;;
+   jq -e --arg marker "$marker" --argjson organizations "$organizations" --rawfile password /state/runtime-password '.aiWorkbench.enabled==true and .aiWorkbench.conversationOnly==true and .aiWorkbench.allowedOrganizationIds==$organizations and (.aiWorkbench.dynamicCommerceGoal//false)==($marker=="chat-commerce-goal-v2") and .aiWorkbench.database.password==$password' "$runtime" >/dev/null ;;
   ecoservices)
    test -s /object-root/root-password
    test -s /object-runtime/access-key
@@ -76,9 +83,10 @@ SQL
  } | psql -X -v ON_ERROR_STOP=1 -d product_agent
  unset PGPASSWORD
  AI_WORKBENCH_SCHEMA_DSN="host=127.0.0.1 port=5433 user=product_agent_owner password=$(cat /secrets/product-agent-owner/product-agent-db-password) dbname=product_agent sslmode=disable" ai-workbench-schema-init --runtime-role ai_workbench_runtime
- jq --argjson organizations "$organizations" --rawfile password /state/runtime-password '
+ jq --arg marker "$marker" --argjson organizations "$organizations" --rawfile password /state/runtime-password '
   .aiWorkbench={enabled:true,conversationOnly:true,allowedOrganizationIds:$organizations,
-  database:(.productAgent.database+{user:"ai_workbench_runtime",password:$password,maxConnections:4})}
+  database:(.productAgent.database+{user:"ai_workbench_runtime",password:$password,maxConnections:4})} |
+  if $marker=="chat-commerce-goal-v2" then .aiWorkbench.dynamicCommerceGoal=true else . end
  ' "$base" > "$staged"
 }
 

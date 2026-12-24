@@ -224,7 +224,7 @@ func openChannelCredentials(ctx context.Context, c *Config, open func(context.Co
 
 func (c *Config) needsChannelSecrets() bool {
 	return c != nil && ((c.ProductAgent != nil && c.ProductAgent.Enabled) || (c.ImageAgent != nil && c.ImageAgent.Generation.Enabled) ||
-		(c.AIWorkbench != nil && c.AIWorkbench.Enabled && c.AIWorkbench.StoreRouteChoice != nil) || c.webSearchEnabled())
+		(c.AIWorkbench != nil && c.AIWorkbench.Enabled && (c.AIWorkbench.StoreRouteChoice != nil || c.AIWorkbench.DynamicCommerceGoal)) || c.webSearchEnabled())
 }
 
 func (c *Config) channelModelQueryEnabled() bool {

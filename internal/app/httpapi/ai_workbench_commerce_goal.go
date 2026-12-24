@@ -66,7 +66,7 @@ type commerceGoalView struct {
 }
 
 func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels, projects researchProjects, researchOwner *research.Service, inspector analysis.Inspector, store *runstore.Store) error {
-	if a == nil || a.agent == nil || a.store == nil || a.conversationOnly || models == nil || models.Resolve == nil || models.Bind == nil || projects.service == nil || projects.auth == nil || researchOwner == nil || store == nil || a.commerceGoals != nil {
+	if a == nil || a.store == nil || models == nil || !a.canAttachCommerceGoal(models.dynamic) || models.Resolve == nil || models.Bind == nil || projects.service == nil || projects.auth == nil || researchOwner == nil || store == nil || a.commerceGoals != nil {
 		return agent.ErrUnavailable
 	}
 	// Tool permissions remain independently checked by the Commerce Tool registry;
@@ -81,7 +81,11 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	if err != nil {
 		return err
 	}
-	permissions, err := commercetoolauth.NewCasbinAuthorizer(a.agent.authorizer)
+	authorizer := a.authorizer
+	if a.commerceGoalRuntime == nil && a.agent != nil {
+		authorizer = a.agent.authorizer
+	}
+	permissions, err := commercetoolauth.NewCasbinAuthorizer(authorizer)
 	if err != nil {
 		return err
 	}
@@ -117,7 +121,7 @@ func commerceGoalResearchReader(owner *research.Service, projects researchProjec
 // plain reply pilot. Both continue through the same original Chat command.
 func (a *aiWorkbenchApplication) dynamicCommerceChat(org string) bool {
 	return a != nil && a.commerceGoals != nil && a.commerceGoals.models.dynamic &&
-		a.admittedOrganization(org) && !a.conversationOnly && a.agent != nil && a.plan != nil
+		a.admittedOrganization(org) && a.canAttachCommerceGoal(true)
 }
 
 func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, bool, error) {
@@ -169,10 +173,10 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 // Starting a governed run is a LocalAgentWrite even when its model decides to
 // answer without tools. Never require that permission of unselected plain Chat.
 func (a *aiWorkbenchApplication) goalExecutionAllowed(ctx context.Context, scope aiworkbench.Scope, member string) bool {
-	if a == nil || a.agent == nil {
+	if a == nil {
 		return false
 	}
-	id, err := a.agent.freshIdentity(ctx)
+	id, err := a.freshGoalIdentity(ctx)
 	return err == nil && id.UserID == scope.ActorID && id.EffectiveOrganizationID == scope.OrganizationID && id.EffectiveMemberID == member
 }
 
@@ -215,7 +219,7 @@ func (p goalToolAccess) toolCtx(ctx context.Context, b agent.Binding) (context.C
 	if _, err := p.authority.Authorize(ctx, b); err != nil {
 		return nil, err
 	}
-	id, e := p.app.agent.freshIdentity(ctx)
+	id, e := p.app.freshGoalIdentity(ctx)
 	if e != nil || id.EffectiveMemberID != b.MessageGoal.MemberID {
 		return nil, agent.ErrUnavailable
 	}

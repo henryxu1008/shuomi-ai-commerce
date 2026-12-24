@@ -555,6 +555,21 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
 	input := body.input()
+	// The storage-only baseline permits exactly an explicitly approved
+	// dynamic commerce message, never the ordinary planner or plain reply.
+	if a.conversationOnly {
+		if !a.dynamicCommerceChat(scope.OrganizationID) || !explicitCommerceMessage(input) || a.service == nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
+		command, err := a.service.Message(ctx, scope, id, key, input)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		a.plainReplyReceipt(c, ctx, scope, id, command, authz.PermissionWorkbenchChatUse)
+		return
+	}
 	if input.PlainReply == "" && a.postPlainChoiceMessage(c, ctx, scope, id, key, input) {
 		return
 	}

@@ -38,7 +38,9 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
-	CommerceDecision *aiworkbench.CommerceGoalDeployment
+	CommerceDecision            *aiworkbench.CommerceGoalDeployment
+	DynamicCommerceGoal         *DynamicCommerceGoalDependencies
+	dynamicCommerceAccountingDB *gorm.DB
 	// No configured operator grants this shared-payer purpose by default.
 	CommercePlatformRisk     CommerceGoalPlatformRisk
 	CommerceGoals            *CommerceGoalModels
@@ -110,6 +112,7 @@ type aiWorkbenchApplication struct {
 	storeRoute             *aiworkbench.StoreRouteService
 	agent                  *productAgentApplication
 	plan                   *workbenchPlanner
+	commerceGoalRuntime    *commerceGoalRuntime
 	conversationOnly       bool
 	allowedOrganizationIDs []string
 	resolver               organizationIdentityResolver
@@ -185,6 +188,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	} else if a != nil && a.config.ContentOnly && !cfg.ConversationOnly {
 		return nil, aiworkbench.ErrUnavailable
 	}
+	if cfg.DynamicCommerceGoal != nil && (!cfg.ConversationOnly || cfg.DynamicCommerceGoal.RunDB == cfg.DB || cfg.dynamicCommerceAccountingDB == cfg.DB || a != nil || cfg.ContentTasks || cfg.CommerceDecision != nil || cfg.CommerceGoals != nil || cfg.PlainReplyOrganizationID != "" || cfg.ChatTurnsEnabled || cfg.StoreRouteChoice != nil || cfg.StoreRouteChoiceRuntime != nil || cfg.ChatImages != nil || cfg.Search != nil || cfg.Schedules != nil || cfg.OwnProductAnalysis != nil || cfg.OwnProductIntakeEnabled) {
+		return nil, aiworkbench.ErrUnavailable
+	}
 	choiceIntentOnly := cfg.StoreRouteChoiceRuntime != nil
 	if cfg.ConversationOnly || choiceIntentOnly {
 		if choiceIntentOnly && (cfg.ConversationOnly || a != nil || cfg.ContentTasks || cfg.StoreRouteChoice == nil || cfg.StoreRouteChoice.SystemOne == nil) {
@@ -219,6 +225,11 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 			}
 		}
 		app.storeRoute = &aiworkbench.StoreRouteService{Store: store, Gateway: router}
+		if cfg.DynamicCommerceGoal != nil {
+			if err := app.configureDynamicCommerceGoal(ctx, *cfg.DynamicCommerceGoal, cfg.dynamicCommerceAccountingDB); err != nil {
+				return nil, err
+			}
+		}
 		return app, nil
 	}
 	if cfg.DB == nil || a == nil || cfg.DB == a.config.RunDB || a.config.ContentTitleOnly || a.config.RunDB == nil || a.config.Ledger == nil || a.textAdmission == nil || len(cfg.PlanningTextPolicies) == 0 {
@@ -1397,13 +1408,7 @@ func (p *workbenchPlanner) buildProposalForSellingPoints(ctx context.Context, c 
 
 func (p *workbenchPlanner) FailureState(ctx context.Context, c aiworkbench.PlanningCommand, callErr error) aiworkbench.PlanningState {
 	if _, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok {
-		if errors.Is(callErr, agent.ErrModelInvalidOutput) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
-			return aiworkbench.PlanningInvalidOutput
-		}
-		if errors.Is(callErr, governed.ErrNotDispatched) && !errors.Is(callErr, governed.ErrOutcomeUnknown) {
-			return aiworkbench.PlanningFailedBeforeDispatch
-		}
-		return aiworkbench.PlanningUnknown
+		return commerceGoalPlanningFailure(callErr)
 	}
 	operation := aicapability.OperationAIWorkbenchChatPlan
 	if len(c.WorkScope.ChatImages) != 0 {

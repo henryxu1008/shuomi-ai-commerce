@@ -360,3 +360,65 @@ func TestProductModuleOwnerModes(t *testing.T) {
 		}
 	}
 }
+
+// Only fresh V3 Chat installations acquire the commerce-only serving marker.
+// Original retained manifests never acquire it just by starting a newer image.
+func TestFreshNativeV3ChatCommerceMarker(t *testing.T) {
+	const v3 = `{"prior":"retain","ecoservices":{"enabled":true},"productAgent":{"enabled":false,"database":{"database":"product_agent","user":"product_agent_runtime"}},"nativeModelOwnerCredentials":true,"modelRoutePricing":{"ownedCommerceActionTests":true},"channelCredentials":{"reader":{"host":"127.0.0.1","port":5433,"user":"ai_channel_secret_reader","database":"product_agent","maxConnections":2}}}`
+	for _, variant := range []string{"fresh-v3", "fresh-v2", "retained-v3-prior-chat", "wrong-reader"} {
+		t.Run(variant, func(t *testing.T) {
+			f := newModuleFixture(t, "retained-module-init.sh", "chat-init")
+			// Compose mounts both named volumes before the installer starts.
+			// Fresh fixtures must contain the same empty mount directories.
+			for _, dir := range []string{"state", "runtime"} {
+				if err := os.MkdirAll(filepath.Join(f.root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.write("secrets/admin/admin-password", "synthetic-admin", 0600)
+			f.write("secrets/product-agent-owner/product-agent-db-password", "synthetic-product-owner", 0600)
+			base, marker := v3, "chat-commerce-goal-v2"
+			if variant == "fresh-v2" {
+				base = strings.Replace(v3, `"ownedCommerceActionTests":true`, `"ownedCommerceActionTests":false`, 1)
+				marker = "chat-conversations-v1"
+			}
+			if variant == "wrong-reader" {
+				base = strings.Replace(v3, "ai_channel_secret_reader", "product_agent_runtime", 1)
+				marker = "chat-conversations-v1"
+			}
+			f.write("base/current-application.json", base, 0600)
+			if variant == "retained-v3-prior-chat" {
+				marker = "chat-conversations-v1"
+				f.write("state/runtime-password", "synthetic-existing-runtime", 0600)
+				final := `{"prior":"retain","aiWorkbench":{"enabled":true,"conversationOnly":true,"allowedOrganizationIds":["org-a","org-b"],"database":{"password":"synthetic-existing-runtime","user":"ai_workbench_runtime"}}}`
+				f.write("runtime/current-application.json", final, 0600)
+				f.write("state/.complete", marker, 0600)
+				f.write("state/source-manifest.sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(base))), 0600)
+				f.write("state/runtime-manifest.sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(final))), 0600)
+				f.run(true, `CHAT_ALLOWED_ORGANIZATION_IDS=["org-a","org-b"]`)
+				if f.read("runtime/current-application.json") != final || f.read("state/.complete") != marker {
+					t.Fatal("retained V3 prior Chat manifest migrated automatically")
+				}
+				if _, err := os.Stat(filepath.Join(f.root, "calls")); !os.IsNotExist(err) {
+					t.Fatal("retained startup attempted provisioning")
+				}
+				return
+			}
+			f.run(true)
+			if strings.TrimSpace(f.read("state/.complete")) != marker || f.read("calls") != "psql\npsql\nai-workbench-schema-init\n" {
+				t.Fatal("wrong installer or marker")
+			}
+			manifest := f.privateManifest()
+			chat := manifest["aiWorkbench"].(map[string]any)
+			enabled := chat["dynamicCommerceGoal"] == true
+			if enabled != (marker == "chat-commerce-goal-v2") || chat["conversationOnly"] != true || chat["plainReplyOrganizationId"] != nil || chat["contentTasks"] != nil {
+				t.Fatal("dynamic consumer differs from the retained storage-only contract")
+			}
+			first := f.read("runtime/current-application.json")
+			f.run(true)
+			if f.read("runtime/current-application.json") != first || f.read("calls") != "psql\npsql\nai-workbench-schema-init\n" {
+				t.Fatal("retained startup rewrote fresh native Chat")
+			}
+		})
+	}
+}
