@@ -33,13 +33,30 @@ it("requires the exact preview before the send button and renders the readonly r
  const confirm=screen.getByRole("button",{name:"发送所选图片并检查"});expect(confirm).toBeDisabled();
  expect(fetch.mock.calls.filter(([,i])=>i?.method==="POST")).toHaveLength(1);
  fireEvent.load(preview);await waitFor(()=>expect(confirm).toBeEnabled());fireEvent.click(confirm);
- expect(await screen.findByText("仅离线示例")).toBeVisible();expect(screen.getByText(/0.000031 点/)).toBeVisible();
+ expect(await screen.findByText("仅离线示例")).toBeVisible();
+ expect(screen.getByText("模型 enterprise-mini")).toBeVisible();
+ const usage=screen.getByText(/0.000031 点/);expect(usage).not.toBeVisible();
+ const disclosure=screen.getByText("查看原检查用量记录");expect(disclosure).toBeVisible();fireEvent.click(disclosure);expect(usage).toBeVisible();
  expect(screen.queryByRole("button",{name:/采用|保存结果|重试生成/})).toBeNull();
  const confirmations=fetch.mock.calls.filter(([u])=>String(u).endsWith("/confirm"));
  expect(confirmations).toHaveLength(1);
  expect(JSON.parse(confirmations[0][1].body)).toStrictEqual({
   version:"selected-image-v2",preparationId:id,configurationDigest:hash,selectionDigest:hash,contentSha256,modelId:"enterprise-mini",
  });
+});
+it.each([
+ ["failed","31","0.000031","检查未完成可展示结果"],
+ ["unknown","31","0.000031","结果尚未确认；保留原请求和原占用"],
+ ["not_sent","0","0","已确认未发送，实际用量为零"],
+])("preserves actual usage and the original %s receipt on a read only",async(status,micropoints,points,reason)=>{
+ current={...current,status,actualMicropoints:micropoints,sendAvailable:false};
+ localStorage.setItem(`product-image-analysis:actor:B:acquisition:${id}`,JSON.stringify({key,uncertain:status==="unknown"}));
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.click(screen.getByRole("button",{name:"核实原请求"}));
+ expect(await screen.findByText(new RegExp(reason))).toBeVisible();
+ expect(screen.getByText(`模型 enterprise-mini · 实际 ${points} 点`)).toBeVisible();
+ expect(screen.queryByText("查看原检查用量记录")).toBeNull();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 it("retains an uncertain original request across reload without automatically posting again",async()=>{
  uncertain=true;const view=render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
