@@ -4665,6 +4665,13 @@ func TestTemuImageAPIAndVisionResourcesAreRetired(t *testing.T) {
 			}
 		}
 	}
+	makefile, err := os.ReadFile(filepath.Join("..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(makefile), "./internal/promptmgmt") {
+		t.Error("Makefile must not select the retired tenant Prompt test package")
+	}
 	for _, relative := range []string{"internal/prompt", "internal/promptmgmt", "internal/shared/tenantctx", "prompts"} {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired tenant Prompt root %s must be absent: %v", relative, err)
