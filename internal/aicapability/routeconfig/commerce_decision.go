@@ -2,7 +2,10 @@ package routeconfig
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 )
@@ -43,8 +46,37 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 // digest to the frozen one. This never resolves credential material.
 func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org string) (ModelQualification, string, error) {
 	q, rev, err := s.ReadModelPurpose(ctx, org, ai.OperationCommerceGoalDecision, "")
-	if err == nil && q.CommerceConfiguration != nil {
+	if err != nil || q.CommerceConfiguration == nil {
+		return q, rev, err
+	}
+	// ReadModelPurpose deliberately remains the configuration-only owner.
+	// This execution-only projection uses exactly its current strict receipt,
+	// documented fixed snapshot and known price tier, never an old Chat proof.
+	e := *q.CommerceConfiguration
+	if rev == "" || !e.Valid(time.Now()) || q.Source != "enterprise" || q.CredentialOwner != "" {
 		return q, "", ErrNeedsConfiguration
 	}
-	return q, rev, err
+	output := min(int64(512), e.Capacity.OutputTokens)
+	input := min(int64(8192), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)
+	endpoint := sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))
+	p := ai.ModelProfile{
+		OwnedCommerceAction: ai.OwnedCommerceActionEvidence{
+			Capacity: e.Capacity, ReceiptProof: e.ReceiptProof, RegisteredModel: e.Model, ModelVersion: e.ModelVersion,
+			CredentialRevision: e.CredentialRevision, RegistrationRevision: e.RegistrationRevision,
+			PriceMaxInput: e.PriceMaxInput, InputMicros: e.InputMicros, OutputMicros: e.OutputMicros, CachedMicros: e.CachedMicros,
+		},
+		ClientName: q.Reference.ID, ConnectionID: e.ConnectionID, ProviderID: "openai",
+		AdapterKind: "openai-responses", ModelID: e.Capacity.Snapshot, EndpointIdentityDigest: hex.EncodeToString(endpoint[:]),
+		CredentialVersion: e.CredentialReference, RoutingPolicyVersion: rev, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy,
+		PromptVersion: ai.CommerceDecisionPrompt, OutputSchemaVersion: ai.CommerceDecisionSchema, UsageMappingVersion: "openai-text-v1",
+		BillingMode: ai.ModelUsageOnly, MaximumPromptTokens: input, MaximumCompletionTokens: output,
+		MaximumInputBytes: int(input), MaximumOutputBytes: 16 << 10, DeadlineBound: 30 * time.Second,
+	}
+	if !p.CountedCommerceAction() || p.Validate() != nil {
+		return q, "", ErrNeedsConfiguration
+	}
+	q.CommerceConfiguration = nil
+	q.Text = &p
+	q.TextProfiles = map[string]ai.ModelProfile{string(ai.OperationCommerceGoalDecision): p}
+	return q, rev, nil
 }

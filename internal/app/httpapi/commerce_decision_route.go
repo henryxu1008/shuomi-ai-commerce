@@ -54,6 +54,7 @@ type commerceGoalOfferView struct {
 	BillingMode    aicapability.ModelBillingMode `json:"billingMode"`
 	MaxMicropoints string                        `json:"maxMicropoints"`
 	MaxModelCalls  int                           `json:"maxModelCalls"`
+	TextOnly       bool                          `json:"textOnly,omitempty"`
 }
 
 func commerceOffer(p CommerceGoalProfile, id agent.ExecutionIdentity, chat string) *commerceGoalOfferView {
@@ -61,7 +62,7 @@ func commerceOffer(p CommerceGoalProfile, id agent.ExecutionIdentity, chat strin
 	if v == "" {
 		return nil
 	}
-	return &commerceGoalOfferView{v, p.Model.ModelID, p.Model.BillingMode, strconv.FormatInt(p.MaxMicropoints, 10), p.Limits.ModelCalls}
+	return &commerceGoalOfferView{v, p.Model.ModelID, p.Model.BillingMode, strconv.FormatInt(p.MaxMicropoints, 10), p.Limits.ModelCalls, p.TextOnly}
 }
 
 // Metadata selection and actual invocation both use the enterprise's existing

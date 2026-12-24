@@ -245,12 +245,14 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	if !quoteOnly && !controlledChat && before == 0 {
 		contentAvailability = a.directProductContentAvailability(ctx, conversation)
 	}
-	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
+	general := conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
+	ordinary := a.plainReplyEnabled(scope.OrganizationID) && general
+	dynamicGoal := a.dynamicCommerceChat(scope.OrganizationID) && general
 	var ready bool
 	var plainProfile aicapability.ModelProfile
 	var goalOffer *commerceGoalOfferView
 	var goalUnavailable bool
-	if ordinary {
+	if ordinary || dynamicGoal {
 		fresh, _, member, gateErr := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, false)
 		if gateErr == nil && member == identity.EffectiveMemberID {
 			// Read-only capability discovery. A goal-capable ordinary turn does not
@@ -266,9 +268,10 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 					}
 					goalUnavailable = goalSelected && goalOffer == nil
 					goalSelected = false // ordinary one-call replies are a separate, deliberate choice
+					ready = false
 				}
 			}
-			if !goalSelected {
+			if !goalSelected && ordinary {
 				var routeErr error
 				plainProfile, routeErr = a.plan.routes.PlainReplyProfile(fresh, plainReplyRoute(scope.OrganizationID))
 				ready = routeErr == nil

@@ -35,17 +35,18 @@ func ValidOwnedTextUsageMapping(version string) bool {
 type ModelProfile struct {
 	// Separately attested support for the structured commerce action format.
 	// An ordinary plain-text verification is never promoted to such evidence.
-	CommerceDecisionEvidence     string                 `json:",omitempty"`
-	OwnedTextEvidence            string                 `json:",omitempty"`
-	OwnedTextSnapshot            string                 `json:",omitempty"`
-	OwnedInferenceDigest         string                 `json:",omitempty"`
-	VisionSnapshot               string                 `json:",omitempty"`
-	PlatformTextLimits           TextPurposeSpendLimits `json:",omitzero"`
-	BillingMode                  ModelBillingMode       `json:",omitempty"`
-	RegisteredResponsesEvidence  string                 `json:",omitempty"`
-	RegisteredResponsesReasoning string                 `json:",omitempty"`
-	ThinkingMode                 string                 `json:",omitempty"`
-	ImagePromptTokenEstimate     int64                  `json:",omitempty"`
+	OwnedCommerceAction          OwnedCommerceActionEvidence `json:",omitzero"`
+	CommerceDecisionEvidence     string                      `json:",omitempty"`
+	OwnedTextEvidence            string                      `json:",omitempty"`
+	OwnedTextSnapshot            string                      `json:",omitempty"`
+	OwnedInferenceDigest         string                      `json:",omitempty"`
+	VisionSnapshot               string                      `json:",omitempty"`
+	PlatformTextLimits           TextPurposeSpendLimits      `json:",omitzero"`
+	BillingMode                  ModelBillingMode            `json:",omitempty"`
+	RegisteredResponsesEvidence  string                      `json:",omitempty"`
+	RegisteredResponsesReasoning string                      `json:",omitempty"`
+	ThinkingMode                 string                      `json:",omitempty"`
+	ImagePromptTokenEstimate     int64                       `json:",omitempty"`
 	ClientName                   string
 	ConnectionID                 string `json:",omitempty"`
 	ProviderID                   string
@@ -94,7 +95,7 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
-	if p.CommerceDecisionEvidence != "" || p.PromptVersion == CommerceDecisionPrompt || p.OutputSchemaVersion == CommerceDecisionSchema {
+	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceDecisionEvidence != "" || p.PromptVersion == CommerceDecisionPrompt || p.OutputSchemaVersion == CommerceDecisionSchema {
 		if !p.CommerceDecisionShape() {
 			return ErrTextProfile
 		}
@@ -109,7 +110,7 @@ func (p ModelProfile) ValidateShape() error {
 		if p.hasOwnedTextBinding() {
 			return ErrTextProfile
 		}
-	} else if !p.ownedTextShape() {
+	} else if !p.ownedTextShape() && !p.CountedCommerceAction() {
 		return ErrTextProfile
 	}
 	if p.AdapterPolicyVersion != PlatformOpenAITextPolicy && p.AdapterPolicyVersion != PlatformPresetTextPolicy && p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
@@ -326,10 +327,10 @@ const (
 
 func (p ModelProfile) CommerceDecisionShape() bool {
 	return p.PromptVersion == CommerceDecisionPrompt && p.OutputSchemaVersion == CommerceDecisionSchema &&
-		validTextDigest(p.CommerceDecisionEvidence) && p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
+		p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
 		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
 		p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096 &&
-		(p.PlatformOpenAIShape() || p.ownedTextShape())
+		(p.CountedCommerceAction() || p.OwnedCommerceAction == (OwnedCommerceActionEvidence{}) && validTextDigest(p.CommerceDecisionEvidence) && (p.PlatformOpenAIShape() || p.ownedTextShape()))
 }
 
 // This is not an allocation of one ordinary Chat grant per round. The owner
@@ -345,6 +346,9 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		i.PlainHistory != nil || i.Image != nil || i.Images != nil || i.ImageContents != nil || i.ImageContent != nil || i.Prompt == "" ||
 		i.System == "" || !utf8.ValidString(i.System) || !utf8.ValidString(i.Prompt) {
 		return TextQuote{}, ErrTextEnvelope
+	}
+	if p.CountedCommerceAction() && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+		return TextQuote{}, ErrTextProfile
 	}
 	pd, _ := p.Digest()
 	// A fixed upper bound includes JSON escaping, the strict response schema,
@@ -460,7 +464,7 @@ func (input TextInputIdentity) PlainReplyPurpose() bool {
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
-	if input.Operation == OperationCommerceGoalDecision || input.CommerceTaskBudget != nil || input.Profile.CommerceDecisionEvidence != "" ||
+	if input.Operation == OperationCommerceGoalDecision || input.CommerceTaskBudget != nil || input.Profile.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || input.Profile.CommerceDecisionEvidence != "" ||
 		input.Profile.PromptVersion == CommerceDecisionPrompt || input.Profile.OutputSchemaVersion == CommerceDecisionSchema {
 		return quoteCommerceDecision(input)
 	}

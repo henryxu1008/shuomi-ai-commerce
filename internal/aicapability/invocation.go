@@ -226,7 +226,7 @@ func (r InvocationRecord) ValidCommerceGoalBinding() bool {
 	}
 	switch r.BillingMode {
 	case ModelUsageOnly:
-		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && IsScopedCommandID("um-", r.RoutingKey)
+		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && (IsScopedCommandID("um-", r.RoutingKey) || IsScopedCommandID("um-commerce-", r.RoutingKey))
 	case ModelPlatformPoints:
 		t := r.OfficialTariff
 		return r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&

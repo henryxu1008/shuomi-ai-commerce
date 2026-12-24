@@ -616,6 +616,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	guardCfg.ownedText = p.OwnedEnterpriseText()
 	if guardCfg.ownedText {
 		guardCfg.ResponseModelID = p.OwnedTextSnapshot
+		if p.CountedCommerceAction() {
+			guardCfg.ResponseModelID = p.OwnedCommerceAction.Capacity.Snapshot
+		}
 	}
 	guardCfg.platformCachedPrice = p.PlatformOpenAIText() && p.OfficialTariff.Rates.CachedInputText > 0
 	if input.ChatPlainReply {
@@ -662,6 +665,25 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if baseTransport == nil && credential.IsRegisteredConnection(p.ConnectionID) {
 		baseTransport = NewRegisteredChannelTransport()
 	}
+	// The counted route freezes the exact SDK create wire before the durable
+	// claim. The transport must later match this very digest, not a recreated
+	// prompt or a provider-chosen alias. No count is sent here.
+	counted := p.CountedCommerceAction()
+	var countWire OpenAISolCountWire
+	if counted {
+		if !commerce || !usageOnly || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+			return TextOutput{}, ErrNotDispatched
+		}
+		raw, err := dynamicResponsesWire(input, quote)
+		if err != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+		countWire, err = projectCommerceActionCount(raw, guardCfg)
+		if err != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+		guardCfg.approvedResponseWireDigest = countWire.CreateSHA
+	}
 	var sharedAttempted, sharedClaimed, sharedUncertain bool
 	var sharedError, commerceSpendError error
 	currentPayer := func(active context.Context) (aicapability.SharedPlatformSendPolicy, error) {
@@ -683,6 +705,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		// The SDK may construct its own request context. The frozen caller bound
 		// remains authoritative at the actual guarded network handoff.
 		if !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
+			return ErrNotDispatched
+		}
+		if counted && (beforeReserve(ctx) != nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())) {
 			return ErrNotDispatched
 		}
 		current, checkErr := e.admitted(ctx, input, quote)
@@ -859,10 +884,48 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	var output TextOutput
 	var generationErr error
+	countUnknown := false
 	release, admissionErr := e.Admission.Acquire(ctx, input)
 	if admissionErr == nil {
 		func() {
 			defer release()
+			if counted {
+				// Claim won, and this very task authorized the exact source and
+				// destination. Counting itself discloses the whole input: it
+				// must pass the owner checks, never happen during Quote, and
+				// never become actual billable generation usage.
+				gatePassed := false
+				_, reason := countBoundedInput(ctx, countWire, route.APIKey, func(active context.Context) bool {
+					if beforeReserve(active) != nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+						return false
+					}
+					current, err := e.admitted(active, input, quote)
+					if err != nil || !sameRoute(route, current) || e.AuthorizeInvocation(active, record) != nil {
+						return false
+					}
+					// Recheck the original authorization and exact current
+					// route after the invocation owner checked the claim.
+					if beforeReserve(active) != nil {
+						return false
+					}
+					current, err = e.admitted(active, input, quote)
+					gatePassed = err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
+					return gatePassed
+				}, baseTransport, p.MaximumPromptTokens)
+				if reason != "" {
+					// An indeterminate count never sends create or triggers
+					// another count. Leave the original durable claim unknown.
+					countUnknown = gatePassed && (reason == "input-count-unknown" || reason == "input-count-failed")
+					if reason == "input-count-exceeded" {
+						commerceSpendError = aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_count", aicapability.ErrTextBudgetInsufficient)
+					}
+					generationErr = ErrNotDispatched
+					return
+				}
+				// The guarded create handoff checks current disclosure,
+				// exact credential and capacity again. A revocation that
+				// happened during Count cannot authorize generation.
+			}
 			if input.Image != nil {
 				output, generationErr = generateSingleImage(ctx, component, input, guard)
 			} else if len(input.Images) != 0 {
@@ -881,6 +944,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		// A definite refusal or a wire rejection did not create an original
 		// invocation. Do not persist a synthetic terminal for it.
 		return TextOutput{}, errors.Join(ErrNotDispatched, sharedError, admissionErr)
+	}
+	if countUnknown {
+		return TextOutput{}, ErrOutcomeUnknown
 	}
 	if admissionErr != nil || guard.NetworkSends() == 0 || guard.rejectedBeforeDial() {
 		if skillFence && writer.release == nil && cleanup != nil {

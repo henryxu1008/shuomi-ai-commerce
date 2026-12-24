@@ -20,7 +20,7 @@ export function GoalControls({plainInput,plainAvailable,goalOffer,goalUnavailabl
   return <>
       {plainInput&&(goalOffer||goalUnavailable||goalMode)&&<label className="flex w-fit items-center gap-2 text-sm"><input type="checkbox" checked={goalMode}
         disabled={pending||(!goalMode&&!goalFresh)} onChange={event=>onModeChange(event.target.checked)}/>作为经营任务</label>}
-      {askGoal&&goalOffer&&goalFresh&&<GoalCost offer={goalOffer}/>}
+      {askGoal&&goalOffer&&goalFresh&&<><GoalCost offer={goalOffer}/>{goalOffer.textOnly&&<p role="status">本次仅授权模型处理你输入的文字。未授权的项目或市场资料只在本地核查，不会发送给模型。</p>}</>}
       {plainInput&&!plainAvailable&&goalOffer&&!goalMode&&goalFresh&&<p role="status">当前无法普通回复。可选择「作为经营任务」查看本次额度。</p>}
       {plainInput&&(goalMode||!plainAvailable)&&!goalOffer&&goalFresh&&<p role="status">{plainAvailable?"当前没有可用的经营任务模型或额度。取消「作为经营任务」可普通回复。":"当前没有可用的经营任务模型或额度，此任务尚不能开始。"}</p>}
   </>;

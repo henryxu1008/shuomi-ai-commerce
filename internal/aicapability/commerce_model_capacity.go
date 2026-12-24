@@ -1,6 +1,10 @@
 package aicapability
 
-import "time"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+)
 
 // CommerceModelCapacity is a supplier's documented capability, not an
 // execution budget, price tier, estimated tokenizer or task authorization.
@@ -30,4 +34,53 @@ func (c CommerceModelCapacity) Valid() bool {
 
 func (c CommerceModelCapacity) CurrentAt(at time.Time) bool {
 	return c.Valid() && at.Unix() >= c.ObservedAt && at.Unix() < c.ValidUntil
+}
+
+// OwnedCommerceActionEvidence is the current purpose-only strict action receipt
+// and official model/price facts, not the old ordinary-text qualification or
+// a platform tariff. ModelProfile freezes the exact documented wire snapshot.
+type OwnedCommerceActionEvidence struct {
+	Capacity             CommerceModelCapacity
+	ReceiptProof         string
+	RegisteredModel      string
+	ModelVersion         string
+	CredentialRevision   int64
+	RegistrationRevision int64
+	PriceMaxInput        int64
+	InputMicros          int64
+	OutputMicros         int64
+	CachedMicros         int64
+}
+
+func (e OwnedCommerceActionEvidence) Valid() bool {
+	return e.Capacity.Valid() && IsScopedCommandID("ability-", e.ReceiptProof) &&
+		(e.RegisteredModel == e.Capacity.PublicModel || e.RegisteredModel == e.Capacity.Snapshot) &&
+		validTextFact(e.ModelVersion, 79) && e.CredentialRevision > 0 && e.RegistrationRevision > 0 &&
+		e.PriceMaxInput >= CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 &&
+		e.InputMicros > 0 && e.InputMicros <= 1e12 && e.OutputMicros > 0 && e.OutputMicros <= 1e12 &&
+		e.CachedMicros >= 0 && e.CachedMicros <= e.InputMicros
+}
+
+// No model-specific branch, no inherited plain-Chat proof, and no platform
+// balance is implied by these enterprise-owned pricing and capability facts.
+func (p ModelProfile) ownedCommerceActionShape() bool {
+	e := p.OwnedCommerceAction
+	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
+	return e.Valid() && p.CommerceDecisionEvidence == "" && !p.hasOwnedTextBinding() &&
+		p.AdapterPolicyVersion == PlatformOpenAITextPolicy && p.ProviderID == "openai" &&
+		p.AdapterKind == "openai-responses" && p.UsageMappingVersion == "openai-text-v1" &&
+		p.BillingMode == ModelUsageOnly && IsScopedCommandID("uc-", p.ConnectionID) &&
+		IsScopedCommandID("um-commerce-", p.ClientName) && p.ModelID == e.Capacity.Snapshot &&
+		p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:]) &&
+		p.MaximumPromptTokens > 0 && p.MaximumPromptTokens <= e.Capacity.InputTokens &&
+		p.MaximumPromptTokens <= e.PriceMaxInput && p.MaximumCompletionTokens >= 16 &&
+		p.MaximumCompletionTokens <= e.Capacity.OutputTokens &&
+		p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens &&
+		p.PlatformTextLimits == (TextPurposeSpendLimits{})
+}
+
+// CountedCommerceAction describes the structural owned route. The current
+// authority additionally checks freshness of its receipt and supplier facts.
+func (p ModelProfile) CountedCommerceAction() bool {
+	return p.PromptVersion == CommerceDecisionPrompt && p.OutputSchemaVersion == CommerceDecisionSchema && p.ownedCommerceActionShape()
 }

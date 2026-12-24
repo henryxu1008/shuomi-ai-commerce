@@ -22,6 +22,7 @@ type CommerceGoalProfile struct {
 	// Nonsecret fields are frozen only when the original message accepts a qualified
 	// route. omitzero preserves historical offline profile bytes and input digests.
 	Model              aicapability.ModelProfile `json:"model,omitzero"`
+	TextOnly           bool                      `json:"textOnly,omitempty"`
 	Qualification      string                    `json:"qualification,omitempty"`
 	MaxMicropoints     int64                     `json:"maxMicropoints,omitempty"`
 	DisclosureRevision string                    `json:"disclosureRevision,omitempty"`
@@ -38,6 +39,9 @@ func (p CommerceGoalProfile) Valid() bool {
 		if e != nil || id.String() != p.ProjectID || id == uuid.Nil {
 			return false
 		}
+	}
+	if p.TextOnly && !p.Model.CountedCommerceAction() {
+		return false
 	}
 	if p.Qualified() {
 		if !p.Model.CommerceDecisionShape() || p.Model.Validate() != nil || p.Model.RoutingPolicyVersion != p.Revision || !ValidCommerceDigest(p.Qualification) || !agent.ValidID(p.DisclosureRevision) || !agent.ValidID(p.CredentialOwner) || p.MaxMicropoints < 0 ||

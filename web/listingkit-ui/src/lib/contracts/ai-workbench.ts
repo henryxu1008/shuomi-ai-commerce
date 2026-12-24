@@ -100,8 +100,8 @@ const listingAdopted = z.strictObject({itemId:id,taskId:id,proposalId:id,field:z
 const goalRevision=z.string().regex(/^[0-9a-f]{64}$/);
 const goalMode=z.enum(["platform_points","usage_only"]);
 const goalOffer=z.strictObject({revision:goalRevision,model:z.string().min(1).max(512).refine(v=>v.trim()===v&&!/[\u0000-\u001f]/.test(v)),
-  billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8)})
-  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0"));
+  billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8),textOnly:z.literal(true).optional()})
+  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.textOnly||v.billingMode==="usage_only"));
 const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,settledMicropoints:micropoints,
   modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"])})
   .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&
