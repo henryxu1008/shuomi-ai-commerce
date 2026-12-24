@@ -21,8 +21,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 	strictjson "sigs.k8s.io/json"
 )
@@ -123,10 +123,10 @@ func canonical(s string) bool {
 }
 func SupportsModel(model string) bool { return model == Model || model == ModelPro }
 
-func (c *Client) matches(route ai.ImageRouteSelection) bool {
+func (c *Client) matches(route imagecontract.ImageRouteSelection) bool {
 	return c != nil && route.CredentialReference == c.cfg.CredentialReference && route.ConfigurationVersion == c.cfg.ConfigurationVersion
 }
-func (c *Client) GenerateImageWithRoute(ctx context.Context, r *ai.ImageGenerateRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (c *Client) GenerateImageWithRoute(ctx context.Context, r *imagecontract.ImageGenerateRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if c == nil || c.ability == "editing" {
 		return nil, errInput
 	}
@@ -135,14 +135,14 @@ func (c *Client) GenerateImageWithRoute(ctx context.Context, r *ai.ImageGenerate
 	}
 	return c.submit(ctx, r.Prompt, nil)
 }
-func (c *Client) EditImageWithRoute(ctx context.Context, r *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (c *Client) EditImageWithRoute(ctx context.Context, r *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if c == nil || c.ability == "generation" || c.ability == "editing" && (r == nil || len(r.ReferenceImages) != 0) {
 		return nil, errInput
 	}
 	if !c.matches(route) || r == nil || r.Model != c.cfg.Model || r.ImageURL != "" || len(r.ImageURLs) > 0 || len(r.Mask) > 0 || r.N != 0 && r.N != 1 || r.Size != "" && r.Size != "auto" && r.Size != "1024x1024" || r.Quality != "" && r.Quality != "auto" || len(r.ReferenceImages) > 2 {
 		return nil, errInput
 	}
-	refs := append([]ai.ImageInlineReference{{Bytes: r.Image, MediaType: r.ImageContentType}}, r.ReferenceImages...)
+	refs := append([]imagecontract.ImageInlineReference{{Bytes: r.Image, MediaType: r.ImageContentType}}, r.ReferenceImages...)
 	images := make([]string, 0, len(refs))
 	total := 0
 	for _, ref := range refs {
@@ -169,7 +169,7 @@ func SingleImageBody(model, prompt string, images []string) ([]byte, error) {
 	content = append(content, map[string]string{"text": prompt})
 	return json.Marshal(map[string]any{"model": model, "input": map[string]any{"messages": []any{map[string]any{"role": "user", "content": content}}}, "parameters": map[string]any{"n": 1, "size": "1024*1024", "watermark": false, "prompt_extend": false, "enable_thinking": false}})
 }
-func (c *Client) submit(ctx context.Context, prompt string, images []string) (*ai.ImageResponse, error) {
+func (c *Client) submit(ctx context.Context, prompt string, images []string) (*imagecontract.ImageResponse, error) {
 	if ctx == nil || ctx.Err() != nil || !utf8.ValidString(prompt) || strings.TrimSpace(prompt) == "" || len(prompt) > 16<<10 {
 		return nil, errInput
 	}
@@ -243,7 +243,7 @@ func (c *Client) submit(ctx context.Context, prompt string, images []string) (*a
 	if !valid {
 		return nil, errUnknown
 	}
-	return &ai.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []ai.ImageData{{URL: locator}}, UsageKnown: false}, nil
+	return &imagecontract.ImageResponse{RequestID: result.RequestID, UpstreamJobID: result.RequestID, Data: []imagecontract.ImageData{{URL: locator}}, UsageKnown: false}, nil
 }
 
 type SingleImageResponse struct {

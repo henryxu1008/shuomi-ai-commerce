@@ -199,6 +199,24 @@ func TestRuntimeInfrastructureRetiredPathsStayRetired(t *testing.T) {
 	}
 }
 
+func TestImageContractAndOwnerlessAdapterPathsStayRetired(t *testing.T) {
+	for _, retired := range []string{
+		"internal/ai",
+		"internal/marketplace/shein/api",
+		"internal/marketplace/temu/api",
+		"internal/marketplace/temu/workspace",
+		"internal/marketplace/walmart/api",
+		"internal/marketplace/walmart/model",
+		"internal/marketplace/walmart/publishing",
+		"internal/marketplace/walmart/workspace",
+		"internal/integration/playwright",
+	} {
+		if files := trackedFiles(t, retired); len(files) > 0 {
+			t.Errorf("%s is a retired ambiguous or ownerless path; use the existing image contract, marketplace or integration owner: %v", retired, files)
+		}
+	}
+}
+
 func TestLocalArtifactPathDetectionCoversLocalRuntimeDirectories(t *testing.T) {
 	if !containsLocalArtifactPathPart(filepath.Join("internal", "sdslogin", ".local", "auth_state.json")) {
 		t.Fatal("expected .local runtime directory to be detected as a local artifact path")

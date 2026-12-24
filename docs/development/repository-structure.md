@@ -18,6 +18,7 @@
 | `internal/authruntime`、`internal/authz`、`internal/workbenchcontext` | 官方身份适配、当前授权和企业上下文 |
 | `internal/commercial`、`internal/ledger` | 商业订单、Money / Resource 事实与结算 |
 | `internal/aicapability`、`internal/commercetool`、`internal/imageagent` | 能力、工具和图片执行合同 |
+| `internal/imagecontract` | 不依赖提供商的图片生成、编辑、响应与图片用量合同；不持有模型路由、工作流或 SDK |
 | `internal/integration` | Provider SDK、Marketplace Client、存储和浏览器等外部适配 |
 | `internal/runtimeinfra` | 后端运行基础设施：database、logging、privatefile、Temporal 客户端；不是电商平台或平台管理 |
 | `internal/kernel/module` | 最小模块注册合同；实际应用装配在 `internal/app` |

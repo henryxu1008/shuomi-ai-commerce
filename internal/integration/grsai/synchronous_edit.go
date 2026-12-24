@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 )
 
 // GenerationObservation is a provider effect fact, not an image-validity or
@@ -24,7 +24,7 @@ type GenerationObservation struct {
 	ResultURL         string
 	ResultUnavailable string
 	UsageKnown        bool
-	Usage             ai.Usage
+	Usage             imagecontract.Usage
 }
 
 type GenerationObserver func(context.Context, GenerationObservation) error
@@ -41,7 +41,7 @@ func NewSynchronousSourceImageAdapter(config SourceImageAdapterConfig, observe G
 
 // GenerateImageOnce consumes the same bounded effect observation protocol as
 // EditImageOnce. It generates actual new artwork without a source-image input.
-func (c *Client) GenerateImageOnce(ctx context.Context, req *ai.ImageGenerateRequest, observe GenerationObserver) (*ai.ImageResponse, error) {
+func (c *Client) GenerateImageOnce(ctx context.Context, req *imagecontract.ImageGenerateRequest, observe GenerationObserver) (*imagecontract.ImageResponse, error) {
 	if c == nil || ctx == nil || req == nil || observe == nil || !validSynchronousImageQuality(req.Model, req.Quality) || c.cfg.Model != req.Model || strings.TrimSpace(req.Prompt) == "" || !utf8.ValidString(req.Prompt) || len(req.Prompt) > 16<<10 || (req.N != 0 && req.N != 1) || (req.Size != "" && req.Size != "auto" && req.Size != "1024x1024") {
 		return nil, errors.New("synchronous artwork input is unavailable")
 	}
@@ -55,7 +55,7 @@ func (c *Client) GenerateImageOnce(ctx context.Context, req *ai.ImageGenerateReq
 
 // EditImageOnce is the explicit synchronous GPT-image protocol. Its observer
 // must persist the provider effect before any output materialization.
-func (c *Client) EditImageOnce(ctx context.Context, req *ai.ImageEditRequest, observe GenerationObserver) (*ai.ImageResponse, error) {
+func (c *Client) EditImageOnce(ctx context.Context, req *imagecontract.ImageEditRequest, observe GenerationObserver) (*imagecontract.ImageResponse, error) {
 	if c == nil || ctx == nil || req == nil || observe == nil || !validSynchronousImageQuality(req.Model, req.Quality) ||
 		c.cfg.Model != req.Model || strings.TrimSpace(req.Prompt) == "" || len(req.Image) == 0 ||
 		int64(len(req.Image)) > maxImageReferenceBytes || req.ImageURL != "" || len(req.ImageURLs) != 0 ||
@@ -102,7 +102,7 @@ func (c *Client) EditImageOnce(ctx context.Context, req *ai.ImageEditRequest, ob
 
 // The existing transport, unknown handling and durable observer are shared;
 // neither caller may fall back to the retrying/polling generic SDK methods.
-func (c *Client) submitSynchronousImageOnce(ctx context.Context, model, prompt string, images []string, observe GenerationObserver) (*ai.ImageResponse, error) {
+func (c *Client) submitSynchronousImageOnce(ctx context.Context, model, prompt string, images []string, observe GenerationObserver) (*imagecontract.ImageResponse, error) {
 	submitURL, err := buildSubmitURL(c.cfg.SubmitURL, model)
 	if err != nil {
 		return nil, errors.New("synchronous image route unavailable")
@@ -137,9 +137,9 @@ func (c *Client) submitSynchronousImageOnce(ctx context.Context, model, prompt s
 	if err := observe(finalization, observation); err != nil {
 		return nil, errors.New("synchronous image outcome persistence unavailable")
 	}
-	response := &ai.ImageResponse{RequestID: payload.RequestID, UpstreamJobID: payload.ID}
+	response := &imagecontract.ImageResponse{RequestID: payload.RequestID, UpstreamJobID: payload.ID}
 	for _, item := range payload.Results {
-		response.Data = append(response.Data, ai.ImageData{URL: item.URL})
+		response.Data = append(response.Data, imagecontract.ImageData{URL: item.URL})
 	}
 	// No download here. The existing SourceImageAdapter owns public-URL SSRF,
 	// bounded fetching, decoding and candidate validation after this callback.

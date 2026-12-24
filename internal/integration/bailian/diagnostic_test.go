@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/require"
 )
 
@@ -37,7 +37,7 @@ func TestOutcomeDiagnosticIsBoundedAndNeverReplaysDispatch(t *testing.T) {
 			cfg.Diagnose = func(d Diagnostic) { diagnostics = append(diagnostics, d) }
 			client, err := NewClient(cfg, func(context.Context, Observation) error { observed++; return nil })
 			require.NoError(t, err)
-			_, err = client.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: Model, Prompt: "private-prompt", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
+			_, err = client.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: Model, Prompt: "private-prompt", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
 			if tc.name == "quota" {
 				var rejection *QuotaRejection
 				require.ErrorAs(t, err, &rejection)
@@ -68,7 +68,7 @@ func TestTransportDiagnosticDoesNotExposeWrappedError(t *testing.T) {
 	cfg.Diagnose = func(d Diagnostic) { diagnostics = append(diagnostics, d) }
 	client, err := NewClient(cfg, func(context.Context, Observation) error { t.Fatal("must not observe success"); return nil })
 	require.NoError(t, err)
-	_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: Model, Prompt: "private-prompt"}, fixtureRoute())
+	_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: Model, Prompt: "private-prompt"}, fixtureRoute())
 	require.ErrorIs(t, err, errUnknown)
 	require.Equal(t, []Diagnostic{{Stage: "transport", Reason: "network_other"}}, diagnostics)
 }
@@ -100,7 +100,7 @@ func TestErrorBodyDiagnosticsCannotDelayRejectionUntilGenerationTimeout(t *testi
 	client, err := NewClient(cfg, func(context.Context, Observation) error { t.Fatal("must not observe success"); return nil })
 	require.NoError(t, err)
 	started := time.Now()
-	_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: Model, Prompt: "fixture-only"}, fixtureRoute())
+	_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: Model, Prompt: "fixture-only"}, fixtureRoute())
 	require.ErrorIs(t, err, errUnknown)
 	require.Less(t, time.Since(started), 2*time.Second, "diagnostic reads must not wait for the generation timeout")
 	require.Equal(t, 1, calls)

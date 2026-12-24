@@ -1,7 +1,7 @@
-// Package ai contains provider-neutral contracts shared by AI adapters and
-// runtime orchestration. Provider-specific configuration and wire payloads
-// stay in their respective infrastructure packages.
-package ai
+// Package imagecontract contains provider-neutral image and usage contracts
+// shared by image adapters and runtime orchestration. Provider configuration
+// and wire payloads stay in their respective integration packages.
+package imagecontract
 
 import (
 	"context"

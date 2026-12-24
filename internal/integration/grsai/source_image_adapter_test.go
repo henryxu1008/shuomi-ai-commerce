@@ -3,7 +3,7 @@ package grsai
 import (
 	"context"
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"github.com/stretchr/testify/require"
 	"net/http"
@@ -21,15 +21,15 @@ func TestNewSourceImageAdapterInjectsExactRoutePinnedGRSAIClient(t *testing.T) {
 		_, _ = w.Write([]byte(`{"id":"result","status":"succeeded","results":[{"url":"https://images.example/result.png"}]}`))
 	}))
 	defer server.Close()
-	var pinned ai.RouteBoundImageEditor
-	adapter, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: NewClient(Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()}), ImageModel: "gpt-image-2.5", RouteReference: "route-a", CredentialReference: "credential-a", ConfigurationVersion: "config-v1", Build: func(client ai.RouteBoundImageEditor) (SourceImageProvider, error) {
+	var pinned imagecontract.RouteBoundImageEditor
+	adapter, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: NewClient(Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()}), ImageModel: "gpt-image-2.5", RouteReference: "route-a", CredentialReference: "credential-a", ConfigurationVersion: "config-v1", Build: func(client imagecontract.RouteBoundImageEditor) (SourceImageProvider, error) {
 		pinned = client
 		return &grsaiSourceImageProviderStub{}, nil
 	}}, func(context.Context, GenerationObservation) error { observed++; return nil })
 	require.NoError(t, err)
 	require.NotNil(t, adapter)
 	require.NotNil(t, pinned)
-	_, err = pinned.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "approved", Image: []byte("source"), ImageContentType: "image/png"}, ai.ImageRouteSelection{CredentialReference: "credential-a", ConfigurationVersion: "config-v1"})
+	_, err = pinned.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "approved", Image: []byte("source"), ImageContentType: "image/png"}, imagecontract.ImageRouteSelection{CredentialReference: "credential-a", ConfigurationVersion: "config-v1"})
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
 	require.Equal(t, 1, observed)
@@ -42,7 +42,7 @@ func TestPinnedProductImageClientRejectsRouteDriftBeforeGRSAIDispatch(t *testing
 	observer := func(context.Context, GenerationObservation) error { return nil }
 	pinned, err := newPinnedProductImageClient(client, "gpt-image-2.5", "credential-a", "config-v1", observer)
 	require.NoError(t, err)
-	_, err = pinned.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "approved", Image: []byte("source"), ImageContentType: "image/png"}, ai.ImageRouteSelection{CredentialReference: "credential-b", ConfigurationVersion: "config-v1"})
+	_, err = pinned.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "approved", Image: []byte("source"), ImageContentType: "image/png"}, imagecontract.ImageRouteSelection{CredentialReference: "credential-b", ConfigurationVersion: "config-v1"})
 	require.Error(t, err)
 	require.Zero(t, calls)
 	_, err = newPinnedProductImageClient(client, "gpt-image-2-vip", "credential-a", "config-v1", observer)
@@ -51,7 +51,7 @@ func TestPinnedProductImageClientRejectsRouteDriftBeforeGRSAIDispatch(t *testing
 }
 func TestGRSAISourceImageAdapterRejectsQuoteRouteDrift(t *testing.T) {
 	delegate := &grsaiSourceImageProviderStub{quote: productimage.UsageQuote{Operation: "render_scene", RouteReference: "route-b", Model: "gpt-image-2.5", CredentialReference: "credential-a", ConfigurationVersion: "config-v1"}}
-	adapter, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: NewClient(Config{Model: "gpt-image-2.5"}), ImageModel: "gpt-image-2.5", RouteReference: "route-a", CredentialReference: "credential-a", ConfigurationVersion: "config-v1", Build: func(ai.RouteBoundImageEditor) (SourceImageProvider, error) { return delegate, nil }}, func(context.Context, GenerationObservation) error { return nil })
+	adapter, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: NewClient(Config{Model: "gpt-image-2.5"}), ImageModel: "gpt-image-2.5", RouteReference: "route-a", CredentialReference: "credential-a", ConfigurationVersion: "config-v1", Build: func(imagecontract.RouteBoundImageEditor) (SourceImageProvider, error) { return delegate, nil }}, func(context.Context, GenerationObservation) error { return nil })
 	require.NoError(t, err)
 	_, err = adapter.QuoteUsage(context.Background(), productimage.UsageQuoteRequest{Operation: "render_scene", InputFingerprint: "input-v1", MaximumOutputs: 1})
 	require.ErrorIs(t, err, productimage.ErrCapabilityUnsupported)
@@ -62,7 +62,7 @@ func TestNewSourceImageAdapterRejectsMissingFactoryAndTypedNilDelegate(t *testin
 	_, err := NewSynchronousSourceImageAdapter(base, observe)
 	require.Error(t, err)
 	var provider *grsaiSourceImageProviderStub
-	base.Build = func(ai.RouteBoundImageEditor) (SourceImageProvider, error) { return provider, nil }
+	base.Build = func(imagecontract.RouteBoundImageEditor) (SourceImageProvider, error) { return provider, nil }
 	_, err = NewSynchronousSourceImageAdapter(base, observe)
 	require.Error(t, err)
 	base.Client = nil

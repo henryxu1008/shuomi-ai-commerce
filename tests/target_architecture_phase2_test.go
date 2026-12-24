@@ -728,7 +728,7 @@ func isAllowedIntegrationProviderAdapterImport(providerRoot string, hasLegacyPro
 	if importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr") {
 		return false
 	}
-	if hasLegacyProviderDependencies && (importPath == "github.com/henryxu1008/shuomi-ai-commerce/internal/ai" ||
+	if hasLegacyProviderDependencies && (importPath == "github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract" ||
 		importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/shared") ||
 		importPath == "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage") {
 		return true
@@ -761,7 +761,7 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 		{
 			name: "openai",
 			allowed: []string{
-				"github.com/henryxu1008/shuomi-ai-commerce/internal/ai",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/product/image",
 			},
@@ -776,7 +776,7 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 		},
 		{
 			name:    "grsai",
-			allowed: []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/ai", "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage", "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"},
+			allowed: []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract", "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage", "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"},
 			forbidden: []string{
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage/child",
@@ -789,7 +789,7 @@ func TestIntegrationProviderAdaptersEnforceRootSpecificContractMatrix(t *testing
 			name:    "httpimage",
 			allowed: []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"},
 			forbidden: []string{
-				"github.com/henryxu1008/shuomi-ai-commerce/internal/ai",
+				"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/ptr",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage",
 				"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage/child",

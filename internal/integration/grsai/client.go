@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"golang.org/x/sync/semaphore"
 	"io"
 	"net/http"
@@ -113,7 +113,7 @@ func NewClient(cfg Config) *Client {
 }
 
 // exactImageInput never resolves a mutable source URL.
-func exactImageInput(req *ai.ImageEditRequest) (string, error) {
+func exactImageInput(req *imagecontract.ImageEditRequest) (string, error) {
 	contentType := strings.TrimSpace(req.ImageContentType)
 	if contentType == "" {
 		contentType = http.DetectContentType(req.Image)

@@ -14,7 +14,7 @@ Keep shared contracts provider-neutral; preserve routing, identity, governance, 
 
 ### Contract package
 
-[Current shared contracts](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/contracts.go) in `internal/ai` cover common image and usage types. The [current adapter import guard](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/import_boundary_test.go) protects the separation. These are source snapshots, not new test results.
+[Current shared image contracts](../../../../internal/imagecontract/contracts.go) in `internal/imagecontract` cover common image and usage types. The [current adapter import guard](../../../../internal/imagecontract/import_boundary_test.go) protects the separation. The [historical contract snapshot](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/contracts.go) and [historical guard snapshot](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/internal/ai/import_boundary_test.go) remain immutable source evidence, not new test results.
 ### Compatibility boundary
 
 Do not recreate the former OpenAI alias migration cycle or historical ChatCompleter/ListingKit wiring.

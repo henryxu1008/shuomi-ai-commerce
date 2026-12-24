@@ -8,7 +8,7 @@ Owned external adapters:
 - GRSAI image providers
 - S3
 - remote image HTTP
-- Playwright
+- Playwright-powered acquisition adapters under `acquisition/a1688/browser` and `acquisition/amazon`; the separate `internal/batchcapture` command flow owns its browser use. There is no standalone Playwright adapter package.
 - marketplace API clients
 - crawler adapters
 - ZITADEL

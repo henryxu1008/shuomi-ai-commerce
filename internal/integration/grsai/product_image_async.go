@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 )
 
 const (
@@ -97,7 +97,7 @@ func (c *Client) StartAuthorizedProductImage(ctx context.Context, authorize func
 	defer release()
 	images := make([]string, len(sources))
 	for i, source := range sources {
-		images[i], err = exactImageInput(&ai.ImageEditRequest{Image: source, ImageContentType: mediaTypes[i]})
+		images[i], err = exactImageInput(&imagecontract.ImageEditRequest{Image: source, ImageContentType: mediaTypes[i]})
 		if err != nil {
 			return "", ErrProductImagePreflight
 		}

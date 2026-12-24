@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	ac "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 	"github.com/stretchr/testify/require"
@@ -184,8 +184,8 @@ func TestPresetAbilityTokenChargeSurvivesCancellation(t *testing.T) {
 		body := `{"model":"test-image","data":[{"size":"1024x1024","b64_json":"bad!"}],"usage":{"generated_images":1,"input_tokens":10,"output_tokens":52,"total_tokens":62,"input_tokens_details":{"text_tokens":10,"image_tokens":0},"output_tokens_details":{"image_tokens":52}}}`
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
-	route := ai.ImageRouteSelection{CredentialReference: m.CredentialReference, ConfigurationVersion: m.ConfigurationVersion}
-	req := ai.ImageGenerateRequest{Model: m.Model, Prompt: "probe", N: 2, Quality: "low", Size: "1024x1024"}
+	route := imagecontract.ImageRouteSelection{CredentialReference: m.CredentialReference, ConfigurationVersion: m.ConfigurationVersion}
+	req := imagecontract.ImageGenerateRequest{Model: m.Model, Prompt: "probe", N: 2, Quality: "low", Size: "1024x1024"}
 	_, err := c.GenerateImageWithRoute(ctx, &req, route)
 	require.ErrorIs(t, err, errPresetImagePreflight)
 	require.Zero(t, calls)

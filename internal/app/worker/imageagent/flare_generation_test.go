@@ -8,12 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	temporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	"github.com/stretchr/testify/require"
 	"image"
@@ -209,8 +209,8 @@ func TestFlareArtworkBase64UsesOriginalProvenanceAndNoURLDownload(t *testing.T) 
 	require.NoError(t, err)
 	require.NotNil(t, recovered.Manifest.Assets[0].Artwork)
 	require.Empty(t, recovered.Manifest.Assets[0].SourceAssetID)
-	creator := artworkCreator{model: aicapability.FlareImageModel, quality: "auto", generate: func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error) {
-		return &ai.ImageResponse{Data: []ai.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(pixels.Bytes())}}, UpstreamJobID: "artwork-result"}, nil
+	creator := artworkCreator{model: aicapability.FlareImageModel, quality: "auto", generate: func(context.Context, *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error) {
+		return &imagecontract.ImageResponse{Data: []imagecontract.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(pixels.Bytes())}}, UpstreamJobID: "artwork-result"}, nil
 	}, fetch: func(context.Context, string) ([]byte, error) {
 		t.Fatal("base64 must not cause URL fetching")
 		return nil, nil

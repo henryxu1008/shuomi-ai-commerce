@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,8 +32,8 @@ func successBody() string {
 func fixtureConfig(transport http.RoundTripper) Config {
 	return Config{Model: Model, BaseURL: "https://workspace-1.cn-beijing.maas.aliyuncs.com", APIKey: "fixture-only", CredentialReference: "db:1:1:image_gpt_image_2", ConfigurationVersion: "config-1", Timeout: time.Minute, HTTPClient: &http.Client{Transport: transport}}
 }
-func fixtureRoute() ai.ImageRouteSelection {
-	return ai.ImageRouteSelection{CredentialReference: "db:1:1:image_gpt_image_2", ConfigurationVersion: "config-1"}
+func fixtureRoute() imagecontract.ImageRouteSelection {
+	return imagecontract.ImageRouteSelection{CredentialReference: "db:1:1:image_gpt_image_2", ConfigurationVersion: "config-1"}
 }
 
 func TestQwenImageEditSendsFrozenBytesOnceAndObservesBeforeReturning(t *testing.T) {
@@ -85,7 +85,7 @@ func testQwenImageEditSendsFrozenBytes(t *testing.T, model string) {
 		return nil
 	})
 	require.NoError(t, err)
-	r, err := c.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: model, Prompt: "preserve exact product and method", Image: sourcePNG(t), ImageContentType: "image/png", N: 1}, fixtureRoute())
+	r, err := c.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: model, Prompt: "preserve exact product and method", Image: sourcePNG(t), ImageContentType: "image/png", N: 1}, fixtureRoute())
 	require.NoError(t, err)
 	require.Len(t, r.Data, 1)
 	require.Equal(t, 1, count)
@@ -102,7 +102,7 @@ func TestQwenUnknownAndContradictoryResultsNeverObserveOrRetry(t *testing.T) {
 				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 			})), func(context.Context, Observation) error { observed++; return nil })
 			require.NoError(t, err)
-			_, err = c.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: Model, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
+			_, err = c.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: Model, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
 			require.Error(t, err)
 			require.Equal(t, 1, calls)
 			require.Zero(t, observed)
@@ -130,9 +130,9 @@ func TestQwenModelAdmissionRejectsMissingUnknownAndCrossModelBeforeHTTP(t *testi
 		if model == Model {
 			other = ModelPro
 		}
-		_, err = c.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: other, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
+		_, err = c.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: other, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}, fixtureRoute())
 		require.Error(t, err)
-		_, err = c.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: other, Prompt: "exact"}, fixtureRoute())
+		_, err = c.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: other, Prompt: "exact"}, fixtureRoute())
 		require.Error(t, err)
 	}
 	require.Zero(t, calls)
@@ -148,12 +148,12 @@ func TestQwenRejectsWrongRegionRouteOrOversizedReferencesBeforeHTTP(t *testing.T
 	calls := 0
 	c, err := NewClient(fixtureConfig(imageTransport(func(*http.Request) (*http.Response, error) { calls++; panic("must not dispatch") })), func(context.Context, Observation) error { return nil })
 	require.NoError(t, err)
-	request := &ai.ImageEditRequest{Model: Model, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}
+	request := &imagecontract.ImageEditRequest{Model: Model, Prompt: "exact", Image: sourcePNG(t), ImageContentType: "image/png"}
 	route := fixtureRoute()
 	route.CredentialReference = "foreign"
 	_, err = c.EditImageWithRoute(context.Background(), request, route)
 	require.Error(t, err)
-	request.ReferenceImages = []ai.ImageInlineReference{{Bytes: sourcePNG(t), MediaType: "image/png"}, {Bytes: sourcePNG(t), MediaType: "image/png"}, {Bytes: sourcePNG(t), MediaType: "image/png"}}
+	request.ReferenceImages = []imagecontract.ImageInlineReference{{Bytes: sourcePNG(t), MediaType: "image/png"}, {Bytes: sourcePNG(t), MediaType: "image/png"}, {Bytes: sourcePNG(t), MediaType: "image/png"}}
 	_, err = c.EditImageWithRoute(context.Background(), request, fixtureRoute())
 	require.Error(t, err)
 	require.Zero(t, calls)

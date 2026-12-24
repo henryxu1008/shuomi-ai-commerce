@@ -317,7 +317,7 @@ func TestPhase3ListingKitImageWorkflowBoundaryAllowsImageAgentStudioScene(t *tes
 
 func TestListingKitImageDependencyOwnershipAllowsNeutralPortsAndApprovedAdapters(t *testing.T) {
 	sources := []listingKitImageBoundarySource{
-		{path: "internal/listingkit/httpapi/chat.go", text: "package httpapi\nimport _ \"github.com/henryxu1008/shuomi-ai-commerce/internal/ai\""},
+		{path: "internal/listingkit/httpapi/chat.go", text: "package httpapi\nimport _ \"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract\""},
 		{path: "internal/listingkit/approved_assets.go", text: "package listingkit\nimport _ \"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset\""},
 		{path: "internal/listingkit/product_snapshot.go", text: "package listingkit\nimport _ \"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/canonical\""},
 		{path: "internal/listingkit/httpapi/repositories.go", text: "package httpapi\nimport _ \"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset\""},

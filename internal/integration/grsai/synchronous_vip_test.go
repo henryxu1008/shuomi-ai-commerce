@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/require"
 )
 
@@ -32,10 +32,10 @@ func TestVIPSingleDispatchUsesMediumAndRejectsWrongQuality(t *testing.T) {
 			observer := func(context.Context, GenerationObservation) error { observations++; return nil }
 			call := func(quality string) error {
 				if artwork {
-					_, err := client.GenerateImageOnce(context.Background(), &ai.ImageGenerateRequest{Model: "gpt-image-2-vip", Prompt: "approved copy", Size: "1024x1024", Quality: quality, N: 1}, observer)
+					_, err := client.GenerateImageOnce(context.Background(), &imagecontract.ImageGenerateRequest{Model: "gpt-image-2-vip", Prompt: "approved copy", Size: "1024x1024", Quality: quality, N: 1}, observer)
 					return err
 				}
-				_, err := client.EditImageOnce(context.Background(), &ai.ImageEditRequest{Model: "gpt-image-2-vip", Prompt: "approved copy", Image: []byte("exact reference"), ImageContentType: "image/png", Size: "1024x1024", Quality: quality, N: 1}, observer)
+				_, err := client.EditImageOnce(context.Background(), &imagecontract.ImageEditRequest{Model: "gpt-image-2-vip", Prompt: "approved copy", Image: []byte("exact reference"), ImageContentType: "image/png", Size: "1024x1024", Quality: quality, N: 1}, observer)
 				return err
 			}
 			require.NoError(t, call("medium"))
