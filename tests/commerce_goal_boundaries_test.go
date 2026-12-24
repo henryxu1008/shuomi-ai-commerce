@@ -24,6 +24,8 @@ func commerceImportAllowed(pkg, imp string) bool {
 			(pkg == "agent" && target == "product/review/proposal") // existing persisted contract
 	case importMatchesPrefix(pkg, "app/commercegoal"):
 		return !importMatchesPrefix(imp, commerceInternal+"app/httpapi")
+	case importMatchesPrefix(pkg, "integration"):
+		return !importMatchesPrefix(imp, commerceInternal+"app/commercegoal")
 	}
 	return true
 }
@@ -242,6 +244,10 @@ func TestCommerceGoalBoundaryFixtures(t *testing.T) {
 		{"not an imported selector", "app/httpapi", strconv.Quote(ei), "var _ = einoruntime.Config{}; func f(einoruntime example){ einoruntime.New() }", false},
 		{"no reverse root", "app/commercegoal", strconv.Quote(module + "app/httpapi"), "", true},
 		{"no reverse nested", "app/commercegoal/next", strconv.Quote(module + "app/httpapi/next"), "", true},
+		{"no adapter to app root", "integration", "c " + strconv.Quote(cg), "func dispatch(){ c.Start() }", true},
+		{"no adapter to app child", "integration/newadapter", strconv.Quote(cg + "/next"), "", true},
+		{"no child adapter to app root", "integration/newadapter", "c " + strconv.Quote(cg), "func dispatch(){ c.Start() }", true},
+		{"adapter may reuse runtime", "integration/newadapter", strconv.Quote(ei), "func bind(){ einoruntime.New() }", false},
 		{"old proposal root only", "agent", strconv.Quote(module + "product/review/proposal"), "", false},
 		{"no copied exception", "agent/next", strconv.Quote(module + "product/review/proposal"), "", true},
 		{"no domain import", "agent", strconv.Quote(module + "product/research"), "", true},
