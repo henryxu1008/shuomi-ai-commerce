@@ -33,6 +33,9 @@ func ValidOwnedTextUsageMapping(version string) bool {
 // ModelProfile is a non-secret, immutable use-time snapshot of the approved
 // organization route and all limits that affect dispatch or settlement.
 type ModelProfile struct {
+	// Separately attested support for the structured commerce action format.
+	// An ordinary plain-text verification is never promoted to such evidence.
+	CommerceDecisionEvidence     string                 `json:",omitempty"`
 	OwnedTextEvidence            string                 `json:",omitempty"`
 	OwnedTextSnapshot            string                 `json:",omitempty"`
 	OwnedInferenceDigest         string                 `json:",omitempty"`
@@ -91,6 +94,11 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
+	if p.CommerceDecisionEvidence != "" || p.PromptVersion == CommerceDecisionPrompt || p.OutputSchemaVersion == CommerceDecisionSchema {
+		if !p.CommerceDecisionShape() {
+			return ErrTextProfile
+		}
+	}
 	if p.AdapterPolicyVersion == SharedChatVisionPolicy {
 		if !p.sharedChatVisionShape() {
 			return ErrTextProfile
@@ -217,6 +225,15 @@ func (p ModelProfile) CostFor(promptTokens, completionTokens int64) (int64, erro
 	return p.textReferenceCost(promptTokens, completionTokens)
 }
 
+// CommerceObservedReferenceCost accounts actual trusted usage, including a provider
+// overrun. It is a runtime reference cost, never the amount debited to a customer.
+func (p ModelProfile) CommerceObservedReferenceCost(in, out int64) (int64, error) {
+	if !p.CommerceDecisionShape() || p.BillingMode != ModelPlatformPoints || in > 1<<30 || out > 1<<30 {
+		return 0, ErrTextProfile
+	}
+	return p.textReferenceCost(in, out)
+}
+
 func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (int64, error) {
 	if promptTokens < 0 || completionTokens < 0 || p.InputMicrosPerMillion <= 0 || p.OutputMicrosPerMillion <= 0 {
 		return 0, ErrTextProfile
@@ -235,6 +252,7 @@ func (p ModelProfile) textReferenceCost(promptTokens, completionTokens int64) (i
 }
 
 type TextInputIdentity struct {
+	CommerceTaskBudget *InvocationTaskBudget `json:"-"`
 	// Server-selected provider schema, frozen into the quote and byte bounds.
 	DecisionFormat      string `json:"-"`
 	ModelPurpose        string `json:",omitempty"`
@@ -298,6 +316,74 @@ func (q TextQuote) ObservedReferenceCost(p ModelProfile, promptTokens, completio
 		return 0, ErrTextProfile
 	}
 	return p.textReferenceCost(promptTokens, completionTokens)
+}
+
+const (
+	CommerceDecisionPrompt = "commerce-goal-decision-v1"
+	CommerceDecisionSchema = "commerce-goal-action-envelope-v1"
+	CommerceDecisionFormat = `{"format":{"type":"json_schema","name":"commerce_action_v1","strict":true,"schema":{"type":"object","properties":{"action":{"anyOf":[{"type":"object","properties":{"kind":{"type":"string","enum":["tool"]},"tool":{"type":"object","properties":{"id":{"type":"string"},"version":{"type":"string"}},"required":["id","version"],"additionalProperties":false},"from":{"anyOf":[{"type":"object","properties":{"callId":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}}},"required":["callId","refs"],"additionalProperties":false},{"type":"null"}]}},"required":["kind","tool","from"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","enum":["propose"]},"text":{"type":"string"},"sources":{"type":"array","items":{"type":"object","properties":{"callId":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}}},"required":["callId","refs"],"additionalProperties":false}}},"required":["kind","text","sources"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","enum":["interrupt"]},"reason":{"type":"string"}},"required":["kind","reason"],"additionalProperties":false}]}},"required":["action"],"additionalProperties":false}}}`
+)
+
+func (p ModelProfile) CommerceDecisionShape() bool {
+	return p.PromptVersion == CommerceDecisionPrompt && p.OutputSchemaVersion == CommerceDecisionSchema &&
+		validTextDigest(p.CommerceDecisionEvidence) && p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
+		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
+		p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096 &&
+		(p.PlatformOpenAIShape() || p.ownedTextShape())
+}
+
+// This is not an allocation of one ordinary Chat grant per round. The owner
+// binds one original task ceiling across every invocation; the existing points
+// ledger accounts the actual round once. The model never supplies these facts.
+func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
+	p, b := i.Profile, i.CommerceTaskBudget
+	if i.Operation != OperationCommerceGoalDecision || !p.CommerceDecisionShape() || p.Validate() != nil || b == nil ||
+		!validTextDigest(b.Qualification) || !validTextFact(i.AgentRunID, 128) || !validTextFact(i.OrganizationID, 128) ||
+		!validTextFact(i.ActorID, 128) || !validTextFact(i.MemberID, 128) || i.BusinessTaskID != "" || i.ModelPurpose != "" ||
+		i.DecisionFormat != "" || i.EstimateApproval != "" || i.TaskBinding != "" || i.Budget != (TextBudgetRequest{}) || i.TaskBudget != (TextTaskBudget{}) ||
+		i.ChatTextSkill || i.ChatPlainReply || i.DirectImagePlanning || i.ProductPlanning || i.ChatProjectStep || i.ChatGeneralProduct || i.ChatGeneralProductFacts ||
+		i.PlainHistory != nil || i.Image != nil || i.Images != nil || i.ImageContents != nil || i.ImageContent != nil || i.Prompt == "" ||
+		i.System == "" || !utf8.ValidString(i.System) || !utf8.ValidString(i.Prompt) {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	pd, _ := p.Digest()
+	// A fixed upper bound includes JSON escaping, the strict response schema,
+	// and SDK framing. Exact outgoing wire is independently bounded at handoff.
+	wire, err := json.Marshal(struct {
+		Org, Actor, Member, Run, Profile, System, Input string
+		Format                                          json.RawMessage
+		Grant                                           InvocationTaskBudget
+	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(CommerceDecisionFormat), *b})
+	if err != nil {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	wireBound := int64(len(wire) + 1024)
+	if wireBound > int64(p.MaximumInputBytes) || wireBound > p.MaximumPromptTokens {
+		return TextQuote{}, ErrTextInputLimit
+	}
+	// Use the frozen route's *hard* input/output token ceilings, not a
+	// character-count estimate, to test eligibility for the next round. This
+	// computes a ceiling only; no customer funds are reserved or released.
+	eff := EffectiveTextBudget{ContextInputTokens: p.MaximumPromptTokens, BillableInputTokens: p.MaximumPromptTokens, OutputTokens: p.MaximumCompletionTokens, WireBytes: wireBound}
+	hash := sha256.Sum256(wire)
+	q := TextQuote{ProfileDigest: pd, InputHash: hex.EncodeToString(hash[:]), BillingMode: p.BillingMode, Currency: p.Currency, MaximumTokens: p.MaximumPromptTokens + p.MaximumCompletionTokens}
+	if p.BillingMode == ModelPlatformPoints {
+		if !p.PlatformOpenAIText() || b.MaxMicropoints <= 0 || p.OfficialTariff.Rates.CachedInputText > p.OfficialTariff.Rates.InputText {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		q.MaximumCostMicros, err = p.MaximumCost()
+		if err != nil {
+			return TextQuote{}, err
+		}
+		eff.MaximumMicropoints, err = p.OfficialTariff.ReserveTextMicropoints(eff.BillableInputTokens, eff.OutputTokens)
+		if err != nil || eff.MaximumMicropoints > b.MaxMicropoints || !p.PlatformTextLimits.Covers(q.MaximumCostMicros, eff.MaximumMicropoints) {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+	} else if p.BillingMode != ModelUsageOnly || b.MaxMicropoints != 0 {
+		return TextQuote{}, ErrTextEnvelope
+	}
+	q.EffectiveBudget = eff
+	return q, nil
 }
 
 const OwnedDecisionPolicy = "openai-mini-owned-decision-v1"
@@ -374,6 +460,10 @@ func (input TextInputIdentity) PlainReplyPurpose() bool {
 // QuoteText is side-effect-free. A byte-level upper bound includes a fixed
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
+	if input.Operation == OperationCommerceGoalDecision || input.CommerceTaskBudget != nil || input.Profile.CommerceDecisionEvidence != "" ||
+		input.Profile.PromptVersion == CommerceDecisionPrompt || input.Profile.OutputSchemaVersion == CommerceDecisionSchema {
+		return quoteCommerceDecision(input)
+	}
 	if input.PlainHistory != nil && !input.ChatPlainReply || len(input.PlainHistory) > PlainReplyHistoryLimit {
 		return TextQuote{}, ErrTextEnvelope
 	}

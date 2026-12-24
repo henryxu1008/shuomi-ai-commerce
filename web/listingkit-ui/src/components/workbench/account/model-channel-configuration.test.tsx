@@ -2068,3 +2068,16 @@ it("confirms replacing a former POD choice only on an explicit generation save",
  expect(writes).toEqual([{purpose,expectedMemberId:"member",expectedRevision:"r1",clear:true,reference:null,confirmArtwork:true}]);
  client.clear();
 });
+
+it("keeps two qualified goal models selectable and explains why the third cannot be used",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
+ const first={...a,model:"Synthetic-A",source:"enterprise",billingMode:"usage_only"},second={...b,model:"Synthetic-B",source:"enterprise",billingMode:"usage_only"};
+ const row={purpose,category:"text",specified:false,current:{...first,quote:undefined},default:{...first,quote:undefined}};
+ const unqualified={...b,reference:{id:"pm-no-proof",version:"v1"},model:"Synthetic-C",quote:undefined,ready:false,reason:"MODEL_EVIDENCE_MISSING"};
+ const fetch=vi.fn(async(url:string)=>Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[first,second,unqualified]:[]}}));
+ vi.stubGlobal("fetch",fetch);render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"设置经营任务"}));const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/^渠道甲.*Synthetic-A/})).toBeEnabled();expect(dialog.getByRole("radio",{name:/Synthetic-B/})).toBeEnabled();
+ const third=dialog.getByRole("radio",{name:/Synthetic-C/});expect(third).toBeDisabled();expect(dialog.getByText("该型号尚未核实能按经营目标选择工具。")).toBeVisible();
+ await user.click(third);expect(dialog.getByRole("button",{name:"保存选择"})).toBeDisabled();client.clear();
+});

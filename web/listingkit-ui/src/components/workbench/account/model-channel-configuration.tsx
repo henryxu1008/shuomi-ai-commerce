@@ -83,6 +83,7 @@ const operationLabels:Record<string,string>={
  "product.own.intake.generate":"自有商品录入",
  aiworkbench_chat_image_question:"Chat 图片提问",
  "product.research.decision":"市场调研",
+ "commerce.goal.decision":"经营任务",
  "product.selection.decision":"商品选品",
  "shop.operations-diagnosis.decision":"店铺诊断",
  "listing.materials.decision":"刊登资料",
@@ -824,7 +825,7 @@ type PurposeRow = z.infer<typeof currentModelPurposes>["view"]["rows"][number];
 const purposeGroups = [
  {label:"对话与任务", items:["aiworkbench_chat_plan","aiworkbench_chat_intent","product_agent_decision","aiworkbench_store_route","aiworkbench_project_plan"]},
  {label:"商品文案", items:["product.title","product.content.default","product.content.title","product.content.selling_points","product.content.description","product.content.seo_keywords","product.content.decision"]},
- {label:"经营与刊登",items:["product.research.decision","product.selection.decision","shop.operations-diagnosis.decision","listing.materials.decision"]},
+ {label:"经营与刊登",items:["commerce.goal.decision","product.research.decision","product.selection.decision","shop.operations-diagnosis.decision","listing.materials.decision"]},
  {label:"技能",items:["aiworkbench_skill_authoring"]},
  {label:"图片处理",items:[...generationPurposes,"product.image.manual"]},
  {label:"图片理解",items:["aiworkbench_chat_image_question","product.image.analysis","product.own.intake.generate"]},
@@ -849,6 +850,7 @@ const purposeHelp:Record<string,string>={
  "product.content.description":"撰写商品详情文案",
  "product.content.seo_keywords":"整理商品的搜索关键词",
  "product.research.decision":"分析市场资料与竞争情况",
+ "commerce.goal.decision":"在聊天中按经营目标查证资料并提出建议",
  "product.selection.decision":"比较候选商品与选品依据",
  "shop.operations-diagnosis.decision":"分析店铺表现并提出建议",
  "listing.materials.decision":"整理目标平台所需的商品资料",
@@ -906,7 +908,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const view=query.data?.view,offer=options.data?.view,row=offer?.rows[0];
  const blocked=disabled||command.blocked||query.isFetching||query.isError||!member;
  const stale=!!editing&&(editing.revision!==view?.revision||!!offer&&(offer.revision!==editing.revision||
-  offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.quote===choice.quote&&
+  offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.ready&&!!o.quote&&o.quote===choice.quote&&
    o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version&&o.source===choice.source&&o.billingMode===choice.billingMode&&
    o.plainChatReady===choice.plainChatReady));
  const visible=offer?.options.filter(o=>matchesSearch(search,o.model,modelChannelLabel(o.channel,o.channelName)))??[];
@@ -1076,8 +1078,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
          const selected=choice===undefined&&row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation?row.current:choice;
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
-           onChange={()=>setChoice(option)}/>
-          <span><ChoiceDetails option={option} purpose={row.purpose}/>{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
+           disabled={!option.ready||!option.quote} onChange={()=>setChoice(option)}/>
+          <span><ChoiceDetails option={option} purpose={row.purpose}/>{!option.ready&&<small>{row.purpose==="commerce.goal.decision"&&option.reason==="MODEL_EVIDENCE_MISSING"?"该型号尚未核实能按经营目标选择工具。":explanation[option.reason??""]??"暂不可选，请核对该用途的使用条件。"}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
            {plainChat&&row.purpose===chatPlan&&<small>{option.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}</span>
          </label>;
         }}/>

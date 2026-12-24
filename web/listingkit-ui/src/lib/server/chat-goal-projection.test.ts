@@ -1,4 +1,5 @@
 import {beforeEach,expect,it,vi} from "vitest";
+import {plainReplyEventStream} from "@/lib/contracts/plain-reply-stream";
 import {buildWorkbenchBrowserResponse,buildWorkbenchUpstreamRequest} from "./workbench-proxy";
 
 const id="98000000-1111-4111-8111-000000000001",key="98000000-1111-4111-8111-000000000002";
@@ -6,8 +7,11 @@ const input={content:"用现有资料判断美国 Shopify 收纳用品还有哪�
 beforeEach(()=>vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost"));
 it("keeps a natural-language goal on the ordinary message boundary without allowing browser-owned fields or dispatch tools",async()=>{
  const path=["chat","conversations",id,"messages"],send=(body:object)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+path.join("/"),{
-  method:"POST",headers:{cookie:"shuomi_effective_organization=org-a",Origin:"http://localhost","X-Expected-Organization-ID":"org-a","X-Expected-User-ID":"actor-a","Idempotency-Key":key,"Content-Type":"application/json"},body:JSON.stringify(body)
+  method:"POST",headers:{cookie:"shuomi_effective_organization=org-a",Origin:"http://localhost","X-Expected-Organization-ID":"org-a","X-Expected-User-ID":"actor-a","Idempotency-Key":key,"Content-Type":"application/json",Accept:plainReplyEventStream},body:JSON.stringify(body)
  }),path,"service-token","actor-a");
+ const approved={...input,commerceGoalApproval:"a".repeat(64)};const priced=await send(approved);expect(priced).not.toBeInstanceOf(Response);
+ if(!(priced instanceof Response)){expect(JSON.parse(String(priced.init.body))).toEqual(approved);expect(new Headers(priced.init.headers).get("Accept")).not.toBe(plainReplyEventStream);}
+ for(const patch of [{billingMode:"usage_only"},{model:"b"},{maxMicropoints:"1"},{commerceGoalApproval:"A".repeat(64)},{plainReply:"chat-plain-reply-v1"}])expect(await send({...approved,...patch})).toBeInstanceOf(Response);
  const request=await send(input);expect(request).not.toBeInstanceOf(Response);
  if(!(request instanceof Response)){expect(JSON.parse(String(request.init.body))).toEqual(input);expect(new Headers(request.init.headers).get("Idempotency-Key")).toBe(key);}
  for(const extra of [{projectId:id},{itemId:id},{actorId:id},{organizationId:id},{memberId:id},{tool:"list_sources"},{evidence:[id]}])expect(await send({...input,...extra})).toBeInstanceOf(Response);
@@ -37,4 +41,21 @@ it.each([{Author:"USER"},{kind:"TEXT"},{Content:"旧权限读到的正文"},{tur
 it.each([{scopeUnavailable:true},{conversation:{...conversation,ID:key}},{conversation:{...conversation,Scope:{...owner,ActorID:"other"}}},
  {conversation:{...conversation,Scope:{...owner,OrganizationID:"other"}}}])("never delivers protected evidence for a different root or unavailable scope",async patch=>{
  const r=await read([verified],patch);expect(r.status).toBe(502);expect(await r.text()).not.toContain(verified.commerceGoal.text);
+});
+
+const offer={revision:"e".repeat(64),model:"Model One",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:5};
+const usage={billingMode:"platform_points",maxMicropoints:"2000000",settledMicropoints:"10000",modelCalls:3,state:"settled"};
+const user={...ref,Author:"USER",kind:"TEXT",Content:"原经营问题",commerceGoalUsage:usage};
+it("retains the validated server quote and original task amounts (the ordinary route is independent)",async()=>{
+ for(const ordinary of [false,true]){
+  const response=await read([user],{plainReplyAvailable:ordinary,commerceGoalOffer:offer});expect(response.status).toBe(200);
+  const body=await response.json();expect(body.commerceGoalOffer).toEqual(offer);expect(body.messages[0].commerceGoalUsage).toEqual(usage);
+ }
+ const response=await read([],{plainReplyAvailable:true,commerceGoalUnavailable:true});expect((await response.json()).commerceGoalUnavailable).toBe(true);
+});
+it.each([{revision:"y".repeat(64)},{maxModelCalls:9},{maxMicropoints:"9223372036854775808"},{billingMode:"usage_only"},{providerKey:"private"}])("rejects invalid / mixed goal offer %j",async patch=>{expect((await read([],{commerceGoalOffer:{...offer,...patch}})).status).toBe(502)});
+it.each([{heldMicropoints:"1"},{heldMicropoints:"0"},{state:"not_sent",modelCalls:0},{settledMicropoints:"2000001"},{settledMicropoints:""},{billingMode:"usage_only"},{state:"assumed"},{modelCalls:9}])("rejects malformed original goal amount %j",async patch=>{expect((await read([{...user,commerceGoalUsage:{...usage,...patch}}])).status).toBe(502)});
+it("rejects mixed, cross-scope, or misattributed goal budget",async()=>{
+ for(const [messages,patch] of [[[],{commerceGoalOffer:offer,commerceGoalUnavailable:true}],[[],{commerceGoalOffer:offer,scopeUnavailable:true}],[[],{commerceGoalOffer:offer,conversation:{...conversation,Scope:{...owner,ActorID:"other"}}}],[[{...user,Author:"ASSISTANT"}],{}],[[{...user,ConversationID:key}],{}]] as const)
+  expect((await read([...messages],patch)).status).toBe(502);
 });

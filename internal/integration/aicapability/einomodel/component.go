@@ -61,6 +61,7 @@ var (
 )
 
 type ComponentConfig struct {
+	commerceDecision     bool
 	ProductPlanning      bool
 	ProjectSellingPoints aicapability.Operation
 	ThinkingMode         string
@@ -76,7 +77,7 @@ type ComponentConfig struct {
 // NewComponent always constructs an unbound model instance. Neither callers
 // nor model output may supply Eino model.Option or a tool schema.
 func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient) (model.BaseChatModel, error) {
-	if ctx == nil || guard == nil || guard.Client == nil || cfg.APIKey == "" || cfg.ModelID == "" ||
+	if ctx == nil || guard == nil || guard.Client == nil || cfg.commerceDecision != (guard.cfg.operation == aicapability.OperationCommerceGoalDecision) || cfg.APIKey == "" || cfg.ModelID == "" ||
 		cfg.MaximumOutputTokens < 1 || cfg.MaximumOutputTokens > 65536 ||
 		!ValidAdapterEndpoint(cfg.Adapter, cfg.Endpoint) || cfg.Adapter != guard.cfg.Adapter ||
 		cfg.ProviderID != guard.cfg.ProviderID || cfg.ProductPlanning != guard.cfg.ProductPlanning || cfg.ProjectSellingPoints != guard.cfg.ProjectSellingPoints || cfg.AdapterPolicyVersion != guard.cfg.AdapterPolicyVersion ||

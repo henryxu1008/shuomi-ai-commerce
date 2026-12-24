@@ -159,6 +159,23 @@ func LocalRefs(obs agent.Observation) ([]string, error) {
 	}
 	return refs, nil
 }
+
+// ModelRefs publishes only opaque run-local row/page handles; the caller
+// cannot manufacture a next page by appending a cursor or a database id.
+func ModelRefs(obs agent.Observation) ([]string, error) {
+	o, e := parse(obs)
+	if e != nil {
+		return nil, e
+	}
+	refs := make([]string, 0, len(o.Rows)+1)
+	for _, r := range o.Rows {
+		refs = append(refs, r.Ref)
+	}
+	if o.NextAvailable {
+		refs = append(refs, "next")
+	}
+	return refs, nil
+}
 func ModelOutput(obs agent.Observation) (json.RawMessage, error) {
 	o, e := parse(obs)
 	if e != nil {

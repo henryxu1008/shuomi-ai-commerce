@@ -405,6 +405,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if mode == "own intake" {
 		pointBudget = 30_000_000
 	}
+	if contentFixture != nil && contentFixture.commerceTaskFunds > 0 {
+		pointBudget = contentFixture.commerceTaskFunds
+	}
 	if rehearsal != nil && rehearsal.pilot {
 		pointBudget = 4_000_000_000
 	}
@@ -418,7 +421,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	}
 	platformTitle := contentFixture != nil && contentFixture.setupPlatformTitle != nil
 	ownedRuntime := managedRuntime && !platformRuntime && !platformTitle || ownedDecision
-	if ownedRuntime {
+	if ownedRuntime && !(contentFixture != nil && contentFixture.commerceTaskFunds > 0) {
 		require.NoError(t, f.owner.Exec("UPDATE saas_organization_resource_buckets SET available=0 WHERE organization_id='B' AND resource_type='ai_point'").Error)
 		require.NoError(t, f.owner.Exec("INSERT INTO saas_member_ai_point_months (quantity_unit,organization_id,member_id,month_start,reserved,consumed) VALUES ('ai-micropoint-v1',?,?,?,?,?) ON CONFLICT (organization_id,member_id,month_start) DO UPDATE SET consumed=EXCLUDED.consumed",
 			"B", "member-B-"+fixtureActor, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC), 0, pointBudget).Error)

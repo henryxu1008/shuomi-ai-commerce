@@ -221,6 +221,9 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 			return q, err
 		}
 	}
+	if op == ai.OperationCommerceGoalDecision {
+		return s.qualifyCommerceDecision(ctx, org, q)
+	}
 	capacity := q.TextCapacities[string(op)]
 	profile := q.TextProfiles[string(op)]
 	// General skill drafts use fixed limits. The optional title skill retains
@@ -337,7 +340,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if ref.ID == "" {
 				return nil, nil
 			}
-			k := cacheKey{cat, ref, explicit, s.usesTitleScope(org, key)}
+			k := cacheKey{cat, ref, explicit || key == string(ai.OperationCommerceGoalDecision), s.usesTitleScope(org, key)}
 			base, ok := qualified[k]
 			if !ok {
 				var err error
@@ -442,6 +445,12 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			return result, e
 		}
 		if !q.Ready {
+			// Listed accounts are already tenant-visible. Show why this model cannot be selected,
+			// without an executable quote or identity of a withdrawn publication.
+			if p == string(ai.OperationCommerceGoalDecision) && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
+				option := textOption(q)
+				result.Options = append(result.Options, option)
+			}
 			continue
 		}
 		option := textOption(q)

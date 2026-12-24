@@ -25,6 +25,7 @@ type Config struct {
 	// GoalModelOutput removes server-only resource proofs from the model's
 	// view; they remain intact in the owning run for resolution and rereads.
 	GoalAuthorizeObservations func(context.Context, agent.Binding, []agent.Observation) error
+	GoalModelRefs             func(agent.Observation) ([]string, error)
 	GoalModelOutput           func(agent.Observation) (json.RawMessage, error)
 	ADKSourceTool             commercetool.ToolRef
 	BlockDynamicADKTools      func(agent.Request) bool

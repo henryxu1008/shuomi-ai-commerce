@@ -99,6 +99,10 @@ func modelPointBusinessScope(fact aicapability.InvocationRecord) string {
 		return "chat-plan:" + fact.InvocationID
 	}
 	switch fact.Operation {
+	case aicapability.OperationCommerceGoalDecision:
+		if fact.ValidCommerceGoalBinding() {
+			return "commerce-goal:" + fact.AgentRunID
+		}
 	case aicapability.OperationProductImagePlanning:
 		if fact.AgentRunID == "" && fact.BusinessTaskID != "" && fact.Capability == aicapability.CapabilityProductImageAnalysis {
 			return fact.BusinessTaskID

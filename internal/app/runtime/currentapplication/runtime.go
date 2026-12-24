@@ -1237,6 +1237,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			managed.OwnedImageEvidence = cfg.ModelRoutePricing.OwnedImageEvidence
 		}
 		sharedCatalog := manage.Catalog.(*qualified.SharedCatalog)
+		sharedCatalog.CommerceDecisionEvidence = slices.Clone(cfg.ModelRoutePricing.CommerceDecisionEvidence)
 		if chat := cfg.AIWorkbench; chat != nil && chat.PlainReplyOrganizationID != "" {
 			settings := &d.RegisteredChatSettings{OrganizationID: chat.PlainReplyOrganizationID, Configurable: chat.RegisteredPlainChatEnabled, AllowManualChatCompletions: chat.AllowManualChatCompletions, OfficialResponsesModels: slices.Clone(chat.RegisteredOfficialResponsesModels), Reader: read.Repository, Writer: manage.Repository, Management: credentialManager}
 			if managed := sharedCatalog.Managed; managed != nil {
@@ -1260,6 +1261,8 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			}
 			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {
 				switch op {
+				case aicapability.OperationCommerceGoalDecision:
+					return cfg.AIWorkbench != nil && cfg.AIWorkbench.CommerceDecision != nil && cfg.AIWorkbench.CommerceDecision.Task.OrganizationID == org
 				case aicapability.OperationAIWorkbenchChatImages:
 					w := cfg.AIWorkbench
 					return w != nil && w.Enabled && w.ChatImageStorage != nil && slices.Contains(w.AllowedOrganizationIDs, org)

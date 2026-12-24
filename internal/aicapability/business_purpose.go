@@ -1,5 +1,8 @@
 package aicapability
 
+// OperationCommerceGoalDecision is one configurable business purpose, not one operation per tool or agent.
+const OperationCommerceGoalDecision Operation = "commerce.goal.decision"
+
 // Content fields share a wire operation. Only a verified business selection
 // determines which one of these configuration keys is used.
 const (
@@ -14,7 +17,7 @@ func OperationPurposes(op Operation) []string {
 	switch op {
 	case OperationProductContentDecision:
 		return []string{ContentTitle, ContentDescription, ContentSellingPoints, ContentSEO, ContentCombined}
-	case OperationProductAgentDecision, OperationListingMaterialsDecision, OperationProductResearchDecision,
+	case OperationCommerceGoalDecision, OperationProductAgentDecision, OperationListingMaterialsDecision, OperationProductResearchDecision,
 		OperationProductSelectionDecision, OperationShopDiagnosisDecision, OperationProductImageAnalysis, OperationOwnProductIntake,
 		OperationAIWorkbenchChatPlan, OperationAIWorkbenchStoreRoute, OperationAIWorkbenchChatIntent, OperationAIWorkbenchChatImages,
 		OperationAIWorkbenchSkillAuthoring, OperationAIWorkbenchProjectPlan:

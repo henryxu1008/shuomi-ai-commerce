@@ -35,8 +35,12 @@ type CommerceGoalProfile = aiworkbench.CommerceGoalProfile
 // not the existing one-call plain transcript allocation. Bind must return the
 // governed model for that exact grant. No network model is installed by default.
 type CommerceGoalModels struct {
-	Resolve func(context.Context, agent.ExecutionIdentity, string) (CommerceGoalProfile, bool, error)
-	Bind    func(context.Context, CommerceGoalProfile, []aicapability.PlainReplyTurn) (agent.GovernedModel, error)
+	// Only NewGovernedCommerceGoalModels constructs the transferable, metered route.
+	governed   bool
+	disclosure CommerceGoalDisclosure
+	readUsage  CommerceGoalUsageReader
+	Resolve    func(context.Context, agent.ExecutionIdentity, string) (CommerceGoalProfile, bool, error)
+	Bind       func(context.Context, CommerceGoalProfile, []aicapability.PlainReplyTurn) (agent.GovernedModel, error)
 }
 type commerceGoalApplication struct {
 	models     CommerceGoalModels
@@ -117,13 +121,21 @@ func commerceGoalResearchReader(owner *research.Service, projects researchProjec
 	return &scoped, nil
 }
 
-func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, text string) (aiworkbench.PlanPreparer, bool, error) {
-	if a.commerceGoals == nil {
+func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, bool, error) {
+	text := input.Content
+	approval := input.CommerceGoalApproval
+	if a.commerceGoals == nil || a.commerceGoals.models.governed && approval == "" {
+		if approval != "" {
+			return nil, true, aiworkbench.ErrProposalStale
+		}
 		return nil, false, nil
 	}
 	identity := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 	profile, selected, err := a.commerceGoals.models.Resolve(ctx, identity, c.ID)
 	if err != nil || !selected {
+		if approval != "" {
+			return nil, true, aiworkbench.ErrProposalStale
+		}
 		return nil, selected, err
 	}
 	if !a.goalExecutionAllowed(ctx, scope, member) {
@@ -132,8 +144,11 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 	if !agent.ValidMessageGoalText(text) {
 		return nil, true, aiworkbench.ErrInvalid
 	}
-	if !profile.Valid() {
+	if !profile.Valid() || profile.Qualified() != a.commerceGoals.models.governed {
 		return nil, true, agent.ErrUnavailable
+	}
+	if approval != profile.OfferRevision(identity, c.ID) {
+		return nil, true, aiworkbench.ErrProposalStale
 	}
 	if _, ok := goalProject(&f, profile); !ok {
 		return nil, true, aiworkbench.ErrInvalid
@@ -237,20 +252,32 @@ func hasGoalReads(h []agent.Observation) bool {
 	return false
 }
 func (p goalToolAccess) revalidate(ctx context.Context, b agent.Binding, h []agent.Observation) error {
-	if !hasGoalReads(h) {
-		_, e := p.authority.Authorize(ctx, b)
-		return e
+	if !p.app.commerceGoals.models.governed && !hasGoalReads(h) {
+		_, err := p.authority.Authorize(ctx, b)
+		return err
 	}
 	fresh, e := p.toolCtx(ctx, b)
 	if e != nil {
 		return e
 	}
-	return p.app.commerceGoals.gateway.Revalidate(fresh, b, h)
+	if hasGoalReads(h) {
+		if err := p.app.commerceGoals.gateway.Revalidate(fresh, b, h); err != nil {
+			return err
+		}
+	}
+	if models := p.app.commerceGoals.models; models.governed {
+		if models.disclosure == nil {
+			return agent.ErrUnavailable
+		}
+		id := agent.ExecutionIdentity{OrganizationID: p.authority.command.Scope.OrganizationID, ActorID: p.authority.command.Scope.ActorID, MemberID: p.authority.command.MemberID}
+		return models.disclosure.AuthorizeCommerceGoalDisclosure(fresh, id, p.authority.profile, b, h)
+	}
+	return nil
 }
 
 func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiworkbench.PlanningCommand, h []aiworkbench.Message, profile CommerceGoalProfile) (aiworkbench.PlanTerminal, error) {
 	refusal := aiworkbench.PlanTerminal{}
-	if a.commerceGoals == nil || !a.plainReplyEnabled(c.Scope.OrganizationID) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
+	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || c.WorkScope.CommerceGoalApproval != profile.OfferRevision(agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || !a.plainReplyEnabled(c.Scope.OrganizationID) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
 		return refusal, governed.ErrNotDispatched
 	}
 	last := h[len(h)-1]
@@ -273,12 +300,15 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		return refusal, governed.ErrNotDispatched
 	}
 	models := a.commerceGoals.models
+	if profile.Qualified() {
+		prior = nil // ordinary task consent does not include earlier conversations
+	}
 	model, e := models.Bind(ctx, profile, prior)
 	if e != nil {
 		return refusal, governed.ErrNotDispatched
 	}
 	gateway := goalToolAccess{a, auth}
-	runtime, e := einoruntime.New(einoruntime.Config{Definition: a.commerceGoals.definition, Tools: goalread.Definitions(), Gateway: gateway, Model: model, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: gateway.revalidate, DomainProposalKind: goalresult.Kind, DomainValidator: goalresult.Validator{LocalRefs: goalread.LocalRefs}, Authorizer: auth, Store: a.commerceGoals.store})
+	runtime, e := einoruntime.New(einoruntime.Config{Definition: a.commerceGoals.definition, Tools: goalread.Definitions(), Gateway: gateway, Model: model, GoalModelRefs: goalread.ModelRefs, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: gateway.revalidate, DomainProposalKind: goalresult.Kind, DomainValidator: goalresult.Validator{LocalRefs: goalread.LocalRefs}, Authorizer: auth, Store: a.commerceGoals.store})
 	if e != nil {
 		return refusal, governed.ErrNotDispatched
 	}
@@ -290,6 +320,12 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if e != nil || run.State.Scope != (agent.Scope{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID}) || run.State.Request != request {
 		return refusal, governed.ErrOutcomeUnknown
 	}
+	// This message contains no source facts or guessed charges: the original
+	// Invocation/Resource owners project prior settled calls, if any. Handle
+	// a qualified first-round quote refusal before generic no-dispatch below.
+	if profile.Qualified() && commerceTaskLimited(run.State) {
+		return aiworkbench.PlanTerminal{AssistantText: commerceLimitMessage(run.State), Mode: aiworkbench.PlanClarify}, nil
+	}
 	// A confirmed terminal stop with no dispatch record and no observed work
 	// is different from an uncertain claim, a lost ACK, or any observed call.
 	if run.State.Phase == agent.Stopped && run.State.PendingInvocationID == "" && len(run.State.History) == 0 && run.State.Usage == (agent.Usage{}) {
@@ -298,8 +334,18 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 			return refusal, governed.ErrNotDispatched
 		}
 	}
+	if profile.Qualified() && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopTaskUsageExceeded && run.State.PendingInvocationID == "" {
+		return aiworkbench.PlanTerminal{AssistantText: "模型报告的实际用量超出本轮上限，任务已停止，没有执行本轮建议。", Mode: aiworkbench.PlanClarify}, nil
+	}
+	if profile.Qualified() && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopInvalidOutput && run.State.PendingInvocationID == "" && len(run.State.History) > 0 {
+		last := run.State.History[len(run.State.History)-1]
+		if last.InvocationID != "" && !last.NotDispatched && last.ObservedUsage != nil && last.ObservedUsage.Known {
+			return refusal, agent.ErrModelInvalidOutput
+		}
+	}
+	question, asks := commerceGoalQuestion(profile, run.State)
 	result, valid := goalresult.FromRecord(run)
-	if !valid {
+	if !valid && !asks {
 		return refusal, governed.ErrOutcomeUnknown
 	}
 	if e := gateway.revalidate(ctx, b, run.State.History); e != nil {
@@ -308,10 +354,26 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if hasGoalReads(run.State.History) {
 		return aiworkbench.PlanTerminal{AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true, Mode: aiworkbench.PlanClarify}, nil
 	}
+	if asks {
+		return aiworkbench.PlanTerminal{AssistantText: question, Mode: aiworkbench.PlanClarify}, nil
+	}
 	if strings.ContainsRune(result.Text, 0) || result.ListingSuggested && result.RevisionHint != "" || result.RevisionHint != "" && !slices.Contains(aiworkbench.PlainRevisionHints(), result.RevisionHint) {
 		return refusal, governed.ErrOutcomeUnknown
 	}
 	return aiworkbench.PlanTerminal{AssistantText: result.Text, Mode: aiworkbench.PlanClarify, ListingSuggested: result.ListingSuggested, RevisionHint: result.RevisionHint}, nil
+}
+
+// A valid, metered interruption asks the user a question. Reading it never
+// resumes the run. Once a tool was read, its wording is source-dependent too.
+func commerceGoalQuestion(p CommerceGoalProfile, s agent.State) (string, bool) {
+	if !p.Qualified() || s.Phase != agent.Interrupted || s.PendingInvocationID != "" || s.StopReason != "" || len(s.Unresolved) != 1 || len(s.Unresolved[0]) > 512 || !agent.ValidMessageGoalText(s.Unresolved[0]) || len(s.History) == 0 {
+		return "", false
+	}
+	o := s.History[len(s.History)-1]
+	if o.Step < 1 || o.InvocationID != agent.StepCallID(s.RunID, o.Step) || o.CallID != o.InvocationID || o.NotDispatched || o.ObservedUsage == nil || !o.ObservedUsage.Known {
+		return "", false
+	}
+	return s.Unresolved[0], true
 }
 
 func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope aiworkbench.Scope, chat, member string, m *projectedWorkbenchMessage) {
@@ -354,13 +416,18 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected || !hasGoalReads(run.State.History) {
 		return
 	}
-	if _, valid := goalresult.FromRecord(run); !valid {
+	question, asks := commerceGoalQuestion(profile, run.State)
+	if _, valid := goalresult.FromRecord(run); !valid && !asks {
 		return
 	}
 	if e = a.commerceGoals.gateway.AuthorizeReadback(fresh, b, run.State.History); e != nil {
 		if errors.Is(e, goalread.ErrHistorical) {
 			m.CommerceGoal = &commerceGoalView{Text: "这条回复引用的经营评估已成为历史记录，不能据此作当前判断。"}
 		}
+		return
+	}
+	if asks {
+		m.CommerceGoal = &commerceGoalView{Text: question}
 		return
 	}
 	text, e := goalresult.DisplayText(run, goalread.DescribeSource)

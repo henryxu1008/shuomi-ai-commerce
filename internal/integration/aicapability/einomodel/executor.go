@@ -42,6 +42,21 @@ type InvocationLedger interface {
 	aicapability.InvocationUsageReservation
 }
 
+// Commerce uses the existing direct-settlement owner. This check only reads
+// the current account and already-claimed original round; it never holds funds.
+type commerceDirectOwner interface {
+	CommerceGoalDirectPrepared() bool
+	CheckCommerceGoalSpend(context.Context, aicapability.InvocationRecord) error
+}
+
+// Both payers require the same original task authorization. Ordinary claims
+// do not carry it and cannot substitute for this atomic owner operation.
+type commerceGoalClaimer interface {
+	ClaimCommerceGoalInvocation(context.Context, aicapability.InvocationRecord, aicapability.InvocationTaskBudget) (bool, error)
+}
+
+var ErrCommerceUsageExceeded = errors.New("observed commerce usage exceeded qualified bounds")
+
 type InvocationTerminalReserver interface {
 	ReserveInvocationTerminal(context.Context, string, string) (context.Context, func(), error)
 }
@@ -311,6 +326,9 @@ func withinPaidTextPurpose(route QualifiedRoute, profile aicapability.ModelProfi
 }
 
 func capabilityFor(operation aicapability.Operation) aicapability.Capability {
+	if operation == aicapability.OperationCommerceGoalDecision {
+		return aicapability.CapabilityAIWorkbenchChatPlanning
+	}
 	if operation == aicapability.OperationProductImageAnalysis || operation == aicapability.OperationProductImagePlanning {
 		return aicapability.CapabilityProductImageAnalysis
 	}
@@ -323,6 +341,13 @@ func capabilityFor(operation aicapability.Operation) aicapability.Capability {
 // Credential/permission readers need finite identity, never the image buffer or
 // a mutable alias to the quote's content description.
 func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextInputIdentity {
+	if input.Operation == aicapability.OperationCommerceGoalDecision {
+		input.System, input.Prompt = "", ""
+		if input.CommerceTaskBudget != nil {
+			b := *input.CommerceTaskBudget
+			input.CommerceTaskBudget = &b
+		}
+	}
 	input.PlainHistory = nil
 	input.ImageContent = nil
 	input.ImageContents = nil
@@ -335,7 +360,7 @@ func admissionMetadata(input aicapability.TextInputIdentity) aicapability.TextIn
 }
 
 func wireSystem(input aicapability.TextInputIdentity) string {
-	if input.Profile.UnifiedEnterpriseText() && !input.ChatPlainReply {
+	if input.Operation != aicapability.OperationCommerceGoalDecision && input.Profile.UnifiedEnterpriseText() && !input.ChatPlainReply {
 		return input.System + aicapability.PlatformTextJSONInstruction
 	}
 	return input.System
@@ -372,7 +397,7 @@ func textRecord(input aicapability.TextInputIdentity, quote aicapability.TextQuo
 	if p.BillingMode == aicapability.ModelUsageOnly {
 		record.RoutingKey = p.ClientName
 		record.PolicyVersion = p.UsageMappingVersion
-	} else if p.SharedChatVision() {
+	} else if p.SharedChatVision() || input.Operation == aicapability.OperationCommerceGoalDecision {
 		record.RoutingKey = p.ClientName
 	}
 	return record
@@ -424,6 +449,13 @@ func (e *Executor) GenerateWithGate(ctx context.Context, input aicapability.Text
 // before resource reservation. Both gates must be bounded and side-effect free.
 func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.TextInputIdentity, expected aicapability.TextQuote,
 	validate func(string) error, beforeReserve func(context.Context) error, beforeSend func(context.Context) (func(), error)) (TextOutput, error) {
+	if input.Operation == aicapability.OperationCommerceGoalDecision {
+		if validate == nil || beforeReserve == nil || beforeSend == nil || input.CommerceTaskBudget == nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+		grant := *input.CommerceTaskBudget
+		input.CommerceTaskBudget = &grant
+	}
 	if (officialPlainResponsesPolicy(input.Profile.AdapterPolicyVersion) || input.Profile.AdapterPolicyVersion == aicapability.SharedChatVisionPolicy) && (validate == nil || beforeReserve == nil || beforeSend == nil) {
 		return TextOutput{}, ErrNotDispatched
 	}
@@ -478,6 +510,34 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if estimated && (quote.ApprovalDigest == "" || input.EstimateApproval != quote.ApprovalDigest) {
 		return TextOutput{}, ErrNotDispatched
 	}
+	commerce := input.Operation == aicapability.OperationCommerceGoalDecision
+	commerceDirect := commerce && input.Profile.BillingMode == aicapability.ModelPlatformPoints
+	var commerceOwner commerceDirectOwner
+	var commerceClaim commerceGoalClaimer
+	if commerce {
+		if e == nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+		var ok bool
+		commerceClaim, ok = e.Ledger.(commerceGoalClaimer)
+		if !ok {
+			return TextOutput{}, ErrNotDispatched
+		}
+	}
+	if commerceDirect {
+		var ok bool
+		commerceOwner, ok = e.Ledger.(commerceDirectOwner)
+		if !ok || !commerceOwner.CommerceGoalDirectPrepared() {
+			return TextOutput{}, ErrNotDispatched
+		}
+	}
+	if commerce {
+		// Recheck the original message's current disclosure before the route
+		// resolver can obtain a credential, and again at the two later gates.
+		if err := beforeReserve(ctx); err != nil {
+			return TextOutput{}, errors.Join(ErrNotDispatched, err)
+		}
+	}
 	if err := CheckDynamicResponsesWire(input, quote); err != nil {
 		return TextOutput{}, ErrNotDispatched
 	}
@@ -509,8 +569,8 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	p := input.Profile
 	usageOnly := p.BillingMode == aicapability.ModelUsageOnly
-	direct := input.DirectImagePlanning
-	if direct && (e.AuthorizeDirectImagePlanning == nil || !p.BailianProductVisionProfile() || estimated) {
+	direct := input.DirectImagePlanning || commerceDirect
+	if input.DirectImagePlanning && (e.AuthorizeDirectImagePlanning == nil || !p.BailianProductVisionProfile() || estimated) {
 		return TextOutput{}, ErrNotDispatched
 	}
 	var sharedClaimer aicapability.SharedPlatformDispatchClaimer
@@ -603,7 +663,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		baseTransport = NewRegisteredChannelTransport()
 	}
 	var sharedAttempted, sharedClaimed, sharedUncertain bool
-	var sharedError error
+	var sharedError, commerceSpendError error
 	currentPayer := func(active context.Context) (aicapability.SharedPlatformSendPolicy, error) {
 		current, err := e.admittedRoute(active, input, quote)
 		if err != nil || !sameRoute(route, current) {
@@ -696,6 +756,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if err != nil || live != payerPolicy || !dispatchContextActive(ctx) || !dispatchContextActive(gateCtx) {
 				return errors.Join(ErrNotDispatched, err)
 			}
+		} else if commerceDirect {
+			commerceSpendError = commerceOwner.CheckCommerceGoalSpend(ctx, record)
+			if commerceSpendError != nil {
+				return commerceSpendError
+			}
 		} else if direct {
 			if err := e.AuthorizeDirectImagePlanning(ctx, record); err != nil {
 				return err
@@ -723,7 +788,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
 	}
-	componentConfig := ComponentConfig{Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
+	componentConfig := ComponentConfig{commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision, Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
 		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}
@@ -733,7 +798,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		return TextOutput{}, ErrNotDispatched
 	}
 	if sharedClaimer == nil {
-		acquired, err := e.Ledger.ClaimInvocation(ctx, record)
+		var acquired bool
+		var err error
+		if commerce {
+			acquired, err = commerceClaim.ClaimCommerceGoalInvocation(ctx, record, *input.CommerceTaskBudget)
+		} else {
+			acquired, err = e.Ledger.ClaimInvocation(ctx, record)
+		}
+		// Only this typed pre-insert denial is definitely not sent. Ambiguous
+		// claims and duplicates continue to be unknown and never resend.
+		if commerce && !acquired && aicapability.CategoryOf(err) == aicapability.ErrorBudgetExceeded && errors.Is(err, aicapability.ErrTextBudgetInsufficient) {
+			return TextOutput{}, errors.Join(ErrNotDispatched, err)
+		}
 
 		if err != nil || !acquired {
 			category := "existing"
@@ -756,7 +832,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			if e.terminal(ctx, record) != nil {
 				return TextOutput{}, ErrOutcomeUnknown
 			}
-			if direct {
+			if direct || commerce {
 				return TextOutput{}, errors.Join(ErrNotDispatched, gateErr)
 			}
 			return TextOutput{}, errors.Join(ErrNotDispatched, ErrNoDispatchReleased)
@@ -819,13 +895,16 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.ErrorCode = "rejected_before_dispatch"
 		record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 		if direct {
-			switch category := aicapability.CategoryOf(errors.Join(admissionErr, generationErr)); category {
+			switch category := aicapability.CategoryOf(errors.Join(commerceSpendError, admissionErr, generationErr)); category {
 			case aicapability.ErrorMemberPointLimit, aicapability.ErrorOrganizationPointBalance:
 				record.ErrorCategory = category
 			}
 		}
 		if e.terminal(writer.ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
+		}
+		if commerce {
+			return TextOutput{}, errors.Join(ErrNotDispatched, commerceSpendError)
 		}
 		if direct {
 			if record.ErrorCategory != "" {
@@ -853,7 +932,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	boundExceeded := output.Usage.PromptTokens > int(record.MaximumPromptTokens) || output.Usage.CompletionTokens > int(record.MaximumCompletionTokens)
 	if !output.Usage.Known || output.Usage.BillableUsage == nil ||
-		!estimated && !direct && boundExceeded ||
+		!estimated && !direct && !commerce && boundExceeded ||
 		errors.Is(generationErr, ErrOutcomeUnknown) || errors.Is(generationErr, ErrUsageUnknown) {
 		category := "outcome_or_usage_unknown"
 		if output.Usage.Known && !estimated && !direct && boundExceeded {
@@ -892,7 +971,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	record.ErrorCategory = aicapability.ErrorStructuredOutputInvalid
 	validErr := generationErr
 	usageExceeded := estimated && quote.Estimate.UsageExceedsCapacity(int64(record.PromptTokens), int64(record.CompletionTokens))
-	if usageExceeded || direct && int64(output.Usage.CompletionTokens) > record.MaximumCompletionTokens {
+	if usageExceeded || commerce && boundExceeded || direct && int64(output.Usage.CompletionTokens) > record.MaximumCompletionTokens {
 		validErr = ErrInvalid
 	}
 	if validErr == nil && validate != nil {
@@ -926,6 +1005,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	record.OutputHash = hex.EncodeToString(sum[:])
 	if e.terminal(writer.ctx, record) != nil {
 		return TextOutput{}, ErrOutcomeUnknown
+	}
+	if commerce && boundExceeded {
+		return output, errors.Join(ErrObservedInvalidSettled, ErrCommerceUsageExceeded)
 	}
 	if validErr != nil {
 		// The terminal invocation and its observed usage are already durable.

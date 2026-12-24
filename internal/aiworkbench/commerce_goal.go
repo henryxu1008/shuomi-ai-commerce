@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	strict "sigs.k8s.io/json"
 )
 
@@ -18,10 +19,17 @@ const CommerceGoalContent = "此回复引用了经营资料。"
 const CommerceGoalMessageKind = "COMMERCE_GOAL_REF"
 
 type CommerceGoalProfile struct {
-	ProjectID string `json:"projectId,omitempty"`
-	RouteID   string
-	Revision  string
-	Limits    agent.Limits
+	// Nonsecret fields are frozen only when the original message accepts a qualified
+	// route. omitzero preserves historical offline profile bytes and input digests.
+	Model              aicapability.ModelProfile `json:"model,omitzero"`
+	Qualification      string                    `json:"qualification,omitempty"`
+	MaxMicropoints     int64                     `json:"maxMicropoints,omitempty"`
+	DisclosureRevision string                    `json:"disclosureRevision,omitempty"`
+	CredentialOwner    string                    `json:"credentialOwner,omitempty"`
+	ProjectID          string                    `json:"projectId,omitempty"`
+	RouteID            string
+	Revision           string
+	Limits             agent.Limits
 }
 
 func (p CommerceGoalProfile) Valid() bool {
@@ -31,7 +39,44 @@ func (p CommerceGoalProfile) Valid() bool {
 			return false
 		}
 	}
+	if p.Qualified() {
+		if !p.Model.CommerceDecisionShape() || p.Model.Validate() != nil || p.Model.RoutingPolicyVersion != p.Revision || !ValidCommerceDigest(p.Qualification) || !agent.ValidID(p.DisclosureRevision) || !agent.ValidID(p.CredentialOwner) || p.MaxMicropoints < 0 ||
+			!(p.Model.BillingMode == aicapability.ModelPlatformPoints && p.MaxMicropoints > 0 && p.Limits.Currency == p.Model.Currency || p.Model.BillingMode == aicapability.ModelUsageOnly && p.MaxMicropoints == 0) {
+			return false
+		}
+	} else if p.Qualification != "" || p.MaxMicropoints != 0 || p.DisclosureRevision != "" || p.CredentialOwner != "" {
+		return false
+	}
 	return agent.ValidID(p.RouteID) && agent.ValidID(p.Revision) && p.Limits.Valid() && p.Limits.Steps <= 16 && p.Limits.ModelCalls <= 8 && p.Limits.Runtime <= 2*time.Minute
+}
+
+func (p CommerceGoalProfile) Qualified() bool { return p.Model != (aicapability.ModelProfile{}) }
+func ValidCommerceDigest(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'f' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// OfferRevision is not a grant or secret. One authenticated POST assents to
+// these exact terms for its original message; its idempotent receipt freezes them.
+func (p CommerceGoalProfile) OfferRevision(id agent.ExecutionIdentity, chat string) string {
+	if !p.Qualified() || !p.Valid() || !agent.ValidID(id.OrganizationID) || !agent.ValidID(id.ActorID) || !agent.ValidID(id.MemberID) || !agent.ValidID(chat) {
+		return ""
+	}
+	h := sha256.New()
+	_ = json.NewEncoder(h).Encode(struct {
+		Purpose      string
+		Identity     agent.ExecutionIdentity
+		Conversation string
+		Profile      CommerceGoalProfile
+	}{"commerce-task-approval-v1", id, chat, p})
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type goalEnvelope struct {

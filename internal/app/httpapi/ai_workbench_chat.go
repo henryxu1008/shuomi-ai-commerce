@@ -218,6 +218,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			a.projectCommerceGoal(ctx, scope, id, identity.EffectiveMemberID, &projected[i])
 		}
 	}
+	a.projectCommerceGoalUsage(ctx, scope, id, identity.EffectiveMemberID, projected)
 	messageListingAvailable := a.projectMessageListings(ctx, scope, conversation, projected)
 	var reviewLinks map[string][]chatContentResult
 	if !verificationConfirmationOnly && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" {
@@ -247,6 +248,8 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	ordinary := a.plainReplyEnabled(scope.OrganizationID) && conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general" && !conversation.Archived && !verificationConfirmationOnly
 	var ready bool
 	var plainProfile aicapability.ModelProfile
+	var goalOffer *commerceGoalOfferView
+	var goalUnavailable bool
 	if ordinary {
 		fresh, _, member, gateErr := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, false)
 		if gateErr == nil && member == identity.EffectiveMemberID {
@@ -257,6 +260,13 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 				profile, selected, resolveErr := a.commerceGoals.models.Resolve(fresh, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
 				goalSelected = selected || resolveErr != nil
 				ready = selected && resolveErr == nil && profile.Valid() && a.goalExecutionAllowed(fresh, scope, member)
+				if a.commerceGoals.models.governed {
+					if ready {
+						goalOffer = commerceOffer(profile, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
+					}
+					goalUnavailable = goalSelected && goalOffer == nil
+					goalSelected = false // ordinary one-call replies are a separate, deliberate choice
+				}
 			}
 			if !goalSelected {
 				var routeErr error
@@ -284,6 +294,11 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	}
 	for {
 		page := gin.H{"plainReplyAvailable": ready, "conversation": conversation, "messages": projected, "proposals": cards, "before": next}
+		if goalOffer != nil {
+			page["commerceGoalOffer"] = goalOffer
+		} else if goalUnavailable {
+			page["commerceGoalUnavailable"] = true
+		}
 		if messageListingAvailable && a.messageListings.goals && !conversation.Archived && !conversation.BusinessScope.TrialQuoteOnly {
 			page["listingGoalAvailable"] = true
 		}

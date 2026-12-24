@@ -194,7 +194,16 @@ func workbenchJSONLimit(c *gin.Context, target any, limit int64) error {
 		if _, present := keys["revisionTaskId"]; present && !acquisitionHTTPUUID(message.RevisionTaskID) {
 			return aiworkbench.ErrInvalid
 		}
-		if _, present := keys["plainReply"]; present && (len(keys) != 2 || message.PlainReply != aiworkbench.PlainReplyVersion || !message.input().ValidSelection()) {
+		_, approval := keys["commerceGoalApproval"]
+		_, plain := keys["plainReply"]
+		expected := 2
+		if approval {
+			if !plain || !aiworkbench.ValidCommerceDigest(message.CommerceGoalApproval) {
+				return aiworkbench.ErrInvalid
+			}
+			expected++
+		}
+		if plain && (len(keys) != expected || keys["content"] == nil || message.PlainReply != aiworkbench.PlainReplyVersion || !message.input().ValidSelection()) {
 			return aiworkbench.ErrInvalid
 		}
 	}
@@ -352,6 +361,7 @@ func workbenchReplyOrError(c *gin.Context, status int, value any, replyErr error
 }
 
 type workbenchMessageBody struct {
+	CommerceGoalApproval          string                           `json:"commerceGoalApproval,omitempty"`
 	ListingGoalMessageID          string                           `json:"listingGoalMessageId,omitempty"`
 	CompleteMissing               bool                             `json:"completeMissing,omitempty"`
 	PlainReply                    string                           `json:"plainReply,omitempty"`
@@ -375,7 +385,7 @@ type workbenchMessageBody struct {
 }
 
 func (b workbenchMessageBody) input() aiworkbench.MessageInput {
-	return aiworkbench.MessageInput{ListingGoalMessageID: b.ListingGoalMessageID, CompleteMissing: b.CompleteMissing, PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
+	return aiworkbench.MessageInput{CommerceGoalApproval: b.CommerceGoalApproval, ListingGoalMessageID: b.ListingGoalMessageID, CompleteMissing: b.CompleteMissing, PlainReply: b.PlainReply, PrepareProductContent: b.PrepareProductContent, RequestedSellingPointsCount: b.RequestedSellingPointsCount, RevisionTaskID: b.RevisionTaskID, RequestedSellingPointPosition: b.RequestedSellingPointPosition, BudgetVersion: b.BudgetVersion, RecentProductHistory: b.RecentProductHistory, UseRecentProjectHistory: b.UseRecentProjectHistory, ShortDescriptionPilot: b.ShortDescriptionPilot, TextSkill: b.TextSkill, TaskSelection: b.TaskSelection, StoreChoice: b.StoreChoice, Content: b.Content, OperationID: b.OperationID,
 		TargetPlatform: b.TargetPlatform, TemplateID: b.TemplateID,
 		TemplateRevision: b.TemplateRevision, KnowledgeBaseID: b.KnowledgeBaseID}
 }

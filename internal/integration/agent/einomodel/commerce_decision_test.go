@@ -1,0 +1,165 @@
+package einomodel
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	"github.com/stretchr/testify/require"
+)
+
+// Replays the boundary output of a round already durably recorded by the
+// SDK (covered separately on loopback). Never constructs a live transport.
+type completedCommerceTestRound struct {
+	usage governed.ObservedUsage
+	err   error
+}
+
+func (m completedCommerceTestRound) GenerateWithGates(ctx context.Context, i ai.TextInputIdentity, q ai.TextQuote, validate func(string) error, check func(context.Context) error, send func(context.Context) (func(), error)) (governed.TextOutput, error) {
+	if err := check(ctx); err != nil {
+		return governed.TextOutput{}, errors.Join(governed.ErrNotDispatched, err)
+	}
+	cleanup, err := send(ctx)
+	if err != nil {
+		return governed.TextOutput{}, errors.Join(governed.ErrNotDispatched, err)
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	return governed.TextOutput{Usage: m.usage}, m.err
+}
+
+// The public projection can be a different domain shape. No full Binding,
+// prior-model token receipt, ledger proof or hidden owner key should appear.
+func TestCommerceDecisionQuotesOnlyPublicProjection(t *testing.T) {
+	id := agent.ExecutionIdentity{OrganizationID: "shop-org", ActorID: "private-user", MemberID: "private-member"}
+	b, e := agent.NewMessageGoalBinding("1715a430-4a84-42a1-8612-a9168ac96311", "255410a2-2b20-4087-aa17-d7212da45701", id.MemberID, "")
+	require.NoError(t, e)
+	conn := ai.ScopedCommandID("uc-", "connection", id.OrganizationID, id.ActorID, "fixture")
+	p := ai.ModelProfile{ProviderID: "openai", ModelID: "owned-example", OwnedTextSnapshot: "owned-example", OwnedTextEvidence: "private-owner-receipt",
+		ConnectionID: conn, ClientName: ai.ScopedCommandID("um-", "owned-model", id.OrganizationID, conn, "owned-example"), CredentialVersion: "private-key-version",
+		EndpointIdentityDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))), RoutingPolicyVersion: "route-version",
+		AdapterKind: "openai-responses", AdapterPolicyVersion: ai.PlatformOpenAITextPolicy, CommerceDecisionEvidence: strings.Repeat("1", 64),
+		UsageMappingVersion: "openai-text-v1", BillingMode: ai.ModelUsageOnly, PromptVersion: ai.CommerceDecisionPrompt, OutputSchemaVersion: ai.CommerceDecisionSchema,
+		MaximumPromptTokens: 32768, MaximumCompletionTokens: 256, MaximumInputBytes: 64 << 10, MaximumOutputBytes: 16 << 10, DeadlineBound: time.Second}
+	profile := aiworkbench.CommerceGoalProfile{Model: p, RouteID: p.ClientName, Revision: p.RoutingPolicyVersion, DisclosureRevision: "disclosure-fixture", CredentialOwner: id.OrganizationID, Qualification: strings.Repeat("2", 64), Limits: agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 80000, CostMicros: 100000, Currency: "USD", Runtime: time.Minute}}
+	bound, e := NewCommerceDecisionModel(new(governed.Executor), id, profile, nil)
+	require.NoError(t, e)
+	model := bound.(*commerceDecisionModel)
+	_, e = NewCommerceDecisionModel(new(governed.Executor), id, profile, []ai.PlainReplyTurn{{User: "different task", Assistant: "sensitive history"}})
+	require.Error(t, e)
+	bad := profile
+	bad.CredentialOwner = "different-enterprise"
+	_, e = NewCommerceDecisionModel(new(governed.Executor), id, bad, nil)
+	require.Error(t, e)
+	ref := commercetool.ToolRef{ID: "ecommerce.item.read", Version: "v1.0.0"}
+	in := agent.ModelInput{AgentRunID: "run", Binding: b, GoalSummary: "What do we know?", GoalTools: []agent.GoalTool{{Ref: ref, Description: "read"}},
+		History:             []agent.Observation{{Step: 1, CallID: "private-inv-123", InvocationID: "private-inv-123"}, {Step: 2, Tool: ref, CallID: "run:step:2", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"publicFact":"synthetic blue"}`)}},
+		GoalObservationRefs: map[string][]string{"run:step:2": {"s1"}}}
+	input, q, _, e := model.prepare(in)
+	require.NoError(t, e)
+	require.True(t, q.MaximumTokens > 0)
+	require.Contains(t, input.Prompt, "synthetic blue")
+	require.Contains(t, input.Prompt, "s1")
+	for _, hidden := range []string{id.OrganizationID, id.ActorID, id.MemberID, b.ContextID, b.MessageGoal.ConversationID, p.CredentialVersion, p.OwnedTextEvidence, p.CommerceDecisionEvidence, model.profile.Qualification, "private-inv-123"} {
+		require.NotContains(t, input.Prompt, hidden)
+	}
+	// A known billed overrun is not an unknown send. Preserve the count and
+	// original invocation, admit no action, and keep enterprise accounting usage-only.
+	model.exec = completedCommerceTestRound{usage: governed.ObservedUsage{Known: true, PromptTokens: 32, CompletionTokens: 270, TotalTokens: 302}, err: errors.Join(governed.ErrObservedInvalidSettled, governed.ErrCommerceUsageExceeded)}
+	in.UpperBound, e = model.Quote(t.Context(), in)
+	require.NoError(t, e)
+	in.InvocationID = agent.StepCallID(in.AgentRunID, 1)
+	round, e := model.Decide(agent.WithMessageGoalDisclosure(t.Context(), func(context.Context) error { return nil }), in)
+	require.ErrorIs(t, e, agent.ErrTaskUsageExceeded)
+	require.True(t, round.Usage.Known)
+	require.Equal(t, int64(302), round.Usage.Tokens)
+	require.Equal(t, in.InvocationID, round.InvocationID)
+	require.True(t, round.Usage.UsageOnly)
+	require.Empty(t, round.Action.Kind)
+	round, e = model.Decide(t.Context(), in)
+	require.ErrorIs(t, e, agent.ErrModelNotDispatched)
+	require.True(t, round.Usage.Known)
+	require.Zero(t, round.Usage.Tokens)
+	// The original account owner's reasons may change the stop reason only
+	// after the executor has proved the round never reached the supplier.
+	for _, tc := range []struct {
+		name                     string
+		category                 ai.ErrorCategory
+		notSent, unknown, budget bool
+	}{
+		{"task-cap", ai.ErrorBudgetExceeded, true, false, true}, {"account-balance", ai.ErrorOrganizationPointBalance, true, false, true},
+		{"member-limit", ai.ErrorMemberPointLimit, true, false, true}, {"other-error", ai.ErrorProviderRejected, true, false, false},
+		{"ambiguous-account-balance", ai.ErrorOrganizationPointBalance, true, true, false}, {"unconfirmed-member-limit", ai.ErrorMemberPointLimit, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var failure error = ai.NewError(tc.category, "fixture", nil)
+			if tc.notSent {
+				failure = errors.Join(governed.ErrNotDispatched, failure)
+			}
+			if tc.unknown {
+				failure = errors.Join(governed.ErrOutcomeUnknown, failure)
+			}
+			copy := *model
+			copy.exec = completedCommerceTestRound{err: failure}
+			result, err := copy.Decide(agent.WithMessageGoalDisclosure(t.Context(), func(context.Context) error { return nil }), in)
+			require.Equal(t, tc.budget, errors.Is(err, agent.ErrTaskBudgetExceeded))
+			require.Equal(t, in.InvocationID, result.InvocationID)
+			require.Equal(t, tc.notSent && !tc.unknown, errors.Is(err, agent.ErrModelNotDispatched))
+			require.Equal(t, tc.notSent && !tc.unknown, result.Usage.Known)
+			require.Zero(t, result.Usage.Tokens)
+			require.Empty(t, result.Action.Kind)
+		})
+	}
+	in.History[1].Output = json.RawMessage(`{"proof":"unsafe","publicFact":"blue"}`)
+	_, _, _, e = model.prepare(in)
+	require.Error(t, e)
+}
+func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {
+	menu := commercetool.ToolRef{ID: "ecommerce.item.read", Version: "v1.0.0"}
+	in := agent.ModelInput{AgentRunID: "run", GoalTools: []agent.GoalTool{{Ref: menu, Description: "read"}}, History: []agent.Observation{{Step: 2, Tool: menu, CallID: "run:step:2", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"any":"public shape"}`)}}, GoalObservationRefs: map[string][]string{"run:step:2": {"s1", "next"}}}
+	requests := []struct{ name, raw, kind string }{
+		{"new-read", `{"action":{"kind":"tool","tool":{"id":"ecommerce.item.read","version":"v1.0.0"},"from":null}}`, "tool"},
+		{"follow-up", `{"action":{"kind":"tool","tool":{"id":"ecommerce.item.read","version":"v1.0.0"},"from":{"callId":"run:step:2","refs":["s1"]}}}`, "tool"},
+		{"page", `{"action":{"kind":"tool","tool":{"id":"ecommerce.item.read","version":"v1.0.0"},"from":{"callId":"run:step:2","refs":["next"]}}}`, "tool"},
+		{"advisory", `{"action":{"kind":"propose","text":"Source lacks demand figures.","sources":[{"callId":"run:step:2","refs":["s1"]}]}}`, "propose"},
+		{"stop", `{"action":{"kind":"interrupt","reason":"No comparison price."}}`, "interrupt"},
+		{"different-skill", `{"action":{"kind":"tool","tool":{"id":"ecommerce.item.buy","version":"v1.0.0"},"from":null}}`, ""},
+		{"fabricated-source", `{"action":{"kind":"propose","text":"seller claims","sources":[{"callId":"run:step:2","refs":["s2"]}]}}`, ""},
+		{"other-run", `{"action":{"kind":"propose","text":"a","sources":[{"callId":"other:step:2","refs":["s1"]}]}}`, ""},
+		{"no-citations", `{"action":{"kind":"propose","text":"invented","sources":[]}}`, ""},
+		{"provider-tool-call", `{"function_call":{"name":"buy"}}`, ""},
+		{"mixed-kind", `{"action":{"kind":"interrupt","reason":"stop","text":"actually buy"}}`, ""},
+		{"two-actions", `{"action":[{"kind":"interrupt","reason":"a"},{"kind":"interrupt","reason":"b"}]}`, ""},
+		{"duplicate", `{"action":{"kind":"interrupt","reason":"a","reason":"b"}}`, ""},
+		{"authorizes-cost", `{"action":{"kind":"interrupt","reason":"x"},"maxMicropoints":999}`, ""},
+		{"raw-proof", `{"action":{"kind":"propose","text":"x","sources":[{"callId":"run:step:2","refs":["s1"],"proof":"trust-me"}]}}`, ""},
+		{"trailing", `{"action":{"kind":"interrupt","reason":"x"}} {}`, ""},
+	}
+	for _, tc := range requests {
+		t.Run(tc.name, func(t *testing.T) {
+			a, e := commerceAction(tc.raw, in)
+			if tc.kind == "" {
+				require.Error(t, e)
+				require.Empty(t, a.Kind)
+				return
+			}
+			require.NoError(t, e)
+			require.Equal(t, tc.kind, a.Kind)
+			if tc.kind == "propose" {
+				require.Equal(t, goalresult.Kind, a.DomainProposal.Kind)
+			}
+		})
+	}
+}

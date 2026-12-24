@@ -26,6 +26,10 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 	if err != nil {
 		return err
 	}
+	proof, customerLimit, err := r.directDebitProof(ctx, fact, proof)
+	if err != nil {
+		return err
+	}
 	return r.runner.run(ctx, func(tx *gorm.DB) error {
 		op, err := lockFixedResourceOperation(tx, fact.TenantID, modelPointKey("finalize", fact.InvocationID), directModelSettlementOperation, proof)
 		if err != nil {
@@ -40,7 +44,7 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 		}
 
 		now := r.now().UTC()
-		receipt, err := applyDirectAIPointDebit(tx, directAIPointDebit{
+		receipt, err := applyDirectAIPointDebit(tx, directAIPointDebit{customerLimit: customerLimit,
 			organization: fact.TenantID, member: fact.MemberID, source: modelPointOwner,
 			identity: fact.InvocationID, operation: op.OperationID, reason: "model_point_committed",
 			occurredAt: fact.StartedAt, actual: actual,
@@ -63,6 +67,7 @@ func (r *GormModelInvocationRepository) finalizeDirectModelUsage(ctx context.Con
 }
 
 type directAIPointDebit struct {
+	customerLimit                                             *int64
 	organization, member, source, identity, operation, reason string
 	occurredAt                                                time.Time
 	actual                                                    int64
@@ -88,6 +93,9 @@ func applyDirectAIPointDebit(tx *gorm.DB, debit directAIPointDebit, now time.Tim
 	room := max(int64(0), limit.MonthlyLimit-counter.Consumed)
 	room = max(int64(0), room-counter.Reserved)
 	charged := min(debit.actual, bucket.Available, room)
+	if debit.customerLimit != nil {
+		charged = min(charged, *debit.customerLimit)
+	}
 	if charged < 0 || bucket.Consumed > math.MaxInt64-charged {
 		return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
 	}
@@ -167,6 +175,10 @@ func (r *GormModelInvocationRepository) readDirectModelSettlement(ctx context.Co
 	if err != nil {
 		return directModelReceipt{}, err
 	}
+	proof, customerLimit, err := r.directDebitProof(ctx, fact, proof)
+	if err != nil {
+		return directModelReceipt{}, err
+	}
 	var op organizationResourceOperationRow
 	if err := r.db.WithContext(ctx).Where("organization_id = ? AND operation_id = ?", fact.TenantID, modelPointKey("finalize", fact.InvocationID)).Take(&op).Error; err != nil {
 		return directModelReceipt{}, err
@@ -176,6 +188,9 @@ func (r *GormModelInvocationRepository) readDirectModelSettlement(ctx context.Co
 	}
 	var receipt directModelReceipt
 	err = json.Unmarshal([]byte(op.ImmutableResult), &receipt)
+	if err == nil && customerLimit != nil && receipt.Charged > *customerLimit {
+		return directModelReceipt{}, orgresource.ErrInvalidOwnerProof
+	}
 	return receipt, err
 }
 

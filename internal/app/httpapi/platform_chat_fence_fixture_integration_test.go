@@ -39,8 +39,11 @@ func fencePlatformOrdinaryChatFixture(t *testing.T, f *responsesFixture) *gorm.D
 		_, err := aistore.PreparePlatformVerificationPriceFence(t.Context(), tx)
 		return err
 	}))
+	var name string
+	require.NoError(t, f.db.Raw("SELECT current_database()").Scan(&name).Error)
+	require.Regexp(t, "^(issue347|issue398_http_[a-f0-9]{32})$", name)
 	open := func(role string) *gorm.DB {
-		dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=%s password=ordinary-fixture-role dbname=issue347 sslmode=disable", f.postgresPort, role)
+		dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=%s password=ordinary-fixture-role dbname=%s sslmode=disable", f.postgresPort, role, name)
 		db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Discard})
 		require.NoError(t, err)
 		pool, err := db.DB()

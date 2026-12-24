@@ -888,7 +888,7 @@ export async function buildWorkbenchUpstreamRequest(
             body = JSON.stringify(valid.data);
             headers.set("Content-Type", "application/json");
             if (action==="message" && request.headers.get("Accept")===plainReplyEventStream &&
-                typeof valid.data==="object" && valid.data && "plainReply" in valid.data) {
+                typeof valid.data==="object" && valid.data && "plainReply" in valid.data && !("commerceGoalApproval" in valid.data)) {
               headers.set("Accept",plainReplyEventStream);
             }
           }
@@ -1506,7 +1506,8 @@ export async function buildWorkbenchBrowserResponse(
     if (upstream.ok) {
       const checked = parseAIWorkbenchResponse(contract.slice(3) as AIWorkbenchRoute, upstream.status, payload);
       if(contract==="ai-conversation-read"&&checked&&"messages" in checked&&Array.isArray(checked.messages)&&"conversation" in checked&&
-          checked.messages.some(message=>message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal)&&
+          ("commerceGoalOffer" in checked&&checked.commerceGoalOffer||"commerceGoalUnavailable" in checked&&checked.commerceGoalUnavailable||
+            checked.messages.some(message=>message.commerceGoalUsage||message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal))&&
           JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId)return unavailable();
       if(contract==="ai-shop-title-receipt"&&(!checked || !("receipt" in checked) ||
           !checked.receipt || !("taskId" in checked.receipt) || checked.receipt.taskId!==expectedStoreId))return unavailable();

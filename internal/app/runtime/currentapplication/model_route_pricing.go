@@ -21,8 +21,9 @@ import (
 // Opt-in per database. Bindings are private, deployment-admitted descriptors;
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
-	TextTests                             *qualified.TextTestConfig    `json:"textTests,omitempty"`
-	FixedMiniPurposes                     *qualified.FixedMiniPurposes `json:"fixedMiniPurposes,omitempty"`
+	CommerceDecisionEvidence              []qualified.CommerceDecisionEvidence `json:"commerceDecisionEvidence,omitempty"`
+	TextTests                             *qualified.TextTestConfig            `json:"textTests,omitempty"`
+	FixedMiniPurposes                     *qualified.FixedMiniPurposes         `json:"fixedMiniPurposes,omitempty"`
 	fixedMini                             *qualified.FixedMiniActivation
 	OfficialOpenAIModelDraftConnection    string                                           `json:"officialOpenAIModelDraftConnection,omitempty"`
 	PlatformTextSetupTemplates            []string                                         `json:"platformTextSetupTemplates,omitempty"`
@@ -232,6 +233,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 			!slices.Contains(agent.AllowedOrganizationIDs, pilot.Scope.OrganizationID) {
 			return nil, errors.New("Bailian project plan pilot requires an allowed enterprise and the priced workbench and project center")
 		}
+	}
+	if err := qualified.ValidateCommerceDecisionEvidence(m.CommerceDecisionEvidence); err != nil {
+		return nil, err
 	}
 	if err := qualified.ValidatePlatformTextEvidence(m.PlatformTextEvidence); err != nil {
 		return nil, err

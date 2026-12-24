@@ -31,10 +31,20 @@ func (r *GormInvocationRecorder) ClaimInvocation(ctx context.Context, record aic
 	if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
 		return false, aicapability.ErrSharedPlatformSendStopped
 	}
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
+		return false, aicapability.ErrInvalidInvocationUsage
+	}
 	return r.claimInvocation(ctx, record)
 }
 
 func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aicapability.InvocationRecord) (bool, error) {
+	return r.claimWithPrivateGrant(ctx, record, nil)
+}
+func (r *GormInvocationRecorder) claimWithPrivateGrant(ctx context.Context, record aicapability.InvocationRecord, grant *aicapability.InvocationTaskBudget) (bool, error) {
+	if (record.Operation == aicapability.OperationCommerceGoalDecision) != (grant != nil) || grant != nil && !grant.ValidForCommerceGoal(record) {
+		return false, aicapability.ErrInvalidInvocationUsage
+	}
+
 	if r == nil || r.db == nil {
 		return false, fmt.Errorf("ai invocation recorder database is nil")
 	}
@@ -59,6 +69,14 @@ func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aic
 		return false, err
 	}
 	row := invocationRowFromRecord(record)
+	publicRow := row
+	if grant != nil {
+		raw, err := json.Marshal(commerceTaskPricing{commerceTaskPriceVersion, record.OfficialTariff, *grant})
+		if err != nil {
+			return false, err
+		}
+		row.OfficialTariffJSON = string(raw)
+	}
 	insert := r.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "invocation_id"}}, DoNothing: true}).Create(&row)
 	if insert.Error != nil {
 		return false, insert.Error
@@ -73,7 +91,7 @@ func (r *GormInvocationRecorder) claimInvocation(ctx context.Context, record aic
 	if !found || existing.UserID != record.UserID || existing.AgentRunID != record.AgentRunID || existing.Operation != record.Operation {
 		return false, fmt.Errorf("ai invocation identity conflict")
 	}
-	if (existing.BillingMode != "" || record.BillingMode != "" || existing.OfficialTariff.Valid() || record.OfficialTariff.Valid()) && !samePointDispatchMetadata(invocationRowFromRecord(existing), row) {
+	if (existing.BillingMode != "" || record.BillingMode != "" || existing.OfficialTariff.Valid() || record.OfficialTariff.Valid()) && !samePointDispatchMetadata(invocationRowFromRecord(existing), publicRow) {
 		return false, fmt.Errorf("ai invocation frozen charge identity conflict")
 	}
 	return false, nil
@@ -294,7 +312,7 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 	var dueAt *time.Time
 	lookupErr := r.db.WithContext(ctx).Where("invocation_id = ?", record.InvocationID).Take(&existing).Error
 	if errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification {
+		if record.IsDirectStoreRouteDecision() || record.BillingMode == aicapability.ModelPlatformVerification || record.Operation == aicapability.OperationOwnedTextVerification || record.Operation == aicapability.OperationCommerceGoalDecision {
 			return fmt.Errorf("invocation requires the original shared dispatch claim")
 		}
 		if (record.OfficialTariff.Valid() || record.BillingMode != "") && record.Outcome != aicapability.InvocationDispatched {
@@ -317,6 +335,13 @@ func (r *GormInvocationRecorder) RecordInvocation(ctx context.Context, record ai
 		}
 		if record.Outcome == aicapability.InvocationUsageObservedFailed && existing.Operation != row.Operation {
 			return fmt.Errorf("ai invocation identity conflict")
+		}
+		if record.Operation == aicapability.OperationCommerceGoalDecision {
+			orig, err := invocationRecordFromRow(existing)
+			if err != nil || orig.Operation != record.Operation || !samePointDispatchMetadata(invocationRowFromRecord(orig), row) {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+			row.OfficialTariffJSON = existing.OfficialTariffJSON
 		}
 		if (existing.BillingMode != nil || row.BillingMode != nil) && !samePointDispatchMetadata(existing, row) {
 			return fmt.Errorf("ai invocation frozen billing identity conflict")
@@ -474,6 +499,28 @@ func samePointDispatchMetadata(original, proposed invocationRow) bool {
 }
 
 func validateUsage(record aicapability.InvocationRecord) error {
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
+		if !record.ValidCommerceGoalBinding() {
+			return aicapability.ErrInvalidInvocationUsage
+		}
+		switch {
+		case record.Outcome == aicapability.InvocationDispatched:
+		case record.NotSent():
+			if record.UsageKnown != (record.BillingMode == aicapability.ModelPlatformPoints) || record.FinishedAt.Before(record.StartedAt) ||
+				record.ProviderRequestID != "" || record.UpstreamJobID != "" || record.OutputHash != "" || record.BillableUsage != nil ||
+				record.PromptTokens != 0 || record.CompletionTokens != 0 || record.TotalTokens != 0 {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+		case record.Outcome == aicapability.InvocationSucceeded || record.Outcome == aicapability.InvocationUsageObservedFailed:
+			u := record.BillableUsage
+			if !record.UsageKnown || u == nil || u.MappingVersion != "openai-text-v1" || u.InputImage != 0 || u.OutputImage != 0 ||
+				u.OutputImageItems != 0 || record.FinishedAt.Before(record.StartedAt) || record.OutputHash == "" {
+				return aicapability.ErrInvalidInvocationUsage
+			}
+		default:
+			return aicapability.ErrInvalidInvocationUsage
+		}
+	}
 	if record.Operation == aicapability.OperationOwnedTextVerification {
 		return validateTextTestUsage(record)
 	}
@@ -616,6 +663,9 @@ func validateOwnedUsage(record aicapability.InvocationRecord) error {
 }
 
 func validPricedTextOperationIdentity(record aicapability.InvocationRecord) bool {
+	if record.Operation == aicapability.OperationCommerceGoalDecision {
+		return record.ValidCommerceGoalBinding()
+	}
 	ownedVision := aicapability.IsScopedCommandID("um-vision-", record.RoutingKey)
 	if ownedVision || aicapability.IsScopedCommandID("vision-", record.RoutingKey) {
 		if record.Operation != aicapability.OperationAIWorkbenchChatImages || record.AgentRunID != "" || record.BusinessTaskID != "" ||
@@ -857,6 +907,7 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, aicapability.ErrProviderRejectionProof
 		}
 	}
+	var taskBudget *aicapability.InvocationTaskBudget
 	var official aicapability.OfficialModelTariff
 	var estimate aicapability.TextEstimate
 	var settlementVersion string
@@ -869,6 +920,15 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted platform verification price or evidence")
 		}
 		official, verification = price.Tariff, &price.Probe
+	case row.Operation == string(aicapability.OperationCommerceGoalDecision):
+		p, valid := decodeCommerceTaskPricing(row)
+		if !valid {
+			return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
+		}
+		official, taskBudget = p.Tariff, &p.Budget
+		if row.BillingMode != nil && *row.BillingMode == aicapability.ModelPlatformPoints {
+			settlementVersion = aicapability.InvocationDirectSettlementV1
+		}
 	case bytes.HasPrefix(rawPrice, []byte(`{"version":"actual-model-usage-v1"`)):
 		var pricing directInvocationPricing
 		if len(rawPrice) > 8<<10 || json.Unmarshal(rawPrice, &pricing) != nil || pricing.Version != aicapability.InvocationDirectSettlementV1 {
@@ -911,6 +971,9 @@ func invocationRecordFromRow(row invocationRow) (aicapability.InvocationRecord, 
 			return aicapability.InvocationRecord{}, fmt.Errorf("invalid persisted billing mode")
 		}
 		record.BillingMode = *row.BillingMode
+	}
+	if taskBudget != nil && !validStoredCommerceGrant(*taskBudget, record) {
+		return aicapability.InvocationRecord{}, aicapability.ErrInvalidInvocationUsage
 	}
 	if err := validateUsage(record); err != nil {
 		return aicapability.InvocationRecord{}, err

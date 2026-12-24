@@ -219,7 +219,11 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 	if cfg.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
-	if format := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints); format != "" {
+	format := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
+	if cfg.commerceDecision {
+		format = aicapability.CommerceDecisionFormat
+	}
+	if format != "" {
 		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
 	}
 	return request
@@ -257,7 +261,8 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 	}
 	profile := input.Profile
 	request := responsesTextRequest(ComponentConfig{
-		Adapter: AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
+		commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision,
+		Adapter:          AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
 	}, wireSystem(input), input.Prompt)
@@ -355,7 +360,11 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		!strings.Contains(strings.ToLower(request.Instructions), "json") {
 		return false
 	}
-	if expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints); expected != "" {
+	expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
+	if cfg.operation == aicapability.OperationCommerceGoalDecision {
+		expected = aicapability.CommerceDecisionFormat
+	}
+	if expected != "" {
 		var format bytes.Buffer
 		if json.Compact(&format, request.Text) != nil || format.String() != expected {
 			return false
@@ -488,7 +497,12 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 	if !nativeContent {
 		for _, item := range response.Output {
 			if item.Type != "message" && item.Type != "reasoning" {
-				return ObservedUsage{}, response.ID
+				// A conventional function-call proposal is invalid for this format,
+				// but is not an executed hosted tool or extra billing dimension.
+				// Preserve trusted token usage so the failed round still settles.
+				if cfg.operation != aicapability.OperationCommerceGoalDecision || item.Type != "function_call" {
+					return ObservedUsage{}, response.ID
+				}
 			}
 		}
 	}
@@ -497,7 +511,7 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		return ObservedUsage{}, response.ID
 	}
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
-	if cfg.estimatedSettlement || cfg.platformProbeMetering || nativeContent {
+	if cfg.estimatedSettlement || cfg.platformProbeMetering || nativeContent || cfg.operation == aicapability.OperationCommerceGoalDecision {
 		// A trusted counter larger than the requested output limit is an
 		// execution anomaly. Preserve it for settlement and circuit breaking.
 		outputLimit, totalLimit = 1<<30, 1<<31-1

@@ -11,6 +11,9 @@ var ErrInvalidInvocationUsage = errors.New("invalid successful invocation usage"
 // AllowsDirectModelSettlement limits the version to its admitted consumers.
 // The invocation and Resource owners both check the exact same scope.
 func (record InvocationRecord) AllowsDirectModelSettlement() bool {
+	if record.Operation == OperationCommerceGoalDecision {
+		return record.BillingMode == ModelPlatformPoints && record.ValidCommerceGoalBinding()
+	}
 	if record.IsDirectStoreRouteDecision() {
 		return true
 	}

@@ -23,7 +23,7 @@ func (a *aiWorkbenchApplication) plainReplyPreviewRoute(org string, profile aica
 
 func (a *aiWorkbenchApplication) openPlainReplyPreview(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, in aiworkbench.MessageInput) (*plainReplyHTTPPreview, context.Context) {
 	values := c.Request.Header.Values("Accept")
-	if len(values) != 1 || values[0] != "text/event-stream" || in.PlainReply != aiworkbench.PlainReplyVersion ||
+	if len(values) != 1 || values[0] != "text/event-stream" || in.CommerceGoalApproval != "" || in.PlainReply != aiworkbench.PlainReplyVersion ||
 		!in.ValidSelection() || !a.plainReplyEnabled(scope.OrganizationID) {
 		return nil, ctx
 	}
