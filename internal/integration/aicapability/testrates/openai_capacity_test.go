@@ -41,6 +41,52 @@ func TestOpenAIModelCapacityIsDistinctFromPriceAndRequiresExactCard(t *testing.T
 	}
 }
 
+// Real Markdown permits several lists in one section. An unrelated block is
+// not a section boundary, and a later contradictory fact is not optional.
+func TestOpenAICommerceCapacityChecksWholeRelevantSections(t *testing.T) {
+	const model = "gpt-5.4-mini"
+	good := modelCapacityFixture()
+	beforePricing := func(extra string) string {
+		return strings.Replace(good, "## Pricing", extra+"\n\n## Pricing", 1)
+	}
+	for _, tc := range []struct {
+		name, doc string
+		ready     bool
+	}{
+		{"split-capacity", strings.Replace(good, "- Maximum input tokens: 272,000", "\nCapacity details follow.\n\n- Maximum input tokens: 272,000", 1), true},
+		{"split-supported", strings.Replace(good, "- structured_outputs", "- streaming\n\nOther features follow.\n\n- structured_outputs", 1), true},
+		{"unrelated-notes", beforePricing("General availability notes.\n\n- Unrelated descriptor") + "\n## Unsupported features\n\n- fine_tuning\n\nFine tuning is not available.\n\n- image_generation\n", true},
+		{"other-section-not-capacity", good + "\n## Examples\n\nFor another example the maximum input tokens can vary.\n", true},
+		{"second-list-conflict", beforePricing("Notes.\n\n- Maximum input tokens: 16,000"), false},
+		{"second-list-identical-duplicate", beforePricing("Notes.\n\n- Maximum input tokens: 272,000"), false},
+		{"subheading-contradiction", beforePricing("### Additional limits\n\n- 16,000 context window"), false},
+		{"prose-contradiction", beforePricing("Maximum input tokens: 16,000"), false},
+		{"ambiguous-marked-up-fact", beforePricing("- Maximum **input** tokens: 16,000"), false},
+		{"unrecognized-limit-format", beforePricing("- Context: 16,000 tokens"), false},
+		{"nested-list-contradiction", beforePricing("- Additional limits\n  - Maximum input tokens: 16,000"), false},
+		{"second-snapshot", beforePricing("Notes.\n\n- Default snapshot: `gpt-5.4-mini`"), false},
+		{"second-modality", beforePricing("Notes.\n\n- Output modalities: image"), false},
+		{"model-details-feature-contradiction", beforePricing("### Unsupported features\n\n- structured_outputs"), false},
+		{"unsupported-second-list", good + "\n## Unsupported features\n\n- fine_tuning\n\nNotes.\n\n- structured_outputs\n", false},
+		{"unsupported-lower-heading", good + "\n## Unsupported features\n\n- fine_tuning\n\n### Others\n\n- structured_outputs\n", false},
+		{"unsupported-prose", good + "\n## Unsupported features\n\n- fine_tuning\n\nStructured outputs not available.\n", false},
+		{"unsupported-schema-prose", good + "\n## Unsupported features\n\n- fine_tuning\n\nJSON **schema** not available.\n", false},
+		{"supported-second-duplicate", good + "\nNotes.\n\n- structured_outputs\n", false},
+		{"misleading-supported-subheading", strings.Replace(good, "- structured_outputs", "- streaming\n\n### Unsupported features\n\n- structured_outputs", 1), false},
+		{"endpoint-subheading-conflict", strings.Replace(good, "## Supported features", "### Additional endpoints\n\n| Endpoint | Route | Support |\n| --- | --- | --- |\n| Responses | `v1/responses` | Unsupported |\n\n## Supported features", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fixtureRate(t, "openai", model, openAIStandardFixture, tc.doc)
+			if tc.ready {
+				require.Equal(t, OpenAIModelLimits{400000, 272000, 128000}, f.CommerceLimits)
+			} else {
+				require.Zero(t, f.CommerceLimits)
+			}
+			require.EqualValues(t, 1_000_000_000, f.EnterpriseMaxInput, "ordinary tariff unaffected")
+		})
+	}
+}
+
 func TestOpenAICapacityDocumentsKnownChangeInvalidatesWithoutNewNetworkRead(t *testing.T) {
 	doc, card := openAIStandardFixture, modelCapacityFixture()
 	reads := 0
