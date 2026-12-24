@@ -34,7 +34,8 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		return
 	}
 	hints, err := a.store.PlainSuggestions(ctx, scope, chat, member, []string{message})
-	if err != nil || !hints[message].Listing {
+	assistant, research, sourceErr := a.researchListingEligibility(ctx, scope, chat, message, member)
+	if err != nil || sourceErr != nil || !research && !hints[message].Listing {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -44,6 +45,12 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		return
 	}
 	if write {
+		if research {
+			if _, e := a.researchListingChoiceAccess(ctx, scope, chat, member); e != nil {
+				writeAIWorkbenchError(c, e)
+				return
+			}
+		}
 		var in struct {
 			ItemID  string `json:"itemId"`
 			StoreID string `json:"storeId"`
@@ -97,7 +104,29 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		}
 	}
 	if write {
-		if err := a.store.SelectListingGoal(fresh, scope, chat, member, selected); err != nil {
+		if research {
+			err = a.store.SelectResearchListingGoal(fresh, scope, chat, member, selected, assistant, func() error {
+				f, e := a.researchListingChoiceAccess(fresh, scope, chat, member)
+				if e != nil {
+					return aiworkbench.ErrNotFound
+				}
+				current, candidate, e := a.researchListingEligibility(f, scope, chat, message, member)
+				if e != nil || !candidate || current != assistant {
+					return aiworkbench.ErrNotFound
+				}
+				now, e := a.currentMessageListingItem(f, scope, owner, selected.ItemID, selected.StoreID)
+				if e != nil {
+					return messageListingError(e)
+				}
+				if now.version != facts.version || now.store.Version != facts.store.Version || now.item.Item.Source != facts.item.Item.Source || now.item.Item.Revision != facts.item.Item.Revision {
+					return aiworkbench.ErrProposalStale
+				}
+				return nil
+			})
+		} else {
+			err = a.store.SelectListingGoal(fresh, scope, chat, member, selected)
+		}
+		if err != nil {
 			writeAIWorkbenchError(c, err)
 			return
 		}
@@ -127,6 +156,9 @@ func (a *aiWorkbenchApplication) prepareGoalGap(ctx context.Context, scope aiwor
 	}
 	if !ok || g.ItemID != item {
 		return aiworkbench.ErrNotFound
+	}
+	if err = a.requireCurrentResearchListing(ctx, scope, chat, message, member); err != nil {
+		return err
 	}
 	_, err = a.currentMessageListingItem(ctx, scope, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, item, g.StoreID)
 	if err != nil {

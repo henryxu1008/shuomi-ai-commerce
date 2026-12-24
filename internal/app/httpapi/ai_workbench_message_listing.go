@@ -61,7 +61,23 @@ func messageListingConversation(conversation aiworkbench.Conversation) bool {
 	return conversation.BusinessScope != nil && conversation.BusinessScope.Kind == "general"
 }
 
-func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, page []projectedWorkbenchMessage) bool {
+func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, scope aiworkbench.Scope, conversation aiworkbench.Conversation, page []projectedWorkbenchMessage) (available bool) {
+	defer func() {
+		projected := make(map[string]bool, len(page))
+		for _, m := range page {
+			projected[m.ID] = m.ListingResearchSuggested
+		}
+		for i := range page {
+			goal := page[i].CommerceGoal
+			if goal == nil || goal.DraftSourceMessageID == "" {
+				continue
+			}
+			eligible, onPage := projected[goal.DraftSourceMessageID]
+			if !available || onPage && !eligible {
+				goal.DraftSourceMessageID = ""
+			}
+		}
+	}()
 	if a.messageListings == nil || !messageListingConversation(conversation) {
 		return false
 	}
@@ -90,6 +106,13 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 		_, page[i].ListingBound = bindings[page[i].ID]
 		m := page[i]
 		page[i].ListingManualAllowed = originErr == nil && !m.ListingBound && !protected[m.ID] && m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT")
+		if a.messageListings.goals && !conversation.Archived && !conversation.BusinessScope.TrialQuoteOnly && originErr == nil && protected[m.ID] && !m.ListingBound && m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT") {
+			if assistant, candidate, e := a.researchListingEligibility(ctx, scope, conversation.ID, m.ID, id.EffectiveMemberID); e == nil && candidate && assistant != "" {
+				// Read permission alone is not authorization to start a new selection.
+				_, e := a.researchListingChoiceAccess(ctx, scope, conversation.ID, id.EffectiveMemberID)
+				page[i].ListingResearchSuggested = e == nil
+			}
+		}
 	}
 	origins, err := a.messageListingOrigins(ctx, scope, conversation, ids)
 	if err == nil {
@@ -222,6 +245,20 @@ func (a *aiWorkbenchApplication) messageListing(c *gin.Context, ctx context.Cont
 		return
 	}
 	if action == "message-listing-action" {
+		_, research, e := a.researchListingEligibility(ctx, scope, conversationID, messageID, owner.MemberID)
+		if e != nil {
+			writeAIWorkbenchError(c, e)
+			return
+		}
+		if research {
+			// A historical manual binding (predating this feature) is only a receipt,
+			// never a new research-to-publish path.
+			_, goal, e := a.store.OptionalListingGoal(ctx, scope, conversationID, messageID, owner.MemberID)
+			if e != nil || !goal || !listingGoalDraftStage(stageKind) {
+				writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+				return
+			}
+		}
 		binding, err = a.inheritGoalImageTransfer(ctx, scope, conversationID, owner.MemberID, binding, nil)
 		if err != nil {
 			writeAIWorkbenchError(c, messageListingError(err))
@@ -374,12 +411,40 @@ func (a *aiWorkbenchApplication) bindMessageListing(c *gin.Context, ctx context.
 	}
 	var goalGuard *workstore.ListingGoalBindingGuard
 	if foundGoal {
+		assistant, research, e := a.researchListingEligibility(ctx, scope, conversation, message, owner.MemberID)
+		if e != nil {
+			return aiworkbench.MessageListingBinding{}, e
+		}
 		if current.version != *in.GoalItemVersion {
 			return aiworkbench.MessageListingBinding{}, aiworkbench.ErrProposalStale
 		}
 		goalGuard, err = a.goalReadyToBind(ctx, scope, owner, conversation, current)
 		if err != nil {
 			return aiworkbench.MessageListingBinding{}, err
+		}
+		if research {
+			goalGuard.ResearchAssistant = assistant
+			goalGuard.RecheckResearch = func() error {
+				f, member, e := a.goalAccess(ctx, scope, conversation, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage, false)
+				if e != nil || member != owner.MemberID {
+					return aiworkbench.ErrNotFound
+				}
+				if _, e := a.scopeIdentity(f, scope, authz.PermissionWorkbenchListingSubmit); e != nil {
+					return e
+				}
+				source, candidate, e := a.researchListingEligibility(f, scope, conversation, message, member)
+				if e != nil || !candidate || source != assistant {
+					return aiworkbench.ErrNotFound
+				}
+				now, e := a.currentMessageListingItem(f, scope, owner, in.ItemID, in.StoreID)
+				if e != nil {
+					return messageListingError(e)
+				}
+				if now.version != current.version || now.store.Version != current.store.Version || now.item.Item.Source != current.item.Item.Source || now.item.Item.Revision != current.item.Item.Revision {
+					return aiworkbench.ErrProposalStale
+				}
+				return nil
+			}
 		}
 	}
 	item := current.item.Item

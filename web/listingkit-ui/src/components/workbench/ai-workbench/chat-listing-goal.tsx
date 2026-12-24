@@ -31,7 +31,7 @@ export function refreshReviewedListingGoals(client:QueryClient,scope:AIScope,acc
 // version. A gap goes back to the ordinary composer; a bound goal goes back to
 // the original message's listing receipt.
 type ListingGoalProps={
-  scope:AIScope;access:string;conversation:string;message:string;selectedInHistory:boolean;archived?:boolean;
+  scope:AIScope;access:string;conversation:string;message:string;selectedInHistory:boolean;archived?:boolean;research?:boolean;
   available:Record<GapField,boolean>;canChoose:boolean;canFill:boolean;canBind:boolean;imageRead?:boolean;imageWrite?:boolean;
   visibleMessages:Map<string,{sequence:number;target:string;review:boolean}>;onChoose:(subject:AITaskSubject,field:GapField)=>void;onBound:()=>void;onReadHistory:()=>void;onManual?:()=>void;
 };
@@ -40,7 +40,7 @@ export function ChatListingGoal(props:ListingGoalProps){
   const identity=[props.scope.userId,props.scope.organizationId,props.access,props.conversation,props.message];
   return <ScopedListingGoal key={JSON.stringify(identity)} {...props}/>;
 }
-function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,available,canChoose,canFill,canBind,imageRead=false,imageWrite=false,visibleMessages,onChoose,onBound,onReadHistory,onManual}:ListingGoalProps){
+function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,archived=false,research=false,available,canChoose,canFill,canBind,imageRead=false,imageWrite=false,visibleMessages,onChoose,onBound,onReadHistory,onManual}:ListingGoalProps){
   const [expanded,setExpanded]=useState(false),[item,setItem]=useState<{id:string;title:string;advice?:AdviceChoice}>(),[store,setStore]=useState("");
   const [busy,setBusy]=useState(false),[error,setError]=useState("");
   const [adviceEpoch,setAdviceEpoch]=useState(0),[adviceNotice,setAdviceNotice]=useState("");
@@ -138,13 +138,14 @@ function ScopedListingGoal({scope,access,conversation,message,selectedInHistory,
   function reread(){setError("");void goal.refetch();if(selected&&chosenShop)void gaps.refetch();if(selected||expanded)void shops.refetch();onReadHistory();}
   return <section aria-label="Shopify 草稿计划" className="grid min-w-0 gap-2 rounded-lg border bg-background p-3 text-sm text-foreground">
     <h3 className="font-semibold">准备 Shopify 草稿</h3>
+    {research&&<p>经营资料只是市场参考。请选择要试卖的自有商品，系统不会把调研样品直接刊登。</p>}
     {archived&&<p>会话已归档，只能查看原计划和记录。</p>}
     {!ready||awaiting?<p role="status">{goal.isError||awaiting?"无法核实这条消息的原计划或权限，暂不能继续。":"正在读取这条消息的计划…"}</p>:
       !selected&&archived?<p>这条消息没有已选商品和店铺。</p>:!selected?<><p>选定商品和店铺后，先检查已有资料，只补缺项。不会自动生成或发布。</p>
-        {!expanded?<Button size="sm" variant="outline" disabled={!canChoose||busy} onClick={()=>setExpanded(true)}>选择商品和店铺</Button>:
+        {!expanded?<Button size="sm" variant="outline" disabled={!canChoose||busy} onClick={()=>setExpanded(true)}>{research?"选择自有商品和店铺":"选择商品和店铺"}</Button>:
           <><CollectionPicker scope={scope} authorizationKey={access} kind="product" disabled={!canChoose||busy} onSelect={v=>{setAdviceNotice("");setAdviceEpoch(n=>n+1);setItem({id:v.id,title:v.title||v.source.productKey});}}
             isEligible={v=>v.source.kind==="own"&&!v.archivedAt} emptyMessage="没有可选的已保存自有商品。"/>
-          {canChoose&&<ChatListingAdvice key={adviceEpoch} scope={scope} disabled={busy} onReset={discardAdvice} onChoose={choice=>{
+          {canChoose&&!research&&<ChatListingAdvice key={adviceEpoch} scope={scope} disabled={busy} onReset={discardAdvice} onChoose={choice=>{
             setAdviceNotice("");setStore("");setItem({id:choice.result.recommendation.itemId,title:choice.result.recommendation.title,advice:choice});
           }}/>}
           {adviceNotice&&<p role="status">{adviceNotice}</p>}

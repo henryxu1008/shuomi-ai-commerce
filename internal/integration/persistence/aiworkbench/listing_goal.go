@@ -69,7 +69,7 @@ func optionalGoal(tx *gorm.DB, scope aiworkbench.Scope, conversation, message, m
 				return ListingGoal{}, false, unavailable(err)
 			}
 			if len(pairs) == 1 {
-				if _, h, err := pairs[0].verified(); err == nil && !h.Listing {
+				if _, h, err := pairs[0].verified(); err == nil && !h.Listing && pairs[0].ReplyText != aiworkbench.CommerceGoalContent {
 					return ListingGoal{}, false, nil
 				}
 			}
@@ -126,6 +126,19 @@ func (s *Store) ListingGoalChildren(ctx context.Context, scope aiworkbench.Scope
 }
 
 func (s *Store) SelectListingGoal(ctx context.Context, scope aiworkbench.Scope, conversation, member string, in ListingGoal) error {
+	return s.selectListingGoal(ctx, scope, conversation, member, in, "", nil)
+}
+
+// The fresh owner check is performed inside the same serialized decision that
+// verifies the original pair and freezes the target choice.
+func (s *Store) SelectResearchListingGoal(ctx context.Context, scope aiworkbench.Scope, conversation, member string, in ListingGoal, assistant string, recheck func() error) error {
+	if !validKey(assistant) || recheck == nil {
+		return aiworkbench.ErrInvalid
+	}
+	return s.selectListingGoal(ctx, scope, conversation, member, in, assistant, recheck)
+}
+
+func (s *Store) selectListingGoal(ctx context.Context, scope aiworkbench.Scope, conversation, member string, in ListingGoal, assistant string, recheck func() error) error {
 	if !validScope(scope) || !validKey(conversation) || !validName(member) || !validKey(in.MessageID) || !validKey(in.ItemID) || !validKey(in.StoreID) || !validKey(in.RequestKey) {
 		return aiworkbench.ErrInvalid
 	}
@@ -137,6 +150,18 @@ func (s *Store) SelectListingGoal(ctx context.Context, scope aiworkbench.Scope, 
 		}
 		if row.Lifecycle != "ACTIVE" || row.BusinessScope == nil || row.BusinessScope.Kind != "general" || row.BusinessScope.TrialQuoteOnly {
 			return aiworkbench.ErrNotFound
+		}
+		actual, candidate, err := researchListingOrigin(tx, scope, conversation, in.MessageID, member)
+		if err != nil {
+			return err
+		}
+		if candidate != (assistant != "") || candidate && actual != assistant {
+			return aiworkbench.ErrNotFound
+		}
+		if candidate {
+			if err := recheck(); err != nil {
+				return err
+			}
 		}
 		prior, found, err := readGoal(tx, scope, conversation, in.MessageID, member)
 		if err != nil {
@@ -152,7 +177,7 @@ func (s *Store) SelectListingGoal(ctx context.Context, scope aiworkbench.Scope, 
 		if err != nil {
 			return unavailable(err)
 		}
-		if !hints[in.MessageID].Listing {
+		if assistant == "" && !hints[in.MessageID].Listing {
 			return aiworkbench.ErrNotFound
 		}
 		var bound bool

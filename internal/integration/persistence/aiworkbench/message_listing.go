@@ -45,8 +45,10 @@ func (s *Store) BindMessageListing(ctx context.Context, scope aiworkbench.Scope,
 }
 
 type ListingGoalBindingGuard struct {
-	Subject aiworkbench.Subject
-	Sources []ProductGapSource
+	Subject           aiworkbench.Subject
+	Sources           []ProductGapSource
+	ResearchAssistant string
+	RecheckResearch   func() error
 }
 
 func (s *Store) BindMessageListingForGoal(ctx context.Context, scope aiworkbench.Scope, conversation, message, member, key string, selection aiworkbench.MessageListingSelection, guard *ListingGoalBindingGuard) (aiworkbench.MessageListingBinding, bool, error) {
@@ -71,6 +73,20 @@ func (s *Store) BindMessageListingForGoal(ctx context.Context, scope aiworkbench
 			return aiworkbench.ErrProposalStale
 		}
 		if found {
+			assistant, candidate, err := researchListingOrigin(tx, scope, conversation, message, member)
+			if err != nil {
+				return err
+			}
+			if candidate {
+				if assistant == "" || assistant != guard.ResearchAssistant || guard.RecheckResearch == nil {
+					return aiworkbench.ErrNotFound
+				}
+				if err := guard.RecheckResearch(); err != nil {
+					return err
+				}
+			} else if guard.ResearchAssistant != "" || guard.RecheckResearch != nil {
+				return aiworkbench.ErrProposalStale
+			}
 			if err := s.matchProductGapSources(tx, scope, conversation, guard.Subject, guard.Sources); err != nil {
 				return err
 			}
@@ -97,6 +113,15 @@ func (s *Store) BindMessageListingForGoal(ctx context.Context, scope aiworkbench
 			if selection.TaskID == "" {
 				if err := checkManualListingOrigin(tx, scope, conversation, message); err != nil {
 					return err
+				}
+			}
+			if !found {
+				blocked, err := protectedResearchOrigins(tx, scope, conversation, []string{message})
+				if err != nil {
+					return err
+				}
+				if blocked[message] {
+					return aiworkbench.ErrProposalStale
 				}
 			}
 			created = true
@@ -139,7 +164,19 @@ func (s *Store) ProtectedListingOrigins(ctx context.Context, scope aiworkbench.S
 	if !validScope(scope) || !validKey(conversation) || len(messages) > 50 {
 		return nil, aiworkbench.ErrInvalid
 	}
-	return protectedListingOrigins(s.db.WithContext(ctx), scope, conversation, messages)
+	tx := s.db.WithContext(ctx)
+	blocked, err := protectedListingOrigins(tx, scope, conversation, messages)
+	if err != nil {
+		return nil, err
+	}
+	research, err := protectedResearchOrigins(tx, scope, conversation, messages)
+	if err != nil {
+		return nil, err
+	}
+	for id := range research {
+		blocked[id] = true
+	}
+	return blocked, nil
 }
 
 func protectedListingOrigins(tx *gorm.DB, scope aiworkbench.Scope, conversation string, messages []string) (map[string]bool, error) {

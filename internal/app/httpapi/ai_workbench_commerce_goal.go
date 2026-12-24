@@ -59,7 +59,9 @@ func goalProject(f *aiworkbench.FrozenScope, p CommerceGoalProfile) (string, boo
 }
 
 type commerceGoalView struct {
-	Text string `json:"text"`
+	Text                   string `json:"text"`
+	DraftSourceMessageID   string `json:"draftSourceMessageId,omitempty"`
+	currentListingEvidence bool
 }
 
 func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels, projects researchProjects, researchOwner *research.Service, inspector analysis.Inspector, store *runstore.Store) error {
@@ -421,5 +423,5 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	if e != nil {
 		return
 	}
-	m.CommerceGoal = &commerceGoalView{Text: text}
+	m.CommerceGoal = a.commerceGoalListingView(fresh, scope, chat, member, c.UserMessageID, run, text)
 }

@@ -329,6 +329,13 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Equal(t, expected, len(records), "replays, reads and a revoked retry cannot start additional Runs")
 				return
 			}
+			if strings.Contains(t.Name(), "/research-goal/") {
+				require.Len(t, records, 1)
+				var run agent.Record
+				require.NoError(t, json.Unmarshal(records[0].Payload, &run))
+				require.Equal(t, agent.MessageGoalContextKind, run.State.Request.Binding.ContextKind)
+				return
+			}
 			if isChatOwnIntakeFixture(t) || strings.Contains(t.Name(), "/skip-all/natural-goal/") {
 				require.Empty(t, records, "explicit product intake or skipping optional fields must not start a content run")
 				return

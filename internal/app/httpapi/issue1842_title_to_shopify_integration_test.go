@@ -101,8 +101,13 @@ func TestUnifiedSavedProductContentHTTPTitleToShopify(t *testing.T) {
 }
 
 func TestUnifiedSavedProductContentHTTPDescriptionToShopify(t *testing.T) {
-	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0", "direct-original/skip-all/natural-goal/0", "mixed-carousel/image-edit/skip-all/natural-goal/0"} {
+	for _, scenario := range []string{"0", "complete-gaps/0", "complete-gaps/natural-goal/0", "skip-points/natural-goal/0", "skip-all/natural-goal/0", "research-goal/skip-all/natural-goal/0", "image-edit/skip-all/natural-goal/0", "capacity/image-edit/skip-all/natural-goal/0", "direct-original/skip-all/natural-goal/0", "mixed-carousel/image-edit/skip-all/natural-goal/0"} {
 		t.Run(scenario, func(t *testing.T) {
+			// The ordinary PG suite may skip when no task-owned DSN exists;
+			// explicit browser acceptance must fail instead of silently skipping.
+			if strings.HasPrefix(scenario, "research-goal/") && os.Getenv("RESEARCH_LISTING_EDGE") == "1" {
+				require.NotEmpty(t, os.Getenv("ISSUE398_TEST_DSN"), "research listing Edge requires task-owned PostgreSQL")
+			}
 			testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
 		})
 	}
@@ -121,18 +126,19 @@ type titleToShopifyFixture struct {
 	directPreview *protectedOriginalModule
 	mixedImages   *fullImageApplication
 
-	goal         *syntheticListingGoal
-	ctx          context.Context
-	ownerDB      *gorm.DB
-	listing      *listingapp.Application
-	worker       listingapp.OperationActivities
-	collections  *collection.Service
-	revocation   *revocableOwnProductReader
-	snapshots    *titleListingSnapshots
-	shop         *titleListingStore
-	kernel       *titleListingKernel
-	secondDraft  *secondShopifyDraftFixture
-	imageSources listingapp.SourceImageReader
+	goal               *syntheticListingGoal
+	researchGoalRevoke func(bool)
+	ctx                context.Context
+	ownerDB            *gorm.DB
+	listing            *listingapp.Application
+	worker             listingapp.OperationActivities
+	collections        *collection.Service
+	revocation         *revocableOwnProductReader
+	snapshots          *titleListingSnapshots
+	shop               *titleListingStore
+	kernel             *titleListingKernel
+	secondDraft        *secondShopifyDraftFixture
+	imageSources       listingapp.SourceImageReader
 }
 
 type titleListingSnapshots struct {
