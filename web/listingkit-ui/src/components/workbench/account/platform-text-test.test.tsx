@@ -355,6 +355,36 @@ it("allows an explicit image test with missing platform FX, but stops both abili
  expect(t.publish).not.toHaveBeenCalled();
 });
 
+it("preserves a reference cost on a failed media result without a budget overrun",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ let stopped=false;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
+  return Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:"NONE",text:false,
+   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped,proof:stopped?undefined:"proof-"+ability,
+    publicationBlocked:true,reason:stopped?"image-spend-stopped":"image-fx-unavailable"}))});
+ });
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"editing"}));
+ t.post.mockImplementation(async key=>{
+
+  return t.reply({...t.target,ability:"editing",costMicros:12000,currency:"USD",status:"failed",reason:"probe_reply_unverified"},key);
+ });
+ t.mount();await t.select();
+ const edit=await screen.findByRole("button",{name:"测试图片编辑"});
+ expect(edit).toBeEnabled();
+ expect(edit).toHaveAccessibleDescription(/1024×1024.*low/);
+ expect(screen.getAllByText(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/)).toHaveLength(2);
+ expect(screen.getAllByText(/汇率.*70 点/)).toHaveLength(2);
+ expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(edit);
+ expect(await screen.findByText(/测试失败.*参考费 US\$0\.012000/)).toBeVisible();
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
+ expect(t.publish).not.toHaveBeenCalled();
+});
+
 it("tests an enterprise image ability with its own key and exposes only the corresponding manual choice",async()=>{
  const t=setup("account","official-image");
  const client=new QueryClient();clients.push(client);
