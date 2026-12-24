@@ -45,6 +45,12 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		return
 	}
 	if write {
+		if research {
+			if _, e := a.researchListingChoiceAccess(ctx, scope, chat, member); e != nil {
+				writeAIWorkbenchError(c, e)
+				return
+			}
+		}
 		var in struct {
 			ItemID  string `json:"itemId"`
 			StoreID string `json:"storeId"`
@@ -100,8 +106,8 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 	if write {
 		if research {
 			err = a.store.SelectResearchListingGoal(fresh, scope, chat, member, selected, assistant, func() error {
-				f, m, e := a.goalAccess(fresh, scope, chat, cp, lp, false)
-				if e != nil || m != member {
+				f, e := a.researchListingChoiceAccess(fresh, scope, chat, member)
+				if e != nil {
 					return aiworkbench.ErrNotFound
 				}
 				current, candidate, e := a.researchListingEligibility(f, scope, chat, message, member)

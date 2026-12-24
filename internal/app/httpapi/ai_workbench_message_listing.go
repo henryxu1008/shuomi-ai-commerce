@@ -109,8 +109,8 @@ func (a *aiWorkbenchApplication) projectMessageListings(ctx context.Context, sco
 		if a.messageListings.goals && !conversation.Archived && !conversation.BusinessScope.TrialQuoteOnly && originErr == nil && protected[m.ID] && !m.ListingBound && m.Author == aiworkbench.AuthorUser && (m.Kind == "" || m.Kind == "TEXT") {
 			if assistant, candidate, e := a.researchListingEligibility(ctx, scope, conversation.ID, m.ID, id.EffectiveMemberID); e == nil && candidate && assistant != "" {
 				// Read permission alone is not authorization to start a new selection.
-				_, member, e := a.goalAccess(ctx, scope, conversation.ID, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage, false)
-				page[i].ListingResearchSuggested = e == nil && member == id.EffectiveMemberID
+				_, e := a.researchListingChoiceAccess(ctx, scope, conversation.ID, id.EffectiveMemberID)
+				page[i].ListingResearchSuggested = e == nil
 			}
 		}
 	}

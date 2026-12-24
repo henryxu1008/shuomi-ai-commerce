@@ -19,14 +19,8 @@ func (a *aiWorkbenchApplication) commerceGoalListingView(ctx context.Context, sc
 		return v
 	}
 	v.currentListingEvidence = true
-	fresh, m, err := a.goalAccess(ctx, scope, chat, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage, false)
-	if err != nil || m != member {
-		return v
-	}
-	if _, err := a.scopeIdentity(fresh, scope, authz.PermissionWorkbenchCollectionRead); err != nil {
-		return v
-	}
-	if _, err := a.scopeIdentity(fresh, scope, authz.PermissionWorkbenchStoreRead); err != nil {
+	fresh, err := a.researchListingChoiceAccess(ctx, scope, chat, member)
+	if err != nil {
 		return v
 	}
 	bound, err := a.store.MessageListingsPage(fresh, scope, chat, member, []string{user})
@@ -36,6 +30,26 @@ func (a *aiWorkbenchApplication) commerceGoalListingView(ctx context.Context, sc
 		}
 	}
 	return v
+}
+
+// Both ends of the same UI action and the actual new selection use these
+// same current capabilities. Reading an old receipt is a separate operation.
+func (a *aiWorkbenchApplication) researchListingChoiceAccess(ctx context.Context, scope aiworkbench.Scope, chat, member string) (context.Context, error) {
+	fresh, current, e := a.goalAccess(ctx, scope, chat, authz.PermissionWorkbenchChatUse, authz.PermissionWorkbenchListingManage, false)
+	if e != nil || current != member {
+		return nil, aiworkbench.ErrNotFound
+	}
+	return researchChoiceReadPermissions(fresh, func(c context.Context, p string) (context.Context, error) { return a.scopeIdentity(c, scope, p) })
+}
+func researchChoiceReadPermissions(ctx context.Context, check func(context.Context, string) (context.Context, error)) (context.Context, error) {
+	for _, p := range []string{authz.PermissionWorkbenchCollectionRead, authz.PermissionWorkbenchStoreRead} {
+		var e error
+		ctx, e = check(ctx, p)
+		if e != nil {
+			return nil, e
+		}
+	}
+	return ctx, nil
 }
 
 // A fresh read of the same signed answer is required for a new decision.

@@ -122,7 +122,7 @@ type titleToShopifyFixture struct {
 	mixedImages   *fullImageApplication
 
 	goal               *syntheticListingGoal
-	researchGoalRevoke func()
+	researchGoalRevoke func(bool)
 	ctx                context.Context
 	ownerDB            *gorm.DB
 	listing            *listingapp.Application

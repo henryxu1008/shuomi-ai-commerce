@@ -123,7 +123,7 @@ function canCheckOriginalPrices(source:SupplySourceDetail,target:ShopifySupplyTa
     target.applyReceiptId===source.adopted?.applyReceiptId;
 }
 
-export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage,canSubmit,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,draftOnlyGoal=false,archivedGoal=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
+export function ChatMessageListing({scope:actorScope,conversation,message,memberId,authorizationKey,canManage:manageAllowed,canSubmit:submitAllowed,canPrepareInChat,title,appliedCopy,adoptedEligible=true,intakeProduct,pickedProduct,manualAllowed=false,draftOnlyGoal=false,archivedGoal=false,suggestedStoreId,imagesAvailable=false,onCurrentVersion,onClose,onChanged}:{
   scope:SupplyScope;conversation:string;message:string;memberId:string;authorizationKey:string;canManage:boolean;canSubmit:boolean;canPrepareInChat?:boolean;
   draftOnlyGoal?:boolean;archivedGoal?:boolean;imagesAvailable?:boolean;onCurrentVersion?:(itemId:string,storeId:string)=>void;suggestedStoreId?:string;title?:TitleChoice;appliedCopy?:AppliedListingCopy;adoptedEligible?:boolean;intakeProduct?:IntakeProduct;pickedProduct?:{id:string;title:string};manualAllowed?:boolean;onClose:()=>void;onChanged:()=>void;
 }){
@@ -132,6 +132,12 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
   const owner=useMemo<TargetIntentOwner>(()=>({organizationId,userId,memberId,conversation,message}),[organizationId,userId,memberId,conversation,message]);
   const path = `chat/conversations/${conversation}/listing/messages/${message}`;
   const [view,setView] = useState<View|null>();
+  // A goal must be reverified before writes. A saved receipt may still be read
+  // independently when the research/source selection is no longer authorized.
+  const [goalReadOnly,setGoalReadOnly]=useState(draftOnlyGoal);
+  const goalWritable=useRef(!draftOnlyGoal);
+  const canManage=manageAllowed&&(!draftOnlyGoal||!goalReadOnly);
+  const canSubmit=submitAllowed&&(!draftOnlyGoal||!goalReadOnly);
   const [stores,setStores] = useState<WorkbenchStore[]>([]);
   const [storeId,setStoreId] = useState("");
   const [product,setProduct] = useState<CollectionItem>();
@@ -171,11 +177,23 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
 
   const read = useCallback(async (signal?:AbortSignal,expected?:"draft"|"publish"|"delivery_repair",refreshFrom?:View,verified?:(view:View)=>void)=>{
     try {
-      const [result,goal]=await Promise.all([
-        requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal}),
-        draftOnlyGoal?requestAIWorkbench({route:"listing-goal-read",method:"GET",path:"chat/conversations/"+conversation+"/listing/goals/"+message+"/selection",scope,signal}):Promise.resolve(undefined),
-      ]);
-      if(draftOnlyGoal&&(!goal?.selected||!result.bound||result.storeId!==goal.storeId||result.itemId!==goal.itemId||result.selectedProduct.itemId!==goal.itemId))throw Error("Unverified original listing goal");
+      if(draftOnlyGoal){goalWritable.current=false;setGoalReadOnly(true);}
+      const result=await requestAIWorkbench({route:"message-listing-read",method:"GET",path,scope,signal});
+      let receiptOnly=false;
+      if(draftOnlyGoal){
+        try{
+          const goal=await requestAIWorkbench({route:"listing-goal-read",method:"GET",path:"chat/conversations/"+conversation+"/listing/goals/"+message+"/selection",scope,signal});
+          if(!goal.selected||!result.bound||result.storeId!==goal.storeId||result.itemId!==goal.itemId||result.selectedProduct.itemId!==goal.itemId)throw Error("Unverified original listing goal");
+        }catch(failure){
+          // A revoked/missing selection is not an empty selection, and a
+          // mismatched/malformed receipt is not a saved draft. Only a completed,
+          // independently authorized original receipt can be shown read-only.
+          if(!(failure instanceof AIWorkbenchError)||!["NOT_FOUND","PERMISSION_DENIED","FORBIDDEN"].includes(failure.code)||
+             !result.bound||result.selectedProduct.itemId!==result.itemId||!result.draft?.receiptId||!result.draft.shopify?.id||
+             !result.targetId||result.draft.recordId!==result.targetId||result.draft.sourceId!==result.sourceId||result.draft.storeId!==result.storeId)throw failure;
+          receiptOnly=true;
+        }
+      }
       if (!signal?.aborted) {
         if (refreshFrom && (!result.bound || !sameListing(refreshFrom,result))) {
           setView(undefined);
@@ -197,6 +215,17 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
           return "pending";
         }
         setUncertain(undefined);
+        if(receiptOnly&&result.bound){
+          // Never recheck pending target intents via their POST, advance a
+          // draft, or hand a verified write callback an expired decision.
+          creating.current=undefined;
+          setDraftPreview(undefined);setChannelPreview(undefined);setRecoveryPreview(undefined);
+          setEditingTarget(false);
+          setError("");
+          setView(result);
+          return "complete";
+        }
+        if(draftOnlyGoal){goalWritable.current=true;setGoalReadOnly(false);}
         const intents=archivedGoal?[]:listTargetIntents(owner);
         let superseded=false,pendingVerification=false;
         for(const intent of intents){
@@ -241,6 +270,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       }
     } catch (failure) {
       if (!signal?.aborted) {
+        if(draftOnlyGoal){goalWritable.current=false;setGoalReadOnly(true);}
         if(failure instanceof AIWorkbenchError && ["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE"].includes(failure.code)){
           if(expected==="draft")setUncertain("draft");
         }else setUncertain(undefined);
@@ -366,6 +396,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
 
   async function save(kind:MessageListingStage|"bind",body:object,signal:AbortSignal,next?:(value:View)=>Promise<void>){
     signal.throwIfAborted();
+    if(draftOnlyGoal&&!goalWritable.current)return;
     if (kind==="target") {
       const command=shopifyTargetInputSchema.parse(body);
       let existing;
@@ -459,7 +490,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
       });
   }
   async function previewDraft(current:View,signal:AbortSignal,approval?:OwnShopifyPreview){
-    if(!canSubmit||!current.planId||!current.sourceId||current.stale||current.draft||current.stages?.includes("draft"))return;
+    if(!canSubmit||draftOnlyGoal&&!goalWritable.current||!current.planId||!current.sourceId||current.stale||current.draft||current.stages?.includes("draft"))return;
     const planId=current.planId;
     let result:UploadPlanPreview;
     try{
@@ -520,6 +551,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     }
   }
   async function continueOriginal(kind:"draft"|"publication",signal:AbortSignal){
+    if(draftOnlyGoal&&!goalWritable.current)return;
     if(kind==="draft"&&view)creating.current=view;
     await requestAIWorkbench({route:"message-listing-continue",method:"POST",path:`${path}/continue-${kind}`,scope,signal});
     await read(signal,kind==="draft"?"draft":undefined);
@@ -600,6 +632,7 @@ export function ChatMessageListing({scope:actorScope,conversation,message,member
     <div className="grid min-w-0 grid-cols-1 gap-3">
       {view!==undefined && !view?.stale && !draftOnlyGoal && <ShopifySteps stage={view?.channel?.published?3:originalDraft||staged("publish")||uncertain==="publish"?2:view?.planId||staged("draft")||uncertain==="draft"?1:0}/>}
       {draftOnlyGoal&&<p>本次目标只创建 Shopify 草稿，不发布到店面。</p>}
+      {draftOnlyGoal&&goalReadOnly&&view?.draft?.receiptId&&<p role="status">原经营资料或选择当前不可核实。以下为已保存的草稿记录，只读查看，不继续提交。</p>}
       {busy&&intakeProduct?.reviewed&&!checking&&!hasResult&&<p role="status">{staged("draft")?"正在提交并核对 Shopify 草稿…":"正在核对店铺和商品，准备草稿预览…"}</p>}
       {checking?<p role="status">正在自动核对 Shopify {checkStage==="draft"?"草稿":checkStage==="delivery_repair"?"加入系列":"发布"}结果，请勿重复提交。</p>:null}
       {!editingTarget||!priceEditor?issue:null}

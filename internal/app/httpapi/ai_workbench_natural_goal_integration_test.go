@@ -282,9 +282,12 @@ func (f *titleToShopifyFixture) checkOptionalGoalDraft(t *testing.T, s *httptest
 	require.Empty(t, sent.DescriptionHTML)
 	require.Equal(t, detail.Product.Title, sent.Title)
 	require.Zero(t, f.shop.publishes+f.shop.activates)
+	if f.researchGoalRevoke != nil {
+		f.researchGoalRevoke(false)
+	}
 	f.checkArchivedGoal(t, s, path, goalPath)
-	if strings.Contains(t.Name(), "/research-goal/") && f.researchGoalRevoke != nil {
-		f.researchGoalRevoke()
+	if f.researchGoalRevoke != nil {
+		f.researchGoalRevoke(true)
 	}
 }
 

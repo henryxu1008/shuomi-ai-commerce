@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func runResearchListingBrowser(t *testing.T, backend, chat, user, assistant, item, batch, shop string) {
+func runResearchListingBrowser(t *testing.T, backend, chat, user, assistant, item, batch, shop string, receiptProduct ...string) {
 	t.Helper()
 	root, err := filepath.Abs("../../../web/listingkit-ui")
 	require.NoError(t, err)
@@ -34,6 +34,9 @@ func runResearchListingBrowser(t *testing.T, backend, chat, user, assistant, ite
 		}
 	}
 	cmd.Env = append(cmd.Env, "RESEARCH_LISTING_EDGE=1", "RESEARCH_LISTING_WEB_PORT="+port, "RESEARCH_LISTING_BACKEND="+backend, "RESEARCH_LISTING_CHAT="+chat, "RESEARCH_LISTING_USER="+user, "RESEARCH_LISTING_ASSISTANT="+assistant, "RESEARCH_LISTING_ITEM="+item, "RESEARCH_LISTING_BATCH="+batch, "RESEARCH_LISTING_SHOP="+shop)
+	if len(receiptProduct) == 1 {
+		cmd.Env = append(cmd.Env, "RESEARCH_LISTING_RECEIPT_PRODUCT="+receiptProduct[0])
+	}
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	require.NoError(t, err)

@@ -12,6 +12,6 @@ const env={AUTH_URL:origin,AUTH_SECRET:"codex-own-intake-isolated-browser-only",
  LISTINGKIT_SERVICE_API_BASE:backend.origin+"/api/v1",LISTINGKIT_PUBLIC_BASE_URL:origin,LISTINGKIT_PRODUCT_COLLECTIONS_ENABLED:"true",LISTINGKIT_AGENT_CONFIGURATION_ENABLED:"true",NEXT_TELEMETRY_DISABLED:"1"};
 Object.assign(process.env,env);
 export default defineConfig({testDir:".",testMatch:"research-listing-isolated.spec.ts",workers:1,reporter:"line",timeout:180000,expect:{timeout:25000},
- outputDir:path.resolve(root,"../../.local/playwright/research-listing"),use:{baseURL:origin,trace:"retain-on-failure",screenshot:"only-on-failure"},
+ outputDir:path.resolve(root,process.env.RESEARCH_LISTING_RECEIPT_PRODUCT?"../../.local/playwright/research-listing-receipt":"../../.local/playwright/research-listing"),use:{baseURL:origin,trace:"retain-on-failure",screenshot:"only-on-failure"},
  webServer:{command:"node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port "+port,cwd:root,env,reuseExistingServer:false,timeout:120000,url:origin},
  projects:[{name:"msedge",use:{...devices["Desktop Edge"],channel:"msedge"}}]});

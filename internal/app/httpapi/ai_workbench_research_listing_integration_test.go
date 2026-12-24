@@ -120,17 +120,35 @@ func (f *titleToShopifyFixture) startResearchGoal(t *testing.T, a *aiWorkbenchAp
 	require.False(t, v.MainImageApproved)
 	require.JSONEq(t, string(raw), string(titleListingHTTP(t, s, "GET", base+"/plain-replies/"+key, "", nil, 200)))
 	require.Equal(t, before, model.decisions.Load())
-	f.researchGoalRevoke = func() {
+	f.researchGoalRevoke = func(archive bool) {
 		// An actual archived sample invalidates new research continuation, but the
 		// independently authorized historical draft remains readable.
 		var prior, after messageListingView
 		receipt := base + "/listing/messages/" + cmd.UserMessageID
 		require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", receipt, "", nil, 200), &prior))
-		_, e := o.products.Mutate(o.actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: sample, ExpectedRevision: samples[0].Observation.Ref.Selection.Revision})
-		require.NoError(t, e)
+		if archive {
+			_, e := o.products.Mutate(o.actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: sample, ExpectedRevision: samples[0].Observation.Ref.Selection.Revision})
+			require.NoError(t, e)
+		} else {
+			o.access.denied = true
+			defer func() { o.access.denied = false }()
+		}
 		titleListingHTTP(t, s, "GET", path, "", nil, 404)
 		require.NoError(t, json.Unmarshal(titleListingHTTP(t, s, "GET", receipt, "", nil, 200), &after))
 		require.Equal(t, prior.Draft, after.Draft)
+		if !archive {
+			require.NotNil(t, after.Draft)
+			require.NotNil(t, after.Draft.Shopify)
+			titleListingHTTP(t, s, "POST", receipt+"/continue-draft", "", nil, 404)
+			if os.Getenv("RESEARCH_LISTING_EDGE") == "1" {
+				product, e := f.collections.ReadItem(f.ctx, item)
+				require.NoError(t, e)
+				runResearchListingBrowser(t, s.URL, chat, cmd.UserMessageID, cmd.AssistantMessageID, item, product.Item.BatchID, f.shop.binding.StoreID, after.Draft.Shopify.ID)
+			}
+			writes, lookups, _ := f.shop.firstDraft.provider.outcome()
+			require.Equal(t, 1, writes)
+			require.Equal(t, 1, lookups)
+		}
 		require.Equal(t, before, model.decisions.Load())
 	}
 	return &syntheticListingGoal{id: cmd.UserMessageID, selection: path}

@@ -1733,6 +1733,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     canUse&&contentTasks&&(canPlan||plainAvailable||goalOffer||goalUnavailable||goalMode||pendingPlain||retainedOrdinaryDraft)&&!projectTask&&!showAuthoring&&!showGeneralAuthoring&&!usingTextSkill;
   const resourcesLocked=pending||Boolean(pendingMessage)||projectAvailable&&awaitingConfirm;
   const canReadProducts=execution.permissions.includes("workbench.collection.read");
+  const canReadResearchListingStores=execution.permissions.includes("workbench.store.read");
   const canReadTemplates=execution.permissions.includes("workbench.agent.read")||execution.permissions.includes("workbench.agent.configure");
   const canReadKnowledge=execution.permissions.includes("workbench.knowledge.read");
   const hasContentRoute=!!(canPlan||directContentAvailable||nativeSellingPointsAvailable||nativeDescriptionAvailable||nativeAcquisitionTitleAvailable||pilotOffer);
@@ -1787,7 +1788,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
   const goalSource=(m:(typeof messages)[number])=>(!!newest?.listingGoalAvailable||!!current?.Archived&&!!m.listingGoalSelected)&&m.Author==="USER"&&m.ConversationID===id&&
     (!m.kind||m.kind==="TEXT")&&!m.imageCount&&!m.textSkillVersion&&!m.listingTitle&&!m.listingAdopted&&
-    (!!m.listingGoalSelected||m.listingSuggested&&m.listingManualAllowed||m.listingResearchSuggested&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable);
+    (!!m.listingGoalSelected||m.listingSuggested&&m.listingManualAllowed||m.listingResearchSuggested&&canReadResearchListingStores&&canReadProducts&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable);
   // Never attach the newest visible task by proximity: follow the exact child
   // source, its one proposal, and its independently projected task/review.
   const goalHistory=new Map(messages.filter(m=>m.ConversationID===id&&m.Author==="USER").map(m=>{
@@ -2035,7 +2036,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
       </small>{item.kind==="COMMERCE_GOAL_REF" ? historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&item.commerceGoal
-        ? <><p>{item.commerceGoal.text}</p>{item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&
+        ? <><p>{item.commerceGoal.text}</p>{item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&canReadResearchListingStores&&
           <Button size="sm" variant="outline" onClick={()=>{
             const source=item.commerceGoal!.draftSourceMessageId!;
             const original=document.querySelector('[data-chat-message-id="'+source+'"]');
@@ -2124,7 +2125,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       />:null}
       {messageListingAvailable && item && !item.listingBound && !listingOrigin && goalSource(item) && <ChatListingGoal
         scope={scope} access={authorizationKey} conversation={id} message={rowId}
-        selectedInHistory={!!item.listingGoalSelected} archived={!!current?.Archived} research={!!item.listingResearchSuggested} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&(canManuallyBind(item)||item.listingResearchSuggested&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable))}
+        selectedInHistory={!!item.listingGoalSelected} archived={!!current?.Archived} research={!!item.listingResearchSuggested} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&(canManuallyBind(item)||item.listingResearchSuggested&&canReadResearchListingStores&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable))}
         canBind={!!(listingManage&&listingSubmit&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable)} canFill={!!(canChooseSaved&&canReadProducts&&!content.trim()&&!awaitingConfirm)}
         imageRead={execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("workbench.supply.read")}
         imageWrite={!!(listingManage&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable&&execution.permissions.includes("listingkit.image_agent.write"))}

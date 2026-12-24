@@ -116,6 +116,44 @@ it("confirms the original main image before letting the recheck save a new targe
 
 const originalResult={...selection,targetId,draft,stages:["draft"]};
 const observed={...draft,shopifyStatus:{id:draft.shopify.id,status:"ACTIVE",media:["READY"]}};
+it.each(["NOT_FOUND","AUTHENTICATION_REQUIRED","PERMISSION_DENIED"])("does not bypass an independently denied original receipt (%s)",async code=>{
+ fixture.request.mockRejectedValue(Object.assign(new Error(code),{code}));
+ render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+  canManage canSubmit draftOnlyGoal onClose={vi.fn()} onChanged={vi.fn()}/>);
+ await screen.findByText("暂时无法读取这条消息的刊登资料。");
+ expect(screen.queryByText("已创建 Shopify 草稿")).not.toBeInTheDocument();
+ expect(fixture.request.mock.calls).toHaveLength(1);
+ expect(fixture.request.mock.calls[0][0]).toMatchObject({method:"GET",route:"message-listing-read",path:path(first)});
+});
+
+it("keeps an independently authorized saved goal draft readable without replaying expired selection",async()=>{
+ const owner={...scope,memberId:"member",conversation,message:first};
+ const key=second,command={sourceId,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}};
+ saveTargetIntent({version:1,...owner,key,command});
+ fixture.request.mockImplementation(async(input:{route:string})=>{
+  if(input.route==="listing-goal-read")throw Object.assign(new Error("NOT_FOUND"),{code:"NOT_FOUND"});
+  return {...originalResult,draftCanContinue:true};
+ });
+ render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+  canManage canSubmit draftOnlyGoal onClose={vi.fn()} onChanged={vi.fn()}/>);
+ await screen.findByText("已创建 Shopify 草稿");
+ expect(screen.getByText(/只读查看，不继续提交/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"继续保存原草稿"})).not.toBeInTheDocument();
+ expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+ expect(listTargetIntents(owner)).toHaveLength(1);
+});
+it.each([{draft:{...draft,storeId:second}},{draft:undefined},{selectedProduct:{...firstProduct,itemId:second}}])("does not disclose a mismatched or incomplete receipt when the original goal is unavailable",async patch=>{
+ fixture.request.mockImplementation(async(input:{route:string})=>{
+  if(input.route==="listing-goal-read")throw Object.assign(new Error("NOT_FOUND"),{code:"NOT_FOUND"});
+  return {...originalResult,...patch};
+ });
+ render(<ChatMessageListing scope={scope} conversation={conversation} message={first} memberId="member" authorizationKey="merchant/member"
+  canManage canSubmit draftOnlyGoal onClose={vi.fn()} onChanged={vi.fn()}/>);
+ await screen.findByText("暂时无法读取这条消息的刊登资料。");
+ expect(screen.queryByText("已创建 Shopify 草稿")).not.toBeInTheDocument();
+ expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+});
+
 it("queries Shopify only on an explicit refresh of the same message and receipt",async()=>{
   fixture.request.mockResolvedValue(originalResult);
   fixture.status.mockResolvedValue(observed);
