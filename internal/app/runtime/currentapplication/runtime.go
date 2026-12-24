@@ -1276,6 +1276,11 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				return true
 			}
 		}
+		if cfg.nativeDynamicCommerceGoalShape() {
+			sharedCatalog.PurposeEnabled = func(org string, op aicapability.Operation) bool {
+				return op == aicapability.OperationCommerceGoalDecision && slices.Contains(cfg.AIWorkbench.AllowedOrganizationIDs, org)
+			}
+		}
 		if org := cfg.ModelRoutePricing.PlatformMaintainerOrganization; org != "" {
 			if !d.ValidFact(org, 128) || !d.ValidFact(cfg.Identity.ProjectID, 128) ||
 				sharedCatalog.Managed == nil || credentialManager == nil || !credentialManager.CanRegister() {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	fulfillmentmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi/fulfillment"
@@ -375,6 +376,14 @@ func execute() error {
 			}
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{CommerceDecision: features.AIWorkbench.CommerceDecision, Search: features.Search, PlainReplyOrganizationID: features.AIWorkbench.PlainReplyOrganizationID, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}
+				if features.AIWorkbench.DynamicCommerceGoal {
+					ledger, err := aistore.NewStartupInvocationRecorder(ctx, features.ProductAgentDB)
+					if err != nil || !ledger.SharedPlatformDispatchPrepared(ctx) {
+						return nil, errors.New("dynamic commerce invocation owner unavailable")
+					}
+					chat.DynamicCommerceGoal = &httpapi.DynamicCommerceGoalDependencies{RunDB: features.ProductAgentDB, Ledger: ledger,
+						ChannelCredentials: features.ChannelCredentials, CurrentTextPolicies: features.CurrentTextPolicies}
+				}
 				chat.ShopTitleReceipts = features.AIWorkbench.ShopTitleReceipts
 				chat.StoreRouteChoice = features.AIWorkbench.StoreRouteChoice
 				if chat.StoreRouteChoice != nil && features.ProductAgent != nil && !features.ProductAgent.Enabled {

@@ -1,0 +1,273 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	led "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
+	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+type nativeGoalRolePolicy struct{ goalAgentCustomModule }
+
+func (p nativeGoalRolePolicy) RoleModules(ctx context.Context, org string, keys []string) (map[string][]string, error) {
+	out, err := p.goalAgentCustomModule.RoleModules(ctx, org, keys)
+	for _, k := range keys {
+		if k == authz.EnterpriseRoleKey(org, 2) {
+			out[k] = []string{"chat"}
+		}
+	}
+	return out, err
+}
+
+// Compose the native Chat module itself without any Product Agent. The
+// existing disposable fixture supplies actual PG schemas and registered
+// synthetic model receipts; no real provider or deployed instance is used.
+func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
+	testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
+		commerceTaskFunds: 200_000_000, plainReply: true,
+		transport: func(*testing.T, *atomic.Int32) http.RoundTripper {
+			return platformProbeRoundTrip(func(*http.Request) (*http.Response, error) { return nil, fmt.Errorf("unexpected legacy transport") })
+		},
+		nativeStartup: func(t *testing.T, f *acquisitionHTTPFixture, legacy ProductAgentDependencies, chat AIWorkbenchDependencies) {
+			ctx := t.Context()
+			f.grants.orgByActor = map[string]string{"admin": "B"}
+			tenants := []dynamicGoalTenant{{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-native"}}
+			service, keys, resetDocuments, refreshDocuments := dynamicGoalConfiguredModels(t, f, tenants)
+			catalog := service.Catalog.(*q.SharedCatalog)
+			catalog.PurposeEnabled = func(org string, op ai.Operation) bool { return org == "B" && op == ai.OperationCommerceGoalDecision }
+			reader, ok := catalog.Platform.Reader.(d.Repository)
+			require.True(t, ok)
+			service.Repository = reader
+
+			// The synthetic legacy fixture initially uses admin-owned setup
+			// tables. Grant precisely the same run/tool/metadata privileges as
+			// the existing native schema installer, then use a real role login.
+			require.NoError(t, f.owner.Exec(`GRANT SELECT,INSERT ON public.product_agent_runs,public.product_agent_tool_calls,public.product_agent_project_stops TO product_agent_runtime;
+				GRANT UPDATE(revision,phase,payload) ON public.product_agent_runs TO product_agent_runtime;
+				GRANT SELECT ON public.ai_channel_credential_bindings TO product_agent_runtime`).Error)
+			cfg, err := pgx.ParseConfig(f.owner.Dialector.(*postgres.Dialector).Config.DSN)
+			require.NoError(t, err)
+			require.Equal(t, "127.0.0.1", cfg.Host)
+			var dbName string
+			require.NoError(t, f.owner.Raw("SELECT current_database()").Scan(&dbName).Error)
+			require.Regexp(t, "^issue398_http_[a-f0-9]{32}$", dbName)
+			run, err := gorm.Open(postgres.Open(fmt.Sprintf("host=127.0.0.1 port=%d user=product_agent_runtime password=ordinary-fixture-role dbname=%s sslmode=disable", cfg.Port, dbName)), &gorm.Config{Logger: logger.Discard})
+			require.NoError(t, err)
+			runPool, err := run.DB()
+			require.NoError(t, err)
+			runPool.SetMaxOpenConns(4)
+			t.Cleanup(func() { require.NoError(t, runPool.Close()) })
+			require.Error(t, run.Exec("SELECT secret_ciphertext FROM public.ai_channel_connections LIMIT 0").Error)
+			ledger, err := led.NewStartupInvocationRecorder(ctx, run)
+			require.NoError(t, err)
+			require.True(t, ledger.SharedPlatformDispatchPrepared(ctx))
+			store, err := runstore.New(run)
+			require.NoError(t, err)
+
+			auth, err := authz.NewListingKitAuthorizer(nil, nil)
+			require.NoError(t, err)
+			auth.SetRolePolicyReader(nativeGoalRolePolicy{})
+			var replaced atomic.Bool
+			deps := newRouteAuthDependencies()
+			deps.workbenchVerifier = titleVerifier{}
+			deps.organizationResolver = workbenchcontext.NewResolver(agentFixtureGrants{base: f.grants, replacement: &replaced}, "project", "v1", nil)
+			deps.authorizer = auth
+			require.NoError(t, ps.InstallSchema(f.owner))
+			projectStore, err := ps.New(f.owner)
+			require.NoError(t, err)
+			projectAuth := &projectSources{resolver: deps.organizationResolver, policy: auth}
+			projects := &pc.Service{Store: projectStore, Authorize: projectAuth.authorize}
+			project, err := projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-native-fixture", Goal: "local evidence only", Kind: "PRODUCT_RESEARCH"}}, nil)
+			require.NoError(t, err)
+			owner := newSavedGoalOwner(t, f.owner, project.ID)
+			owners := researchProjects{service: projects, auth: projectAuth}
+			owner.research.Projects = owners
+
+			var count, create atomic.Int32
+			var localTool atomic.Bool
+			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
+				var body goalInputWire
+				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
+				require.Equal(t, tenants[0].model+"-2026-01-01", body.Model)
+				require.Contains(t, body.Input, "native test question")
+				require.NotContains(t, body.Input, "private-native-fixture")
+				switch req.URL.Path {
+				case "/v1/responses/input_tokens":
+					count.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"object":"response.input_tokens","input_tokens":24}`)
+				case "/v1/responses":
+					create.Add(1)
+					action := `{"action":{"kind":"interrupt","reason":"Please confirm the target market."}}`
+					if localTool.Load() {
+						ref := goalread.DiscoverRef()
+						action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
+					}
+					goalWireReply(w, int(create.Load()), body.Model, action)
+				default:
+					t.Error("unexpected outbound path")
+					w.WriteHeader(400)
+				}
+			}))
+			defer loop.Close()
+			target, err := url.Parse(loop.URL)
+			require.NoError(t, err)
+			transport := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != credential.OfficialOpenAIBaseURL+"/responses" && req.URL.String() != credential.OfficialOpenAIBaseURL+"/responses/input_tokens" {
+					return nil, fmt.Errorf("unexpected external request")
+				}
+				mapped := req.Clone(req.Context())
+				mapped.URL.Host, mapped.URL.Scheme, mapped.Host = target.Host, target.Scheme, target.Host
+				return loop.Client().Transport.RoundTrip(mapped)
+			})
+
+			chatCfg := AIWorkbenchDependencies{DB: chat.DB, ConversationOnly: true, AllowedOrganizationIDs: []string{"B"}, resolver: deps.organizationResolver, authorizer: auth,
+				DynamicCommerceGoal:         &DynamicCommerceGoalDependencies{RunDB: run, Ledger: ledger, ChannelCredentials: keys, CurrentTextPolicies: q.SharedTextReader{Service: service}, transport: transport},
+				dynamicCommerceAccountingDB: legacy.PointAccountingDB}
+			module, err := buildAIWorkbenchModule(ctx, chatCfg, nil)
+			require.NoError(t, err)
+			m := module.(aiWorkbenchModule)
+			app := m.application
+			require.Nil(t, app.agent)
+			require.Nil(t, app.plan)
+			require.Nil(t, app.service.Execute)
+			require.True(t, app.conversationOnly)
+			require.Equal(t, "UNAVAILABLE", m.PlanningReadiness(ctx, "B"))
+			require.Equal(t, "UNAVAILABLE", m.TitleReadiness(ctx, "B"))
+			app.attachProjectScopes(projectStore)
+			rt := app.commerceGoalRuntime
+			models, err := newDynamicCommerceGoalModels(app, rt.routes, rt.executor, rt.points, nil)
+			require.NoError(t, err)
+			require.NoError(t, app.attachCommerceGoals(models, owners, owner.research, analysis.Inspector{Research: owner.research, Products: selection.Inspector{Collections: owner.products}}, store))
+			server := httptest.NewServer(buildCurrentApplicationHTTPServer(m.routes, deps).Handler)
+			defer server.Close()
+			open := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), open)
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var c struct{ Conversation aiworkbench.Conversation }
+			require.NoError(t, json.Unmarshal(raw, &c))
+			base := workbenchChatBase + "/" + c.Conversation.ID
+			resetDocuments()
+			coldKeys := keys.reads.Load()
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var cold goalChatRead
+			require.NoError(t, json.Unmarshal(raw, &cold))
+			require.Nil(t, cold.Offer)
+			require.True(t, cold.Unavailable)
+			require.True(t, cold.NeedsModelRefresh)
+			require.Equal(t, coldKeys, keys.reads.Load())
+			refreshDocuments()
+			require.Equal(t, coldKeys, keys.reads.Load())
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var view goalChatRead
+			require.NoError(t, json.Unmarshal(raw, &view))
+			require.NotNil(t, view.Offer, string(raw))
+			var flags map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(raw, &flags))
+			require.NotEqual(t, "true", string(flags["plainReplyAvailable"]))
+			for _, body := range []string{`{"content":"ordinary blocked","plainReply":"chat-plain-reply-v2"}`, `{"content":"legacy plan blocked"}`} {
+				code, _, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), body)
+				require.NoError(t, err)
+				require.Equal(t, 503, code)
+			}
+			require.Zero(t, count.Load())
+			require.Zero(t, create.Load())
+			body, err := json.Marshal(map[string]string{"content": "native test question", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": view.Offer.Revision})
+			require.NoError(t, err)
+			key := uuid.NewString()
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var receipt goalReceipt
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
+			require.EqualValues(t, 1, count.Load())
+			require.EqualValues(t, 1, create.Load())
+			rec, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
+			require.NoError(t, err)
+			require.True(t, found)
+			facts, err := ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", rec.State.RunID)
+			require.NoError(t, err)
+			require.Len(t, facts, 1)
+			require.True(t, facts[0].UsageKnown)
+			require.Equal(t, ai.ModelUsageOnly, facts[0].BillingMode)
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.Contains(t, string(raw), "Please confirm the target market.")
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.EqualValues(t, 1, create.Load())
+			require.EqualValues(t, 1, count.Load())
+			// The same narrow composition may locally read the original research
+			// owner, but the native default cannot disclose its results.
+			localTool.Store(true)
+			body, err = json.Marshal(map[string]string{"content": "native test question - consult local evidence", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": view.Offer.Revision})
+			require.NoError(t, err)
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
+			rec, found, err = store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.True(t, hasGoalReads(rec.State.History))
+			require.Equal(t, agent.StopUnauthorized, rec.State.StopReason)
+			require.EqualValues(t, 2, count.Load())
+			require.EqualValues(t, 2, create.Load())
+			// Chat-only membership cannot approve another goal, even with a
+			// prior valid offer and surviving current model qualification.
+			f.grants.chatOnly.Store(true)
+			beforeKeys := keys.reads.Load()
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var forbidden goalChatRead
+			require.NoError(t, json.Unmarshal(raw, &forbidden))
+			require.Nil(t, forbidden.Offer)
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, code, 400, string(raw))
+			require.Equal(t, beforeKeys, keys.reads.Load())
+			require.EqualValues(t, 2, count.Load())
+			require.EqualValues(t, 2, create.Load())
+			t.Log("actual storage-only Chat, purpose-qualified model, count/create, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner")
+		},
+	})
+}

@@ -20,6 +20,7 @@ import (
 // AIWorkbenchConfig uses the Product Agent's logical database with its own
 // least-privilege role. Planning policies never borrow title admission.
 type AIWorkbenchConfig struct {
+	DynamicCommerceGoal               bool                                           `json:"dynamicCommerceGoal,omitempty"`
 	CommerceDecision                  *aiworkbench.CommerceGoalDeployment            `json:"commerceDecision,omitempty"`
 	CompatibleModelDirectory          *qualified.CompatibleModelDirectoryGrant       `json:"compatibleModelDirectory,omitempty"`
 	RegisteredOfficialResponsesModels []modelconfig.RegisteredOfficialResponsesModel `json:"registeredOfficialResponsesModels,omitempty"`
@@ -54,6 +55,9 @@ type AIWorkbenchConfig struct {
 func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
+	}
+	if w.DynamicCommerceGoal && (!cfg.nativeDynamicCommerceGoalShape() || !cfg.channelManagementEnabled() || cfg.validateChannelSecretReader() != nil) {
+		return errors.New("dynamic commerce requires the prepared native scoped Chat and existing model, research and commercial owners")
 	}
 	if s := w.CommerceDecision; s != nil && (!s.Valid() || s.Task.OrganizationID != w.PlainReplyOrganizationID || !w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.MarketResearch == nil || cfg.ProjectCenter == nil || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled()) {
 		return errors.New("commerce decisions require the existing Chat, scoped model, research and resource owners")
@@ -315,6 +319,30 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// The native reader is admitted to exactly this consumer, never an old Agent
+// or a general-purpose Chat model. This predicate is safe before the private
+// model-owner bundle is loaded; regular validation checks all bounded pools.
+func (c *Config) nativeDynamicCommerceGoalShape() bool {
+	if c == nil || !c.NativeModelOwnerCredentials || c.AIWorkbench == nil || c.ProductAgent == nil || c.ModelRoutePricing == nil || c.ChannelCredentials == nil ||
+		c.CommercialOwnerDatabase == nil || c.ProjectCenter == nil || c.MarketResearch == nil || !c.ProductCollections {
+		return false
+	}
+	w, p, m := c.AIWorkbench, c.ProductAgent, c.ModelRoutePricing
+	return w.Enabled && w.ConversationOnly && w.DynamicCommerceGoal && !w.ContentTasks && w.CommerceDecision == nil &&
+		!w.ShopTitleReceipts && w.OwnProductAnalysis == nil && !w.OwnProductIntakeEnabled && !w.ChatTurnsEnabled &&
+		w.ChatImageStorage == nil && !w.PublicWebSearch && w.Schedules == nil && w.StoreRouteChoice == nil &&
+		w.PlainReplyOrganizationID == "" && !w.RegisteredPlainChatEnabled && !w.AllowManualChatCompletions &&
+		w.CompatibleModelDirectory == nil && len(w.RegisteredOfficialResponsesModels)+len(w.PlanningTextPolicies)+len(w.StoreRouteTextPolicies)+
+		len(w.ChatIntentTextPolicies)+len(w.SkillAuthoringTextPolicies)+len(w.ProjectPlanTextPolicies)+len(w.ChatImageTextPolicies)+
+		len(w.OptionalProjectPlanOrganizations)+len(w.EstimatedProjectPlanOrganizations) == 0 &&
+		!p.Enabled && !p.hasPolicies() && !p.ContentOnly && !p.ContentTitleOnly && !p.ContentConfigurationOnly && !p.ContentImageConfigurationOnly &&
+		!p.OwnedTitleOptimization && !p.OwnedResearchSelection && p.Database.User == "product_agent_runtime" &&
+		w.Database.User == "ai_workbench_runtime" && sameDatabaseTarget(w.Database, p.Database) &&
+		(c.ImageAgent == nil || !c.ImageAgent.Generation.Enabled) && !c.webSearchEnabled() &&
+		m.OwnedCommerceActionTests && m.TextTests == nil && m.FixedMiniPurposes == nil && !c.hasFixedMini() && m.OpenAIPlatformTextProbe == nil &&
+		len(m.Bindings)+len(m.CommerceDecisionEvidence) == 0
 }
 
 type AIWorkbenchSchedulesConfig struct {

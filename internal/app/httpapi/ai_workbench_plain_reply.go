@@ -292,13 +292,17 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 
 func (a *aiWorkbenchApplication) readPlainReply(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id, key := c.Param("conversation_id"), c.Param("message_key")
-	if !acquisitionHTTPUUID(id) || !acquisitionHTTPUUID(key) || c.Request.URL.RawQuery != "" || a.conversationOnly {
+	if !acquisitionHTTPUUID(id) || !acquisitionHTTPUUID(key) || c.Request.URL.RawQuery != "" || a.conversationOnly && !a.dynamicCommerceChat(scope.OrganizationID) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
 	cmd, err := a.store.GetCommand(ctx, scope, key)
 	if err != nil {
 		writeAIWorkbenchError(c, err)
+		return
+	}
+	if a.conversationOnly && !dynamicCommerceCommand(cmd) {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
 	a.plainReplyReceipt(c, ctx, scope, id, cmd, authz.PermissionWorkbenchChatRead)

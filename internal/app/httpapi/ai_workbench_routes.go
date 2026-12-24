@@ -720,7 +720,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 						return
 					}
 				}
-				if a.conversationOnly && (spec.action == "message" || spec.action == "confirm" || strings.HasPrefix(spec.action, "task-")) {
+				if a.conversationOnly && (spec.action == "message" && !a.dynamicCommerceChat(scope.OrganizationID) || spec.action == "confirm" || strings.HasPrefix(spec.action, "task-")) {
 					writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 					return
 				}

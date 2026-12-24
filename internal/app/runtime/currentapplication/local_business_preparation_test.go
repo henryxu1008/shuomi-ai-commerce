@@ -245,3 +245,70 @@ func TestNativeV3ModelTestReaderRequiresExactPrivateBundle(t *testing.T) {
 		})
 	}
 }
+
+// No static model/deployment evidence or old consumer is configured on a fresh
+// dynamic-native Chat. Its only execution credential is the existing v3 reader.
+func TestFreshNativeDynamicCommerceGoalIsOnlyConsumer(t *testing.T) {
+	fresh := func() *Config {
+		c := dataServicesRuntimeConfig(t)
+		c.DataServices.ExecutionEnabled = false
+		db := func(name, user string, max int) DatabaseConfig {
+			return DatabaseConfig{Host: "127.0.0.1", Port: 5433, Database: name, User: user, Password: "synthetic", MaxConnections: max}
+		}
+		c.ProductAcquisitionDatabase = ptrLocalBusinessDB(db("product_acquisition", "source_acquisition_runtime", 4))
+		c.DataServices.Database = db("product_acquisition", "data_services_runtime", 4)
+		c.ProjectCenter = &ProjectCenterConfig{Database: db("ai_projects", "ai_projects_runtime", 4)}
+		c.MarketResearch = &ResearchConfig{Database: db("product_acquisition", "product_research_runtime", 4)}
+		c.ProductAgent = &ProductAgentConfig{Database: db("product_agent", "product_agent_runtime", 4), ReviewDatabase: db("product_acquisition", "product_review_runtime", 4)}
+		c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: ptrLocalBusinessDB(db("product_agent", "model_route_config_writer", 2)), PlatformMaintainerOrganization: "local-bootstrap-org", OwnedCommerceActionTests: true}
+		c.ChannelCredentials = &ChannelCredentialsConfig{Reader: db("product_agent", "ai_channel_secret_reader", 2), ManagementWriter: ptrLocalBusinessDB(db("product_agent", "title_credential_writer", 2)), ProtectionKeyID: "local-channel-v1"}
+		c.NativeModelOwnerCredentials = true
+		c.ModelRoutePricing.Writer.Password, c.ChannelCredentials.ManagementWriter.Password, c.ChannelCredentials.Reader.Password = "", "", ""
+		c.AIWorkbench = &AIWorkbenchConfig{Enabled: true, ConversationOnly: true, DynamicCommerceGoal: true, AllowedOrganizationIDs: []string{"local-bootstrap-org", "other-eligible-org"}, Database: db("product_agent", "ai_workbench_runtime", 4)}
+		return c
+	}
+	bundle := nativeModelOwnerFixtureWithReader(t, true)
+	ok := fresh()
+	require.True(t, ok.nativeDynamicCommerceGoalShape())
+	require.NoError(t, ok.loadNativeModelOwnerCredentials(bundle))
+	require.NoError(t, ok.validate())
+	require.True(t, ok.needsChannelSecrets())
+	defs, err := ok.modelRouteDefinitions()
+	require.NoError(t, err)
+	require.Empty(t, defs)
+	require.False(t, ok.ProductAgent.Enabled)
+	require.Empty(t, ok.AIWorkbench.PlainReplyOrganizationID)
+	require.False(t, ok.AIWorkbench.ContentTasks)
+	require.Nil(t, ok.ModelRoutePricing.AutomaticFX)
+	// The environment-supplied legacy Mini activation is loaded after the bundle; final validation must still reject the additional paid consumer.
+	ok.ModelRoutePricing.fixedMini = &qualified.FixedMiniActivation{}
+	require.Error(t, ok.AIWorkbench.validate(ok))
+	ok.ModelRoutePricing.fixedMini = nil
+	for name, mutate := range map[string]func(*Config){
+		"old-product-agent":  func(c *Config) { c.ProductAgent.Enabled = true },
+		"ordinary":           func(c *Config) { c.AIWorkbench.PlainReplyOrganizationID = "local-bootstrap-org" },
+		"content":            func(c *Config) { c.AIWorkbench.ContentTasks = true },
+		"old-execution-mode": func(c *Config) { c.AIWorkbench.ConversationOnly = false },
+		"old-approval":       func(c *Config) { c.AIWorkbench.CommerceDecision = &aiworkbench.CommerceGoalDeployment{} },
+		"missing-research":   func(c *Config) { c.MarketResearch = nil },
+		"missing-project":    func(c *Config) { c.ProjectCenter = nil },
+		"missing-commercial": func(c *Config) { c.CommercialOwnerDatabase = nil },
+		"v2-only":            func(c *Config) { c.ModelRoutePricing.OwnedCommerceActionTests = false },
+		"reader-role":        func(c *Config) { c.ChannelCredentials.Reader.User = "product_agent_runtime" },
+		"reader-inline":      func(c *Config) { c.ChannelCredentials.Reader.Password = "synthetic" },
+		"reader-db":          func(c *Config) { c.ChannelCredentials.Reader.Database = "ai_projects" },
+		"chat-alias-role":    func(c *Config) { c.AIWorkbench.Database.User = "product_agent_runtime" },
+		"other-egress":       func(c *Config) { c.AIWorkbench.PublicWebSearch = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := fresh()
+			mutate(c)
+			require.Error(t, c.loadNativeModelOwnerCredentials(bundle))
+		})
+	}
+	require.Error(t, fresh().loadNativeModelOwnerCredentials(nativeModelOwnerFixture(t)))
+	legacy := fresh()
+	legacy.AIWorkbench.DynamicCommerceGoal = false
+	require.NoError(t, legacy.loadNativeModelOwnerCredentials(bundle))
+	require.False(t, legacy.needsChannelSecrets())
+}

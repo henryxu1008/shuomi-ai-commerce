@@ -759,7 +759,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, officialModule)
 	}
 	var researchData *dataservicesapp.Module
-	if supplied.aiWorkbench != nil && supplied.aiWorkbench.CommerceDecision != nil && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.modelRoutePricing == nil) {
+	if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil) && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.modelRoutePricing == nil) {
 		return nil, errors.New("commerce decision requires research, project and model route owners")
 	}
 	if supplied.marketResearchSupplierReview && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs > 1 || supplied.marketResearchDB != nil && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs == 1 && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.dataServices == nil || supplied.productCollections != 1) {
@@ -1464,6 +1464,12 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			chatConfig.storeRouteChoiceAccountingDB = supplied.commercialOwnerDB
 		}
+		if chatConfig.DynamicCommerceGoal != nil {
+			if supplied.agentConfigurationDB != chatConfig.DynamicCommerceGoal.RunDB || supplied.productAgent != nil {
+				return nil, errors.New("dynamic commerce requires the original Run owner without Product Agent execution")
+			}
+			chatConfig.dynamicCommerceAccountingDB = supplied.commercialOwnerDB
+		}
 		module, e := buildAIWorkbenchModule(ctx, chatConfig, productRuntime)
 		if e != nil {
 			return nil, fmt.Errorf("build AI Workbench: %w", e)
@@ -1493,6 +1499,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			modelPointRecovery = projectChat.storeRoute.Gateway.(*workbenchStoreRouter).points.RecoverDue
+		}
+		if projectChat.commerceGoalRuntime != nil {
+			modelPointRecovery = projectChat.commerceGoalRuntime.points.RecoverDue
 		}
 		if imageRuntime != nil && projectChat.store != nil && projectChat.ownIntake != nil && projectChat.proposals != nil {
 			imageRuntime.verifyChatGallery = projectChat.verifyChatGallery
@@ -1666,7 +1675,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				return nil, fmt.Errorf("build current research analysis: %w", e)
 			}
 			modules = append(modules, marketResearchAnalysisModule{app: researchRuntime})
-			if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceGoals != nil || supplied.aiWorkbench.CommerceDecision != nil) {
+			if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceGoals != nil || supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil) {
 				if projectChat == nil || researchRuntime == nil {
 					return nil, errors.New("commerce goals require chat and research owners")
 				}
@@ -1676,6 +1685,15 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 						return nil, errors.New("commerce decision requires existing route, invocation, resource and source owners")
 					}
 					models, e = NewGovernedCommerceGoalModels(settings.Task, projectChat.commerceRouteOwner(), projectChat.plan.text, configuredCommerceDestination{*settings}, projectChat.agent.points, supplied.aiWorkbench.CommercePlatformRisk)
+					if e != nil {
+						return nil, e
+					}
+				}
+				if dynamic := projectChat.commerceGoalRuntime; dynamic != nil {
+					if models != nil {
+						return nil, errors.New("dynamic commerce cannot borrow a legacy model owner")
+					}
+					models, e = newDynamicCommerceGoalModels(projectChat, dynamic.routes, dynamic.executor, dynamic.points, nil)
 					if e != nil {
 						return nil, e
 					}

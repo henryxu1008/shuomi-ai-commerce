@@ -41,7 +41,7 @@ func (g messageOnlyCommerceDisclosure) AuthorizeCommerceGoalDisclosure(ctx conte
 // The optional disclosure owner is independent of model configuration; absent
 // that owner, only the explicitly confirmed current user message can leave.
 func newDynamicCommerceGoalModels(app *aiWorkbenchApplication, routes *routeconfig.SharedModelService, executor *governed.Executor, usage CommerceGoalUsageReader, disclosure CommerceGoalDisclosure) (*CommerceGoalModels, error) {
-	if app == nil || app.agent == nil || app.store == nil || app.conversationOnly || app.plan == nil || routes == nil || executor == nil || usage == nil {
+	if app == nil || app.store == nil || !app.canAttachCommerceGoal(true) || routes == nil || executor == nil || usage == nil {
 		return nil, agent.ErrUnavailable
 	}
 	textOnly := disclosure == nil
@@ -64,7 +64,7 @@ func newDynamicCommerceGoalModels(app *aiWorkbenchApplication, routes *routeconf
 		if err != nil || !frozen.Scope.Valid() {
 			return none, true, agent.ErrUnavailable
 		}
-		limits := app.agent.config.Limits
+		limits := app.commerceGoalLimits()
 		limits.Steps = min(16, limits.Steps)
 		limits.ModelCalls = min(4, limits.ModelCalls)
 		limits.Runtime = min(2*time.Minute, limits.Runtime)
