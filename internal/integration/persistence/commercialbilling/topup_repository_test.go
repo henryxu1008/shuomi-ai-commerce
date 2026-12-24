@@ -83,3 +83,35 @@ func TestTopUpInboxDurablyDeduplicatesAndSeparatesChannel(t *testing.T) {
 		t.Fatalf("cross-channel inbox: %+v %v", items, err)
 	}
 }
+
+func TestCorruptRefundDoesNotConsumeRecoveryWindow(t *testing.T) {
+	r := commercialRepository(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	good, err := r.CreateTopUpRefund(ctx, billing.TopUpRefundIntent{
+		RefundID: "good", OrderID: "order-good", OrganizationID: "org", ActorID: "admin",
+		IdempotencyKey: "request", AmountMinor: 100, TotalMinor: 100, Reason: "requested",
+		Merchant: topUpMerchant(billing.PaymentAlipay), PaymentID: "payment",
+		ProviderRequestID: "12345678901234567890123456789012", State: "PREPARED",
+		ApprovalVersion: 1, Version: 1, CreatedAt: now, NextCheckAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := topUpRefundRow{RefundID: "bad", OrderID: "order-bad", IdempotencyKey: "request",
+		Provider: string(billing.PaymentAlipay), State: "UNKNOWN", Version: 3, NextCheckAt: now, Payload: []byte("invalid JSON")}
+	if err := r.db.Create(&bad).Error; err != nil {
+		t.Fatal(err)
+	}
+	rows, err := r.ListRecoverableTopUpRefunds(ctx, billing.PaymentAlipay, now, 1)
+	if err != nil || len(rows) != 1 || rows[0].RefundID != good.RefundID {
+		t.Fatalf("due refund lost at cursor boundary: rows=%d err=%v", len(rows), err)
+	}
+	var stored topUpRefundRow
+	if err := r.db.Take(&stored, "refund_id = ?", bad.RefundID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != bad.State || stored.Version != bad.Version || string(stored.Payload) != string(bad.Payload) || !stored.NextCheckAt.After(now) {
+		t.Fatalf("corrupt refund not preserved and rescheduled: state=%s version=%d next=%s", stored.State, stored.Version, stored.NextCheckAt)
+	}
+}

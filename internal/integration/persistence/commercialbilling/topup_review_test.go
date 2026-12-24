@@ -92,7 +92,14 @@ func TestTopUpNormalRecoveryPreservesCheckout(t *testing.T) {
 			if a.Phase != billing.TopUpCreated {
 				t.Fatalf("created became %s", a.Phase)
 			}
+			if _, err := s.CheckoutTopUp(ctx, a.OrganizationID, a.ActorID, a.OrderID, a.Version-1); !errors.Is(err, billing.ErrConflict) || p.checkouts != 0 {
+				t.Fatalf("stale first dispatch: err=%v calls=%d", err, p.checkouts)
+			}
 			first, err := s.CheckoutTopUp(ctx, a.OrganizationID, a.ActorID, a.OrderID, a.Version)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pageAttempt, err := s.ReadTopUpAttempt(ctx, a.OrganizationID, a.OrderID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,12 +107,65 @@ func TestTopUpNormalRecoveryPreservesCheckout(t *testing.T) {
 			if err = s.ReconcileTopUpOrder(ctx, a.OrganizationID, a.OrderID); err != nil {
 				t.Fatalf("unpaid recovery: %v", err)
 			}
-			a, _ = r.ReadTopUpAttempt(ctx, a.OrganizationID, a.OrderID)
-			replayed, err := s.CheckoutTopUp(ctx, a.OrganizationID, a.ActorID, a.OrderID, a.Version)
-			if err != nil || a.Phase != billing.TopUpAwaitingPayment || first != replayed || p.checkouts != 1 {
-				t.Fatalf("pending checkout lost: %+v %v calls=%d", a, err, p.checkouts)
+			replayed, err := s.CheckoutTopUp(ctx, a.OrganizationID, a.ActorID, a.OrderID, pageAttempt.Version)
+			if err != nil || first != replayed || p.checkouts != 1 {
+				t.Fatalf("pending checkout lost: err=%v calls=%d", err, p.checkouts)
+			}
+			a, err = r.ReadTopUpAttempt(ctx, a.OrganizationID, a.OrderID)
+			if err != nil || a.Phase != billing.TopUpAwaitingPayment || a.Version <= pageAttempt.Version {
+				t.Fatalf("expected recovery to advance the version: phase=%s version=%d err=%v", a.Phase, a.Version, err)
+			}
+			closeRequestedAt := time.Now().UTC()
+			a.CloseRequestedAt = &closeRequestedAt
+			if _, err := r.SaveTopUpAttempt(ctx, a); err != nil {
+				t.Fatalf("persist close intent: %v", err)
+			}
+			if _, err := s.CheckoutTopUp(ctx, a.OrganizationID, a.ActorID, a.OrderID, pageAttempt.Version); !errors.Is(err, billing.ErrReconciliationRequired) || p.checkouts != 1 {
+				t.Fatalf("checkout after close intent: err=%v calls=%d", err, p.checkouts)
 			}
 		})
+	}
+}
+
+func TestCorruptTopUpDoesNotBlockDuePaymentRecovery(t *testing.T) {
+	r, s, _, _, good := reviewTopUp(t, billing.PaymentAlipay)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	bad, err := r.CreateTopUpAttempt(ctx, billing.CreateWalletTopUpOrderRequest{
+		OrganizationID: good.OrganizationID, ActorID: good.ActorID, Provider: good.Merchant.Provider,
+		Currency: good.Currency, AmountMinor: good.AmountMinor, IdempotencyKey: "corrupt",
+	}, good.Merchant, now.Add(-time.Minute), now.Add(9*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("invalid JSON")
+	if err := r.db.Model(&topUpAttemptRow{}).Where("order_id = ?", bad.OrderID).Update("payload", payload).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordVerifiedPaymentObservation(ctx, billing.ProviderObservation{
+		Merchant: good.Merchant, MerchantOrderID: good.MerchantOrderID, EventID: "paid", Kind: "PAYMENT",
+		State: "PAID", TradeID: "trade-1", Currency: good.Currency, AmountMinor: good.AmountMinor,
+		OccurredAt: now, VerificationVersion: "v1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReconcileRecoverableTopUps(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.ReadTopUpAttempt(ctx, good.OrganizationID, good.OrderID)
+	if err != nil || got.Phase != billing.TopUpCompleted {
+		t.Fatalf("due payment not recovered: phase=%s err=%v", got.Phase, err)
+	}
+	wallet, err := s.ReadWallet(ctx, good.OrganizationID)
+	if err != nil || wallet.AvailableMinor != good.AmountMinor {
+		t.Fatalf("only the valid payment should be credited: balance=%d err=%v", wallet.AvailableMinor, err)
+	}
+	var row topUpAttemptRow
+	if err := r.db.Take(&row, "order_id = ?", bad.OrderID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if string(row.Payload) != string(payload) || row.Phase != string(bad.Phase) || row.Version != bad.Version || !row.NextCheckAt.After(now) {
+		t.Fatalf("corrupt record not preserved and rescheduled: phase=%s version=%d next=%s", row.Phase, row.Version, row.NextCheckAt)
 	}
 }
 

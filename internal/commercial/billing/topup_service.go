@@ -151,7 +151,8 @@ func (s *Service) CheckoutTopUp(ctx context.Context, org, actor, order string, v
 	if a.ActorID != actor {
 		return out, ErrAuthorizationRevoked
 	}
-	if a.Version != version {
+	replay := len(a.CheckoutCiphertext) > 0
+	if !replay && a.Version != version {
 		return out, ErrConflict
 	}
 	if !s.now().Before(a.ExpiresAt) || a.CloseRequestedAt != nil || a.Phase == TopUpClosedUnpaid || a.Phase == TopUpCompleted || a.Phase == TopUpPaidPendingCredit || a.NeedsReconcile {
@@ -164,7 +165,10 @@ func (s *Service) CheckoutTopUp(ctx context.Context, org, actor, order string, v
 	if t.protection == nil {
 		return out, ErrPaymentMethodUnavailable
 	}
-	if len(a.CheckoutCiphertext) > 0 {
+	if replay {
+		if a.Phase != TopUpAwaitingPayment || a.CheckoutAdmittedAt == nil {
+			return out, ErrReconciliationRequired
+		}
 		payload, err := t.protection.Open(a.Fingerprint(), a.CheckoutCiphertext)
 		if err != nil {
 			return out, ErrReconciliationRequired
@@ -761,7 +765,6 @@ func (s *Service) ReconcileRecoverableTopUps(ctx context.Context) error {
 			rows, err := s.topups.store.ListRecoverableTopUps(ctx, provider, s.now(), 25)
 			if err != nil {
 				failures <- err
-				return
 			}
 			for _, a := range rows {
 				if ctx.Err() != nil {
@@ -774,7 +777,6 @@ func (s *Service) ReconcileRecoverableTopUps(ctx context.Context) error {
 			refunds, err := s.topups.store.ListRecoverableTopUpRefunds(ctx, provider, s.now(), 25)
 			if err != nil {
 				failures <- err
-				return
 			}
 			for _, r := range refunds {
 				if ctx.Err() != nil {

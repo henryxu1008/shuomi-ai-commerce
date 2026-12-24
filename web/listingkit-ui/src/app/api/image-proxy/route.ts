@@ -1,5 +1,7 @@
 import { lookup } from "node:dns/promises";
-import { isIP } from "node:net";
+import { get as httpGet, type IncomingMessage } from "node:http";
+import { get as httpsGet } from "node:https";
+import { BlockList, isIP } from "node:net";
 
 import { NextRequest, NextResponse } from "next/server";
 
@@ -12,7 +14,9 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_TRIAL_IMAGE_BYTES = 3 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
+const IMAGE_TIMEOUT_MS = 10_000;
 const AMAZON_IMAGE_HOSTS = [
   "m.media-amazon.com",
   "images-na.ssl-images-amazon.com",
@@ -31,7 +35,8 @@ export const DEFAULT_ALLOWED_HOSTS = [
   "shuomi-1303159911.cos.ap-hongkong.myqcloud.com",
 ];
 const REQUEST_HEADERS = {
-  Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+  Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif",
+  "Accept-Encoding": "identity",
   Referer: "",
   "User-Agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147 Safari/537.36",
@@ -59,48 +64,23 @@ function hostMatches(hostname: string, allowedHost: string) {
   return hostname === allowedHost || hostname.endsWith(`.${allowedHost}`);
 }
 
-function isPrivateIPv4(address: string) {
-  const parts = address.split(".").map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) {
-    return true;
-  }
-  const [a, b] = parts;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19)) ||
-    a >= 224
-  );
+const blockedAddresses = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["127.0.0.0", 8], ["100.64.0.0", 10],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16],
+  ["198.18.0.0", 15], ["224.0.0.0", 3],
+] as const) {
+  blockedAddresses.addSubnet(address, prefix);
 }
-
-function isPrivateIPv6(address: string) {
-  const normalized = address.toLowerCase();
-  return (
-    normalized === "::1" ||
-    normalized === "::" ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd") ||
-    normalized.startsWith("fe80:") ||
-    normalized.startsWith("::ffff:127.") ||
-    normalized.startsWith("::ffff:10.") ||
-    normalized.startsWith("::ffff:192.168.")
-  );
-}
+blockedAddresses.addAddress("::", "ipv6");
+blockedAddresses.addAddress("::1", "ipv6");
+blockedAddresses.addSubnet("fc00::", 7, "ipv6");
+blockedAddresses.addSubnet("fe80::", 10, "ipv6");
+blockedAddresses.addSubnet("ff00::", 8, "ipv6");
 
 function isBlockedAddress(address: string) {
   const family = isIP(address);
-  if (family === 4) {
-    return isPrivateIPv4(address);
-  }
-  if (family === 6) {
-    return isPrivateIPv6(address);
-  }
-  return true;
+  return !family || blockedAddresses.check(address, family === 4 ? "ipv4" : "ipv6");
 }
 
 // This admits an exact server-produced source object, never a private host list.
@@ -115,61 +95,83 @@ function isLoopbackAddress(address: string) {
   return address==="::1" || (isIP(address)===4 && address.startsWith("127."));
 }
 
-async function validateImageURL(url: URL, sourceTrial=false) {
-  if(sourceTrial){
-    if(url.protocol!=="https:"||url.hostname!=="localhost")return "host_not_allowed";
-    const addresses=await lookup(url.hostname,{all:true,verbatim:true});
-    return addresses.length>0&&addresses.every(address=>isLoopbackAddress(address.address))?"":"host_not_allowed";
-  }
+function validateImageURL(url: URL, sourceTrial: boolean) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return "unsupported_protocol";
   }
-
-  const hostname = url.hostname.toLowerCase();
+  if (url.username || url.password) return "invalid_url";
+  if (sourceTrial) {
+    return url.protocol === "https:" && url.hostname === "localhost" ? "" : "host_not_allowed";
+  }
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, "$1");
   if (!allowedHosts().some((allowedHost) => hostMatches(hostname, allowedHost))) {
     return "host_not_allowed";
   }
-
-  const addresses = await lookup(hostname, { all: true, verbatim: true });
-  if (
-    addresses.length === 0 ||
-    (!allowPrivateHosts() &&
-      addresses.some((address) => isBlockedAddress(address.address)))
-  ) {
-    return "host_not_allowed";
-  }
-
   return "";
 }
 
-async function fetchValidatedImage(url: URL, sourceTrial=false) {
+async function resolveAddresses(url: URL, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const hostname = url.hostname.replace(/^\[(.*)\]$/, "$1");
+  const family = isIP(hostname);
+  if (family) return [{ address: hostname, family }];
+
+  let onAbort: () => void = () => {};
+  try {
+    return await Promise.race([
+      lookup(hostname, { all: true, verbatim: true }),
+      new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function fetchValidatedImage(url: URL, sourceTrial: boolean, signal: AbortSignal) {
   let current = url;
   for (let redirect = 0; redirect <= MAX_REDIRECTS; redirect += 1) {
-    const validationError = await validateImageURL(current,sourceTrial);
+    const validationError = validateImageURL(current, sourceTrial);
     if (validationError) {
-      return { error: validationError as string, response: null };
+      return { error: validationError, response: null };
     }
 
-    let response: Response;
-    try {
-    response = await fetch(current.toString(), {
-      headers: REQUEST_HEADERS,
-      cache: "no-store",
-      redirect: "manual",
-      referrerPolicy: "no-referrer",
+    const addresses = await resolveAddresses(current, signal);
+    if (addresses.length === 0 || addresses.some(({ address }) =>
+      sourceTrial ? !isLoopbackAddress(address) : !allowPrivateHosts() && isBlockedAddress(address)
+    )) {
+      return { error: "host_not_allowed", response: null };
+    }
+
+    signal.throwIfAborted();
+    const get = current.protocol === "https:" ? httpsGet : httpGet;
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      get(current, {
+        agent: false,
+        headers: REQUEST_HEADERS,
+        signal,
+        rejectUnauthorized: true,
+        lookup: (_hostname, options, callback) => {
+          if (options.all) callback(null, addresses);
+          else callback(null, addresses[0].address, addresses[0].family);
+        },
+      }, resolve).once("error", reject);
     });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "image fetch failed";
-      return { error: `fetch_failed:${message}`, response: null };
-    }
 
-    if (response.status >= 300 && response.status < 400) {
-      if(sourceTrial)return {error:"invalid_redirect",response:null};
-      const location = response.headers.get("location");
-      if (!location) {
+    const status = response.statusCode ?? 502;
+    if (status >= 300 && status < 400) {
+      response.destroy();
+      const location = response.headers.location;
+      if (sourceTrial || !location) {
         return { error: "invalid_redirect", response: null };
       }
-      current = new URL(location, current);
+      try {
+        current = new URL(location, current);
+      } catch {
+        return { error: "invalid_redirect", response: null };
+      }
       continue;
     }
 
@@ -177,6 +179,43 @@ async function fetchValidatedImage(url: URL, sourceTrial=false) {
   }
 
   return { error: "too_many_redirects", response: null };
+}
+
+function bitmapType(body: Buffer, sourceTrial: boolean) {
+  if (body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (body.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (sourceTrial) return null;
+  const signature = body.toString("latin1", 0, 6);
+  if (signature === "GIF87a" || signature === "GIF89a") return "image/gif";
+  if (body.toString("latin1", 0, 4) === "RIFF" && body.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  if (body.length >= 16 && body.toString("latin1", 4, 8) === "ftyp") {
+    const end = body.readUInt32BE(0);
+    if (end >= 16 && end <= body.length && end % 4 === 0) {
+      const isAvifBrand = (offset: number) => {
+        const brand = body.toString("latin1", offset, offset + 4);
+        return brand === "avif" || brand === "avis";
+      };
+      if (isAvifBrand(8)) return "image/avif";
+      for (let offset = 16; offset < end; offset += 4) {
+        if (isAvifBrand(offset)) return "image/avif";
+      }
+    }
+  }
+  return null;
+}
+
+function tooLarge() {
+  return NextResponse.json(
+    { error: "image_too_large", message: "Image is too large for preview." },
+    { status: 413 },
+  );
+}
+
+function timedOut() {
+  return NextResponse.json(
+    { error: "image_fetch_timeout", message: "Image fetch timed out." },
+    { status: 504 },
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -200,8 +239,17 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const sourceTrial=isSourceMediaTrialURL(rawUrl);
-  const { error: proxyError, response: upstream } = await fetchValidatedImage(url,sourceTrial);
+  const sourceTrial = isSourceMediaTrialURL(rawUrl);
+  const signal = AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+  const result = await fetchValidatedImage(url, sourceTrial, signal).catch((error: unknown) => ({
+    error: error instanceof Error ? `fetch_failed:${error.message}` : "image_fetch_failed",
+    response: null,
+  }));
+  if (signal.aborted) {
+    result.response?.destroy();
+    return timedOut();
+  }
+  const { error: proxyError, response: upstream } = result;
   if (proxyError || !upstream) {
     logRequestWarn("image proxy rejected request", {
       requestId,
@@ -216,40 +264,45 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  if (!upstream.ok) {
+  const status = upstream.statusCode ?? 502;
+  if (status < 200 || status >= 300) {
+    upstream.destroy();
     logRequestWarn("image proxy upstream failed", {
       requestId,
       host: url.hostname,
-      status: upstream.status,
+      status,
       durationMs: Date.now() - startedAt,
     });
     return NextResponse.json(
       {
         error: "image_fetch_failed",
-        message: `Image fetch failed: ${upstream.status}`,
+        message: `Image fetch failed: ${status}`,
         url: url.toString(),
       },
-      { status: upstream.status },
+      { status },
     );
   }
 
-  const contentLength = Number(upstream.headers.get("content-length") ?? 0);
-  const maxBytes=sourceTrial?3*1024*1024:MAX_IMAGE_BYTES;
+  const contentLength = Number(upstream.headers["content-length"] ?? 0);
+  const maxBytes = sourceTrial ? MAX_TRIAL_IMAGE_BYTES : MAX_IMAGE_BYTES;
   if (contentLength > maxBytes) {
-    return NextResponse.json(
-      { error: "image_too_large", message: "Image is too large for preview." },
-      { status: 413 },
-    );
+    upstream.destroy();
+    return tooLarge();
   }
 
-  const contentType = upstream.headers.get("content-type") ?? "image/jpeg";
-  if(sourceTrial && !["image/jpeg","image/png"].includes(contentType)){
-    return NextResponse.json({error:"image_type_not_allowed",message:"Source image type is not allowed."},{status:400});
-  }
-  let body: ArrayBuffer;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
   try {
-    body = await upstream.arrayBuffer();
+    for await (const chunk of upstream) {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        upstream.destroy();
+        return tooLarge();
+      }
+      chunks.push(chunk);
+    }
   } catch (error) {
+    if (signal.aborted) return timedOut();
     const message = error instanceof Error ? error.message : "image body read failed";
     logRequestWarn("image proxy body read failed", {
       requestId,
@@ -263,10 +316,14 @@ export async function GET(request: NextRequest) {
       { status: 502 },
     );
   }
-  if (body.byteLength > maxBytes) {
+  if (signal.aborted) return timedOut();
+  const body = Buffer.concat(chunks, bytes);
+  const contentType = bitmapType(body, sourceTrial);
+  const declaredType = upstream.headers["content-type"]?.split(";", 1)[0].trim().toLowerCase();
+  if (!contentType || (declaredType !== undefined && declaredType !== contentType)) {
     return NextResponse.json(
-      { error: "image_too_large", message: "Image is too large for preview." },
-      { status: 413 },
+      { error: "image_type_not_allowed", message: "Image type is not allowed." },
+      { status: 400 },
     );
   }
 
@@ -275,7 +332,7 @@ export async function GET(request: NextRequest) {
     logRequestWarn("image proxy slow response", {
       requestId,
       host: url.hostname,
-      status: upstream.status,
+      status,
       durationMs,
       bytes: body.byteLength,
     });
@@ -285,6 +342,7 @@ export async function GET(request: NextRequest) {
     headers: {
       "Cache-Control": "no-store",
       "Content-Type": contentType,
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

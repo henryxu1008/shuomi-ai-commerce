@@ -217,6 +217,59 @@ func TestListOrdersFailsWhenLoadingCanonicalItemsFails(t *testing.T) {
 	}
 }
 
+func TestListOrdersLoadsOnlyPageItemsInOneQuery(t *testing.T) {
+	r := commercialRepository(t)
+	now := time.Now().UTC()
+	for _, id := range []string{"order-a", "order-b", "order-c", "order-other"} {
+		row := orderRow{OrderID: id, OrganizationID: "org", Kind: string(billing.OrderResourcePurchase),
+			Currency: billing.CurrencyCNY, AmountMinor: 10, Status: string(billing.OrderPending),
+			IdempotencyKey: id, RequestFingerprint: id, Version: 1, CreatedAt: now, UpdatedAt: now}
+		if id == "order-c" {
+			row.Kind = string(billing.OrderWalletTopUp)
+		}
+		if id == "order-other" {
+			row.OrganizationID = "other"
+		}
+		if err := r.db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		if id != "order-c" {
+			if err := r.db.Create(&orderItemRow{OrderItemID: id + "-item", OrderID: id, ProductKind: string(billing.ProductAIPoint)}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var itemQueries [][]any
+	if err := r.db.Callback().Query().After("gorm:query").Register("test:page-items", func(tx *gorm.DB) {
+		if tx.Statement.Table == (orderItemRow{}).TableName() {
+			itemQueries = append(itemQueries, append([]any(nil), tx.Statement.Vars...))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	first, err := r.ListOrders(ctx, "org", billing.OrderFilter{Limit: 2})
+	if err != nil || len(first.Items) != 2 || first.NextCursor == "" {
+		t.Fatalf("first page: size=%d cursor=%q err=%v", len(first.Items), first.NextCursor, err)
+	}
+	topUp, purchase := first.Items[0], first.Items[1]
+	if topUp.OrderID != "order-c" || topUp.Kind != billing.OrderWalletTopUp || len(topUp.Items) != 0 ||
+		purchase.OrderID != "order-b" || len(purchase.Items) != 1 || purchase.Items[0].OrderItemID != "order-b-item" {
+		t.Fatalf("wrong first page order or item mapping: %+v", first.Items)
+	}
+	if len(itemQueries) != 1 || len(itemQueries[0]) != 2 || itemQueries[0][0] != "order-c" || itemQueries[0][1] != "order-b" {
+		t.Fatalf("expected one item query limited to first page IDs: %v", itemQueries)
+	}
+	second, err := r.ListOrders(ctx, "org", billing.OrderFilter{Limit: 2, Cursor: first.NextCursor})
+	if err != nil || len(second.Items) != 1 || second.Items[0].OrderID != "order-a" || second.NextCursor != "" {
+		t.Fatalf("wrong second page: %+v err=%v", second, err)
+	}
+	empty, err := r.ListOrders(ctx, "missing", billing.OrderFilter{})
+	if err != nil || empty.Items == nil || len(empty.Items) != 0 || len(itemQueries) != 2 {
+		t.Fatalf("empty page should not query items: %+v queries=%v err=%v", empty, itemQueries, err)
+	}
+}
+
 func TestResourcePurchasePersistsReservationAndGrantProofBeforeFulfillment(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:commercial-purchase-"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
