@@ -176,7 +176,7 @@ Gemini 的可信 ModelProfile.ThinkingMode 必须显式为 low、minimal 或 bud
 
 ### 企业自有模型：经营动作协议（独立于普通回复测试）
 
-- `modelRoutePricing.ownedCommerceActionTests` 只在已具备原模型管理 owner、独立受限 `ai_channel_secret_reader` 和原测试占用/回执账本的应用中开启。使用当前真实 IAM 项目与企业成员权限，所有企业自有 OpenAI 官方已登记型号复用同一入口；不配置固定企业、型号或新业务执行定义。现有管理准备态的 native 私有凭据包不含 reader，不能仅把此开关设为 true；正式 Compose 安装/升级须另行提供既有受限 reader 和账本准备，不在本次自动改造旧卷。
+- `modelRoutePricing.ownedCommerceActionTests` 只在已具备原模型管理 owner、独立受限 `ai_channel_secret_reader` 和原测试占用/回执账本的应用中开启。使用当前真实 IAM 项目与企业成员权限，所有企业自有 OpenAI 官方已登记型号复用同一入口；不配置固定企业、型号或新业务执行定义。新空项目由正式 Compose 原 native installer v3 安装原受限 reader、账本角色与应用配置；凭据留在既有模型专用私有卷，只有安装器可写、应用只读。已安装的 v1/v2 环境保持原标记和数据，不在启动时自动升级；不能仅把开关设为 true 冒称读者及账本已准备。
 - 企业在现有模型配置页选已登记型号，点“测试经营动作协议”。先按官方价格核定一次合成测试，输入计数一次，最多一次严格 Responses 动作回复；不调用业务工具、不上传商品或扣平台点数，但供应商实际用量可能计费。保留原确认、短报价、幂等回执、已知用量结算与未知不重发。普通“回复 OK”测试不能替代此证据；HTTP 200 的不合规动作同样失败。
 - 严格回复成功证明当前连接、注册/凭据和型号版本、厂商快照、严格动作 schema、使用量映射及原回执；缺少容量证据时仍显示“协议已核实、容量待核实”。模型页明确支持 Responses、结构化输出、固定快照以及 context window、最大输入和输出时，将官方事实、原文摘要、观测时间和有效期附在原不可变测试回执上。仅经严格测试且官方事实仍有效的型号可在现有企业经营用途中保存；两个不同合格型号复用同一选择入口。最新失败或未知、凭据轮换、注册变更、证据超过 24 小时或当前已观察的官方文档变化均取消当前资格。配置页面回读、选择不额外读取凭据或调用模型；没有已经观测的新文档时，已有事实最多有效至原回执期限。
 - 配置就绪不等于执行就绪：现有经营用途明确提示“模型可配置，经营任务尚未启用”，其他用途不继承资格，亦不读取执行密钥。后续实际任务仅在现有项目数据外发授权和一次任务预算生效后，复用 [官方输入计数](https://developers.openai.com/api/docs/guides/token-counting)、[同参 Count API（含严格 text.format）](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count)、[Responses 输出含推理的上限](https://developers.openai.com/api/reference/resources/responses/methods/create)，核对当前准确快照、官方价格和 [模型容量](https://developers.openai.com/api/docs/models)，按同一冻结完整请求计算与执行。价格档位上限不是容量，短动作测试也不能证明任意上下文容量。本阶段不允许实际任务执行；动态项目数据外发授权、平台付款风险 owner 和运行时计数仍待原业务接线。
