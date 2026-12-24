@@ -412,7 +412,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           clearPendingComposeDraft(scope,intent);
           sessionStorage.removeItem(activeCreateKey);
           setCreateIntent(undefined);
-        } else if(!existing)sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:intent.draft}));
+        } else if(!existing)sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:intent.draft,...(intent.generalTextDraft&&intent.firstPlain?.configuredSend&&{goalReviewMember:intent.firstPlain.member})}));
         if(intent.storeChoice){const storeKey=chatStoreChoiceKey(scope,"conversation:"+chat),previous=sessionStorage.getItem(storeKey),serialized=JSON.stringify(intent.storeChoice);if(previous&&previous!==serialized)throw new Error("store choice changed");sessionStorage.setItem(storeKey,serialized);}
         if(organize&&hasProductPhotos&&context.effectiveMemberId&&!createIntent&&created?.replay===false){
           const signal=controller.signal;
@@ -485,7 +485,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           }
           const routeRevision=first.configuredSend?fresh.commerceGoalOffer?.routeRevision:undefined;
           if(fresh.messages.length||fresh.before||current.NextSequence!==1||(!routeRevision&&fresh.plainReplyAvailable!==true)){
-            if(!existing?.submitted)sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:intent.draft,plainNotSent:true}));
+            if(!existing?.submitted)sessionStorage.setItem(target,JSON.stringify({id:intent.key,text:intent.draft,plainNotSent:true,...(intent.generalTextDraft&&first.configuredSend&&{goalReviewMember:first.member})}));
             finishCreate();router.push("/workbench/ai/chat/"+chat);return;
           }
           const body=aiMessageBody.parse({content:intent.draft,plainReply:"chat-plain-reply-v2",...(routeRevision&&{commerceGoalRouteRevision:routeRevision})});
@@ -901,7 +901,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const [detailVoiceActive,setDetailVoiceActive]=useState(false);
   const draftHandoff = useRef(false);
   const userEdited = useRef(false);
-  useEffect(()=>{let active=true;queueMicrotask(()=>{if(!active || !newest || newest.scopeUnavailable || draftHandoff.current || messageChecked!==messageStorageKey || messageRecoveryError)return;try{const local=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));const saved=local?.goalReviewMember&&local.goalReviewMember!==execution.effectiveMemberId?null:local;const resolved=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));const pendingRaw=sessionStorage.getItem(pendingComposeStorageKey(scope));if(saved && pendingRaw){const pending=JSON.parse(pendingRaw) as PendingCreate;if(pending.owner?.userId===scope.userId && pending.owner?.organizationId===scope.organizationId && pending.conversationId===id && pending.key===saved.id){sessionStorage.removeItem(pendingComposeStorageKey(scope));clearPendingComposeDraft(scope,pending);}}const messageRaw=sessionStorage.getItem(activeMessageKey);if(messageRaw){const message=JSON.parse(messageRaw) as PendingMessage;if(saved && message.draftId!==saved.id)setDeferredDraft(saved);if(message.draftId && message.draftSlot)activeDraft.current={id:message.draftId,slot:message.draftSlot};}else if(resolved){activeDraft.current={id:resolved.id,slot:"resolved"};if(saved)setDeferredDraft(saved);if(!userEdited.current){setContent(resolved.text);setClarifySkillPurpose(!!resolved.clarifySkillPurpose);setCreatorSelected(!!resolved.clarifySkillPurpose);setRevisionContext(resolved.skillRevision);setHasRecoveredRevision(Boolean(resolved.skillRevision));}}else if(saved){activeDraft.current={id:saved.id,slot:"handoff"};setPlainDraftNotSent(saved.plainNotSent===true);if(saved.plainNotSent&&saved.goalReviewMember)setError("首条消息未被受理，原需求已保留。请核对模型及可用额度后再发送。");if(!userEdited.current){setContent(saved.text);setClarifySkillPurpose(!!saved.clarifySkillPurpose);setCreatorSelected(!!saved.clarifySkillPurpose);setRevisionContext(saved.skillRevision);setHasRecoveredRevision(Boolean(saved.skillRevision));}}draftHandoff.current=true;setDraftHydrated(true);setDraftSaveError("");}catch{setDraftSaveError("本地草稿不可读取，请保留记录并检查浏览器存储。");}});return()=>{active=false};},[newest,messageStorageKey,messageChecked,messageRecoveryError,activeMessageKey,scope,id,draftRetry,execution.effectiveMemberId]);
+  useEffect(()=>{let active=true;queueMicrotask(()=>{if(!active || !newest || newest.scopeUnavailable || draftHandoff.current || messageChecked!==messageStorageKey || messageRecoveryError)return;try{const local=readLocalDraft(sessionStorage.getItem(conversationDraftKey(scope,id)));const saved=local?.goalReviewMember&&local.goalReviewMember!==execution.effectiveMemberId?null:local;const storedResolved=readLocalDraft(sessionStorage.getItem(resolvedDraftKey(scope,id)));const resolved=storedResolved?.goalReviewMember&&storedResolved.goalReviewMember!==execution.effectiveMemberId?null:storedResolved;const pendingRaw=sessionStorage.getItem(pendingComposeStorageKey(scope));if(saved && pendingRaw){const pending=JSON.parse(pendingRaw) as PendingCreate;if(pending.owner?.userId===scope.userId && pending.owner?.organizationId===scope.organizationId && pending.conversationId===id && pending.key===saved.id){sessionStorage.removeItem(pendingComposeStorageKey(scope));clearPendingComposeDraft(scope,pending);}}const messageRaw=sessionStorage.getItem(activeMessageKey);if(messageRaw){const message=JSON.parse(messageRaw) as PendingMessage;if(saved && message.draftId!==saved.id)setDeferredDraft(saved);if(message.draftId && message.draftSlot)activeDraft.current={id:message.draftId,slot:message.draftSlot};}else if(resolved){activeDraft.current={id:resolved.id,slot:"resolved"};if(saved)setDeferredDraft(saved);if(!userEdited.current){setContent(resolved.text);setClarifySkillPurpose(!!resolved.clarifySkillPurpose);setCreatorSelected(!!resolved.clarifySkillPurpose);setRevisionContext(resolved.skillRevision);setHasRecoveredRevision(Boolean(resolved.skillRevision));}}else if(saved){activeDraft.current={id:saved.id,slot:"handoff"};setPlainDraftNotSent(saved.plainNotSent===true);if(saved.plainNotSent&&saved.goalReviewMember)setError("首条消息未被受理，原需求已保留。请核对模型及可用额度后再发送。");if(!userEdited.current){setContent(saved.text);setClarifySkillPurpose(!!saved.clarifySkillPurpose);setCreatorSelected(!!saved.clarifySkillPurpose);setRevisionContext(saved.skillRevision);setHasRecoveredRevision(Boolean(saved.skillRevision));}}draftHandoff.current=true;setDraftHydrated(true);setDraftSaveError("");}catch{setDraftSaveError("本地草稿不可读取，请保留记录并检查浏览器存储。");}});return()=>{active=false};},[newest,messageStorageKey,messageChecked,messageRecoveryError,activeMessageKey,scope,id,draftRetry,execution.effectiveMemberId]);
   const messages = detail.data?.pages.slice().reverse().flatMap(page => page.messages) ?? [];
   const messageListingAvailable = Boolean(newest?.messageListingAvailable && execution.effectiveMemberId &&
     !execution.error && !execution.isSwitching && execution.permissions.includes("workbench.supply.read"));
@@ -1176,6 +1176,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     return true;
   }
   function updateConversationDraft(text:string,persist=false) {
+    // A text-only native conversation can retain a draft even before any
+    // model is ready. Keep it in the original resolved slot and pin the
+    // current member (the historical goalReviewMember field is ownership,
+    // never consent). Do not share this permission with pending image input.
+    const generalMember=generalCompose&&plainInput&&!conversationImages.pending&&!conversationImages.pictures.length
+      ?execution.effectiveMemberId??undefined:undefined;
     invalidateProposal(true);
     userEdited.current = true;
     setContent(text);
@@ -1183,12 +1189,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       if (activeDraft.current) {
         const key = activeDraft.current.slot === "handoff" ? conversationDraftKey(scope,id) : resolvedDraftKey(scope,id);
         const currentDraft = readLocalDraft(sessionStorage.getItem(key));
-        if (currentDraft?.id !== activeDraft.current.id) throw new Error("draft changed");
-        sessionStorage.setItem(key,JSON.stringify({id:currentDraft.id,text,skillRevision:currentDraft.skillRevision,plainNotSent:currentDraft.plainNotSent,goalReviewMember:currentDraft.goalReviewMember}));
-      } else if ((projectAvailable||persist) && text) {
+        if (currentDraft?.id !== activeDraft.current.id || currentDraft.goalReviewMember&&currentDraft.goalReviewMember!==execution.effectiveMemberId) throw new Error("draft changed");
+        sessionStorage.setItem(key,JSON.stringify({id:currentDraft.id,text,skillRevision:currentDraft.skillRevision,plainNotSent:currentDraft.plainNotSent,goalReviewMember:currentDraft.goalReviewMember??generalMember}));
+      } else if ((projectAvailable||persist||generalMember) && text) {
         const key = resolvedDraftKey(scope,id);
         if (sessionStorage.getItem(key) !== null) throw new Error("draft changed");
-        const draft = {id:crypto.randomUUID(),text};
+        const draft = {id:crypto.randomUUID(),text,...(generalMember&&{goalReviewMember:generalMember})};
         sessionStorage.setItem(key,JSON.stringify(draft));
         activeDraft.current = {id:draft.id,slot:"resolved"};
       }
@@ -1342,10 +1348,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
   function preserveMessageInput(saved:PendingMessage,submitted=false,clarify=false,skillRevision?:ChatSkillRevision): boolean {
     try {
-      if(saved.draftId && saved.draftSlot){const key=saved.draftSlot==="handoff"?conversationDraftKey(scope,id):resolvedDraftKey(scope,id),existing=readLocalDraft(sessionStorage.getItem(key));if(existing && existing.id===saved.draftId && existing.text===saved.body.content){if(submitted||skillRevision)sessionStorage.setItem(key,JSON.stringify({id:existing.id,text:existing.text,submitted:submitted?true:undefined,clarifySkillPurpose:clarify?true:undefined,skillRevision:skillRevision??existing.skillRevision,goalReviewMember:existing.goalReviewMember}));activeDraft.current={id:existing.id,slot:saved.draftSlot};return true;}}
+      if(saved.draftId && saved.draftSlot){const key=saved.draftSlot==="handoff"?conversationDraftKey(scope,id):resolvedDraftKey(scope,id),existing=readLocalDraft(sessionStorage.getItem(key));if(existing && existing.id===saved.draftId && existing.text===saved.body.content&&(!existing.goalReviewMember||existing.goalReviewMember===execution.effectiveMemberId)){if(submitted||skillRevision)sessionStorage.setItem(key,JSON.stringify({id:existing.id,text:existing.text,submitted:submitted?true:undefined,clarifySkillPurpose:clarify?true:undefined,skillRevision:skillRevision??existing.skillRevision,goalReviewMember:existing.goalReviewMember}));activeDraft.current={id:existing.id,slot:saved.draftSlot};return true;}}
       const key=resolvedDraftKey(scope,id),existing=readLocalDraft(sessionStorage.getItem(key));
-      if(existing && (existing.id!==saved.key || existing.text!==saved.body.content))return false;
-      sessionStorage.setItem(key,JSON.stringify({id:saved.key,text:saved.body.content,submitted:submitted?true:undefined,clarifySkillPurpose:clarify?true:undefined,skillRevision}));activeDraft.current={id:saved.key,slot:"resolved"};return true;
+      if(existing && (existing.id!==saved.key || existing.text!==saved.body.content||existing.goalReviewMember&&existing.goalReviewMember!==execution.effectiveMemberId))return false;
+      sessionStorage.setItem(key,JSON.stringify({id:saved.key,text:saved.body.content,submitted:submitted?true:undefined,clarifySkillPurpose:clarify?true:undefined,skillRevision,...(goalRequest(saved.body)&&saved.goalMember&&{goalReviewMember:saved.goalMember})}));activeDraft.current={id:saved.key,slot:"resolved"};return true;
     }catch{return false;}
   }
   const imageDraftLocked=conversationImages.recoveryBlocked||conversationImages.busy||conversationImages.unsaved;

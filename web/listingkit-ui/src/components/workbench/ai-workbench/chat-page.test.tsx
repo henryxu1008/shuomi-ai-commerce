@@ -578,10 +578,19 @@ it("keeps the input when no configured route or ordinary model is available",asy
  fixture.context.aiWorkbenchExecutionKind=undefined;
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalUnavailable:true});
- render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ const first=render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
  fireEvent.change(input,{target:{value:"原始问题"}});expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
  expect(screen.getByText(/当前没有可用的聊天模型或额度/)).toBeVisible();
  fireEvent.keyDown(input,{key:"Enter",keyCode:13});expect(input).toHaveValue("原始问题");
+ const key="ai-workbench:resolved-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
+ const original=JSON.parse(sessionStorage.getItem(key)!);
+ expect(original).toMatchObject({text:"原始问题",goalReviewMember:"member-a"});
+ first.unmount();const reopened=render(tree());expect(await screen.findByDisplayValue("原始问题")).toBeVisible();
+ expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
+ fixture.context.effectiveMemberId="another-member";reopened.rerender(tree());
+ const other=await screen.findByLabelText("需求");await waitFor(()=>expect(other).toBeEnabled());expect(other).toHaveValue("");
+ fireEvent.change(other,{target:{value:"另一个成员的输入"}});
+ expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(original);
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
 });
 it("keeps ordinary replies on one request when store classification is also ready", async () => {
