@@ -8,6 +8,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/stretchr/testify/require"
 )
@@ -66,6 +67,14 @@ func TestOriginalClaimBoundaryAndMenu(t *testing.T) {
 	changed := goalread.Definitions()
 	changed[0].Ref.Version = "v2.0.0"
 	d.Gateway = testBoundMenu{defs: changed}
+	_, attempted, err = Start(context.Background(), req, d)
+	require.ErrorIs(t, err, agent.ErrInvalid)
+	require.False(t, attempted)
+	require.Equal(t, 1, store.calls)
+	// The Catalog tool is legitimate in its existing owner-qualified flow.
+	// Adding its real registration here does not authorize it for Chat's
+	// message-only scope.
+	d.Gateway = testBoundMenu{defs: append(goalread.Definitions(), canonicalinspect.Definition())}
 	_, attempted, err = Start(context.Background(), req, d)
 	require.ErrorIs(t, err, agent.ErrInvalid)
 	require.False(t, attempted)

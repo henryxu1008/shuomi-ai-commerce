@@ -34,6 +34,8 @@ Framework、Transport、Workflow、Persistence、Provider SDK、Marketplace Clie
 - `internal/agent` 是通用执行合同，不引入新业务包。原商品提案回放仍用根包既有的 `product/review/proposal`；这个例外不延伸到子包。新业务输入优先用 Tool/Skill 参数，不给通用 `Binding` 增字段。确需一种新的持久化执行主体时，在评审说明原因并提供旧记录回放测试。
 - `internal/aiworkbench` 管原会话、消息和任务。`internal/app/httpapi` 从原消息入口注入权限、用途、数据披露及账本依赖；`internal/app/commercegoal` 选择获准工具并启动既有 Eino ADK。适配器在 `internal/integration`，不在 HTTP 另起同用途 Runner。刷新只按原消息、身份和业务权限回读，不重新执行。
 - 例：新增一个只读调研工具，先在 `internal/product/research` 定义和验证，再由应用层明确加入合格工具菜单。通常不需要新建 Agent、HTTP 端点或第二份 Registry。原 HTTP 装配的少量旧执行入口可减少，不给新业务照搬。
+- 普通 Chat 的 message-only 任务不能直接接入 `product/catalog/tools/canonicalinspect`：后者按已核定的商品键及精确目录版本读快照，原商品应用还核验来源、归属和发布版本。复用 ADK 不等于扩大权限；接入新领域仍须先由业主验证从已授权的原消息或前序观察解析出的真实对象，并补回读校验，不在 `Binding` 增商品字段。
+- 前端 `web/listingkit-ui/src/components/workbench/ai-workbench/chat-commerce-goal.tsx` 只显示已核定任务上限、选择和原消息用量；`chat-page.tsx` 继续持有权限、新鲜度、确认和发送，不新增请求入口或计费解释。
 - 本地运行 `go test ./tests -run TestCommerceGoal` 和 `go test ./internal/app/commercegoal ./internal/product/research/goalread`。CI 沿用现有架构测试和 depguard，检查依赖方向及是否重复装配，不限制目录或文件个数。
 
 ## 命令与配置

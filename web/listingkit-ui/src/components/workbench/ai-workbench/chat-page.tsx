@@ -23,7 +23,7 @@ import { ChatComposeWorkspace, ChatGreeting, ChatPromptExamples } from "./chat-i
 import { ChatVoiceInput } from "./chat-voice-input";
 import {ChatHistoryImage,ChatImagePicker,imageQuestionFits,imageQuestionLengthNotice,useChatImageDraft} from "./chat-image-draft";
 import { requestAIWorkbench, type AIScope, AIWorkbenchError } from "@/lib/api/ai-workbench";
-import type {CommerceGoalOffer,CommerceGoalUsage} from "@/lib/contracts/ai-workbench";
+import {GoalControls,GoalUsage} from "./chat-commerce-goal";
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
@@ -2301,11 +2301,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           composerInput.current?.focus();
         }}>改用完整对话</Button>
       </div> : null}
-      {plainInput&&(goalOffer||goalUnavailable||goalMode)&&<label className="flex w-fit items-center gap-2 text-sm"><input type="checkbox" checked={goalMode}
-        disabled={pending||(!goalMode&&!goalFresh)} onChange={event=>setGoalMode(event.target.checked)}/>作为经营任务</label>}
-      {askGoal&&goalFresh&&<GoalCost offer={goalOffer}/>}
-      {plainInput&&!plainAvailable&&goalOffer&&!goalMode&&goalFresh&&<p role="status">当前无法普通回复。可选择「作为经营任务」查看本次额度。</p>}
-      {plainInput&&(goalMode||!plainAvailable)&&!goalOffer&&goalFresh&&<p role="status">{plainAvailable?"当前没有可用的经营任务模型或额度。取消「作为经营任务」可普通回复。":"当前没有可用的经营任务模型或额度，此任务尚不能开始。"}</p>}
+      <GoalControls plainInput={plainInput} plainAvailable={plainAvailable} goalOffer={goalOffer} goalUnavailable={goalUnavailable}
+        goalMode={goalMode} goalFresh={goalFresh} pending={pending} askGoal={askGoal} onModeChange={setGoalMode}/>
       {pendingMessage && !(pendingPlain && pending) ? <p>{pendingPlain ? "核对只会查看上次的回复，不会再次发送。" : pendingRecentHistory ? "上次消息结果待确认，可以核对原消息。" : "上次消息结果待确认，暂时不能修改；重试时系统会先核实，尚未开始的请求可能在准备就绪后发送。"}</p> : null}
       {retainedOrdinaryDraft&&<div><p role="status">首条消息还没发出。文字已保留，可以继续编辑；模型可用后再发送。</p><ModelServicesLink category="text"/></div>}
       {!retainedOrdinaryDraft&&docked&&subjectRequired&&!subject&&content.trim()&&!photosBusy&&!conversationImages.pictures.length&&!conversationImages.pending&&
@@ -2402,19 +2399,4 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
     </ChatMessageActions>:<Button asChild><Link href={`/workbench/ai/tasks/${confirmedTaskId}`} prefetch={false}>{projectTask?"查看任务":"查看已确认任务"}</Link></Button> :
       canUse && !trialState ? <Button disabled={disabled || !recovering&&(!proposal.detailsAvailable || readiness !== "AVAILABLE" || !ready || !proposal.executionAuthorized)} onClick={onConfirm}>{recovering?"核对原确认请求":"确认并创建任务"}</Button> : null}
   </Card>;
-}
-
-function GoalCost({offer}:{offer:CommerceGoalOffer}){
-  return <p aria-label="本次任务费用">{offer.model} · {offer.billingMode==="platform_points"
-    ? `本任务最多使用企业的 ${formatMicropoints(offer.maxMicropoints)} AI 点，按实际用量结算。`
-    : `本任务使用企业自有渠道，最多调用 ${offer.maxModelCalls} 次。平台不扣 AI 点，模型供应商可能另行收费。`}</p>;
-}
-function GoalUsage({usage:u}:{usage:CommerceGoalUsage}){
-  const unresolved=u.state==="pending"||u.state==="unknown";
-  const state=unresolved?"用量待核对，不会重复发送":u.state==="not_sent"?"未调用模型":"已结算";
-  const cap=formatMicropoints(u.maxMicropoints);
-  const points=unresolved&&u.settledMicropoints==="0" ? `任务上限 ${cap} AI 点` : `已扣 ${formatMicropoints(u.settledMicropoints)} / ${cap} AI 点`;
-  const amount=u.billingMode==="platform_points"?points:
-    "企业自有渠道"+(u.modelCalls>0?`，已调用 ${u.modelCalls} 次`:"")+"；平台不扣 AI 点，供应商费用以其账单为准。";
-  return <p aria-label="本次经营任务用量">{state} · {amount}</p>;
 }
