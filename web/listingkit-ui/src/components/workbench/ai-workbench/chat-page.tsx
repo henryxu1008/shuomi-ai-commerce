@@ -208,7 +208,8 @@ function ScopedChat({ scope, authorizationKey, canUse, canPlan, planningReadines
   return <ChatCollection scope={scope} authorizationKey={authorizationKey} canUse={canUse} canPlan={canPlan} planningReadiness={planningReadiness} mode={mode === "detail" ? "new" : mode} />;
 }
 
-function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE") {
+function planningStatus(readiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE", researchAvailable = false) {
+  if (readiness !== "AVAILABLE" && researchAvailable) return "当前可使用项目中心和市场研究。经营任务仍需可用模型及相应授权，暂不会调用模型；可先整理资料或查看模型配置。";
   return readiness === "NEEDS_CONFIGURATION" ? "当前企业的规划模型需要配置；可管理会话，模型发送待配置。" : "当前企业的任务规划尚未开放；可管理会话，模型发送待配置。";
 }
 
@@ -580,7 +581,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   </>;
   return <>
     {mode !== "new" && viewNavigation}
-    {canUse && !canPlan && !ordinaryEntry ? <ConsoleState kind="unavailable" title="规划暂不可用"><p>{planningStatus(planningReadiness)}</p><ModelServicesLink category="text"/></ConsoleState> : null}
+    {canUse && !canPlan && !ordinaryEntry ? <ConsoleState kind="unavailable" title="规划暂不可用"><p>{planningStatus(planningReadiness, !!context.marketResearchAvailable && !!context.projectCenterAvailable && context.permissions.includes("workbench.project.read") && context.permissions.includes("workbench.collection.read"))}</p><ModelServicesLink category="text"/></ConsoleState> : null}
     {mode === "new" ? <ChatComposeWorkspace userId={scope.userId} directCompose={directCompose} canUse={canUse}
         navigation={viewNavigation} workModes={workModes} workModeLabel={projectLaunch ? "执行项目任务" : undefined}
         examples={planningProject ? projectPlanExamples.map(item=>({...item,prompt:item.requirement})) : undefined}
@@ -2338,7 +2339,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         </> : null}
         </div>
         {!docked&&<span className={styles.billing}>{modelUsageNotice}</span>}</Card> : current.Archived ? <ConsoleState kind="unavailable" title="会话已归档">已保存的任务仍可从任务中心查看。</ConsoleState> :
-      <>{inListing && canUse && !current.Archived ? null : <ConsoleState kind="unavailable" title={canWorkOnProducts ? "智能对话暂不可用" : "只读会话"}><p>{canWorkOnProducts ? canSaveIntake ? "仍可在本会话添加自有商品，填写资料并保存。" : "仍可在本会话核对商品刊登资料。" : canUse ? planningStatus(planningReadiness) : "当前企业没有发送或确认权限，可查看已有对话和提案。"}</p>{canUse&&!canPlan&&<ModelServicesLink category="text"/>}</ConsoleState>}{content ? <label className={styles.promptLabel}>保留的需求<Textarea rows={4} value={content} readOnly /></label> : null}</>}
+      <>{inListing && canUse && !current.Archived ? null : <ConsoleState kind="unavailable" title={canWorkOnProducts ? "智能对话暂不可用" : "只读会话"}><p>{canWorkOnProducts ? canSaveIntake ? "仍可在本会话添加自有商品，填写资料并保存。" : "仍可在本会话核对商品刊登资料。" : canUse ? planningStatus(planningReadiness, !!execution.marketResearchAvailable && !!projectAvailable && execution.permissions.includes("workbench.project.read") && execution.permissions.includes("workbench.collection.read")) : "当前企业没有发送或确认权限，可查看已有对话和提案。"}</p>{canUse&&!canPlan&&<ModelServicesLink category="text"/>}</ConsoleState>}{content ? <label className={styles.promptLabel}>保留的需求<Textarea rows={4} value={content} readOnly /></label> : null}</>}
     {showWelcomeExamples&&<ChatPromptExamples onExample={prompt=>{
       updateConversationDraft(prompt);
       composerInput.current?.focus();

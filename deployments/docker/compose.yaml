@@ -86,6 +86,7 @@ services:
       LISTINGKIT_SUPPLY_MARKET_ENABLED: "true"
       LISTINGKIT_REPORT_CENTER_ENABLED: "true"
       LISTINGKIT_NOTIFICATION_CENTER_ENABLED: "true"
+      LISTINGKIT_AGENT_CONFIGURATION_ENABLED: "true"
       LISTINGKIT_SUPPLY_CHAIN_ENABLED: "false"
       LISTINGKIT_ECOSERVICES_ENABLED: "true"
       PRODUCT_REVIEW_API_ORIGIN: ""
@@ -156,6 +157,8 @@ services:
       - runtime-secrets:/base:ro
       - business-db-admin-secret:/secrets/admin:ro
       - store-owner-secret:/secrets/store-owner:ro
+      - acquisition-db-owner-secret:/secrets/acquisition-owner:ro
+      - product-agent-db-owner-secret:/secrets/product-agent-owner:ro
       - qualification-storage-secret:/qualification-storage-secret
     depends_on: {schema-init: {condition: service_completed_successfully}}
   qualification-objects:
