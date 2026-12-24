@@ -3295,9 +3295,10 @@ it("starts product planning once under the authorized budget and shows actual us
   await screen.findByText(/版本 3/);
   fireEvent.change(screen.getByLabelText("需求"), {target:{value:"准备商品英文描述"}});
   fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
-  await screen.findByText(/本次方案已记录 225 Token 用量/);
+  const usageDetails=await screen.findByText("查看方案用量详情");
+  expect(screen.getByText(/225 Token 用量/)).not.toBeVisible();
   expect(screen.getByText(/已扣除 6 AI 点/)).not.toBeVisible();
-  fireEvent.click(screen.getByText("查看方案用量详情"));expect(screen.getByText(/已扣除 6 AI 点/)).toBeVisible();
+  fireEvent.click(usageDetails);expect(screen.getByText(/225 Token 用量/)).toBeVisible();expect(screen.getByText(/已扣除 6 AI 点/)).toBeVisible();
   expect(sent()).toHaveLength(1);
   expect(sent()[0][0].body).toMatchObject({
     content:"准备商品英文描述",
@@ -3491,6 +3492,10 @@ it.each(["title","description","direct description","combined only","plan title"
   expect(fixture.request.mock.calls.filter(([v])=>v.method!=="GET")).toHaveLength(0);
   const send=screen.getByRole("button",{name:plan?"生成文案方案":description?"直接准备内容方案":"直接准备标题方案"});
   await waitFor(()=>expect(send).toBeEnabled());
+  if(plan){
+    expect(screen.getByText(/使用当前模型规划文案，确认方案后再生成/)).toBeVisible();
+    expect(screen.queryByText(/企业自有渠道由模型供应商计费/)).toBeNull();
+  }
   fireEvent.click(send);
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({
     ...(plan?{}:{prepareProductContent:true}),taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",[description?"description":"title"]:true}}

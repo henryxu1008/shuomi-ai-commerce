@@ -5,7 +5,6 @@ import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
-import {formatMicropoints} from "@/lib/contracts/ai-points";
 import type {GoalImageView} from "@/lib/contracts/listing-goal-image";
 import {requestAIWorkbench,type AIScope} from "@/lib/api/ai-workbench";
 
@@ -99,12 +98,12 @@ export function ChatListingGoalImageEditor({scope,access,conversation,message,it
         {photo&&<ImagePreview key={photoKey} url={photo.url} alt={"原图："+photo.label} onSeen={ok=>setSourceSeen(old=>ok?photoKey:old===photoKey?"":old)}/>}
         <label>参考图编辑模型<Select value={choice?.id??""} disabled={locked} onChange={e=>setOption(e.target.value)}>
           <option value="">请选择已授权的模型</option>{current.options.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</Select></label>
-        <Button size="sm" variant="outline" disabled={locked||!photo||!choice||sourceSeen!==photoKey} onClick={()=>void act("prepare")}>查看一张主图的报价</Button></>}
+        <Button size="sm" variant="outline" disabled={locked||!photo||!choice||sourceSeen!==photoKey} onClick={()=>void act("prepare")}>核对主图处理</Button></>}
     </>}
     {onBack&&(current?.state==="choose"||current?.state==="blocked")&&!uncertain&&<Button size="sm" variant="ghost" disabled={busy} onClick={onBack}>返回原图选择</Button>}
     {quote&&<><p>{quote.providerLabel} · 编辑 1 张主图</p>
-      {priced?<><p>本次最多扣 {formatMicropoints(String(quote.maxPoints))} 点，按实际用量结算。确认后才开始处理。</p>
-        <Button size="sm" disabled={locked} onClick={()=>void act("confirm")}>确认费用并处理主图</Button></>:
+      {priced?<><p>确认后才开始处理。</p>
+        <Button size="sm" disabled={locked} onClick={()=>void act("confirm")}>处理主图</Button></>:
         <p role="status">无法核实费用上限，未发起处理。{quote.unit==="provider-image-count-v1"?"供应商按图片计费，1 张不是金额上限。":""}</p>}</>}
     {current?.state==="processing"&&<p role="status">正在处理这张主图，可稍后核对原记录。不需要再次生成。</p>}
     {current?.state==="unknown"&&<p role="status">{readableReason(current.reason,"上次处理的结果尚未确认。")}只核对原记录，不会重新生成。</p>}

@@ -31,8 +31,11 @@ it("never applies a previously displayed quote to a changed amount or a changed 
  let reads=0;vi.stubGlobal("fetch",async(_:string,init:RequestInit)=>{
    expect(init.method).toBe("GET");reads++;return Response.json({state:"quote",itemVersion:reads<3?2:3,quote:{...quote,maxPoints:reads===1?1000000:2000000}});
  });card();
- const confirm=await screen.findByRole("button",{name:"确认费用并处理主图"});
- fireEvent.click(confirm);await screen.findByText(/最多扣 2 点/);expect(reads).toBe(2);
+ const confirm=await screen.findByRole("button",{name:"处理主图"});
+ expect(screen.getByText(/测试编辑 · 编辑 1 张主图/)).toBeVisible();
+ expect(screen.queryByText(/最多扣|按实际用量结算|确认费用/)).toBeNull();expect(reads).toBe(1);
+ fireEvent.click(confirm);await screen.findByText(/原记录已变化，请按当前状态核对/);expect(reads).toBe(2);
+ expect(screen.queryByText(/最多扣|按实际用量结算|确认费用/)).toBeNull();
  fireEvent.click(confirm);await screen.findByText(/商品版本已变化/);expect(reads).toBe(3);
- expect(screen.queryByRole("button",{name:"确认费用并处理主图"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"处理主图"})).toBeNull();
 });

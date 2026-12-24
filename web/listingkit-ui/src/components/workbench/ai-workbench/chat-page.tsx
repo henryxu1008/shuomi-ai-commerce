@@ -2195,9 +2195,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     {current.businessScope?.kind === "project" && current.businessScope.projectId && execution.projectCenterAvailable && execution.permissions.includes("workbench.project.read") && <Button asChild variant="outline"><Link href={`/workbench/ai/projects/${encodeURIComponent(current.businessScope.projectId)}`} prefetch={false}>返回项目</Link></Button>}
     {current.businessScope && current.businessScope.kind !== "general" ? <p>查看当前企业所有可见店铺，请进入通用业务会话。<Link href="/workbench/ai/chat/new">新建通用会话</Link></p> : null}
     {!proposalSourceMessageId ? activeProposalCard : null}
-    {planningUsage ? <div><p role="status">本次方案已记录 {planningUsage.tokens.toLocaleString("zh-CN")} Token 用量。</p>
-      <details><summary>查看方案用量详情</summary><p>已扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p></details>
-    </div> : null}
+    {planningUsage ? <details><summary>查看方案用量详情</summary>
+      <p>本次方案已记录 {planningUsage.tokens.toLocaleString("zh-CN")} Token 用量。</p>
+      <p>已扣除 {formatMicropoints(planningUsage.chargedMicropoints)} AI 点。</p></details> : null}
 
     {projectTask && activeProposal && !activeProposal.confirmedTaskId && !awaitingConfirm && draftHydrated && hasUnsentDraft ? <p role="status">有新的需求草稿，请先生成新方案。</p> : null}
     {lastConfirmedTask && lastConfirmedTask.proposalId!==activeProposal?.id ? <Card className="space-y-3 p-4">
@@ -2371,7 +2371,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         {organizePhotos&&retryOriginalPlain}
         {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">
           {selectedTaskStore?"所选店铺仅用于刊登。":""}
-          {plannedIntake?"使用当前模型规划文案，确认方案后再生成。企业自有渠道由模型供应商计费。":""}
+          {plannedIntake?"使用当前模型规划文案，确认方案后再生成。":""}
         </p>}
         {showDirectContentAction ? (
           <Button type="button" variant="outline" disabled={messageSendDisabled}

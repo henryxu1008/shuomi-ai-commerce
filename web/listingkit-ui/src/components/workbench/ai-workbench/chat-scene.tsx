@@ -245,7 +245,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,gal
     <Button type="button" size="sm" variant="outline" onClick={()=>setReload(n=>n+1)}>重新加载首张</Button>
    </div>}
    {blockedByPreview&&run?.status==="awaiting_plan_approval"&&<p className="text-xs">首张显示后才能确认生成余图。</p>}
-   {run&&(run.status==="awaiting_plan_approval"||resume==="confirm")&&<p className="text-xs leading-relaxed text-muted-foreground">企业 OpenAI · {run.images} 张 · {slot?.recipe.Quote.Resolution} · 按企业账户实际用量计费。{!first&&count>0?"其余图片等你看过首张再生成。":""}</p>}
+   {run&&(run.status==="awaiting_plan_approval"||resume==="confirm")&&<p className="text-xs leading-relaxed text-muted-foreground">企业 OpenAI · {run.images} 张 · {slot?.recipe.Quote.Resolution}。{!first&&count>0?"其余图片等你看过首张再生成。":""}</p>}
    {problem?<p role="alert">{problem}</p>:
     !run?<p className="text-xs leading-relaxed text-muted-foreground">{first?"核对其余 "+count+" 张的方案，不会开始生成。":canConfigure?"优先复用企业套图模板，缺少时会保存一份，不改默认。":"使用企业已有套图模板。"}</p>:
     waiting?<p role="status">正在生成{first?"余图":"首张预览"}，完成后会显示在这里。</p>:
@@ -287,7 +287,7 @@ function SceneSession({scope,scene,itemId,member,first,previewLoaded,editing,gal
    data?.approved?<p role="status">场景图已保存为这件商品的正式素材。商品原图未改动。</p>:
    !run?<p className="text-xs text-muted-foreground">{showingHome&&canConfigure?"优先复用企业模板，缺少时会保存居家模板，不改默认。":""}准备方案后，等你确认才生成。</p>:
    waiting?<p role="status">{busy?"正在核对原任务…":"正在生成 1 张场景图，完成后会显示在这里。"}</p>:
-   run.status==="awaiting_plan_approval"?<p>生成 1 张 {slot?.recipe.Quote.Resolution} 场景图，不加文字。将原图发送至企业 OpenAI，按企业账户用量计费。</p>:
+   run.status==="awaiting_plan_approval"?<p>生成 1 张 {slot?.recipe.Quote.Resolution} 场景图，不加文字。将原图发送至企业 OpenAI。</p>:
    canChoose?<p>{data?.preview?"确认后仅将这张场景图存为正式素材，商品原图保留。":"请检查外观、颜色和细节。未采用的补图不会加入正式素材。"}</p>:
    <p role="status">这次补图尚未得到可采用的结果。原图已保留，请核对原任务。</p>}
   <div className="flex flex-wrap gap-2">

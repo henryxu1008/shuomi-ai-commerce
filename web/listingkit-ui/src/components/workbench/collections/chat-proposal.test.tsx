@@ -48,7 +48,8 @@ it("binds a single paid manual retry to the prior request and reads the result a
  render(<ChatProductSummary message="m" scope={scope} {...{...chat,proposal:{...opts,draft}}}/>);
  const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
  expect(send).not.toHaveBeenCalled();
- expect(screen.getByText(/费用由企业承担/)).toBeVisible();
+ expect(screen.getByText("原图和资料会再次发送给 OpenAI。已填内容会保留。")).toBeVisible();
+ expect(screen.queryByText(/费用由企业承担/)).toBeNull();
  if(!screen.queryByLabelText("商品资料"))fireEvent.click(screen.getByText("补充原始资料或图片"));
  fireEvent.change(screen.getByLabelText("商品资料"),{target:{value:"new"}});
  expect(screen.queryByRole("button",{name:"重新分析一次"})).not.toBeInTheDocument();
@@ -144,6 +145,8 @@ it("takes only explicit choices into the existing form without creating products
   return {state:"editing",messageId:"m",draft};
  });
  render(<ChatProductSummary message="m" scope={scope} {...chat}/>);
+ expect(screen.getByText("整理时，图片和文字会发给 OpenAI。")).toBeVisible();
+ expect(screen.queryByText(/费用由企业承担/)).toBeNull();expect(send).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"整理商品资料"}));
  fireEvent.click(await screen.findByText("核对原建议"));
  await screen.findByText("请核对品牌标识");

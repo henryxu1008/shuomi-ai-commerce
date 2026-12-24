@@ -100,7 +100,7 @@ export function ChatListingGoalImage(props:Props){
       <label>选择原图<Select value={photo?.id??""} disabled={busy} onChange={e=>{setNotice("");setId(e.target.value);}}>
         <option value="">请选择这件商品的已授权原图</option>{current.originals.map(o=><option key={o.id} value={o.id}>{o.label}</option>)}</Select></label>
       {photo&&<ImagePreview key={key} url={photo.url} alt={"原图："+photo.label} onSeen={ok=>setSeen(old=>ok?key:old===key?"":old)}/>}
-      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={locked||!photo||seen!==key} onClick={()=>void adopt()}>用这张原图作主图（不扣点）</Button>
+      <div className="flex flex-wrap gap-2"><Button size="sm" disabled={locked||!photo||seen!==key} onClick={()=>void adopt()}>用这张原图作主图</Button>
         <Button size="sm" variant="outline" disabled={locked} onClick={()=>setEdit(true)}>需要修图</Button></div>
     </>:<><p>原图已用作副图，不能重复采用。</p><Button size="sm" variant="outline" disabled={locked} onClick={()=>setEdit(true)}>需要修图</Button></>)}
     {current?.state==="approved"&&<p role="status">当前商品已有核准主图，可以继续原草稿。</p>}
