@@ -11,10 +11,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/commercegoal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
-	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
@@ -22,11 +22,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"go.opentelemetry.io/otel"
-)
-
-const (
-	commerceGoalPolicy = "commerce-goal-v1"
-	commerceGoalPrompt = "commerce-chat-v1"
 )
 
 type CommerceGoalProfile = aiworkbench.CommerceGoalProfile
@@ -43,10 +38,9 @@ type CommerceGoalModels struct {
 	Bind       func(context.Context, CommerceGoalProfile, []aicapability.PlainReplyTurn) (agent.GovernedModel, error)
 }
 type commerceGoalApplication struct {
-	models     CommerceGoalModels
-	gateway    *goalread.Gateway
-	store      *runstore.Store
-	definition commercetool.AgentDefinition
+	models  CommerceGoalModels
+	gateway *goalread.Gateway
+	store   *runstore.Store
 }
 
 // A server-approved source restriction narrows discovery only. It cannot
@@ -72,7 +66,6 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	if a == nil || a.agent == nil || a.store == nil || a.conversationOnly || models == nil || models.Resolve == nil || models.Bind == nil || projects.service == nil || projects.auth == nil || researchOwner == nil || store == nil || a.commerceGoals != nil {
 		return agent.ErrUnavailable
 	}
-	const id, version = "commerce.chat", "v1.0.0"
 	// Tool permissions remain independently checked by the Commerce Tool registry;
 	// a fresh chat principal alone is never a grant to a research project or datum.
 	fresh, err := commercetoolauth.NewFreshWorkbenchPrincipalResolver(commercetoolauth.FreshOrganizationResolverFunc(func(ctx context.Context, req commercetoolauth.OrganizationRequest) (authidentity.AuthenticatedIdentity, error) {
@@ -93,15 +86,11 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	if err != nil {
 		return err
 	}
-	gateway, err := goalread.New(projects.service, scopedReader, inspector, id, version, commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second})
+	gateway, err := goalread.New(projects.service, scopedReader, inspector, commercegoal.Definition(), commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second})
 	if err != nil {
 		return err
 	}
-	definition := commercetool.AgentDefinition{ID: id, Version: version}
-	for _, d := range goalread.Definitions() {
-		definition.AllowedTools = append(definition.AllowedTools, d.Ref)
-	}
-	a.commerceGoals = &commerceGoalApplication{*models, gateway, store, definition}
+	a.commerceGoals = &commerceGoalApplication{models: *models, gateway: gateway, store: store}
 	return nil
 }
 
@@ -229,6 +218,9 @@ func goalPrincipal(ctx context.Context, id authidentity.AuthenticatedIdentity) (
 	}
 	return commercetoolauth.WithOrganizationRequest(authidentity.WithAuthenticatedIdentity(ctx, id), commercetoolauth.OrganizationRequest{Identity: id, BearerToken: cap.bearerToken, RequestedOrganizationID: id.TenantID}), nil
 }
+func (p goalToolAccess) BoundDefinitions() []commercetool.Definition {
+	return p.app.commerceGoals.gateway.BoundDefinitions()
+}
 func (p goalToolAccess) Invoke(ctx context.Context, t commercetool.ToolRef, m commercetool.CallMetadata, b agent.Binding) (commercetool.Result, error) {
 	fresh, e := p.toolCtx(ctx, b)
 	if e != nil {
@@ -303,17 +295,12 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if profile.Qualified() {
 		prior = nil // ordinary task consent does not include earlier conversations
 	}
-	model, e := models.Bind(ctx, profile, prior)
-	if e != nil {
-		return refusal, governed.ErrNotDispatched
-	}
 	gateway := goalToolAccess{a, auth}
-	runtime, e := einoruntime.New(einoruntime.Config{Definition: a.commerceGoals.definition, Tools: goalread.Definitions(), Gateway: gateway, Model: model, GoalModelRefs: goalread.ModelRefs, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: gateway.revalidate, DomainProposalKind: goalresult.Kind, DomainValidator: goalresult.Validator{LocalRefs: goalread.LocalRefs}, Authorizer: auth, Store: a.commerceGoals.store})
-	if e != nil {
-		return refusal, governed.ErrNotDispatched
-	}
-	request := agent.Request{Key: last.ID, Binding: b, GoalSummary: prompt, Limits: profile.Limits, RuntimeVersion: agent.RuntimeADKV2, PolicyVersion: commerceGoalPolicy, PromptVersion: commerceGoalPrompt}
-	run, attempted, e := runtime.StartWithClaimAttempt(ctx, request)
+	request := commercegoal.Request(last.ID, b, prompt, profile.Limits)
+	run, attempted, e := commercegoal.Start(ctx, request, commercegoal.Dependencies{
+		BindModel: func(ctx context.Context) (agent.GovernedModel, error) { return models.Bind(ctx, profile, prior) },
+		Gateway:   gateway, Revalidate: gateway.revalidate, Authorizer: auth, Store: a.commerceGoals.store,
+	})
 	if e != nil && !attempted {
 		return refusal, governed.ErrNotDispatched
 	}
@@ -412,7 +399,7 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	}
 	owner := agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 	run, found, e := a.commerceGoals.store.Lookup(fresh, owner, b, c.UserMessageID)
-	expected := agent.Request{Key: c.UserMessageID, Binding: b, GoalSummary: originalText, Limits: profile.Limits, RuntimeVersion: agent.RuntimeADKV2, PolicyVersion: commerceGoalPolicy, PromptVersion: commerceGoalPrompt}
+	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits)
 	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected || !hasGoalReads(run.State.History) {
 		return
 	}

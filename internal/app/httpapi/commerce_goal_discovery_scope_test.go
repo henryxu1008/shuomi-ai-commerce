@@ -13,6 +13,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/commercegoal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
@@ -100,7 +101,7 @@ func TestCommerceGoalDiscoveryDoesNotGiveCertaintyOnAProjectOwnerFailure(t *test
 			trace := &discoveryTrace{principal: commercetool.Principal{TenantID: s.OrganizationID, UserID: s.ActorID, Roles: id.Roles}}
 			perms, err := commercetoolauth.NewCasbinAuthorizer(policy)
 			require.NoError(t, err)
-			gw, err := goalread.New(p.service, reader, struct{ goalread.Inspector }{}, "commerce.chat", "v1.0.0", commercetool.InvocationDependencies{PrincipalResolver: trace, Authorizer: perms, Recorder: trace, Now: time.Now, AuditTimeout: time.Second, Tracer: otel.Tracer("goal-scope-test")})
+			gw, err := goalread.New(p.service, reader, struct{ goalread.Inspector }{}, commercegoal.Definition(), commercetool.InvocationDependencies{PrincipalResolver: trace, Authorizer: perms, Recorder: trace, Now: time.Now, AuditTimeout: time.Second, Tracer: otel.Tracer("goal-scope-test")})
 			require.NoError(t, err)
 			b, err := agent.NewMessageGoalBinding(uuid.NewString(), uuid.NewString(), s.MemberID, "")
 			require.NoError(t, err)

@@ -167,7 +167,7 @@ func setup(t *testing.T, n int) *run {
 	for i := 0; i < n; i++ {
 		f.samples.Items = append(f.samples.Items, sample(i))
 	}
-	g, e := New(projects{f}, f, f, "commerce.chat", version, commercetool.InvocationDependencies{PrincipalResolver: f, Authorizer: f, Recorder: f, Now: time.Now, AuditTimeout: 2 * time.Second, Tracer: otel.Tracer("test")})
+	g, e := New(projects{f}, f, f, commercetool.AgentDefinition{ID: "commerce.chat", Version: version, AllowedTools: []commercetool.ToolRef{DiscoverRef(), SamplesRef(), InspectRef(), AssessmentRef()}}, commercetool.InvocationDependencies{PrincipalResolver: f, Authorizer: f, Recorder: f, Now: time.Now, AuditTimeout: 2 * time.Second, Tracer: otel.Tracer("test")})
 	require.NoError(t, e)
 	b, e := agent.NewMessageGoalBinding(uuid.NewString(), uuid.NewString(), "member", "")
 	require.NoError(t, e)
@@ -198,6 +198,21 @@ func (r *run) ok(t commercetool.ToolRef, prev int, refs ...string) output {
 	require.NoError(r.t, e)
 	return o
 }
+func TestRegisteredToolsAreNotImplicitlyApproved(t *testing.T) {
+	r := setup(t, 2)
+	menu := commercetool.AgentDefinition{ID: "commerce.chat", Version: version, AllowedTools: []commercetool.ToolRef{DiscoverRef()}}
+	g, err := New(projects{r.fx}, r.fx, r.fx, menu, r.g.deps)
+	require.NoError(t, err)
+	ds := g.BoundDefinitions()
+	require.Len(t, ds, 1)
+	require.Equal(t, DiscoverRef(), ds[0].Ref)
+	r.g = g
+	r.ok(DiscoverRef(), 0)
+	_, err = r.call(SamplesRef(), 1, "s1")
+	require.Error(t, err)
+	require.Zero(t, r.pageReads)
+}
+
 func TestDiscoveryBoundedAndAmbiguityDoesNotSelect(t *testing.T) {
 	for _, status := range []string{"NO_VISIBLE_PROJECTS", "PROJECT_PAGE_INCOMPLETE", "PROJECT_CHOICE_REQUIRED"} {
 		t.Run(status, func(t *testing.T) {

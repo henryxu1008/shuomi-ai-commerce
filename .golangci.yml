@@ -665,6 +665,8 @@ linters-settings:
         # Domain and business packages must not depend on HTTP assembly; transport adapters belong above the domain boundary.
         # The repository-wide issues.exclude-files excludes _test.go; TestDomainHTTPPackagesDoNotImportAppHTTPAPI and TestBusinessDomainsDoNotImportAppHTTPAPI retain semantic coverage for all domain files.
         files:
+          - "**/internal/app/commercegoal/*.go"
+          - "**/internal/app/commercegoal/**/*.go"
           - "**/internal/amazon/*.go"
           - "**/internal/amazon/**/*.go"
           - "**/internal/amazonlisting/*.go"
