@@ -51,16 +51,25 @@ func (s SharedModelSelection) Validate() error {
 		return ErrInvalid
 	}
 	for _, ref := range []ModelBindingReference{s.Text, s.Image, s.Multimodal} {
+		if CommerceActionConnection(ref) != "" {
+			return ErrInvalid
+		}
 		if !(s.SchemaVersion == 2 && ref == (ModelBindingReference{})) && !validReference(ref) {
 			return ErrInvalid
 		}
 	}
 	for purpose, choice := range s.ModelPurposes {
+		if CommerceActionConnection(choice.Reference) != "" && purpose != string(aicapability.OperationCommerceGoalDecision) {
+			return ErrInvalid
+		}
 		if !ValidModelChoicePurpose(purpose) || !validReference(choice.Reference) || !ValidFact(choice.Model, 128) || len(choice.ChannelName) > 512 {
 			return ErrInvalid
 		}
 	}
 	for purpose, choice := range s.ImagePurposes {
+		if CommerceActionConnection(choice.Reference) != "" {
+			return ErrInvalid
+		}
 		if !purpose.Valid() || !validReference(choice.Reference) || !ValidFact(choice.Model, 128) || len(choice.ChannelName) > 512 {
 			return ErrInvalid
 		}
@@ -115,6 +124,7 @@ func (s SharedModelSelection) CategoryDigest(category ModelCategory) (string, er
 // applicable price/FX and conservative bounds. The service never infers these
 // from a model name, a saved choice or caller-provided readiness.
 type ModelQualification struct {
+	CommerceConfiguration            *CommerceActionConfiguration                 `json:"-"`
 	PlainChatReady                   bool                                         `json:"-"`
 	CredentialOwner                  string                                       `json:"-"`
 	Source                           string                                       `json:"source,omitempty"`
@@ -147,18 +157,19 @@ type SharedCategoryReader interface {
 }
 
 type ModelOption struct {
-	PlainChatReady bool                              `json:"plainChatReady,omitempty"`
-	BillingMode    aicapability.ModelBillingMode     `json:"billingMode,omitempty"`
-	Source         string                            `json:"source,omitempty"`
-	Quote          string                            `json:"quote,omitempty"`
-	ChannelName    string                            `json:"channelName,omitempty"`
-	Category       ModelCategory                     `json:"category"`
-	Reference      ModelBindingReference             `json:"reference"`
-	Channel        string                            `json:"channel"`
-	Model          string                            `json:"model"`
-	Ready          bool                              `json:"ready"`
-	Reason         string                            `json:"reason,omitempty"`
-	Price          *aicapability.OfficialModelTariff `json:"price,omitempty"`
+	ConfigurationOnly bool                              `json:"configurationOnly,omitempty"`
+	PlainChatReady    bool                              `json:"plainChatReady,omitempty"`
+	BillingMode       aicapability.ModelBillingMode     `json:"billingMode,omitempty"`
+	Source            string                            `json:"source,omitempty"`
+	Quote             string                            `json:"quote,omitempty"`
+	ChannelName       string                            `json:"channelName,omitempty"`
+	Category          ModelCategory                     `json:"category"`
+	Reference         ModelBindingReference             `json:"reference"`
+	Channel           string                            `json:"channel"`
+	Model             string                            `json:"model"`
+	Ready             bool                              `json:"ready"`
+	Reason            string                            `json:"reason,omitempty"`
+	Price             *aicapability.OfficialModelTariff `json:"price,omitempty"`
 }
 type SharedModelOptions interface {
 	Options(context.Context, string) ([]ModelOption, error)
@@ -202,6 +213,9 @@ func (s *SharedModelService) qualify(ctx context.Context, org string, category M
 func validateModelQualification(org string, category ModelCategory, ref ModelBindingReference, q ModelQualification, err error) (ModelQualification, error) {
 	if err != nil {
 		return ModelQualification{}, err
+	}
+	if q.CommerceConfiguration != nil {
+		return ModelQualification{}, ErrInvalid
 	}
 	if q.OrganizationID != org || q.Category != category || q.Reference != ref || !ValidFact(q.Channel, 128) || !ValidFact(q.Model, 128) {
 		return ModelQualification{}, ErrInvalid
@@ -440,6 +454,22 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	}
 	if s.titleConsumerClosed(org, purpose, *p.SharedModels) || s.combinedBlocked(org, purpose, *p.SharedModels) {
 		return ModelQualification{}, "", ErrNeedsConfiguration
+	}
+	// Never substitute a purpose-only reference into the generic category
+	// selection, even temporarily. Its separate qualification is intentional.
+	if chosen, explicit := p.SharedModels.modelChoice(purpose); purpose == string(aicapability.OperationCommerceGoalDecision) && explicit && CommerceActionConnection(chosen.Reference) != "" {
+		if p.SharedModels.Validate() != nil {
+			return ModelQualification{}, "", ErrInvalid
+		}
+		q, e := s.qualifyPurpose(ctx, org, purpose, chosen.Reference)
+		if e != nil {
+			return q, "", e
+		}
+		if !q.Ready {
+			return q, "", ErrNeedsConfiguration
+		}
+		digest, e := purposeQuote(q, purpose)
+		return q, digest, e
 	}
 	choice := p.SharedModels.effective(purpose, category)
 	ref, err := choice.reference(category)

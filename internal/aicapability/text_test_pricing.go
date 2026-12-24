@@ -28,11 +28,12 @@ const (
 // The original registered origin remains on the enclosing evidence. Beijing
 // generation uses a separately derived path on that same workspace host.
 type OwnedTextTestEvidence struct {
-	Template     string `json:"template"`
-	InferenceSHA string `json:"inferenceSha"`
-	Snapshot     string `json:"snapshot,omitempty"`
-	MaxInput     int64  `json:"maxInput"`
-	SourceSHA    string `json:"sourceSha"`
+	Template         string                `json:"template"`
+	InferenceSHA     string                `json:"inferenceSha"`
+	Snapshot         string                `json:"snapshot,omitempty"`
+	MaxInput         int64                 `json:"maxInput"`
+	SourceSHA        string                `json:"sourceSha"`
+	CommerceCapacity CommerceModelCapacity `json:"commerceCapacity,omitzero"`
 }
 
 func OwnedTextTestInvocationID(org, key string) string {

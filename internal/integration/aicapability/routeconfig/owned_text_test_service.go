@@ -46,6 +46,19 @@ func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextT
 			v.Snapshot = t.model
 		}
 	}
+	if t.ability == ai.CommerceActionTestAbility && r.ConfirmedSnapshot == v.Snapshot && r.CommerceLimits != (testrates.OpenAIModelLimits{}) {
+		// The fetched model card and rate documents are the same ones that
+		// signed the test offer. The original receipt is the durable owner.
+		observed := r.Until.Add(-time.Minute)
+		until := observed.Add(ai.CommerceModelCapacityLifetime)
+		if !r.ValidBefore.IsZero() && r.ValidBefore.Before(until) {
+			until = r.ValidBefore
+		}
+		fact := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: r.PublicModel, Snapshot: v.Snapshot, ContextTokens: r.CommerceLimits.Context, InputTokens: r.CommerceLimits.Input, OutputTokens: r.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(r.Document[:]), ModelCardSHA: hex.EncodeToString(r.Detail[:]), SourceSHA: v.SourceSHA, ObservedAt: observed.Unix(), ValidUntil: until.Unix()}
+		if fact.Valid() {
+			v.CommerceCapacity = fact
+		}
+	}
 	return v
 }
 

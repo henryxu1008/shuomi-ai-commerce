@@ -930,6 +930,9 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	if err != nil {
 		return governed.RoutePolicy{}, err
 	}
+	if q.CommerceConfiguration != nil {
+		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+	}
 	if key.ChatPlainReply && q.CredentialOwner == credential.PlatformOwner && !q.PlainChatReady {
 		return governed.RoutePolicy{}, d.ErrNeedsConfiguration
 	}

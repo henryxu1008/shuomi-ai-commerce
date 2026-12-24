@@ -720,6 +720,19 @@ it("reads unified title selections and validates the separate settings state onl
  expect((await read("/enterprise",{status:"READY",revision,preview:null})).status).toBe(200);
 });
 
+it("projects an actual purpose-only capacity choice without exposing it as an ordinary text option",async()=>{
+ const base="/enterprise/model-purposes",purpose="commerce.goal.decision";
+ const option={reference:{id:"um-commerce-configured",version:"commerce-v1-uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1.v1"},category:"text",channel:"openai-direct",model:"qualified-snapshot",ready:true,source:"enterprise",billingMode:"usage_only",configurationOnly:true,quote:"offer"};
+ const view=(p:string,choices:boolean)=>({organizationId:"org-a",view:{revision:"r1",rows:[{purpose:p,category:"text",specified:true,current:{...option,quote:undefined}}],options:choices?[option]:[]}});
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=async(target:string,reply:unknown)=>{fetch.mockResolvedValueOnce(Response.json(reply));return proxyModelRoutePricing(request(undefined,{},target,"GET"),"token","maintainer")};
+ const options=await read(base+"/options/"+purpose,view(purpose,true));
+ expect(options.status).toBe(200);expect((await options.json()).view.options).toEqual([option]);
+ expect((await read(base,view(purpose,false))).status).toBe(200);
+ expect((await read(base+"/options/product.content.default",view("product.content.default",true))).ok).toBe(false);
+ expect((await read(base,{...view(purpose,false),organizationId:"org-b"})).ok).toBe(false);
+});
+
 it("allows verification of a prior combined receipt but never requests combined choices",async()=>{
  const path="/enterprise/model-purposes",purpose="product.content.combined";
  const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",revision:"r2",purpose,reference:null};
@@ -731,7 +744,7 @@ it("allows verification of a prior combined receipt but never requests combined 
  expect(await (await get("/receipts/original")).json()).toEqual(receipt);
 });
 
-it.each(["product.content.default","product.title"])("binds a %s model choice receipt to its purpose and reference",async purpose=>{
+it.each(["product.content.default","product.title","commerce.goal.decision"])("binds a %s model choice receipt to its purpose and reference",async purpose=>{
  const path="/enterprise/model-purposes/select";
  const reference={id:"model",version:"v1"};
  const input={expectedMemberId:"member",expectedRevision:"r1",purpose,reference,quote:"quote"};

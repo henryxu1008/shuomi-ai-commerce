@@ -37,6 +37,10 @@ func (q ModelQualification) TextChoiceToken() (string, error) {
 func textOption(q ModelQualification) ModelOption {
 	option := ModelOption{Category: q.Category, Reference: q.Reference, Channel: q.Channel, ChannelName: q.ChannelName, Model: q.Model, Source: q.Source, Ready: q.Ready, Reason: q.Reason}
 	if q.Ready {
+		if q.CommerceConfiguration != nil {
+			option.ConfigurationOnly, option.BillingMode = true, aicapability.ModelUsageOnly
+			return option
+		}
 		if q.Text != nil {
 			option.BillingMode = q.Text.BillingMode
 		}
@@ -165,6 +169,9 @@ func (s *SharedModelService) ChooseText(ctx context.Context, org, actor, key str
 
 func lockModelChoice(ctx context.Context, tx CredentialReader, org string, ref ModelBindingReference) error {
 	connection, owned := PlatformConnection(ref.ID), OwnedTextConnection(ref)
+	if conn := CommerceActionConnection(ref); conn != "" {
+		owned = conn
+	}
 	if conn := chatVisionConnection(ref); conn != "" {
 		if aicapability.IsScopedCommandID("um-vision-", ref.ID) {
 			owned = conn

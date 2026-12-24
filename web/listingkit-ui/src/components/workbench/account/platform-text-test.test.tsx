@@ -145,6 +145,18 @@ it("keeps the original reply test and shows a separate strict proof for the same
  expect(t.calls).toHaveLength(0);
 });
 
+it("shows a commerce configuration link after the documented capacity proof, not a generic chat-ready action",async()=>{
+ const t=setup("account","future-capacity-model"),client=new QueryClient();clients.push(client);
+ const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true}]}}
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+ expect(screen.getByText(/模型可配置，经营任务尚未启用/)).toBeVisible();
+ expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
+ expect(screen.queryByRole("link",{name:"业务选用"})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+});
+
 it.each([
  ["platform","vision","看图理解","probe_rate_limit",/限制了请求频率/],
  ["enterprise","editing","图片编辑","probe_permission",/无权使用/],

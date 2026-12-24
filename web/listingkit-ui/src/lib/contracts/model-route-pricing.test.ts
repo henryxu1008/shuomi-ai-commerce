@@ -149,3 +149,15 @@ it("only accepts unavailable options for the task purpose with a reason and with
  expect(read("commerce.goal.decision",{...unavailable,category:"multimodal"},"multimodal")).toBe(false);
  expect(read("product.selection.decision",unavailable)).toBe(false);
 });
+
+
+it("accepts configuration-only enterprise capacity only on the commerce purpose BFF contract",()=>{
+ const purpose="commerce.goal.decision";
+ const option={model:"qualified-snapshot",channel:"openai-direct",source:"enterprise",category:"text",ready:true,reference:{id:"um-commerce-qualified",version:"v1"},billingMode:"usage_only",configurationOnly:true,quote:"quote-123"};
+ const read=(p:string,current:object,choices:boolean)=>selectionEndpoint(["enterprise","model-purposes",...(choices?["options",p]:[])],"GET")?.output.safeParse({organizationId:"org-a",view:{revision:"r1",rows:[{purpose:p,category:"text",specified:true,current:{...current,quote:undefined}}],options:choices?[current]:[]}}).success;
+ expect(modelOption.safeParse(option).success).toBe(false);
+ expect(read(purpose,option,true)).toBe(true);
+ expect(read(purpose,option,false)).toBe(true);
+ for(const p of ["product.selection.decision","product.content.default"])expect(read(p,option,true)).toBe(false);
+ for(const patch of [{plainChatReady:true},{billingMode:undefined},{ready:false},{source:"platform"}])expect(read(purpose,{...option,...patch},true)).toBe(false);
+});

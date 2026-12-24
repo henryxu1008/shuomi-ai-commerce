@@ -181,6 +181,20 @@ func (s *SharedModelService) purposeBase(ctx context.Context, org string, catego
 }
 
 func (s *SharedModelService) qualifyPurpose(ctx context.Context, org, p string, ref ModelBindingReference) (ModelQualification, error) {
+	if CommerceActionConnection(ref) != "" {
+		if p != string(ai.OperationCommerceGoalDecision) {
+			return ModelQualification{}, ErrNeedsConfiguration
+		}
+		catalog, ok := s.Catalog.(commerceActionConfigurationCatalog)
+		if !ok || !slices.Contains(s.EnabledPurposes(org), p) {
+			return ModelQualification{}, ErrNeedsConfiguration
+		}
+		q, err := catalog.QualifyOwnedCommerceAction(ctx, org, ref)
+		if err != nil {
+			return q, err
+		}
+		return validateCommerceActionConfiguration(org, ref, q)
+	}
 	op := choiceOperation(p)
 	q, err := s.purposeBase(ctx, org, purposeCategory(op), ref, true, s.usesTitleScope(org, p))
 	if err != nil {
@@ -247,6 +261,16 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 func purposeQuote(q ModelQualification, p string) (string, error) {
 	if !q.Ready {
 		return "", ErrNeedsConfiguration
+	}
+	if q.CommerceConfiguration != nil {
+		if p != string(ai.OperationCommerceGoalDecision) || !q.CommerceConfiguration.Valid(time.Now()) {
+			return "", ErrNeedsConfiguration
+		}
+		return sharedDigest(struct {
+			Org, Purpose string
+			Ref          ModelBindingReference
+			Evidence     CommerceActionConfiguration
+		}{q.OrganizationID, p, q.Reference, *q.CommerceConfiguration})
 	}
 	op := string(choiceOperation(p))
 	return sharedDigest(struct {
@@ -340,6 +364,17 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if ref.ID == "" {
 				return nil, nil
 			}
+			if key == string(ai.OperationCommerceGoalDecision) && explicit && CommerceActionConnection(ref) != "" {
+				q, e := s.qualifyPurpose(ctx, org, key, ref)
+				if e != nil {
+					return nil, e
+				}
+				if !q.Ready && model != "" {
+					q.ChannelName, q.Model = name, model
+				}
+				opt := textOption(q)
+				return &opt, nil
+			}
 			k := cacheKey{cat, ref, explicit || key == string(ai.OperationCommerceGoalDecision), s.usesTitleScope(org, key)}
 			base, ok := qualified[k]
 			if !ok {
@@ -393,16 +428,22 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 	}
 	cat := result.Rows[0].Category
 	if p == string(ai.OperationCommerceGoalDecision) {
-		if catalog, ok := s.Catalog.(interface {
-			PendingCommerceActionOptions(context.Context, string) ([]ModelOption, error)
-		}); ok {
-			pending, err := catalog.PendingCommerceActionOptions(ctx, org)
+		if catalog, ok := s.Catalog.(commerceActionConfigurationCatalog); ok {
+			candidates, err := catalog.CommerceActionChoices(ctx, org)
 			if err != nil {
 				return result, err
 			}
-			for _, option := range pending {
-				if option.Ready || option.Quote != "" || option.BillingMode != "" || option.Price != nil || option.Category != ModelCategoryText || option.Source != "enterprise" || !validReference(option.Reference) || !ValidFact(option.Model, 128) || (option.Reason != "MODEL_EVIDENCE_MISSING" && option.Reason != "MODEL_CAPACITY_MISSING") {
-					return result, ErrInvalid
+			for _, candidate := range candidates {
+				q, e := validateCommerceActionConfiguration(org, candidate.Reference, candidate)
+				if e != nil {
+					return result, e
+				}
+				option := textOption(q)
+				if q.Ready {
+					option.Quote, e = purposeQuote(q, p)
+					if e != nil {
+						return result, e
+					}
 				}
 				result.Options = append(result.Options, option)
 			}

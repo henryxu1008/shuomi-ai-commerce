@@ -26,10 +26,11 @@ const (
 type Observation struct {
 	Preset ai.PresetImage `json:"presetImage,omitzero"`
 	Price
-	ConfirmedSnapshot    string         `json:"-"`                     // explicit vendor model-page snapshot; ordinary rate fallback remains unchanged.
-	ImageMicros          int64          `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
-	ImageTokens          ImageTokenRate `json:"-"`
-	ImageCandidate       bool           `json:"-"` // Public image model, never a text offer.
+	ConfirmedSnapshot    string            `json:"-"` // explicit vendor model-page snapshot; ordinary rate fallback remains unchanged.
+	CommerceLimits       OpenAIModelLimits `json:"-"`
+	ImageMicros          int64             `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
+	ImageTokens          ImageTokenRate    `json:"-"`
+	ImageCandidate       bool              `json:"-"` // Public image model, never a text offer.
 	EnterpriseMaxInput   int64
 	EnterpriseSharedMode bool
 	Source, PublicModel  string
@@ -45,6 +46,7 @@ const untieredInputLimit int64 = 1_000_000_000
 type priceScope struct {
 	modalities        openAIModalities
 	confirmedSnapshot string
+	commerceLimits    OpenAIModelLimits
 	maxInput          int64
 	sharedMode        bool
 	vision            bool
@@ -52,6 +54,7 @@ type priceScope struct {
 
 type book struct {
 	openAIModalities map[string]openAIModalities
+	openAICardHashes map[string][sha256.Size]byte
 	bailianVision    map[string]bool
 	images           imageDirectory
 	fetching         sync.Mutex
@@ -138,6 +141,10 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.openAICardHashes == nil {
+		b.openAICardHashes = make(map[string][sha256.Size]byte)
+	}
+	b.openAICardHashes[model] = digest
 	if b.openAIModalities[model].detail != digest {
 		delete(b.openAIModalities, model)
 	}
@@ -146,6 +153,25 @@ func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
 			delete(b.rows, k)
 		}
 	}
+}
+
+// No network read: a newer observed official document invalidates older
+// durable supplier facts. A fresh process may use their bounded lifetime;
+// lack of an observation is not evidence of a price change.
+func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Size]byte) bool {
+	if c == nil || c.books["openai"] == nil || price == ([sha256.Size]byte{}) || card == ([sha256.Size]byte{}) {
+		return false
+	}
+	b := c.books["openai"]
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.digest != ([sha256.Size]byte{}) && b.digest != price {
+		return false
+	}
+	if current, known := b.openAICardHashes[model]; known && current != card {
+		return false
+	}
+	return true
 }
 
 // Resolve is only for the explicitly requested offer, never page loads.
@@ -247,6 +273,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		b.invalidateOpenAI(row.Model, r.Detail)
 		r.Price, ok = scope.verifyOpenAI(row, detail, model)
 		r.ConfirmedSnapshot = scope.confirmedSnapshot
+		r.CommerceLimits = scope.commerceLimits
 	} else if image {
 		if amount := bailianImages(doc)[model]; amount > 0 {
 			r.Price = Price{Provider: provider, Model: model}

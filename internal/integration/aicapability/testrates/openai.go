@@ -147,6 +147,7 @@ func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, 
 	r.modalities.snapshot = snapshot
 	if explicit {
 		r.confirmedSnapshot = snapshot
+		r.commerceLimits = md.commerceModelLimits(p.Model, snapshot)
 	}
 	r.modalities.abilities.Text = true
 	_, r.modalities.abilities.Vision = md.textModel(p.Model, true)

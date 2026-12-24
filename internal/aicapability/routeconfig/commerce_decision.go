@@ -42,5 +42,9 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 // qualification. Call again immediately before binding/sending; compare the
 // digest to the frozen one. This never resolves credential material.
 func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org string) (ModelQualification, string, error) {
-	return s.ReadModelPurpose(ctx, org, ai.OperationCommerceGoalDecision, "")
+	q, rev, err := s.ReadModelPurpose(ctx, org, ai.OperationCommerceGoalDecision, "")
+	if err == nil && q.CommerceConfiguration != nil {
+		return q, "", ErrNeedsConfiguration
+	}
+	return q, rev, err
 }
