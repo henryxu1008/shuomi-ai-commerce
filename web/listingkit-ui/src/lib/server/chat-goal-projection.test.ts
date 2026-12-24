@@ -59,3 +59,22 @@ it("rejects mixed, cross-scope, or misattributed goal budget",async()=>{
  for(const [messages,patch] of [[[],{commerceGoalOffer:offer,commerceGoalUnavailable:true}],[[],{commerceGoalOffer:offer,scopeUnavailable:true}],[[],{commerceGoalOffer:offer,conversation:{...conversation,Scope:{...owner,ActorID:"other"}}}],[[{...user,Author:"ASSISTANT"}],{}],[[{...user,ConversationID:key}],{}]] as const)
   expect((await read([...messages],patch)).status).toBe(502);
 });
+
+it("only projects an eligible research continuation on the original USER turn",async()=>{
+ const source="98000000-1111-4111-8111-000000000003";
+ const original={...ref,ID:source,Sequence:1,Author:"USER",kind:"TEXT",Content:"原经营目标",listingResearchSuggested:true};
+ const answer={...verified,commerceGoal:{...verified.commerceGoal,draftSourceMessageId:source}};
+ const cap={listingGoalAvailable:true,messageListingAvailable:true};
+ expect((await read([original,answer],cap)).status).toBe(200);
+ expect((await read([answer],cap)).status).toBe(200); // original USER on an older page
+ for(const bad of [
+  [original,{...answer,commerceGoal:{...answer.commerceGoal,draftSourceMessageId:answer.ID}}],
+  [{...original,listingManualAllowed:true},answer],
+  [{...original,listingResearchSuggested:undefined},answer],
+  [{...original,Sequence:3},answer],
+  [{...original,Author:"ASSISTANT"},answer]
+ ])expect((await read(bad,cap)).status).toBe(502);
+ expect((await read([original,answer],{...cap,scopeUnavailable:true})).status).toBe(502);
+ expect((await read([original,answer],{...cap,conversation:{...conversation,Archived:true}})).status).toBe(502);
+ expect((await read([original,answer])).status).toBe(502);
+});

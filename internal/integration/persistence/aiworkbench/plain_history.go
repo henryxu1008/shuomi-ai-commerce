@@ -2,6 +2,7 @@ package aiworkbenchpersistence
 
 import (
 	"context"
+	"errors"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 
@@ -35,6 +36,10 @@ func (s *Store) CommerceGoalOrigin(ctx context.Context, owner aiworkbench.Scope,
 	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.assistant_message_id=?", assistant).Take(&pair).Error; err != nil {
 		return aiworkbench.PlanningCommand{}, "", false
 	}
+	return pair.commerceGoal(assistant)
+}
+
+func (pair plainPair) commerceGoal(assistant string) (aiworkbench.PlanningCommand, string, bool) {
 	c, _, err := pair.verified()
 	if err != nil || c.AssistantMessageID != assistant || pair.ReplyText != aiworkbench.CommerceGoalContent || c.TerminalDigest != digest(aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true}) {
 		return aiworkbench.PlanningCommand{}, "", false
@@ -154,4 +159,56 @@ func plainSuggestions(tx *gorm.DB, owner aiworkbench.Scope, conversation, member
 		}
 	}
 	return hints, nil
+}
+
+// ResearchListingOrigin returns the original, verified assistant message for
+// an exact original USER command. No adjacency, text interpretation or new
+// task is involved. candidate also identifies a protected but unverifiable
+// origin: callers must never downgrade it to an ordinary manual listing.
+func (s *Store) ResearchListingOrigin(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (assistant string, candidate bool, err error) {
+	return researchListingOrigin(s.db.WithContext(ctx), owner, conversation, user, member)
+}
+
+func researchListingOrigin(tx *gorm.DB, owner aiworkbench.Scope, conversation, user, member string) (string, bool, error) {
+	protected, err := protectedResearchOrigins(tx, owner, conversation, []string{user})
+	if err != nil || !protected[user] {
+		return "", false, err
+	}
+	var pair plainPair
+	err = plainPairs(tx, owner, conversation, member).Where("c.user_message_id=?", user).Take(&pair).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", true, nil
+	}
+	if err != nil {
+		return "", true, unavailable(err)
+	}
+	if pair.Receipt.AssistantMessageID == nil {
+		return "", true, nil
+	}
+	c, _, ok := pair.commerceGoal(*pair.Receipt.AssistantMessageID)
+	if !ok || c.UserMessageID != user {
+		return "", true, nil
+	}
+	return c.AssistantMessageID, true, nil
+}
+
+// Block manual listing on a commerce reference even if the exact signed pair
+// is unavailable to the current member. Legacy plain listing hints stay intact.
+func protectedResearchOrigins(tx *gorm.DB, owner aiworkbench.Scope, conversation string, ids []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var users []string
+	err := tx.Table("ai_workbench.commands AS c").
+		Joins("JOIN ai_workbench.messages a ON a.id=c.assistant_message_id AND a.organization_id=c.organization_id AND a.owner_user_id=c.actor_id AND a.conversation_id=c.conversation_id AND a.author_kind='ASSISTANT'").
+		Where("c.organization_id=? AND c.actor_id=? AND c.conversation_id=? AND c.operation=? AND c.user_message_id IN ? AND c.planner_model_profile->>'kind'=? AND a.content=?", owner.OrganizationID, owner.ActorID, conversation, messageOperation, ids, aiworkbench.CommerceGoalProfileKind, aiworkbench.CommerceGoalContent).
+		Pluck("c.user_message_id", &users).Error
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	for _, user := range users {
+		out[user] = true
+	}
+	return out, nil
 }

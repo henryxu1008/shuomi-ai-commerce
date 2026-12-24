@@ -53,6 +53,9 @@ func (a *aiWorkbenchApplication) imageRoot(ctx context.Context, scope aiworkbenc
 	if !ok {
 		return ctx, r, aiworkbench.ErrNotFound
 	}
+	if err = a.requireCurrentResearchListing(ctx, scope, chat, msg, member); err != nil {
+		return ctx, r, err
+	}
 	r = goalImageRoot{chat: chat, message: msg, scope: scope, owner: collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, goal: selected}
 	r.facts, err = a.currentMessageListingItem(ctx, scope, r.owner, selected.ItemID, selected.StoreID)
 	if err != nil {

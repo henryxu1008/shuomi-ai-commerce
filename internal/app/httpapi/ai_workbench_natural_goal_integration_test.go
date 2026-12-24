@@ -58,6 +58,9 @@ func readSyntheticGoal(t *testing.T, s *httptest.Server, path string) syntheticG
 }
 func (f *titleToShopifyFixture) startSyntheticGoal(t *testing.T, a *aiWorkbenchApplication, s *httptest.Server, chatID string, selected aiworkbench.TaskSelection) *syntheticListingGoal {
 	t.Helper()
+	if strings.Contains(t.Name(), "/research-goal/") {
+		return f.startResearchGoal(t, a, s, chatID, selected.Subject.ID)
+	}
 	chat := workbenchChatBase + "/" + chatID
 	var other, manualID, id, assistant string
 	t.Run("structured-model", func(mt *testing.T) {
@@ -280,6 +283,9 @@ func (f *titleToShopifyFixture) checkOptionalGoalDraft(t *testing.T, s *httptest
 	require.Equal(t, detail.Product.Title, sent.Title)
 	require.Zero(t, f.shop.publishes+f.shop.activates)
 	f.checkArchivedGoal(t, s, path, goalPath)
+	if strings.Contains(t.Name(), "/research-goal/") && f.researchGoalRevoke != nil {
+		f.researchGoalRevoke()
+	}
 }
 
 // The draft is already confirmed and its acknowledgement recovered. None of these
