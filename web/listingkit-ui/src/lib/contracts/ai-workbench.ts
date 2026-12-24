@@ -617,7 +617,7 @@ export const aiResponseSchemas = {
         maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
         maximumOutputTokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
       }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
-      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>(!v.commerceGoalOffer&&!v.commerceGoalUnavailable&&!v.messages.some(m=>m.commerceGoalUsage) ||
+      shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>(!v.commerceGoalOffer&&!v.commerceGoalUnavailable&&!v.commerceGoalNeedsModelRefresh&&!v.messages.some(m=>m.commerceGoalUsage) ||
         !v.scopeUnavailable&&v.conversation.businessScope?.kind==="general"&&!v.conversation.businessScope.trialQuoteOnly&&
         (!v.commerceGoalNeedsModelRefresh||v.commerceGoalUnavailable===true)&&!(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
       &&v.messages.every(m=>{
