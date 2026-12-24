@@ -124,6 +124,8 @@ func (s SharedModelSelection) CategoryDigest(category ModelCategory) (string, er
 // applicable price/FX and conservative bounds. The service never infers these
 // from a model name, a saved choice or caller-provided readiness.
 type ModelQualification struct {
+	// Display-only default suggestion: no actual registered model has this identity.
+	UnregisteredPlaceholder          bool                                         `json:"-"`
 	CommerceConfiguration            *CommerceActionConfiguration                 `json:"-"`
 	PlainChatReady                   bool                                         `json:"-"`
 	CredentialOwner                  string                                       `json:"-"`

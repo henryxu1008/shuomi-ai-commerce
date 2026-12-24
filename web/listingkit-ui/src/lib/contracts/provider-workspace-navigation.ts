@@ -28,7 +28,8 @@ export function providerWorkspaceLocation(query:Pick<URLSearchParams,"getAll">|n
   return {step:"list"};
  }
  if(step==="setup"){
-  const template=channelTemplate.safeParse(one(query,"providerType"));
+  const provider=one(query,"providerType");
+  const template=channelTemplate.safeParse(provider==="openai-official"?"openai-mini-v1":provider);
   if(template.success)return {step,template:template.data};
  }
  if(step==="detail"){
@@ -51,7 +52,7 @@ export function providerWorkspaceHref(surface:ProviderSurface,location:ProviderW
  const query=new URLSearchParams({[platform?"section":"view"]:"providers"});
  if(location.step!=="list"){
   query.set("providerStep",location.step==="unavailable"?"detail":location.step);
-  if(location.step==="setup")query.set("providerType",location.template);
+  if(location.step==="setup")query.set("providerType",location.template==="openai-mini-v1"?"openai-official":location.template);
   if(location.step==="detail"&&registered.test(location.connectionId)){
    query.set("providerChannel",location.connectionId);
    if(location.onboarding)query.set("providerFrom","setup");

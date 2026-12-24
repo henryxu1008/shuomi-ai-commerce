@@ -22,6 +22,17 @@ describe("provider workspace URLs",()=>{
    }
   }
  });
+ it("uses a provider-level official OpenAI URL while keeping the credential template and old bookmark",()=>{
+  for(const surface of ["platform","enterprise"] as const){
+   const route={step:"setup",template:"openai-mini-v1"} as const;
+   const href=providerWorkspaceHref(surface,route);
+   expect(href).toContain("providerType=openai-official");
+   expect(href).not.toContain("openai-mini-v1");
+   expect(from(href)).toEqual(route);
+   expect(from(href.replace("openai-official","openai-mini-v1"))).toEqual(route);
+  }
+  expect(providerWorkspaceLocation(new URLSearchParams("providerStep=setup&providerType=openai-official&providerType=openai-mini-v1"))).toEqual({step:"list"});
+ });
  it("opens each fixed Brave account only in its authorized workspace route",()=>{
   const route={step:"brave-search"} as const;
   expect(from(providerWorkspaceHref("platform",route))).toEqual(route);

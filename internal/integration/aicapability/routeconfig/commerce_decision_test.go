@@ -82,6 +82,8 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 	original := read(a)
 	view, err := s.ModelPurposes(ctx, org, string(op))
 	require.NoError(t, err)
+	phantom := d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}
+	require.False(t, slices.ContainsFunc(view.Options, func(o d.ModelOption) bool { return o.Reference == phantom }))
 	i := slices.IndexFunc(view.Options, func(o d.ModelOption) bool { return o.Reference == b })
 	require.NotEqual(t, -1, i)
 	opts := view.Options[i]
@@ -134,10 +136,63 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 	channel.TextModels[1].Organizations = []string{org}
 	store.accounts[credential.PlatformOwner].meta.Enabled = false
 	readBlocked("")
+	view, err = s.ModelPurposes(ctx, org, string(op))
+	require.NoError(t, err)
+	fixed := store.heads[d.PlatformChannelScope(conn)].Payload.PlatformChannel.Reference()
+	i = slices.IndexFunc(view.Options, func(o d.ModelOption) bool { return o.Reference == fixed })
+	require.NotEqual(t, -1, i, "a genuinely published legacy model remains visible")
+	require.Equal(t, OpenAIQueryModel, view.Options[i].Model)
+	require.False(t, view.Options[i].Ready)
+	require.Empty(t, view.Options[i].Quote)
 	store.accounts[credential.PlatformOwner].meta.Enabled = true
 	require.Equal(t, pinned, read(b))
 	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationAIWorkbenchChatPlan, "")
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+}
+
+// The isolated catalog has no model definitions, credentials or publications.
+// The purpose's availability is independent of its model configuration.
+type emptyCommercePurposeCatalog struct{ *SharedCatalog }
+
+func (emptyCommercePurposeCatalog) ModelOperations(string) []ai.Operation {
+	return []ai.Operation{ai.OperationCommerceGoalDecision}
+}
+
+func TestCommerceDecisionOmitsUnregisteredDefaultButPreservesHistory(t *testing.T) {
+	const org = "org"
+	purpose := string(ai.OperationCommerceGoalDecision)
+	catalog, err := NewCatalog(nil)
+	require.NoError(t, err)
+	c := &SharedCatalog{Catalog: catalog}
+	store := &titleCatalogStore{bailianVerificationFixture: &bailianVerificationFixture{heads: map[d.Scope]d.Revision{}}}
+	s := &d.SharedModelService{Catalog: emptyCommercePurposeCatalog{c}, Repository: store}
+	ref := d.ModelBindingReference{ID: "openai-mini", Version: "approved-default-v1"}
+	q, err := c.QualifyModel(t.Context(), org, d.ModelCategoryText, ref)
+	require.NoError(t, err)
+	require.True(t, q.UnregisteredPlaceholder)
+	require.False(t, q.Ready)
+	view, err := s.ModelPurposes(t.Context(), org, purpose)
+	require.NoError(t, err)
+	require.Empty(t, view.Options)
+	require.Len(t, view.Rows, 1)
+	require.Nil(t, view.Rows[0].Default)
+	require.Nil(t, view.Rows[0].Current)
+
+	store.put(d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, d.Payload{SharedModels: &d.SharedModelSelection{
+		SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Text: ref, TextModel: "historical-default", TextChannelName: "Old channel",
+		ModelPurposes: map[string]d.PurposeSelection{purpose: {Reference: ref, Model: "historical-specified", ChannelName: "Legacy"}},
+	}})
+	view, err = s.ModelPurposes(t.Context(), org, purpose)
+	require.NoError(t, err)
+	require.Empty(t, view.Options, "historical choices are not valid new options")
+	require.Len(t, view.Rows, 1)
+	require.True(t, view.Rows[0].Specified)
+	require.NotNil(t, view.Rows[0].Default)
+	require.Equal(t, "historical-default", view.Rows[0].Default.Model)
+	require.False(t, view.Rows[0].Default.Ready)
+	require.NotNil(t, view.Rows[0].Current)
+	require.Equal(t, "historical-specified", view.Rows[0].Current.Model)
+	require.False(t, view.Rows[0].Current.Ready)
 }
 
 func TestCommerceDecisionQualificationKeepsEnterpriseUsageOnly(t *testing.T) {

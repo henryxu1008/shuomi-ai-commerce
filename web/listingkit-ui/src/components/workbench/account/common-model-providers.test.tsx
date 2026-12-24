@@ -45,18 +45,27 @@ it("shows and filters documented capabilities even when adding is not allowed",a
  expect(events.onSave).not.toHaveBeenCalled();
 });
 
-it("explains the distinct OpenAI platform enrollment before saving without changing template IDs or names",async()=>{
+it("adds one generic OpenAI official platform account, preserving the real credential contract",async()=>{
  const user=userEvent.setup(), events=callbacks();
- render(<AddProvider options={{platform:true,openAIText:true}} disabled={false} busy={false} feedback={null} {...events}/>);
- const mini=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
- const sol=screen.getByRole("button",{name:/^OpenAI 官方 · GPT-6.2 Sol/});
- expect(within(mini).getByText(/从目录添加型号/)).toBeVisible();
- expect(within(sol).getByText(/先保存官方账号，再添加 gpt-6.2-sol/)).toBeVisible();
- await user.click(sol);
- expect(screen.getByLabelText("渠道名称")).toHaveValue("OpenAI 官方文本");
+ render(<AddProvider options={{platform:true}} disabled={false} busy={false} feedback={null} {...events}/>);
+ const cards=screen.getAllByRole("button",{name:/^OpenAI 官方/});
+ expect(cards).toHaveLength(1);
+ expect(cards[0]).not.toHaveTextContent(/Mini|Sol|GPT-6\.2/i);
+ expect(within(cards[0]).getByText(/从目录添加型号/)).toBeVisible();
+ await user.click(cards[0]);
+ expect(screen.getByLabelText("渠道名称")).toHaveValue("OpenAI 官方");
+ expect(events.onSave).not.toHaveBeenCalled();
  await user.type(screen.getByLabelText("服务密钥"),"synthetic-key");
  await user.click(screen.getByRole("button",{name:"保存并继续"}));
- expect(events.onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({template:"openai-responses-v1",name:"OpenAI 官方文本"}));
+ expect(events.onSave).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({template:"openai-mini-v1",name:"OpenAI 官方"}));
+});
+
+it("does not resurrect fixed Sol enrollment on an old setup bookmark or silently change its credential owner",()=>{
+ const events=callbacks();
+ render(<AddProvider options={{platform:true}} selectedProvider={{template:"openai-responses-v1",set:vi.fn()}} disabled={false} busy={false} feedback={null} {...events}/>);
+ expect(screen.getByRole("alert")).toHaveTextContent("当前已无法添加刚才选择的提供方");
+ expect(screen.queryByLabelText("服务密钥")).toBeNull();
+ expect(events.onSave).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -74,7 +83,7 @@ it.each([
 
 it("shows every OpenAI public capability in the compact platform catalog without joining account flows",async()=>{
  const user=userEvent.setup(),events=callbacks();
- render(<AddProvider options={{platform:true,openAIText:true}} disabled={false} busy={false} feedback={null} {...events}/>);
+ render(<AddProvider options={{platform:true}} disabled={false} busy={false} feedback={null} {...events}/>);
  const account=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
  expect(Array.from(account.querySelectorAll("[data-provider-capability]"),n=>n.textContent)).toEqual([
   "文本生成","看图理解","图片生成与编辑","实时语音","音频输入","语音对话","语音合成","语音转文字","语音翻译","向量检索","内容审核",

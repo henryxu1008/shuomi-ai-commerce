@@ -389,6 +389,12 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if e != nil {
 				return nil, e
 			}
+			// A suggested factory default is not a registered model. Keep an
+			// actual saved choice visible for historical readback, but never
+			// invent a default on a blank enterprise commerce configuration.
+			if key == string(ai.OperationCommerceGoalDecision) && q.UnregisteredPlaceholder && !explicit && model == "" {
+				return nil, nil
+			}
 			if !q.Ready && model != "" {
 				q.ChannelName = name
 				q.Model = model
@@ -504,7 +510,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		if !q.Ready {
 			// Listed accounts are already tenant-visible. Show why this model cannot be selected,
 			// without an executable quote or identity of a withdrawn publication.
-			if p == string(ai.OperationCommerceGoalDecision) && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
+			if p == string(ai.OperationCommerceGoalDecision) && !q.UnregisteredPlaceholder && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
 				option := textOption(q)
 				result.Options = append(result.Options, option)
 			}

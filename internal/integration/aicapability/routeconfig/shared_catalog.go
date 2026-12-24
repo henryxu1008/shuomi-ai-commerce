@@ -250,7 +250,7 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		if resolved.model != "" {
 			q.Model = resolved.model
 		} else if resolved.reason != "PLATFORM_ACCESS_WITHDRAWN" && resolved.reason != "PLATFORM_BINDING_REPLACED" && resolved.reason != "PLATFORM_CHANNEL_UNAVAILABLE" && resolved.reason != "MODEL_EVIDENCE_MISSING" {
-			q.Model = OpenAIQueryModel
+			q.Model, q.UnregisteredPlaceholder = OpenAIQueryModel, true
 		}
 		return q, nil
 	}
@@ -272,8 +272,10 @@ func (c *SharedCatalog) qualifyDefinitions(ctx context.Context, org string, cate
 		}
 		switch ref.ID {
 		case "openai-mini":
+			q.UnregisteredPlaceholder = true
 			q.Channel, q.Model = "openai-direct", "gpt-5.4-mini-2026-03-17"
 		case "openai-flare":
+			q.UnregisteredPlaceholder = true
 			q.Channel, q.Model = "openai-direct", "gpt-image-2.5-flare-2026-09-08"
 		default:
 			return q, nil

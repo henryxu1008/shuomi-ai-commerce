@@ -9,7 +9,6 @@ import {beijingWorkspace,enterpriseBailianCatalogTemplate} from "@/lib/contracts
 import {grsaiChinaImageURL,type EnterpriseTextProvider,type InventoryModels} from "@/lib/contracts/managed-model-channels";
 import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
-import {fixedProviderModel} from "./provider-models";
 import {ServiceSummary} from "./provider-directory";
 import {ModelCategoryFilter,matchesCategory,modelCategories,type ModelCategory} from "./model-category";
 import styles from "./common-model-providers.module.css";
@@ -19,7 +18,7 @@ type Template = NonNullable<ManagedConnection["registration"]>["template"];
 type Provider = {brand:string;name:string;description:string;tags:string[];models?:string[];template?:Template;capabilityTemplate?:Template;href?:string;registrationBaseUrl?:string;defaultName?:string};
 type Capabilities = {presets?:PresetRegistrationDescriptor[]} & (
  | {platform?:false;organization?:string;grsai?:boolean;grsaiGlobal?:boolean;toapis?:boolean;bailian?:boolean;searchHref?:string}
- | {platform:true;openAIText?:boolean;grsaiText?:boolean;grsaiImage?:boolean;bailian?:boolean;setup?:PlatformTextSetupTemplate[];searchHref?:string});
+ | {platform:true;grsaiText?:boolean;grsaiImage?:boolean;bailian?:boolean;setup?:PlatformTextSetupTemplate[];searchHref?:string});
 type ProviderInput = {template:Template;name:string;baseUrl?:string;account?:string;workspace?:string;apiKey:string};
 
 const moreProviders = [
@@ -59,14 +58,13 @@ function matchesCapability(types:readonly string[],filter:CapabilityFilter){
 
 function catalog(options:Capabilities):Provider[] {
  const rows:Provider[]=[
-  {brand:"openai",name:"OpenAI 官方",defaultName:"OpenAI 官方",description:"使用官方账号，从目录添加型号，按能力查看参考价和测试。",tags:["文本模型","看图分析","商品生图"],models:[openAIQueryModel],template:"openai-mini-v1"},
+  {brand:"openai",name:"OpenAI 官方",defaultName:"OpenAI 官方",description:"使用官方账号，从目录添加型号，按能力查看参考价和测试。",tags:["文本模型","看图分析","商品生图"],template:"openai-mini-v1"},
   {brand:"compatible",name:"OpenAI 兼容接口",description:"通过已获准的兼容服务地址接入",tags:["自定义"],models:[openAIQueryModel],template:"openai-compatible-mini-v1"},
  ];
  if(options.platform){
   if(options.grsaiImage)rows.push({brand:"grsai",name:"GRSai 商品生图",description:"中国节点 · 商品生图专用账号，手动生图按张计费",tags:["商品生图"],
    template:"platform-grsai-product-image-v1",registrationBaseUrl:grsaiChinaImageURL,defaultName:"GRSai 商品生图"});
   rows.push({brand:"brave",name:"Brave Search",description:"平台联网搜索账号，服务开放与用量限制另行设置",tags:["联网搜索"],href:options.searchHref});
-  if(options.openAIText)rows.push({brand:"openai",name:"OpenAI 官方 · GPT-6.2 Sol",defaultName:"OpenAI 官方文本",description:"先保存官方账号，再添加 "+fixedProviderModel("openai-responses-v1")+"（Responses 文本）。",tags:["文本模型"],template:"openai-responses-v1"});
   const setup=options.setup?.includes("platform-grsai-text-setup-v1");
   if(options.grsaiText||!setup)rows.push({brand:"grsai",name:"GRSai 文本",description:"使用平台的 GRSai 账号管理文本型号",
    tags:options.grsaiText?["文本模型","看图分析"]:["文本模型"],capabilityTemplate:"grsai-responses-v1",template:options.grsaiText?"grsai-responses-v1":undefined});
