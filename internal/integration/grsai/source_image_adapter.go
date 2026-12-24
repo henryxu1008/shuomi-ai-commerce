@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 )
 
@@ -18,7 +18,7 @@ type SourceImageProvider interface {
 	productimage.UsageQuoter
 }
 
-type SourceImageAdapterFactory func(ai.RouteBoundImageEditor) (SourceImageProvider, error)
+type SourceImageAdapterFactory func(imagecontract.RouteBoundImageEditor) (SourceImageProvider, error)
 
 type SourceImageAdapterConfig struct {
 	Client               *Client
@@ -134,7 +134,7 @@ func newPinnedProductImageClient(client *Client, model, credentialReference, con
 	}, nil
 }
 
-func (c *pinnedProductImageClient) EditImageWithRoute(ctx context.Context, request *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (c *pinnedProductImageClient) EditImageWithRoute(ctx context.Context, request *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if c == nil || request == nil || strings.TrimSpace(request.Model) != c.model ||
 		route.CredentialReference != c.credentialReference || route.ConfigurationVersion != c.configurationVersion {
 		return nil, fmt.Errorf("grsai product image route changed before dispatch")
@@ -158,5 +158,5 @@ func nilGRSAISourceImageValue(value any) bool {
 	return reflected.Kind() == reflect.Pointer && reflected.IsNil()
 }
 
-var _ ai.RouteBoundImageEditor = (*pinnedProductImageClient)(nil)
+var _ imagecontract.RouteBoundImageEditor = (*pinnedProductImageClient)(nil)
 var _ SourceImageProvider = (*sourceImageAdapter)(nil)

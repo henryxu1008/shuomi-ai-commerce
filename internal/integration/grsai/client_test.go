@@ -2,7 +2,7 @@ package grsai
 
 import (
 	"context"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -56,7 +56,7 @@ func TestSourceEditDisablesGRSAISubmitReplay(t *testing.T) {
 			observe := func(context.Context, GenerationObservation) error { observations.Add(1); return nil }
 			for _, retries := range []*int{func() *int { x := 0; return &x }(), nil} {
 				submits.Store(0)
-				_, err := client.EditImageOnce(context.Background(), &ai.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "white background", Image: []byte("source"), ImageContentType: "image/png", MaxRetries: retries}, observe)
+				_, err := client.EditImageOnce(context.Background(), &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Quality: "auto", Prompt: "white background", Image: []byte("source"), ImageContentType: "image/png", MaxRetries: retries}, observe)
 				if err == nil || submits.Load() != 1 || queries.Load() != 0 || redirects.Load() != 0 || observations.Load() != 0 {
 					t.Fatalf("ambiguous outcome replayed: err=%v post=%d query=%d redirect=%d observer=%d", err, submits.Load(), queries.Load(), redirects.Load(), observations.Load())
 				}

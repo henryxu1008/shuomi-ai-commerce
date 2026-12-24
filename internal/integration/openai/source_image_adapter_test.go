@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"image"
 	"image/color"
@@ -22,7 +22,7 @@ func TestProductImageSourceWhiteBackgroundIsOneEditAndRejectsBadOutput(t *testin
 			if valid {
 				content = productImagePNG(t, 3, 4)
 			}
-			images := &productImageGeneratorStub{response: &ai.ImageResponse{Data: []ai.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(content)}}}}
+			images := &productImageGeneratorStub{response: &imagecontract.ImageResponse{Data: []imagecontract.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(content)}}}}
 			adapter, err := NewSourceImageAdapter(validSourceImageAdapterConfig(images))
 			require.NoError(t, err)
 			white, err := productimage.NewSourceWhiteBackgroundCapability(adapter)
@@ -49,7 +49,7 @@ func TestVIPSourceWhiteBackgroundRequiresOriginal1024WithoutTransformation(t *te
 	for _, size := range []int{1024, 1254} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			content := productImagePNG(t, size, size)
-			images := &productImageGeneratorStub{response: &ai.ImageResponse{Data: []ai.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(content)}}}}
+			images := &productImageGeneratorStub{response: &imagecontract.ImageResponse{Data: []imagecontract.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(content)}}}}
 			cfg := validSourceImageAdapterConfig(images)
 			cfg.Provider, cfg.ImageModel = "grsai", "gpt-image-2-vip"
 			diagnostics := 0
@@ -90,7 +90,7 @@ func TestSourceImageAdapterBoundsAggregateInlineOutputBeforeCapabilityReturn(t *
 	require.ErrorIs(t, err, productimage.ErrOutputValidation)
 }
 
-func validSourceImageAdapterConfig(images ai.RouteBoundImageEditor) SourceImageAdapterConfig {
+func validSourceImageAdapterConfig(images imagecontract.RouteBoundImageEditor) SourceImageAdapterConfig {
 	return SourceImageAdapterConfig{ImageClient: images, Provider: "openai", ImageModel: "gpt-image-1", RouteReference: "route-a", CredentialReference: "credential-a", ConfigurationVersion: "config-v1", PricingVersion: "pricing-v1", ImageCostMicrosPerOutput: 100, CostUpperBoundKnown: true}
 }
 func TestSourceImageQuoteAndRouteRejection(t *testing.T) {
@@ -146,13 +146,13 @@ func productImagePNG(t *testing.T, width, height int) []byte {
 
 type productImageGeneratorStub struct {
 	editCalls int
-	response  *ai.ImageResponse
+	response  *imagecontract.ImageResponse
 	err       error
-	lastEdit  *ai.ImageEditRequest
-	lastRoute ai.ImageRouteSelection
+	lastEdit  *imagecontract.ImageEditRequest
+	lastRoute imagecontract.ImageRouteSelection
 }
 
-func (s *productImageGeneratorStub) EditImageWithRoute(_ context.Context, request *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (s *productImageGeneratorStub) EditImageWithRoute(_ context.Context, request *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	s.lastRoute = route
 	s.editCalls++
 	cloned := *request

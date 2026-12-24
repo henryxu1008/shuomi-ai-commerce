@@ -11,7 +11,6 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
@@ -20,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	imageagenttemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
@@ -125,7 +125,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 		}
 		return imageagent.PreparedGenerationProvider{Metadata: metadata, ProviderUsage: tasks}, nil
 	}
-	build := func(bound ai.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
+	build := func(bound imagecontract.RouteBoundImageEditor) (*openai.SourceImageAdapter, error) {
 		c := openai.SourceImageAdapterConfig{OwnedFlare: metadata.ImageQuote().UsesOwnedFlare(), ImageClient: bound, Provider: metadata.Provider, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, PricingVersion: metadata.PriceVersion, GeneratedImageFetcher: f.generatedFetcher, DiagnoseOutputDimensions: imageDimensionsDiagnostic(f.logger, metadata.Provider, cfg.Model)}
 		if metadata.Protocol == d.AbilityImageProtocol {
 			c.BailianEdit = true
@@ -139,7 +139,7 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 		return openai.NewSourceImageAdapter(c)
 	}
 	var provider synchronousImageProvider
-	var generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
+	var generate func(context.Context, *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error)
 	if metadata.ImageQuote().UsesAbilityImage() {
 		if d.SynchronousImage(metadata.Protocol) && (f.facts == nil || f.artifacts == nil) {
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
@@ -166,8 +166,8 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 		}
 		provider, err = build(client)
-		generate = func(ctx context.Context, req *ai.ImageGenerateRequest) (*ai.ImageResponse, error) {
-			return client.GenerateImageWithRoute(ctx, req, ai.ImageRouteSelection{CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion})
+		generate = func(ctx context.Context, req *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error) {
+			return client.GenerateImageWithRoute(ctx, req, imagecontract.ImageRouteSelection{CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion})
 		}
 	} else if metadata.Provider == "bailian" {
 		client, clientErr := bailian.NewClient(bailian.Config{Model: cfg.Model, APIKey: cfg.APIKey, BaseURL: cfg.BaseURL, Timeout: cfg.Timeout, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion, HTTPClient: f.providerHTTPClient, Diagnose: func(d bailian.Diagnostic) {
@@ -181,8 +181,8 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 			return imageagent.PreparedGenerationProvider{}, imageagent.ErrBudgetQuoteUnavailable
 		}
 		provider, err = build(client)
-		generate = func(ctx context.Context, req *ai.ImageGenerateRequest) (*ai.ImageResponse, error) {
-			return client.GenerateImageWithRoute(ctx, req, ai.ImageRouteSelection{CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion})
+		generate = func(ctx context.Context, req *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error) {
+			return client.GenerateImageWithRoute(ctx, req, imagecontract.ImageRouteSelection{CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion})
 		}
 	} else {
 		client := f.grsaiClient(cfg, false, 0)
@@ -192,11 +192,11 @@ func (f generationProviderFactory) prepare(ctx context.Context, input imageagent
 		}
 		provider, err = grsai.NewSynchronousSourceImageAdapter(grsai.SourceImageAdapterConfig{
 			Client: client, ImageModel: cfg.Model, RouteReference: metadata.RouteReference, CredentialReference: metadata.CredentialReference, ConfigurationVersion: metadata.ConfigurationVersion,
-			Build: func(bound ai.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
+			Build: func(bound imagecontract.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
 				return build(bound)
 			},
 		}, observer)
-		generate = func(ctx context.Context, req *ai.ImageGenerateRequest) (*ai.ImageResponse, error) {
+		generate = func(ctx context.Context, req *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error) {
 			return client.GenerateImageOnce(ctx, req, observer)
 		}
 	}
@@ -404,9 +404,9 @@ type manualFlareEditor struct {
 	observe  func(context.Context, imageagent.GenerationSuccess) error
 }
 
-func (e manualFlareEditor) EditImageWithRoute(ctx context.Context, in *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (e manualFlareEditor) EditImageWithRoute(ctx context.Context, in *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	m := e.metadata
-	reject := func() (*ai.ImageResponse, error) {
+	reject := func() (*imagecontract.ImageResponse, error) {
 		return nil, &openai.FlareImagePreflightError{Digest: generationConfigDigest(m)}
 	}
 	if ctx.Err() != nil || !manualFlareInput(e.input, m) || route.CredentialReference != m.CredentialReference || route.ConfigurationVersion != m.ConfigurationVersion {

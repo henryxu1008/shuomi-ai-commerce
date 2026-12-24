@@ -6,8 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/require"
 	"image"
 	"image/png"
@@ -50,7 +50,7 @@ func TestFlareUnknownResponsesNeverRetryOrInventUsage(t *testing.T) {
 				return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}}, func(context.Context, FlareImageObservation) error { observed++; return nil })
 			require.NoError(t, err)
-			_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "test", N: 1, Size: "auto", Quality: "auto"}, ai.ImageRouteSelection{CredentialReference: "credential", ConfigurationVersion: "config"})
+			_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "test", N: 1, Size: "auto", Quality: "auto"}, imagecontract.ImageRouteSelection{CredentialReference: "credential", ConfigurationVersion: "config"})
 			require.ErrorIs(t, err, ErrFlareImageOutcomeUnknown)
 			require.Equal(t, 1, calls)
 			require.Zero(t, observed)
@@ -96,17 +96,17 @@ func TestFlareDirectWirePinsRouteAutoBytesAndSinglePOST(t *testing.T) {
 				return nil
 			})
 			require.NoError(t, err)
-			route := ai.ImageRouteSelection{CredentialReference: "synthetic-credential", ConfigurationVersion: "config-v1"}
+			route := imagecontract.ImageRouteSelection{CredentialReference: "synthetic-credential", ConfigurationVersion: "config-v1"}
 			if edit {
-				_, err = client.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic edit", Image: imageBytes.Bytes(), ImageContentType: "image/png", ReferenceImages: []ai.ImageInlineReference{{Bytes: imageBytes.Bytes(), MediaType: "image/png"}}, Size: "auto", Quality: "auto", N: 1}, route)
+				_, err = client.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic edit", Image: imageBytes.Bytes(), ImageContentType: "image/png", ReferenceImages: []imagecontract.ImageInlineReference{{Bytes: imageBytes.Bytes(), MediaType: "image/png"}}, Size: "auto", Quality: "auto", N: 1}, route)
 			} else {
-				_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic generation", Size: "auto", Quality: "auto", N: 1}, route)
+				_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic generation", Size: "auto", Quality: "auto", N: 1}, route)
 			}
 			require.NoError(t, err)
 			require.Equal(t, 1, calls)
 			require.Equal(t, 1, observed)
 			route.ConfigurationVersion = "changed"
-			_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic", N: 1}, route)
+			_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Model: aicapability.FlareImageModel, Prompt: "synthetic", N: 1}, route)
 			require.Error(t, err)
 			require.Equal(t, 1, calls)
 		})

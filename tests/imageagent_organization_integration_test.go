@@ -25,7 +25,6 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	policyassembly "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagentpolicy"
@@ -40,12 +39,13 @@ import (
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	imagetools "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 
@@ -448,7 +448,7 @@ func TestOrganizationRealTemporalImageBudgetDeniesBeforeFirstProvider(t *testing
 	require.NoError(t, err)
 	providerAdapter, err := grsai.NewSynchronousSourceImageAdapter(grsai.SourceImageAdapterConfig{
 		Client: grsai.NewClient(grsai.Config{APIKey: "synthetic-only", Model: "gpt-image-2-vip", SubmitURL: provider.URL}), ImageModel: "gpt-image-2-vip", RouteReference: "fixture-route", CredentialReference: "fixture-credential", ConfigurationVersion: "fixture-version",
-		Build: func(bound ai.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
+		Build: func(bound imagecontract.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
 			return openai.NewSourceImageAdapter(openai.SourceImageAdapterConfig{ImageClient: bound, Provider: "grsai", ImageModel: "gpt-image-2-vip", RouteReference: "fixture-route", CredentialReference: "fixture-credential", ConfigurationVersion: "fixture-version", PricingVersion: "fixture-price"})
 		},
 	}, func(context.Context, grsai.GenerationObservation) error { return nil })

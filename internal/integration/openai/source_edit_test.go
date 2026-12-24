@@ -3,7 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/base64"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"testing"
 
@@ -17,7 +17,7 @@ func TestSourceEditAdapterSendsExactBundleAndApprovedPromptOnce(t *testing.T) {
 }
 
 func testSourceEditAdapter(t *testing.T, provider, model string) {
-	images := &productImageGeneratorStub{response: &ai.ImageResponse{Data: []ai.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(productImagePNG(t, 1024, 1024))}}}}
+	images := &productImageGeneratorStub{response: &imagecontract.ImageResponse{Data: []imagecontract.ImageData{{B64JSON: base64.StdEncoding.EncodeToString(productImagePNG(t, 1024, 1024))}}}}
 	config := validSourceImageAdapterConfig(images)
 	config.Provider = provider
 	config.ImageModel = model
@@ -57,7 +57,7 @@ func testSourceEditAdapter(t *testing.T, provider, model string) {
 	require.Equal(t, []byte("second exact bytes"), images.lastEdit.ReferenceImages[0].Bytes)
 	original := productImagePNG(t, 1254, 1254)
 	encoded := base64.StdEncoding.EncodeToString(original)
-	images.response = &ai.ImageResponse{Data: []ai.ImageData{{B64JSON: encoded}}}
+	images.response = &imagecontract.ImageResponse{Data: []imagecontract.ImageData{{B64JSON: encoded}}}
 	request.ReferenceBytes[1] = []byte("second exact bytes")
 	_, err = capability.EditSources(context.Background(), request)
 	require.ErrorIs(t, err, productimage.ErrOutputValidation, "actual output dimensions must satisfy the configured native renderer")

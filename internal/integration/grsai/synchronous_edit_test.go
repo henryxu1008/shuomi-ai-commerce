@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 )
 
 func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
@@ -88,10 +88,10 @@ func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
 					}))
 					defer server.Close()
 					client := NewClient(Config{Model: route.model, SubmitURL: server.URL, HTTPClient: server.Client()})
-					var pinned ai.RouteBoundImageEditor
+					var pinned imagecontract.RouteBoundImageEditor
 					_, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{
 						Client: client, ImageModel: route.model, RouteReference: "route-1", CredentialReference: "credential-1", ConfigurationVersion: "config-1",
-						Build: func(bound ai.RouteBoundImageEditor) (SourceImageProvider, error) {
+						Build: func(bound imagecontract.RouteBoundImageEditor) (SourceImageProvider, error) {
 							pinned = bound
 							return &grsaiSourceImageProviderStub{}, nil
 						},
@@ -106,7 +106,7 @@ func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					response, err := pinned.EditImageWithRoute(context.Background(), &ai.ImageEditRequest{Model: route.model, Prompt: "white background", Image: []byte("exact source bytes"), ImageContentType: "image/png", N: 1}, ai.ImageRouteSelection{CredentialReference: "credential-1", ConfigurationVersion: "config-1"})
+					response, err := pinned.EditImageWithRoute(context.Background(), &imagecontract.ImageEditRequest{Model: route.model, Prompt: "white background", Image: []byte("exact source bytes"), ImageContentType: "image/png", N: 1}, imagecontract.ImageRouteSelection{CredentialReference: "credential-1", ConfigurationVersion: "config-1"})
 					if (err == nil) != (mode == "success") {
 						t.Fatalf("response=%v error=%v mode=%s", response, err, mode)
 					}
@@ -120,7 +120,7 @@ func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
 					if observations.Load() != wantObserved {
 						t.Fatalf("observations=%d want %d", observations.Load(), wantObserved)
 					}
-					if wantObserved == 1 && (observed.ResponseID != "result-1" || observed.RequestID != "request-1" || len(observed.ResultDigest) != 64 || observed.UsageKnown || observed.Usage != (ai.Usage{})) {
+					if wantObserved == 1 && (observed.ResponseID != "result-1" || observed.RequestID != "request-1" || len(observed.ResultDigest) != 64 || observed.UsageKnown || observed.Usage != (imagecontract.Usage{})) {
 						t.Fatalf("invalid effect fact: %+v", observed)
 					}
 					if downloads.Load() != 0 {
@@ -146,7 +146,7 @@ func TestSynchronousProductEditUsesExactGRSAIWireBeforeDownloads(t *testing.T) {
 func TestSynchronousAdapterMissingObserverCannotFallbackToOrdinaryEdit(t *testing.T) {
 	var builds int
 	client := NewClient(Config{Model: "gpt-image-2.5", SubmitURL: "https://example.com"})
-	_, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: client, ImageModel: "gpt-image-2.5", RouteReference: "route", CredentialReference: "credential", ConfigurationVersion: "version", Build: func(ai.RouteBoundImageEditor) (SourceImageProvider, error) {
+	_, err := NewSynchronousSourceImageAdapter(SourceImageAdapterConfig{Client: client, ImageModel: "gpt-image-2.5", RouteReference: "route", CredentialReference: "credential", ConfigurationVersion: "version", Build: func(imagecontract.RouteBoundImageEditor) (SourceImageProvider, error) {
 		builds++
 		return &grsaiSourceImageProviderStub{}, nil
 	}}, nil)
@@ -162,7 +162,7 @@ func TestSynchronousProductEditRejectsUnsafeInputBeforeDispatch(t *testing.T) {
 	client := NewClient(Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()})
 	for _, mode := range []string{"no_observer", "url", "no_bytes", "model", "mask", "n", "size"} {
 		t.Run(mode, func(t *testing.T) {
-			req := &ai.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "white", Image: []byte("source"), ImageContentType: "image/png", N: 1}
+			req := &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "white", Image: []byte("source"), ImageContentType: "image/png", N: 1}
 			observer := GenerationObserver(func(context.Context, GenerationObservation) error { return nil })
 			switch mode {
 			case "no_observer":

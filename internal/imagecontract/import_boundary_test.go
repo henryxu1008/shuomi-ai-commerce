@@ -1,4 +1,4 @@
-package ai_test
+package imagecontract_test
 
 import (
 	"os"
@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
 )
 
 var (
-	_ ai.RouteBoundImageEditor = (*bailian.Client)(nil)
+	_ imagecontract.RouteBoundImageEditor = (*bailian.Client)(nil)
 )
 
 func TestProviderAdaptersDoNotImportOpenAIForSharedContracts(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 	"image"
 )
@@ -14,14 +14,14 @@ import (
 // This adapter reuses the fixed single-dispatch SDK transport and the same
 // generation observer. It never constructs an original-image placeholder.
 type artworkCreator struct {
-	generate func(context.Context, *ai.ImageGenerateRequest) (*ai.ImageResponse, error)
+	generate func(context.Context, *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error)
 	model    string
 	quality  string
 	fetch    func(context.Context, string) ([]byte, error)
 }
 
 func (a artworkCreator) CreateArtwork(ctx context.Context, prompt string) (imageagent.GeneratedAsset, error) {
-	response, err := a.generate(ctx, &ai.ImageGenerateRequest{Model: a.model, Prompt: prompt, N: 1, Size: "1024x1024", Quality: a.quality})
+	response, err := a.generate(ctx, &imagecontract.ImageGenerateRequest{Model: a.model, Prompt: prompt, N: 1, Size: "1024x1024", Quality: a.quality})
 	if err != nil {
 		return imageagent.GeneratedAsset{}, err
 	}

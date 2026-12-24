@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,7 +51,7 @@ func TestSynchronousArtworkGeneratesWithoutOriginalAndNeverReposts(t *testing.T)
 					}))
 					defer server.Close()
 					client := NewClient(Config{Model: route.model, SubmitURL: server.URL, HTTPClient: server.Client()})
-					response, err := client.GenerateImageOnce(context.Background(), &ai.ImageGenerateRequest{Model: route.model, Prompt: "original forest animal artwork", Size: "1024x1024", Quality: route.quality, N: 1}, func(_ context.Context, observation GenerationObservation) error {
+					response, err := client.GenerateImageOnce(context.Background(), &imagecontract.ImageGenerateRequest{Model: route.model, Prompt: "original forest animal artwork", Size: "1024x1024", Quality: route.quality, N: 1}, func(_ context.Context, observation GenerationObservation) error {
 						observed.Add(1)
 						require.Equal(t, "artwork-1", observation.ResponseID)
 						require.Len(t, observation.ResultDigest, 64)

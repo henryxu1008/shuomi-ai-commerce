@@ -16,7 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 
 	strict "sigs.k8s.io/json"
@@ -101,7 +101,7 @@ func newInlineImageClient(cfg FlareImageConfig, observe func(context.Context, Fl
 	return &FlareImageClient{cfg: cfg, base: base, http: h, observe: observe}, nil
 }
 
-func (c *FlareImageClient) matches(route ai.ImageRouteSelection) bool {
+func (c *FlareImageClient) matches(route imagecontract.ImageRouteSelection) bool {
 	return c != nil && route.CredentialReference == c.cfg.CredentialReference && route.ConfigurationVersion == c.cfg.ConfigurationVersion
 }
 
@@ -124,7 +124,7 @@ func flarePreflight(value any) error {
 	return &FlareImagePreflightError{Digest: hex.EncodeToString(sum[:])}
 }
 
-func (c *FlareImageClient) request(prompt, model, size, quality, format string, n int, route ai.ImageRouteSelection) (flareImageRequest, error) {
+func (c *FlareImageClient) request(prompt, model, size, quality, format string, n int, route imagecontract.ImageRouteSelection) (flareImageRequest, error) {
 	r := flareImageRequest{Model: model, Prompt: prompt, N: 1, Size: size, Quality: quality, OutputFormat: "png"}
 	if !c.matches(route) || model != c.cfg.Model || n != 0 && n != 1 || format != "" || strings.TrimSpace(prompt) == "" || !utf8.ValidString(prompt) || len(prompt) > c.cfg.Estimate.MaximumPromptBytes || utf8.RuneCountInString(prompt) > 32000 {
 		return r, flarePreflight(r)
@@ -141,7 +141,7 @@ func (c *FlareImageClient) request(prompt, model, size, quality, format string, 
 	return r, nil
 }
 
-func (c *FlareImageClient) GenerateImageWithRoute(ctx context.Context, input *ai.ImageGenerateRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (c *FlareImageClient) GenerateImageWithRoute(ctx context.Context, input *imagecontract.ImageGenerateRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if input == nil {
 		return nil, flarePreflight(nil)
 	}
@@ -152,7 +152,7 @@ func (c *FlareImageClient) GenerateImageWithRoute(ctx context.Context, input *ai
 	return c.send(ctx, "/images/generations", r)
 }
 
-func (c *FlareImageClient) EditImageWithRoute(ctx context.Context, input *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (c *FlareImageClient) EditImageWithRoute(ctx context.Context, input *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if input == nil {
 		return nil, flarePreflight(nil)
 	}
@@ -163,7 +163,7 @@ func (c *FlareImageClient) EditImageWithRoute(ctx context.Context, input *ai.Ima
 	if input.ImageURL != "" || len(input.ImageURLs) != 0 || len(input.Mask) != 0 || input.MaxRetries != nil && *input.MaxRetries != 0 {
 		return nil, flarePreflight(r)
 	}
-	refs := append([]ai.ImageInlineReference{{Bytes: input.Image, MediaType: input.ImageContentType}}, input.ReferenceImages...)
+	refs := append([]imagecontract.ImageInlineReference{{Bytes: input.Image, MediaType: input.ImageContentType}}, input.ReferenceImages...)
 	if len(refs) > c.cfg.Estimate.MaximumReferenceImages {
 		return nil, flarePreflight(r)
 	}
@@ -183,7 +183,7 @@ func (c *FlareImageClient) EditImageWithRoute(ctx context.Context, input *ai.Ima
 	return c.send(ctx, "/images/edits", r)
 }
 
-func (c *FlareImageClient) send(ctx context.Context, path string, input flareImageRequest) (*ai.ImageResponse, error) {
+func (c *FlareImageClient) send(ctx context.Context, path string, input flareImageRequest) (*imagecontract.ImageResponse, error) {
 	var data []byte
 	var err error
 	if c.lowSnapshot != "" {
@@ -245,9 +245,9 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 		return nil, ErrFlareImageOutcomeUnknown
 	}
 	var body struct {
-		Model   *string        `json:"model"`
-		Created int64          `json:"created"`
-		Data    []ai.ImageData `json:"data"`
+		Model   *string                   `json:"model"`
+		Created int64                     `json:"created"`
+		Data    []imagecontract.ImageData `json:"data"`
 	}
 	violations, err := strict.UnmarshalStrict(raw, &body, strict.DisallowDuplicateFields)
 	if err != nil || len(violations) != 0 || body.Model != nil && *body.Model != c.cfg.Model {
@@ -279,7 +279,7 @@ func (c *FlareImageClient) send(ctx context.Context, path string, input flareIma
 	return c.finish(ctx, observation, body.Created, encoded)
 }
 
-func (c *FlareImageClient) finish(ctx context.Context, observation FlareImageObservation, created int64, encoded string) (*ai.ImageResponse, error) {
+func (c *FlareImageClient) finish(ctx context.Context, observation FlareImageObservation, created int64, encoded string) (*imagecontract.ImageResponse, error) {
 	final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if c.observe(final, observation) != nil {
@@ -292,8 +292,8 @@ func (c *FlareImageClient) finish(ctx context.Context, observation FlareImageObs
 	// vendor identity in the generation proof; use its existing response digest
 	// as opaque artifact provenance, never a fabricated vendor request ID.
 	u := observation.Usage
-	return &ai.ImageResponse{Created: created, RequestID: observation.RequestID, UpstreamJobID: observation.ResultDigest, UsageKnown: true,
-		Usage: ai.Usage{PromptTokens: int(u.InputTokens), CompletionTokens: int(u.OutputTokens), TotalTokens: int(u.TotalTokens)}, Data: []ai.ImageData{{B64JSON: encoded}}}, nil
+	return &imagecontract.ImageResponse{Created: created, RequestID: observation.RequestID, UpstreamJobID: observation.ResultDigest, UsageKnown: true,
+		Usage: imagecontract.Usage{PromptTokens: int(u.InputTokens), CompletionTokens: int(u.OutputTokens), TotalTokens: int(u.TotalTokens)}, Data: []imagecontract.ImageData{{B64JSON: encoded}}}, nil
 }
 
 func safeFlareID(s string) bool {

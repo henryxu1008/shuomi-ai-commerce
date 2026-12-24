@@ -106,13 +106,13 @@ func TestLegacyTaskOpenAIConvenienceClosureIsRetired(t *testing.T) {
 		}
 	}
 	retired := map[string][]string{
-		"internal/ai":                 {"ChatCompleter", "TextChatCompleter", "ChatCompletionClient", "ChatCompletionRequest", "ChatCompletionResponse"},
+		"internal/imagecontract":      {"ChatCompleter", "TextChatCompleter", "ChatCompletionClient", "ChatCompletionRequest", "ChatCompletionResponse"},
 		"internal/integration/openai": {"Client.Generate", "Client.AnalyzeImage", "Client.GetStats", "RequestPool.GetStats", "Client", "NewClient", "Client.CreateChatCompletion", "Client.GetDefaultModel", "Client.Close", "RequestPool", "RequestPool.CreateChatCompletion", "RequestPool.waitForRateLimit", "RequestPool.getNextClient", "RequestPool.logMetrics", "RequestPool.Close", "Manager.GetClientWithRoute", "Manager.ResolveEffectiveClientRoute", "Manager.GetImageClient"},
 		"internal/listing/task":       {"Actor", "CanonicalSubject", "SourceLineage", "CanonicalSubjectReader", "TenantAdminChecker", "CanReadCanonicalSubject"},
 	}
 	required := map[string][]string{
 		"internal/listing/record":     {"Actor", "ValidateActor", "ValidateOperationID"},
-		"internal/ai":                 {"RouteBoundImageEditor"},
+		"internal/imagecontract":      {"RouteBoundImageEditor"},
 		"internal/integration/openai": {"ClientConfig"},
 	}
 	found := map[string]bool{}
@@ -189,7 +189,7 @@ func TestLegacyTaskOpenAIConvenienceClosureIsRetired(t *testing.T) {
 							t.Errorf("record.Actor must retain only the current scoped value: %v", actual)
 						}
 					}
-					if owner == "internal/ai" && shape.Name.Name == "ChatCompletionClient" {
+					if owner == "internal/imagecontract" && shape.Name.Name == "ChatCompletionClient" {
 						var buf bytes.Buffer
 						if err := format.Node(&buf, fset, shape); err != nil {
 							t.Fatal(err)
@@ -1213,9 +1213,9 @@ func TestLegacyIdleProviderBootstrapClosureIsRetired(t *testing.T) {
 		}
 	}
 	retained := map[string]map[string]bool{
-		"internal/core/config": {"Config": false, "NewDefaultConfig": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "newViper": false, "loadWithViper": false, "BuildConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false},
-		"internal/ai":          {"RouteBoundImageEditor": false},
-		"internal/pkg/imagex":  {"Inspect": false, "FromBytesWithFormat": false},
+		"internal/core/config":   {"Config": false, "NewDefaultConfig": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "newViper": false, "loadWithViper": false, "BuildConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false},
+		"internal/imagecontract": {"RouteBoundImageEditor": false},
+		"internal/pkg/imagex":    {"Inspect": false, "FromBytesWithFormat": false},
 	}
 	for _, path := range trackedFiles(t, ".") {
 		if !strings.HasSuffix(path, ".go") {
@@ -5939,20 +5939,20 @@ func TestLegacyAssetSourceOpenAITailClosureIsRetired(t *testing.T) {
 	}
 	banned := map[string][]string{
 		"internal/product/sourcing":   {"PublishRequest", "Publisher", "NewPublisher", "Publisher.Publish"},
-		"internal/ai":                 {"ChatCompletionClient", "ChatCompletionRequest", "ChatCompletionResponse", "ChatCompletionContentPart", "ChatCompletionMessage", "ChatCompletionChoice", "ChatCompletionContentPartImage"},
+		"internal/imagecontract":      {"ChatCompletionClient", "ChatCompletionRequest", "ChatCompletionResponse", "ChatCompletionContentPart", "ChatCompletionMessage", "ChatCompletionChoice", "ChatCompletionContentPartImage"},
 		"internal/integration/openai": {"NewClientConfig", "PoolConfig", "Manager", "EffectiveClientRoute", "Manager.ResolveEffectiveClientRoute", "Manager.GetClientWithRoute", "Manager.GetImageClient", "effectiveConfigurationVersion", "ChatCompletionMessage", "ChatCompletionContentPart", "ChatCompletionContentPartImage", "ChatCompletionRequest", "ChatCompletionChoice", "Usage", "ChatCompletionResponse", "ChatCompleter", "TextChatCompleter", "ImageGenerateRequest", "ImageEditRequest", "ImageData", "ImageResponse", "ImageAsyncSubmitResponse", "ImageAsyncQueryResponse", "ImageGenerator", "ImageRouteSelection", "ErrAsyncImageGenerationNotSupported", "EffectiveClientRouteResolver"},
 	}
 	shapes := map[string]string{
-		"internal/ai/contracts.go:RouteBoundImageEditor":                "RouteBoundImageEditor interface {\n\tEditImageWithRoute(context.Context, *ImageEditRequest, ImageRouteSelection) (*ImageResponse, error)\n}",
+		"internal/imagecontract/contracts.go:RouteBoundImageEditor":     "RouteBoundImageEditor interface {\n\tEditImageWithRoute(context.Context, *ImageEditRequest, ImageRouteSelection) (*ImageResponse, error)\n}",
 		"internal/integration/openai/credential_config.go:ClientConfig": "ClientConfig struct {\n\tAPIKey   string\n\tModel    string\n\tBaseURL  string\n\tAPIStyle string\n\tTimeout  time.Duration\n}",
-		"internal/ai/contracts.go:ImageData":                            "ImageData struct {\n\tB64JSON       string `json:\"b64_json,omitempty\"`\n\tURL           string `json:\"url,omitempty\"`\n\tRevisedPrompt string `json:\"revised_prompt,omitempty\"`\n}",
-		"internal/ai/contracts.go:ImageEditRequest":                     "ImageEditRequest struct {\n\tMaxRetries       *int `json:\"-\"`\n\tModel            string\n\tPrompt           string\n\tImage            []byte\n\tImageContentType string\n\n\tReferenceImages []ImageInlineReference `json:\"-\"`\n\tImageURL        string\n\tImageURLs       []string\n\tMask            []byte\n\tSize            string\n\tQuality         string\n\tResponseFormat  string\n\tN               int\n}",
-		"internal/ai/contracts.go:ImageGenerateRequest":                 "ImageGenerateRequest struct {\n\tModel          string `json:\"model,omitempty\"`\n\tPrompt         string `json:\"prompt\"`\n\tSize           string `json:\"size,omitempty\"`\n\tQuality        string `json:\"quality,omitempty\"`\n\tResponseFormat string `json:\"response_format,omitempty\"`\n\tN              int    `json:\"n,omitempty\"`\n}",
-		"internal/ai/contracts.go:ImageInlineReference":                 "ImageInlineReference struct {\n\tBytes     []byte `json:\"-\"`\n\tMediaType string\n}",
-		"internal/ai/contracts.go:ImageResponse":                        "ImageResponse struct {\n\tCreated int64       `json:\"created\"`\n\tData    []ImageData `json:\"data\"`\n\tUsage   Usage       `json:\"usage\"`\n\n\tUsageKnown    bool   `json:\"-\"`\n\tRequestID     string `json:\"request_id,omitempty\"`\n\tUpstreamJobID string `json:\"upstream_job_id,omitempty\"`\n\tRawResponse   string `json:\"raw_response,omitempty\"`\n}",
-		"internal/ai/contracts.go:ImageRouteSelection":                  "ImageRouteSelection struct {\n\tCredentialReference  string\n\tConfigurationVersion string\n}",
+		"internal/imagecontract/contracts.go:ImageData":                 "ImageData struct {\n\tB64JSON       string `json:\"b64_json,omitempty\"`\n\tURL           string `json:\"url,omitempty\"`\n\tRevisedPrompt string `json:\"revised_prompt,omitempty\"`\n}",
+		"internal/imagecontract/contracts.go:ImageEditRequest":          "ImageEditRequest struct {\n\tMaxRetries       *int `json:\"-\"`\n\tModel            string\n\tPrompt           string\n\tImage            []byte\n\tImageContentType string\n\n\tReferenceImages []ImageInlineReference `json:\"-\"`\n\tImageURL        string\n\tImageURLs       []string\n\tMask            []byte\n\tSize            string\n\tQuality         string\n\tResponseFormat  string\n\tN               int\n}",
+		"internal/imagecontract/contracts.go:ImageGenerateRequest":      "ImageGenerateRequest struct {\n\tModel          string `json:\"model,omitempty\"`\n\tPrompt         string `json:\"prompt\"`\n\tSize           string `json:\"size,omitempty\"`\n\tQuality        string `json:\"quality,omitempty\"`\n\tResponseFormat string `json:\"response_format,omitempty\"`\n\tN              int    `json:\"n,omitempty\"`\n}",
+		"internal/imagecontract/contracts.go:ImageInlineReference":      "ImageInlineReference struct {\n\tBytes     []byte `json:\"-\"`\n\tMediaType string\n}",
+		"internal/imagecontract/contracts.go:ImageResponse":             "ImageResponse struct {\n\tCreated int64       `json:\"created\"`\n\tData    []ImageData `json:\"data\"`\n\tUsage   Usage       `json:\"usage\"`\n\n\tUsageKnown    bool   `json:\"-\"`\n\tRequestID     string `json:\"request_id,omitempty\"`\n\tUpstreamJobID string `json:\"upstream_job_id,omitempty\"`\n\tRawResponse   string `json:\"raw_response,omitempty\"`\n}",
+		"internal/imagecontract/contracts.go:ImageRouteSelection":       "ImageRouteSelection struct {\n\tCredentialReference  string\n\tConfigurationVersion string\n}",
 
-		"internal/ai/contracts.go:Usage": "Usage struct {\n\tPromptTokens     int `json:\"prompt_tokens\"`\n\tCompletionTokens int `json:\"completion_tokens\"`\n\tTotalTokens      int `json:\"total_tokens\"`\n}",
+		"internal/imagecontract/contracts.go:Usage": "Usage struct {\n\tPromptTokens     int `json:\"prompt_tokens\"`\n\tCompletionTokens int `json:\"completion_tokens\"`\n\tTotalTokens      int `json:\"total_tokens\"`\n}",
 	}
 	required := map[string][]string{
 		"internal/product/catalog/publisher.go":              {"Publisher", "NewPublisher", "Publisher.Publish"},

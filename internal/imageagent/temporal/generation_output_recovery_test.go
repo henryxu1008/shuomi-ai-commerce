@@ -20,10 +20,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
@@ -129,7 +129,7 @@ func TestGenerationOutputRestartRecoversBothV3Entrypoints(t *testing.T) {
 			defer server.Close()
 			client := grsai.NewClient(grsai.Config{Model: intent.Model, SubmitURL: server.URL, HTTPClient: server.Client()})
 			if entry != "unknown" {
-				_, err = client.EditImageOnce(ctx, &ai.ImageEditRequest{Model: intent.Model, Quality: intent.Quality, Prompt: "white", Image: tinyPNGBytes(t), ImageContentType: "image/png", N: 1}, func(ctx context.Context, o grsai.GenerationObservation) error {
+				_, err = client.EditImageOnce(ctx, &imagecontract.ImageEditRequest{Model: intent.Model, Quality: intent.Quality, Prompt: "white", Image: tinyPNGBytes(t), ImageContentType: "image/png", N: 1}, func(ctx context.Context, o grsai.GenerationObservation) error {
 					_, err := facts.RecordGenerationSuccess(ctx, intent, imageagent.GenerationSuccess{BillableUsage: syntheticImageUsage(100, 100), UsageKnown: true, InputTokens: 100, OutputTokens: 100, TotalTokens: 200, ResponseID: o.ResponseID, RequestID: o.RequestID, ResultDigest: o.ResultDigest}.WithResultLocator(o.ResultURL, o.ResultUnavailable))
 					return err
 				})

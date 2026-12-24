@@ -2,7 +2,7 @@ package openai
 
 import (
 	"context"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 )
 
@@ -18,12 +18,12 @@ func (a *SourceImageAdapter) EditSources(ctx context.Context, request productima
 		return productimage.Candidate{}, err
 	}
 	zero := 0
-	input := &ai.ImageEditRequest{Model: a.config.ImageModel, Prompt: cloned.Prompt, Image: cloned.ReferenceBytes[0], ImageContentType: cloned.Sources[0].MediaType, MaxRetries: &zero, N: 1, Size: "1024x1024", Quality: a.sourceEditQuality(), ResponseFormat: "url"}
+	input := &imagecontract.ImageEditRequest{Model: a.config.ImageModel, Prompt: cloned.Prompt, Image: cloned.ReferenceBytes[0], ImageContentType: cloned.Sources[0].MediaType, MaxRetries: &zero, N: 1, Size: "1024x1024", Quality: a.sourceEditQuality(), ResponseFormat: "url"}
 	if a.isFlareImageRoute() || a.config.singleImageEdit() {
 		input.ResponseFormat = ""
 	}
 	for i := 1; i < len(cloned.Sources); i++ {
-		input.ReferenceImages = append(input.ReferenceImages, ai.ImageInlineReference{Bytes: cloned.ReferenceBytes[i], MediaType: cloned.Sources[i].MediaType})
+		input.ReferenceImages = append(input.ReferenceImages, imagecontract.ImageInlineReference{Bytes: cloned.ReferenceBytes[i], MediaType: cloned.Sources[i].MediaType})
 	}
 	response, err := a.editImage(ctx, input)
 	if err != nil {

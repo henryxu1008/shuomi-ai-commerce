@@ -14,9 +14,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/tools"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai"
 	openai "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/imagepolicy"
@@ -46,7 +46,7 @@ func TestSourceOnlyGRSAIAdapterRetainsProvenanceButSendsOnlyExactBytes(t *testin
 			client := grsai.NewClient(grsai.Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()})
 			provider, err := grsai.NewSynchronousSourceImageAdapter(grsai.SourceImageAdapterConfig{
 				Client: client, ImageModel: "gpt-image-2.5", RouteReference: "route-1", CredentialReference: "credential-1", ConfigurationVersion: "config-1",
-				Build: func(bound ai.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
+				Build: func(bound imagecontract.RouteBoundImageEditor) (grsai.SourceImageProvider, error) {
 					return openai.NewSourceImageAdapter(openai.SourceImageAdapterConfig{ImageClient: bound, Provider: "grsai", ImageModel: "gpt-image-2.5", RouteReference: "route-1", CredentialReference: "credential-1", ConfigurationVersion: "config-1", PricingVersion: "test-only-unpriced", GeneratedImageFetcher: func(context.Context, string) ([]byte, error) {
 						downloads++
 						require.Equal(t, 1, observations)

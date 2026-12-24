@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 )
 
 func TestSynchronousEditKeepsEveryExactSourceInOrder(t *testing.T) {
@@ -35,7 +35,7 @@ func TestSynchronousEditKeepsEveryExactSourceInOrder(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewClient(Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()})
-	request := &ai.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "approved detail purpose", Image: []byte("original one"), ImageContentType: "image/png", ReferenceImages: []ai.ImageInlineReference{{Bytes: []byte("original two"), MediaType: "image/jpeg"}, {Bytes: []byte("original three"), MediaType: "image/webp"}}, N: 1}
+	request := &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "approved detail purpose", Image: []byte("original one"), ImageContentType: "image/png", ReferenceImages: []imagecontract.ImageInlineReference{{Bytes: []byte("original two"), MediaType: "image/jpeg"}, {Bytes: []byte("original three"), MediaType: "image/webp"}}, N: 1}
 	if _, err := client.EditImageOnce(context.Background(), request, func(context.Context, GenerationObservation) error { observations++; return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -51,18 +51,18 @@ func TestSynchronousEditRejectsInvalidSourceBundleBeforePOST(t *testing.T) {
 	client := NewClient(Config{Model: "gpt-image-2.5", SubmitURL: server.URL, HTTPClient: server.Client()})
 	for _, mode := range []string{"empty", "type", "count", "aggregate"} {
 		t.Run(mode, func(t *testing.T) {
-			request := &ai.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "approved", Image: []byte("primary"), ImageContentType: "image/png", N: 1}
+			request := &imagecontract.ImageEditRequest{Model: "gpt-image-2.5", Prompt: "approved", Image: []byte("primary"), ImageContentType: "image/png", N: 1}
 			switch mode {
 			case "empty":
-				request.ReferenceImages = []ai.ImageInlineReference{{MediaType: "image/png"}}
+				request.ReferenceImages = []imagecontract.ImageInlineReference{{MediaType: "image/png"}}
 			case "type":
-				request.ReferenceImages = []ai.ImageInlineReference{{Bytes: []byte("source"), MediaType: "text/plain"}}
+				request.ReferenceImages = []imagecontract.ImageInlineReference{{Bytes: []byte("source"), MediaType: "text/plain"}}
 			case "count":
 				for i := 0; i < 8; i++ {
-					request.ReferenceImages = append(request.ReferenceImages, ai.ImageInlineReference{Bytes: []byte("source"), MediaType: "image/png"})
+					request.ReferenceImages = append(request.ReferenceImages, imagecontract.ImageInlineReference{Bytes: []byte("source"), MediaType: "image/png"})
 				}
 			case "aggregate":
-				request.ReferenceImages = []ai.ImageInlineReference{{Bytes: make([]byte, 16<<20), MediaType: "image/png"}}
+				request.ReferenceImages = []imagecontract.ImageInlineReference{{Bytes: make([]byte, 16<<20), MediaType: "image/png"}}
 			}
 			if _, err := client.EditImageOnce(context.Background(), request, func(context.Context, GenerationObservation) error { return nil }); err == nil {
 				t.Fatal("invalid bundle accepted")

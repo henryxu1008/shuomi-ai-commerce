@@ -18,7 +18,7 @@ func TestLegacyImageAsyncReviewClosureIsRetired(t *testing.T) {
 		"tests/provider_logger_ssa_nil_analysis_test.go", "tests/provider_logger_ssa_managed_use_analysis_test.go",
 		"tests/provider_logger_ssa_loading_test.go", "tests/provider_logger_ssa_analysis_test.go")
 	for path, names := range map[string][]string{
-		"internal/ai/contracts.go":                           {"ImageGenerator", "RouteBoundImageGenerator", "ImageAsyncSubmitResponse", "ImageAsyncQueryResponse", "ErrAsyncImageGenerationNotSupported"},
+		"internal/imagecontract/contracts.go":                {"ImageGenerator", "RouteBoundImageGenerator", "ImageAsyncSubmitResponse", "ImageAsyncQueryResponse", "ErrAsyncImageGenerationNotSupported"},
 		"internal/integration/grsai/client.go":               {"GenerateImage", "EditImage", "GetDefaultModel", "SupportsAsyncImageGeneration", "SubmitImageGeneration", "SubmitImageEdit", "QueryImageGeneration", "pollGenerationResult", "fetchGenerationResult", "downloadGeneratedImages", "materializeRemoteImageReference", "logSubmitDiagnostic"},
 		"internal/integration/bailian/image.go":              {"GenerateImage", "EditImage", "GetDefaultModel", "SupportsAsyncImageGeneration", "SubmitImageGeneration", "SubmitImageEdit", "QueryImageGeneration"},
 		"internal/integration/grsai/source_image_adapter.go": {"NewSourceImageAdapter", "GetDefaultModel", "GenerateImage", "EditImage", "SupportsAsyncImageGeneration", "SubmitImageGeneration", "SubmitImageEdit", "QueryImageGeneration"},

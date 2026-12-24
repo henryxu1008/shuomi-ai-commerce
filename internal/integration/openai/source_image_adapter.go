@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage"
 	productimage "github.com/henryxu1008/shuomi-ai-commerce/internal/product/image"
 	"reflect"
@@ -25,7 +25,7 @@ type SourceImageAdapterConfig struct {
 	OpenAILowEdit            bool
 	PresetImageEdit          bool
 	ReferenceEstimate        SourceImageReferenceQuote
-	ImageClient              ai.RouteBoundImageEditor
+	ImageClient              imagecontract.RouteBoundImageEditor
 	Provider                 string
 	ImageModel               string
 	RouteReference           string
@@ -199,7 +199,7 @@ func (a *SourceImageAdapter) editOne(ctx context.Context, input, source producti
 	if err != nil {
 		return productimage.Candidate{}, err
 	}
-	request := &ai.ImageEditRequest{
+	request := &imagecontract.ImageEditRequest{
 		Model: a.config.ImageModel, Prompt: prompt, Image: append([]byte(nil), input.Bytes...),
 		ImageURL: input.URL, ImageContentType: input.MediaType,
 		ResponseFormat: "b64_json", N: 1, Size: "auto",
@@ -236,13 +236,13 @@ func (a *SourceImageAdapter) editOne(ctx context.Context, input, source producti
 	}
 	return candidates[0], nil
 }
-func (a *SourceImageAdapter) editImage(ctx context.Context, request *ai.ImageEditRequest) (*ai.ImageResponse, error) {
+func (a *SourceImageAdapter) editImage(ctx context.Context, request *imagecontract.ImageEditRequest) (*imagecontract.ImageResponse, error) {
 	client := a.config.ImageClient
-	return client.EditImageWithRoute(ctx, request, ai.ImageRouteSelection{
+	return client.EditImageWithRoute(ctx, request, imagecontract.ImageRouteSelection{
 		CredentialReference: a.config.CredentialReference, ConfigurationVersion: a.config.ConfigurationVersion,
 	})
 }
-func (a *SourceImageAdapter) imageCandidates(ctx context.Context, response *ai.ImageResponse, source productimage.Asset, role productimage.Role, operation string, maximum int) ([]productimage.Candidate, error) {
+func (a *SourceImageAdapter) imageCandidates(ctx context.Context, response *imagecontract.ImageResponse, source productimage.Asset, role productimage.Role, operation string, maximum int) ([]productimage.Candidate, error) {
 	if response == nil || len(response.Data) == 0 || len(response.Data) > maximum {
 		return nil, productimage.ErrOutputValidation
 	}
@@ -290,7 +290,7 @@ func consumeProductImageArtifactBudget(used, size int) (int, error) {
 	}
 	return used + size, nil
 }
-func (a *SourceImageAdapter) generatedImageBytes(ctx context.Context, item ai.ImageData) ([]byte, error) {
+func (a *SourceImageAdapter) generatedImageBytes(ctx context.Context, item imagecontract.ImageData) ([]byte, error) {
 	if a.config.singleImageEdit() && (item.URL != "" || item.B64JSON == "") {
 		return nil, productimage.ErrOutputValidation
 	}

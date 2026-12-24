@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"image"
 	"image/png"
 	"io"
@@ -382,8 +382,8 @@ func TestManualOpenAIMetadataOnlyUntilDispatch(t *testing.T) {
 	editor := manualFlareEditor{factory: f, input: input, metadata: meta, observe: observe}
 	var b bytes.Buffer
 	require.NoError(t, png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 64, 64))))
-	req := &ai.ImageEditRequest{Image: b.Bytes(), ImageContentType: "image/png", Model: o.Model, Prompt: "keep the product", N: 1}
-	selection := ai.ImageRouteSelection{CredentialReference: m.Reference, ConfigurationVersion: o.RevisionID}
+	req := &imagecontract.ImageEditRequest{Image: b.Bytes(), ImageContentType: "image/png", Model: o.Model, Prompt: "keep the product", N: 1}
+	selection := imagecontract.ImageRouteSelection{CredentialReference: m.Reference, ConfigurationVersion: o.RevisionID}
 	source.options = nil
 	_, err = editor.EditImageWithRoute(ctx, req, selection)
 	require.Error(t, err)

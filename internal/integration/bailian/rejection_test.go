@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	"github.com/stretchr/testify/require"
 )
 
@@ -40,7 +40,7 @@ func TestFreeTierRefusalIsKnownOnlyForCompleteUnambiguous403(t *testing.T) {
 			}))
 			client, err := NewClient(cfg, func(context.Context, Observation) error { t.Fatal("refusal cannot observe success"); return nil })
 			require.NoError(t, err)
-			_, err = client.GenerateImageWithRoute(context.Background(), &ai.ImageGenerateRequest{Prompt: "one cup", Model: Model}, fixtureRoute())
+			_, err = client.GenerateImageWithRoute(context.Background(), &imagecontract.ImageGenerateRequest{Prompt: "one cup", Model: Model}, fixtureRoute())
 			require.Error(t, err)
 			require.Equal(t, !tc.known, errors.Is(err, errUnknown))
 			require.Equal(t, 1, calls)

@@ -6,13 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/ai"
 	ac "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/providerpreset"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imagecontract"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/bailian"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
@@ -150,8 +150,8 @@ type abilityImageClient struct {
 }
 
 type abilityClient interface {
-	ai.RouteBoundImageEditor
-	GenerateImageWithRoute(context.Context, *ai.ImageGenerateRequest, ai.ImageRouteSelection) (*ai.ImageResponse, error)
+	imagecontract.RouteBoundImageEditor
+	GenerateImageWithRoute(context.Context, *imagecontract.ImageGenerateRequest, imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error)
 }
 
 func (a abilityImageClient) BindsPresetEdit(provider, model string) bool {
@@ -230,15 +230,15 @@ func (a abilityImageClient) client(ctx context.Context, ability string) (ability
 	})
 }
 
-func (a abilityImageClient) generate(ctx context.Context, input *ai.ImageGenerateRequest) (*ai.ImageResponse, error) {
+func (a abilityImageClient) generate(ctx context.Context, input *imagecontract.ImageGenerateRequest) (*imagecontract.ImageResponse, error) {
 	c, err := a.client(ctx, "generation")
 	if err != nil {
 		return nil, err
 	}
-	return c.GenerateImageWithRoute(ctx, input, ai.ImageRouteSelection{CredentialReference: a.meta.CredentialReference, ConfigurationVersion: a.meta.ConfigurationVersion})
+	return c.GenerateImageWithRoute(ctx, input, imagecontract.ImageRouteSelection{CredentialReference: a.meta.CredentialReference, ConfigurationVersion: a.meta.ConfigurationVersion})
 }
 
-func (a abilityImageClient) EditImageWithRoute(ctx context.Context, input *ai.ImageEditRequest, route ai.ImageRouteSelection) (*ai.ImageResponse, error) {
+func (a abilityImageClient) EditImageWithRoute(ctx context.Context, input *imagecontract.ImageEditRequest, route imagecontract.ImageRouteSelection) (*imagecontract.ImageResponse, error) {
 	if route.CredentialReference != a.meta.CredentialReference || route.ConfigurationVersion != a.meta.ConfigurationVersion {
 		return nil, a.refusal()
 	}
