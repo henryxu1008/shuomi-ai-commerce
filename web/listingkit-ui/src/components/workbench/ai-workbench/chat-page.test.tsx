@@ -18,7 +18,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -790,6 +790,69 @@ it("keeps a local draft instead of sending when the new general conversation has
   expect(fixture.request.mock.calls.map(([input]) => input.route).filter(route=>route!=="image-question-readiness")).toEqual(["scope-options", "conversation-create", "conversation-read"]);
 });
 
+it("keeps an old project create record without replaying it through the general-only entry", async () => {
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  fixture.context.aiWorkbenchExecutionKind=undefined;
+  const slot='ai-workbench:pending-create-v2:["user-a","org-a"]';
+  const original=JSON.stringify({key:operationId,owner:{userId:"user-a",organizationId:"org-a"},context:"project:"+conversationId,draft:"原项目需求",
+    projectTask:true,body:{scopeSelection:{kind:"project",projectId:conversationId},scopeConfirmation:scopeOptions.options[0].confirmation}});
+  sessionStorage.setItem(slot,original);
+  fixture.request.mockImplementation(async ({route}) => route==="scope-options"?scopeOptions:Promise.reject(new Error("unexpected request")));
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  expect(await screen.findByText("原商品或项目请求已保留，当前入口无法继续该请求。")).toBeVisible();
+  expect(screen.getByRole("button",{name:"核对原创建请求"})).toBeDisabled();
+  expect(sessionStorage.getItem(slot)).toBe(original);
+  expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+});
+
+it.each(["valid","malformed"] as const)("lets the general-only entry explicitly cancel a %s old skill choice without discarding drafts", async choice => {
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  const skillSlot='chat-library-choice:["user-a","org-a","/workbench/ai/chat/new"]';
+  const oldDraft='ai-workbench:compose:["user-a","org-a","general"]';
+  const textSlot='ai-workbench:compose:["user-a","org-a","general-text"]';
+  const original=choice==="valid"?"/workbench/agents/skills/official/use?"+new URLSearchParams({
+    skill_actor:"user-a",skill_org:"org-a",skill_target:"product-image",skill_id:operationId,
+    skill_version:"1",skill_digest:"a".repeat(64),skill_chat:"/workbench/ai/chat/new"}):"invalid selection";
+  sessionStorage.setItem(skillSlot,original);
+  sessionStorage.setItem(oldDraft,"保留原图文草稿");
+  fixture.request.mockImplementation(async ({route})=>route==="scope-options"?scopeOptions:Promise.reject(new Error("unexpected request")));
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  const clear=await screen.findByRole("button",{name:"取消原技能选择"});
+  const input=screen.getByLabelText("需求");
+  expect(input).toHaveValue("");
+  fireEvent.change(input,{target:{value:"独立文字"}});
+  expect(screen.getByRole("button",{name:"开始对话"})).toBeDisabled();
+  expect(sessionStorage.getItem(skillSlot)).toBe(original);
+  expect(fixture.skillRequest).not.toHaveBeenCalled();
+  fireEvent.click(clear);
+  await waitFor(()=>expect(screen.getByRole("button",{name:"开始对话"})).toBeEnabled());
+  expect(sessionStorage.getItem(skillSlot)).toBeNull();
+  expect(sessionStorage.getItem(oldDraft)).toBe("保留原图文草稿");
+  expect(sessionStorage.getItem(textSlot)).toBe("独立文字");
+  expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+});
+
+it("recovers a general text handoff in detail without clearing an identical old image caption", async () => {
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  const oldDraft='ai-workbench:compose:["user-a","org-a","general"]';
+  const textSlot='ai-workbench:compose:["user-a","org-a","general-text"]';
+  const pendingSlot='ai-workbench:pending-create-v2:["user-a","org-a"]';
+  const savedSlot="ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
+  const text="原图文与新文字相同";
+  sessionStorage.setItem(oldDraft,text);
+  sessionStorage.setItem(textSlot,text);
+  sessionStorage.setItem(savedSlot,JSON.stringify({id:operationId,text}));
+  sessionStorage.setItem(pendingSlot,JSON.stringify({key:operationId,owner:{userId:"user-a",organizationId:"org-a"},conversationId,
+    generalTextDraft:true,context:"general",draft:text,body:{scopeSelection:{kind:"general"},scopeConfirmation}}));
+  fixture.request.mockResolvedValue({conversation:{...conversation,businessScope:scopeOptions.options[0].scope},plainReplyAvailable:true,messages:[],proposals:[],before:""});
+  render(tree());
+  await waitFor(()=>expect(screen.getByLabelText("需求")).toHaveValue(text));
+  expect(sessionStorage.getItem(pendingSlot)).toBeNull();
+  expect(sessionStorage.getItem(textSlot)).toBeNull();
+  expect(sessionStorage.getItem(oldDraft)).toBe(text);
+  expect(fixture.request.mock.calls.every(([request])=>request.method==="GET")).toBe(true);
+});
+
 it("keeps the first Choice message on its original intent key when creating a conversation", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.context.aiWorkbenchStoreChoiceSelected = true;
@@ -1179,6 +1242,7 @@ beforeEach(() => {
   fixture.projectRequest.mockReset();
   fixture.skillRequest.mockReset().mockResolvedValue({items:[]});
   fixture.context.aiWorkbenchAvailable = true;
+  fixture.context.aiWorkbenchGeneralComposeAvailable=false;
   fixture.context.effectiveMemberId = "member-a";
   fixture.context.aiWorkbenchExecutionKind=undefined;fixture.context.aiWorkbenchExecutionReadiness="AVAILABLE";
   fixture.context.aiWorkbenchPlanningReadiness = "AVAILABLE";

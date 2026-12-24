@@ -41,6 +41,10 @@ describe("workbench context API", () => {
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: true }).success).toBe(true);
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: false }).success).toBe(true);
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: "true" }).success).toBe(false);
+    const generalOnly = { ...VALID_CONTEXT, aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable: true };
+    const parsed = parseWorkbenchContextPayload(generalOnly);
+    expect(parsed.success && parsed.data).toEqual(generalOnly);
+    expect(parseWorkbenchContextPayload({ ...generalOnly, aiWorkbenchGeneralComposeAvailable: "true" }).success).toBe(false);
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "NEEDS_CONFIGURATION" }).success).toBe(true);
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: true, aiWorkbenchTitleReadiness: "NEEDS_CONFIGURATION" }).success).toBe(true);
     expect(parseWorkbenchContextPayload({ ...VALID_CONTEXT, aiWorkbenchAvailable: true, aiWorkbenchTitleReadiness: "READY" }).success).toBe(false);

@@ -799,6 +799,13 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 	return append(routes, aiWorkbenchScheduleRoutes(a)...)
 }
 
+// GeneralComposeAvailable describes the installed general Chat entry, not a
+// model's current eligibility or authority to dispatch. Those are resolved on
+// the conversation read and again by the original send path.
+func (m aiWorkbenchModule) GeneralComposeAvailable(org string) bool {
+	return m.application != nil && (m.application.plainReplyEnabled(org) || m.application.dynamicCommerceChat(org))
+}
+
 func (m aiWorkbenchModule) ExecutionKind() string {
 	if m.application == nil || m.application.agent == nil {
 		return ""
