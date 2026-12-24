@@ -19,11 +19,11 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/draft"
 	sheinvalidator "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/validator"
 	contract "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/validator"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -55,7 +55,7 @@ type offlineRecordModule struct {
 
 func (offlineRecordModule) Name() string                  { return "offline-shein-records" }
 func (offlineRecordModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m offlineRecordModule) Register(r *kernelmodule.Registry) error {
+func (m offlineRecordModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

@@ -18,11 +18,11 @@ import (
 	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
-func buildCommercialBillingModule(ctx context.Context, commercialDB, moneyDB *gorm.DB, authorizer *authz.ListingKitAuthorizer, cfg *config.Config) (kernelmodule.Module, error) {
+func buildCommercialBillingModule(ctx context.Context, commercialDB, moneyDB *gorm.DB, authorizer *authz.ListingKitAuthorizer, cfg *config.Config) (modulecontract.Module, error) {
 	if ctx == nil || commercialDB == nil || moneyDB == nil || authorizer == nil || cfg == nil {
 		return nil, errors.New("commercial billing or canonical money database unavailable")
 	}
@@ -89,7 +89,7 @@ func (m commercialBillingModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
 
-func (m commercialBillingModule) Register(registry *kernelmodule.Registry) error {
+func (m commercialBillingModule) Register(registry *modulecontract.Registry) error {
 	routes, err := billinghttp.Routes(m.handler)
 	if err != nil {
 		return err

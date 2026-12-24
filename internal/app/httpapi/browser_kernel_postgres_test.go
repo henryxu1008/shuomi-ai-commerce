@@ -12,7 +12,7 @@ import (
 	kh "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	kp "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/browserkernel"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -50,7 +50,7 @@ func TestCurrentApplicationKernelCatalogPostgres(t *testing.T) {
 	deps.workbenchVerifier = mountedVerifierStub{identity: authidentity.AuthenticatedIdentity{UserID: "publisher", Roles: []string{"platform_admin"}, TokenExpiresAt: time.Now().Add(time.Hour)}}
 	factories := currentApplicationFactories{buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 		return workbenchContextBuildResult{module: currentApplicationTestModule{name: "base", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
-	}, buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil }, buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil }}
+	}, buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil }, buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil }}
 	build := func(options ...CurrentApplicationOption) (*http.Server, error) {
 		return buildCurrentApplication(ctx, source, currentApplicationTestConfig(), logrus.New(), factories, options...)
 	}

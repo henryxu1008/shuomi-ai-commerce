@@ -11,7 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	texteino "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/einomodel"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
@@ -47,7 +47,7 @@ type marketResearchAnalysisModule struct{ app *marketResearchApplication }
 
 func (marketResearchAnalysisModule) Name() string                { return "market-research-agent" }
 func (marketResearchAnalysisModule) Enabled(*config.Config) bool { return true }
-func (m marketResearchAnalysisModule) Register(reg *kernelmodule.Registry) error {
+func (m marketResearchAnalysisModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(marketResearchAnalysisRoutes(m.app, m.app.bindRequest)...)
 	return nil
 }

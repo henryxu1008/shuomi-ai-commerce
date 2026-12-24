@@ -39,8 +39,8 @@ import (
 	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	projectstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 func TestChatProjectPlanHTTPThroughOwners(t *testing.T) {
@@ -306,7 +306,7 @@ func testChatProjectPlanHTTPThroughOwners(t *testing.T, qwenPilot, qwenOptional 
 	chat := workbench.(aiWorkbenchModule).application
 	projects, err := buildProjectCenter(ctx, open("plan_projects", "ai_projects_runtime", "plan-fixture"), deps, auth, chat, nil, nil, nil)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, workbench.Register(registry))
 	require.NoError(t, projects.Register(registry))
 	server := httptest.NewServer(buildCurrentApplicationHTTPServer(registry.Routes(), deps).Handler)

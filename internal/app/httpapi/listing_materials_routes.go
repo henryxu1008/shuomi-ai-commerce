@@ -17,10 +17,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/materials"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
@@ -52,7 +52,7 @@ type listingMaterialsModule struct{ app *listingMaterialsApplication }
 
 func (listingMaterialsModule) Name() string                { return "listing-materials-agent" }
 func (listingMaterialsModule) Enabled(*config.Config) bool { return true }
-func (m listingMaterialsModule) Register(reg *kernelmodule.Registry) error {
+func (m listingMaterialsModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(listingMaterialsRoutes(m.app, m.app.bindRequest)...)
 	return nil
 }

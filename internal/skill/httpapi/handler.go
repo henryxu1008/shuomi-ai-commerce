@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	"io"
 	"mime"
@@ -92,7 +92,7 @@ type Module struct{ Handler *Handler }
 
 func (Module) Name() string                { return "skills" }
 func (Module) Enabled(*config.Config) bool { return true }
-func (m Module) Register(r *kernelmodule.Registry) error {
+func (m Module) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(Routes(m.Handler)...)
 	return nil
 }

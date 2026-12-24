@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/reportcenter"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	rc "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"
 	reporthttp "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter/httpapi"
 	"github.com/sirupsen/logrus"
@@ -65,8 +65,8 @@ func TestReportCenterNormalCompositionReadsSavedReportsWithoutOriginalOwners(t *
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 	}
 	cfg := currentApplicationTestConfig()
 	cfg.ListingKit.PlatformAdminUsers = []string{identity.UserID}

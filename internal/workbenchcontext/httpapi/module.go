@@ -6,7 +6,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 const ModuleName = "workbench-context"
@@ -17,7 +17,7 @@ type routeModule struct {
 	handler *Handler
 }
 
-func NewModule(handler *Handler) kernelmodule.Module {
+func NewModule(handler *Handler) modulecontract.Module {
 	return routeModule{handler: handler}
 }
 
@@ -27,7 +27,7 @@ func (m routeModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
 
-func (m routeModule) Register(reg *kernelmodule.Registry) error {
+func (m routeModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(
 		httproute.Descriptor{
 			Method:                   http.MethodGet,

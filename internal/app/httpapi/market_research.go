@@ -10,7 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/dataservice"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/research"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/dataacquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
@@ -37,7 +37,7 @@ type researchModule struct {
 
 func (researchModule) Name() string                { return rh.ModuleName }
 func (researchModule) Enabled(*config.Config) bool { return true }
-func (m researchModule) Register(r *kernel.Registry) error {
+func (m researchModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(rh.Routes(m.handler)...)
 	if m.trial != nil {
 		r.AddRoutes(marketResearchSHEINTrialRoutes(m.trial)...)
@@ -213,7 +213,7 @@ func (a researchSources) observeSHEINUS(ctx context.Context, principal dataacqui
 	return v, nil
 }
 
-func composeMarketResearch(ctx context.Context, db *gorm.DB, project projectModule, collections *collection.Service, data *dataservicesapp.Module, supplierReview bool) (kernel.Module, error) {
+func composeMarketResearch(ctx context.Context, db *gorm.DB, project projectModule, collections *collection.Service, data *dataservicesapp.Module, supplierReview bool) (modulecontract.Module, error) {
 	if db == nil || project.handler == nil || collections == nil || data == nil {
 		return nil, errors.New("market research requires current project, collection and data owners")
 	}

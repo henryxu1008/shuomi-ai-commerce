@@ -23,7 +23,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentcustomization"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -123,7 +123,7 @@ func TestAgentCustomizationModulePostgresNormalMiddlewareFlow(t *testing.T) {
 	privateService.WithExecutionModes(privateQualityMode{repository: modeRepo, resolve: agentModeSubjectResolver(modeHandler, privateService), identity: func(ctx context.Context) (agent.ExecutionIdentity, error) {
 		return privateQualityExecutionIdentity(ctx, modeHandler)
 	}})
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, m.Register(registry))
 	require.Len(t, registry.Routes(), 13)
 	authorizer, err := authz.NewListingKitAuthorizer(nil, nil)

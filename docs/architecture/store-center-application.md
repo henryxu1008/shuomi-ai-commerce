@@ -62,7 +62,7 @@ flowchart LR
 | Store service 的资源扣减和原子 receipt | `internal/ledger/orgresource` / `internal/integration/orgresource` 与 Store service owner | 第一批不装配 executor，不消费服务余额；后续开放必须另行准入 |
 | 平台连接事实 | 实际 connection authority | 当前没有获准实现；只注入显式 unavailable provider，不复用旧 session/profile/source account |
 
-app 只完成 factory / route inventory / pool lifecycle / middleware wiring。领域规则、状态转换、限额、审计留各 owner。遵循现有 kernel module/descriptor、GORM、Goose 和当前 BFF/React Query；不新增通用 Provider、Saga、Scheduler 或 IAM 框架。
+app 只完成 factory / route inventory / pool lifecycle / middleware wiring。领域规则、状态转换、限额、审计留各 owner。遵循现有 modulecontract.Module/descriptor、GORM、Goose 和当前 BFF/React Query；不新增通用 Provider、Saga、Scheduler 或 IAM 框架。
 
 ## 4. Current application 的显式装配
 

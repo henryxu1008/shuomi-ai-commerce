@@ -8,7 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	ns "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/notificationcenter"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	n "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter"
 	nh "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter/httpapi"
 	economics "github.com/henryxu1008/shuomi-ai-commerce/internal/referraleconomics"
@@ -27,11 +27,11 @@ type notificationModule struct{ handler *nh.Handler }
 
 func (notificationModule) Name() string                { return nh.Module }
 func (notificationModule) Enabled(*config.Config) bool { return true }
-func (m notificationModule) Register(reg *kernelmodule.Registry) error {
+func (m notificationModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(nh.Routes(m.handler)...)
 	return nil
 }
-func buildNotificationModule(ctx context.Context, db *gorm.DB, cfg *config.Config, authorizer *authz.ListingKitAuthorizer, modules []kernelmodule.Module, options currentApplicationOptions) (kernelmodule.Module, error) {
+func buildNotificationModule(ctx context.Context, db *gorm.DB, cfg *config.Config, authorizer *authz.ListingKitAuthorizer, modules []modulecontract.Module, options currentApplicationOptions) (modulecontract.Module, error) {
 	if cfg == nil || db == nil || options.notifications != 1 {
 		return nil, errors.New("notification center requires one independent owner pool")
 	}
@@ -89,7 +89,7 @@ func notificationIdentity(ctx context.Context, scope n.Scope, permission string,
 	return i, nil
 }
 
-func notificationBusinessSources(modules []kernelmodule.Module, options currentApplicationOptions, authorizer *authz.ListingKitAuthorizer) ([]n.Source, error) {
+func notificationBusinessSources(modules []modulecontract.Module, options currentApplicationOptions, authorizer *authz.ListingKitAuthorizer) ([]n.Source, error) {
 	var sources []n.Source
 	connected := map[string]bool{}
 	add := func(source n.Source) {

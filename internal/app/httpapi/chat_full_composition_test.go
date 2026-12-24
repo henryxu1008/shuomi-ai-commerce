@@ -12,8 +12,8 @@ import (
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	capacitystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storagecapacity"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
@@ -30,11 +30,11 @@ func testFullChatApplicationComposition(t *testing.T, f *acquisitionHTTPFixture,
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes[:4]}, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(_ *gorm.DB, a *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(_ *gorm.DB, a *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			a.SetRolePolicyReader(acquisitionCurrentPolicies{})
 			return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 		},
-		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "commercial", routes: currentWorkbenchApplicationRoutes[4:5]}, nil
 		},
 		buildResourceCharges: func(ctx context.Context, db, _, _ *gorm.DB, _ *authz.ListingKitAuthorizer, _ storecenter.RuntimeCapabilities) (*orgresource.ConsumerChargeService, error) {

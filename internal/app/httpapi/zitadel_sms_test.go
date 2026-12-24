@@ -19,7 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadelsms"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 
 	"github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -73,8 +73,8 @@ func buildSMSApplication(t *testing.T) (*http.Server, error) {
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "base", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 	}
 	return buildCurrentApplication(context.Background(), &gorm.DB{}, currentApplicationTestConfig(), logrus.New(), factories)
 }
@@ -198,7 +198,7 @@ func TestZitadelSMSCurrentHTTPDelivery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			registry := kernelmodule.NewRegistry()
+			registry := modulecontract.NewRegistry()
 			if err := (zitadelSMSModule{handler: zitadelSMSHandler{Service: service}}).Register(registry); err != nil {
 				t.Fatal(err)
 			}
@@ -224,7 +224,7 @@ func TestZitadelSMSCurrentHTTPDelivery(t *testing.T) {
 }
 
 func TestZitadelSMSRouteAdmission(t *testing.T) {
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	if err := (zitadelSMSModule{}).Register(registry); err != nil {
 		t.Fatal(err)
 	}

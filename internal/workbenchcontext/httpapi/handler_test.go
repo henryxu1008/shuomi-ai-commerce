@@ -18,7 +18,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 func TestSourceAccountCapabilityUsesConfiguredAuthorityForEachVerifiedGrant(t *testing.T) {
@@ -323,7 +323,7 @@ func TestWorkbenchContextModuleRegistersBothPoliciesExactlyOnce(t *testing.T) {
 	module := NewModule(NewHandler())
 	require.False(t, module.Enabled(&config.Config{}))
 	require.True(t, module.Enabled(&config.Config{Workbench: config.WorkbenchConfig{Enabled: true}}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 
 	routes := registry.Routes()

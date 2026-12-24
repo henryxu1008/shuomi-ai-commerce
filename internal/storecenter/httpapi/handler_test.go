@@ -21,7 +21,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -94,7 +94,7 @@ func TestModuleRegistersExactScopedStoreRoutes(t *testing.T) {
 	require.True(t, module.Enabled(&config.Config{Workbench: config.WorkbenchConfig{Enabled: true}}))
 	require.False(t, NewModule(nil).Enabled(&config.Config{Workbench: config.WorkbenchConfig{Enabled: true}}))
 
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 	routes := registry.Routes()
 	require.Len(t, routes, 7)
@@ -579,7 +579,7 @@ func mountedRouter(t *testing.T, handler *Handler) *gin.Engine {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, NewModule(handler).Register(registry))
 	for _, route := range registry.Routes() {
 		router.Handle(route.Method, route.Path, route.Handler)

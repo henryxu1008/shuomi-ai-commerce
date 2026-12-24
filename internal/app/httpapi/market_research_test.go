@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/dataacquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	rh "github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/httpapi"
@@ -34,7 +34,7 @@ func TestResearchAssessmentRoutesAdmittedByCurrentApplication(t *testing.T) {
 				AssessmentExpiry: func(context.Context) time.Time { return time.Now().Add(time.Second) },
 			}
 			require.Equal(t, ready, service.AssessmentsEnabled())
-			registry := kernel.NewRegistry()
+			registry := modulecontract.NewRegistry()
 			require.NoError(t, (researchModule{handler: &rh.Handler{Service: service}, service: service}).Register(registry))
 			registered := registry.Routes()
 			want := 3

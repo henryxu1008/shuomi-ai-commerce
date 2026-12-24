@@ -19,7 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	memberhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/httpapi"
 	flow "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/inviteflow"
 )
@@ -30,11 +30,11 @@ func TestCurrentApplicationAuditMembershipRouteCombinations(t *testing.T) {
 		t.Fatal("default application must include audit without implicitly enabling membership")
 	}
 	query, _ := accountaudit.New(&auditHTTPHistory{})
-	audit := kernelmodule.NewRegistry()
+	audit := modulecontract.NewRegistry()
 	if err := (accountAuditModule{query: query}).Register(audit); err != nil {
 		t.Fatal(err)
 	}
-	members := kernelmodule.NewRegistry()
+	members := modulecontract.NewRegistry()
 	handler := memberhttp.NewCommandHandler(nil, func(*http.Request) (memberhttp.CommandService, error) { return nil, nil })
 	handler.ConfigureInvitations(func(*http.Request) (*flow.Service, error) { return nil, nil })
 	if err := memberhttp.NewModule(handler).Register(members); err != nil {
@@ -121,10 +121,10 @@ func TestStorageCapacityCannotAdmitAnAbsentCommercialBundle(t *testing.T) {
 			deps := newRouteAuthDependencies()
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes[:4]}, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 		},
-		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "commercial", routes: currentWorkbenchApplicationRoutes[4:5]}, nil
 		},
 	}
@@ -171,12 +171,12 @@ func TestMembershipFactoryReceivesSharedAuthorityAndCurrentInvitationRoutes(t *t
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "base", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(_ *gorm.DB, a *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(_ *gorm.DB, a *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			shared = a
 			return nil, nil
 		},
-		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildMembership: func(_ context.Context, a *authz.ListingKitAuthorizer, auth routeAuthDependencies) (kernelmodule.Module, error) {
+		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildMembership: func(_ context.Context, a *authz.ListingKitAuthorizer, auth routeAuthDependencies) (modulecontract.Module, error) {
 			if a != shared || auth.authorizer != shared {
 				t.Fatal("membership received another authority")
 			}
@@ -205,13 +205,13 @@ func TestCurrentApplicationAuditFactoryAdmission(t *testing.T) {
 					dependencies := newRouteAuthDependencies()
 					return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes[:4]}, authDependencies: &dependencies}, nil
 				},
-				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 					return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 				},
-				buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+				buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 					return currentApplicationTestModule{name: "commercial", routes: currentWorkbenchApplicationRoutes[4:5]}, nil
 				},
-				buildAccountAudit: func(got, gotMembership, gotResource *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+				buildAccountAudit: func(got, gotMembership, gotResource *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 					if got != sourceDB || gotMembership != nil || gotResource != resourceDB || authorizer == nil {
 						t.Fatal("audit did not reuse its distinct owner pools/authorizer")
 					}
@@ -257,11 +257,11 @@ type currentAuditTestModule struct {
 
 func (m currentAuditTestModule) Name() string                { return "account-audit" }
 func (m currentAuditTestModule) Enabled(*config.Config) bool { return true }
-func (m currentAuditTestModule) Register(registry *kernelmodule.Registry) error {
+func (m currentAuditTestModule) Register(registry *modulecontract.Registry) error {
 	if m.mode == "missing-route" {
 		return nil
 	}
-	other := kernelmodule.NewRegistry()
+	other := modulecontract.NewRegistry()
 	if err := m.inner.Register(other); err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func (m currentAuditTestModule) Register(registry *kernelmodule.Registry) error 
 
 func TestCurrentApplicationAuditRequiresExactDescriptor(t *testing.T) {
 	query, _ := accountaudit.New(&auditHTTPHistory{})
-	audit := kernelmodule.NewRegistry()
+	audit := modulecontract.NewRegistry()
 	_ = (accountAuditModule{query: query}).Register(audit)
 	base := make([]httproute.Descriptor, 0, 11)
 	for _, route := range currentWorkbenchApplicationRoutes {
@@ -323,14 +323,14 @@ func TestBuildCurrentApplicationAssemblesOnlyTenAdmittedRoutes(t *testing.T) {
 			dependencies := newRouteAuthDependencies()
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes[:4]}, authDependencies: &dependencies}, nil
 		},
-		buildSourceAccount: func(got *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(got *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			if got != sourceDB || authorizer == nil {
 				t.Fatal("source account builder did not receive its owned database and authorizer")
 			}
 			called["source"] = true
 			return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 		},
-		buildCommercial: func(got, gotStore *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(got, gotStore *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			if got != nil || gotStore != nil || authorizer == nil {
 				t.Fatal("optional owner pools should be absent while authorization remains wired")
 			}
@@ -381,8 +381,8 @@ func TestBuildCurrentApplicationRejectsRouteDrift(t *testing.T) {
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "drift", routes: []currentApplicationRoute{{Method: http.MethodGet, Path: "/api/v1/legacy"}}}, authDependencies: &dependencies}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 	}
 
 	server, err := buildCurrentApplication(context.Background(), &gorm.DB{}, currentApplicationTestConfig(), logrus.New(), factories)
@@ -401,13 +401,13 @@ func TestCurrentApplicationRetiresPlatformSubscriptionOwnerRoutes(t *testing.T) 
 				authDependencies: &deps,
 			}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return nil, nil
 		},
-		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return nil, nil
 		},
-		buildCommercialBilling: func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (kernelmodule.Module, error) {
+		buildCommercialBilling: func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (modulecontract.Module, error) {
 			billingBuilderCalled = true
 			return nil, errors.New("billing must not be built without its canonical money database")
 		},
@@ -449,7 +449,7 @@ type currentApplicationTestModule struct {
 
 func (module currentApplicationTestModule) Name() string         { return module.name }
 func (currentApplicationTestModule) Enabled(*config.Config) bool { return true }
-func (module currentApplicationTestModule) Register(reg *kernelmodule.Registry) error {
+func (module currentApplicationTestModule) Register(reg *modulecontract.Registry) error {
 	for _, route := range module.routes {
 		reg.AddRoutes(httproute.Descriptor{Method: route.Method, Path: route.Path, AuthPolicy: httproute.AuthPolicyPublic, Handler: func(c *gin.Context) { c.Status(http.StatusNoContent) }})
 	}

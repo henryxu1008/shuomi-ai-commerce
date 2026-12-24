@@ -13,7 +13,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -43,13 +43,13 @@ func (s *lifecycleServiceStub) Reactivate(_ context.Context, request storecenter
 
 func TestServiceLifecycleRoutesRemainAbsentUntilLifecycleHandlerIsExplicitlySupplied(t *testing.T) {
 	baseHandler := mustHandler(t, newStoreServiceStub(t))
-	baseRegistry := kernelmodule.NewRegistry()
+	baseRegistry := modulecontract.NewRegistry()
 	require.NoError(t, NewModule(baseHandler).Register(baseRegistry))
 	require.Len(t, baseRegistry.Routes(), 7)
 
 	handler, err := NewHandlerWithServiceLifecycle(newStoreServiceStub(t), &lifecycleServiceStub{})
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, NewModule(handler).Register(registry))
 	require.Len(t, registry.Routes(), 10)
 

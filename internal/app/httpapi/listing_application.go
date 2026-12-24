@@ -19,11 +19,11 @@ import (
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
 	temurules "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/temu/rules"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -82,7 +82,7 @@ type listingModule struct {
 
 func (s listingModule) Name() string                  { return "supply-chain" }
 func (s listingModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (s listingModule) Register(r *kernelmodule.Registry) error {
+func (s listingModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(s.routes...)
 	return nil
 }

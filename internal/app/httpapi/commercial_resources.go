@@ -15,8 +15,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"
 )
 
@@ -25,7 +25,7 @@ const commercialResourceEventsPath = commercialResourcesPath + "/events"
 const commercialOwnedModelUsagePath = commercialResourcesPath + "/owned-model-usage"
 const commercialResourcesModuleName = "commercial-resources"
 
-func buildCommercialResourcesModule(ctx context.Context, db *gorm.DB) (kernelmodule.Module, error) {
+func buildCommercialResourcesModule(ctx context.Context, db *gorm.DB) (modulecontract.Module, error) {
 	if ctx == nil || db == nil {
 		return nil, orgresource.ErrInvalidInput
 	}
@@ -49,7 +49,7 @@ func (commercialResourcesModule) Name() string { return commercialResourcesModul
 func (m commercialResourcesModule) Enabled(cfg *config.Config) bool {
 	return m.reader != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m commercialResourcesModule) Register(reg *kernelmodule.Registry) error {
+func (m commercialResourcesModule) Register(reg *modulecontract.Registry) error {
 	if m.reader == nil {
 		return orgresource.ErrBalanceUnavailable
 	}

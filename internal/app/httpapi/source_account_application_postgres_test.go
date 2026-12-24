@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"io"
 	"net"
 	"net/http"
@@ -48,7 +48,7 @@ func TestSourceAccountApplicationPostgresAcceptance(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}
@@ -135,7 +135,7 @@ func TestSourceAccountApplicationPostgresAcceptance(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}
@@ -168,7 +168,7 @@ func TestSourceAccountApplicationPostgresAcceptance(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		registry := kernelmodule.NewRegistry()
+		registry := modulecontract.NewRegistry()
 		if err := module.Register(registry); err != nil {
 			return nil, err
 		}
@@ -237,7 +237,7 @@ func TestSourceAccountConfiguredUserPostgresAcceptance(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			registry := kernelmodule.NewRegistry()
+			registry := modulecontract.NewRegistry()
 			if err := module.Register(registry); err != nil {
 				return nil, err
 			}

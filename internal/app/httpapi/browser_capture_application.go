@@ -10,7 +10,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 
 	"github.com/gin-gonic/gin"
@@ -136,7 +136,7 @@ func (browserCaptureModule) Name() string { return "browser-capture" }
 func (browserCaptureModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m browserCaptureModule) Register(reg *kernelmodule.Registry) error {
+func (m browserCaptureModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }

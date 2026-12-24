@@ -16,8 +16,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	storehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/httpapi"
 
@@ -83,7 +83,7 @@ func TestShopifyPairingRouteUsesCurrentStoreAdmission(t *testing.T) {
 	require.NoError(t, module.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 	var all []httproute.Descriptor
 	for _, r := range currentWorkbenchApplicationRoutes {
@@ -146,7 +146,7 @@ func TestShopifyStartedInstallationPublicRouteAdmission(t *testing.T) {
 	require.NoError(t, module.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 
 	var all []httproute.Descriptor
@@ -196,7 +196,7 @@ func TestShopifyShopRedactReceiptAdmissionIsolatedToMediaTrial(t *testing.T) {
 	require.NoError(t, storeModule.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, storeModule.Register(registry))
 	var routes []httproute.Descriptor
 	for _, route := range currentWorkbenchApplicationRoutes {
@@ -271,7 +271,7 @@ func TestCurrentGoogleAndShopifyRouteAdmission(t *testing.T) {
 	require.NoError(t, module.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(registry))
 
 	var routes []httproute.Descriptor
@@ -303,7 +303,7 @@ func TestCurrentStoreAdmissionUsesRegisteredOfficialRefresh(t *testing.T) {
 	require.NoError(t, m.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	require.NoError(t, m.Register(reg))
 	var base []httproute.Descriptor
 	for _, r := range currentWorkbenchApplicationRoutes {
@@ -338,7 +338,7 @@ func currentStoreTestRoutes(t *testing.T) []httproute.Descriptor {
 	require.NoError(t, m.(interface {
 		ConfigureBrowser(*storecenter.BrowserOperations) error
 	}).ConfigureBrowser(&storecenter.BrowserOperations{}))
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, m.Register(registry))
 	return append(registry.Routes(), storeTestFulfillmentStatus())
 }
@@ -349,7 +349,7 @@ func storeTestFulfillmentStatus() httproute.Descriptor {
 
 // Use the production HTTP module so buildCurrentApplication must perform its
 // ConfigureBrowser injection, instead of feeding the admission list back to it.
-func currentStoreNativeTestModule(t *testing.T) kernelmodule.Module {
+func currentStoreNativeTestModule(t *testing.T) modulecontract.Module {
 	t.Helper()
 	h, err := storehttp.NewHandlerWithServiceLifecycle(inertStoreService{}, &storecenter.ServiceLifecycleApplication{})
 	require.NoError(t, err)
@@ -435,12 +435,12 @@ func TestCurrentStoreOptionalAssembly(t *testing.T) {
 				buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 					return workbenchContextBuildResult{module: currentApplicationTestModule{name: "base", routes: currentWorkbenchApplicationRoutes}, authDependencies: &deps}, nil
 				},
-				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-				buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+				buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+				buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 				buildResourceCharges: func(context.Context, *gorm.DB, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, storecenter.RuntimeCapabilities) (*orgresource.ConsumerChargeService, error) {
 					return orgresource.NewConsumerChargeService(currentStoreChargeFixture{}, map[orgresource.ResourceConsumer]orgresource.ConsumerChargeOwner{orgresource.ConsumerStoreService: currentStoreChargeFixture{}})
 				},
-				buildStoreCenter: func(_ context.Context, r *gorm.DB, _ *authz.ListingKitAuthorizer, charges orgresource.ConsumerChargePort, _ *storeapp.OfficialApplicationRegistry, _ storecenter.RuntimeCapabilities) (kernelmodule.Module, error) {
+				buildStoreCenter: func(_ context.Context, r *gorm.DB, _ *authz.ListingKitAuthorizer, charges orgresource.ConsumerChargePort, _ *storeapp.OfficialApplicationRegistry, _ storecenter.RuntimeCapabilities) (modulecontract.Module, error) {
 					calls++
 					require.Same(t, records, r)
 					require.NotNil(t, charges)

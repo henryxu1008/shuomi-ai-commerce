@@ -13,8 +13,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -33,7 +33,7 @@ type protectedOriginalModule struct {
 
 func (protectedOriginalModule) Name() string                { return "product-image-set" }
 func (protectedOriginalModule) Enabled(*config.Config) bool { return true }
-func (m protectedOriginalModule) Register(reg *kernelmodule.Registry) error {
+func (m protectedOriginalModule) Register(reg *modulecontract.Registry) error {
 	if m.sources == nil || m.managed == nil || m.bind == nil || m.current == nil {
 		return imageagent.ErrCommandBlocked
 	}

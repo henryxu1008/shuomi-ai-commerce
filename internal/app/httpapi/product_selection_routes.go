@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
@@ -45,7 +45,7 @@ type productSelectionModule struct{ app *productSelectionApplication }
 
 func (productSelectionModule) Name() string                { return "product-selection-agent" }
 func (productSelectionModule) Enabled(*config.Config) bool { return true }
-func (m productSelectionModule) Register(reg *kernelmodule.Registry) error {
+func (m productSelectionModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(productSelectionRoutes(m.app, m.app.bindRequest)...)
 	return nil
 }

@@ -11,7 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"io"
 	"mime"
 	"net/url"
@@ -47,10 +47,10 @@ type Handler struct {
 }
 type routeModule struct{ h *Handler }
 
-func NewModule(h *Handler) kernelmodule.Module    { return routeModule{h} }
+func NewModule(h *Handler) modulecontract.Module  { return routeModule{h} }
 func (routeModule) Name() string                  { return Module }
 func (m routeModule) Enabled(*config.Config) bool { return m.h != nil }
-func (m routeModule) Register(r *kernelmodule.Registry) error {
+func (m routeModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(Routes(m.h)...)
 	return nil
 }

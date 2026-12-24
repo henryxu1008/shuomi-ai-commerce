@@ -10,7 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 
@@ -20,7 +20,7 @@ const requestBodyReadTimeout = 30 * time.Second
 
 type routeModule struct{ handler *Handler }
 
-func NewModule(handler *Handler) kernelmodule.Module { return routeModule{handler: handler} }
+func NewModule(handler *Handler) modulecontract.Module { return routeModule{handler: handler} }
 
 // Composition supplies current directory and saved observation ports once,
 // before registry registration. It never opens pools or installs schema.
@@ -50,7 +50,7 @@ func (m routeModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
 
-func (m routeModule) Register(registry *kernelmodule.Registry) error {
+func (m routeModule) Register(registry *modulecontract.Registry) error {
 	if m.handler.shopifyConnections != nil {
 		pairing := route(http.MethodPost, ShopifyPairingPath, authz.PermissionWorkbenchStoreUpdate, httproute.OrganizationAccessPolicyLiveWrite, m.handler.ShopifyPairing)
 		// Pairing reads authenticated JSON through the Store body deadline.

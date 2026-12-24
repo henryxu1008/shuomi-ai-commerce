@@ -24,7 +24,7 @@
 | `internal/imagecontract` | 不依赖提供商的图片生成、编辑、响应与图片用量合同；不持有模型路由、工作流或 SDK |
 | `internal/integration` | Provider SDK、Marketplace Client、存储和浏览器等外部适配 |
 | `internal/runtimeinfra` | 后端运行基础设施：database、logging、privatefile、Temporal 客户端；不是电商平台或平台管理 |
-| `internal/kernel/module` | 最小模块注册合同；实际应用装配在 `internal/app` |
+| `internal/modulecontract` | 启动期模块注册合同：按进程配置启用模块、收集 HTTP 路由；实际应用装配仍在 `internal/app`，不负责 Tool Runtime 或 ADK 执行 |
 | `web/listingkit-ui` | Console / BFF，入口见其 README |
 | `extensions/product-capture` | 浏览器采集插件，入口见其 README |
 | [`deployments/docker`](../../deployments/docker/README.md) | Docker 启动、保留实例与可选环境的入口索引 |

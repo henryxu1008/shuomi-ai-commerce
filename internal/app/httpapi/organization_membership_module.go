@@ -15,7 +15,7 @@ import (
 	invitationmail "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/mail"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	memberprovider "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadel/membership"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	memberhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -29,7 +29,7 @@ type MembershipDependencies struct {
 	InvitationMail                        *invitationmail.Config
 }
 
-func buildMembershipModule(ctx context.Context, cfg *config.Config, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer, auth routeAuthDependencies) (kernelmodule.Module, error) {
+func buildMembershipModule(ctx context.Context, cfg *config.Config, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer, auth routeAuthDependencies) (modulecontract.Module, error) {
 	if cfg == nil || authorizer == nil || auth.authorizer != authorizer || auth.workbenchVerifier == nil || auth.organizationResolver == nil {
 		return nil, errors.New("membership current authority unavailable")
 	}
@@ -105,7 +105,7 @@ func buildMembershipModule(ctx context.Context, cfg *config.Config, deps Members
 }
 
 type currentMembershipModule struct {
-	kernelmodule.Module
+	modulecontract.Module
 	invitations memberhttp.InvitationFactory
 	commands    memberhttp.CommandFactory
 }

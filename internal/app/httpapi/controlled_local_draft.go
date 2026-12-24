@@ -9,10 +9,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	completionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/completiondraft"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -84,7 +84,7 @@ func (controlledLocalDraftModule) Name() string { return listinghttp.ControlledL
 func (controlledLocalDraftModule) Enabled(c *config.Config) bool {
 	return c != nil && c.Workbench.Enabled
 }
-func (m controlledLocalDraftModule) Register(r *kernelmodule.Registry) error {
+func (m controlledLocalDraftModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
 )
@@ -62,7 +62,7 @@ func NewShopifyMediaTrialPreparation(ctx context.Context, cfg *config.Config, lo
 	if err != nil {
 		return nil, fmt.Errorf("build preparation Source Materials: %w", err)
 	}
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	if err := workbench.module.Register(registry); err != nil {
 		return nil, err
 	}

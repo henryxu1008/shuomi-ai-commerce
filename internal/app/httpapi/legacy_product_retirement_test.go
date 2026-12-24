@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 func currentRetirementTestApplication(t *testing.T) (*http.Server, []httproute.Descriptor) {
@@ -24,8 +24,8 @@ func currentRetirementTestApplication(t *testing.T) (*http.Server, []httproute.D
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
 			return workbenchContextBuildResult{module: currentApplicationTestModule{name: "workbench", routes: currentWorkbenchApplicationRoutes}, authDependencies: &dependencies}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
-		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error) { return nil, nil },
+		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
+		buildCommercial:    func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) { return nil, nil },
 	}
 	server, err := buildCurrentApplication(context.Background(), &gorm.DB{}, currentApplicationTestConfig(), logrus.New(), factories)
 	if err != nil {
@@ -65,7 +65,7 @@ func TestLegacyProductRoutesAreNotRegisteredByProductionComposition(t *testing.T
 
 func TestProductionRuntimeRegistryHasNoLegacyProductModules(t *testing.T) {
 	cfg := &config.Config{}
-	modules := []kernelmodule.Module{currentApplicationTestModule{name: "system"}}
+	modules := []modulecontract.Module{currentApplicationTestModule{name: "system"}}
 	_, err := buildRuntimeBundleFromModules(cfg, modules)
 	if err != nil {
 		t.Fatalf("build production runtime bundle: %v", err)
@@ -76,14 +76,14 @@ func TestProductionRuntimeRegistryHasNoLegacyProductModules(t *testing.T) {
 	assertModuleRegistered(t, modules, "system")
 
 	for _, name := range []string{"product", "product-image"} {
-		mutatedModules := append(append([]kernelmodule.Module(nil), modules...), legacyProductMutationModule{name: name})
+		mutatedModules := append(append([]modulecontract.Module(nil), modules...), legacyProductMutationModule{name: name})
 		if err := validateNoLegacyProductRuntime(mutatedModules); err == nil {
 			t.Fatalf("legacy module mutation %q was not detected", name)
 		}
 	}
 }
 
-func validateNoLegacyProductRuntime(modules []kernelmodule.Module) error {
+func validateNoLegacyProductRuntime(modules []modulecontract.Module) error {
 	for _, module := range modules {
 		if module == nil {
 			continue
@@ -95,7 +95,7 @@ func validateNoLegacyProductRuntime(modules []kernelmodule.Module) error {
 	return nil
 }
 
-func assertModuleRegistered(t *testing.T, modules []kernelmodule.Module, name string) {
+func assertModuleRegistered(t *testing.T, modules []modulecontract.Module, name string) {
 	t.Helper()
 	for _, module := range modules {
 		if module != nil && module.Name() == name {
@@ -107,6 +107,6 @@ func assertModuleRegistered(t *testing.T, modules []kernelmodule.Module, name st
 
 type legacyProductMutationModule struct{ name string }
 
-func (m legacyProductMutationModule) Name() string                        { return m.name }
-func (legacyProductMutationModule) Enabled(*config.Config) bool           { return true }
-func (legacyProductMutationModule) Register(*kernelmodule.Registry) error { return nil }
+func (m legacyProductMutationModule) Name() string                          { return m.name }
+func (legacyProductMutationModule) Enabled(*config.Config) bool             { return true }
+func (legacyProductMutationModule) Register(*modulecontract.Registry) error { return nil }

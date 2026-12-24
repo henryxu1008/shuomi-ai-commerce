@@ -19,8 +19,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	browser "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/a1688/browser"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 
 	"github.com/gin-gonic/gin"
@@ -64,7 +64,7 @@ const acquisitionBodyReadTimeout = 5 * time.Second
 
 // Browser construction stays in the existing admitted Product composition owner.
 // Its routes and transport DTO validation live in the Browser-specific file.
-func buildBrowserCaptureModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, collections ...bool) (kernelmodule.Module, error) {
+func buildBrowserCaptureModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, collections ...bool) (modulecontract.Module, error) {
 	if dependencies.organizationResolver == nil || authorizer == nil {
 		return nil, sourcing.ErrAcquisitionUnavailable
 	}
@@ -395,12 +395,12 @@ func (productAcquisitionModule) Name() string { return "product-acquisition" }
 func (productAcquisitionModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Workbench.Enabled
 }
-func (m productAcquisitionModule) Register(reg *kernelmodule.Registry) error {
+func (m productAcquisitionModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }
 
-func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, provider sourcing.PublicAcquirer, browserService bool, charges orgresource.ConsumerChargePort, collections ...bool) (kernelmodule.Module, error) {
+func buildProductAcquisitionModule(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, authorizer *authz.ListingKitAuthorizer, provider sourcing.PublicAcquirer, browserService bool, charges orgresource.ConsumerChargePort, collections ...bool) (modulecontract.Module, error) {
 	if dependencies.organizationResolver == nil || authorizer == nil || browserService && provider == nil {
 		return nil, sourcing.ErrAcquisitionUnavailable
 	}

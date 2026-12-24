@@ -8,7 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 )
 
@@ -16,14 +16,14 @@ const ModuleName = "source-account-registry"
 
 type routeModule struct{ handler *Handler }
 
-func NewModule(handler *Handler) kernelmodule.Module { return routeModule{handler: handler} }
-func (routeModule) Name() string                     { return ModuleName }
+func NewModule(handler *Handler) modulecontract.Module { return routeModule{handler: handler} }
+func (routeModule) Name() string                       { return ModuleName }
 
 func (m routeModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
 
-func (m routeModule) Register(registry *kernelmodule.Registry) error {
+func (m routeModule) Register(registry *modulecontract.Registry) error {
 	registry.AddRoutes(
 		route(http.MethodPost, "/api/v1/workbench/source-accounts", authz.PermissionWorkbenchSourceAccountManage, httproute.OrganizationAccessPolicyLiveWrite, m.handler.Create),
 		route(http.MethodGet, "/api/v1/workbench/source-accounts", authz.PermissionWorkbenchSourceAccountRead, httproute.OrganizationAccessPolicyCachedRead, m.handler.List),

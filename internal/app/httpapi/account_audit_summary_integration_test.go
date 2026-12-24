@@ -19,8 +19,8 @@ import (
 	profile "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	membership "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -114,7 +114,7 @@ func TestAccountAuditSummaryCommittedOwnersPostgres(t *testing.T) {
 	t.Cleanup(func() { runtimePool.Close() })
 	module, err := buildAccountAuditModule(ctx, owner, owner, runtimeDB, nil, auth, "project")
 	require.NoError(t, err)
-	modules := kernelmodule.NewRegistry()
+	modules := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(modules))
 	grants := &auditHTTPGrants{role: "listingkit_viewer"}
 	server := buildCurrentApplicationHTTPServer(modules.Routes(), routeAuthDependencies{workbenchVerifier: applicationVerifier{}, organizationResolver: workbenchcontext.NewResolver(grants, "project", "v1", nil), authorizer: auth})

@@ -10,7 +10,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	module "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 const ownIntakeBase = "/api/v1/workbench/own-product-intake"
@@ -20,7 +20,7 @@ type ownIntakeModule struct{ app *ownIntakeApplication }
 
 func (ownIntakeModule) Name() string                { return ownIntakeModuleName }
 func (ownIntakeModule) Enabled(*config.Config) bool { return true }
-func (m ownIntakeModule) Register(r *module.Registry) error {
+func (m ownIntakeModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(ownIntakeRoutes(m.app)...)
 	return nil
 }

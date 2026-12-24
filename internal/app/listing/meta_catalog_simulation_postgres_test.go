@@ -27,9 +27,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/credentialprotection"
 	metaadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/metacatalog"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -336,7 +336,7 @@ func runMetaBrowser(t *testing.T, ctx context.Context, db *gorm.DB, scope collec
 	require.NoError(t, err)
 	handler, err := storehttp.NewHandler(service)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, storehttp.NewModule(handler).Register(registry))
 	registry.AddRoutes(storehttp.MetaCatalogSimulationRoutes(handler, connection)...)
 	registry.AddRoutes(listinghttp.MetaCatalogSimulationRoutes(publication, func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil })...)

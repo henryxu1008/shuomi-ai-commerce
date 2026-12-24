@@ -7,12 +7,12 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	sourceaccountstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 	sourceaccounthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry/httpapi"
 )
 
-func buildSourceAccountModule(ctx context.Context, db *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+func buildSourceAccountModule(ctx context.Context, db *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 	if db == nil || authorizer == nil {
 		return nil, sourceaccountregistry.ErrUnavailable
 	}

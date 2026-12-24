@@ -17,8 +17,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
@@ -58,7 +58,7 @@ type productAgentModule struct {
 
 func (productAgentModule) Name() string                { return "product-agent" }
 func (productAgentModule) Enabled(*config.Config) bool { return true }
-func (m productAgentModule) Register(reg *kernelmodule.Registry) error {
+func (m productAgentModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }
@@ -71,7 +71,7 @@ func WithProductAgent(deps ProductAgentDependencies) CurrentApplicationOption {
 	}
 }
 
-func buildProductAgentModule(ctx context.Context, productDB *gorm.DB, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, agentCfg ProductAgentDependencies, appCfg *config.Config) (kernelmodule.Module, error) {
+func buildProductAgentModule(ctx context.Context, productDB *gorm.DB, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer, agentCfg ProductAgentDependencies, appCfg *config.Config) (modulecontract.Module, error) {
 	receipts, err := buildPublishedAcquisitionReader(ctx, productDB, appCfg, deps, auth)
 	if err != nil {
 		return nil, err

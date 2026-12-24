@@ -20,8 +20,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/money"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/referral"
 	economics "github.com/henryxu1008/shuomi-ai-commerce/internal/referraleconomics"
 )
@@ -117,7 +117,7 @@ func (referralHTTPModule) Name() string { return "personal-referrals" }
 func (m referralHTTPModule) Enabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Referrals.Enabled
 }
-func (m referralHTTPModule) Register(reg *kernelmodule.Registry) error {
+func (m referralHTTPModule) Register(reg *modulecontract.Registry) error {
 	if m.commands == nil || len(m.serviceCredential) < 64 {
 		return referral.ErrUnavailable
 	}

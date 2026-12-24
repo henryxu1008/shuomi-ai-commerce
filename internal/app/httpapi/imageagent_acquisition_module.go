@@ -21,7 +21,7 @@ import (
 	imagetemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/temporal"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	assetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"gorm.io/gorm"
@@ -42,7 +42,7 @@ type acquisitionImageCandidateReader interface {
 
 type acquisitionImageModule struct{ routes []httproute.Descriptor }
 
-func buildAcquisitionImageModule(ctx context.Context, receipts sourcing.PublishedAcquisitionReader, imageDB, resourceDB *gorm.DB, workflows imageagent.WorkflowClient, cfg *config.Config) (kernelmodule.Module, error) {
+func buildAcquisitionImageModule(ctx context.Context, receipts sourcing.PublishedAcquisitionReader, imageDB, resourceDB *gorm.DB, workflows imageagent.WorkflowClient, cfg *config.Config) (modulecontract.Module, error) {
 	if receipts == nil || imageDB == nil || workflows == nil || cfg == nil ||
 		!cfg.ImageAgent.Admission.Enabled || len(cfg.ImageAgent.Admission.AllowedTenantIDs) == 0 {
 		return nil, imageagent.ErrIdentityRequired
@@ -93,7 +93,7 @@ func buildAcquisitionImageModule(ctx context.Context, receipts sourcing.Publishe
 
 func (acquisitionImageModule) Name() string                { return "acquisition-main-image" }
 func (acquisitionImageModule) Enabled(*config.Config) bool { return true }
-func (m acquisitionImageModule) Register(reg *kernelmodule.Registry) error {
+func (m acquisitionImageModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(m.routes...)
 	return nil
 }

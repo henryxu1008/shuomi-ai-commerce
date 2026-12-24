@@ -12,7 +12,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	observationstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storeobservations"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	o "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/observations"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -42,7 +42,7 @@ type storeObservationModule struct {
 
 func (storeObservationModule) Name() string                  { return "store-observations" }
 func (storeObservationModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m storeObservationModule) Register(r *kernelmodule.Registry) error {
+func (m storeObservationModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

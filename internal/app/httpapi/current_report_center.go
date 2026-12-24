@@ -8,8 +8,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"
 	reporthttp "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter/httpapi"
 	"gorm.io/gorm"
@@ -73,14 +73,14 @@ type reportCenterModule struct {
 
 func (reportCenterModule) Name() string                  { return reporthttp.ModuleName }
 func (reportCenterModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m reportCenterModule) Register(r *kernelmodule.Registry) error {
+func (m reportCenterModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }
 
 // These are the already mounted current-request readers. Missing owners disable
 // only new capture; reading saved reports never depends on an Agent or model.
-func buildReportCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, product *productAgentApplication, supply *listingapp.Application, offline ...record.Reader) (kernelmodule.Module, error) {
+func buildReportCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, product *productAgentApplication, supply *listingapp.Application, offline ...record.Reader) (modulecontract.Module, error) {
 	var reviews reportapp.ReviewReader
 	if product != nil {
 		reviews = product.reviews

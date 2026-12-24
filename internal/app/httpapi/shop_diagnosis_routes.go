@@ -9,7 +9,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	cockpit "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/shopdiagnosis"
@@ -32,7 +32,7 @@ type shopDiagnosisModule struct{ app *shopDiagnosisApplication }
 
 func (shopDiagnosisModule) Name() string                { return "shop-diagnosis-agent" }
 func (shopDiagnosisModule) Enabled(*config.Config) bool { return true }
-func (m shopDiagnosisModule) Register(reg *kernelmodule.Registry) error {
+func (m shopDiagnosisModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(shopDiagnosisRoutes(m.app, m.app.bindRequest)...)
 	return nil
 }

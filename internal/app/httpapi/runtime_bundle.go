@@ -5,15 +5,15 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 type runtimeBundle struct {
 	routes []httproute.Descriptor
 }
 
-func buildRuntimeBundleFromModules(cfg *config.Config, modules []kernelmodule.Module) (runtimeBundle, error) {
-	reg := kernelmodule.NewRegistry()
+func buildRuntimeBundleFromModules(cfg *config.Config, modules []modulecontract.Module) (runtimeBundle, error) {
+	reg := modulecontract.NewRegistry()
 
 	for _, mod := range modules {
 		if mod == nil {

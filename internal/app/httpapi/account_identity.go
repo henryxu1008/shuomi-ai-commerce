@@ -16,7 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 )
 
 const (
@@ -50,7 +50,7 @@ func (m accountIdentityModule) Enabled(cfg *config.Config) bool {
 	return m.client != nil && cfg != nil && cfg.Workbench.Enabled
 }
 
-func (m accountIdentityModule) Register(reg *kernelmodule.Registry) error {
+func (m accountIdentityModule) Register(reg *modulecontract.Registry) error {
 	if m.client == nil {
 		return errors.New("account identity self-service unavailable")
 	}

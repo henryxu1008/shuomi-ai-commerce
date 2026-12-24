@@ -5,7 +5,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"time"
 )
 
@@ -13,12 +13,12 @@ const ModuleName = "organization-membership"
 
 type routeModule struct{ handler *Handler }
 
-func NewModule(handler *Handler) kernelmodule.Module { return routeModule{handler} }
-func (routeModule) Name() string                     { return ModuleName }
+func NewModule(handler *Handler) modulecontract.Module { return routeModule{handler} }
+func (routeModule) Name() string                       { return ModuleName }
 func (m routeModule) Enabled(cfg *config.Config) bool {
 	return m.handler != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m routeModule) Register(reg *kernelmodule.Registry) error {
+func (m routeModule) Register(reg *modulecontract.Registry) error {
 	for _, item := range []struct {
 		path    string
 		handler gin.HandlerFunc

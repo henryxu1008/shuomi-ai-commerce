@@ -12,8 +12,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	wbstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -29,7 +29,7 @@ type projectModule struct{ handler *ph.Handler }
 
 func (projectModule) Name() string                { return ph.ModuleName }
 func (projectModule) Enabled(*config.Config) bool { return true }
-func (m projectModule) Register(r *kernel.Registry) error {
+func (m projectModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(ph.Routes(m.handler)...)
 	return nil
 }
@@ -191,7 +191,7 @@ func (a *projectSources) authorizePlanDraft(ctx context.Context, scope pc.Scope,
 	return nil
 }
 
-func buildProjectCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, k *knowledge.Service, storeDB *gorm.DB, products sourcing.PublishedAcquisitionReader) (kernel.Module, error) {
+func buildProjectCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, chat *aiWorkbenchApplication, k *knowledge.Service, storeDB *gorm.DB, products sourcing.PublishedAcquisitionReader) (modulecontract.Module, error) {
 	if deps.organizationResolver == nil || policy == nil {
 		return nil, pc.ErrUnavailable
 	}

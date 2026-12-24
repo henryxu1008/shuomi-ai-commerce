@@ -23,7 +23,7 @@ import (
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection/tools/selectioninspect"
@@ -156,7 +156,7 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	routes := productSelectionRoutes(a, a.bindRequest)
 	configurationModule, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, parent, nil, a, nil, nil)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, configurationModule.Register(registry))
 	routes = append(routes, registry.Routes()...)
 	app := buildCurrentApplicationHTTPServer(routes, deps)
@@ -428,7 +428,7 @@ func testSelectionHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 		require.NoError(t, e)
 		module, e := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, &off, nil, disabled, nil, nil)
 		require.NoError(t, e)
-		reg := kernelmodule.NewRegistry()
+		reg := modulecontract.NewRegistry()
 		require.NoError(t, module.Register(reg))
 		closed := httptest.NewServer(buildCurrentApplicationHTTPServer(append(productSelectionRoutes(disabled, disabled.bindRequest), reg.Routes()...), deps).Handler)
 		defer closed.Close()

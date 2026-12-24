@@ -15,7 +15,7 @@ import (
 	confighttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/operationscockpitauth"
 	cockpitstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/operationscockpit"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	cockpit "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	observations "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/observations"
@@ -118,7 +118,7 @@ func testDiagnosisHTTPThroughNativeOwners(t *testing.T, f *acquisitionHTTPFixtur
 	routes := shopDiagnosisRoutes(a, a.bindRequest)
 	configurationModule, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, permissions, nil, parent, nil, nil, a, nil)
 	require.NoError(t, err)
-	registry := kernelmodule.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, configurationModule.Register(registry))
 	routes = append(routes, registry.Routes()...)
 	app := buildCurrentApplicationHTTPServer(routes, deps)

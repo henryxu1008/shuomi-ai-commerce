@@ -22,8 +22,8 @@ import (
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	zitadelmembership "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadel/membership"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	memberhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
@@ -58,7 +58,7 @@ type memberResourcesModule struct {
 	prices    memberDataPrices
 }
 
-func buildMemberResourcesModule(ctx context.Context, cfg *config.Config, resources, stores *gorm.DB, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+func buildMemberResourcesModule(ctx context.Context, cfg *config.Config, resources, stores *gorm.DB, deps MembershipDependencies, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 	if cfg == nil || resources == nil || authorizer == nil {
 		return nil, orgresource.ErrInvalidInput
 	}
@@ -96,7 +96,7 @@ func (memberResourcesModule) Name() string { return memberResourcesModuleName }
 func (m memberResourcesModule) Enabled(cfg *config.Config) bool {
 	return m.service != nil && cfg != nil && cfg.Workbench.Enabled
 }
-func (m memberResourcesModule) Register(reg *kernelmodule.Registry) error {
+func (m memberResourcesModule) Register(reg *modulecontract.Registry) error {
 	if m.service == nil {
 		return orgresource.ErrInvalidInput
 	}

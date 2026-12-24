@@ -18,8 +18,8 @@ import (
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
 	researchstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/research"
-	kernel "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	"github.com/stretchr/testify/require"
@@ -136,7 +136,7 @@ func TestResearchManualOriginalApplicationAssessmentRecoveryAndIsolation(t *test
 	require.Nil(t, m.fixture)
 	svc.SupplierSources = sources
 	svc.AssessmentExpiry = supplierEvidenceExpiry
-	registry := kernel.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, m.Register(registry))
 	for _, route := range registry.Routes() {
 		require.NotContains(t, route.Path, "acceptance-fixture")

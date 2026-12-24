@@ -21,7 +21,7 @@ import (
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
 	marketstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/supplymarket"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/pod"
@@ -65,7 +65,7 @@ type supplyMarketModule struct {
 
 func (s supplyMarketModule) Name() string                  { return "supply-market" }
 func (s supplyMarketModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (s supplyMarketModule) Register(r *kernelmodule.Registry) error {
+func (s supplyMarketModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(s.routes...)
 	return nil
 }

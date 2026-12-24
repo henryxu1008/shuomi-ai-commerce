@@ -10,8 +10,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"gorm.io/gorm"
@@ -28,7 +28,7 @@ type sourceMaterialsModule struct {
 
 func (sourceMaterialsModule) Name() string                  { return "source-materials" }
 func (sourceMaterialsModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m sourceMaterialsModule) Register(r *kernelmodule.Registry) error {
+func (m sourceMaterialsModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

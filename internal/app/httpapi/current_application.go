@@ -58,7 +58,6 @@ import (
 	s3integration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/skillauth"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadelregistration"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	knowledgehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi"
 	officialhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi/official"
@@ -66,6 +65,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	notificationhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/notificationcenter/httpapi"
 	cockpithttp "github.com/henryxu1008/shuomi-ai-commerce/internal/operationscockpit/httpapi"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
@@ -139,24 +139,24 @@ var currentCommercialBillingApplicationRoutes = []currentApplicationRoute{
 }
 
 type currentApplicationFactories struct {
-	buildStoreCenter         func(context.Context, *gorm.DB, *authz.ListingKitAuthorizer, orgresource.ConsumerChargePort, *storeapp.OfficialApplicationRegistry, storecenter.RuntimeCapabilities) (kernelmodule.Module, error)
-	buildLocalTrial          func(context.Context, *gorm.DB, *authz.ListingKitAuthorizer, routeAuthDependencies) (kernelmodule.Module, error)
+	buildStoreCenter         func(context.Context, *gorm.DB, *authz.ListingKitAuthorizer, orgresource.ConsumerChargePort, *storeapp.OfficialApplicationRegistry, storecenter.RuntimeCapabilities) (modulecontract.Module, error)
+	buildLocalTrial          func(context.Context, *gorm.DB, *authz.ListingKitAuthorizer, routeAuthDependencies) (modulecontract.Module, error)
 	buildResourceCharges     func(context.Context, *gorm.DB, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, storecenter.RuntimeCapabilities) (*orgresource.ConsumerChargeService, error)
-	buildCommercialResources func(context.Context, *gorm.DB) (kernelmodule.Module, error)
+	buildCommercialResources func(context.Context, *gorm.DB) (modulecontract.Module, error)
 	buildWorkbench           workbenchContextModuleBuilder
-	buildSourceAccount       func(*gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error)
-	buildCommercial          func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (kernelmodule.Module, error)
-	buildCommercialBilling   func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (kernelmodule.Module, error)
-	buildAcquisition         func(*authz.ListingKitAuthorizer, routeAuthDependencies) (kernelmodule.Module, error)
-	buildAcquisitionImage    func(*authz.ListingKitAuthorizer, routeAuthDependencies) (kernelmodule.Module, error)
-	buildBrowserCapture      func(*authz.ListingKitAuthorizer, routeAuthDependencies) (kernelmodule.Module, error)
-	buildMembership          func(context.Context, *authz.ListingKitAuthorizer, routeAuthDependencies) (kernelmodule.Module, error)
-	buildMemberPointLimits   func(context.Context, *config.Config, *gorm.DB, MembershipDependencies, *authz.ListingKitAuthorizer) (kernelmodule.Module, error)
-	buildMemberResources     func(context.Context, *config.Config, *gorm.DB, *gorm.DB, MembershipDependencies, *authz.ListingKitAuthorizer) (kernelmodule.Module, error)
-	buildAccountAudit        func(*gorm.DB, *gorm.DB, *gorm.DB, invocationAuditSources, *authz.ListingKitAuthorizer) (kernelmodule.Module, error)
-	buildAccountProfile      func(*gorm.DB) (kernelmodule.Module, error)
-	buildAccountIdentity     func(*config.Config) (kernelmodule.Module, error)
-	buildSubjectVerification func(*gorm.DB, *config.Config) (kernelmodule.Module, error)
+	buildSourceAccount       func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error)
+	buildCommercial          func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error)
+	buildCommercialBilling   func(context.Context, *gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer, *config.Config) (modulecontract.Module, error)
+	buildAcquisition         func(*authz.ListingKitAuthorizer, routeAuthDependencies) (modulecontract.Module, error)
+	buildAcquisitionImage    func(*authz.ListingKitAuthorizer, routeAuthDependencies) (modulecontract.Module, error)
+	buildBrowserCapture      func(*authz.ListingKitAuthorizer, routeAuthDependencies) (modulecontract.Module, error)
+	buildMembership          func(context.Context, *authz.ListingKitAuthorizer, routeAuthDependencies) (modulecontract.Module, error)
+	buildMemberPointLimits   func(context.Context, *config.Config, *gorm.DB, MembershipDependencies, *authz.ListingKitAuthorizer) (modulecontract.Module, error)
+	buildMemberResources     func(context.Context, *config.Config, *gorm.DB, *gorm.DB, MembershipDependencies, *authz.ListingKitAuthorizer) (modulecontract.Module, error)
+	buildAccountAudit        func(*gorm.DB, *gorm.DB, *gorm.DB, invocationAuditSources, *authz.ListingKitAuthorizer) (modulecontract.Module, error)
+	buildAccountProfile      func(*gorm.DB) (modulecontract.Module, error)
+	buildAccountIdentity     func(*config.Config) (modulecontract.Module, error)
+	buildSubjectVerification func(*gorm.DB, *config.Config) (modulecontract.Module, error)
 }
 
 type CurrentApplicationOption func(*currentApplicationOptions)
@@ -401,32 +401,32 @@ func defaultCurrentApplicationFactories(ctx context.Context, projectIDs ...strin
 	return currentApplicationFactories{
 		buildWorkbench:   buildDefaultWorkbenchContextModule,
 		buildStoreCenter: buildCurrentStoreCenterModule,
-		buildLocalTrial: func(ctx context.Context, db *gorm.DB, authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
+		buildLocalTrial: func(ctx context.Context, db *gorm.DB, authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
 			resolver, ok := dependencies.organizationResolver.(*workbenchcontext.Resolver)
 			if !ok || resolver == nil {
 				return nil, errors.New("#36 local trial requires current workbench resolver")
 			}
 			return buildIssue36TrialModule(ctx, db, resolver, authorizer, appenv.ComponentLoggers())
 		},
-		buildSourceAccount: func(db *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildSourceAccount: func(db *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			if err := sourceaccountstore.VerifyRuntimePermissions(ctx, db); err != nil {
 				return nil, err
 			}
 			return buildSourceAccountModule(ctx, db, authorizer)
 		},
-		buildCommercial: func(resourceDB, storeDB *gorm.DB, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildCommercial: func(resourceDB, storeDB *gorm.DB, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return buildUnifiedCommercialRead(ctx, resourceDB, storeDB, authorizer)
 		},
 		buildCommercialBilling:   buildCommercialBillingModule,
 		buildCommercialResources: buildCommercialResourcesModule,
-		buildAccountAudit: func(sourceDB, membershipDB, resourceDB *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer) (kernelmodule.Module, error) {
+		buildAccountAudit: func(sourceDB, membershipDB, resourceDB *gorm.DB, sources invocationAuditSources, authorizer *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return buildAccountAuditModule(ctx, sourceDB, membershipDB, resourceDB, sources, authorizer, projectID)
 		},
-		buildAccountProfile: func(db *gorm.DB) (kernelmodule.Module, error) { return buildAccountProfileModule(db) },
-		buildSubjectVerification: func(db *gorm.DB, cfg *config.Config) (kernelmodule.Module, error) {
+		buildAccountProfile: func(db *gorm.DB) (modulecontract.Module, error) { return buildAccountProfileModule(db) },
+		buildSubjectVerification: func(db *gorm.DB, cfg *config.Config) (modulecontract.Module, error) {
 			return buildSubjectVerificationModule(ctx, db, cfg)
 		},
-		buildAccountIdentity: func(cfg *config.Config) (kernelmodule.Module, error) {
+		buildAccountIdentity: func(cfg *config.Config) (modulecontract.Module, error) {
 			return accountIdentityModule{client: zitadelruntime.NewSelfServiceClient(cfg.ListingKit.Zitadel.IssuerURL, &http.Client{Timeout: 5 * time.Second})}, nil
 		},
 		buildMemberPointLimits: buildMemberPointLimitModule,
@@ -678,7 +678,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, errors.New("product acquisition factory and pool cannot both be supplied")
 		}
 		productDB := supplied.productAcquisitionDB
-		factories.buildAcquisition = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
+		factories.buildAcquisition = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
 			// Only an explicit collector enables new dispatch. Without it the
 			// module retains original-key verification and published reads.
 			provider, browserService, err := publicAcquisitionProvider(cfg)
@@ -699,7 +699,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, errors.New("browser capture factory and option cannot both be supplied")
 		}
 		browserDB := supplied.productAcquisitionDB
-		factories.buildBrowserCapture = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
+		factories.buildBrowserCapture = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
 			return buildBrowserCaptureModule(ctx, browserDB, dependencies, authorizer, supplied.productCollections > 0, supplied.listings > 0 || supplied.privateDraftTrials > 0 || supplied.controlledLocalDrafts > 0, supplied.supplyMarkets > 0, supplied.pods > 0, supplied.fullImages != nil, supplied.acquisitionPlans > 0, supplied.listingCompletionDrafts > 0, supplied.offlineRecords > 0, supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil, supplied.adoptedSheinDrafts, supplied.walmartReuseDrafts)
 		}
 	}
@@ -708,7 +708,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, errors.New("acquisition image agent factory and option cannot both be supplied")
 		}
 		productDB, imageDB, workflows := supplied.productAcquisitionDB, supplied.imageAgentDB, supplied.imageAgentWorkflows
-		factories.buildAcquisitionImage = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
+		factories.buildAcquisitionImage = func(authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
 			receipts, err := buildPublishedAcquisitionReader(ctx, productDB, cfg, dependencies, authorizer)
 			if err != nil {
 				return nil, err
@@ -721,7 +721,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, errors.New("membership factory and dependencies cannot both be supplied")
 		}
 		membershipDeps := *supplied.membership
-		factories.buildMembership = func(startup context.Context, authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (kernelmodule.Module, error) {
+		factories.buildMembership = func(startup context.Context, authorizer *authz.ListingKitAuthorizer, dependencies routeAuthDependencies) (modulecontract.Module, error) {
 			return buildMembershipModule(startup, cfg, membershipDeps, authorizer, dependencies)
 		}
 	}
@@ -750,7 +750,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if err != nil {
 		return nil, fmt.Errorf("build current commercial module: %w", err)
 	}
-	modules := []kernelmodule.Module{workbench.module, commercial, sourceAccount}
+	modules := []modulecontract.Module{workbench.module, commercial, sourceAccount}
 	if cfg.Workbench.Enabled {
 		officialModule, err := buildOfficialKnowledgeModule()
 		if err != nil {
@@ -809,7 +809,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, knowledgehttp.NewModule(handler))
 	}
-	var storeCatalogModule kernelmodule.Module
+	var storeCatalogModule modulecontract.Module
 	if supplied.storeCenters > 0 {
 		stores, err := factories.buildStoreCenter(ctx, supplied.storeCenterDB, authorizer, consumerCharges, supplied.officialStoreApplications, storeCapabilities)
 		if err != nil {
@@ -1740,7 +1740,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		return nil, errors.New("disabled referrals must not receive a pool")
 	}
 	if factories.buildAccountAudit != nil {
-		var audit kernelmodule.Module
+		var audit modulecontract.Module
 		var auditErr error
 		var membershipDB *gorm.DB
 		if supplied.membership != nil {
@@ -2992,7 +2992,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 	return nil
 }
 
-func buildReferralHTTPModule(ctx context.Context, db *gorm.DB, cfg *config.Config, personalKYC personalKYCReader) (kernelmodule.Module, error) {
+func buildReferralHTTPModule(ctx context.Context, db *gorm.DB, cfg *config.Config, personalKYC personalKYCReader) (modulecontract.Module, error) {
 	r := cfg.Referrals
 	secrets := r.Prepared
 	if db == nil || secrets == nil || secrets.HTTPClient == nil || r.Issuer != cfg.ListingKit.Zitadel.IssuerURL {

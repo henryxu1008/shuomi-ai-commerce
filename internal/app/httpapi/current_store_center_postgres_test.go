@@ -18,9 +18,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shein"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/temu"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	temumodel "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/temu/model"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 
 	"github.com/google/uuid"
@@ -98,7 +98,7 @@ func TestCurrentStorePostgresDelivery(t *testing.T) {
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: f.provider.URL, ClientID: "fixture-client", ClientSecret: "fixture-secret", ProjectID: "project", AuthorizationAPIURL: f.provider.URL}}}
 	auth, err := buildWorkbenchContextModule(cfg, logrus.New(), defaultWorkbenchContextFactories())
 	require.NoError(t, err)
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	require.NoError(t, module.Register(reg))
 	server := buildCurrentApplicationHTTPServer(reg.Routes(), *auth.authDependencies)
 	request := func(method, path, org, body, key string, version int64) (int, map[string]any) {
@@ -188,7 +188,7 @@ func TestCurrentStorePostgresDelivery(t *testing.T) {
 	// A fresh module/pool reads the durable results after reconstructing runtime.
 	fresh, err := buildCurrentStoreCenterModule(ctx, open("store_center", "store_center_runtime"), authz.DefaultListingKitAuthorizer(), charges, nil, storecenter.RuntimeCapabilities{})
 	require.NoError(t, err)
-	reg = kernelmodule.NewRegistry()
+	reg = modulecontract.NewRegistry()
 	require.NoError(t, fresh.Register(reg))
 	server = buildCurrentApplicationHTTPServer(reg.Routes(), *auth.authDependencies)
 	status, out = request("GET", root+"/"+id, "B", "", "", 0)
@@ -226,7 +226,7 @@ func TestCurrentStorePostgresDelivery(t *testing.T) {
 		require.NoError(t, err)
 		configured, err := buildCurrentStoreCenterModule(ctx, records, authz.DefaultListingKitAuthorizer(), charges, registry, storecenter.RuntimeCapabilities{})
 		require.NoError(t, err)
-		routes := kernelmodule.NewRegistry()
+		routes := modulecontract.NewRegistry()
 		require.NoError(t, configured.Register(routes))
 		server = buildCurrentApplicationHTTPServer(routes.Routes(), *auth.authDependencies)
 		status, control := request("POST", root, "B", `{"name":"SHEIN filter control","platform":"shein","region":"US"}`, uuid.NewString(), 0)

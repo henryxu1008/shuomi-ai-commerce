@@ -7,7 +7,7 @@ import (
 	customhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentcustomization/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentcustomization"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"
 )
 
@@ -56,11 +56,11 @@ type agentCustomizationModule struct{ handler *customhttp.Handler }
 
 func (agentCustomizationModule) Name() string                { return "agent-customization" }
 func (agentCustomizationModule) Enabled(*config.Config) bool { return true }
-func (m agentCustomizationModule) Register(reg *kernelmodule.Registry) error {
+func (m agentCustomizationModule) Register(reg *modulecontract.Registry) error {
 	reg.AddRoutes(customhttp.Routes(m.handler)...)
 	return nil
 }
-func buildAgentCustomizationModule(ctx context.Context, db *gorm.DB, drafts ...d.DraftInspector) (kernelmodule.Module, error) {
+func buildAgentCustomizationModule(ctx context.Context, db *gorm.DB, drafts ...d.DraftInspector) (modulecontract.Module, error) {
 	if db == nil {
 		return nil, d.ErrUnavailable
 	}

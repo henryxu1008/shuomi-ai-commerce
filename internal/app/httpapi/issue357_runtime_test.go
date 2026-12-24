@@ -25,7 +25,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/zitadelprovision"
 
@@ -299,7 +299,7 @@ func TestIssue357Serve(t *testing.T) {
 	pool := issue357Database(t, c)
 	commercial, err := buildUnifiedCommercialRead(context.Background(), pool, pool, authz.DefaultListingKitAuthorizer())
 	require.NoError(t, err)
-	reg := kernelmodule.NewRegistry()
+	reg := modulecontract.NewRegistry()
 	require.NoError(t, wb.module.Register(reg))
 	require.NoError(t, commercial.Register(reg))
 	require.Len(t, reg.Routes(), 5, "only current account, organization context and commercial routes")

@@ -13,8 +13,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/dataserviceauth"
 	commercialprices "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
-	kernelmodule "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/dataacquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -64,7 +64,7 @@ type dataServicesModule struct {
 
 func (dataServicesModule) Name() string                  { return "data-services" }
 func (dataServicesModule) Enabled(c *config.Config) bool { return c != nil && c.Workbench.Enabled }
-func (m dataServicesModule) Register(r *kernelmodule.Registry) error {
+func (m dataServicesModule) Register(r *modulecontract.Registry) error {
 	r.AddRoutes(m.routes...)
 	return nil
 }

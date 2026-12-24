@@ -9,7 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/module"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +23,7 @@ type shopifyNoticeRouteFixture struct {
 }
 
 func TestIsolatedShopifyPrivacyRoutesAreMountedOnlyWithReceiptReceiver(t *testing.T) {
-	base := module.NewRegistry()
+	base := modulecontract.NewRegistry()
 	require.NoError(t, NewModule(&Handler{}).Register(base))
 	for _, route := range base.Routes() {
 		require.NotEqual(t, ShopifyShopRedactPath, route.Path)
@@ -31,7 +31,7 @@ func TestIsolatedShopifyPrivacyRoutesAreMountedOnlyWithReceiptReceiver(t *testin
 	h := &Handler{}
 	receive := func(context.Context, string, string, string, []byte) error { return nil }
 	require.NoError(t, h.SetIsolatedShopifyPrivacyReceiver(receive))
-	registry := module.NewRegistry()
+	registry := modulecontract.NewRegistry()
 	require.NoError(t, NewModule(h).Register(registry))
 	found := false
 	for _, route := range registry.Routes() {
