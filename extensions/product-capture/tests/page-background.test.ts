@@ -40,6 +40,16 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('reports draft initialization failure without checking the page document', async () => {
+  vi.resetModules();
+  const { DraftStore } = await import('../src/draft-store');
+  vi.spyOn(DraftStore.prototype, 'latest').mockRejectedValue(Error('draft database unavailable'));
+  await import('../src/background');
+
+  expect(await status()).toMatchObject({ ok: false, code: 'DRAFT_CORRUPT', state: { captured: false, returnState: 'uncertain' } });
+  expect(api.scripting.executeScript).not.toHaveBeenCalled();
+});
+
 it.each(['1688', 'amazon'])('captures %s once on the first page click after an empty background is recreated', async platform => {
   const targetURL = platform === 'amazon' ? 'https://www.amazon.com/dp/B0BDLGZCTY' : url;
   const html = readFileSync(platform === 'amazon' ? 'tests/fixtures/amazon-inline-product.html' : 'tests/fixtures/product.html', 'utf8');

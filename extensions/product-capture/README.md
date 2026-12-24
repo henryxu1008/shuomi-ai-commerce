@@ -218,7 +218,7 @@ only its closed disposable profiles after preserving the receipts.
 
 ## Capture boundary
 
-- Permissions remain `activeTab`, `scripting` and the existing return-location `storage` permission, plus exact HTTPS host grants for `detail.1688.com`, `www.amazon.com`, `www.amazon.ca`, `www.amazon.co.uk`, `www.amazon.de`, and `www.amazon.co.jp`. No subdomain wildcard or `<all_urls>`, cookies, tabs, history, webRequest, clipboard or downloads permissions.
+- Permissions are `activeTab`, `scripting`, `storage` for return-location state, and `unlimitedStorage` to reduce browser eviction of durable local drafts. The extension still enforces an 8 MiB draft budget. Exact HTTPS host grants cover `detail.1688.com`, `www.amazon.com`, `www.amazon.ca`, `www.amazon.co.uk`, `www.amazon.de`, and `www.amazon.co.jp`. No subdomain wildcard or `<all_urls>`, cookies, tabs, history, webRequest, clipboard or downloads permissions.
 - A static main-frame ISOLATED script mounts only the source-page control on supported product paths. Product extraction follows an explicit capture click/shortcut/popup action and validates the product path. No batch or background traversal is introduced.
 - The named shortcut fixes its triggering tab; the popup selects its active tab once. Injection
   targets its main frame in the isolated world. The same document ID and

@@ -1,9 +1,58 @@
+import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
 const MAX_MESSAGE_LENGTH = 1_000;
 const MAX_TEXT_LENGTH = 160;
+const MAX_BODY_BYTES = 16 * 1024;
+const WINDOW_MS = 60_000;
+const CLIENT_LIMIT = 5;
+const PROCESS_LIMIT = 60;
+const submissions = new Map<string, number>();
+let windowEnd = 0;
+let total = 0;
+
+function retryAfter(request: Request): number | undefined {
+  const now = Date.now();
+  if (now >= windowEnd) {
+    windowEnd = now + WINDOW_MS;
+    total = 0;
+    submissions.clear();
+  }
+  // Managed ingress overwrites X-Real-IP. The process cap also applies
+  // when no trusted ingress is present, regardless of forwarded headers.
+  const ip = request.headers.get("x-real-ip");
+  const client = ip && isIP(ip) && !ip.includes("%") ? ip : "";
+  const count = submissions.get(client) ?? 0;
+  if (total >= PROCESS_LIMIT || count >= CLIENT_LIMIT) return Math.ceil((windowEnd - now) / 1000);
+  total++;
+  submissions.set(client, count + 1);
+}
+
+class BodyTooLarge extends Error {}
+
+async function readPayload(request: Request): Promise<unknown> {
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error("Missing request body");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > MAX_BODY_BYTES) throw new BodyTooLarge();
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    void reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 function text(value: unknown, maxLength = MAX_TEXT_LENGTH) {
   return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
@@ -25,8 +74,11 @@ export async function POST(request: Request) {
 
   let payload: unknown;
   try {
-    payload = await request.json();
-  } catch {
+    payload = await readPayload(request);
+  } catch (error) {
+    if (error instanceof BodyTooLarge) {
+      return NextResponse.json({ error: "Request is too large." }, { status: 413 });
+    }
     return NextResponse.json({ error: "Invalid request." }, { status: 400 });
   }
 
@@ -48,6 +100,14 @@ export async function POST(request: Request) {
 
   if (type !== "contact" && (!name || !company || !contact || platforms.length === 0)) {
     return NextResponse.json({ error: "Please complete the required fields." }, { status: 400 });
+  }
+
+  const retry = retryAfter(request);
+  if (retry !== undefined) {
+    return NextResponse.json({ error: "Too many requests. Please try again later." }, {
+      status: 429,
+      headers: { "Retry-After": String(retry) },
+    });
   }
 
   const content = type === "contact"
