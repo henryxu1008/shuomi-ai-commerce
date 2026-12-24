@@ -389,12 +389,6 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			if e != nil {
 				return nil, e
 			}
-			// A suggested factory default is not a registered model. Keep an
-			// actual saved choice visible for historical readback, but never
-			// invent a default on a blank enterprise commerce configuration.
-			if key == string(ai.OperationCommerceGoalDecision) && q.UnregisteredPlaceholder && !explicit && model == "" {
-				return nil, nil
-			}
 			if !q.Ready && model != "" {
 				q.ChannelName = name
 				q.Model = model

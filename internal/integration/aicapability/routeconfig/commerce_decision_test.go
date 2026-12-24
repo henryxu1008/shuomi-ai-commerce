@@ -138,6 +138,15 @@ func TestCommerceDecisionSelectsOnlyQualifiedCurrentModel(t *testing.T) {
 	readBlocked("")
 	view, err = s.ModelPurposes(ctx, org, string(op))
 	require.NoError(t, err)
+	require.Len(t, view.Rows, 1)
+	require.NotNil(t, view.Rows[0].Current)
+	require.Equal(t, b, view.Rows[0].Current.Reference)
+	require.Equal(t, second.Model, view.Rows[0].Current.Model)
+	require.False(t, view.Rows[0].Current.Ready)
+	require.Empty(t, view.Rows[0].Current.Quote)
+	require.NotNil(t, view.Rows[0].Default)
+	require.Equal(t, a, view.Rows[0].Default.Reference)
+	require.False(t, view.Rows[0].Default.Ready)
 	fixed := store.heads[d.PlatformChannelScope(conn)].Payload.PlatformChannel.Reference()
 	i = slices.IndexFunc(view.Options, func(o d.ModelOption) bool { return o.Reference == fixed })
 	require.NotEqual(t, -1, i, "a genuinely published legacy model remains visible")
@@ -177,6 +186,29 @@ func TestCommerceDecisionOmitsUnregisteredDefaultButPreservesHistory(t *testing.
 	require.Len(t, view.Rows, 1)
 	require.Nil(t, view.Rows[0].Default)
 	require.Nil(t, view.Rows[0].Current)
+
+	// A saved reference predating persisted text labels is still a real
+	// historical choice, even if there is no longer any admitted definition.
+	// Neither version may silently lose its readback or become selectable.
+	for _, version := range []int{1, 2} {
+		save := d.SharedModelSelection{
+			SchemaVersion: version, UnitVersion: ai.AIPointMicrounitV1, DefaultChannel: "openai-direct",
+			Text: ref, Image: d.ModelBindingReference{ID: "openai-flare", Version: "approved-default-v1"}, Multimodal: ref,
+		}
+		store.put(d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, d.Payload{SharedModels: &save})
+		view, err = s.ModelPurposes(t.Context(), org, purpose)
+		require.NoError(t, err)
+		require.Empty(t, view.Options)
+		require.Len(t, view.Rows, 1)
+		require.NotNil(t, view.Rows[0].Default)
+		require.Equal(t, ref, view.Rows[0].Default.Reference)
+		require.Equal(t, OpenAIQueryModel, view.Rows[0].Default.Model)
+		require.False(t, view.Rows[0].Default.Ready)
+		require.Empty(t, view.Rows[0].Default.Quote)
+		require.Equal(t, view.Rows[0].Default, view.Rows[0].Current)
+		_, err = s.ChooseModelPurpose(t.Context(), org, "actor", "no-reselect", d.ModelPurposeInput{ExpectedRevision: view.Revision, Purpose: purpose, Reference: &ref, Quote: "invalid"}, func(context.Context) error { return nil })
+		require.Error(t, err)
+	}
 
 	store.put(d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, d.Payload{SharedModels: &d.SharedModelSelection{
 		SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Text: ref, TextModel: "historical-default", TextChannelName: "Old channel",
