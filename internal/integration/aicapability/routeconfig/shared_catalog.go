@@ -44,7 +44,14 @@ func (c *SharedCatalog) PurposeAllowed(_ string, p string) bool {
 }
 func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 	var ops []aicapability.Operation
-	if c == nil || c.Catalog == nil || c.PurposeEnabled == nil {
+	if c == nil || c.Catalog == nil {
+		return nil
+	}
+	commerceTest := c.Platform != nil && c.Platform.OwnedCommerceActionEnabled(org)
+	if c.PurposeEnabled == nil {
+		if commerceTest {
+			return []aicapability.Operation{aicapability.OperationCommerceGoalDecision}
+		}
 		return nil
 	}
 	for _, sc := range c.Catalog.Scopes(org) {
@@ -53,7 +60,7 @@ func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 			ops = append(ops, op)
 		}
 	}
-	if c.commerceDecisionEnabled(org) && !slices.Contains(ops, aicapability.OperationCommerceGoalDecision) {
+	if (c.commerceDecisionEnabled(org) || commerceTest) && !slices.Contains(ops, aicapability.OperationCommerceGoalDecision) {
 		ops = append(ops, aicapability.OperationCommerceGoalDecision)
 	}
 	if c.UsesTitleScope(org) && c.PurposeEnabled(org, aicapability.OperationProductAgentDecision) && !slices.Contains(ops, aicapability.OperationProductAgentDecision) {

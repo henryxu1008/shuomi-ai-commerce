@@ -13,7 +13,7 @@ import (
 
 func (m modelRoutePricingModule) ownedTextAllowed(ctx context.Context, id authidentity.AuthenticatedIdentity) bool {
 	a := m.services.PlatformChannels
-	return a != nil && a.Service != nil && id.EffectiveOrganizationID != "" && id.EffectiveOrganizationID == a.Service.OwnedTextOrganization() && id.TenantID == id.EffectiveOrganizationID && a.ProjectID == a.Service.ProjectID && m.providerAllowed(ctx, id, false) && authz.AllowedOrganization(ctx, m.authorizer, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchChannelsManage)
+	return a != nil && a.Service != nil && id.EffectiveOrganizationID != "" && (id.EffectiveOrganizationID == a.Service.OwnedTextOrganization() || a.Service.OwnedCommerceActionEnabled(id.EffectiveOrganizationID)) && id.TenantID == id.EffectiveOrganizationID && a.ProjectID == a.Service.ProjectID && m.providerAllowed(ctx, id, false) && authz.AllowedOrganization(ctx, m.authorizer, id.UserID, id.EffectiveOrganizationID, id.Roles, authz.PermissionWorkbenchChannelsManage)
 }
 func (m modelRoutePricingModule) serveOwnedAccount(c *gin.Context, id authidentity.AuthenticatedIdentity, action string) {
 	if !m.ownedTextAllowed(c.Request.Context(), id) {

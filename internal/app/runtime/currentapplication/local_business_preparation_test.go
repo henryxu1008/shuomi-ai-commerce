@@ -76,6 +76,31 @@ func TestFreshLocalBusinessPreparationWithoutModelQualification(t *testing.T) {
 
 func ptrLocalBusinessDB(db DatabaseConfig) *DatabaseConfig { return &db }
 
+func TestOwnedCommerceActionConfigurationRequiresExistingOwnerWithoutExecution(t *testing.T) {
+	db := func(user string, max int) DatabaseConfig {
+		return DatabaseConfig{Host: "127.0.0.1", Port: 5433, Database: "product_agent", User: user, Password: "synthetic", MaxConnections: max}
+	}
+	c := &Config{Identity: IdentityConfig{ProjectID: "fixture-project"},
+		ProductAgent:       &ProductAgentConfig{Database: db("product_agent_runtime", 4)},
+		ModelRoutePricing:  &ModelRoutePricingConfig{Writer: ptrLocalBusinessDB(db("model_route_config_writer", 2)), PlatformMaintainerOrganization: "fixture-maintainer", OwnedCommerceActionTests: true},
+		ChannelCredentials: &ChannelCredentialsConfig{ManagementWriter: ptrLocalBusinessDB(db("title_credential_writer", 2)), ProtectionKeyID: "fixture-v1", ProtectionKey: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))}}
+	_, err := c.modelRouteDefinitions()
+	require.Error(t, err, "management-only preparation cannot read the credential")
+	c.ChannelCredentials.Reader = db("ai_channel_secret_reader", 2)
+	defs, err := c.modelRouteDefinitions()
+	require.NoError(t, err)
+	require.Empty(t, defs, "the test owner does not require or produce a model execution definition")
+	require.False(t, c.needsChannelSecrets(), "ordinary execution is not enabled by the test owner")
+	require.True(t, c.hasOwnedCommerceActionTests())
+	c.ChannelCredentials.Reader.User = "product_agent_runtime"
+	_, err = c.modelRouteDefinitions()
+	require.Error(t, err)
+	c.ChannelCredentials.Reader = db("ai_channel_secret_reader", 2)
+	c.Identity.ProjectID = ""
+	_, err = c.modelRouteDefinitions()
+	require.Error(t, err)
+}
+
 func nativeModelOwnerFixture(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())

@@ -27,11 +27,10 @@ const platformModelDraftView=z.strictObject({
 const context = {organizationId: routeFact};
 export const bailianDirectoryMaxPage=100;
 const bailianDirectoryPage=z.number().int().min(1).max(bailianDirectoryMaxPage);
-export const platformTextDirectoryInput=providerInput.extend({page:bailianDirectoryPage.optional()});
+export const platformTextDirectoryInput=providerInput.extend({page:bailianDirectoryPage.optional(),ability:z.literal("commerce-action-v1").optional()}).refine(v=>!v.ability||v.page===undefined);
 const textCurrency=z.enum(["USD","CNY"]);
 const textProvider=z.strictObject({currency:textCurrency,maxCostMicros:z.number().int().positive()});
 export const mediaAbility=z.enum(["vision","generation","editing"]);
-export type MediaAbility=z.infer<typeof mediaAbility>;
 export const modelAbilities=z.array(z.union([z.literal("text"),mediaAbility])).max(4).refine(types=>new Set(types).size===types.length);
 const catalogRate=officialRates.pick({inputText:true,outputText:true,cachedInputText:true}).partial({cachedInputText:true}).extend({currency:textCurrency});
 const tokenRate=z.number().int().positive();

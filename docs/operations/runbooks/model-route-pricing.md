@@ -173,3 +173,11 @@ Gemini 的可信 ModelProfile.ThinkingMode 必须显式为 low、minimal 或 bud
 沿[公用多图拒单恢复设计](../../architecture/domains/ai/grsai-platform-vision-rejection-recovery.md)，使用同一私密配置和 `inspect/resolve` 入口。在配置增加 `kind: grsai-public-image-planning-rejected-unbilled-v1`、原 `actorId` 与 `taskId`。证据使用明确的 400 拒单及与原凭据版本绑定的逐笔零用量、零扣费记录。额外的 `evidence.grsaiVision` 记录原响应时间、传输证据摘要、原凭据引用及已核实的证据状态。只有一个匹配项且同一次交接、不可变证据和金额指纹均齐全，才允许结清。配置和证明中只保存摘要及原引用，凭据正文和图片不进入该命令。
 
 核对原预留的结算凭证显示消费零点、原冻结点数全数退回后，图片任务才显示「继续检查原图」。由原登录主体在原任务发起一次，过期时在同一次操作内记录新的限定有效期。刷新或查询只读。后继有且只有一个保留的调用编号，按原权限、来源、余额和渠道发布工作。若原拒单证据仍有歧义、没有看到零点结算或后继结果未确定，当前任务留待核实。
+
+### 企业自有模型：经营动作协议（独立于普通回复测试）
+
+- `modelRoutePricing.ownedCommerceActionTests` 只在已具备原模型管理 owner、独立受限 `ai_channel_secret_reader` 和原测试占用/回执账本的应用中开启。使用当前真实 IAM 项目与企业成员权限，所有企业自有 OpenAI 官方已登记型号复用同一入口；不配置固定企业、型号或新业务执行定义。现有管理准备态的 native 私有凭据包不含 reader，不能仅把此开关设为 true；正式 Compose 安装/升级须另行提供既有受限 reader 和账本准备，不在本次自动改造旧卷。
+- 企业在现有模型配置页选已登记型号，点“测试经营动作协议”。先按官方价格核定一次合成测试，输入计数一次，最多一次严格 Responses 动作回复；不调用业务工具、不上传商品或扣平台点数，但供应商实际用量可能计费。保留原确认、短报价、幂等回执、已知用量结算与未知不重发。普通“回复 OK”测试不能替代此证据；HTTP 200 的不合规动作同样失败。
+- 成功仅证明当前连接、注册/凭据和型号版本、厂商快照、严格动作 schema、使用量映射及原回执；密钥轮换、最新失败或未知、证据超过 24 小时均不再证明当前能力。经营用途显示“协议已核实、容量待核实”，未提供真实容量时不能选用，不能读取执行密钥或启动任务。
+- 后续容量应复用 [官方输入计数](https://developers.openai.com/api/docs/guides/token-counting)、[同参 Count API（含严格 text.format）](https://developers.openai.com/api/reference/resources/responses/subresources/input_tokens/methods/count)、[Responses 输出含推理的上限](https://developers.openai.com/api/reference/resources/responses/methods/create) 与 [官方具体型号的 context window/max output](https://developers.openai.com/api/docs/models)，按准确模型快照与实际完整输入核定。当前价格档位上限不是模型容量；一次短回复也不能证明任意上下文容量。本阶段未实现运行时容量核定、项目数据外发授权或平台付款风险 owner。
+- 新旧 owner 同时存在时分别核验：原目录、普通测试与媒体能力仍受原窗口及权限限制；经营动作配置使用同一目录按钮发出明确的新 owner 意图，不借用旧窗口。只有官方型号页明确写出的当前快照（包括明确写出同名的情况）才可用于严格测试；缺省别名、错误远端快照都不能生成证明，普通计价回退仍不变。

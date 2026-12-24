@@ -17,6 +17,11 @@ const (
 	OwnedTextTestVersion                       = "enterprise-text-reply-test-v1"
 	OperationOwnedTextVerification  Operation  = "enterprise_text_verification"
 	CapabilityOwnedTextVerification Capability = "enterprise.text_verification"
+	// This is a model protocol test, not a business task or a capacity grant.
+	CommerceActionTestAbility     = "commerce-action-v1"
+	OwnedCommerceActionTestPolicy = "enterprise-commerce-action-test-v1"
+	CommerceActionTestInput       = 2048
+	CommerceActionTestOutput      = 256
 )
 
 // OwnedTextTestEvidence is never a platform offer or an enterprise tariff.
@@ -70,6 +75,10 @@ func TestAbilityLimit(provider, model, ability string) int64 {
 		return TextTestLimit(provider, model)
 	case "vision":
 		return TextTestLimit(provider, "")
+	case CommerceActionTestAbility:
+		if provider == "openai" {
+			return TextTestLimit(provider, "")
+		}
 	case "generation", "editing":
 		return 10 * TextTestLimit(provider, "")
 	}
@@ -122,7 +131,7 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 	}
 	q := f.PlatformVerification.TextTest
 	switch q.Ability {
-	case "", "vision":
+	case "", "vision", CommerceActionTestAbility:
 		if q.ImageMicros != 0 || *f.BillableUsage != (BillableModelUsage{MappingVersion: ReferenceTextTotalsV1, Complete: true, InputText: int64(f.PromptTokens), OutputText: int64(f.CompletionTokens)}) {
 			return 0, false
 		}

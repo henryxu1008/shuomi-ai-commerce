@@ -65,6 +65,20 @@ func TestEnterpriseOpenAIScope(t *testing.T) {
 	}
 }
 
+func TestOpenAIExactSnapshotEvidenceDoesNotChangeOrdinaryRateFallback(t *testing.T) {
+	const model = "gpt-5.4-mini"
+	missing := strings.Replace(openAIDetailFixture, "- Default snapshot: `gpt-5.4-mini-2026-03-17`\n", "", 1)
+	same := strings.Replace(openAIDetailFixture, "- Default snapshot: `gpt-5.4-mini-2026-03-17`", "- Default snapshot: `gpt-5.4-mini`", 1)
+	implicit := fixtureRate(t, "openai", model, openAIStandardFixture, missing)
+	explicit := fixtureRate(t, "openai", model, openAIStandardFixture, same)
+	dated := fixtureRate(t, "openai", model, openAIStandardFixture, openAIDetailFixture)
+	require.Equal(t, implicit.Price, explicit.Price)
+	require.Empty(t, implicit.ConfirmedSnapshot)
+	require.Equal(t, model, explicit.ConfirmedSnapshot)
+	require.Equal(t, model+"-2026-03-17", dated.ConfirmedSnapshot)
+	require.Equal(t, implicit.EnterpriseMaxInput, explicit.EnterpriseMaxInput)
+}
+
 func TestNoEnterprisePriceOnDetailFailure(t *testing.T) {
 	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() == openAIURL {

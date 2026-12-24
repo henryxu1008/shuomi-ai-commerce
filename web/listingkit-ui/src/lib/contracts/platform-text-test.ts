@@ -3,14 +3,16 @@ import {routeFact} from "./model-route-pricing";
 import {miniInput,miniKey,miniReply} from "./platform-fixed-mini";
 import {mediaAbility,platformTextModelId} from "./platform-model-channels";
 
-export const textTestInput=miniInput.extend({model:platformTextModelId,ability:mediaAbility.optional()});
+const testAbility=z.union([mediaAbility,z.literal("commerce-action-v1")]);
+export type TestAbility=z.infer<typeof testAbility>;
+export const textTestInput=miniInput.extend({model:platformTextModelId,ability:testAbility.optional()});
 const {connectionId,credentialRevision,usage,response,reason}=miniReply.shape.result.shape;
 const offer=z.strictObject({
  id:textTestInput.shape.offerId,modelVersion:routeFact,quoteToken:textTestInput.shape.quoteToken,quoteExpires:z.iso.datetime({offset:true}),
 });
 const refused=new Set(["probe_authentication","probe_permission","probe_model_not_accessible","probe_invalid_request","probe_rate_limit","probe_quota"]);
 const result=z.strictObject({
- ability:mediaAbility.optional(),images:z.literal(1).optional(),
+ ability:testAbility.optional(),images:z.literal(1).optional(),
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
  status:z.enum(["ready","verified","failed","unknown","unavailable"]),
  reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded","probe_image_budget_exceeded","image-spend-stopped"])).optional(),
@@ -39,6 +41,6 @@ export type TextTestResult=z.infer<typeof result>;
 export function textTestSearch(params:URLSearchParams){
  const offerKey=params.get("offerKey"),requestKey=params.get("requestKey");
  const ability=params.get("ability");
- return (ability===null?params.size===2:mediaAbility.safeParse(ability).success&&params.size===3)&&platformTextModelId.safeParse(params.get("model")).success&&
+ return (ability===null?params.size===2:testAbility.safeParse(ability).success&&params.size===3)&&platformTextModelId.safeParse(params.get("model")).success&&
   (offerKey===null)!==(requestKey===null)&&miniKey.safeParse(offerKey??requestKey).success;
 }

@@ -26,6 +26,7 @@ const (
 type Observation struct {
 	Preset ai.PresetImage `json:"presetImage,omitzero"`
 	Price
+	ConfirmedSnapshot    string         `json:"-"`                     // explicit vendor model-page snapshot; ordinary rate fallback remains unchanged.
 	ImageMicros          int64          `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
 	ImageTokens          ImageTokenRate `json:"-"`
 	ImageCandidate       bool           `json:"-"` // Public image model, never a text offer.
@@ -42,10 +43,11 @@ const untieredInputLimit int64 = 1_000_000_000
 // Keep a tentative parser result private until the entire observation
 // (including the model page and the final authorization check) is valid.
 type priceScope struct {
-	modalities openAIModalities
-	maxInput   int64
-	sharedMode bool
-	vision     bool
+	modalities        openAIModalities
+	confirmedSnapshot string
+	maxInput          int64
+	sharedMode        bool
+	vision            bool
 }
 
 type book struct {
@@ -244,6 +246,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		r.Detail = sha256.Sum256(detail)
 		b.invalidateOpenAI(row.Model, r.Detail)
 		r.Price, ok = scope.verifyOpenAI(row, detail, model)
+		r.ConfirmedSnapshot = scope.confirmedSnapshot
 	} else if image {
 		if amount := bailianImages(doc)[model]; amount > 0 {
 			r.Price = Price{Provider: provider, Model: model}

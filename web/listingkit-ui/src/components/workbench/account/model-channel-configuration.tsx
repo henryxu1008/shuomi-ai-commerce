@@ -95,6 +95,7 @@ const explanation:Record<string,string>={
  CHANNEL_DISABLED:"当前渠道已停用，请切换。",
  MODEL_BINDING_DISABLED:"当前型号已停用，请切换。",
  MODEL_EVIDENCE_MISSING:"该型号的调用和用量还未核实，请联系平台管理员。",
+ MODEL_CAPACITY_MISSING:"已核实经营动作协议；尚未核实模型的安全输入输出容量，暂不可选。",
  OPEN_CONSUMER_MISSING:"此渠道暂不支持该用途，请选择其他可用型号。",
  COST_BOUND_MISSING:"此型号无法在当前费用上限内使用，请选择其他可用型号。",
  POINT_BUDGET_MISSING:"此型号缺少适用的点数额度，请联系平台管理员。",

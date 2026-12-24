@@ -4,13 +4,13 @@ import {useEffect,useId,useLayoutEffect,useRef,useState} from "react";
 import {TestTube2} from "lucide-react";
 import {Button} from "@/components/ui/button";
 import {modelRouteRequest,ModelRouteError,type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {abilityLabels,imageSpendStopped} from "@/lib/contracts/model-abilities";
-import type {MediaAbility} from "@/lib/contracts/platform-model-channels";
+import {abilityLabels as mediaLabels,imageSpendStopped} from "@/lib/contracts/model-abilities";
 import {miniKey} from "@/lib/contracts/platform-fixed-mini";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
-import {textTestReply,type TextTestResult} from "@/lib/contracts/platform-text-test";
+import {textTestReply,type TextTestResult,type TestAbility} from "@/lib/contracts/platform-text-test";
 import {miniReasons,useStoredTestKey} from "./platform-fixed-mini-test";
 import css from "./platform-provider-detail.module.css";
+const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议"} as const;
 
 const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
  ...miniReasons,
@@ -59,7 +59,7 @@ const priceNotice={
 function describe(result:TextTestResult){
  const mediaCauses={
   "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
-  probe_reply_unverified:result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
+  probe_reply_unverified:result.ability==="commerce-action-v1"?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
  };
  const cause=result.reason&&({...causes,...(result.ability?mediaCauses:{})})[result.reason];
  if(result.status==="unknown")return (cause??"")+pending;
@@ -72,7 +72,7 @@ function describe(result:TextTestResult){
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
 }
-function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notice:string;ability?:MediaAbility;terms:string;disabled:boolean;start:()=>void}){
+function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notice:string;ability?:TestAbility;terms:string;disabled:boolean;start:()=>void}){
  const details=useId(),until=Date.parse(after);
  const [ready,setReady]=useState(()=>Date.now()>=until);
  useEffect(()=>{
@@ -90,7 +90,7 @@ function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notic
  </>;
 }
 type Props={
- owner?:"enterprise"|"platform";ability?:MediaAbility;
+ owner?:"enterprise"|"platform";ability?:TestAbility;
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
  disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
 };

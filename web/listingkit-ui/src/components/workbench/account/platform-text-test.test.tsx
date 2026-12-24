@@ -73,7 +73,7 @@ it("limits a new test time to original receipts with a confirmed refusal or an u
  const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
  expect(accepts({})).toBe(true);
  expect(textTestReply.safeParse({...imageScope,result:receipt}).success).toBe(false);
- for(const ability of [undefined,"vision","generation","editing"]){
+ for(const ability of [undefined,"vision","generation","editing","commerce-action-v1"]){
   expect(accepts({ability})).toBe(true);
   expect(accepts({ability,reason:"probe_provider_error"})).toBe(true);
   for(const reason of ["probe_authentication","probe_permission","probe_model_not_accessible","probe_invalid_request","probe_rate_limit","probe_quota"]){
@@ -85,6 +85,64 @@ it("limits a new test time to original receipts with a confirmed refusal or an u
   {status:"failed",reason:"probe_usage_bound_exceeded"},{status:"failed",reason:"probe_image_budget_exceeded",ability:"editing"},
   {status:"failed",reason:"probe_reply_unverified"},{status:"failed",reason:"probe_provider_error"},
   {usage:{input:2,output:1,total:3}},{newTestAfter:"soon"}])expect(accepts(invalid)).toBe(false);
+});
+
+it("uses the existing enterprise test for strict commerce actions, not the ordinary reply or a ready purpose",async()=>{
+ const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
+ const ability="commerce-action-v1",target={...t.target,ability};
+ t.quote.mockImplementation(async()=>t.reply({...target,status:"ready",offer:t.offer}));
+ t.post.mockImplementation(async(key:string)=>t.reply({...t.result,ability},key));
+ const connection={...t.row.connection,organizationId:scope.organizationId,
+  registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ const refresh=vi.fn(async()=>true);
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
+  disabled={false} canSelect refresh={refresh} register={vi.fn()}/></QueryClientProvider>);
+ const test=await screen.findByRole("button",{name:/测试经营动作协议/});
+ expect(test).toHaveAccessibleDescription(/固定合成测试.*不执行任何业务工具/);
+ expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+ await t.user.click(test);
+ expect(await screen.findByText(/测试成功/)).toBeVisible();
+ expect(t.calls).toHaveLength(2);expect(t.calls[1].body).toMatchObject({ability});
+ expect(t.fetch.mock.calls.every(([url])=>url.includes("/managed-channels/"))).toBe(true);
+ expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
+ expect(refresh).toHaveBeenCalledTimes(1);
+ const ordinaryFetch=t.fetch.getMockImplementation()!;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(url.endsWith("/text-directory"))return Response.json({organizationId:scope.organizationId,actorId:scope.userId,memberId:member,connectionId,expectedRevision:credentialRevision,result:{status:"listed",checkedAt:new Date().toISOString(),models:[{model:"future-next-business-model"}]}});
+  return ordinaryFetch(url,init);
+ });
+ await t.user.click(screen.getByRole("button",{name:"获取型号与参考价"}));
+ await waitFor(()=>expect(t.fetch.mock.calls.filter(([url])=>url.endsWith("/text-directory"))).toHaveLength(1));
+ const directoryCall=t.fetch.mock.calls.find(([url])=>url.endsWith("/text-directory"))!;
+ expect(JSON.parse(String(directoryCall[1]?.body))).toEqual({expectedMemberId:member,expectedRevision:credentialRevision,ability});
+ const scopeReply={organizationId:scope.organizationId,actorId:scope.userId,memberId:member,requestKey:crypto.randomUUID()};
+ expect(textTestReply.safeParse({...scopeReply,result:{...target,...t.result,ability,status:"failed",reason:"probe_reply_unverified"}}).success).toBe(true);
+ expect(textTestReply.safeParse({...scopeReply,result:{...target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after}}).success).toBe(true);
+});
+
+it("keeps the original reply test and shows a separate strict proof for the same authorized account",async()=>{
+ const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
+ const connection={...t.row.connection,organizationId:scope.organizationId,
+  registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ const row={model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,abilities:["text" as const]};
+ const view=(strict:boolean)=><QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,...(strict?{commerceActionTestEnabled:true as const}:{}),
+   models:[{...row,...(strict?{commerceActionVerified:true as const}:{})}]}}
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>;
+ const {rerender}=render(view(true));
+ expect(await screen.findByRole("button",{name:"测试经营动作协议"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+ expect(screen.getByText(/经营动作协议已核实；容量与执行资格仍待核实/)).toBeVisible();
+ expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
+ expect(t.calls).toHaveLength(0);
+ rerender(view(false));
+ expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
+ expect(screen.queryByText(/经营动作协议已核实/)).toBeNull();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+ expect(t.calls).toHaveLength(0);
 });
 
 it.each([

@@ -22,6 +22,7 @@ import (
 // they do not select a current route. No credentials or published rates live here.
 type ModelRoutePricingConfig struct {
 	CommerceDecisionEvidence              []qualified.CommerceDecisionEvidence `json:"commerceDecisionEvidence,omitempty"`
+	OwnedCommerceActionTests              bool                                 `json:"ownedCommerceActionTests,omitempty"`
 	TextTests                             *qualified.TextTestConfig            `json:"textTests,omitempty"`
 	FixedMiniPurposes                     *qualified.FixedMiniPurposes         `json:"fixedMiniPurposes,omitempty"`
 	fixedMini                             *qualified.FixedMiniActivation
@@ -45,6 +46,10 @@ type ModelRoutePricingConfig struct {
 	PlatformTextEvidence                  []qualified.PlatformTextEvidence                 `json:"platformTextEvidence,omitempty"`
 	OwnedImageEvidence                    []qualified.OwnedImageEvidence                   `json:"ownedImageEvidence,omitempty"`
 	AutomaticFX                           *AutomaticFXConfig                               `json:"automaticFX,omitempty"`
+}
+
+func (c *Config) hasOwnedCommerceActionTests() bool {
+	return c != nil && c.ModelRoutePricing != nil && c.ModelRoutePricing.OwnedCommerceActionTests
 }
 
 // These opt-ins are deployment configuration only, not a credential catalog
@@ -142,6 +147,9 @@ func (c *Config) modelRouteDefinitions() ([]qualified.Definition, error) {
 	}
 	if tests := m.TextTests; tests != nil && (!tests.Valid() || !c.channelManagementEnabled() || tests.Operator.Organization != m.PlatformMaintainerOrganization || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
 		return nil, errors.New("platform text tests require a valid rate card, account approval and managed credentials")
+	}
+	if c.hasOwnedCommerceActionTests() && (!c.channelManagementEnabled() || !credential.ValidID(m.PlatformMaintainerOrganization) || m.PlatformMaintainerOrganization == credential.PlatformOwner || !credential.ValidID(c.Identity.ProjectID) || c.ProductAgent == nil || c.validateChannelSecretReader() != nil) {
+		return nil, errors.New("enterprise commerce action tests require the existing model owner and bounded credential reader")
 	}
 	if tests := m.TextTests; tests != nil && tests.OwnedText {
 		if m.FixedMiniPurposes == nil || !m.FixedMiniPurposes.Valid() || m.EnterpriseBailianCatalogOrganization != "" && m.EnterpriseBailianCatalogOrganization != m.FixedMiniPurposes.OrganizationID {

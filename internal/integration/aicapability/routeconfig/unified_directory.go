@@ -51,12 +51,15 @@ type TextDirectoryResult struct {
 }
 
 func (s *PlatformChannels) TextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
-	return s.textDirectory(ctx, op, conn, rev, page, authorize, false)
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, false, false)
 }
 func (s *PlatformChannels) OwnedTextDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
-	return s.textDirectory(ctx, op, conn, rev, page, authorize, true)
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, true, false)
 }
-func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool, owned bool) (TextDirectoryResult, error) {
+func (s *PlatformChannels) OwnedCommerceActionDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool) (TextDirectoryResult, error) {
+	return s.textDirectory(ctx, op, conn, rev, page, authorize, true, true)
+}
+func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAITextProbeOperator, conn string, rev int64, page int, authorize func(context.Context) bool, owned, commerceOwned bool) (TextDirectoryResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	result := TextDirectoryResult{Status: "unavailable", Models: []DirectoryEntry{}, CheckedAt: time.Now().UTC()}
@@ -70,6 +73,9 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		tenant = op.Organization
 	}
 	allowed := func(c context.Context) bool {
+		if commerceOwned {
+			return owned && s.ownedCommerceTestActor(c, op, authorize)
+		}
 		if owned {
 			return s.ownedTestActor(c, op, authorize)
 		}
@@ -86,8 +92,14 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 	if e != nil || reg.ConnectionID != conn || reg.OrganizationID != tenant || reg.Revision <= 0 {
 		return result, credential.ErrConflict
 	}
+	if commerceOwned && reg.Template != credential.OfficialMiniTemplate {
+		return result, credential.ErrConflict
+	}
 	m, e := owner.Metadata.Metadata(ctx, tenant, conn)
 	currentAccount := func() bool {
+		if commerceOwned {
+			return s.commerceActionAccount(reg, m)
+		}
 		if owned {
 			return s.ownedAccount(reg, m, time.Now())
 		}
@@ -133,7 +145,9 @@ func (s *PlatformChannels) textDirectory(ctx context.Context, op PlatformOpenAIT
 		result.Status = "unsupported"
 	} else {
 		var secret credential.Secret
-		if owned {
+		if commerceOwned {
+			secret, e = p.resolveOwnedCommerceAction(ctx, m)
+		} else if owned {
 			secret, e = p.resolveOwned(ctx, m)
 		} else if bailian {
 			reader, ok := p.secrets.(PlatformBailianDirectorySecrets)

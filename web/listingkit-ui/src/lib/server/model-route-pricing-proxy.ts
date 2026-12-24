@@ -61,6 +61,7 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
  const textTest=textAccount&&parts[2]==="text-test";
  const diagnostic=textTest||textAccount&&family==="platform-channels"&&parts[2]==="openai-fixed-mini-diagnostic";
  const diagnosticInput=textTest?textTestInput:miniInput,diagnosticReply=textTest?textTestReply:miniReply;
+ if(textTest&&family!=="managed-channels"&&url.searchParams.get("ability")==="commerce-action-v1")return routeFailure(400,"INVALID");
  const testMember=diagnostic?request.headers.get("X-Expected-Member-ID"):null;
  if(textTest&&!write&&!hasTrustedSameOriginRecovery(request))return routeFailure(403,"FORBIDDEN");
  if(diagnostic&&(!routeFact.safeParse(testMember).success||(write?url.search!==""||!miniKey.safeParse(request.headers.get("Idempotency-Key")).success:
@@ -137,6 +138,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const payload=await readBoundedStrictJSON(request as unknown as Response,provider||bailianDirectory?1024:16*1024,controller.signal),parsed=(grantAbility?publishAbility:diagnostic?diagnosticInput:settingsDraft?saveModelSettingsDraft:provider?providerRequest:bailianDirectory?(enterpriseBailianDirectory?enterpriseBailianDirectoryInput:platformBailianDirectoryInput):openAIProbe?platformOpenAIProbeInput:publicSearch?.input??flow?.input??managed?.input??(modelQuery?modelQueryInput:fxControl?z.strictObject({}):credentials?credentialInput:platform?priceInput:routeInput)).safeParse(payload);if(!parsed.success)return routeFailure(400,"INVALID");
    if(settingsDraft&&!z.uuidv4().safeParse(request.headers.get("Idempotency-Key")).success)return routeFailure(400,"INVALID");
    if(diagnostic&&diagnosticInput.parse(parsed.data).expectedMemberId!==testMember)return routeFailure(400,"INVALID");
+   if(textTest&&family!=="managed-channels"&&"ability" in parsed.data&&parsed.data.ability==="commerce-action-v1")return routeFailure(400,"INVALID");
+   if(textDirectory&&family!=="managed-channels"&&"ability" in parsed.data&&parsed.data.ability==="commerce-action-v1")return routeFailure(400,"INVALID");
    if(textTest&&"ability" in parsed.data&&(parsed.data.ability==="generation"||parsed.data.ability==="editing")){
     clearTimeout(timer);timer=setTimeout(abort,115000);
    }
