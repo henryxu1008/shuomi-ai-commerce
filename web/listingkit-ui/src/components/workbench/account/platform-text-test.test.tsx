@@ -359,7 +359,7 @@ it("preserves a reference cost on a failed media result without a budget overrun
  const t=enterpriseOpenAI("account");
  Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
  const old=t.fetch.getMockImplementation()!;
- let stopped=false;
+ const stopped=false;
  t.fetch.mockImplementation(async(url,init={})=>{
   if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
   return Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:"NONE",text:false,
