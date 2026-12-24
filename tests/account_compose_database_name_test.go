@@ -86,7 +86,12 @@ func runAccountComposeDatabaseNameValidation(t *testing.T, sh, installer, name s
 	if err != nil {
 		t.Fatal(err)
 	}
+	tlsPolicy, err := filepath.Abs(filepath.Join(source, "ingress", "local-tls-extensions.cnf"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	contents := strings.NewReplacer(
+		"tls_extensions=/usr/local/lib/account-compose/local-tls-extensions.cnf", "tls_extensions="+shellQuote(tlsPolicy),
 		". /usr/local/lib/account-compose/deployment-origins.sh", ". "+shellQuote(originValidator),
 		"state=/state", "state="+shellQuote(filepath.Join(root, "state")),
 		". /usr/local/lib/account-compose/commercial-database-name.sh", ". "+shellQuote(validator),

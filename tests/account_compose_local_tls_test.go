@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -357,3 +360,116 @@ fi
 echo 'fixture stdout'
 echo 'fixture stderr' >&2
 `
+
+func TestAccountComposeFreshBootstrapStrictTLS(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil && runtime.GOOS == "windows" {
+		sh = `C:\Program Files\Git\bin\sh.exe`
+	}
+	if sh == "" || exec.Command(sh, "-c", "command -v openssl").Run() != nil {
+		t.Skip("fresh bootstrap TLS regression requires sh and OpenSSL 3")
+	}
+	source, err := filepath.Abs("../deployments/docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap, err := os.ReadFile(filepath.Join(source, "account", "bootstrap.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, err := os.ReadFile(filepath.Join(source, "Dockerfile.account-compose"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const installed = "/usr/local/lib/account-compose/local-tls-extensions.cnf"
+	if !strings.Contains(string(bootstrap), "tls_extensions="+installed) ||
+		!strings.Contains(string(dockerfile), "COPY deployments/docker/ingress/local-tls-extensions.cnf "+installed) {
+		t.Fatal("the normal bootstrap image must provide the same local certificate policy as maintenance")
+	}
+
+	// Exercise the exact fresh generation block, not a separately rendered
+	// test certificate recipe. All key/certificate writes go to this fixture.
+	s := strings.ReplaceAll(string(bootstrap), "\r\n", "\n")
+	start := strings.Index(s, "work=$(mktemp -d)\n")
+	if start < 0 {
+		t.Fatal("fresh certificate generation block unavailable")
+	}
+	stop := strings.Index(s[start:], `if [ "${ACCOUNT_STORAGE_CAPACITY_ENABLED:-}" = 1 ]`)
+	if stop < 0 {
+		t.Fatal("fresh completion boundary unavailable")
+	}
+	dir := t.TempDir()
+	root, server := filepath.Join(dir, "trusted"), filepath.Join(dir, "server")
+	for _, p := range []string{root, server} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := filepath.Join(source, "ingress", "local-tls-extensions.cnf")
+	fixture := "set -eu\numask 077\ntrusted_ca=" + shellQuote(filepath.ToSlash(root)) +
+		"\ntraefik_tls=" + shellQuote(filepath.ToSlash(server)) +
+		"\ntls_extensions=" + shellQuote(filepath.ToSlash(policy)) + "\n" + s[start:start+stop]
+	script := filepath.Join(dir, "fixture.sh")
+	if err := os.WriteFile(script, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	generate := exec.Command(sh, filepath.ToSlash(script))
+	if runtime.GOOS == "windows" {
+		// Git Bash converts Unix-looking OpenSSL subject names to Windows
+		// filesystem paths unless this exact argument prefix is excluded.
+		generate.Env = append(os.Environ(), "MSYS2_ARG_CONV_EXCL=/CN=")
+	}
+	if out, err := generate.CombinedOutput(); err != nil {
+		t.Fatalf("real fresh bootstrap certificate generation: %v\n%s", err, out)
+	}
+	ca, leaf := filepath.Join(root, "root-ca.pem"), filepath.Join(server, "localhost.crt")
+	readCert := func(p string) *x509.Certificate {
+		t.Helper()
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, _ := pem.Decode(raw)
+		if block == nil || block.Type != "CERTIFICATE" {
+			t.Fatal("certificate PEM unavailable")
+		}
+		c, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	rootCert, leafCert := readCert(ca), readCert(leaf)
+	if !rootCert.IsCA || !rootCert.BasicConstraintsValid ||
+		rootCert.KeyUsage != x509.KeyUsageCertSign|x509.KeyUsageCRLSign ||
+		leafCert.IsCA || !leafCert.BasicConstraintsValid ||
+		leafCert.KeyUsage != x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment ||
+		len(leafCert.ExtKeyUsage) != 1 || leafCert.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+		len(leafCert.DNSNames) != 1 || leafCert.DNSNames[0] != "localhost" || len(leafCert.IPAddresses) != 2 ||
+		rootCert.NotAfter.Sub(rootCert.NotBefore) != 365*24*time.Hour ||
+		leafCert.NotAfter.Sub(leafCert.NotBefore) != 365*24*time.Hour {
+		t.Fatal("local certificate role, loopback names or existing lifetime changed")
+	}
+	for _, tc := range []struct {
+		name, purpose, flag, value string
+		valid                      bool
+	}{
+		{"localhost", "sslserver", "-verify_hostname", "localhost", true},
+		{"IPv4 loopback", "sslserver", "-verify_ip", "127.0.0.1", true},
+		{"IPv6 loopback", "sslserver", "-verify_ip", "::1", true},
+		{"different hostname", "sslserver", "-verify_hostname", "unrelated.invalid", false},
+		{"different IP", "sslserver", "-verify_ip", "127.0.0.2", false},
+		{"wrong purpose", "sslclient", "-verify_hostname", "localhost", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Explicit test CA only; no machine/user trust installation, no TLS bypass.
+			args := []string{"-c", `exec openssl "$@"`, "verify",
+				"verify", "-x509_strict", "-no-CAfile", "-no-CApath", "-no-CAstore",
+				"-CAfile", filepath.ToSlash(ca), "-purpose", tc.purpose,
+				tc.flag, tc.value, filepath.ToSlash(leaf)}
+			if out, err := exec.Command(sh, args...).CombinedOutput(); (err == nil) != tc.valid {
+				t.Fatalf("strict verification = %v, want success %v: %s", err, tc.valid, out)
+			}
+		})
+	}
+}

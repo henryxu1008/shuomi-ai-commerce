@@ -32,6 +32,8 @@ if [ "$action" = init ]; then
   port=$3
   valid_port "$port" || die 'port must be a decimal value from 1 to 65535 without leading zeros'
   [ ! -e "$requested" ] && [ ! -L "$requested" ] || die 'init requires a new state path; existing state is never replaced'
+  tls_extensions=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/local-tls-extensions.cnf
+  [ -s "$tls_extensions" ] || die 'local TLS extension policy unavailable'
   mkdir -m 700 "$requested"
 else
   private_dir "$requested"
@@ -120,21 +122,10 @@ distinguished_name = req_dn
 prompt = no
 [req_dn]
 CN = localhost
-[ca_ext]
-basicConstraints = critical,CA:true,pathlen:0
-keyUsage = critical,keyCertSign,cRLSign
-subjectKeyIdentifier = hash
-authorityKeyIdentifier = keyid:always
 [crl_ext]
 authorityKeyIdentifier = keyid:always
-[server_ext]
-basicConstraints = critical,CA:false
-keyUsage = critical,digitalSignature,keyEncipherment
-extendedKeyUsage = serverAuth
-subjectKeyIdentifier = hash
-authorityKeyIdentifier = keyid:always
-subjectAltName = DNS:localhost,IP:127.0.0.1,IP:::1
 EOF
+    cat "$tls_extensions" >> "$state/openssl.cnf"
     printf 'crlDistributionPoints = URI:http://localhost:%s/.well-known/local-tls/root.crl\n' "$port" >> "$state/openssl.cnf"
     run req -config "$state/openssl.cnf" -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 -subj '/CN=Task Processor Local TLS CA' -extensions ca_ext -keyout "$state/private/root-ca.key" -out "$state/public/root-ca.pem"
     refresh_crl
