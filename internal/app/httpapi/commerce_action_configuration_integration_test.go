@@ -176,6 +176,20 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 	require.NoError(t, err)
 	actor := q.PlatformOpenAITextProbeOperator{Organization: "enterprise-fixture", Project: platform.ProjectID, Member: "fixture-member", Actor: "fixture-admin"}
+	// A fresh enterprise reaches the real purpose handler before registering
+	// any model. The empty response must not invent a disabled Mini candidate.
+	blank := newPurposeHTTPClient(t, service, &imagePurposeLiveResolver{})("GET", "/enterprise/model-purposes/options/"+string(ai.OperationCommerceGoalDecision), actor.Organization, "", "")
+	require.Equal(t, 200, blank.Code, blank.Body.String())
+	var blankPayload struct{ View d.ModelPurposeView }
+	require.NoError(t, json.Unmarshal(blank.Body.Bytes(), &blankPayload))
+	require.Empty(t, blankPayload.View.Options)
+	require.Len(t, blankPayload.View.Rows, 1)
+	require.Nil(t, blankPayload.View.Rows[0].Default)
+	require.Nil(t, blankPayload.View.Rows[0].Current)
+	require.Zero(t, secrets.reads.Load())
+	require.Zero(t, directory)
+	require.Zero(t, sends)
+	require.Zero(t, documentReads)
 	request := newOwnedTextHTTPClient(t, f, actor, true)
 	revoked := newOwnedTextHTTPClient(t, f, actor, false)
 	var registration struct{ Result cred.RegistrationResult }

@@ -504,6 +504,11 @@ func (s *PlatformChannels) resolve(ctx context.Context, org string, p d.Platform
 		return modelDefinitions{}, d.ErrUnavailable
 	}
 	result := modelDefinitions{billingMode: aicapability.ModelPlatformPoints, owner: credential.PlatformOwner, label: reg.Name, publication: version}
+	// The old published fixed binding genuinely refers to Mini, even while
+	// disabled or missing a consumer. Its identity is not a catalog suggestion.
+	if reg.Template == credential.OfficialMiniTemplate || reg.Template == credential.CompatibleMiniTemplate {
+		result.model = OpenAIQueryModel
+	}
 	if !m.Enabled || !m.KeyPresent {
 		result.reason = "CHANNEL_DISABLED"
 		return result, nil

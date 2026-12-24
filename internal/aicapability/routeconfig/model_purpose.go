@@ -504,7 +504,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		if !q.Ready {
 			// Listed accounts are already tenant-visible. Show why this model cannot be selected,
 			// without an executable quote or identity of a withdrawn publication.
-			if p == string(ai.OperationCommerceGoalDecision) && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
+			if p == string(ai.OperationCommerceGoalDecision) && !q.UnregisteredPlaceholder && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
 				option := textOption(q)
 				result.Options = append(result.Options, option)
 			}

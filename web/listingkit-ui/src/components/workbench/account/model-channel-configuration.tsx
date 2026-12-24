@@ -870,6 +870,7 @@ const generationHelp="请在「服务提供方」完成文生图能力验证（�
 const automaticGeneration="仅有一个可用的企业自有文生图模型时自动选用。平台模型需要明确指定。";
 function missingPurposeModel(row:PurposeRow) {
  if(row.purpose===generationDefault)return "请指定文生图模型。"+generationHelp;
+ if(row.purpose==="commerce.goal.decision")return "尚未配置经营用途型号，请先在提供方模型添加并核验。";
  if(row.purpose==="product.image.manual")return "尚无适用于图片编辑的企业默认模型";
  return "尚未设置企业"+purposeCategory[row.category]+"模型";
 }
@@ -878,6 +879,7 @@ function restoreLabel(row:PurposeRow) {
 }
 function purposePreview(row:PurposeRow,choice?:ModelOption|null) {
  if(row.purpose===generationDefault)return automaticGeneration;
+ if(row.purpose==="commerce.goal.decision"&&(choice===null||choice===undefined&&!row.specified)&&!row.default?.ready)return "当前没有合格的默认经营型号，经营用途尚未配置。";
  const owner="企业";
  if(choice===null||choice===undefined&&!row.specified) {
   return row.default?.ready?owner+"默认模型变更时，此用途会一起切换。":"当前"+owner+"默认模型暂不能用于这项业务。";
@@ -962,7 +964,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   const label=purposeLabel(item.purpose),current=item.current;
   const useChat=item.purpose===chatPlan&&sharedChat;
   const isDefault=item.purpose===generationDefault;
-  const mode=item.artworkNeedsConfirmation?"待确认":item.separateTitleSettings?"分别设置":item.specified?"单独指定":isDefault?(current?.ready?"自动选用":"未设置"):"跟随企业设置";
+  const mode=item.artworkNeedsConfirmation?"待确认":item.separateTitleSettings?"分别设置":item.specified?"单独指定":isDefault?(current?.ready?"自动选用":"未设置"):item.purpose==="commerce.goal.decision"&&!current?.ready?"待配置":"跟随企业设置";
   function open(element:HTMLButtonElement,restore=false){
    if(!view)return;
    trigger.current=element;command.clearFeedback();setChoice(restore?null:undefined);setSearch("");setEditing({purpose:item.purpose,revision:view.revision});
@@ -1066,13 +1068,13 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">新建计划时手动选择可用的编辑型号。</small>}
        </span>:row.purpose===generationDefault?<span>{row.specified?"清除指定":"自动选用"}
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">当前没有可自动选用的企业自有文生图模型。</small>}
-       </span>:<span>{"跟随企业设置"}{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<span className="block">尚无可用的默认模型</span>}
+       </span>:<span>{row.purpose==="commerce.goal.decision"&&!row.default?.ready?"不单独指定":"跟随企业设置"}{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<span className="block">尚无可用的默认模型</span>}
         {plainChat&&row.purpose===chatPlan&&row.default?.ready&&<small>{row.default.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}
-        {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??(row.purpose==="product.image.manual"?"跟随后若没有适用的默认模型，仍可在新建计划时手动选择。":"跟随后，此用途需先配置可用的企业默认模型。")}</small>}</span>}
+        {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??(row.purpose==="product.image.manual"?"跟随后若没有适用的默认模型，仍可在新建计划时手动选择。":row.purpose==="commerce.goal.decision"?"请先添加并核验经营用途型号，再回来选择。":"跟随后，此用途需先配置可用的企业默认模型。")}</small>}</span>}
       </label>
       <h3>{selectingDefault?"选择企业默认模型":"单独指定模型"}</h3>
       {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或{editDefault?"清除指定":restoreLabel(row)}。</p>}
-      {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可指定的企业自有图片编辑模型，请核对模型能力和渠道授权。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
+      {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可指定的企业自有图片编辑模型，请核对模型能力和渠道授权。":row.purpose==="commerce.goal.decision"?"暂无已登记的经营用途候选。请在提供方模型添加型号并完成核验。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
        <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
        <div className={styles.optionList}>
         {!visible.length&&<p role="status">未找到匹配的型号或渠道。</p>}
@@ -1830,7 +1832,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   <p role="alert">当前账号无法添加平台渠道。</p><Button variant="outline" onClick={backToProviderList}>返回渠道列表</Button>
  </Card>:<AddProvider
   selectedProvider={providerRoute?{template:route?.step==="setup"?route.template:undefined,set:template=>providerRoute.go(template?{step:"setup",template}:{step:"add"})}:undefined}
-  options={{platform:true,openAIText:list.data.openAIResponsesRegistration,grsaiText:list.data.grsaiResponsesRegistration,bailian:list.data.bailianResponsesRegistration,presets:list.data.presetRegistrationTemplates,setup:list.data.platformTextSetupTemplates,
+  options={{platform:true,grsaiText:list.data.grsaiResponsesRegistration,bailian:list.data.bailianResponsesRegistration,presets:list.data.presetRegistrationTemplates,setup:list.data.platformTextSetupTemplates,
    grsaiImage:list.data.platformGRSaiImageRegistration,searchHref:braveStatus.data&&!braveStatus.isError?braveHref:undefined}}
   feedback={commandFeedback} busy={command.busy} disabled={cannotSubmit||list.isFetching||!member}
   onSave={input=>{

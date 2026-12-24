@@ -2107,3 +2107,21 @@ it("saves a documented commerce-only model with an explicit not-yet-enabled task
  expect(await screen.findByText(/模型可配置.*经营任务尚未启用/)).toBeVisible();
  client.clear();
 });
+
+
+it("shows no phantom default or candidate for an empty enterprise commerce purpose",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
+ const fetch=vi.fn(async(_url:string,_init?:RequestInit)=>Response.json({organizationId:scope.organizationId,view:{revision:"NONE",rows:[{purpose,category:"text",specified:false}],options:[]}}));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ const settings=await screen.findByRole("button",{name:"设置经营任务"});expect(settings).toHaveTextContent("待配置");
+ expect(screen.getByText(/尚未配置经营用途型号/)).toBeVisible();
+ await user.click(settings);
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByText(/暂无已登记的经营用途候选/)).toBeVisible();
+ expect(dialog.getAllByRole("radio")).toHaveLength(1);
+ expect(dialog.getByRole("radio",{name:/不单独指定/})).toBeChecked();
+ expect(dialog.queryByText(/gpt-5\.4-mini/i)).toBeNull();
+ expect(fetch.mock.calls.filter(([,init])=>(init as RequestInit|undefined)?.method==="POST")).toHaveLength(0);
+ client.clear();
+});

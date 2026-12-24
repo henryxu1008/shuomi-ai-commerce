@@ -20,5 +20,5 @@ export function ResearchHomepage({ center, mode = "active", initialSearch = "" }
   const root = researchWorkflow(center).root;
   const location = researchLocation(root, new URLSearchParams({ mode, search: initialSearch }));
   const steps = center === "research" ? ["projects", "sources", "summary"] : ["candidates", "analysis", "transfer"];
-  return <PrimaryIntroduction kind={center} available={available} notice={notice} entryHrefs={steps.map(step => researchNavigationHref(`${root}?step=${step}`, location))} actions={<Button asChild variant="outline"><Link href="/workbench/agents/market">返回智能体市场</Link></Button>} />;
+  return <PrimaryIntroduction kind={center} available={available} notice={notice} entryHrefs={steps.map(step => researchNavigationHref(`${root}?step=${step}`, location))} actions={<Button asChild variant="outline"><Link href="/workbench">返回工作台</Link></Button>} />;
 }

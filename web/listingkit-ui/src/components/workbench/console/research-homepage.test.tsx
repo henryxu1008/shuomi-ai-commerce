@@ -59,7 +59,8 @@ it("keeps the workflow introduction with inactive entries when research is not i
   fixture.context.marketResearchAvailable = false;
   render(await ResearchPage({ searchParams: Promise.resolve({}) }));
   expect(screen.getByRole("heading", { name: "市场调研业务流程" })).toBeVisible();
-  expect(screen.getByRole("link", {name: "返回智能体市场"})).toHaveAttribute("href", "/workbench/agents/market");
+  expect(screen.getByRole("link", {name: "返回工作台"})).toHaveAttribute("href", "/workbench");
+  expect(screen.queryByRole("link", {name: "返回智能体市场"})).toBeNull();
   expect(screen.queryByRole("link", {name: /开始调研/})).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("当前暂未开放调研与选品功能");
   expect(fixture.project).not.toHaveBeenCalled();
@@ -80,4 +81,15 @@ it("removes the previous enterprise entry links while organization context is sw
   view.rerender(await SelectionPage({ searchParams: Promise.resolve({}) }));
   expect(screen.queryAllByRole("link")).toHaveLength(0);
   expect(screen.queryByRole("heading", { name: "智能选品业务流程" })).not.toBeInTheDocument();
+});
+
+
+it("explains the shared goal-to-evidence-to-candidate workflow without claiming real external research",async()=>{
+ render(await ResearchPage({searchParams:Promise.resolve({})}));
+ expect(screen.getByText("经营目标 → 可核对的证据 → 候选范围 → 深入比较")).toBeVisible();
+ expect(screen.getByText("2–5件是每次深比较窗口，不是整个候选范围的上限")).toBeVisible();
+ expect(screen.getByText(/不代表已进行实时全市场调研/)).toBeVisible();
+ expect(screen.getByRole("link",{name:"返回工作台"})).toHaveAttribute("href","/workbench");
+ expect(screen.queryByRole("link",{name:"返回智能体市场"})).toBeNull();
+ expect(fixture.project).not.toHaveBeenCalled();
 });

@@ -53,21 +53,22 @@ test("platform account list and add catalog preserve interaction at desktop and 
  await page.setViewportSize({width:1440,height:900});
  await page.getByRole("button",{name:"添加平台渠道"}).click();
  const search=page.getByRole("searchbox",{name:"搜索提供方"}), filters=page.getByRole("group",{name:"按公开能力筛选"});
- const mini=page.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
- await expect(mini).toBeVisible();await screenshot("add-1440");
+ const officialProvider=page.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
+ await expect(officialProvider).toBeVisible();await screenshot("add-1440");
  await page.setViewportSize({width:1510,height:686});await screenshot("add-1510");
  await page.setViewportSize({width:390,height:844});await screenshot("add-390");await screenshot("add-full-390",true);
  if(!baseline){
   await expect(page.getByRole("link",{name:"返回平台模型与服务"})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"返回提供方账号"})).toHaveCount(1);
-  const capabilities=await mini.locator("[data-provider-capability]").allTextContents();
+  await expect(page.getByRole("button",{name:/^OpenAI 官方/})).toHaveCount(1);
+  const capabilities=await officialProvider.locator("[data-provider-capability]").allTextContents();
   expect(capabilities).toHaveLength(11);
   await filters.getByRole("button",{name:"联网搜索"}).click();
   await search.fill("OpenAI");await expect(page.getByText("没有匹配的提供方")).toBeVisible();
-  await page.getByRole("button",{name:"清空筛选"}).click();await expect(mini).toBeVisible();
-  await mini.focus();await page.keyboard.press("Enter");await expect(page.getByLabel("服务密钥")).toHaveValue("");
+  await page.getByRole("button",{name:"清空筛选"}).click();await expect(officialProvider).toBeVisible();
+  await officialProvider.focus();await page.keyboard.press("Enter");await expect(page).toHaveURL(/providerType=openai-official/);await expect(page.getByLabel("服务密钥")).toHaveValue("");
   await expect(page.getByRole("button",{name:"重新选择提供方"})).toBeVisible();await screenshot("setup-390");
-  await page.getByRole("button",{name:"重新选择提供方"}).click();await expect(mini).toBeVisible();
+  await page.getByRole("button",{name:"重新选择提供方"}).click();await expect(officialProvider).toBeVisible();
   await page.getByRole("button",{name:"显示主题"}).click();await page.getByLabel("明暗模式").selectOption("dark");await page.keyboard.press("Escape");
   await expect(page.locator("html")).toHaveClass(/dark/);await screenshot("add-dark-390");
   await page.getByRole("button",{name:"返回提供方账号"}).click();await expect(official).toBeVisible();await screenshot("accounts-dark-390");

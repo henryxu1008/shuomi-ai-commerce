@@ -909,7 +909,7 @@ test("shares a responsive canvas and title panel across workbench overviews", as
       expect(href.searchParams.get("step")).toBe(target.step);
       expect(href.searchParams.get("mode")).toBe("archived");
       expect(href.searchParams.get("search")).toBe("sample");
-      await expect(headingPanel.getByRole("link", { name: "返回智能体市场" })).toHaveAttribute("href", "/workbench/agents/market");
+      await expect(headingPanel.getByRole("link", { name: "返回工作台" })).toHaveAttribute("href", "/workbench");
     }
     for (const screen of screens) {
       await page.setViewportSize({ width: screen.width, height: 900 });
