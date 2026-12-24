@@ -58,7 +58,9 @@ function matchesCapability(types:readonly string[],filter:CapabilityFilter){
 
 function catalog(options:Capabilities):Provider[] {
  const rows:Provider[]=[
-  {brand:"openai",name:"OpenAI 官方",defaultName:"OpenAI 官方",description:"使用官方账号，从目录添加型号，按能力查看参考价和测试。",tags:["文本模型","看图分析","商品生图"],template:"openai-mini-v1"},
+  // Preserve the existing known model search term. It is not a model
+  // registration, capability verification, or permission to execute.
+  {brand:"openai",name:"OpenAI 官方",defaultName:"OpenAI 官方",description:"使用官方账号，从目录添加型号，按能力查看参考价和测试。",tags:["文本模型","看图分析","商品生图"],models:[openAIQueryModel],template:"openai-mini-v1"},
   {brand:"compatible",name:"OpenAI 兼容接口",description:"通过已获准的兼容服务地址接入",tags:["自定义"],models:[openAIQueryModel],template:"openai-compatible-mini-v1"},
  ];
  if(options.platform){

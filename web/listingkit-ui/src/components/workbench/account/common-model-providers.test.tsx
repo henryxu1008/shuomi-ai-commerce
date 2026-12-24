@@ -98,8 +98,10 @@ it("shows every OpenAI public capability in the compact platform catalog without
 it.each([true,false])("uses a generic official account and explains compatible registration according to owner (%s)",async platform=>{
  const user=userEvent.setup(),events=callbacks();
  render(<AddProvider options={platform?{platform:true}:{organization:"验收企业"}} disabled={false} busy={false} feedback={null} {...events}/>);
+ await user.type(screen.getByRole("searchbox",{name:"搜索提供方"}),"GPT-5.4");
  const card=screen.getByRole("button",{name:/^OpenAI 官方 使用官方账号/});
- expect(card).not.toHaveTextContent(/mini|仅支持/i);
+ expect(screen.getAllByRole("button",{name:/^OpenAI 官方/})).toHaveLength(1);
+ expect(card).not.toHaveTextContent(/mini|Sol|GPT-6\.2|仅支持/i);
  await user.click(screen.getByRole("button",{name:/OpenAI 兼容接口/}));
  expect(screen.queryByText(/当前仅支持/)).not.toBeInTheDocument();
  if(platform)expect(screen.getByText(/平台兼容账号.*已核准/)).toBeVisible();
