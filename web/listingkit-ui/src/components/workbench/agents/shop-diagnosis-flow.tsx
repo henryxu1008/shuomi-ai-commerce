@@ -528,13 +528,15 @@ export function ShopDiagnosisFlow({
           <p className="break-all">{saved.input.goalSummary}</p>
           <p>
             周期 {saved.input.startDate} 至 {saved.input.endDate} · 准备权限版本 {saved.prepared.modeRevision} · 当前模式{" "}
-            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"} ·
+            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"}
+          </p>
+          {!busy&&decision?.kind==="start"&&decision.key===saved.prepared.requestKey&&decision.contextId===saved.prepared.contextId&&<p>
             单次调用最多{" "}
             {(saved.prepared.maximumCallCostMicros / 1000000).toFixed(6)}{" "}
             {saved.prepared.currency} · 本次总预算最多{" "}
             {(saved.prepared.maximumCostMicros / 1000000).toFixed(6)}{" "}
             {saved.prepared.currency}
-          </p>
+          </p>}
           <p>
             建议保存在原运行历史，所有模式均只提供建议，不修改店铺、财务或商品。
           </p>
@@ -590,7 +592,7 @@ export function ShopDiagnosisFlow({
               <p>周期 {waiting.body.startDate} 至 {waiting.body.endDate} · 准备权限版本 {waiting.body.expectedModeRevision}</p>
               <p className="break-all">原诊断目标 {waiting.body.goalSummary}</p>
             </> : <p>暂时无法核实原店铺的读取权限。</p>}
-            <p>准备结果尚未确认。重试会按原内容再次提交准备，不会启动分析或产生模型费用。</p>
+            <p>准备结果尚未确认。重试会按原内容再次提交准备，不会启动分析。</p>
             {currentMode && waiting.body.expectedModeRevision !== currentMode.revision &&
               <p>权限模式已变化，请放弃本页准备后重新选择。</p>}
           </> : <>
@@ -603,7 +605,7 @@ export function ShopDiagnosisFlow({
               {resumeShop ? <p className="break-all">继续原运行的第 {decision.body.revision} 版，原目标 {decision.body.feedback}</p> :
                 <p>暂时无法核实原店铺和周期，只能查询原运行。</p>}
             </>}
-            <p>核实只查询原运行。重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>
+            {!busy&&<p>核实只查询原运行。重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>}
             <Button disabled={busy} onClick={() => void verify()}>
               核实原请求
             </Button>
@@ -646,13 +648,8 @@ export function ShopDiagnosisFlow({
             {executionModeLabels[run.data.executionMode]}
           </p>
           {run.data.stopReason ? <p>停止原因：{run.data.stopReason}</p> : null}
-          {run.data.usageStatus === "unknown_reserved" ? (
+          {run.data.usageStatus === "unknown_reserved" && (
             <p>原操作结果或费用待核实，请保留原请求。</p>
-          ) : (
-            <p>
-              已观察 {run.data.tokens} tokens，费用估算{" "}
-              {(run.data.costMicros / 1000000).toFixed(6)} {run.data.currency}
-            </p>
           )}
           {run.data.validated && run.data.proposal ? (
             <>

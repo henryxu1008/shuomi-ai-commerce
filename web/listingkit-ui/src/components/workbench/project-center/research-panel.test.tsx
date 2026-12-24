@@ -118,6 +118,8 @@ it("places optional analysis before the independent human decision in selection 
 it("shows original missing facts without dispatching a command on open",async()=>{
  render(<ResearchPanel scope={{userId:"u",organizationId:"o"}} projectId={id} archived={false}/>);
  expect(await screen.findByText("真实保存商品")).toBeInTheDocument();
+ expect(screen.getByRole("heading",{name:"重点商品比较"})).toBeVisible();
+ expect(screen.queryByText(/先确认分析设置和费用/)).toBeNull();
  fireEvent.click(screen.getByText("查看资料与缺项",{exact:true}));
  expect(screen.getByText("评分",{exact:true})).toBeVisible();
  expect(screen.queryByText(/rating/)).not.toBeInTheDocument();
