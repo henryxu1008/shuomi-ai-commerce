@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 
@@ -54,6 +55,7 @@ type commerceGoalOfferView struct {
 	BillingMode    aicapability.ModelBillingMode `json:"billingMode"`
 	MaxMicropoints string                        `json:"maxMicropoints"`
 	MaxModelCalls  int                           `json:"maxModelCalls"`
+	TextOnly       bool                          `json:"textOnly,omitempty"`
 }
 
 func commerceOffer(p CommerceGoalProfile, id agent.ExecutionIdentity, chat string) *commerceGoalOfferView {
@@ -61,7 +63,7 @@ func commerceOffer(p CommerceGoalProfile, id agent.ExecutionIdentity, chat strin
 	if v == "" {
 		return nil
 	}
-	return &commerceGoalOfferView{v, p.Model.ModelID, p.Model.BillingMode, strconv.FormatInt(p.MaxMicropoints, 10), p.Limits.ModelCalls}
+	return &commerceGoalOfferView{v, p.Model.ModelID, p.Model.BillingMode, strconv.FormatInt(p.MaxMicropoints, 10), p.Limits.ModelCalls, p.TextOnly}
 }
 
 // Metadata selection and actual invocation both use the enterprise's existing
@@ -85,6 +87,9 @@ func NewGovernedCommerceGoalModels(settings aiworkbench.CommerceGoalSettings, ro
 			return empty, true, agent.ErrUnavailable
 		}
 		q, rev, err := routes.CommerceDecisionRoute(ctx, id.OrganizationID)
+		if errors.Is(err, routeconfig.ErrCommerceDocumentsRefresh) {
+			return empty, true, err
+		}
 		if err != nil || !q.Ready || q.OrganizationID != id.OrganizationID || q.Category != routeconfig.ModelCategoryText || rev == "" || q.Reference.ID == "" || q.Reference.Version == "" || q.BoundEvidenceVersion == "" {
 			return empty, true, agent.ErrUnavailable
 		}

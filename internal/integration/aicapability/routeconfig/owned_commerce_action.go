@@ -229,3 +229,10 @@ func (c *SharedCatalog) QualifyOwnedCommerceAction(ctx context.Context, org stri
 	}
 	return missing, nil
 }
+
+// The existing anonymous official documentation authority must have a current
+// successful observation before P1b's durable configuration may be dispatched.
+func (c *SharedCatalog) CommerceExecutionDocumentsCurrent(e d.CommerceActionConfiguration) bool {
+	return c != nil && c.Platform != nil && c.Platform.TextTests != nil && c.Platform.TextTests.rates != nil &&
+		c.Platform.TextTests.rates.CommerceExecutionDocumentsCurrent(e.Model, e.Capacity, e.PriceMaxInput, e.InputMicros, e.OutputMicros, e.CachedMicros, c.now())
+}

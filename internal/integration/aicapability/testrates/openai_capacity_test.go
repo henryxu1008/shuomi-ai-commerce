@@ -2,6 +2,8 @@ package testrates
 
 import (
 	"context"
+	"encoding/hex"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"net/http"
 	"strings"
 	"testing"
@@ -104,6 +106,12 @@ func TestOpenAICapacityDocumentsKnownChangeInvalidatesWithoutNewNetworkRead(t *t
 	require.Empty(t, why)
 	n := reads
 	require.True(t, c.CommerceDocumentsCurrent(f.PublicModel, f.Document, f.Detail))
+	cap := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: f.PublicModel, Snapshot: f.ConfirmedSnapshot, ContextTokens: f.CommerceLimits.Context, InputTokens: f.CommerceLimits.Input, OutputTokens: f.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(f.Document[:]), ModelCardSHA: hex.EncodeToString(f.Detail[:]), SourceSHA: strings.Repeat("a", 64), ObservedAt: now.Unix(), ValidUntil: now.Add(ai.CommerceModelCapacityLifetime).Unix()}
+	current := func(cat *Catalog) bool {
+		return cat.CommerceExecutionDocumentsCurrent(f.Model, cap, f.EnterpriseMaxInput, f.Input, f.Output, f.Cached, now)
+	}
+	require.True(t, current(c))
+	require.False(t, current(New(nil)))
 	require.Equal(t, n, reads)
 	now = now.Add(2 * time.Minute)
 	card = strings.Replace(card, "400,000 context window", "399,000 context window", 1)
@@ -111,6 +119,7 @@ func TestOpenAICapacityDocumentsKnownChangeInvalidatesWithoutNewNetworkRead(t *t
 	require.Empty(t, why)
 	n = reads
 	require.False(t, c.CommerceDocumentsCurrent(f.PublicModel, f.Document, f.Detail))
+	require.False(t, current(c))
 	require.Equal(t, n, reads)
 	now = now.Add(2 * time.Minute)
 	card = modelCapacityFixture()

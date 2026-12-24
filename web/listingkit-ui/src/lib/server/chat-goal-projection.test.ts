@@ -53,7 +53,12 @@ it("retains the validated server quote and original task amounts (the ordinary r
  }
  const response=await read([],{plainReplyAvailable:true,commerceGoalUnavailable:true});expect((await response.json()).commerceGoalUnavailable).toBe(true);
 });
-it.each([{revision:"y".repeat(64)},{maxModelCalls:9},{maxMicropoints:"9223372036854775808"},{billingMode:"usage_only"},{providerKey:"private"}])("rejects invalid / mixed goal offer %j",async patch=>{expect((await read([],{commerceGoalOffer:{...offer,...patch}})).status).toBe(502)});
+it("preserves explicit current-text-only scope for an owned goal when ordinary replies are unavailable",async()=>{
+ const owned={...offer,billingMode:"usage_only",maxMicropoints:"0",textOnly:true};
+ const response=await read([],{plainReplyAvailable:false,commerceGoalOffer:owned});expect(response.status).toBe(200);
+ expect((await response.json()).commerceGoalOffer).toEqual(owned);
+});
+it.each([{revision:"y".repeat(64)},{maxModelCalls:9},{maxMicropoints:"9223372036854775808"},{billingMode:"usage_only"},{providerKey:"private"},{textOnly:true}])("rejects invalid / mixed goal offer %j",async patch=>{expect((await read([],{commerceGoalOffer:{...offer,...patch}})).status).toBe(502)});
 it.each([{heldMicropoints:"1"},{heldMicropoints:"0"},{state:"not_sent",modelCalls:0},{settledMicropoints:"2000001"},{settledMicropoints:""},{billingMode:"usage_only"},{state:"assumed"},{modelCalls:9}])("rejects malformed original goal amount %j",async patch=>{expect((await read([{...user,commerceGoalUsage:{...usage,...patch}}])).status).toBe(502)});
 it("rejects mixed, cross-scope, or misattributed goal budget",async()=>{
  for(const [messages,patch] of [[[],{commerceGoalOffer:offer,commerceGoalUnavailable:true}],[[],{commerceGoalOffer:offer,scopeUnavailable:true}],[[],{commerceGoalOffer:offer,conversation:{...conversation,Scope:{...owner,ActorID:"other"}}}],[[{...user,Author:"ASSISTANT"}],{}],[[{...user,ConversationID:key}],{}]] as const)
@@ -77,4 +82,15 @@ it("only projects an eligible research continuation on the original USER turn",a
  expect((await read([original,answer],{...cap,scopeUnavailable:true})).status).toBe(502);
  expect((await read([original,answer],{...cap,conversation:{...conversation,Archived:true}})).status).toBe(502);
  expect((await read([original,answer])).status).toBe(502);
+});
+
+
+it("preserves model-document refresh and input-count disclosure without inventing generation",async()=>{
+ const cold=await read([],{plainReplyAvailable:false,commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true});expect(cold.status).toBe(200);
+ expect((await cold.json()).commerceGoalNeedsModelRefresh).toBe(true);
+ expect((await read([],{commerceGoalNeedsModelRefresh:true})).status).toBe(502);
+ const counted={billingMode:"usage_only",maxMicropoints:"0",settledMicropoints:"0",modelCalls:0,state:"not_sent",inputCountState:"sent"};
+ const response=await read([{...user,commerceGoalUsage:counted}]);expect(response.status).toBe(200);
+ expect((await response.json()).messages[0].commerceGoalUsage).toEqual(counted);
+ expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent"}}])).status).toBe(502);
 });

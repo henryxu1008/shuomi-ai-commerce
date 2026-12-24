@@ -91,6 +91,9 @@ func (r *GormModelInvocationRepository) ReadCommerceGoalUsage(ctx context.Contex
 		case f.NotSent():
 			usage.KnownRounds++
 			usage.NotSentRounds++
+			if f.CommerceCountWithoutGeneration() {
+				usage.CountWithoutGenerationRounds++
+			}
 		case f.Outcome == aicapability.InvocationDispatched:
 			usage.PendingRounds++
 		case f.BillableUsage == nil || !f.UsageKnown:

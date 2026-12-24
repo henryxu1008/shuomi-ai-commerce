@@ -16,6 +16,7 @@ type commerceUsageView struct {
 	SettledMicropoints string                        `json:"settledMicropoints"`
 	ModelCalls         int                           `json:"modelCalls"`
 	State              string                        `json:"state"`
+	InputCountState    string                        `json:"inputCountState,omitempty"`
 }
 
 func (a *aiWorkbenchApplication) projectCommerceGoalUsage(ctx context.Context, scope aiworkbench.Scope, chat, member string, messages []projectedWorkbenchMessage) {
@@ -62,11 +63,17 @@ func (a *aiWorkbenchApplication) projectCommerceGoalUsage(ctx context.Context, s
 			continue
 		}
 		u, err := a.commerceGoals.models.readUsage.ReadCommerceGoalUsage(ctx, scope.OrganizationID, scope.ActorID, member, run.State.RunID)
-		if err != nil || u.Rounds < 0 || u.KnownRounds < 0 || u.PendingRounds < 0 || u.AwaitingSettlementRounds < 0 || u.AwaitingSettlementRounds > u.PendingRounds || u.KnownRounds+u.PendingRounds != u.Rounds || u.NotSentRounds < 0 || u.NotSentRounds > u.KnownRounds || u.Rounds > p.Limits.ModelCalls || u.Rounds > 0 && u.BillingMode != p.Model.BillingMode || u.SettledMicropoints < 0 || u.SettledMicropoints > p.MaxMicropoints {
+		if err != nil || u.Rounds < 0 || u.KnownRounds < 0 || u.PendingRounds < 0 || u.AwaitingSettlementRounds < 0 || u.AwaitingSettlementRounds > u.PendingRounds || u.KnownRounds+u.PendingRounds != u.Rounds || u.NotSentRounds < 0 || u.NotSentRounds > u.KnownRounds || u.CountWithoutGenerationRounds < 0 || u.CountWithoutGenerationRounds > u.NotSentRounds || u.CountWithoutGenerationRounds > 0 && !p.Model.CountedCommerceAction() || u.Rounds > p.Limits.ModelCalls || u.Rounds > 0 && u.BillingMode != p.Model.BillingMode || u.SettledMicropoints < 0 || u.SettledMicropoints > p.MaxMicropoints {
 			continue
 		}
 		state := commerceUsageState(c.State, run.State, u)
-		m.CommerceGoalUsage = &commerceUsageView{BillingMode: p.Model.BillingMode, MaxMicropoints: strconv.FormatInt(p.MaxMicropoints, 10), SettledMicropoints: strconv.FormatInt(u.SettledMicropoints, 10), ModelCalls: u.KnownRounds - u.NotSentRounds + u.AwaitingSettlementRounds, State: state}
+		var countState string
+		if u.CountWithoutGenerationRounds > 0 {
+			countState = "sent"
+		} else if p.Model.CountedCommerceAction() && (state == "unknown" || state == "pending") {
+			countState = "unknown"
+		}
+		m.CommerceGoalUsage = &commerceUsageView{BillingMode: p.Model.BillingMode, MaxMicropoints: strconv.FormatInt(p.MaxMicropoints, 10), SettledMicropoints: strconv.FormatInt(u.SettledMicropoints, 10), ModelCalls: u.KnownRounds - u.NotSentRounds + u.AwaitingSettlementRounds, State: state, InputCountState: countState}
 	}
 }
 

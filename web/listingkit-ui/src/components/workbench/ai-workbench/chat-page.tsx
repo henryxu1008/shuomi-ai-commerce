@@ -2301,7 +2301,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           composerInput.current?.focus();
         }}>改用完整对话</Button>
       </div> : null}
-      <GoalControls plainInput={plainInput} plainAvailable={plainAvailable} goalOffer={goalOffer} goalUnavailable={goalUnavailable}
+      <GoalControls plainInput={plainInput} plainAvailable={plainAvailable} goalOffer={goalOffer} goalUnavailable={goalUnavailable} goalNeedsModelRefresh={goalUnavailable&&newest?.commerceGoalNeedsModelRefresh===true}
         goalMode={goalMode} goalFresh={goalFresh} pending={pending} askGoal={askGoal} onModeChange={setGoalMode}/>
       {pendingMessage && !(pendingPlain && pending) ? <p>{pendingPlain ? "核对只会查看上次的回复，不会再次发送。" : pendingRecentHistory ? "上次消息结果待确认，可以核对原消息。" : "上次消息结果待确认，暂时不能修改；重试时系统会先核实，尚未开始的请求可能在准备就绪后发送。"}</p> : null}
       {retainedOrdinaryDraft&&<div><p role="status">首条消息还没发出。文字已保留，可以继续编辑；模型可用后再发送。</p><ModelServicesLink category="text"/></div>}

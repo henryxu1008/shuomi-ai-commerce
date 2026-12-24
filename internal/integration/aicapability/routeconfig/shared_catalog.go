@@ -907,7 +907,15 @@ func (r SharedTextReader) ReadPolicy(ctx context.Context, key governed.RouteKey)
 	var q d.ModelQualification
 	var digest string
 	var err error
-	if key.Operation == aicapability.OperationProductImagePlanning {
+	if key.Operation == aicapability.OperationCommerceGoalDecision {
+		service, ok := r.Service.(interface {
+			CommerceDecisionRoute(context.Context, string) (d.ModelQualification, string, error)
+		})
+		if !ok || key.ModelPurpose != "" || key.ChatPlainReply {
+			return governed.RoutePolicy{}, d.ErrNeedsConfiguration
+		}
+		q, digest, err = service.CommerceDecisionRoute(ctx, key.OrganizationID)
+	} else if key.Operation == aicapability.OperationProductImagePlanning {
 		service, ok := r.Service.(interface {
 			ReadProductImagePlanning(context.Context, string) (d.ModelQualification, string, error)
 		})

@@ -277,7 +277,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	purposeLive := &imagePurposeLiveResolver{}
 	purposeRequest := newPurposeHTTPClient(t, service, purposeLive)
 	const purposePath = "/enterprise/model-purposes"
-	chooseReady := func(model string, contextTokens int64) d.ModelOption {
+	chooseReady := func(model string, contextTokens int64, cold ...bool) d.ModelOption {
 		docsBefore, keyBefore, sendBefore := documentReads, secrets.reads.Load(), sends
 		res := purposeRequest("GET", purposePath+"/options/"+purpose, actor.Organization, "", "")
 		require.Equal(t, 200, res.Code, res.Body.String())
@@ -327,10 +327,23 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 			require.Equal(t, model, read.CommerceConfiguration.Capacity.Snapshot)
 			require.Nil(t, read.Text)
 			require.Empty(t, read.TextProfiles)
-			_, _, e = service.CommerceDecisionRoute(ctx, actor.Organization)
-			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
-			_, e = (q.SharedTextReader{Service: service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: actor.Organization, Operation: ai.OperationCommerceGoalDecision})
-			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+			runtime, runtimeDigest, e := service.CommerceDecisionRoute(ctx, actor.Organization)
+			if len(cold) > 0 && cold[0] {
+				require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+				require.Nil(t, runtime.Text)
+				policy, _ := (q.SharedTextReader{Service: service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: actor.Organization, Operation: ai.OperationCommerceGoalDecision})
+				require.False(t, policy.Profile.CountedCommerceAction())
+			} else {
+				require.NoError(t, e)
+				require.Nil(t, runtime.CommerceConfiguration)
+				require.Equal(t, digest, runtimeDigest)
+				require.Equal(t, model, runtime.Text.ModelID)
+				require.True(t, runtime.Text.CountedCommerceAction())
+				require.Equal(t, read.CommerceConfiguration.ReceiptProof, runtime.Text.OwnedCommerceAction.ReceiptProof)
+				policy, e := (q.SharedTextReader{Service: service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: actor.Organization, Operation: ai.OperationCommerceGoalDecision})
+				require.NoError(t, e)
+				require.Equal(t, *runtime.Text, policy.Profile)
+			}
 			_, _, e = service.ReadCategory(ctx, actor.Organization, d.ModelCategoryText)
 			require.Error(t, e)
 			_, e = service.ChooseModelPurpose(ctx, actor.Organization, actor.Actor, uuid.NewString(), d.ModelPurposeInput{Purpose: string(ai.OperationAIWorkbenchChatPlan), ExpectedRevision: payload.View.Revision, Reference: &opt.Reference, Quote: opt.Quote}, func(context.Context) error { return nil })
@@ -363,15 +376,33 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	require.Contains(t, view, `"commerceActionTestOnly":true`)
 	require.Contains(t, view, `"commerceActionTestEnabled":true`)
 	require.Contains(t, view, `"commerceCapacityVerified":true`)
-	// Real saved selection stays private and non-executable after a fresh
-	// route owner, until expiry or an observed contradictory official price.
+	// The saved selection still resolves metadata after a fresh route owner;
+	// neither the purpose read nor resolution authorizes an external request.
 	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 	require.NoError(t, err)
+	// A durable valid configuration remains visible after restart, but
+	// execution requires refreshed anonymous official facts, not a paid test.
+	chooseReady(second, 128000, true)
+	beforeRefreshKeys, beforeRefreshSends := secrets.reads.Load(), sends
+	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+second, "", nil)
+	require.Equal(t, beforeRefreshKeys, secrets.reads.Load())
+	require.Equal(t, beforeRefreshSends, sends)
 	chooseReady(second, 128000)
+	assertExecutionAbsent := func(org string) {
+		beforeKeys, beforeSends := secrets.reads.Load(), sends
+		profile, _, e := service.CommerceDecisionRoute(ctx, org)
+		require.False(t, e == nil && profile.Ready && profile.Text != nil && profile.Text.CountedCommerceAction())
+		policy, _ := (q.SharedTextReader{Service: service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: org, Operation: ai.OperationCommerceGoalDecision})
+		require.False(t, policy.Profile.CountedCommerceAction())
+		require.Equal(t, beforeKeys, secrets.reads.Load())
+		require.Equal(t, beforeSends, sends)
+	}
+	assertExecutionAbsent("other-enterprise")
 	now := time.Now()
 	shared.Now = func() time.Time { return now.Add(ai.CommerceModelCapacityLifetime + time.Second) }
 	_, _, err = service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	assertExecutionAbsent(actor.Organization)
 	shared.Now = nil
 	priceMode = "changed"
 	keyReadsBefore := secrets.reads.Load()
@@ -379,6 +410,15 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
 	pending(first, "MODEL_EVIDENCE_MISSING")
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	assertExecutionAbsent(actor.Organization)
+	// Even if restarting drops the known-changed document cache, an old
+	// still-unexpired receipt cannot regain execution authority.
+	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+	require.NoError(t, err)
+	chooseReady(second, 128000, true)
+	assertExecutionAbsent(actor.Organization)
+	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+second, "", nil)
+	assertExecutionAbsent(actor.Organization)
 	require.Equal(t, keyReadsBefore, secrets.reads.Load())
 	require.Equal(t, sendBefore, sends)
 	priceMode = "original"
@@ -435,13 +475,14 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	require.EqualValues(t, 30, bad.Usage.Total)
 	require.Positive(t, bad.CostMicros)
 	pending(first, "MODEL_EVIDENCE_MISSING")
-	chooseReady(second, 128000)
+	chooseReady(second, 128000, true)
 	// Rotate the actual credential while the second model has a valid proof.
 	_, err = management.Publish(ctx, actor.Organization, actor.Actor, conn, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: 1, APIKey: "synthetic-rotated"})
 	require.NoError(t, err)
 	keyValue, credentialRevision = "synthetic-rotated", "2"
 	pending(first, "MODEL_EVIDENCE_MISSING")
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	assertExecutionAbsent(actor.Organization)
 	mode = "valid"
 	test(second, "verified")
 	chooseReady(second, 128000)
@@ -449,6 +490,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	unknown := test(second, "unknown")
 	require.Nil(t, unknown.Usage)
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	assertExecutionAbsent(actor.Organization)
 	require.Equal(t, 8, sends)
 	require.Equal(t, 8, count)
 	// Another authenticated enterprise may manage its own accounts, not

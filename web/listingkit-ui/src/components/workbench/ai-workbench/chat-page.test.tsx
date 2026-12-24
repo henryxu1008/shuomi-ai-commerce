@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProjectError } from "@/lib/api/project-center";
 import { AIWorkbenchError } from "@/lib/api/ai-workbench";
 import { ChatPage } from "./chat-page";
+import { GoalUsage } from "./chat-commerce-goal";
 import { chatStoreChoiceKey } from "./chat-store-picker";
 import { titleProposalFixture } from "@/test/product-title-review-fixture";
 import { contentProposalFixture } from "@/test/product-content-review-fixture";
@@ -494,11 +495,11 @@ it("hides old store counts when the same user rejoins with a new membership",asy
 
 it.each(["platform_points","usage_only"] as const)("requires one informed approval, never Enter or a second model prompt (%s)",async mode=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
- const offer={revision:"d".repeat(64),model:mode==="platform_points"?"Model A":"Model B",billingMode:mode,maxMicropoints:mode==="platform_points"?"2000000":"0",maxModelCalls:5};
+ const offer={revision:"d".repeat(64),model:mode==="platform_points"?"Model A":"Model B",billingMode:mode,maxMicropoints:mode==="platform_points"?"2000000":"0",maxModelCalls:5,...(mode==="usage_only"?{textOnly:true as const}:{})};
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
  let ran=false;
  fixture.request.mockImplementation(async({route})=>{
-  if(route==="conversation-read")return {conversation:general,proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer,messages:ran?[{
+  if(route==="conversation-read")return {conversation:general,proposals:[],before:"",plainReplyAvailable:mode==="platform_points",commerceGoalOffer:offer,messages:ran?[{
     ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",kind:"TEXT",Content:"测试经营方向",CreatedAt:conversation.CreatedAt,
     commerceGoalUsage:{billingMode:mode,maxMicropoints:offer.maxMicropoints,settledMicropoints:mode==="platform_points"?"250000":"0",modelCalls:3,state:"settled"}}]:[]};
   if(route==="message"){ran=true;return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId}}
@@ -507,6 +508,8 @@ it.each(["platform_points","usage_only"] as const)("requires one informed approv
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"测试经营方向"}});
  expect(screen.queryByLabelText("本次任务费用")).toBeNull();const pick=screen.getByRole("checkbox",{name:"作为经营任务"});expect(pick).not.toBeChecked();fireEvent.click(pick);
  const button=await screen.findByRole("button",{name:"同意并开始本次任务"});expect(screen.getByText(new RegExp(offer.model))).toBeVisible();
+ if(mode==="usage_only")expect(screen.getByText(/本次仅授权模型处理你输入的文字/)).toBeVisible();
+ else expect(screen.queryByText(/本次仅授权模型处理你输入的文字/)).toBeNull();
  fireEvent.keyDown(input,{key:"Enter",keyCode:13});expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
  fireEvent.click(button);await waitFor(()=>expect(input).toHaveValue(""));
  const posts=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.method==="POST");
@@ -5097,4 +5100,29 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
     }
   }
   expect(fixture.request.mock.calls.filter(([r])=>r.method!=="GET")).toHaveLength(0);
+});
+
+
+it("shows anonymous model-document refresh for a configured cold commerce route, without requesting another paid generation",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async({route})=>{
+   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true};
+   throw Error("unexpected");
+ });
+ render(tree());
+ expect(await screen.findByText(/经营模型已配置，但需要刷新官方模型资料/)).toHaveTextContent("资料相同无需再次执行生成测试");
+ expect(screen.queryByRole("button",{name:"同意并开始本次任务"})).toBeNull();
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+});
+
+it("distinguishes a disclosed input count from zero model generation and from an unresolved attempt",()=>{
+ const usage={billingMode:"usage_only" as const,maxMicropoints:"0",settledMicropoints:"0",modelCalls:0};
+ const view=render(<GoalUsage usage={{...usage,state:"not_sent",inputCountState:"sent"}}/>);
+ expect(screen.getByLabelText("本次经营任务用量")).toHaveTextContent("已发送输入计数请求，未进行对应模型生成");
+ expect(screen.getByLabelText("本次经营任务用量")).not.toHaveTextContent("未调用模型");
+ view.rerender(<GoalUsage usage={{...usage,state:"unknown",inputCountState:"unknown"}}/>);
+ expect(screen.getByLabelText("本次经营任务用量")).toHaveTextContent("输入计数或生成状态待核对");
+ view.rerender(<GoalUsage usage={{...usage,state:"not_sent"}}/>);
+ expect(screen.getByLabelText("本次经营任务用量")).toHaveTextContent("未调用模型");
 });

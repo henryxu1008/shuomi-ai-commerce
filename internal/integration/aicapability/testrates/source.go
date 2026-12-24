@@ -3,6 +3,7 @@ package testrates
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"io"
 	"mime"
@@ -62,12 +63,15 @@ type book struct {
 	mediaAt          time.Time
 	mu               sync.RWMutex
 	rows             map[string]Observation
-	digest           [sha256.Size]byte
-	publicDetail     [sha256.Size]byte
-	public           map[string]Observation
-	hints            map[string]DirectoryHint
-	freshUntil       time.Time
-	candidates       []string
+	// The validated text model facts share the same sheet/card owner, but
+	// not the one-minute manual test offer lifecycle.
+	commerceRows map[string]Observation
+	digest       [sha256.Size]byte
+	publicDetail [sha256.Size]byte
+	public       map[string]Observation
+	hints        map[string]DirectoryHint
+	freshUntil   time.Time
+	candidates   []string
 }
 type Catalog struct {
 	client *http.Client
@@ -153,6 +157,11 @@ func (b *book) invalidateOpenAI(model string, digest [sha256.Size]byte) {
 			delete(b.rows, k)
 		}
 	}
+	for k, old := range b.commerceRows {
+		if old.PublicModel == model && old.Detail != digest {
+			delete(b.commerceRows, k)
+		}
+	}
 }
 
 // No network read: a newer observed official document invalidates older
@@ -172,6 +181,34 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 		return false
 	}
 	return true
+}
+
+// CommerceExecutionDocumentsCurrent is stricter than the configuration-only
+// negative invalidation check. A cold process has no execution authority.
+// Match the exact model and fixed snapshot to a successfully verified current
+// public observation; never fetch on a read, quote, claim or handoff.
+func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.CommerceModelCapacity, maxInput, input, output, cached int64, at time.Time) bool {
+	if c == nil || c.books["openai"] == nil || !capacity.CurrentAt(at) {
+		return false
+	}
+	b := c.books["openai"]
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	r, ok := b.commerceRows[model]
+	if !ok || !commerceObservationCurrent(r, at) || b.digest != r.Document || b.openAICardHashes[r.PublicModel] != r.Detail {
+		return false
+	}
+	return r.Model == model && r.PublicModel == capacity.PublicModel && r.ConfirmedSnapshot == capacity.Snapshot &&
+		hex.EncodeToString(r.Document[:]) == capacity.PriceDocumentSHA && hex.EncodeToString(r.Detail[:]) == capacity.ModelCardSHA &&
+		r.CommerceLimits == (OpenAIModelLimits{capacity.ContextTokens, capacity.InputTokens, capacity.OutputTokens}) &&
+		r.EnterpriseMaxInput == maxInput && r.Input == input && r.Output == output && r.Cached == cached
+}
+
+func commerceObservationCurrent(r Observation, at time.Time) bool {
+	observed := r.Until.Add(-time.Minute)
+	return r.ConfirmedSnapshot != "" && r.CommerceLimits != (OpenAIModelLimits{}) &&
+		!at.Before(observed) && at.Before(observed.Add(ai.CommerceModelCapacityLifetime)) &&
+		(r.ValidBefore.IsZero() || at.Before(r.ValidBefore))
 }
 
 // Resolve is only for the explicitly requested offer, never page loads.
@@ -326,5 +363,18 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		b.openAIModalities[r.PublicModel] = scope.modalities
 	}
 	b.rows[rateKey(model, ability)] = r
+	if provider == "openai" && !image && !vision && commerceObservationCurrent(r, c.now()) {
+		if b.commerceRows == nil {
+			b.commerceRows = make(map[string]Observation)
+		}
+		for k, old := range b.commerceRows {
+			if !commerceObservationCurrent(old, c.now()) {
+				delete(b.commerceRows, k)
+			}
+		}
+		if len(b.commerceRows) < 1024 {
+			b.commerceRows[model] = r
+		}
+	}
 	return r, ""
 }

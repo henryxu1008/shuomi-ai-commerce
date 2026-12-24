@@ -32,6 +32,7 @@ type CommerceGoalProfile = aiworkbench.CommerceGoalProfile
 type CommerceGoalModels struct {
 	// Only NewGovernedCommerceGoalModels constructs the transferable, metered route.
 	governed   bool
+	dynamic    bool
 	disclosure CommerceGoalDisclosure
 	readUsage  CommerceGoalUsageReader
 	Resolve    func(context.Context, agent.ExecutionIdentity, string) (CommerceGoalProfile, bool, error)
@@ -110,6 +111,13 @@ func commerceGoalResearchReader(owner *research.Service, projects researchProjec
 	projects.classifyDetailErrors = true
 	scoped.Projects = projects
 	return &scoped, nil
+}
+
+// Dynamic business-task selection is distinct from the old single-tenant
+// plain reply pilot. Both continue through the same original Chat command.
+func (a *aiWorkbenchApplication) dynamicCommerceChat(org string) bool {
+	return a != nil && a.commerceGoals != nil && a.commerceGoals.models.dynamic &&
+		a.admittedOrganization(org) && !a.conversationOnly && a.agent != nil && a.plan != nil
 }
 
 func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope aiworkbench.Scope, c aiworkbench.Conversation, member string, f aiworkbench.FrozenScope, input aiworkbench.MessageInput) (aiworkbench.PlanPreparer, bool, error) {
@@ -271,7 +279,7 @@ func (p goalToolAccess) revalidate(ctx context.Context, b agent.Binding, h []age
 
 func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiworkbench.PlanningCommand, h []aiworkbench.Message, profile CommerceGoalProfile) (aiworkbench.PlanTerminal, error) {
 	refusal := aiworkbench.PlanTerminal{}
-	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || c.WorkScope.CommerceGoalApproval != profile.OfferRevision(agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || !a.plainReplyEnabled(c.Scope.OrganizationID) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
+	if a.commerceGoals == nil || a.commerceGoals.models.governed != profile.Qualified() || c.WorkScope.CommerceGoalApproval != profile.OfferRevision(agent.ExecutionIdentity{OrganizationID: c.Scope.OrganizationID, ActorID: c.Scope.ActorID, MemberID: c.MemberID}, c.ConversationID) || !(a.plainReplyEnabled(c.Scope.OrganizationID) || a.dynamicCommerceChat(c.Scope.OrganizationID)) || !c.PlainReplyCommand() || c.State != aiworkbench.PlanningReadyToDispatch || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion || len(h) == 0 || c.FrozenScope == nil || c.InputHash != profile.InputDigest(*c.FrozenScope, c.PlannerInvocationID, h) || c.WorkScope.HistoryStartSequence != h[0].Sequence {
 		return refusal, governed.ErrNotDispatched
 	}
 	last := h[len(h)-1]
@@ -312,7 +320,22 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	// This message contains no source facts or guessed charges: the original
 	// Invocation/Resource owners project prior settled calls, if any. Handle
 	// a qualified first-round quote refusal before generic no-dispatch below.
+	if profile.TextOnly && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopUnauthorized && run.State.PendingInvocationID == "" && hasGoalReads(run.State.History) {
+		// A permitted local read is not permission to disclose its content
+		// to the selected provider. Report the stoppage without its facts.
+		return aiworkbench.PlanTerminal{AssistantText: "本次只授权模型处理你输入的文字。已在本地核查资料，但没有授权将这些资料发送给模型，因此未继续分析。你可以在市场调研中核对资料，或提供本次允许模型使用的信息。", Mode: aiworkbench.PlanClarify}, nil
+	}
 	if profile.Qualified() && commerceTaskLimited(run.State) {
+		if profile.Model.CountedCommerceAction() {
+			u, e := models.readUsage.ReadCommerceGoalUsage(ctx, c.Scope.OrganizationID, c.Scope.ActorID, c.MemberID, run.State.RunID)
+			if e != nil || u.CountWithoutGenerationRounds > 0 {
+				msg := "任务额度不足，未能完成本轮生成。输入计数状态以原用量记录为准，不会重复发送。"
+				if e == nil {
+					msg = "已发送输入计数请求，任务额度不足，未进行本轮模型生成。此前的生成仍按实际用量记录。"
+				}
+				return aiworkbench.PlanTerminal{AssistantText: msg, Mode: aiworkbench.PlanClarify}, nil
+			}
+		}
 		return aiworkbench.PlanTerminal{AssistantText: commerceLimitMessage(run.State), Mode: aiworkbench.PlanClarify}, nil
 	}
 	// A confirmed terminal stop with no dispatch record and no observed work

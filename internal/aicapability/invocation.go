@@ -67,6 +67,7 @@ type CommerceGoalUsage struct {
 	// Server-side correlation with the original dispatched round, never a public ID list.
 	ConfirmedIDs                                                                []string `json:"-"`
 	Rounds, KnownRounds, PendingRounds, AwaitingSettlementRounds, NotSentRounds int
+	CountWithoutGenerationRounds                                                int
 	SettledMicropoints, ActualMicropoints, PlatformMicropoints                  int64
 	BillingMode                                                                 ModelBillingMode
 }
@@ -153,8 +154,19 @@ func (r InvocationRecord) hasExplicitZeroUsage() bool {
 		u != nil && u.Validate() == nil && u.MappingVersion == r.OfficialTariff.UsageVersion && u.InputText == 0 && u.OutputText == 0
 }
 
+const CommerceCountWithoutGenerationCode = "commerce_count_without_generation"
+
+// The supplier received an input-count request but no create request. Count
+// is not model generation or generated billable usage; do not describe this
+// terminal as if the input never left the organization.
+func (r InvocationRecord) CommerceCountWithoutGeneration() bool {
+	return r.ValidCommerceGoalBinding() && r.BillingMode == ModelUsageOnly && IsScopedCommandID("um-commerce-", r.RoutingKey) &&
+		r.Outcome == InvocationFailed && !r.FinishedAt.IsZero() && r.ErrorCode == CommerceCountWithoutGenerationCode &&
+		!r.UsageKnown && !r.EstimatedCostKnown && r.EstimatedCostMicros == 0 && r.BillableUsage == nil && r.TotalTokens == 0 && r.PromptTokens == 0 && r.CompletionTokens == 0 &&
+		r.ProviderRequestID == "" && r.UpstreamJobID == "" && r.OutputHash == "" && !r.FinishedAt.Before(r.StartedAt)
+}
 func (r InvocationRecord) NotSent() bool {
-	return r.Outcome == InvocationFailed && !r.FinishedAt.IsZero() &&
+	return r.CommerceCountWithoutGeneration() || r.Outcome == InvocationFailed && !r.FinishedAt.IsZero() &&
 		(r.ErrorCode == "rejected_before_dispatch" || r.ErrorCode == "reservation_failed_before_dispatch")
 }
 
@@ -226,7 +238,7 @@ func (r InvocationRecord) ValidCommerceGoalBinding() bool {
 	}
 	switch r.BillingMode {
 	case ModelUsageOnly:
-		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && IsScopedCommandID("um-", r.RoutingKey)
+		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && (IsScopedCommandID("um-", r.RoutingKey) || IsScopedCommandID("um-commerce-", r.RoutingKey))
 	case ModelPlatformPoints:
 		t := r.OfficialTariff
 		return r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
