@@ -1,6 +1,6 @@
 # 硕米智能引擎 · 仓库工作约定
 
-优先交付用户能实际完成的最小业务闭环，工程投入与当前需求和实测风险相称。依次遵循用户最新明确决定、已批准的业务与领域合同及安全权限不变量、当前 Issue 有效范围。不得从历史原型、代码、测试或样例推导新需求，也不恢复已撤销的要求。
+优先交付用户能实际完成的最小业务闭环，工程投入与当前需求和实测风险相称。依次遵循用户最新明确决定、已批准的业务与领域合同及安全权限不变量、当前授权范围（有执行 Issue 时以其有效范围为准）。不得从历史原型、代码、测试或样例推导新需求，也不恢复已撤销的要求。
 
 - 发现指令冲突或架构缺陷，及时说明证据、影响和最小方案。面对质疑，复核事实，有错就改，判断成立就说明依据。
 - 修复根因并排查同一问题影响的其他路径。反复失败、复杂度或调用数增加却无改善时，重查目标与现有能力，在授权内换方法继续验证。无当前价值的增强进 Backlog。
@@ -16,11 +16,13 @@
 
 ## Architecture First 开工准入
 
-按[派工规范及模板](docs/engineering/issue-driven-development.md)核对当前 Issue、依据、已有接单和 PR，记录接单。目标、范围与非目标、依赖、owner 齐备，执行 Issue 写明并满足 [Design Basis](docs/engineering/issue-driven-development.md#31-派工前设计准入) 才可 Ready。
+按[派工规范及模板](docs/engineering/issue-driven-development.md)核对授权范围、依据、已有接单和 PR。有执行 Issue 时，目标、范围与非目标、依赖、owner 齐备，写明并满足 [Design Basis](docs/engineering/issue-driven-development.md#31-派工前设计准入) 才可 Ready。
 
 - **Independent Architecture** 用于新能力、新业务流程、领域合同或高风险边界变化（如新增模型调用），以及现有架构未覆盖的[风险情形](docs/engineering/issue-driven-development.md#开发准入与停止条件)。独立设计及适用独立评审后须明确 `IMPLEMENTATION_READY`。
 - **Reuse Existing Architecture** 要求已批准合同完整覆盖，写明 owner、调用路径、不变量与不变边界。
 - **N/A** 限纯文档、文案、纯 UI 样式、测试修复、机械重构或行为不变的局部修复，说明为何不改变业务、状态、权限、持久化或副作用语义。
+
+已明确授权且符合 N/A 的局部缺陷修复、测试修复、纯文档、文案、纯 UI 样式和机械重构，可在现有任务范围内直接实施、验证并维护原 PR；没有现有 Issue 时，在 PR 记录授权来源、范围、N/A 理由及验证即可，无需为形式新建 Ready Issue 或独立架构文档。独立新产品范围仍按原规则准入，评审、CI 和合并授权不变。
 
 未准入只做只读调查或明确的非正式 Spike，不改生产路径、正式 schema 或状态机。超出原边界时暂停相关实现，升级为 Independent Architecture。普通有界工作不加门禁。
 

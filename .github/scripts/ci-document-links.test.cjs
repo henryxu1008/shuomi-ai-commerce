@@ -267,7 +267,7 @@ test("matched multiline code spans suppress only their examples, not following l
   }
 });
 
-test("CLI validates against PR HEAD documents despite unrelated lines in the checkout", () => {
+test("CLI validates mixed PR HEAD documents despite unrelated lines in the checkout", () => {
   const { spawnSync } = require("node:child_process");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "doc-ci-head-"));
   const git = (...args) => {
@@ -285,6 +285,18 @@ test("CLI validates against PR HEAD documents despite unrelated lines in the che
     git("add", ".");
     git("commit", "-m", "base");
     const base = git("rev-parse", "HEAD");
+    // A code-only PR is a no-op, even if it contains Markdown-like text.
+    fs.writeFileSync(path.join(root, "changed.go"), "// [not a documentation link](missing.md)\npackage fixture\n");
+    git("add", "changed.go");
+    git("commit", "-m", "code only");
+    const codeHead = git("rev-parse", "HEAD");
+    const codeOnly = spawnSync(process.execPath, [
+      path.join(__dirname, "ci-document-links.cjs"), base, codeHead,
+    ], { cwd: root, encoding: "utf8" });
+    assert.equal(codeOnly.status, 0, codeOnly.stderr);
+    assert.match(codeOnly.stdout, /Verified 0 added Markdown links/);
+
+    // This candidate changes both code and documentation.
     fs.writeFileSync(doc, "# Guide\nOriginal line\n[broken](missing.md)\n");
     git("add", ".");
     git("commit", "-m", "head");

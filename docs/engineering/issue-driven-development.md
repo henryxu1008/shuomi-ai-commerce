@@ -8,12 +8,12 @@
 
 本文件是任务范围、Design Basis、Delivery Batch 和派工流程的详细权威；全局行为和设计权威见 [AGENTS.md](../../AGENTS.md)，finding 分类及评审停止规则见[架构评审清单](../architecture/architecture-review-checklist.md)。不新增安全或治理规则；TDD 沿用 AGENTS.md。Legacy 处理沿用 [当前系统边界](../product/greenfield-no-legacy-migration.md)，只有 `EXTRACT | RETIRE`，没有 Compatibility 类别。发现批准依据与适用 guard 冲突时，报告具体冲突及最小处理范围，不降低验收、不自行扩大修改范围。
 
-入口：[执行 Issue 模板](../../.github/ISSUE_TEMPLATE/execution-task.md) · [PR 模板](../../.github/pull_request_template.md)。所有正式开发 Issue 必须填写 Design Basis；简单任务可按 AGENTS.md 规则填写 N/A，不强迫补写重型 PRD、Threat Model 或 Accepted Risk。
+入口：[执行 Issue 模板](../../.github/ISSUE_TEMPLATE/execution-task.md) · [PR 模板](../../.github/pull_request_template.md)。所有正式开发 Issue 必须填写 Design Basis；已明确授权且符合 N/A 的小型维护按第 2 节直接处理，不为形式新建 Issue，不强迫补写重型 PRD、Threat Model 或 Accepted Risk。
 
 ## 1. 信息和决策归属
 
 - 产品／架构文档记录批准的产品决定、领域合同、数据处置和安全边界；AGENTS.md 记录稳定开发规则。文档设计与修改权限遵循 [AGENTS.md 的现行权威规则](../../AGENTS.md#架构文档的现行权威)，实现者不得自行定义上层设计。
-- Issue 当前正文记录本任务目标、范围、依赖、验收和权限；评论保留进展和历史变更，不让执行者从长评论链猜当前要求。
+- Issue 当前正文记录本任务目标、范围、依赖、验收和权限；评论保留进展和历史变更，不让执行者从长评论链猜当前要求。明确授权且无需单独 Issue 的 N/A 维护在 PR 记录授权来源、范围与验收。
 - PR 记录代码差异、review 处置、验证、最终 HEAD 和合并批准。
 - 聊天负责启动和必要决策；影响任务的决定由协调方记录到相应权威位置并通知受影响 owner。普通评论、自动评审或标签不是扩大权限的依据。
 - 实现 Agent 可更新进度／证据，但不能自行改低验收、扩产品范围或接受新风险。
@@ -23,6 +23,7 @@
 
 - 父 Issue 跟踪大目标和依赖；执行 Issue 有独立可验证结果。每个正式开发 Issue 必须具备 Design Basis；是否需要独立架构文档按下文 Architecture First 分级决定，普通任务不要求重型 PRD。
 - 当前范围的 review finding、CI 失败、漏测和缺陷在原 PR 修；独立 owner/验收/前置问题才另建 Issue。
+- 已明确授权且符合 N/A 的局部缺陷修复、测试修复、纯文档、文案、纯 UI 样式和机械重构，可直接在现有任务范围／PR 内实施；无现有 Issue 时，用 PR 记录授权来源、范围、N/A 理由和验证，不强制另建 Ready Issue 或架构文档。不得借此扩大产品能力或改变业务、状态、权限、持久化、外部副作用等边界；独立新产品范围仍按原规则派工，评审、CI 和合并授权不变。
 - 用户决定产品与真实操作权限；用户指定的产品/架构顾问负责设计文档、任务范围、依赖与独立评审；Codex 默认负责实现及事实性工程记录；独立 Reviewer 不同时向实现分支写代码；合并由单一指定执行者操作。
 
 ### 产品投入与开源复用细则
@@ -95,7 +96,7 @@
 
 3. **N/A**
    - 仅限纯文档、文案、纯 UI 样式、测试修复、机械重构，或不改变产品/领域/状态/权限/持久化/外部副作用语义的局部 bugfix；
-   - Issue 必须写 `Design Basis: N/A` 并说明理由；
+   - 有 Issue 时写 `Design Basis: N/A` 并说明理由；无需单独 Issue 的已授权维护在 PR 记录同样依据；
    - “改动很小”“只有一个文件”本身不是 N/A 理由。
 
 #### Ready 与开工
@@ -108,9 +109,9 @@
 - Independent Architecture 已完成适用 Architecture Review，并明确为 `IMPLEMENTATION_READY`；
 - 依赖、owner 和正式开工条件已满足。
 
-缺少设计准入时保持 `Backlog` 或 `Blocked`，不能进入 `In Progress`。
+缺少设计准入的执行 Issue 保持 `Backlog` 或 `Blocked`，不能进入 `In Progress`。第 2 节约定的已授权 N/A 维护无需额外取得 Ready 标签。
 
-在**所选 Design Basis 准入路径满足之前**，只允许只读代码调查、现状映射、接口/运行证据收集以及明确标为非正式实现的有界 Spike / POC；**不得修改正式生产业务路径、建立正式 schema / state machine，或提交会被当作正式实现消费的业务代码。** 对 `Independent Architecture`，这意味着必须先达到 `IMPLEMENTATION_READY`；`Reuse Existing Architecture` 与 `N/A` 在各自要求满足并进入 Ready 后不受该限制。
+在**所选 Design Basis 准入路径满足之前**，只允许只读代码调查、现状映射、接口/运行证据收集以及明确标为非正式实现的有界 Spike / POC；**不得修改正式生产业务路径、建立正式 schema / state machine，或提交会被当作正式实现消费的业务代码。** 对 `Independent Architecture`，这意味着必须先达到 `IMPLEMENTATION_READY`；`Reuse Existing Architecture` 与 `N/A` 在各自要求满足后不受该限制；有执行 Issue 时仍须满足 Ready 条件，第 2 节无需单独 Issue 的 N/A 维护按明确授权和现有边界执行。
 
 Architecture Review 的目的不是生成更多文档。复用已有架构时不重复全局评审；简单 N/A 任务不为形式创建设计文档、Reviewer 或治理系统。
 
@@ -125,15 +126,17 @@ Architecture First 分类完成后，再判断任务是否命中额外的架构�
 - 预计新增超过 1,500 行生产代码，或生产代码变更超过 2,500 行；
 - 同时包含基础设施重构和面向用户的功能交付。
 
-上述条件是风险提示线，不是机械拆 PR 的目标。命中后先识别本次真正新增的高风险边界；一个完整用户结果仍可保持一个主要 PR。若已有架构确实完整覆盖，则在 Issue 的 Reuse Existing Architecture 中引用并说明；若覆盖不足，必须先补独立架构文档和评审，达到 `IMPLEMENTATION_READY` 后再编码。
+上述条件是风险提示线，不是机械拆 PR 或自动阻断合并的阈值。命中后先识别本次真正新增的高风险边界；一个完整用户结果仍可保持一个主要 PR。若已有架构确实完整覆盖，则按 Reuse Existing Architecture 引用并说明；若仅是有证据的机械重构等 N/A 维护，则记录语义不变依据；若实际设计边界覆盖不足，必须先补独立架构文档和评审，达到 `IMPLEMENTATION_READY` 后再编码。
 
-准入只覆盖本次实际改变或消费的边界；不为普通有界修改重复设计全局架构。切片应有独立交付价值，不为满足行数而形式拆分、隐藏依赖或搬动文件规避统计；上述阈值和既有审批要求保持有效。
+现有 `pr-scope-guard` 仅保留评估器及其单元测试；当前仓库 CI 不据其发布大小准入状态，不因这些数字要求额外标签、审批或拆分，现行安全、架构、必需 CI 和合并授权不变。
+
+准入只覆盖本次实际改变或消费的边界；不为普通有界修改重复设计全局架构。切片应有独立交付价值，不为满足行数而形式拆分、隐藏依赖或搬动文件规避统计；上述风险提示与既有审批要求保持有效。
 
 Reuse Existing Architecture 或 N/A 的实现一旦需要改变已声明不变的状态机、权限、事实 owner、持久化或恢复协议，停止受影响正式编码并升级 Independent Architecture；其他已批准工作继续。冻结后的变更遵循[架构评审停止规则](../architecture/architecture-review-checklist.md#架构评审停止规则)。
 
 ### 3.2 开工、并行和恢复
 
-- 开工先核对目标/依据/依赖/实际代码、是否已有任务 PR 或其他实现会话；在 Issue 留一条接单记录：会话标识、分支/worktree、起始 SHA、阻塞。核对既有 owner/开源能力及最小可行路径；发现 Issue 字面方案与用户结果不一致，先按真实证据反馈并在授权范围内收敛。
+- 开工先核对目标/依据/依赖/实际代码、是否已有任务 PR 或其他实现会话；有执行 Issue 时在原 Issue 留一条接单记录：会话标识、分支/worktree、起始 SHA、阻塞。无单独 Issue 的已授权 N/A 维护在 PR 记录其范围和依据。核对既有 owner/开源能力及最小可行路径；发现 Issue 字面方案与用户结果不一致，先按真实证据反馈并在授权范围内收敛。
 - 开发中遇到 AGENTS.md 所列偏离信号，复用当前 Issue/PR 记录根因、受影响目标、已有能力及更简单的候选；不按次数机械阻断或自动新建 Issue。可在批准范围内修复的，由原 Writer 继续；实际改变目标/范围/风险需用户决定，设计边界变化沿原准入。协调方只更新受影响权威，不让有效交付等待无关完善。
 - 授权任务内的实现、隔离测试、提交、推送、维护 PR 可连续执行，不逐步申请。
 - 一任务一个写入负责人和独立工作区；换人先交接远端提交、未提交修改和剩余事项。不得覆盖他人工作或自行改写远端历史。
@@ -176,7 +179,7 @@ Reuse Existing Architecture 或 N/A 的实现一旦需要改变已声明不变�
 ## 7. 进度与证据
 
 - Issue 在接单、阻塞、进入评审、完成/取消时更新，不每个测试刷屏。
-- PR 维护当前完整摘要：Issue、最终 HEAD、验收映射、CI/独立评审、NOT_RUN/限制、剩余阻塞、合并/生产权限。
+- PR 维护当前完整摘要：Issue 或明确授权的有界维护范围、最终 HEAD、验收映射、CI/独立评审、NOT_RUN/限制、剩余阻塞、合并/生产权限。
 - 实测、fixture、跨平台编译、真实环境验收分开；证据绑定所验证的 SHA，历史结果不能替代当前验证。
 - 用户聊天只需 Issue/PR 编号与必要决策，不要求反复搬运完整报告。
 
