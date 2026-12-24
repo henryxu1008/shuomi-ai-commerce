@@ -7,9 +7,9 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 )
 
 type imageGenerationQuoteReader struct{ factory generationProviderFactory }

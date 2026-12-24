@@ -1,3 +1,6 @@
+// Package aiidentity carries provider-neutral AI execution correlation context.
+// This package does not authenticate identities or grant authorization; the
+// caller must establish and check authority through the existing auth owners.
 package aiidentity
 
 import (
@@ -5,9 +8,8 @@ import (
 	"strings"
 )
 
-// Identity is the verified tenant/user scope used for tenant-aware AI calls.
-// It is provider-neutral so queue workers and domain packages do not depend on
-// a concrete model client package just to carry request identity.
+// Identity carries tenant/user scope and execution correlation for AI calls.
+// Neither this value nor its presence in a context proves authorization.
 type Identity struct {
 	AgentRunID     string
 	TenantID       string

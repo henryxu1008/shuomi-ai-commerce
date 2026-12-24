@@ -4,10 +4,10 @@ import (
 	"context"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	zitadel "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 )
 

@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 
 	"go.temporal.io/sdk/workflow"
 )

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
 )
 
 func TestServiceApprovalRequiresExactCurrentProjectionDigestAndState(t *testing.T) {

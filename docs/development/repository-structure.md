@@ -17,8 +17,10 @@
 | `internal/storecenter` | 当前企业店铺与可见性 owner |
 | `internal/storecenter/racetest` | 店铺持久化、并发回执和企业隔离专用测试入口，保持与其他店铺测试的执行范围隔离；无生产实现 |
 | `internal/authruntime`、`internal/authz`、`internal/workbenchcontext` | 官方身份适配、当前授权和企业上下文 |
+| `internal/authidentity/aiidentity` | AI 执行关联上下文（组织、用户、任务、运行及追踪标识），中立值载体，不认证、不授权；实际身份与组织权限仍由原 owner 核验 |
 | `internal/commercial`、`internal/ledger` | 商业订单、Money / Resource 事实与结算 |
 | `internal/aicapability`、`internal/commercetool`、`internal/imageagent` | 能力、工具和图片执行合同 |
+| `internal/imageagent/artifactretry` | 图片任务恢复包持久化的有限重试和退避；不得用来重发模型调用、发布或其他外部操作 |
 | `internal/imagecontract` | 不依赖提供商的图片生成、编辑、响应与图片用量合同；不持有模型路由、工作流或 SDK |
 | `internal/integration` | Provider SDK、Marketplace Client、存储和浏览器等外部适配 |
 | `internal/runtimeinfra` | 后端运行基础设施：database、logging、privatefile、Temporal 客户端；不是电商平台或平台管理 |

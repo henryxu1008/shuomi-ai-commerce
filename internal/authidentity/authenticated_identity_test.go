@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/shared/aiidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity/aiidentity"
 )
 
 func TestAuthenticatedIdentityRoundTripsThroughContext(t *testing.T) {
