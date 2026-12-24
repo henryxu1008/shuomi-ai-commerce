@@ -119,7 +119,7 @@ function reset(captureTab?: CaptureTab, scope?: 'family') {
 }
 async function pageSnapshot(sourceURL: string): Promise<PageState> {
   const state = entrySnapshot();
-  return { revision, loading: state.loading, captured: state.captured, handed: state.handed, sameProduct: state.sourceURL === sourceURL, returnState: state.returnState, ...(location.state!=='available' && family.active ? {family:await family.status()} : {}) };
+  return { revision, loading: state.loading, captured: state.captured, handed: state.handed, sameProduct: state.sourceURL === sourceURL, returnState: initializationFailure ? 'uncertain' : state.returnState, ...(!initializationFailure && location.state!=='available' && family.active ? {family:await family.status()} : {}) };
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
@@ -132,8 +132,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!target) return false;
     void (async () => {
       await ready;
+      try { assertReady(); }
+      catch (failure) { respond({ ok: false, code: entryError(failure), state: await pageSnapshot(target.sourceURL) }); return; }
       try {
-        assertReady();
         const check = await chrome.scripting.executeScript({ target: { tabId: target.id, documentIds: [target.documentId] }, world: 'ISOLATED', func: () => document.URL });
         if (check.length !== 1 || check[0].frameId !== 0 || check[0].documentId !== target.documentId
           || capturePageSource(check[0].result as string).sourceURL !== target.sourceURL) throw Error('PAGE_CHANGED');
