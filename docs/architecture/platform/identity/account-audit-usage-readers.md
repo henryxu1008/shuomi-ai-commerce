@@ -16,7 +16,7 @@ Out of Scope：修改原 22444 实例或迁移其历史；启用 Product/Image A
 
 两个 `ai_invocations` 账本继续分别属于 ImageAgent 与 ProductAgent。Account Audit 只读现有 `aicapability/store.GormInvocationRecorder.ListObservedUsage` 投影，不创建自己的审计行。全新项目的 `image_agent` owner DB 已在基础数据库列表中；增加独立 `product_agent` owner DB，以便未来 ProductAgent 使用同一个事实位置。两库各自安装现有 `AutoMigrateInvocationLedger` 定义的 `ai_invocations`，不引入新 DTO、同步、回填或双写。账本安装仅面向全新项目；旧实例不自动补库、不宣称其缺失历史为空。
 
-为避免为了读历史而启用 Agent 写入/调用，当前应用清单增加**有界、可选的 Account Audit 用量读取配置**，只列出 `image` 与 `product` 两个现有 owner DB 目标。两个 pool 使用 `platform/database.OpenExistingReadOnlyContext` 和各自的只读登录角色；角色仅有对应数据库的 `CONNECT`、public schema 的 `USAGE` 与 `ai_invocations` 的 `SELECT`，无表写入、schema CREATE、序列或其他 owner 权限。应用不接收 provider key，也不因该配置挂载 Agent 路由或启动 worker。各 pool 的宿主/端口/数据库必须与本项目两个 owner 一致且相互独立；不能把同一物理表冒充两个 namespace。
+为避免为了读历史而启用 Agent 写入/调用，当前应用清单增加**有界、可选的 Account Audit 用量读取配置**，只列出 `image` 与 `product` 两个现有 owner DB 目标。两个 pool 使用 `internal/runtimeinfra/database.OpenExistingReadOnlyContext` 和各自的只读登录角色；角色仅有对应数据库的 `CONNECT`、public schema 的 `USAGE` 与 `ai_invocations` 的 `SELECT`，无表写入、schema CREATE、序列或其他 owner 权限。应用不接收 provider key，也不因该配置挂载 Agent 路由或启动 worker。各 pool 的宿主/端口/数据库必须与本项目两个 owner 一致且相互独立；不能把同一物理表冒充两个 namespace。
 
 `contract → implementation → injection → consumer`：
 

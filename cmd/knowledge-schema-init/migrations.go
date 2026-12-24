@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	persistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
-	migration "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database/migration"
+	migration "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database/migration"
 	"github.com/pressly/goose/v3"
 	"gorm.io/gorm"
 )

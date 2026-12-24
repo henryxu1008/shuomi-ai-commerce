@@ -19,7 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	invitationmail "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/mail"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 
 	"github.com/google/uuid"
 	"github.com/sirupsen/logrus"

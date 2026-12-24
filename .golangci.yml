@@ -104,10 +104,10 @@ linters-settings:
           - "**/internal/sourceaccountregistry/*.go"
           - "**/internal/sourceaccountregistry/**/*.go"
         deny:
-          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform$"
-            desc: "domains depend on local ports, never platform implementations"
-          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/"
-            desc: "domains depend on local ports, never platform implementations"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra$"
+            desc: "domains depend on local ports, never runtime infrastructure implementations"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/"
+            desc: "domains depend on local ports, never runtime infrastructure implementations"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration$"
             desc: "app owns adapter wiring"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/"
@@ -125,9 +125,9 @@ linters-settings:
           - pkg: "gorm.io/"
             desc: "persistence SDKs belong to integration adapters"
           - pkg: "go.temporal.io$"
-            desc: "Temporal runtime belongs to platform and app wiring"
+            desc: "Temporal runtime belongs to runtime infrastructure and app wiring"
           - pkg: "go.temporal.io/"
-            desc: "Temporal runtime belongs to platform and app wiring"
+            desc: "Temporal runtime belongs to runtime infrastructure and app wiring"
           - pkg: "go.opentelemetry.io$"
             desc: "observability SDKs belong to platform and app wiring"
           - pkg: "go.opentelemetry.io/"
@@ -160,7 +160,7 @@ linters-settings:
           - "**/internal/product/review/**/*.go"
         deny:
           - pkg: github.com/henryxu1008/shuomi-ai-commerce/internal/app
-          - pkg: github.com/henryxu1008/shuomi-ai-commerce/internal/platform
+          - pkg: github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra
           - pkg: github.com/henryxu1008/shuomi-ai-commerce/internal/integration
           - pkg: gorm.io/gorm
           - pkg: go.temporal.io
@@ -208,8 +208,8 @@ linters-settings:
 
       platform_domain_dependencies:
         files:
-          - "**/internal/platform/*.go"
-          - "**/internal/platform/**/*.go"
+          - "**/internal/runtimeinfra/*.go"
+          - "**/internal/runtimeinfra/**/*.go"
         deny:
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/listing$"
             desc: "platform is domain neutral"
@@ -314,7 +314,7 @@ linters-settings:
             desc: "SHEIN publishing policies must not depend on root runtime wiring"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/integration"
             desc: "SHEIN publishing policies must not depend on root runtime wiring"
-          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/platform"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra"
             desc: "SHEIN publishing policies must not depend on root runtime wiring"
 
       temu_marketplace_publishing:
@@ -447,8 +447,8 @@ linters-settings:
           - "**/internal/integration/**/*.go"
           - "**/internal/marketplace/*.go"
           - "**/internal/marketplace/**/*.go"
-          - "**/internal/platform/*.go"
-          - "**/internal/platform/**/*.go"
+          - "**/internal/runtimeinfra/*.go"
+          - "**/internal/runtimeinfra/**/*.go"
           - "**/internal/product/sourcing/*.go"
           - "**/internal/product/sourcing/**/*.go"
           - "**/internal/publishing/*.go"
@@ -501,8 +501,8 @@ linters-settings:
           - "!**/internal/integration/persistence/storeobservations/schema.go"
           - "!**/internal/integration/persistence/product/catalog/*.go"
           - "!**/internal/integration/persistence/product/catalog/**/*.go"
-          - "**/internal/platform/*.go"
-          - "**/internal/platform/**/*.go"
+          - "**/internal/runtimeinfra/*.go"
+          - "**/internal/runtimeinfra/**/*.go"
           - "**/internal/platformbase/*.go"
           - "**/internal/platformbase/**/*.go"
           - "**/internal/platformtask/*.go"
@@ -557,8 +557,8 @@ linters-settings:
           - "**/internal/infra/**/*.go"
           - "**/internal/integration/*.go"
           - "**/internal/integration/**/*.go"
-          - "**/internal/platform/*.go"
-          - "**/internal/platform/**/*.go"
+          - "**/internal/runtimeinfra/*.go"
+          - "**/internal/runtimeinfra/**/*.go"
           - "**/internal/platformbase/*.go"
           - "**/internal/platformbase/**/*.go"
           - "**/internal/platformtask/*.go"

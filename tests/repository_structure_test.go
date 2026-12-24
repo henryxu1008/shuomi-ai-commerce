@@ -184,6 +184,21 @@ func TestHistoricalTemuFormattingFacadeStaysRetired(t *testing.T) {
 	}
 }
 
+// Keep the renamed runtime infrastructure distinct from marketplace and business
+// permissions. Do not reintroduce the former root or ownerless placeholders.
+func TestRuntimeInfrastructureRetiredPathsStayRetired(t *testing.T) {
+	for _, retired := range []string{
+		"internal/platform",
+		"internal/runtimeinfra/authz",
+		"internal/runtimeinfra/metrics",
+		"internal/runtimeinfra/objectstore",
+	} {
+		if files := trackedFiles(t, retired); len(files) > 0 {
+			t.Errorf("%s is a retired or ownerless path; use the actual runtime, authorization or integration owner: %v", retired, files)
+		}
+	}
+}
+
 func TestLocalArtifactPathDetectionCoversLocalRuntimeDirectories(t *testing.T) {
 	if !containsLocalArtifactPathPart(filepath.Join("internal", "sdslogin", ".local", "auth_state.json")) {
 		t.Fatal("expected .local runtime directory to be detected as a local artifact path")

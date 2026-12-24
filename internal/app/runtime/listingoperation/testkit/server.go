@@ -8,7 +8,7 @@ import (
 
 	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/listingoperation"
-	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/temporal"
+	platformtemporal "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/temporal"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/require"

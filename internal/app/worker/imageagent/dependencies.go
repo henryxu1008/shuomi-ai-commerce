@@ -30,7 +30,7 @@ import (
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
 	productassetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	s3integration "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 type imageAgentWorkerDependencyResolver struct {

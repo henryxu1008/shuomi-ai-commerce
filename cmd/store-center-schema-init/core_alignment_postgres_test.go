@@ -26,7 +26,7 @@ import (
 	storeschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/storecenter"
 	cockpit "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/operationscockpit"
 	observations "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/storeobservations"
-	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database/migration"
+	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database/migration"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
 

@@ -19,7 +19,7 @@ import (
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	sigjson "sigs.k8s.io/json"
 )
 

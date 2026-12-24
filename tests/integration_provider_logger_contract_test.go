@@ -238,7 +238,7 @@ func TestIntegrationProviderLoggingUsesOnlyLocalExplicitPorts(t *testing.T) {
 					return err
 				}
 				if importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger") ||
-					importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform") ||
+					importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra") ||
 					importMatchesPrefix(importPath, "github.com/henryxu1008/shuomi-ai-commerce/internal/infra") {
 					t.Errorf("%s imports forbidden logging/runtime package %s", filepath.ToSlash(path), importPath)
 				}

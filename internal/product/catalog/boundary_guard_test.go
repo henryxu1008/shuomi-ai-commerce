@@ -26,7 +26,7 @@ func TestCatalogDoesNotDependOnSourceListingMarketplaceOrRuntime(t *testing.T) {
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/httpbootstrap",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/infra",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 	}
 	assertCatalogDoesNotImportPrefixes(t, catalogPackageDir(t), forbiddenPrefixes)
 }

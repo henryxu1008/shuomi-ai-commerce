@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database/migration"
+	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database/migration"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	"github.com/pressly/goose/v3"
 	"gorm.io/gorm"

@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/setupcontrol"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/privatefile"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 	"io"
 	"os"
 	"os/exec"

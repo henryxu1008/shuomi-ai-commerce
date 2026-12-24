@@ -31,7 +31,7 @@ The product baseline is [PD-GREENFIELD-NO-LEGACY-MIGRATION-2026-09-08](../produc
 | Resource quantity and consumption | `internal/ledger/orgresource` and `internal/integration/orgresource` |
 | Commercial orders | `internal/commercial/billing`; server-owned offers and immutable quotes |
 | Store facts and observation admission | `internal/storecenter`; official grants and explicit purpose remain separate from a stored Store record |
-| Runtime infrastructure | `internal/platform/*`, current configuration and existing native clients |
+| Runtime infrastructure | `internal/runtimeinfra/*`, current configuration and existing native clients |
 | External protocols and persistence | `internal/integration/*`; adapter DTOs stay outside neutral domain contracts |
 
 ## Dependency direction

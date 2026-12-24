@@ -11,7 +11,7 @@ import (
 	accountprofileschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/accountprofile"
 	sourceaccountstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
 	verificationstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/subjectverification"
-	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database/migration"
+	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database/migration"
 )
 
 const (

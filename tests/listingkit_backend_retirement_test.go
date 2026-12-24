@@ -773,8 +773,8 @@ func TestLegacyLocalAgentSourcePolicyClosureIsRetired(t *testing.T) {
 }
 
 func TestLegacyLoggingHTTPMigrationSupportClosureIsRetired(t *testing.T) {
-	const logging = "internal/platform/logging"
-	const migration = "internal/platform/database/migration"
+	const logging = "internal/runtimeinfra/logging"
+	const migration = "internal/runtimeinfra/database/migration"
 	if _, err := os.Lstat(filepath.Join("..", logging, "level_split_hook.go")); !os.IsNotExist(err) {
 		t.Errorf("retired level split hook file must be absent: %v", err)
 	}
@@ -1537,11 +1537,11 @@ func TestLegacyWorkerpoolSensitiveWordRecoveryClosureIsRetired(t *testing.T) {
 		return formatted.String()
 	}
 	for _, relative := range []string{
-		"internal/platform/workerpool", "internal/pkg/recovery",
-		"internal/platform/workerpool/config.go", "internal/platform/workerpool/interfaces.go",
-		"internal/platform/workerpool/metrics.go", "internal/platform/workerpool/pool.go",
-		"internal/platform/workerpool/types.go", "internal/platform/workerpool/worker.go",
-		"internal/platform/workerpool/pool_lifecycle_test.go", "internal/platform/workerpool/worker_test.go",
+		"internal/runtimeinfra/workerpool", "internal/pkg/recovery",
+		"internal/runtimeinfra/workerpool/config.go", "internal/runtimeinfra/workerpool/interfaces.go",
+		"internal/runtimeinfra/workerpool/metrics.go", "internal/runtimeinfra/workerpool/pool.go",
+		"internal/runtimeinfra/workerpool/types.go", "internal/runtimeinfra/workerpool/worker.go",
+		"internal/runtimeinfra/workerpool/pool_lifecycle_test.go", "internal/runtimeinfra/workerpool/worker_test.go",
 		"internal/pkg/recovery/panic_handler.go",
 		"internal/shein/content/validator.go",
 	} {
@@ -1574,7 +1574,7 @@ func TestLegacyWorkerpoolSensitiveWordRecoveryClosureIsRetired(t *testing.T) {
 			if err != nil {
 				t.Fatalf("decode import in %s: %v", relative, err)
 			}
-			for _, retired := range []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/workerpool", "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/recovery"} {
+			for _, retired := range []string{"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool", "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/recovery"} {
 				if importMatchesPrefix(imported, retired) {
 					t.Errorf("%s imports retired package %s", relative, imported)
 				}
@@ -1676,7 +1676,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 			t.Errorf("retired Temporal module bundle %s must be absent: %v", relative, err)
 		}
 	}
-	for _, relative := range []string{"internal/core/config/platform_common.go", "internal/core/config/platform_common_test.go", "internal/pkg/jsonx/marshal.go", "internal/core/config/type_server.go", "internal/core/config/validator_validator.go", "internal/shared/aiidentity/envelope.go", "internal/shared/aiidentity/envelope_test.go", "internal/shared/aiidentity/tenant_scope.go", "internal/shared/aiidentity/tenant_scope_test.go", "internal/platform/logging/context.go", "internal/platform/logging/helpers.go", "internal/platform/logging/helpers_test.go", "internal/shared/resilience/breaker.go", "internal/shared/resilience/breaker_test.go", "internal/shared/resilience/ratelimit.go", "internal/shared/resilience/ratelimit_test.go", "internal/integration/openai/cached_client.go", "internal/integration/openai/resilient_client.go", "internal/pkg/httpclient/builder.go", "internal/pkg/httpclient/builder_test.go", "internal/shared/aiidentity/request_roles.go", "internal/core/config/common_types.go", "internal/core/config/common_types_test.go", "internal/core/config/type_rabbitmq.go", "internal/core/config/type_redis.go"} {
+	for _, relative := range []string{"internal/core/config/platform_common.go", "internal/core/config/platform_common_test.go", "internal/pkg/jsonx/marshal.go", "internal/core/config/type_server.go", "internal/core/config/validator_validator.go", "internal/shared/aiidentity/envelope.go", "internal/shared/aiidentity/envelope_test.go", "internal/shared/aiidentity/tenant_scope.go", "internal/shared/aiidentity/tenant_scope_test.go", "internal/runtimeinfra/logging/context.go", "internal/runtimeinfra/logging/helpers.go", "internal/runtimeinfra/logging/helpers_test.go", "internal/shared/resilience/breaker.go", "internal/shared/resilience/breaker_test.go", "internal/shared/resilience/ratelimit.go", "internal/shared/resilience/ratelimit_test.go", "internal/integration/openai/cached_client.go", "internal/integration/openai/resilient_client.go", "internal/pkg/httpclient/builder.go", "internal/pkg/httpclient/builder_test.go", "internal/shared/aiidentity/request_roles.go", "internal/core/config/common_types.go", "internal/core/config/common_types_test.go", "internal/core/config/type_rabbitmq.go", "internal/core/config/type_redis.go"} {
 		if _, err := os.Lstat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired idle support file %s must be absent: %v", relative, err)
 		}
@@ -1686,30 +1686,30 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 	retiredRegistryFields := []string{"workerPools", "workerPoolNames", "temporalWorkers", "temporalWorkerNames", "taskHandlers", "workflowNames"}
 	retiredConfig := []string{"RedisConfig", "CacheConfig", "DefaultCacheConfig", "LogConfig", "DefaultLogConfig", "MonitoringConfig", "DefaultMonitoringConfig", "CostCalculationConfig", "DefaultCostCalculationConfig", "TimeoutConfig", "DefaultTimeoutConfig", "RateLimitConfig", "DefaultRateLimitConfig", "ServerConfig"}
 	retiredSupport := map[string][]string{
-		"internal/platform/database":  {"openExistingReadOnly", "OpenExistingReadOnly", "OpenExistingWritable"},
-		"internal/shared/ptr":         {"IntPtr", "Float32Ptr", "Int16Ptr", "Int32Ptr", "Int64Ptr", "StringPtr", "Float64Ptr", "BoolPtr"},
-		"internal/integration/openai": {"Client", "RequestPool", "PoolConfig", "BaseClient", "RateLimiter", "Manager", "ManagerConfig", "Logger", "AdaptLogrus", "CachedClient", "Cache", "CachedClientConfig", "NewCachedClient", "CachedClient.CreateChatCompletion", "CachedClient.generateCacheKey", "CachedClient.Generate", "CachedClient.AnalyzeImage", "CachedClient.GetDefaultModel", "CachedClient.SupportsAsyncImageGeneration", "CachedClient.SubmitImageGeneration", "CachedClient.SubmitImageEdit", "CachedClient.QueryImageGeneration", "CachedClient.ClearCache", "CachedClient.SetTTL", "CachedClient.Enable", "CachedClient.Disable", "CachedClient.IsEnabled", "CachedClient.GetStats", "CachedClient.Close", "ResilientClient", "ResilientClientConfig", "CircuitBreakerConfig", "CircuitState", "StateClosed", "StateOpen", "StateHalfOpen", "CircuitBreaker", "Counts", "DefaultCircuitBreakerConfig", "NewCircuitBreaker", "CircuitBreaker.Execute", "CircuitBreaker.beforeRequest", "CircuitBreaker.afterRequest", "CircuitBreaker.onSuccess", "CircuitBreaker.onFailure", "CircuitBreaker.setState", "CircuitBreaker.State", "CircuitBreaker.Counts", "CircuitBreaker.Reset", "CircuitBreaker.OnStateChange", "NewResilientClient", "ResilientClient.CreateChatCompletion", "ResilientClient.Generate", "ResilientClient.AnalyzeImage", "ResilientClient.GetDefaultModel", "ResilientClient.SupportsAsyncImageGeneration", "ResilientClient.SubmitImageGeneration", "ResilientClient.SubmitImageEdit", "ResilientClient.QueryImageGeneration", "ResilientClient.GetCircuitBreakerState", "ResilientClient.GetCircuitBreakerCounts", "ResilientClient.ResetCircuitBreaker", "ResilientClient.GetStats", "ResilientClient.Close", "stateString"},
-		"internal/platform/logging":   {"contextKey", "loggerContextKey", "traceIDKey", "requestIDKey", "WithLogger", "FromContext", "WithTraceID", "GetTraceID", "WithRequestID", "GetRequestID", "WithFields", "WithField", "FieldComponent", "FieldPlatform", "FieldProductID", "FieldTraceID", "FieldRequestID", "FieldDurationMs", "FieldRetryCount", "FieldErrorCode", "FieldErrorType", "FieldOperation", "FieldStatus", "FieldUserID", "FieldSessionID", "LoggerHelper", "NewLoggerHelper", "LoggerHelper.LogOperation", "LoggerHelper.LogOperationWithResult", "LoggerHelper.LogProgress", "LoggerHelper.LogRetry", "LoggerHelper.LogAPICall", "LoggerHelper.LogCacheHit", "LoggerHelper.LogDatabaseQuery", "LoggerHelper.LogStateChange", "LoggerHelper.LogMetric", "WithComponent", "WithPlatform", "ShouldLog", "LoggerHelper.LogTaskStart", "LoggerHelper.LogTaskComplete", "LoggerHelper.LogTaskFailed", "WithTaskContext", "WithStoreContext", "FieldTaskID", "FieldTenantID", "FieldStoreID", "SetGlobalLogLevel", "LogManager.GetLoggerWithFields", "rotatingFileWriter.GetBackupFiles"},
-		"internal/shared/resilience":  {"ErrCircuitOpen", "ErrTooManyRequests", "CircuitState", "StateClosed", "StateHalfOpen", "StateOpen", "CircuitBreakerCounts", "CircuitBreakerConfig", "CircuitBreaker", "NewCircuitBreaker", "CircuitBreaker.Execute", "CircuitBreaker.State", "CircuitBreaker.Counts", "convertCounts", "convertState", "RateLimiter", "NewRateLimiter", "RateLimiter.Wait", "RateLimiter.Allow"},
-		"internal/shared/aiidentity":  {"CurrentEnvelopeVersion", "ErrMissingIdentity", "ErrIdentityIntegrity", "ExecutionEnvelope", "PersistedExecutionEnvelope", "PersistedEnvelopeState", "PersistedEnvelopeAbsent", "PersistedEnvelopePartial", "PersistedEnvelopePresent", "envelopeContextKey", "ExecutionEnvelope.Validate", "CaptureExecutionEnvelope", "WithExecutionEnvelope", "ExecutionEnvelopeFromContext", "RestoreExecutionEnvelope", "EnsureExecutionEnvelopeContext", "PersistedExecutionEnvelopeFrom", "PersistedExecutionEnvelope.State", "PersistedExecutionEnvelope.ExecutionEnvelope", "PersistedExecutionEnvelope.executionEnvelope", "normalizePersistedEnvelope", "normalizeEnvelope", "validSource", "TenantIDFromContext", "NormalizePersistedTenantID", "TenantMatchesContext", "TenantCanCreateTask", "requestRolesContextKey", "RequestUserIDFromContext", "WithRequestRoles", "RequestRolesFromContext", "normalizeRequestRoles"},
-		"internal/core/config":        {"OpenAIConfig", "ValidateOpenAIConfig", "CostCalculationConfig.CalculateTotalCost", "LoadConfigWithFallback", "LoadAmazonCrawlerAPIConfigWithFallback", "validateAmazonCrawlerAPIConfig", "Validator", "NewValidator", "Validator.Validate", "Validator.ValidateAndLog", "Validator.ValidateWithError", "Config.Validate", "Config.ValidateAndLog", "Config.ValidateWithError", "ValidateConfigAndLog", "HTTPClientConfig", "DefaultHTTPClientConfig", "BuildHTTPClientConfig", "RetryConfig", "DefaultRetryConfig", "LoggingConfig", "PromptsConfig", "buildSplitByLevelConfig", "getStringFromMap"},
-		"internal/pkg/jsonx":          {"MarshalWithoutHTMLEscape", "MarshalIndentWithoutHTMLEscape", "MarshalPretty", "UnmarshalStrict", "ToJSONString", "ToJSONStringPretty", "IsValidJSON", "CompactJSON", "SaveToFile", "UnmarshalBytes"},
-		"internal/pkg/appenv":         {"SetupLogger", "LoggingConfig", "ApplyLoggingConfig", "InstanceInfo", "GetInstanceID", "GetPodName", "GetNamespace", "GetInstanceInfo", "ParsePlatformList", "ContainsPlatform", "VersionInfo", "PrintVersionInfo"},
-		"internal/pkg/imagex":         {"Format", "FormatJPEG", "FormatPNG", "FormatAuto", "ToBase64", "ToBase64JPEG", "ToBase64PNG", "FromBase64", "FromBytes", "ToBytes", "FromReader", "Encode", "Size", "FormatFromBytes", "HasTransparency", "OptimalFormat"},
+		"internal/runtimeinfra/database": {"openExistingReadOnly", "OpenExistingReadOnly", "OpenExistingWritable"},
+		"internal/shared/ptr":            {"IntPtr", "Float32Ptr", "Int16Ptr", "Int32Ptr", "Int64Ptr", "StringPtr", "Float64Ptr", "BoolPtr"},
+		"internal/integration/openai":    {"Client", "RequestPool", "PoolConfig", "BaseClient", "RateLimiter", "Manager", "ManagerConfig", "Logger", "AdaptLogrus", "CachedClient", "Cache", "CachedClientConfig", "NewCachedClient", "CachedClient.CreateChatCompletion", "CachedClient.generateCacheKey", "CachedClient.Generate", "CachedClient.AnalyzeImage", "CachedClient.GetDefaultModel", "CachedClient.SupportsAsyncImageGeneration", "CachedClient.SubmitImageGeneration", "CachedClient.SubmitImageEdit", "CachedClient.QueryImageGeneration", "CachedClient.ClearCache", "CachedClient.SetTTL", "CachedClient.Enable", "CachedClient.Disable", "CachedClient.IsEnabled", "CachedClient.GetStats", "CachedClient.Close", "ResilientClient", "ResilientClientConfig", "CircuitBreakerConfig", "CircuitState", "StateClosed", "StateOpen", "StateHalfOpen", "CircuitBreaker", "Counts", "DefaultCircuitBreakerConfig", "NewCircuitBreaker", "CircuitBreaker.Execute", "CircuitBreaker.beforeRequest", "CircuitBreaker.afterRequest", "CircuitBreaker.onSuccess", "CircuitBreaker.onFailure", "CircuitBreaker.setState", "CircuitBreaker.State", "CircuitBreaker.Counts", "CircuitBreaker.Reset", "CircuitBreaker.OnStateChange", "NewResilientClient", "ResilientClient.CreateChatCompletion", "ResilientClient.Generate", "ResilientClient.AnalyzeImage", "ResilientClient.GetDefaultModel", "ResilientClient.SupportsAsyncImageGeneration", "ResilientClient.SubmitImageGeneration", "ResilientClient.SubmitImageEdit", "ResilientClient.QueryImageGeneration", "ResilientClient.GetCircuitBreakerState", "ResilientClient.GetCircuitBreakerCounts", "ResilientClient.ResetCircuitBreaker", "ResilientClient.GetStats", "ResilientClient.Close", "stateString"},
+		"internal/runtimeinfra/logging":  {"contextKey", "loggerContextKey", "traceIDKey", "requestIDKey", "WithLogger", "FromContext", "WithTraceID", "GetTraceID", "WithRequestID", "GetRequestID", "WithFields", "WithField", "FieldComponent", "FieldPlatform", "FieldProductID", "FieldTraceID", "FieldRequestID", "FieldDurationMs", "FieldRetryCount", "FieldErrorCode", "FieldErrorType", "FieldOperation", "FieldStatus", "FieldUserID", "FieldSessionID", "LoggerHelper", "NewLoggerHelper", "LoggerHelper.LogOperation", "LoggerHelper.LogOperationWithResult", "LoggerHelper.LogProgress", "LoggerHelper.LogRetry", "LoggerHelper.LogAPICall", "LoggerHelper.LogCacheHit", "LoggerHelper.LogDatabaseQuery", "LoggerHelper.LogStateChange", "LoggerHelper.LogMetric", "WithComponent", "WithPlatform", "ShouldLog", "LoggerHelper.LogTaskStart", "LoggerHelper.LogTaskComplete", "LoggerHelper.LogTaskFailed", "WithTaskContext", "WithStoreContext", "FieldTaskID", "FieldTenantID", "FieldStoreID", "SetGlobalLogLevel", "LogManager.GetLoggerWithFields", "rotatingFileWriter.GetBackupFiles"},
+		"internal/shared/resilience":     {"ErrCircuitOpen", "ErrTooManyRequests", "CircuitState", "StateClosed", "StateHalfOpen", "StateOpen", "CircuitBreakerCounts", "CircuitBreakerConfig", "CircuitBreaker", "NewCircuitBreaker", "CircuitBreaker.Execute", "CircuitBreaker.State", "CircuitBreaker.Counts", "convertCounts", "convertState", "RateLimiter", "NewRateLimiter", "RateLimiter.Wait", "RateLimiter.Allow"},
+		"internal/shared/aiidentity":     {"CurrentEnvelopeVersion", "ErrMissingIdentity", "ErrIdentityIntegrity", "ExecutionEnvelope", "PersistedExecutionEnvelope", "PersistedEnvelopeState", "PersistedEnvelopeAbsent", "PersistedEnvelopePartial", "PersistedEnvelopePresent", "envelopeContextKey", "ExecutionEnvelope.Validate", "CaptureExecutionEnvelope", "WithExecutionEnvelope", "ExecutionEnvelopeFromContext", "RestoreExecutionEnvelope", "EnsureExecutionEnvelopeContext", "PersistedExecutionEnvelopeFrom", "PersistedExecutionEnvelope.State", "PersistedExecutionEnvelope.ExecutionEnvelope", "PersistedExecutionEnvelope.executionEnvelope", "normalizePersistedEnvelope", "normalizeEnvelope", "validSource", "TenantIDFromContext", "NormalizePersistedTenantID", "TenantMatchesContext", "TenantCanCreateTask", "requestRolesContextKey", "RequestUserIDFromContext", "WithRequestRoles", "RequestRolesFromContext", "normalizeRequestRoles"},
+		"internal/core/config":           {"OpenAIConfig", "ValidateOpenAIConfig", "CostCalculationConfig.CalculateTotalCost", "LoadConfigWithFallback", "LoadAmazonCrawlerAPIConfigWithFallback", "validateAmazonCrawlerAPIConfig", "Validator", "NewValidator", "Validator.Validate", "Validator.ValidateAndLog", "Validator.ValidateWithError", "Config.Validate", "Config.ValidateAndLog", "Config.ValidateWithError", "ValidateConfigAndLog", "HTTPClientConfig", "DefaultHTTPClientConfig", "BuildHTTPClientConfig", "RetryConfig", "DefaultRetryConfig", "LoggingConfig", "PromptsConfig", "buildSplitByLevelConfig", "getStringFromMap"},
+		"internal/pkg/jsonx":             {"MarshalWithoutHTMLEscape", "MarshalIndentWithoutHTMLEscape", "MarshalPretty", "UnmarshalStrict", "ToJSONString", "ToJSONStringPretty", "IsValidJSON", "CompactJSON", "SaveToFile", "UnmarshalBytes"},
+		"internal/pkg/appenv":            {"SetupLogger", "LoggingConfig", "ApplyLoggingConfig", "InstanceInfo", "GetInstanceID", "GetPodName", "GetNamespace", "GetInstanceInfo", "ParsePlatformList", "ContainsPlatform", "VersionInfo", "PrintVersionInfo"},
+		"internal/pkg/imagex":            {"Format", "FormatJPEG", "FormatPNG", "FormatAuto", "ToBase64", "ToBase64JPEG", "ToBase64PNG", "FromBase64", "FromBytes", "ToBytes", "FromReader", "Encode", "Size", "FormatFromBytes", "HasTransparency", "OptimalFormat"},
 	}
 	// Owner-qualified declarations avoid banning current same-name workflows,
 	// platform logging or real workerpool/Temporal dependencies.
 	retained := map[string]map[string]bool{
 
-		"internal/platform/database":  {"OpenExistingReadOnlyContext": false, "OpenExistingWritableContext": false, "Open": false, "OpenShared": false, "Close": false, "CloseShared": false, "openDatabase": false, "openDatabaseContext": false, "databaseDSN": false},
-		"internal/shared/resilience":  {"Retry": false, "RetryConfig": false, "RetryAttempt": false},
-		"internal/integration/openai": {"ClientConfig": false},
-		"internal/shared/aiidentity":  {"Identity": false, "Identity.AgentRunID": false, "Identity.TenantID": false, "Identity.UserID": false, "Identity.BusinessTaskID": false, "Identity.TraceID": false, "WithIdentity": false, "FromContext": false},
-		"internal/kernel/module":      {"Module": false, "Registry": false, "NewRegistry": false, "Registry.AddRoutes": false, "Registry.Routes": false, "Registry.routes": false},
-		"internal/core/config":        {"Config": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "NewDefaultConfig": false, "BuildConfig": false, "ValidateListingKitConfig": false, "ValidateWorkbenchConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false, "ValidationError": false, "formatValidationErrors": false, "classifyValidationError": false, "moduleFromField": false, "validationModuleRank": false},
-		"internal/platform/logging":   {"LogConfig": false, "DefaultLogConfig": false, "LogManager": false, "NewLogManager": false, "InitGlobalLogger": false, "GetGlobalLogManager": false, "GetGlobalLogger": false},
-		"internal/pkg/appenv":         {"ComponentLoggers": false, "SetupLoggerWithLevel": false},
-		"internal/pkg/imagex":         {"ImageInfo": false, "ImageInfo.Width": false, "ImageInfo.Height": false, "ImageInfo.Format": false, "ImageInfo.Size": false, "FromBytesWithFormat": false, "Inspect": false},
+		"internal/runtimeinfra/database": {"OpenExistingReadOnlyContext": false, "OpenExistingWritableContext": false, "Open": false, "OpenShared": false, "Close": false, "CloseShared": false, "openDatabase": false, "openDatabaseContext": false, "databaseDSN": false},
+		"internal/shared/resilience":     {"Retry": false, "RetryConfig": false, "RetryAttempt": false},
+		"internal/integration/openai":    {"ClientConfig": false},
+		"internal/shared/aiidentity":     {"Identity": false, "Identity.AgentRunID": false, "Identity.TenantID": false, "Identity.UserID": false, "Identity.BusinessTaskID": false, "Identity.TraceID": false, "WithIdentity": false, "FromContext": false},
+		"internal/kernel/module":         {"Module": false, "Registry": false, "NewRegistry": false, "Registry.AddRoutes": false, "Registry.Routes": false, "Registry.routes": false},
+		"internal/core/config":           {"Config": false, "LoadConfigFromFile": false, "LoadConfigFromFileWithoutValidation": false, "NewDefaultConfig": false, "BuildConfig": false, "ValidateListingKitConfig": false, "ValidateWorkbenchConfig": false, "ValidateConfig": false, "ValidateConfigWithError": false, "ValidationError": false, "formatValidationErrors": false, "classifyValidationError": false, "moduleFromField": false, "validationModuleRank": false},
+		"internal/runtimeinfra/logging":  {"LogConfig": false, "DefaultLogConfig": false, "LogManager": false, "NewLogManager": false, "InitGlobalLogger": false, "GetGlobalLogManager": false, "GetGlobalLogger": false},
+		"internal/pkg/appenv":            {"ComponentLoggers": false, "SetupLoggerWithLevel": false},
+		"internal/pkg/imagex":            {"ImageInfo": false, "ImageInfo.Width": false, "ImageInfo.Height": false, "ImageInfo.Format": false, "ImageInfo.Size": false, "FromBytesWithFormat": false, "Inspect": false},
 	}
 	decoders := map[string]bool{"image/jpeg": false, "image/png": false, "golang.org/x/image/webp": false}
 	for _, relative := range trackedFiles(t, ".") {
@@ -1717,7 +1717,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 			continue
 		}
 		owner := filepath.ToSlash(filepath.Dir(relative))
-		if owner != "internal/kernel/module" && owner != "internal/app/httpapi" && owner != "internal/core/config" && owner != "internal/platform/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/shared/aiidentity" && owner != "internal/shared/resilience" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/platform/database" {
+		if owner != "internal/kernel/module" && owner != "internal/app/httpapi" && owner != "internal/core/config" && owner != "internal/runtimeinfra/logging" && owner != "internal/pkg/jsonx" && owner != "internal/pkg/appenv" && owner != "internal/pkg/imagex" && owner != "internal/shared/aiidentity" && owner != "internal/shared/resilience" && owner != "internal/integration/openai" && owner != "internal/shared/ptr" && owner != "internal/runtimeinfra/database" {
 			continue
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", filepath.FromSlash(relative)), nil, 0)
@@ -1745,7 +1745,7 @@ func TestLegacyRuntimeSkeletonAndIdleConfigClosureIsRetired(t *testing.T) {
 				if err != nil {
 					t.Fatalf("decode import in %s: %v", relative, err)
 				}
-				if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/workerpool") {
+				if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool") {
 					t.Errorf("%s retains the retired kernel workerpool import %s", relative, imported)
 				}
 			}
@@ -1875,7 +1875,7 @@ func assertLegacyLoggerFacadeRetired(t *testing.T) {
 				t.Fatal(err)
 			}
 			if importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger") ||
-				(business && (importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging") || imported == "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv")) {
+				(business && (importMatchesPrefix(imported, "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging") || imported == "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv")) {
 				t.Errorf("%s imports retired/global logging owner %s; inject a consumer-local dependency", relative, imported)
 			}
 		}
@@ -2194,13 +2194,13 @@ func TestLegacySDSRuntimeClosureIsRetired(t *testing.T) {
 
 func TestLegacyRedisProxyAndSharedClosureIsRetired(t *testing.T) {
 	retiredPackages := []string{
-		"internal/platform/redis", "internal/shared/hashx", "internal/shared/mathx", "internal/shared/strx",
+		"internal/runtimeinfra/redis", "internal/shared/hashx", "internal/shared/mathx", "internal/shared/strx",
 	}
 	retiredArtifacts := []string{
-		"internal/platform/database/connection_proxy.go", "internal/platform/database/connection_proxy_test.go",
-		"internal/platform/redis/client.go", "internal/platform/redis/client_test.go", "internal/platform/redis/config.go",
-		"internal/platform/redis/lock.go", "internal/platform/redis/lock_test.go",
-		"internal/platform/redis/memory_lock.go", "internal/platform/redis/memory_lock_test.go", "internal/platform/redis/README.md",
+		"internal/runtimeinfra/database/connection_proxy.go", "internal/runtimeinfra/database/connection_proxy_test.go",
+		"internal/runtimeinfra/redis/client.go", "internal/runtimeinfra/redis/client_test.go", "internal/runtimeinfra/redis/config.go",
+		"internal/runtimeinfra/redis/lock.go", "internal/runtimeinfra/redis/lock_test.go",
+		"internal/runtimeinfra/redis/memory_lock.go", "internal/runtimeinfra/redis/memory_lock_test.go", "internal/runtimeinfra/redis/README.md",
 		"internal/app/configadapter/redis.go", "internal/app/configadapter/redis_test.go",
 		"internal/shared/hashx/hashutil.go", "internal/shared/mathx/math.go", "internal/shared/mathx/math_test.go",
 		"internal/shared/strx/cleaner.go", "internal/shared/strx/join.go", "internal/shared/strx/join_test.go",
@@ -2218,7 +2218,7 @@ func TestLegacyRedisProxyAndSharedClosureIsRetired(t *testing.T) {
 		var retiredDeclarations []string
 		if !strings.HasSuffix(relative, "_test.go") {
 			switch {
-			case strings.HasPrefix(relative, "internal/platform/database/"):
+			case strings.HasPrefix(relative, "internal/runtimeinfra/database/"):
 				retiredDeclarations = []string{"ConnectionProxy", "ConnectionProxyConfig", "ProxyLogger", "NewConnectionProxy"}
 			case strings.HasPrefix(relative, "internal/app/configadapter/"):
 				retiredDeclarations = []string{"Redis"}
@@ -2290,13 +2290,13 @@ func TestLegacyRedisProxyAndSharedClosureIsRetired(t *testing.T) {
 }
 
 func TestLegacyHostConfigFeatureFlagTracingClosureIsRetired(t *testing.T) {
-	retiredPackages := []string{"internal/platform/config", "internal/platform/featureflag", "internal/platform/observability"}
+	retiredPackages := []string{"internal/runtimeinfra/config", "internal/runtimeinfra/featureflag", "internal/runtimeinfra/observability"}
 	for _, relative := range append(append([]string{}, retiredPackages...),
 		"internal/core/config/manager.go", "internal/core/config/defaults_applier.go", "internal/core/config/merge.go",
-		"internal/platform/config/codec.go", "internal/platform/config/loader.go", "internal/platform/config/path.go",
-		"internal/platform/config/source.go", "internal/platform/config/source_test.go", "internal/platform/config/README.md",
-		"internal/platform/featureflag/runtime.go", "internal/platform/featureflag/runtime_test.go",
-		"internal/platform/observability/config.go", "internal/platform/observability/tracing.go", "internal/platform/observability/tracing_test.go",
+		"internal/runtimeinfra/config/codec.go", "internal/runtimeinfra/config/loader.go", "internal/runtimeinfra/config/path.go",
+		"internal/runtimeinfra/config/source.go", "internal/runtimeinfra/config/source_test.go", "internal/runtimeinfra/config/README.md",
+		"internal/runtimeinfra/featureflag/runtime.go", "internal/runtimeinfra/featureflag/runtime_test.go",
+		"internal/runtimeinfra/observability/config.go", "internal/runtimeinfra/observability/tracing.go", "internal/runtimeinfra/observability/tracing_test.go",
 	) {
 		if _, err := os.Stat(filepath.Join("..", filepath.FromSlash(relative))); !os.IsNotExist(err) {
 			t.Errorf("retired host config/flag/tracing artifact %s must be absent: %v", relative, err)
@@ -2415,11 +2415,11 @@ func TestLegacyWatermarkClosureIsRetired(t *testing.T) {
 
 func TestLegacyQueueProxyAndConfigTailClosureIsRetired(t *testing.T) {
 	retiredPackages := []string{
-		"internal/platform/queue/rabbitmq", "internal/pkg/cache", "internal/pkg/perf",
+		"internal/runtimeinfra/queue/rabbitmq", "internal/pkg/cache", "internal/pkg/perf",
 		"internal/pkg/types", "internal/pkg/fileio",
 	}
 	retiredArtifacts := []string{
-		"internal/platform/queue/README.md", "scripts/validate-rabbitmq-flow.ps1", "tests/test_config.yaml",
+		"internal/runtimeinfra/queue/README.md", "scripts/validate-rabbitmq-flow.ps1", "tests/test_config.yaml",
 		"scripts/sync-shein-store-proxies.ps1", "deployments/kubernetes/shein-proxy-sync",
 		"deployments/kubernetes/shein-listing/base/secret.example.yaml",
 		"deployments/kubernetes/shein-listing/overlays/prod-store-shards-example/secret.example.yaml",
@@ -2483,7 +2483,7 @@ func TestOldHostRuntimeClosureStaysRetired(t *testing.T) {
 
 func TestNumericContextAndValueContractsAreRetired(t *testing.T) {
 	assertLegacyLoggerFacadeRetired(t)
-	if _, err := os.Lstat(filepath.Join("..", "internal", "platform", "logging", "helpers.go")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join("..", "internal", "runtimeinfra", "logging", "helpers.go")); !os.IsNotExist(err) {
 		t.Errorf("retired logging helper file must be absent: %v", err)
 	}
 	for _, relative := range []string{"internal/listingruntime/rules.go", "internal/listingruntime/operation_strategy.go"} {

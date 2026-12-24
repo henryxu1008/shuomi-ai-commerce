@@ -13,7 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
-	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database"
+	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )
 
 // GrantImageAgentRuntime requires both an explicit owner credential and the

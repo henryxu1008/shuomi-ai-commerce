@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/privatefile"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 )
 
 var (

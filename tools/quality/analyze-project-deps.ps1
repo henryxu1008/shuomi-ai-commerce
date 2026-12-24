@@ -108,7 +108,7 @@ $forbiddenRules = @(
     @{ From = '^internal/temu(/|$)';          Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'marketplace packages must not depend on listingkit facade' },
     @{ From = '^internal/walmart(/|$)';       Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'marketplace packages must not depend on listingkit facade' },
     @{ From = '^internal/infra/';             Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'infra must not depend on listingkit' },
-    @{ From = '^internal/platform/';          Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'platform must not depend on listingkit' },
+    @{ From = '^internal/runtimeinfra/';          Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'runtime infrastructure must not depend on listingkit' },
     @{ From = '^internal/integration/';       Import = '^github\.com/henryxu1008/shuomi-ai-commerce/internal/listingkit(/|$)'; Reason = 'integration must not depend on listingkit' },
     @{ From = '^internal/(catalog|asset|productimage|publishing|workspace|amazon|shein|temu|walmart)(/|$)'; Import = '^github.com/gin-gonic/gin$'; Reason = 'domain/product/marketplace packages must not depend on Gin'; Exclude = '(^|/)(api|httpapi)(/|$)' }
 )

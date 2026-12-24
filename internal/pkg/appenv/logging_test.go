@@ -3,7 +3,7 @@ package appenv
 import (
 	"testing"
 
-	logging "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging"
+	logging "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging"
 )
 
 func TestCompositionFactoryResolvesCurrentManagerOnEveryCall(t *testing.T) {

@@ -43,7 +43,7 @@ Threat Model沿原设计：错误实例、并发/重启重放、资源漂移、�
 | 原操作、尝试、诊断、恢复决定和排他 | 现有 `internal/app/setupcontrol` 私密文件记录及OS锁；安装command注入Driver | 同源本机UI、只读记录查询和受控确认入口 |
 | 实际Docker资源、原版本与空资源准入 | 现有 `internal/app/runtime/setup`；严格白名单调用Docker/Compose及原owner校验 | 只读恢复检查、候选预览、派发前再次核对 |
 | 初始化及已初始化数据恢复 | 原Compose/bootstrap、schema-init、native owner | 不复制DDL，不覆盖marker，不修改其保留库/中断拒绝合同 |
-| 私密落盘 | 现有 `internal/platform/privatefile` 的受保护临时文件、Sync及原子replace | 上述唯一可写操作记录，不另建恢复数据库、队列或通用框架 |
+| 私密落盘 | 现有 `internal/runtimeinfra/privatefile` 的受保护临时文件、Sync及原子replace | 上述唯一可写操作记录，不另建恢复数据库、队列或通用框架 |
 
 原Compose/卷/owner仍是运行事实；恢复记录只保存操作及证据。浏览器不提交“卷为空”“执行成功”“可重试”等事实，不提供任意命令/路径/SQL。所有检查及决策由同一安装控制owner产生。
 

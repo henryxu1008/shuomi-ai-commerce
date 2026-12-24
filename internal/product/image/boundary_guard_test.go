@@ -186,7 +186,7 @@ import (
 	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/app"
 	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"
 	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/imagepolicy"
-	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/platform"
+	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra"
 	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/productimage"
 	_ "github.com/aws/aws-sdk-go-v2/service/s3"
 	_ "github.com/sashabaranov/go-openai"

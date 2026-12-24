@@ -160,7 +160,7 @@ func TestPhase3ProductTargetDependencies(t *testing.T) {
 
 		assertNoBannedImportPrefixes(t, root, []string{
 			"github.com/henryxu1008/shuomi-ai-commerce/internal/app",
-			"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+			"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 			"github.com/henryxu1008/shuomi-ai-commerce/internal/integration",
 			"gorm.io/gorm",
 			"go.temporal.io",

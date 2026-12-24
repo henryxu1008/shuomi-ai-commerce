@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/accountprofile"
-	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database/migration"
+	platformmigration "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database/migration"
 	"github.com/pressly/goose/v3"
 	"gorm.io/gorm"
 )

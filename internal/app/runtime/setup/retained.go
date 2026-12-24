@@ -6,7 +6,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/setupcontrol"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/privatefile"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 	"path/filepath"
 	"sort"
 	"strings"

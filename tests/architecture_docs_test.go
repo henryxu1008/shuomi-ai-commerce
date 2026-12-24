@@ -15,11 +15,11 @@ import (
 func TestConcreteImportsStayWithinCurrentOwnerAllowlist(t *testing.T) {
 	targets := []string{
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/database",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/redis",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/queue/rabbitmq",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/workerpool",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/redis",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/queue/rabbitmq",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/workerpool",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/geminiimage",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/grsai",
@@ -30,7 +30,7 @@ func TestConcreteImportsStayWithinCurrentOwnerAllowlist(t *testing.T) {
 	// These are the same current owner exceptions previously recorded in the
 	// runtime consumer document. New dependencies still require explicit review.
 	allowed := map[string]map[string]bool{
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform/logging":      {"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config": true, "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv": true},
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging":      {"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config": true, "github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/appenv": true},
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/httpimage": {"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent": true},
 	}
 	for _, target := range targets {
@@ -109,7 +109,7 @@ func assertMarkdownReferencesExistingDocuments(t *testing.T, sourcePath string, 
 func isPhase2IntentionalConcreteWiring(importer string) bool {
 	for _, prefix := range []string{
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/app",
-		"github.com/henryxu1008/shuomi-ai-commerce/internal/platform",
+		"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra",
 		"github.com/henryxu1008/shuomi-ai-commerce/internal/integration",
 	} {
 		if importMatchesPrefix(importer, prefix) {
