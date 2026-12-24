@@ -2,7 +2,6 @@ package currentapplication
 
 import (
 	"context"
-	"encoding/base64"
 	"os"
 	"strings"
 	"testing"
@@ -42,12 +41,22 @@ func TestFreshLocalModelOwnersWithPostgres(t *testing.T) {
 		return db
 	}
 	admin := open("")
+	rolePassword := func(role string) string {
+		switch role {
+		case "model_route_config_writer":
+			return strings.Repeat("a", 48)
+		case "title_credential_writer":
+			return strings.Repeat("b", 48)
+		default:
+			return "synthetic-native-role"
+		}
+	}
 	for _, role := range []string{"product_agent_owner", "product_agent_runtime", "title_credential_writer", "ai_channel_secret_reader", "model_route_config_writer"} {
 		// This is a task-owned cluster. Existing roles are never modified.
 		var exists bool
 		require.NoError(t, admin.Raw("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=?)", role).Scan(&exists).Error)
 		if !exists {
-			require.NoError(t, admin.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 PASSWORD 'synthetic-native-role'`).Error)
+			require.NoError(t, admin.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2 PASSWORD '`+rolePassword(role)+`'`).Error)
 			t.Cleanup(func() { require.NoError(t, admin.Exec("DROP ROLE "+role).Error) })
 		}
 	}
@@ -85,9 +94,11 @@ func TestFreshLocalModelOwnersWithPostgres(t *testing.T) {
 	_, err = productagentruntime.PreparePlatformTextSetupRegistration(ctx, owner)
 	require.NoError(t, err)
 	reader := open(" dbname=" + name + " user=product_agent_runtime password=synthetic-native-role")
-	writer := open(" dbname=" + name + " user=model_route_config_writer password=synthetic-native-role")
-	credentialWriter := open(" dbname=" + name + " user=title_credential_writer password=synthetic-native-role")
-	cfg := &Config{Identity: IdentityConfig{ProjectID: "local-bootstrap-project"}, ProductAgent: &ProductAgentConfig{}, ModelRoutePricing: &ModelRoutePricingConfig{PlatformMaintainerOrganization: "local-bootstrap-org", PlatformTextSetupTemplates: providerpreset.PlatformTextSetupTemplates()}, ChannelCredentials: &ChannelCredentialsConfig{ManagementWriter: &DatabaseConfig{}, ProtectionKeyID: "local-channel-v1", ProtectionKey: base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))}}
+	cfg := &Config{NativeModelOwnerCredentials: true, Identity: IdentityConfig{ProjectID: "local-bootstrap-project"}, ProductAgent: &ProductAgentConfig{}, ModelRoutePricing: &ModelRoutePricingConfig{Writer: &DatabaseConfig{User: "model_route_config_writer"}, PlatformMaintainerOrganization: "local-bootstrap-org", PlatformTextSetupTemplates: providerpreset.PlatformTextSetupTemplates()}, ChannelCredentials: &ChannelCredentialsConfig{ManagementWriter: &DatabaseConfig{User: "title_credential_writer"}, ProtectionKeyID: "local-channel-v1"}}
+	require.NoError(t, cfg.loadNativeModelOwnerCredentials(nativeModelOwnerFixture(t)))
+	writer := open(" dbname=" + name + " user=" + cfg.ModelRoutePricing.Writer.User + " password=" + cfg.ModelRoutePricing.Writer.Password)
+	credentialWriter := open(" dbname=" + name + " user=" + cfg.ChannelCredentials.ManagementWriter.User + " password=" + cfg.ChannelCredentials.ManagementWriter.Password)
+	require.Equal(t, DatabaseConfig{}, cfg.ChannelCredentials.Reader)
 	catalog, err := qualified.NewCatalog(nil)
 	require.NoError(t, err)
 	read, manage, _, err := prepareSharedModelServices(ctx, reader, writer, catalog)

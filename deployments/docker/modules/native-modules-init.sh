@@ -12,7 +12,9 @@ if test -f /state/.complete; then
  # schema to a retained database while starting a newer image.
  case "$(cat /state/.complete)" in
   native-modules-v1) ;;
-  native-modules-v2) jq -e '.productAgent.enabled==false and .aiWorkbench==null and .marketResearch.database.user=="product_research_runtime" and .modelRoutePricing.writer.user=="model_route_config_writer" and ((.modelRoutePricing.bindings//[])|length==0) and ((.modelRoutePricing.commerceDecisionEvidence//[])|length==0) and .channelCredentials.managementWriter.user=="title_credential_writer"' /runtime/current-application.json >/dev/null ;;
+  native-modules-v2)
+   jq -e '.productAgent.enabled==false and .aiWorkbench==null and .marketResearch.database.user=="product_research_runtime" and .modelRoutePricing.writer.user=="model_route_config_writer" and ((.modelRoutePricing.bindings//[])|length==0) and ((.modelRoutePricing.commerceDecisionEvidence//[])|length==0) and .channelCredentials.managementWriter.user=="title_credential_writer" and .nativeModelOwnerCredentials==true and .modelRoutePricing.writer.password==null and .channelCredentials.reader==null and .channelCredentials.managementWriter.password==null and .channelCredentials.protectionKey==null' /runtime/current-application.json >/dev/null
+   test -s /model-private/credentials.json ;;
   *) echo 'Unknown native module installation marker' >&2; exit 1 ;;
  esac
  test -s /runtime/current-application.json
@@ -25,6 +27,7 @@ test -s /base/current-application.json
 jq -e '.productCollections == true and .dataServices != null and .projectCenter==null and .marketResearch==null and .modelRoutePricing==null and .channelCredentials==null and .referrals.instanceID=="local-account-center-compose" and (.referrals.signupOrganizationID|type=="string" and test("^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"))' /base/current-application.json >/dev/null
 test -s /secrets/acquisition-owner/acquisition-db-password
 test -s /secrets/product-agent-owner/product-agent-db-password
+test ! -e /model-private/credentials.json
 touch /state/.started
 export PGHOST=127.0.0.1 PGPORT=5433 PGUSER=business_cluster_admin
 export PGPASSWORD="$(cat /secrets/admin/admin-password)"
@@ -106,6 +109,12 @@ PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --targ
 unset product_run_dsn product_review_dsn
 openssl rand -base64 32 | tr -d '\n' > /state/channel-protection-key
 test "$(wc -c < /state/channel-protection-key)" -eq 44
+# Only this installer and the serving application can mount the model owner
+# secret bundle. Derived business manifests carry metadata, never these values.
+jq -n --rawfile routes /state/model_route_config_writer-password --rawfile credentials /state/title_credential_writer-password --rawfile protection /state/channel-protection-key \
+ '{routeWriterPassword:$routes,credentialWriterPassword:$credentials,protectionKey:$protection}' > /model-private/credentials.json.tmp
+chmod 600 /model-private/credentials.json.tmp
+mv /model-private/credentials.json.tmp /model-private/credentials.json
 
 create_owner tool_market tool_market_owner tool_market_runtime
 psql -X -v ON_ERROR_STOP=1 -d tool_market <<'SQL'
@@ -127,8 +136,7 @@ openssl rand -hex 24 | tr -d '\n' > /qualification-storage-secret/root-password
 openssl rand -hex 16 | tr -d '\n' > /runtime/qualification-access-key
 openssl rand -hex 24 | tr -d '\n' > /runtime/qualification-secret-key
 jq --arg appURL "${account_public_app:-https://localhost:$ACCOUNT_APPLICATION_PORT}/capture/1688" --rawfile nc /state/notification_center-runtime-password --rawfile ac /state/agent_customization-runtime-password --rawfile pc /state/ai_projects-runtime-password --rawfile rc /state/reports-runtime-password --rawfile tc /state/tool_market-runtime-password --rawfile pr /state/product-runtime-password --rawfile token /base/membership-read.pat --rawfile ak /runtime/qualification-access-key --rawfile sk /runtime/qualification-secret-key \
- --rawfile research /state/product_research_runtime-password --rawfile review /state/product_review_runtime-password \
- --rawfile routes /state/model_route_config_writer-password --rawfile credentials /state/title_credential_writer-password --rawfile reader /state/ai_channel_secret_reader-password --rawfile protection /state/channel-protection-key '
+ --rawfile research /state/product_research_runtime-password --rawfile review /state/product_review_runtime-password '
  def db($name;$role;$password): {host:"127.0.0.1",port:5433,user:$role,password:($password|rtrimstr("\n")),database:$name,maxConnections:4};
  .notificationCenterDatabase=db("notification_center";"notification_center_runtime";$nc) |
  .agentCustomizationDatabase=db("agent_customization";"agent_customization_runtime";$ac) |
@@ -137,8 +145,9 @@ jq --arg appURL "${account_public_app:-https://localhost:$ACCOUNT_APPLICATION_PO
  .toolMarket={database:db("tool_market";"tool_market_runtime";$tc),captureAppURL:$appURL,packageDirectory:"/private/tool-release"} |
  .productAgent={enabled:false,database:db("product_agent";"product_agent_runtime";$pr),reviewDatabase:db("product_acquisition";"product_review_runtime";$review)} |
  .marketResearch={database:db("product_acquisition";"product_research_runtime";$research)} |
- .modelRoutePricing={writer:(db("product_agent";"model_route_config_writer";$routes)|.maxConnections=2),platformMaintainerOrganization:.referrals.signupOrganizationID,platformTextSetupTemplates:["platform-bailian-text-setup-v1","platform-grsai-text-setup-v1"]} |
- .channelCredentials={reader:(db("product_agent";"ai_channel_secret_reader";$reader)|.maxConnections=2),managementWriter:(db("product_agent";"title_credential_writer";$credentials)|.maxConnections=2),protectionKeyId:"local-channel-v1",protectionKey:$protection} |
+ .nativeModelOwnerCredentials=true |
+ .modelRoutePricing={writer:(db("product_agent";"model_route_config_writer";"")|del(.password)|.maxConnections=2),platformMaintainerOrganization:.referrals.signupOrganizationID,platformTextSetupTemplates:["platform-bailian-text-setup-v1","platform-grsai-text-setup-v1"]} |
+ .channelCredentials={managementWriter:(db("product_agent";"title_credential_writer";"")|del(.password)|.maxConnections=2),protectionKeyId:"local-channel-v1"} |
  .storeCenter.operationsCockpit=true |
  .identity.tenantDirectoryToken=($token|rtrimstr("\n")) |
  .supplyMarket={storage:{region:"us-east-1",bucket:"qualifications",accessKeyId:($ak|rtrimstr("\n")),secretAccessKey:($sk|rtrimstr("\n")),mode:"aws",endpoint:"http://127.0.0.1:9000"}}

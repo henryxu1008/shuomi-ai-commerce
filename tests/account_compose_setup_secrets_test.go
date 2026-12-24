@@ -25,7 +25,7 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 		t.Fatal("native manifest owner filter missing")
 	}
 	args := []string{"--arg", "appURL", "https://localhost:39862/capture/1688"}
-	for _, name := range []string{"nc", "ac", "pc", "rc", "tc", "pr", "token", "ak", "sk", "research", "review", "routes", "credentials", "reader", "protection"} {
+	for _, name := range []string{"nc", "ac", "pc", "rc", "tc", "pr", "token", "ak", "sk", "research", "review"} {
 		args = append(args, "--arg", name, "synthetic-"+name)
 	}
 	args = append(args, " def db("+filter)
@@ -36,7 +36,8 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 		t.Fatal(err)
 	}
 	var prepared struct {
-		ProductAgent struct {
+		NativeModelOwnerCredentials bool `json:"nativeModelOwnerCredentials"`
+		ProductAgent                struct {
 			Enabled                  bool `json:"enabled"`
 			Database, ReviewDatabase struct{ User, Database, Password string }
 		} `json:"productAgent"`
@@ -45,16 +46,16 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 		} `json:"marketResearch"`
 		ModelRoutePricing struct {
 			Writer struct {
-				User, Database string
-				MaxConnections int
+				User, Database, Password string
+				MaxConnections           int
 			}
 			PlatformMaintainerOrganization     string
 			Bindings, CommerceDecisionEvidence []json.RawMessage
 		} `json:"modelRoutePricing"`
 		ChannelCredentials struct {
 			Reader, ManagementWriter struct {
-				User, Database string
-				MaxConnections int
+				User, Database, Password string
+				MaxConnections           int
 			}
 			ProtectionKey string
 		} `json:"channelCredentials"`
@@ -65,11 +66,36 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 	}
 	if prepared.ProductAgent.Enabled || prepared.ProductAgent.Database.User != "product_agent_runtime" || prepared.ProductAgent.ReviewDatabase.User != "product_review_runtime" ||
 		prepared.MarketResearch.Database.User != "product_research_runtime" || prepared.MarketResearch.Database.Database != "product_acquisition" ||
-		prepared.ModelRoutePricing.Writer.User != "model_route_config_writer" || prepared.ModelRoutePricing.Writer.MaxConnections != 2 || prepared.ModelRoutePricing.PlatformMaintainerOrganization != "actual-bootstrap-org" ||
-		prepared.ChannelCredentials.Reader.User != "ai_channel_secret_reader" || prepared.ChannelCredentials.ManagementWriter.User != "title_credential_writer" ||
-		prepared.ChannelCredentials.Reader.MaxConnections != 2 || prepared.ChannelCredentials.ManagementWriter.MaxConnections != 2 || prepared.ChannelCredentials.ProtectionKey != "synthetic-protection" ||
+		!prepared.NativeModelOwnerCredentials || prepared.ModelRoutePricing.Writer.User != "model_route_config_writer" || prepared.ModelRoutePricing.Writer.MaxConnections != 2 || prepared.ModelRoutePricing.PlatformMaintainerOrganization != "actual-bootstrap-org" || prepared.ModelRoutePricing.Writer.Password != "" ||
+		prepared.ChannelCredentials.Reader.User != "" || prepared.ChannelCredentials.Reader.Password != "" || prepared.ChannelCredentials.ManagementWriter.User != "title_credential_writer" || prepared.ChannelCredentials.ManagementWriter.Password != "" ||
+		prepared.ChannelCredentials.ManagementWriter.MaxConnections != 2 || prepared.ChannelCredentials.ProtectionKey != "" ||
 		len(prepared.ModelRoutePricing.Bindings) != 0 || len(prepared.ModelRoutePricing.CommerceDecisionEvidence) != 0 || len(prepared.AIWorkbench) != 0 || len(prepared.SupplyChain) != 0 {
 		t.Fatal("fresh manifest must prepare only the existing owners and no model, store or task admission")
+	}
+	// The actual shipped secret-bundle filter contains only the three serving
+	// management values, never the dormant reader. It is separate from the
+	// shared manifest (which still carries its own qualification storage keys).
+	_, bundle, ok := strings.Cut(string(raw), " '{routeWriterPassword:")
+	bundle, _, ended = strings.Cut(bundle, "' > /model-private/credentials.json.tmp")
+	if !ok || !ended {
+		t.Fatal("native model credential bundle filter missing")
+	}
+	privateArgs := []string{"-n", "--arg", "routes", "synthetic-route-secret", "--arg", "credentials", "synthetic-credential-secret", "--arg", "protection", "synthetic-protection-secret", "{routeWriterPassword:" + bundle}
+	secret, err := exec.Command(jq, privateArgs...).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]string
+	if json.Unmarshal(secret, &values) != nil || len(values) != 3 || values["routeWriterPassword"] != "synthetic-route-secret" || values["credentialWriterPassword"] != "synthetic-credential-secret" || values["protectionKey"] != "synthetic-protection-secret" {
+		t.Fatal("native model credentials must contain only the three management facts")
+	}
+	for _, value := range values {
+		if strings.Contains(string(out), value) {
+			t.Fatal("model secret leaked into shared manifest")
+		}
+	}
+	if !strings.Contains(string(out), "synthetic-ak") || !strings.Contains(string(out), "synthetic-sk") {
+		t.Fatal("qualification storage lost its original access keys")
 	}
 }
 

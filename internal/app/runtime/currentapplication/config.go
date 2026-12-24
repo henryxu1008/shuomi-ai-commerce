@@ -35,6 +35,7 @@ const (
 var databaseNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,62}$`)
 
 type Config struct {
+	NativeModelOwnerCredentials          bool                                      `json:"nativeModelOwnerCredentials,omitempty"`
 	ControlledLocalDraft                 *ControlledLocalDraftConfig               `json:"controlledLocalDraft,omitempty"`
 	ResearchManualOriginal               *ResearchManualOriginalConfig             `json:"researchManualOriginal,omitempty"`
 	MarketResearch                       *ResearchConfig                           `json:"marketResearch,omitempty"`
@@ -252,6 +253,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	cfg, err := DecodeConfigDocument(data)
 	if err != nil {
+		return nil, err
+	}
+	if err := cfg.loadNativeModelOwnerCredentials(nativeModelOwnerCredentialsPath); err != nil {
 		return nil, err
 	}
 	if err := cfg.applyFixedMiniEnvironment(os.Getenv(fixedMiniEnvironment)); err != nil {

@@ -72,6 +72,7 @@ services:
     command: [-config, /private/storage-capacity/current-application.json]
     volumes:
       - module-runtime:/private/modules:ro
+      - model-owner-private:/private/model-owners:ro
       - ${ACCOUNT_TOOL_RELEASE_DIRECTORY:?provide the current-origin plugin release directory}:/private/tool-release:ro
       - ecoservices-runtime:/private/ecoservices:ro
       - storage-capacity-runtime:/private/storage-capacity:ro
@@ -154,6 +155,7 @@ services:
     volumes:
       - module-install-state:/state
       - module-runtime:/runtime
+      - model-owner-private:/model-private
       - runtime-secrets:/base:ro
       - business-db-admin-secret:/secrets/admin:ro
       - store-owner-secret:/secrets/store-owner:ro
@@ -290,6 +292,7 @@ volumes:
   data-services-temporal: {name: "${COMPOSE_PROJECT_NAME}-data-services-temporal"}
   module-install-state: {name: "${COMPOSE_PROJECT_NAME}-module-install-state"}
   module-runtime: {name: "${COMPOSE_PROJECT_NAME}-module-runtime"}
+  model-owner-private: {name: "${COMPOSE_PROJECT_NAME}-model-owner-private"}
   qualification-objects: {name: "${COMPOSE_PROJECT_NAME}-qualification-objects"}
   qualification-storage-secret: {name: "${COMPOSE_PROJECT_NAME}-qualification-storage-secret"}
   ecoservices-install-state: {name: "${COMPOSE_PROJECT_NAME}-ecoservices-install-state"}
