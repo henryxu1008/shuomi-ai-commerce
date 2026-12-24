@@ -2303,9 +2303,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           if(organizePhotos&&event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229&&!organizeLocked){
             event.preventDefault();void organizeProduct();return;
           }
-          if(plainInput && event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229 && !messageSendDisabled){
+          if(plainInput && event.key==="Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode!==229){
             event.preventDefault();
-            if(!event.repeat)void send();
+            if(!messageSendDisabled&&!event.repeat)void send();
           }
         }} disabled={organizePhotos&&pending||Boolean(pendingMessage)||Boolean(conversationImages.pending)||conversationImages.recoveryBlocked||conversationImages.busy||!draftHydrated||projectAvailable&&awaitingConfirm} rows={docked&&!welcome?1:4} value={conversationImages.pending?.content??content}
         onPaste={privateInput?conversationImages.paste:event=>{

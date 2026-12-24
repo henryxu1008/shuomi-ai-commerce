@@ -14,7 +14,7 @@ const enterprise={...platform,revision:"b".repeat(64),model:"Fixture-B",billingM
 const modes=["legacy-platform","legacy-enterprise","native-unknown","native-unknown-receipt","native-unknown-new","native-unavailable","ordinary-typed","new","native","native-new","native-unavailable-new"] as const;
 type Mode=typeof modes[number];
 async function setup(page:Page,context:BrowserContext,origin:string,width:number,mode:Mode){
- const native=mode.startsWith("native-");
+ const native=mode.startsWith("native");
  const offer=native?{...enterprise,textOnly:true,routeRevision:"c".repeat(64)}:mode==="legacy-enterprise"?enterprise:platform,posts:{body:unknown;key?:string;accept?:string}[]=[],lookups:string[]=[],unexpected:string[]=[];
  let accepted=false,revoked=false,notFound=true,ordinary=false,reads=0,created=0,unlock=()=>{};
  const gate=new Promise<void>(resolve=>{unlock=resolve;});
