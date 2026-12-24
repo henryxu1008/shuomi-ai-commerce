@@ -34,8 +34,8 @@ func TestCapacityComposePreservesFinalModuleManifest(t *testing.T) {
 				"productCollections":      true, "dataServices": map[string]any{"enabled": true},
 				"projectCenter":               map[string]any{"database": map[string]any{"database": "ai_projects"}},
 				"nativeModelOwnerCredentials": true,
-				"modelRoutePricing":           map[string]any{"writer": map[string]any{"user": "model_route_config_writer", "database": "product_agent"}},
-				"channelCredentials":          map[string]any{"managementWriter": map[string]any{"user": "title_credential_writer", "database": "product_agent"}, "protectionKeyId": "local-channel-v1"},
+				"modelRoutePricing":           map[string]any{"writer": map[string]any{"user": "model_route_config_writer", "database": "product_agent"}, "ownedCommerceActionTests": true},
+				"channelCredentials":          map[string]any{"managementWriter": map[string]any{"user": "title_credential_writer", "database": "product_agent"}, "reader": map[string]any{"host": "127.0.0.1", "port": 5433, "user": "ai_channel_secret_reader", "database": "product_agent", "maxConnections": 2}, "protectionKeyId": "local-channel-v1"},
 			}
 			if chat {
 				base["aiWorkbench"] = map[string]any{"enabled": true, "conversationOnly": true, "allowedOrganizationIds": []string{"org-fixture"}}

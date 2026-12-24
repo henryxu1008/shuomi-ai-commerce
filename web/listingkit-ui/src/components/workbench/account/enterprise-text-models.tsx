@@ -66,8 +66,9 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
    const cap=mini?"US$0.000240":(currency==="USD"?"US$":"¥")+formatCurrencyMicros(maxCostMicros);
    const terms="测试会请模型回复 OK。自动查价后"+(openAI?"核对输入、生成回复各一次":"生成一次")+"，单次最多支付 "+cap+"。";
    const strictControls=<div className={styles.sectionHeader}>
-     <p>{item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
+     <p>{item.commerceCapacityVerified?"经营动作协议与官方容量已核实；模型可配置，经营任务尚未启用。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
      <div className={styles.actions}>
+      {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
       <PlatformTextTest owner="enterprise" ability="commerce-action-v1" scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
        terms={"仅发送固定合成测试，不执行任何业务工具。一次输入计数、一次严格动作回复，供应商费用上限 US$"+formatCurrencyMicros(maxCostMicros)+"；不消耗平台积分。"} onVerified={refresh}/>

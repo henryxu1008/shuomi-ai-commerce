@@ -12,8 +12,14 @@ if test -f /state/.complete; then
  # schema to a retained database while starting a newer image.
  case "$(cat /state/.complete)" in
   native-modules-v1) ;;
-  native-modules-v2)
-   jq -e '.productAgent.enabled==false and .aiWorkbench==null and .marketResearch.database.user=="product_research_runtime" and .modelRoutePricing.writer.user=="model_route_config_writer" and ((.modelRoutePricing.bindings//[])|length==0) and ((.modelRoutePricing.commerceDecisionEvidence//[])|length==0) and .channelCredentials.managementWriter.user=="title_credential_writer" and .nativeModelOwnerCredentials==true and .modelRoutePricing.writer.password==null and .channelCredentials.reader==null and .channelCredentials.managementWriter.password==null and .channelCredentials.protectionKey==null' /runtime/current-application.json >/dev/null
+  native-modules-v2|native-modules-v3)
+   jq -e '.productAgent.enabled==false and .aiWorkbench==null and .marketResearch.database.user=="product_research_runtime" and .modelRoutePricing.writer.user=="model_route_config_writer" and ((.modelRoutePricing.bindings//[])|length==0) and ((.modelRoutePricing.commerceDecisionEvidence//[])|length==0) and .channelCredentials.managementWriter.user=="title_credential_writer" and .nativeModelOwnerCredentials==true and .modelRoutePricing.writer.password==null and .channelCredentials.managementWriter.password==null and .channelCredentials.protectionKey==null' /runtime/current-application.json >/dev/null
+   case "$(cat /state/.complete)" in
+    native-modules-v2)
+     jq -e '(.modelRoutePricing.ownedCommerceActionTests//false)==false and .channelCredentials.reader==null' /runtime/current-application.json >/dev/null ;;
+    native-modules-v3)
+     jq -e '.modelRoutePricing.ownedCommerceActionTests==true and .channelCredentials.reader=={host:"127.0.0.1",port:5433,user:"ai_channel_secret_reader",database:"product_agent",maxConnections:2}' /runtime/current-application.json >/dev/null ;;
+   esac
    test -s /model-private/credentials.json ;;
   *) echo 'Unknown native module installation marker' >&2; exit 1 ;;
  esac
@@ -102,6 +108,13 @@ product_review_dsn="host=127.0.0.1 port=5433 user=acquisition_owner password=$(c
 MARKET_RESEARCH_SCHEMA_DSN="$product_review_dsn" market-research-schema-init --runtime-role product_research_runtime
 PRODUCT_REVIEW_SCHEMA_DSN="$product_review_dsn" product-agent-runtime-prepare --target review
 PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target run
+# The original shared invocation ledger must be ready before enabling the
+# bounded enterprise model test owner. Fresh installation only; no new
+# admission, reservation, balance, price or invocation is created.
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target invocation-billing-mode
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target invocation-direct-settlement
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target invocation-shared-dispatch
+PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target invocation-platform-verification
 AGENT_CONFIGURATION_SCHEMA_DSN="$product_run_dsn" agent-configuration-schema-init --runtime-role product_agent_runtime --model-route-pricing-only --model-route-writer-role model_route_config_writer
 PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target managed-model-channels
 PRODUCT_AGENT_SCHEMA_DSN="$product_run_dsn" product-agent-runtime-prepare --target platform-openai-text
@@ -111,8 +124,8 @@ openssl rand -base64 32 | tr -d '\n' > /state/channel-protection-key
 test "$(wc -c < /state/channel-protection-key)" -eq 44
 # Only this installer and the serving application can mount the model owner
 # secret bundle. Derived business manifests carry metadata, never these values.
-jq -n --rawfile routes /state/model_route_config_writer-password --rawfile credentials /state/title_credential_writer-password --rawfile protection /state/channel-protection-key \
- '{routeWriterPassword:$routes,credentialWriterPassword:$credentials,protectionKey:$protection}' > /model-private/credentials.json.tmp
+jq -n --rawfile routes /state/model_route_config_writer-password --rawfile credentials /state/title_credential_writer-password --rawfile reader /state/ai_channel_secret_reader-password --rawfile protection /state/channel-protection-key \
+ '{routeWriterPassword:$routes,credentialWriterPassword:$credentials,secretReaderPassword:$reader,protectionKey:$protection}' > /model-private/credentials.json.tmp
 chmod 600 /model-private/credentials.json.tmp
 mv /model-private/credentials.json.tmp /model-private/credentials.json
 
@@ -146,13 +159,13 @@ jq --arg appURL "${account_public_app:-https://localhost:$ACCOUNT_APPLICATION_PO
  .productAgent={enabled:false,database:db("product_agent";"product_agent_runtime";$pr),reviewDatabase:db("product_acquisition";"product_review_runtime";$review)} |
  .marketResearch={database:db("product_acquisition";"product_research_runtime";$research)} |
  .nativeModelOwnerCredentials=true |
- .modelRoutePricing={writer:(db("product_agent";"model_route_config_writer";"")|del(.password)|.maxConnections=2),platformMaintainerOrganization:.referrals.signupOrganizationID,platformTextSetupTemplates:["platform-bailian-text-setup-v1","platform-grsai-text-setup-v1"]} |
- .channelCredentials={managementWriter:(db("product_agent";"title_credential_writer";"")|del(.password)|.maxConnections=2),protectionKeyId:"local-channel-v1"} |
+ .modelRoutePricing={writer:(db("product_agent";"model_route_config_writer";"")|del(.password)|.maxConnections=2),platformMaintainerOrganization:.referrals.signupOrganizationID,ownedCommerceActionTests:true,platformTextSetupTemplates:["platform-bailian-text-setup-v1","platform-grsai-text-setup-v1"]} |
+ .channelCredentials={reader:(db("product_agent";"ai_channel_secret_reader";"")|del(.password)|.maxConnections=2),managementWriter:(db("product_agent";"title_credential_writer";"")|del(.password)|.maxConnections=2),protectionKeyId:"local-channel-v1"} |
  .storeCenter.operationsCockpit=true |
  .identity.tenantDirectoryToken=($token|rtrimstr("\n")) |
  .supplyMarket={storage:{region:"us-east-1",bucket:"qualifications",accessKeyId:($ak|rtrimstr("\n")),secretAccessKey:($sk|rtrimstr("\n")),mode:"aws",endpoint:"http://127.0.0.1:9000"}}
  ' /base/current-application.json > /runtime/current-application.json.tmp
 chmod 600 /runtime/*
 mv /runtime/current-application.json.tmp /runtime/current-application.json
-printf '%s\n' native-modules-v2 > /state/.complete
-echo 'Research and model configuration owners prepared; model execution and Shopify remain unconfigured; no provider calls or business data'
+printf '%s\n' native-modules-v3 > /state/.complete
+echo 'Research, model configuration and bounded enterprise model test owners prepared; business execution and Shopify remain unconfigured; no provider calls or business data'

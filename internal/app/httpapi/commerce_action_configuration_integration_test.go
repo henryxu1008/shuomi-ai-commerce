@@ -16,6 +16,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	channelstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/channelcredential"
 	rs "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
@@ -89,13 +90,17 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
 	f := responsesFixture{db: db, postgresPort: int(client.Port), prices: prices, service: service, platform: platform, channels: channels, management: management}
 	ledger := fixturePlatformTestLedger(t, &f)
+	service.Repository = platform.Writer // the actual restricted route-configuration CAS owner
 	const first, second = "future-openai-a", "future-openai-b"
 	models := []string{first, second}
-	var count, sends, directory int
+	var count, sends, directory, documentReads int
 	mode := "valid"
 	snapshotMode := "absent-first"
+	capacityMode := "absent-first"
+	priceMode := "original"
 	keyValue, credentialRevision := "synthetic-owned", "1"
 	docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+		documentReads++
 		require.Empty(t, req.Header.Get("Authorization"))
 		proxy := req.Clone(req.Context())
 		for _, model := range models {
@@ -107,10 +112,23 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 				} else if model == first && snapshotMode == "dated-first" {
 					body = strings.ReplaceAll(body, "- Default snapshot: `"+model+"`", "- Default snapshot: `"+model+"-2026-01-01`")
 				}
+				if model != first || capacityMode != "absent-first" {
+					limits := "\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n"
+					if model == second {
+						limits = "\n- 128,000 context window\n- Maximum input tokens: 96,000\n- 32,000 max output tokens\n"
+					}
+					body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text"+limits, 1) + "\n## Supported features\n\n- structured_outputs\n"
+				}
+				if priceMode == "changed" {
+					body = strings.Replace(body, "| Input | $1 |", "| Input | $1.25 |", 1)
+				}
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
 		}
 		body := strings.ReplaceAll(officialPricingFixture(t, proxy), "| future-openai |", "| "+first+" | $1 | $2 | $0.1 |\n| "+second+" |")
+		if priceMode == "changed" {
+			body = strings.ReplaceAll(body, "| $1 | $2 | $0.1 |", "| $1.25 | $2 | $0.1 |")
+		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	strict := `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`
@@ -234,6 +252,83 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		require.Equal(t, before+1, sends)
 		return v.Result
 	}
+	// A good protocol response on an incomplete official card remains
+	// protocol-only. Obtain the fresh complete document through an explicit
+	// test, not from a saved choice or a caller-supplied capacity number.
+	test(first, "verified")
+	pending(first, "MODEL_CAPACITY_MISSING")
+	capacityMode = "complete"
+	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+	require.NoError(t, err)
+	purposeLive := &imagePurposeLiveResolver{}
+	purposeRequest := newPurposeHTTPClient(t, service, purposeLive)
+	const purposePath = "/enterprise/model-purposes"
+	chooseReady := func(model string, contextTokens int64) d.ModelOption {
+		docsBefore, keyBefore, sendBefore := documentReads, secrets.reads.Load(), sends
+		res := purposeRequest("GET", purposePath+"/options/"+purpose, actor.Organization, "", "")
+		require.Equal(t, 200, res.Code, res.Body.String())
+		var payload struct{ View d.ModelPurposeView }
+		require.NoError(t, json.Unmarshal(res.Body.Bytes(), &payload))
+		for _, opt := range payload.View.Options {
+			if opt.Model != model {
+				continue
+			}
+			require.True(t, opt.Ready, "%+v", opt)
+			require.True(t, opt.ConfigurationOnly)
+			require.Equal(t, ai.ModelUsageOnly, opt.BillingMode)
+			require.Nil(t, opt.Price)
+			require.NotEmpty(t, opt.Quote)
+			in := d.ModelPurposeInput{ExpectedRevision: payload.View.Revision, Purpose: purpose, Reference: &opt.Reference, Quote: opt.Quote}
+			body, _ := json.Marshal(struct {
+				d.ModelPurposeInput
+				ExpectedMemberID string `json:"expectedMemberId"`
+			}{in, "member-a"})
+			foreign := purposeRequest("POST", purposePath+"/select", "another-enterprise", uuid.NewString(), string(body))
+			require.GreaterOrEqual(t, foreign.Code, 400)
+			forged := in
+			forged.Quote = "not-the-offer"
+			badBody, _ := json.Marshal(struct {
+				d.ModelPurposeInput
+				ExpectedMemberID string `json:"expectedMemberId"`
+			}{forged, "member-a"})
+			res = purposeRequest("POST", purposePath+"/select", actor.Organization, uuid.NewString(), string(badBody))
+			require.Equal(t, 409, res.Code, res.Body.String())
+			purposeLive.revoked = true
+			res = purposeRequest("POST", purposePath+"/select", actor.Organization, uuid.NewString(), string(body))
+			require.Equal(t, 403, res.Code, res.Body.String())
+			purposeLive.revoked = false
+			key := uuid.NewString()
+			res = purposeRequest("POST", purposePath+"/select", actor.Organization, key, string(body))
+			require.Equal(t, 200, res.Code, res.Body.String())
+			receipt := purposeRequest("GET", purposePath+"/receipts/"+key, actor.Organization, "", "")
+			require.Equal(t, 200, receipt.Code, receipt.Body.String())
+			require.JSONEq(t, res.Body.String(), receipt.Body.String())
+			read, digest, e := service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
+			require.NoError(t, e)
+			require.True(t, read.Ready)
+			require.Equal(t, opt.Reference, read.Reference)
+			require.NotEmpty(t, digest)
+			require.NotNil(t, read.CommerceConfiguration)
+			require.Equal(t, contextTokens, read.CommerceConfiguration.Capacity.ContextTokens)
+			require.Equal(t, model, read.CommerceConfiguration.Capacity.Snapshot)
+			require.Nil(t, read.Text)
+			require.Empty(t, read.TextProfiles)
+			_, _, e = service.CommerceDecisionRoute(ctx, actor.Organization)
+			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+			_, e = (q.SharedTextReader{Service: service}).ReadPolicy(ctx, governed.RouteKey{OrganizationID: actor.Organization, Operation: ai.OperationCommerceGoalDecision})
+			require.ErrorIs(t, e, d.ErrNeedsConfiguration)
+			_, _, e = service.ReadCategory(ctx, actor.Organization, d.ModelCategoryText)
+			require.Error(t, e)
+			_, e = service.ChooseModelPurpose(ctx, actor.Organization, actor.Actor, uuid.NewString(), d.ModelPurposeInput{Purpose: string(ai.OperationAIWorkbenchChatPlan), ExpectedRevision: payload.View.Revision, Reference: &opt.Reference, Quote: opt.Quote}, func(context.Context) error { return nil })
+			require.Error(t, e)
+			require.Equal(t, docsBefore, documentReads, "purpose read and selection must not fetch documents")
+			require.Equal(t, keyBefore, secrets.reads.Load())
+			require.Equal(t, sendBefore, sends)
+			return opt
+		}
+		t.Fatal("missing qualified purpose model")
+		return d.ModelOption{}
+	}
 	for _, model := range models {
 		v := test(model, "verified")
 		require.NotNil(t, v.Usage)
@@ -243,12 +338,36 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		proof, err := platform.OwnedCommerceActionProof(ctx, actor.Organization, conn, model)
 		require.NoError(t, err)
 		require.NotEmpty(t, proof)
-		pending(model, "MODEL_CAPACITY_MISSING")
+		limit := int64(400000)
+		if model == second {
+			limit = 128000
+		}
+		chooseReady(model, limit)
 	}
 	view := request(200, actor.Organization, "GET", "", "", nil)
 	require.Contains(t, view, `"commerceActionVerified":true`)
 	require.Contains(t, view, `"commerceActionTestOnly":true`)
 	require.Contains(t, view, `"commerceActionTestEnabled":true`)
+	require.Contains(t, view, `"commerceCapacityVerified":true`)
+	// Real saved selection stays private and non-executable after a fresh
+	// route owner, until expiry or an observed contradictory official price.
+	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+	require.NoError(t, err)
+	chooseReady(second, 128000)
+	now := time.Now()
+	shared.Now = func() time.Time { return now.Add(ai.CommerceModelCapacityLifetime + time.Second) }
+	_, _, err = service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	shared.Now = nil
+	priceMode = "changed"
+	keyReadsBefore := secrets.reads.Load()
+	sendBefore := sends
+	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
+	pending(first, "MODEL_EVIDENCE_MISSING")
+	pending(second, "MODEL_EVIDENCE_MISSING")
+	require.Equal(t, keyReadsBefore, secrets.reads.Load())
+	require.Equal(t, sendBefore, sends)
+	priceMode = "original"
 	// Coexisting legacy pilot must not obtain the new strict test's directory
 	// admission outside its own window. Explicit new action intent uses only
 	// the new current-member test owner, even for the same registered account.
@@ -274,6 +393,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	legacyDirectory := map[string]any{"expectedMemberId": actor.Member, "expectedRevision": "1"}
 	request(200, actor.Organization, "POST", path+"/text-directory", "", legacyDirectory)
 	test(second, "verified")
+	chooseReady(second, 128000)
 	setupOverlap(false)
 	keyReads := secrets.reads.Load()
 	oldDirectory := directory
@@ -301,7 +421,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	require.EqualValues(t, 30, bad.Usage.Total)
 	require.Positive(t, bad.CostMicros)
 	pending(first, "MODEL_EVIDENCE_MISSING")
-	pending(second, "MODEL_CAPACITY_MISSING")
+	chooseReady(second, 128000)
 	// Rotate the actual credential while the second model has a valid proof.
 	_, err = management.Publish(ctx, actor.Organization, actor.Actor, conn, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: 1, APIKey: "synthetic-rotated"})
 	require.NoError(t, err)
@@ -310,19 +430,19 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	pending(second, "MODEL_EVIDENCE_MISSING")
 	mode = "valid"
 	test(second, "verified")
-	pending(second, "MODEL_CAPACITY_MISSING")
+	chooseReady(second, 128000)
 	mode = "missing-usage"
 	unknown := test(second, "unknown")
 	require.Nil(t, unknown.Usage)
 	pending(second, "MODEL_EVIDENCE_MISSING")
-	require.Equal(t, 7, sends)
-	require.Equal(t, 7, count)
+	require.Equal(t, 8, sends)
+	require.Equal(t, 8, count)
 	// Another authenticated enterprise may manage its own accounts, not
 	// this account or its receipt. No credential or model dispatch is read.
 	other := actor
 	other.Organization, other.Member = "other-enterprise", "other-member"
 	otherRequest := newOwnedTextHTTPClient(t, f, other, true)
 	otherRequest(404, other.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
-	require.Equal(t, 7, sends)
-	require.EqualValues(t, 10, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
+	require.Equal(t, 8, sends)
+	require.EqualValues(t, 11, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
 }

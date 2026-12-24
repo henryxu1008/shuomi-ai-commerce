@@ -2,6 +2,7 @@ package tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +51,7 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 				MaxConnections           int
 			}
 			PlatformMaintainerOrganization     string
+			OwnedCommerceActionTests           bool
 			Bindings, CommerceDecisionEvidence []json.RawMessage
 		} `json:"modelRoutePricing"`
 		ChannelCredentials struct {
@@ -67,27 +69,27 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 	if prepared.ProductAgent.Enabled || prepared.ProductAgent.Database.User != "product_agent_runtime" || prepared.ProductAgent.ReviewDatabase.User != "product_review_runtime" ||
 		prepared.MarketResearch.Database.User != "product_research_runtime" || prepared.MarketResearch.Database.Database != "product_acquisition" ||
 		!prepared.NativeModelOwnerCredentials || prepared.ModelRoutePricing.Writer.User != "model_route_config_writer" || prepared.ModelRoutePricing.Writer.MaxConnections != 2 || prepared.ModelRoutePricing.PlatformMaintainerOrganization != "actual-bootstrap-org" || prepared.ModelRoutePricing.Writer.Password != "" ||
-		prepared.ChannelCredentials.Reader.User != "" || prepared.ChannelCredentials.Reader.Password != "" || prepared.ChannelCredentials.ManagementWriter.User != "title_credential_writer" || prepared.ChannelCredentials.ManagementWriter.Password != "" ||
+		!prepared.ModelRoutePricing.OwnedCommerceActionTests || prepared.ChannelCredentials.Reader.User != "ai_channel_secret_reader" || prepared.ChannelCredentials.Reader.Database != "product_agent" || prepared.ChannelCredentials.Reader.MaxConnections != 2 || prepared.ChannelCredentials.Reader.Password != "" || prepared.ChannelCredentials.ManagementWriter.User != "title_credential_writer" || prepared.ChannelCredentials.ManagementWriter.Password != "" ||
 		prepared.ChannelCredentials.ManagementWriter.MaxConnections != 2 || prepared.ChannelCredentials.ProtectionKey != "" ||
 		len(prepared.ModelRoutePricing.Bindings) != 0 || len(prepared.ModelRoutePricing.CommerceDecisionEvidence) != 0 || len(prepared.AIWorkbench) != 0 || len(prepared.SupplyChain) != 0 {
 		t.Fatal("fresh manifest must prepare only the existing owners and no model, store or task admission")
 	}
-	// The actual shipped secret-bundle filter contains only the three serving
-	// management values, never the dormant reader. It is separate from the
+	// The actual shipped V3 secret-bundle filter contains only the four
+	// current model-owner values. It is separate from the
 	// shared manifest (which still carries its own qualification storage keys).
 	_, bundle, ok := strings.Cut(string(raw), " '{routeWriterPassword:")
 	bundle, _, ended = strings.Cut(bundle, "' > /model-private/credentials.json.tmp")
 	if !ok || !ended {
 		t.Fatal("native model credential bundle filter missing")
 	}
-	privateArgs := []string{"-n", "--arg", "routes", "synthetic-route-secret", "--arg", "credentials", "synthetic-credential-secret", "--arg", "protection", "synthetic-protection-secret", "{routeWriterPassword:" + bundle}
+	privateArgs := []string{"-n", "--arg", "routes", "synthetic-route-secret", "--arg", "credentials", "synthetic-credential-secret", "--arg", "reader", "synthetic-reader-secret", "--arg", "protection", "synthetic-protection-secret", "{routeWriterPassword:" + bundle}
 	secret, err := exec.Command(jq, privateArgs...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var values map[string]string
-	if json.Unmarshal(secret, &values) != nil || len(values) != 3 || values["routeWriterPassword"] != "synthetic-route-secret" || values["credentialWriterPassword"] != "synthetic-credential-secret" || values["protectionKey"] != "synthetic-protection-secret" {
-		t.Fatal("native model credentials must contain only the three management facts")
+	if json.Unmarshal(secret, &values) != nil || len(values) != 4 || values["secretReaderPassword"] != "synthetic-reader-secret" || values["routeWriterPassword"] != "synthetic-route-secret" || values["credentialWriterPassword"] != "synthetic-credential-secret" || values["protectionKey"] != "synthetic-protection-secret" {
+		t.Fatal("native model credentials must contain only the four model owner facts")
 	}
 	for _, value := range values {
 		if strings.Contains(string(out), value) {
@@ -96,6 +98,19 @@ func TestFreshNativeBusinessManifestPreparesOwnersWithoutModelAdmission(t *testi
 	}
 	if !strings.Contains(string(out), "synthetic-ak") || !strings.Contains(string(out), "synthetic-sk") {
 		t.Fatal("qualification storage lost its original access keys")
+	}
+	// These are the original explicit owner preparation targets, in order,
+	// before the marker or manifest can advertise a test owner.
+	previous := -1
+	for _, target := range []string{"run", "invocation-billing-mode", "invocation-direct-settlement", "invocation-shared-dispatch", "invocation-platform-verification", "managed-model-channels"} {
+		index := strings.Index(string(raw), "product-agent-runtime-prepare --target "+target+"\n")
+		if index <= previous {
+			t.Fatalf("fresh native ledger preparation missing or out of order: %s", target)
+		}
+		previous = index
+	}
+	if strings.Contains(string(raw), "platform-verification-price-fence") || !strings.Contains(string(raw), "native-modules-v3 > /state/.complete") {
+		t.Fatal("only enterprise test owner belongs in fresh V3 preparation")
 	}
 }
 
@@ -108,7 +123,7 @@ func TestNativeV1RetainedDoesNotReenterFreshBusinessInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := strings.NewReplacer("/usr/local/lib/account-compose/deployment-origins.sh", "./origins.sh", "/state/", "./state/", "/runtime/", "./runtime/", "/qualification-storage-secret/", "./qualification/", "\r\n", "\n").Replace(string(raw))
+	script := strings.NewReplacer("/usr/local/lib/account-compose/deployment-origins.sh", "./origins.sh", "/state/", "./state/", "/runtime/", "./runtime/", "/qualification-storage-secret/", "./qualification/", "/model-private/", "./model-private/", "\r\n", "\n").Replace(string(raw))
 	root := t.TempDir()
 	write := func(name, body string) {
 		t.Helper()
@@ -140,6 +155,44 @@ func TestNativeV1RetainedDoesNotReenterFreshBusinessInstallation(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "state/.started")); !os.IsNotExist(err) {
 		t.Fatal("retained startup reentered initialization")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Log("v2/v3 retained cases require jq")
+		return
+	}
+	v2 := `{"productAgent":{"enabled":false},"marketResearch":{"database":{"user":"product_research_runtime"}},"modelRoutePricing":{"writer":{"user":"model_route_config_writer"}},"channelCredentials":{"managementWriter":{"user":"title_credential_writer"}},"nativeModelOwnerCredentials":true}`
+	v3 := strings.Replace(strings.Replace(v2, `"writer":`, `"ownedCommerceActionTests":true,"writer":`, 1), `"managementWriter":`, `"reader":{"host":"127.0.0.1","port":5433,"user":"ai_channel_secret_reader","database":"product_agent","maxConnections":2},"managementWriter":`, 1)
+	for _, tc := range []struct {
+		marker, manifest string
+		success          bool
+	}{
+		{"native-modules-v2", v2, true},
+		{"native-modules-v3", v3, true},
+		{"native-modules-v2", v3, false},
+		{"native-modules-v3", v2, false},
+		{"native-modules-v3", strings.Replace(v3, "ai_channel_secret_reader", "product_agent_runtime", 1), false},
+		{"native-modules-v3", strings.Replace(v3, `"maxConnections":2`, `"maxConnections":2,"password":"synthetic"`, 1), false},
+	} {
+		t.Run(tc.marker+"/"+fmt.Sprint(tc.success), func(t *testing.T) {
+			write("state/.complete", tc.marker+"\n")
+			write("runtime/current-application.json", tc.manifest)
+			write("model-private/credentials.json", "synthetic-retained-private")
+			c := exec.Command(sh, "installer")
+			c.Dir = root
+			c.Env = append(os.Environ(), "ACCOUNT_NATIVE_MODULES_ENABLED=1", "ACCOUNT_APPLICATION_PORT=39862")
+			if out, err := c.CombinedOutput(); (err == nil) != tc.success {
+				t.Fatalf("retained marker/manifest mismatch: %v %s", err, out)
+			}
+			for name, value := range map[string]string{"runtime/current-application.json": tc.manifest, "state/.complete": tc.marker + "\n", "model-private/credentials.json": "synthetic-retained-private"} {
+				data, err := os.ReadFile(filepath.Join(root, name))
+				if err != nil || string(data) != value {
+					t.Fatal("retained private facts or marker changed")
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, "state/.started")); !os.IsNotExist(err) {
+				t.Fatal("retained startup reentered initialization")
+			}
+		})
 	}
 }
 

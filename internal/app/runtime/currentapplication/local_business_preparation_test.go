@@ -103,10 +103,19 @@ func TestOwnedCommerceActionConfigurationRequiresExistingOwnerWithoutExecution(t
 
 func nativeModelOwnerFixture(t *testing.T) string {
 	t.Helper()
+	return nativeModelOwnerFixtureWithReader(t, false)
+}
+
+func nativeModelOwnerFixtureWithReader(t *testing.T, withReader bool) string {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	path := filepath.Join(root, "credentials.json")
-	data, err := json.Marshal(map[string]string{"routeWriterPassword": strings.Repeat("a", 48), "credentialWriterPassword": strings.Repeat("b", 48), "protectionKey": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))})
+	values := map[string]string{"routeWriterPassword": strings.Repeat("a", 48), "credentialWriterPassword": strings.Repeat("b", 48), "protectionKey": base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))}
+	if withReader {
+		values["secretReaderPassword"] = strings.Repeat("c", 48)
+	}
+	data, err := json.Marshal(values)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0600))
 	privatizeSyntheticTestFile(t, path)
@@ -171,4 +180,68 @@ func TestNativeModelOwnerBundleRejectsInvalidOrUnrelatedSecrets(t *testing.T) {
 	legacy.ChannelCredentials.ProtectionKey = "original-inline-secret"
 	require.NoError(t, legacy.loadNativeModelOwnerCredentials(filepath.Join(filepath.Dir(path), "missing.json")))
 	require.Equal(t, "original-inline-secret", legacy.ChannelCredentials.ProtectionKey)
+}
+
+func TestNativeV3ModelTestReaderRequiresExactPrivateBundle(t *testing.T) {
+	db := func(role string, max int) DatabaseConfig {
+		return DatabaseConfig{Host: "127.0.0.1", Port: 5433, Database: "product_agent", User: role, MaxConnections: max}
+	}
+	config := func() *Config {
+		return &Config{NativeModelOwnerCredentials: true, Identity: IdentityConfig{ProjectID: "fixture-project"},
+			ProductAgent:       &ProductAgentConfig{Database: db("product_agent_runtime", 4)},
+			ModelRoutePricing:  &ModelRoutePricingConfig{Writer: ptrLocalBusinessDB(db("model_route_config_writer", 2)), PlatformMaintainerOrganization: "fixture-maintainer", OwnedCommerceActionTests: true},
+			ChannelCredentials: &ChannelCredentialsConfig{Reader: db("ai_channel_secret_reader", 2), ManagementWriter: ptrLocalBusinessDB(db("title_credential_writer", 2)), ProtectionKeyID: "local-channel-v1"}}
+	}
+	v3 := nativeModelOwnerFixtureWithReader(t, true)
+	ok := config()
+	require.NoError(t, ok.loadNativeModelOwnerCredentials(v3))
+	require.Equal(t, strings.Repeat("c", 48), ok.ChannelCredentials.Reader.Password)
+	require.NoError(t, ok.validateChannelSecretReader())
+	require.False(t, ok.needsChannelSecrets(), "reader for test owner does not enable ordinary execution")
+	defs, err := ok.modelRouteDefinitions()
+	require.NoError(t, err)
+	require.Empty(t, defs)
+	check := func(t *testing.T, c *Config, path string) {
+		t.Helper()
+		before := *c.ChannelCredentials
+		writer, management := *c.ModelRoutePricing.Writer, *c.ChannelCredentials.ManagementWriter
+		require.EqualError(t, c.loadNativeModelOwnerCredentials(path), "native model owner credentials unavailable or invalid")
+		require.Equal(t, before, *c.ChannelCredentials)
+		require.Equal(t, writer, *c.ModelRoutePricing.Writer)
+		require.Equal(t, management, *c.ChannelCredentials.ManagementWriter)
+	}
+	for name, mutate := range map[string]func(*Config){
+		"not-test-owner":     func(c *Config) { c.ModelRoutePricing.OwnedCommerceActionTests = false },
+		"wrong-role":         func(c *Config) { c.ChannelCredentials.Reader.User = "product_agent_runtime" },
+		"wrong-target":       func(c *Config) { c.ChannelCredentials.Reader.Database = "product_acquisition" },
+		"wrong-port":         func(c *Config) { c.ChannelCredentials.Reader.Port++ },
+		"non-loopback":       func(c *Config) { c.ChannelCredentials.Reader.Host = "192.0.2.1" },
+		"unexpected-limit":   func(c *Config) { c.ChannelCredentials.Reader.MaxConnections = 3 },
+		"missing-reader":     func(c *Config) { c.ChannelCredentials.Reader = DatabaseConfig{} },
+		"inline-reader":      func(c *Config) { c.ChannelCredentials.Reader.Password = "synthetic" },
+		"business-execution": func(c *Config) { c.ProductAgent.Enabled = true },
+		"no-run-owner":       func(c *Config) { c.ProductAgent = nil },
+	} {
+		t.Run(name, func(t *testing.T) { c := config(); mutate(c); check(t, c, v3) })
+	}
+	t.Run("v2-bundle", func(t *testing.T) { check(t, config(), nativeModelOwnerFixture(t)) })
+	t.Run("v3-bundle-with-v2-manifest", func(t *testing.T) {
+		c := config()
+		c.ChannelCredentials.Reader = DatabaseConfig{}
+		c.ModelRoutePricing.OwnedCommerceActionTests = false
+		check(t, c, v3)
+	})
+	valid, err := os.ReadFile(v3)
+	require.NoError(t, err)
+	for name, value := range map[string]string{
+		"malformed-reader": strings.Replace(string(valid), strings.Repeat("c", 48), "bad", 1),
+		"unrelated-reader": strings.Replace(string(valid), "secretReaderPassword", "unrelatedReaderPassword", 1),
+		"duplicate-reader": strings.TrimSuffix(string(valid), "}") + `,"secretReaderPassword":"synthetic"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := nativeModelOwnerFixtureWithReader(t, true)
+			require.NoError(t, os.WriteFile(bad, []byte(value), 0600))
+			check(t, config(), bad)
+		})
+	}
 }

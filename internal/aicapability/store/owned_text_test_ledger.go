@@ -25,6 +25,9 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 		e.MaxInput < f.MaximumPromptTokens || e.MaxInput > 1_000_000_000 {
 		return false
 	}
+	if c := e.CommerceCapacity; c != (ai.CommerceModelCapacity{}) && (q.Ability != ai.CommerceActionTestAbility || f.PolicyVersion != ai.OwnedCommerceActionTestPolicy || f.ProviderID != "openai" || !c.Valid() || c.SourceSHA != e.SourceSHA || c.Snapshot != e.Snapshot || c.ObservedAt > f.StartedAt.Unix() || c.ValidUntil <= f.StartedAt.Unix() || c.PublicModel != f.ModelID && c.Snapshot != f.ModelID) {
+		return false
+	}
 	if f.ProviderID == "openai" {
 		return e.Template == credential.OfficialMiniTemplate && e.InferenceSHA == p.EndpointSHA &&
 			ai.ValidRegisteredPlatformTextModel(e.Snapshot) && ai.TextTestLimit(f.ProviderID, e.Snapshot) == ai.TextTestLimit(f.ProviderID, f.ModelID)

@@ -2081,3 +2081,29 @@ it("keeps two qualified goal models selectable and explains why the third cannot
  const third=dialog.getByRole("radio",{name:/Synthetic-C/});expect(third).toBeDisabled();expect(dialog.getByText("该型号尚未核实能按经营目标选择工具。")).toBeVisible();
  await user.click(third);expect(dialog.getByRole("button",{name:"保存选择"})).toBeDisabled();client.clear();
 });
+
+it("saves a documented commerce-only model with an explicit not-yet-enabled task status",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
+ const first={...a,model:"official-snapshot-a",source:"enterprise",billingMode:"usage_only",configurationOnly:true},second={...b,model:"official-snapshot-b",source:"enterprise",billingMode:"usage_only",configurationOnly:true};
+ const missing={...b,reference:{id:"um-commerce-pending",version:"v1"},model:"unverified-capacity",quote:undefined,ready:false,reason:"MODEL_CAPACITY_MISSING"};
+ let selected=false;const writes:unknown[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   writes.push(JSON.parse(String(init.body)));selected=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose,reference:second.reference});
+  }
+  return Response.json({organizationId:scope.organizationId,view:{revision:selected?"r2":"r1",rows:[{purpose,category:"text",specified:selected,...selected?{current:{...second,quote:undefined}}:{}}],options:url.endsWith("/options/"+purpose)?[first,second,missing]:[]}});
+ }));
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"设置经营任务"}));
+ const dialog=within(screen.getByRole("dialog"));
+ const choice=await dialog.findByRole("radio",{name:/official-snapshot-b/});expect(choice).toBeEnabled();
+ expect(dialog.getAllByText(/模型可配置.*经营任务尚未启用/)).toHaveLength(2);
+ expect(dialog.getByRole("radio",{name:/unverified-capacity/})).toBeDisabled();
+ expect(writes).toHaveLength(0);
+ await user.click(choice);await user.click(dialog.getByRole("button",{name:"保存选择"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(writes).toEqual([{purpose,expectedRevision:"r1",reference:second.reference,quote:second.quote,expectedMemberId:"member"}]);
+ expect(await screen.findByText(/模型可配置.*经营任务尚未启用/)).toBeVisible();
+ client.clear();
+});

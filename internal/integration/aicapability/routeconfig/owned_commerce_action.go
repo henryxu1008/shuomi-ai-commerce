@@ -2,10 +2,11 @@ package routeconfiguration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
-	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -96,27 +97,78 @@ func (s *PlatformChannels) OwnedCommerceActionProof(ctx context.Context, org, co
 	if err != nil {
 		return "", err
 	}
-	f, ok, err := s.TextTests.ledger.AbilityProof(ctx, t.meta, model, t.version, ai.OwnedCommerceActionTestPolicy, s.ProjectID, t.ability, t.registration)
+	_, proof, err := s.currentCommerceReceipt(ctx, t)
+	return proof, err
+}
+
+func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTestTarget) (ai.InvocationRecord, string, error) {
+	var zero ai.InvocationRecord
+	t.ability = ai.CommerceActionTestAbility
+	f, ok, err := s.TextTests.ledger.AbilityProof(ctx, t.meta, t.model, t.version, ai.OwnedCommerceActionTestPolicy, s.ProjectID, t.ability, t.registration)
 	if err != nil || !ok {
-		return "", err
+		return zero, "", err
 	}
 	q := f.PlatformVerification.TextTest
-	if q.Owned == nil || q.Owned.Template != t.source || q.Owned.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || q.Owned.Snapshot == "" || !time.Now().Before(f.FinishedAt.Add(24*time.Hour)) {
-		return "", nil
+	now := s.Catalog.now()
+	if q.Owned == nil || q.Owned.Template != t.source || q.Owned.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || q.Owned.Snapshot == "" || now.Before(f.FinishedAt) || !now.Before(f.FinishedAt.Add(ai.CommerceModelCapacityLifetime)) {
+		return zero, "", nil
 	}
 	wire, ok := governed.NewOwnedCommerceActionTestWire(t.meta.BaseURL, t.model, q.Owned.Snapshot)
 	if !ok || f.InputHash != wire.Digest() {
-		return "", nil
+		return zero, "", nil
 	}
 	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, q.Owned.Snapshot, q.Owned.SourceSHA, ai.CommerceDecisionSchema, CommerceDecisionSchemaDigest(), "openai-text-v1", f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
-	return ai.ScopedCommandID("ability-", ai.OwnedCommerceActionTestPolicy, org, connection, string(raw)), nil
+	return f, ai.ScopedCommandID("ability-", ai.OwnedCommerceActionTestPolicy, t.meta.OrganizationID, t.meta.ConnectionID, string(raw)), nil
 }
 
-// PendingCommerceActionOptions use the already saved owned model records.
-// They are purpose-specific and intentionally non-executable until an actual
-// capacity owner can qualify the current strict receipt. Neither other model
-// purposes nor ordinary chat receives these provisional references.
-func (c *SharedCatalog) PendingCommerceActionOptions(ctx context.Context, org string) ([]d.ModelOption, error) {
+func (s *PlatformChannels) commerceActionConfiguration(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft) (d.ModelQualification, error) {
+	t := a.target(model)
+	q := d.ModelQualification{OrganizationID: a.meta.OrganizationID, Category: d.ModelCategoryText, Source: "enterprise", Channel: a.meta.Channel, ChannelName: a.registration.Name, Model: model.Model, Reason: "MODEL_EVIDENCE_MISSING"}
+	f, proof, err := s.currentCommerceReceipt(ctx, t)
+	if err != nil {
+		return q, err
+	}
+	snapshot := t.model
+	if proof != "" {
+		snapshot = f.PlatformVerification.TextTest.Owned.Snapshot
+	}
+	q.Reference = d.CommerceActionReference(q.OrganizationID, a.meta.ConnectionID, model.Model, model.Version, a.meta.Reference, snapshot)
+	if q.Reference.ID == "" {
+		return q, d.ErrUnavailable
+	}
+	if proof == "" {
+		return q, nil
+	}
+	q.BoundEvidenceVersion = proof
+	q.Reason = "MODEL_CAPACITY_MISSING"
+	receipt := f.PlatformVerification.TextTest
+	cap := receipt.Owned.CommerceCapacity
+	if !cap.CurrentAt(s.Catalog.now()) || cap.SourceSHA != receipt.Owned.SourceSHA || cap.Snapshot != snapshot || cap.InputTokens < receipt.InputCount || cap.OutputTokens < int64(f.CompletionTokens) || cap.ContextTokens < receipt.InputCount+int64(f.CompletionTokens) {
+		return q, nil
+	}
+	var price, card [sha256.Size]byte
+	if _, err := hex.Decode(price[:], []byte(cap.PriceDocumentSHA)); err != nil {
+		return q, nil
+	}
+	if _, err := hex.Decode(card[:], []byte(cap.ModelCardSHA)); err != nil {
+		return q, nil
+	}
+	if !s.TextTests.rates.CommerceDocumentsCurrent(cap.PublicModel, price, card) {
+		q.Reason = "MODEL_EVIDENCE_MISSING"
+		return q, nil
+	}
+	e := d.CommerceActionConfiguration{Capacity: cap, ReceiptProof: proof, CredentialReference: a.meta.Reference, ConnectionID: a.meta.ConnectionID, CredentialRevision: a.meta.Revision, RegistrationRevision: a.registration.Revision, Model: model.Model, ModelVersion: model.Version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
+	if !e.Valid(s.Catalog.now()) {
+		return q, nil
+	}
+	q.CommerceConfiguration = &e
+	q.Ready, q.Reason, q.ProfileVersion, q.BoundEvidenceVersion = true, "", model.Version, proof
+	return q, nil
+}
+
+// These options are configuration-only: the original selected purpose gets a
+// durable, documented capacity and protocol fact, not a runnable profile.
+func (c *SharedCatalog) CommerceActionChoices(ctx context.Context, org string) ([]d.ModelQualification, error) {
 	if c == nil || c.Platform == nil || !c.Platform.OwnedCommerceActionEnabled(org) {
 		return nil, nil
 	}
@@ -125,7 +177,7 @@ func (c *SharedCatalog) PendingCommerceActionOptions(ctx context.Context, org st
 	if err != nil {
 		return nil, err
 	}
-	var options []d.ModelOption
+	var options []d.ModelQualification
 	for _, reg := range regs {
 		if reg.OrganizationID != org {
 			return nil, d.ErrUnavailable
@@ -141,21 +193,39 @@ func (c *SharedCatalog) PendingCommerceActionOptions(ctx context.Context, org st
 			return nil, err
 		}
 		for _, model := range a.drafts.Models {
-			proof, err := s.OwnedCommerceActionProof(ctx, org, reg.ConnectionID, model.Model)
+			q, err := s.commerceActionConfiguration(ctx, a, model)
 			if err != nil {
 				return nil, err
 			}
-			ref := d.OwnedTextReference(org, reg.ConnectionID, model.Model, model.Version, "commerce-action-pending:"+a.meta.Reference)
-			if ref.ID == "" {
-				return nil, d.ErrUnavailable
-			}
-			reason := "MODEL_EVIDENCE_MISSING"
-			if proof != "" {
-				reason = "MODEL_CAPACITY_MISSING"
-			}
-			options = append(options, d.ModelOption{Reference: ref, Category: d.ModelCategoryText, Source: "enterprise", Channel: a.meta.Channel, ChannelName: a.registration.Name, Model: model.Model, Reason: reason})
+			options = append(options, q)
 		}
 	}
 	sort.Slice(options, func(i, j int) bool { return options[i].Reference.ID < options[j].Reference.ID })
 	return options, nil
+}
+
+func (c *SharedCatalog) QualifyOwnedCommerceAction(ctx context.Context, org string, ref d.ModelBindingReference) (d.ModelQualification, error) {
+	missing := d.ModelQualification{OrganizationID: org, Reference: ref, Category: d.ModelCategoryText, Source: "enterprise", Channel: "UNKNOWN", Model: "UNKNOWN", Reason: "MODEL_EVIDENCE_MISSING"}
+	conn := d.CommerceActionConnection(ref)
+	if c == nil || c.Platform == nil || conn == "" || !c.Platform.OwnedCommerceActionEnabled(org) {
+		return missing, nil
+	}
+	s := c.Platform
+	a, err := s.readCommerceActionAccount(ctx, org, conn)
+	if errors.Is(err, d.ErrNeedsConfiguration) || errors.Is(err, credential.ErrNotFound) || errors.Is(err, d.ErrNotFound) {
+		return missing, nil
+	}
+	if err != nil {
+		return missing, err
+	}
+	for _, model := range a.drafts.Models {
+		q, e := s.commerceActionConfiguration(ctx, a, model)
+		if e != nil {
+			return missing, e
+		}
+		if q.Reference == ref {
+			return q, nil
+		}
+	}
+	return missing, nil
 }

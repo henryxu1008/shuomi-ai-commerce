@@ -1334,6 +1334,12 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				}
 			}
 			if cfg.hasOwnedCommerceActionTests() {
+				// ClaimTextTest requires the original prepared platform-verification
+				// constraint even for enterprise usage-only tests. The shared
+				// dispatch columns alone are not evidence that it is ready.
+				if check, err := aistore.ReadInvocationBillingConstraint(startupContext, agentDB); err != nil || check != aistore.InvocationPlatformVerificationBillingModeCheck {
+					return errors.New("enterprise commerce action test ledger billing contract unavailable")
+				}
 				if platformChannels.TextTests != nil {
 					if e := platformChannels.TextTests.EnableOwnedCommerceActionTests(cfg.Identity.ProjectID); e != nil {
 						return e

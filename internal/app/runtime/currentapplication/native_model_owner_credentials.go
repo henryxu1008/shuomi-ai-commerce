@@ -20,8 +20,22 @@ func (cfg *Config) loadNativeModelOwnerCredentials(path string) error {
 	denied := errors.New("native model owner credentials unavailable or invalid")
 	m, c := cfg.ModelRoutePricing, cfg.ChannelCredentials
 	if m == nil || m.Writer == nil || c == nil || c.ManagementWriter == nil ||
-		m.Writer.User != "model_route_config_writer" || c.Reader != (DatabaseConfig{}) || c.ManagementWriter.User != "title_credential_writer" ||
+		m.Writer.User != "model_route_config_writer" || c.ManagementWriter.User != "title_credential_writer" ||
 		m.Writer.Password != "" || c.ManagementWriter.Password != "" || c.ProtectionKey != "" || c.ProtectionKeyID != "local-channel-v1" {
+		return denied
+	}
+	// V2 remains management-only. V3 adds the existing bounded reader only
+	// for the independently admitted enterprise test owner, never a generic
+	// model execution grant. Do not let a V2 bundle or inline secret enable it.
+	ownedTests := cfg.hasOwnedCommerceActionTests()
+	reader := c.Reader
+	if ownedTests {
+		if cfg.ProductAgent == nil || cfg.needsChannelSecrets() || reader.User != "ai_channel_secret_reader" ||
+			reader.Password != "" || reader.MaxConnections != 2 || !sameDatabaseTarget(reader, cfg.ProductAgent.Database) ||
+			!sameDatabaseTarget(reader, *m.Writer) || !sameDatabaseTarget(reader, *c.ManagementWriter) {
+			return denied
+		}
+	} else if reader != (DatabaseConfig{}) {
 		return denied
 	}
 	// The fixed mount and its contents must not redirect to another private
@@ -34,7 +48,11 @@ func (cfg *Config) loadNativeModelOwnerCredentials(path string) error {
 		return denied
 	}
 	var values map[string]string
-	if json.Unmarshal(data, &values) != nil || len(values) != 3 {
+	expected := 3
+	if ownedTests {
+		expected++
+	}
+	if json.Unmarshal(data, &values) != nil || len(values) != expected {
 		return denied
 	}
 	validPassword := func(s string) bool {
@@ -46,12 +64,22 @@ func (cfg *Config) loadNativeModelOwnerCredentials(path string) error {
 			return denied
 		}
 	}
+	if ownedTests {
+		if !validPassword(values["secretReaderPassword"]) {
+			return denied
+		}
+		reader.Password = values["secretReaderPassword"]
+		if reader.validate("channel secret reader") != nil {
+			return denied
+		}
+	}
 	key, err := base64.StdEncoding.Strict().DecodeString(values["protectionKey"])
 	if err != nil || len(key) != 32 || values["protectionKey"] != base64.StdEncoding.EncodeToString(key) {
 		return denied
 	}
 	m.Writer.Password = values["routeWriterPassword"]
 	c.ManagementWriter.Password = values["credentialWriterPassword"]
+	c.Reader = reader
 	c.ProtectionKey = values["protectionKey"]
 	return nil
 }

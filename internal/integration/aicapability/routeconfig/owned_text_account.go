@@ -184,9 +184,10 @@ func (a ownedTextAccount) modelTarget(model string) (textTestTarget, error) {
 
 type OwnedTextModel struct {
 	d.EnterpriseBailianModelDraft
-	Ready                  bool     `json:"ready"`
-	Abilities              []string `json:"abilities,omitempty"`
-	CommerceActionVerified bool     `json:"commerceActionVerified,omitempty"`
+	Ready                    bool     `json:"ready"`
+	Abilities                []string `json:"abilities,omitempty"`
+	CommerceActionVerified   bool     `json:"commerceActionVerified,omitempty"`
+	CommerceCapacityVerified bool     `json:"commerceCapacityVerified,omitempty"`
 }
 type OwnedTextProvider struct {
 	*PlatformTextProvider
@@ -225,13 +226,14 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 		for _, m := range a.drafts.Models {
 			model := OwnedTextModel{EnterpriseBailianModelDraft: m}
 			if commerce {
-				proof, err := s.OwnedCommerceActionProof(ctx, org, row.ConnectionID, m.Model)
+				q, err := s.commerceActionConfiguration(ctx, a, m)
 				if err != nil {
 					return nil, err
 				}
 				// An eligible strict test is not normal-chat readiness or a
 				// certified capacity. No existing media/ordinary test is opened.
-				model.CommerceActionVerified = proof != ""
+				model.CommerceActionVerified = q.BoundEvidenceVersion != ""
+				model.CommerceCapacityVerified = q.Ready && q.CommerceConfiguration != nil
 				if model.CommerceActionVerified && !legacy {
 					model.Abilities = []string{"text"}
 				}

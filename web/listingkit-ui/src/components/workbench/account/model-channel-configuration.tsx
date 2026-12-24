@@ -456,6 +456,7 @@ function ModelSearch({value,onChange,label="搜索型号或渠道"}:{value:strin
 }
 
 function purposeFee(option:ModelOption,purpose?:string){
+ if(option.configurationOnly)return "模型可配置 · 经营任务尚未启用。企业直接向服务商付费。";
  if(generationPurposes.some(p=>p===purpose)){
   if(option.billingMode==="usage_only"&&option.channel!=="bailian"&&option.channel!=="enterprise-bailian-beijing-catalog-v1")
    return "企业直接向 "+(option.channel==="openai-direct"?"OpenAI":"服务商")+" 付费，硕米不扣点。超额由企业承担，并暂停该账号的图片调用";
@@ -911,7 +912,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const stale=!!editing&&(editing.revision!==view?.revision||!!offer&&(offer.revision!==editing.revision||
   offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.ready&&!!o.quote&&o.quote===choice.quote&&
    o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version&&o.source===choice.source&&o.billingMode===choice.billingMode&&
-   o.plainChatReady===choice.plainChatReady));
+   o.plainChatReady===choice.plainChatReady&&o.configurationOnly===choice.configurationOnly));
  const visible=offer?.options.filter(o=>matchesSearch(search,o.model,modelChannelLabel(o.channel,o.channelName)))??[];
  const workspace=presentation!=="section";
  const imagesOnly=presentation==="images";
