@@ -8,7 +8,7 @@ import (
 	podapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/pod"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"

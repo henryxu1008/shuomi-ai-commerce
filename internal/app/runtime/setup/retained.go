@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/setupcontrol"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/privatefile"
 	"path/filepath"
 	"sort"

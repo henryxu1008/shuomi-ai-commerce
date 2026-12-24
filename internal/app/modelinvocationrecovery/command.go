@@ -16,7 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/productagentruntime"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	resourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"

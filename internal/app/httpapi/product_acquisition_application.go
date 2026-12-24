@@ -15,7 +15,7 @@ import (
 	imageapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	browser "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/a1688/browser"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"

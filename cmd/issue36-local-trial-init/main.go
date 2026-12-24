@@ -17,7 +17,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/localtrial"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )

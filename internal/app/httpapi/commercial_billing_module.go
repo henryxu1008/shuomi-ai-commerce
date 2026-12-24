@@ -14,7 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	billing "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
 	billinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	orgresourceadapter "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
 	commercialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/commercialbilling"
 	moneystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/money"

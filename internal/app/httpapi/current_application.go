@@ -42,7 +42,7 @@ import (
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	kernelhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	datahttp "github.com/henryxu1008/shuomi-ai-commerce/internal/dataservice/httpapi"
 	ehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/ecoservices/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"

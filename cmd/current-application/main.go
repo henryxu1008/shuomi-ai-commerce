@@ -35,7 +35,7 @@ import (
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	imageworker "github.com/henryxu1008/shuomi-ai-commerce/internal/app/worker/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"

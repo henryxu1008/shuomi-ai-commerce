@@ -18,7 +18,7 @@ import (
 	app "github.com/henryxu1008/shuomi-ai-commerce/internal/app/referralregistration"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/money"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

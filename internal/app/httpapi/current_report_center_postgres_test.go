@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/reportcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	rc "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter"

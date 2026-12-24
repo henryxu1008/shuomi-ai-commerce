@@ -6,7 +6,7 @@ import (
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	b "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	e "github.com/henryxu1008/shuomi-ai-commerce/internal/ecoservices"
 	ehttp "github.com/henryxu1008/shuomi-ai-commerce/internal/ecoservices/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"

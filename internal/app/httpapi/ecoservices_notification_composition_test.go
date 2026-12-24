@@ -10,7 +10,7 @@ import (
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	b "github.com/henryxu1008/shuomi-ai-commerce/internal/commercial/billing"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	e "github.com/henryxu1008/shuomi-ai-commerce/internal/ecoservices"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

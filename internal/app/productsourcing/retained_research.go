@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	privateconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	privateconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	keystore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/dataservice"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	jobstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/dataacquisition"

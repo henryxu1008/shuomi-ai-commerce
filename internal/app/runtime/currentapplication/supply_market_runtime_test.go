@@ -3,7 +3,7 @@ package currentapplication
 import (
 	"context"
 	"errors"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/supplymarket"
 	"github.com/sirupsen/logrus"

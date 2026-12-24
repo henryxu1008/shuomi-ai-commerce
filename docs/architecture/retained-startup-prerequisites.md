@@ -157,6 +157,6 @@ Usage沿原按SAVED条目/原job冻结价聚合；这类FAILED无SAVED行，只�
 
 1. **服务/资源回调旁路**：不能只修row decoder/withJob。实际 `Run → ProcessItem → Lookup / settle → Reconcile` 及 `ChargeProof → bind → FAILED proof`、RecordCharge等旁路也须先按当前原行拦住缺价，覆盖迟到/伪造Job、原receipt回调；不签未计费或可释放证明，不妨碍正常有价终态的幂等恢复。
 2. **FROZEN的显式金额**：现有int64零值和Validate无法证明unitPriceFen出现过；复用已有有界严格JSON/字段存在机制，正价/显式0通过，缺键/null/空对象/错误格式拒绝。SQL NULL仅走受限终态；strict前后端/BFF/金额渲染不得将null变0。
-3. **Windows私有文件ACL**：原manifest helper只检查非Windows的POSIX mode，新入口须复用 `internal/core/config.VerifyPrivateFiles`（现有Store CLI范例）实际核对Windows ACL及POSIX私有权限；覆盖manifest及所消费的配置临时/最终文件，宽权限须在连库前拒绝，不自动修复ACL、不新造权限工具。
+3. **Windows私有文件ACL**：原manifest helper只检查非Windows的POSIX mode，新入口须复用 `internal/config.VerifyPrivateFiles`（现有Store CLI范例）实际核对Windows ACL及POSIX私有权限；覆盖manifest及所消费的配置临时/最终文件，宽权限须在连库前拒绝，不自动修复ACL、不新造权限工具。
 
 除上述三项，四组既定实施验证仍须真实执行，尤其A→DDL→B权限接线、绑定读事务与原凭据保护、全部现有列保留、副本独立Temporal/无原可写挂载及准确回退。本轮均NOT_RUN。冻结后的本次文字增量交原Reviewer仅复核增量，不重复全局审查。

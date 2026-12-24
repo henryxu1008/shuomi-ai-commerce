@@ -7,7 +7,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	estore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/ecoservices"
 	"github.com/stretchr/testify/require"
 )

@@ -14,7 +14,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/configadapter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	nativeschema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/productagentruntime"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	assetpersistence "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"

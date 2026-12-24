@@ -10,7 +10,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	core "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	core "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/zenrows"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/dataacquisition"
 	"github.com/sirupsen/logrus"

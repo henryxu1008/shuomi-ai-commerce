@@ -12,7 +12,7 @@ import (
 
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shein"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/temu"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"

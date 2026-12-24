@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/browserclient"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/browsercollector"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"

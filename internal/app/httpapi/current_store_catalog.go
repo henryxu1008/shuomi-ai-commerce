@@ -6,7 +6,7 @@ import (
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	memberprovider "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/zitadel/membership"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/organization/membership"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"

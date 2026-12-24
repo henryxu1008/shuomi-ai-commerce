@@ -19,7 +19,7 @@ import (
 	schema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/sourceaccountregistry"
 	registry "github.com/henryxu1008/shuomi-ai-commerce/internal/sourceaccountregistry"
 

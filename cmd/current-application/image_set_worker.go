@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 	"gorm.io/gorm"
 )

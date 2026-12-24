@@ -136,7 +136,7 @@ func TestImagePolicyBoundaryGuardRejectsConfigIOAndBuiltinCatalog(t *testing.T) 
 import (
 	_ "os"
 	str "strings"
-	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	_ "github.com/henryxu1008/shuomi-ai-commerce/internal/productimage"
 )
 type PolicySet struct{}

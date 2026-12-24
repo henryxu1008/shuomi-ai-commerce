@@ -3393,7 +3393,7 @@ func TestAppHTTPAPIListingKitSupportImportsStayAllowlisted(t *testing.T) {
 		`"gorm.io/gorm"`:               {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"`:            {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/asset/repository"`:       {},
-		`"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"`:            {},
+		`"github.com/henryxu1008/shuomi-ai-commerce/internal/config"`:                 {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/openai"`:     {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit"`:             {},
 		`"github.com/henryxu1008/shuomi-ai-commerce/internal/listingkit/httpapi"`:     {},

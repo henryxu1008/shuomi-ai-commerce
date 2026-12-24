@@ -3,7 +3,7 @@ package httpapi
 import (
 	"context"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	datahttp "github.com/henryxu1008/shuomi-ai-commerce/internal/dataservice/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"

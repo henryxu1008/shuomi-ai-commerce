@@ -4,7 +4,7 @@ import (
 	"context"
 	app "github.com/henryxu1008/shuomi-ai-commerce/internal/app/referralregistration"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/referral"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"

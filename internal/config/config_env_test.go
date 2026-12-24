@@ -278,7 +278,7 @@ func TestKnownEnvBindingsDoNotExposeListingKitOwnerScopeToggle(t *testing.T) {
 
 func TestRetiredPublicConfigurationArtifactsAreAbsent(t *testing.T) {
 	for _, name := range []string{"config-dev.yaml", "config-prod.yaml", "config-test.yaml"} {
-		_, err := os.Stat(filepath.Join("..", "..", "..", "config", name))
+		_, err := os.Stat(filepath.Join("..", "..", "config", name))
 		require.True(t, os.IsNotExist(err), "retired public config %s must be absent, got %v", name, err)
 	}
 }

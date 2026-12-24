@@ -258,6 +258,8 @@ linters-settings:
         deny:
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel$"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/kernel/"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core$"
+          - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/lifecycle$"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/lifecycle/"
           - pkg: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra/database$"

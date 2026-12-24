@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/acquisition/browserclient"
 	"github.com/stretchr/testify/require"
 )

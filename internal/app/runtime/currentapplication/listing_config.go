@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"strconv"
 
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 )
 
 // Supply uses the current Product and Store owners, the existing Asset owner,

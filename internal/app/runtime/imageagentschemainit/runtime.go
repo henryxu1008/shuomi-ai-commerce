@@ -11,7 +11,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/configadapter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	imagestore "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/store"
 	platformdatabase "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database"
 )

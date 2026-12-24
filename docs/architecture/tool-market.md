@@ -68,7 +68,7 @@ Commercial和Resource保留事实、执行、授权、计量及恢复owner。
 - internal/integration/persistence/toolmarket：独立tool_market schema的数据库实现。
 - 专属HTTP模块/BFF：请求边界及投影；公共runtime Writer负责当前安装注入。
 
-HTTP适配器显式登记在internal/toolmarket/httpapi，核心合同不依赖Gin或旧core/config。
+HTTP适配器显式登记在internal/toolmarket/httpapi，核心合同不依赖Gin或进程级 `internal/config`。
 BuildRoutes校验本功能依赖；现有modulecontract.Module需要的process config/Enabled包装归app
 装配层，沿用当前生态服务模块做法，不为新领域增加Legacy consumer。
 

@@ -18,7 +18,7 @@ import (
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	domainimageagent "github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/assetpublication"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent/objectstore"

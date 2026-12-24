@@ -24,7 +24,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime/currentapplication"
 	sourceSchema "github.com/henryxu1008/shuomi-ai-commerce/internal/app/schema/sourceaccountregistry"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	referralStore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/referral"
 
 	"github.com/stretchr/testify/require"

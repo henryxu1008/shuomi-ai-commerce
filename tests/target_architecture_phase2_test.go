@@ -339,9 +339,32 @@ func TestRetiredKernelRootRejectsRootAndNestedTrackedFiles(t *testing.T) {
 	}
 }
 
+func TestRetiredCoreRootRejectsRootAndNestedTrackedFiles(t *testing.T) {
+	paths := phase2RetiredLegacyPaths()
+	for file, want := range map[string][]string{
+		"internal/core/root.go":            {"internal/core"},
+		"internal/core/config/config.go":   {"internal/core"},
+		"internal/core/lifecycle/start.go": {"internal/core", "internal/core/lifecycle"},
+		"internal/core/logger/logger.go":   {"internal/core"},
+		"internal/core/metrics/metrics.go": {"internal/core"},
+	} {
+		if got := presentRetiredPathsInTrackedFiles(paths, []string{file}); !reflect.DeepEqual(got, want) {
+			t.Errorf("retired core root for %s = %v, want %v", file, got, want)
+		}
+	}
+	present := presentRetiredPathsInTrackedFiles(paths, []string{
+		"internal/config/config.go",
+		"internal/integration/wallettopup/config/config.go",
+	})
+	if len(present) != 0 {
+		t.Errorf("active process and integration configuration incorrectly retired: %v", present)
+	}
+}
+
 func phase2RetiredLegacyPaths() []string {
 	return []string{
 		"internal/kernel",
+		"internal/core",
 		"internal/core/lifecycle",
 		"internal/infra/database",
 		"internal/infra/redisclient",
@@ -439,7 +462,7 @@ type legacyRootCeiling struct {
 
 func phase2LegacyRootCeilings() []legacyRootCeiling {
 	return []legacyRootCeiling{
-		{name: "core", max: 48},
+		{name: "core", max: 0},
 		{name: "infra", max: 16},
 		{name: "crawler", max: 134},
 	}
@@ -452,9 +475,9 @@ type importerCeiling struct {
 
 func phase2ConcreteImporterCeilings() []importerCeiling {
 	return []importerCeiling{
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 136},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 0},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra", max: 4},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 82},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 0},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging", max: 9},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database", max: 23},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/redis", max: 8},
@@ -472,8 +495,8 @@ func TestPhase2LegacyRootsDoNotGrow(t *testing.T) {
 	root := filepath.Join("..", "internal")
 	for _, tc := range phase2LegacyRootCeilings() {
 		var got int
-		if tc.name == "infra" || tc.name == "crawler" {
-			// The last old-host packages are retired. Scan the retained ancestor
+		if tc.name == "core" || tc.name == "infra" || tc.name == "crawler" {
+			// Retired roots may be absent. Scan the retained ancestor
 			// so absence counts as zero while read/parse failures still fail closed.
 			index, err := loadGoFileSubtreeIndex(root, filepath.Join(root, tc.name))
 			if err != nil {
@@ -501,16 +524,16 @@ func TestPhase2LegacyRootsDoNotGrow(t *testing.T) {
 
 func TestPhase2ClosureCeilingsRecordFreshInventory(t *testing.T) {
 	if got := phase2LegacyRootCeilings(); !reflect.DeepEqual(got, []legacyRootCeiling{
-		{name: "core", max: 48},
+		{name: "core", max: 0},
 		{name: "infra", max: 16},
 		{name: "crawler", max: 134},
 	}) {
 		t.Fatalf("legacy root ceilings = %#v", got)
 	}
 	if got := phase2ConcreteImporterCeilings(); !reflect.DeepEqual(got, []importerCeiling{
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 136},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core", max: 0},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/infra", max: 4},
-		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 82},
+		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/core/logger", max: 0},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/logging", max: 9},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/database", max: 23},
 		{path: "github.com/henryxu1008/shuomi-ai-commerce/internal/runtimeinfra/redis", max: 8},

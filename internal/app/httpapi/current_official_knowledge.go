@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	officialhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/httpapi/official"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge/official"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"

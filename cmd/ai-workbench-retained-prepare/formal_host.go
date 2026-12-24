@@ -15,7 +15,7 @@ import (
 	"time"
 
 	recovery "github.com/henryxu1008/shuomi-ai-commerce/internal/app/modelinvocationrecovery"
-	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/core/config"
+	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 )
 
