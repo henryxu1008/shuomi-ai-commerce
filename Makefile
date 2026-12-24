@@ -14,7 +14,6 @@ BIN_DIR := bin
 # 当前维护的测试包
 FAST_TEST_PACKAGES := ./cmd/current-application ./internal/app/httpapi ./internal/storecenter/racetest ./internal/integration/orgresource
 BOUNDARY_TEST_PACKAGES := ./tests/...
-ALL_TEST_PACKAGES := ./cmd/... ./internal/... ./tests/... ./tools/... ./hack/debug/...
 
 # 帮助信息
 help:
@@ -64,7 +63,7 @@ test-fast:
 # 运行全部 Go 测试
 test-all:
 	@echo "🧪 运行全部 Go 测试..."
-	go test -v $(ALL_TEST_PACKAGES)
+	go test ./...
 
 # 运行测试（带覆盖率）
 test-coverage:

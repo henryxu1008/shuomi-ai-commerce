@@ -427,7 +427,8 @@ func (r *Repository) ListOrders(ctx context.Context, organizationID string, filt
 	query := r.db.WithContext(ctx).Where("commercial_orders.organization_id = ?", organizationID).Order("commercial_orders.created_at DESC, commercial_orders.order_id DESC").Limit(limit + 1)
 	if filter.Query != "" {
 		needle := "%" + strings.TrimSpace(filter.Query) + "%"
-		query = query.Joins("LEFT JOIN commercial_order_items ON commercial_order_items.order_id = commercial_orders.order_id").Where("commercial_orders.order_id LIKE ? OR commercial_orders.quote_id LIKE ? OR commercial_orders.description LIKE ? OR commercial_orders.product_kind LIKE ? OR commercial_order_items.product_kind LIKE ?", needle, needle, needle, needle, needle)
+		matchingItems := r.db.Model(&orderItemRow{}).Select("1").Where("commercial_order_items.order_id = commercial_orders.order_id AND commercial_order_items.product_kind LIKE ?", needle)
+		query = query.Where("commercial_orders.order_id LIKE ? OR commercial_orders.quote_id LIKE ? OR commercial_orders.description LIKE ? OR commercial_orders.product_kind LIKE ? OR EXISTS (?)", needle, needle, needle, needle, matchingItems)
 	}
 	if filter.Kind != nil {
 		query = query.Where("commercial_orders.kind = ?", string(*filter.Kind))
@@ -460,12 +461,25 @@ func (r *Repository) ListOrders(ctx context.Context, organizationID string, filt
 		page.NextCursor = encodeOrderCursor(rows[limit-1].CreatedAt, rows[limit-1].OrderID)
 		rows = rows[:limit]
 	}
+	if len(rows) == 0 {
+		return page, nil
+	}
+	orderIDs := make([]string, 0, len(rows))
 	for _, row := range rows {
-		var item orderItemRow
-		if err := r.db.WithContext(ctx).Where("order_id = ?", row.OrderID).Take(&item).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return billing.OrderPage{}, billing.ErrFeatureUnavailable
+		orderIDs = append(orderIDs, row.OrderID)
+	}
+	var items []orderItemRow
+	if err := r.db.WithContext(ctx).Where("order_id IN ?", orderIDs).Order("order_item_id").Find(&items).Error; err != nil {
+		return billing.OrderPage{}, billing.ErrFeatureUnavailable
+	}
+	itemsByOrder := make(map[string]orderItemRow, len(rows))
+	for _, item := range items {
+		if _, exists := itemsByOrder[item.OrderID]; !exists {
+			itemsByOrder[item.OrderID] = item
 		}
-		page.Items = append(page.Items, orderFromRows(row, item))
+	}
+	for _, row := range rows {
+		page.Items = append(page.Items, orderFromRows(row, itemsByOrder[row.OrderID]))
 	}
 	return page, nil
 }

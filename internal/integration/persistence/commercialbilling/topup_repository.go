@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ type topUpRefundRow struct {
 	Fingerprint    string
 	Payload        []byte
 }
+
+const corruptRecoveryRecheckDelay = 15 * time.Minute
 
 func (topUpRefundRow) TableName() string { return "commercial_topup_refunds" }
 func migrateTopUp(db *gorm.DB) error {
@@ -285,19 +288,10 @@ func (r *Repository) ListRecoverableTopUps(ctx context.Context, provider billing
 	if limit < 1 || limit > 50 {
 		return nil, billing.ErrInvalid
 	}
-	var rows []topUpAttemptRow
-	if err := r.db.WithContext(ctx).Where("provider = ? AND next_check_at <= ? AND (phase NOT IN ? OR needs_reconcile = ?)", provider, now, []string{string(billing.TopUpCompleted), string(billing.TopUpClosedUnpaid)}, true).Order("next_check_at,order_id").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]billing.TopUpPaymentAttempt, 0, len(rows))
-	for _, row := range rows {
-		a, err := decodeAttempt(row)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, nil
+	query := r.db.WithContext(ctx).Where("provider = ? AND next_check_at <= ? AND (phase NOT IN ? OR needs_reconcile = ?)", provider, now, []string{string(billing.TopUpCompleted), string(billing.TopUpClosedUnpaid)}, true)
+	return scanRecoverableTopUpRows(query, now, limit, "order_id", provider, func(row topUpAttemptRow) (string, time.Time, int64) {
+		return row.OrderID, row.NextCheckAt, row.Version
+	}, decodeAttempt)
 }
 
 func refundFingerprint(in billing.TopUpRefundIntent) string {
@@ -314,9 +308,15 @@ func (r *Repository) FindTopUpRefund(ctx context.Context, order, key string) (bi
 	} else if err != nil {
 		return out, err
 	}
-	if json.Unmarshal(row.Payload, &out) != nil || out.OrderID != order || out.IdempotencyKey != key || out.RefundID != row.RefundID || out.State != row.State || string(out.Merchant.Provider) != row.Provider || out.Version != row.Version || out.ApprovalVersion <= 0 || out.HoldInput().Validate() != nil || refundFingerprint(out) != row.Fingerprint {
+	return decodeRefund(row)
+}
+
+func decodeRefund(row topUpRefundRow) (billing.TopUpRefundIntent, error) {
+	var out billing.TopUpRefundIntent
+	if json.Unmarshal(row.Payload, &out) != nil || out.OrderID != row.OrderID || out.IdempotencyKey != row.IdempotencyKey || out.RefundID != row.RefundID || out.State != row.State || string(out.Merchant.Provider) != row.Provider || out.Version != row.Version || out.ApprovalVersion <= 0 || out.HoldInput().Validate() != nil || refundFingerprint(out) != row.Fingerprint {
 		return billing.TopUpRefundIntent{}, billing.ErrConflict
 	}
+	out.NextCheckAt = row.NextCheckAt
 	return out, nil
 }
 func (r *Repository) CreateTopUpRefund(ctx context.Context, in billing.TopUpRefundIntent) (billing.TopUpRefundIntent, error) {
@@ -368,17 +368,48 @@ func (r *Repository) ListRecoverableTopUpRefunds(ctx context.Context, provider b
 	if limit < 1 || limit > 50 {
 		return nil, billing.ErrInvalid
 	}
-	var rows []topUpRefundRow
-	if err := r.db.WithContext(ctx).Where("provider = ? AND next_check_at <= ? AND state NOT IN ?", provider, now, []string{"CONFIRMED", "RELEASED", "REJECTED"}).Order("next_check_at,refund_id").Limit(limit).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]billing.TopUpRefundIntent, 0, len(rows))
-	for _, row := range rows {
-		var in billing.TopUpRefundIntent
-		if json.Unmarshal(row.Payload, &in) != nil || in.HoldInput().Validate() != nil || in.Version != row.Version || refundFingerprint(in) != row.Fingerprint {
-			return nil, billing.ErrConflict
+	query := r.db.WithContext(ctx).Where("provider = ? AND next_check_at <= ? AND state NOT IN ?", provider, now, []string{"CONFIRMED", "RELEASED", "REJECTED"})
+	return scanRecoverableTopUpRows(query, now, limit, "refund_id", provider, func(row topUpRefundRow) (string, time.Time, int64) {
+		return row.RefundID, row.NextCheckAt, row.Version
+	}, decodeRefund)
+}
+
+func scanRecoverableTopUpRows[Row, Entry any](base *gorm.DB, now time.Time, limit int, idColumn string, provider billing.PaymentProvider, key func(Row) (string, time.Time, int64), decode func(Row) (Entry, error)) ([]Entry, error) {
+	out := make([]Entry, 0, limit)
+	var scanErr error
+	var cursorID string
+	var cursorTime time.Time
+	hasCursor := false
+	for len(out) < limit {
+		query := base.Session(&gorm.Session{}).Order("next_check_at, " + idColumn).Limit(limit - len(out))
+		if hasCursor {
+			query = query.Where("next_check_at > ? OR (next_check_at = ? AND "+idColumn+" > ?)", cursorTime, cursorTime, cursorID)
 		}
-		out = append(out, in)
+		var rows []Row
+		if err := query.Find(&rows).Error; err != nil {
+			return out, errors.Join(scanErr, err)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			id, due, version := key(row)
+			cursorID, cursorTime, hasCursor = id, due, true
+			entry, err := decode(row)
+			if err == nil {
+				out = append(out, entry)
+				continue
+			}
+			next := now.Add(corruptRecoveryRecheckDelay)
+			result := base.Session(&gorm.Session{}).Model(&row).
+				Where(idColumn+" = ? AND version = ? AND next_check_at = ?", id, version, due).
+				UpdateColumn("next_check_at", next)
+			if result.Error != nil {
+				scanErr = errors.Join(scanErr, result.Error)
+			}
+			slog.WarnContext(base.Statement.Context, "invalid wallet recovery record",
+				"provider", provider, idColumn, id, "recheck_at", next, "rescheduled", result.RowsAffected == 1)
+		}
 	}
-	return out, nil
+	return out, scanErr
 }
