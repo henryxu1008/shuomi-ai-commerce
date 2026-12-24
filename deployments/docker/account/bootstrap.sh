@@ -109,6 +109,8 @@ if [ -f "$marker" ]; then
 fi
 
 umask 077
+tls_extensions=/usr/local/lib/account-compose/local-tls-extensions.cnf
+test -s "$tls_extensions" || { echo 'local TLS extension policy unavailable' >&2; exit 1; }
 mkdir -p "$business_db_admin_secret" "$state" "$trusted_ca" "$traefik_tls" "$identity_db_secret" "$source_db_owner_secret" "$source_runtime_secret" \
   "$commercial_db_owner_secret" "$commercial_runtime_secret" "$referral_db_owner_secret" "$referral_runtime_secret" \
   "$membership_db_owner_secret" "$membership_runtime_secret" "$zitadel_api_secrets" "$tofu_inputs" "$frontend_secrets"
@@ -216,19 +218,19 @@ cat > "$work/openssl.cnf" <<'EOF'
 [req]
 distinguished_name = distinguished_name
 prompt = no
-req_extensions = req_extensions
 [distinguished_name]
 CN = localhost
-[req_extensions]
-subjectAltName = @alt_names
-[alt_names]
-DNS.1 = localhost
-IP.1 = 127.0.0.1
-IP.2 = ::1
 EOF
-openssl req -x509 -newkey rsa:2048 -nodes -days 365 -sha256 -subj '/CN=Task Processor Local Account Center CA' -keyout "$work/root-ca.key" -out "$trusted_ca/root-ca.pem"
+cat "$tls_extensions" >> "$work/openssl.cnf"
+openssl req -config "$work/openssl.cnf" -x509 -newkey rsa:2048 -nodes -days 365 -sha256 -subj '/CN=Task Processor Local Account Center CA' -extensions ca_ext -keyout "$work/root-ca.key" -out "$trusted_ca/root-ca.pem"
 openssl req -newkey rsa:2048 -nodes -sha256 -config "$work/openssl.cnf" -keyout "$traefik_tls/localhost.key" -out "$work/localhost.csr"
-openssl x509 -req -days 365 -sha256 -CA "$trusted_ca/root-ca.pem" -CAkey "$work/root-ca.key" -CAcreateserial -in "$work/localhost.csr" -out "$traefik_tls/localhost.crt" -extensions req_extensions -extfile "$work/openssl.cnf"
+openssl x509 -req -days 365 -sha256 -CA "$trusted_ca/root-ca.pem" -CAkey "$work/root-ca.key" -CAcreateserial -in "$work/localhost.csr" -out "$traefik_tls/localhost.crt" -extensions server_ext -extfile "$work/openssl.cnf"
+# Fail before the fresh completion marker unless the new chain is accepted
+# by strict verification for every existing loopback SAN.
+for scope in 'hostname localhost' 'ip 127.0.0.1' 'ip ::1'; do
+  set -- $scope
+  openssl verify -x509_strict -no-CAfile -no-CApath -no-CAstore -CAfile "$trusted_ca/root-ca.pem" -purpose sslserver "-verify_$1" "$2" "$traefik_tls/localhost.crt" >/dev/null
+done
 chmod 600 "$trusted_ca/root-ca.pem" "$traefik_tls/localhost.key" "$traefik_tls/localhost.crt"
 if [ "${ACCOUNT_STORAGE_CAPACITY_ENABLED:-}" = 1 ]; then touch "$state/.storage-capacity-enabled"; chmod 600 "$state/.storage-capacity-enabled"; fi
 touch "$marker"
