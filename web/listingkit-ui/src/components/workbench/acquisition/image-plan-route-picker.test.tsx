@@ -31,18 +31,17 @@ it("allows a single manual recommendation only for an eligible OpenAI listing op
  expect(valid([{...editing,recommendedForPlan:true}])).toBe(false);
  expect(valid([{...editing,unitVersion:"provider-image-count-v1",points:"0",recommendedForPlan:true}])).toBe(false);
 });
-it("discloses image reference estimation without claiming a supplier hard bound",async()=>{
+it("shows model and output dimensions while reference pricing stays internal",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,options:[{...response.options[0],referencePriceVersion:"reference-v1"}]})));
  render(<ImagePlanRoutePicker scope={scope} value={null} disabled={false} onChange={vi.fn()} onValidity={vi.fn()}/>);
- expect(await screen.findByText(/参考估算预留 1.25 点/)).toBeVisible();
- expect(screen.getByText(/缺输入细分时按较高输入参考费率估算/)).toBeVisible();
- expect(screen.queryByText(/最终按完整实际用量/)).not.toBeInTheDocument();
+ expect(await screen.findByText(/synthetic-image.*auto.*1024×1024/)).toBeVisible();
+ expect(screen.queryByText(/预留|参考估算|参考费率|扣点|计费/)).not.toBeInTheDocument();
 });
 // RETIRE per-plan VIP selection; EXTRACT original binding/uncertain-request safety.
-it.each(["light","dark"])("uses the enterprise model read-only with an exact reserve bound in %s",async theme=>{
+it.each(["light","dark"])("uses the enterprise model read-only with output information in %s",async theme=>{
  document.documentElement.className=theme;const change=vi.fn(),validity=vi.fn();vi.stubGlobal("fetch",vi.fn(async()=>Response.json(response)));
  render(<ImagePlanRoutePicker scope={scope} value={null} disabled={false} onChange={change} onValidity={validity}/>);
- const model=await screen.findByRole("textbox",{name:"企业图片模型"});await waitFor(()=>expect(model).toHaveValue("synthetic-image"));expect(model).toHaveAttribute("readonly");expect(screen.queryByRole("combobox")).not.toBeInTheDocument();expect(screen.getByText(/每张预留上界 1.25 点/)).toBeVisible();expect(change).not.toHaveBeenCalled();expect(validity).toHaveBeenLastCalledWith(true);
+ const model=await screen.findByRole("textbox",{name:"企业图片模型"});await waitFor(()=>expect(model).toHaveValue("synthetic-image"));expect(model).toHaveAttribute("readonly");expect(screen.queryByRole("combobox")).not.toBeInTheDocument();expect(screen.getByText(/synthetic-image.*auto.*1024×1024/)).toBeVisible();expect(screen.queryByText(/每张预留上界/)).toBeNull();expect(change).not.toHaveBeenCalled();expect(validity).toHaveBeenLastCalledWith(true);
 });
 it("preserves an old exact binding without silently adopting the enterprise default",async()=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(response)));const change=vi.fn(),validity=vi.fn();
@@ -100,13 +99,13 @@ it("rejects mixed image protocols and out-of-budget low image quotes",()=>{
 it.each(["openai","openrouter","grsai"])("omits manual %s editing for a non-owned supply product",async provider=>{
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[...response.options,{...editing,provider}]})));
  render(<ImagePlanRoutePicker scope={{...scope,kind:"supply"}} value={null} disabled={false} allowOwned onValidity={vi.fn()} onChange={vi.fn()}/>);
- await screen.findByText(/每张预留上界 1.25 点/);
+ await screen.findByText(/synthetic-image.*auto.*1024×1024/);expect(screen.queryByText(/每张预留上界/)).toBeNull();
  expect(screen.queryByRole("option",{name:/current-image/})).toBeNull();
 });
 it.each([
  ["openai","OpenAI",true],["openai","OpenAI",false],["grsai","GRSai",true],["google","Gemini",true],["openrouter","OpenRouter",true],["openrouter","OpenRouter",false],
  ["minimax","MiniMax",true],["siliconflow","硅基流动",true],["volcengine","火山",true],
-] as const)("shows the actual single-source %s recipient and payer for editing (%s, owned=%s)",async(provider,label,owned)=>{
+] as const)("shows the actual single-source %s recipient and model ownership for editing (%s, owned=%s)",async(provider,label,owned)=>{
  const option=owned?{...editing,provider,unitVersion:"provider-image-count-v1",points:"0"}:{...editing,provider};
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({...response,contextKind:"supply",options:[option]})));
  const change=vi.fn(),selection=vi.fn();
@@ -119,12 +118,8 @@ it.each([
  view.rerender(<ImagePlanRoutePicker {...props} value={editing.route}/>);
  expect(await screen.findByText(new RegExp("1 张原图.*发给 .*"+label))).toBeVisible();
  expect(screen.queryByText(/百炼|预留上界/)).toBeNull();
- expect(screen.getByText(owned?/low.*企业.*不扣.*超.*企业/:/low.*预留 70 点.*最多扣 70 点.*超.*平台/)).toBeVisible();
- if(owned){
-  const trigger=provider==="openai"?/超出估算/:provider==="google"||provider==="openrouter"?/超过 US\$0\.10/:/超过 ¥0\.70/;
-  expect(screen.getByText(trigger)).toBeVisible();
-  if(provider!=="openai")expect(screen.queryByText(/超出估算/)).toBeNull();
- }
+ expect(screen.getByText(/current-image.*low.*1024×1024/)).toBeVisible();
+ expect(screen.queryByText(/预留|最多扣|不扣点|超出估算|超过 US\$|超过 ¥|计费/)).toBeNull();
  expect(selection).toHaveBeenLastCalledWith(owned,owned?(provider==="openai"?provider:"image"):undefined,!owned,1);
 });
 it("requires explicit selection and identifies enterprise OpenAI, never falling back to platform",async()=>{
@@ -140,7 +135,7 @@ it("requires explicit selection and identifies enterprise OpenAI, never falling 
  fireEvent.change(picker,{target:{value:selected.BindingID+"/"+selected.RevisionID}});
  expect(change).toHaveBeenCalledExactlyOnceWith(selected);
  view.rerender(<ImagePlanRoutePicker {...props} value={selected}/>);
- expect(await screen.findByText(/企业自有 OpenAI/)).toHaveTextContent("硕米不扣");
+ expect(await screen.findByText(/企业自有 OpenAI/)).toBeVisible();expect(screen.queryByText(/厂商向企业计费|硕米不扣/)).toBeNull();
  expect(screen.getByText(/发送给 OpenAI/)).toBeVisible();
  expect(selection).toHaveBeenLastCalledWith(true,"openai",false,3);
  view.rerender(<ImagePlanRoutePicker {...props} value={route}/>);

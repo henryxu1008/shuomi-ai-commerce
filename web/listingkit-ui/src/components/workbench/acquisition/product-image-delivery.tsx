@@ -563,10 +563,10 @@ export function ProductImageDelivery({ scope, source, spec, canWrite, materials,
             onClick={() => onGeneration([], "whole-set")}>整套重做图片</Button>
           <p className="w-full text-sm text-muted-foreground">{autoFill && spec.autonomousSupported
             ? spec.planningContinuationTrial
-              ? "本次只按补图的实际用量扣点。原图与补图一起审核。"
-              : spec.existingFillTrial ? "需要检查原图时按实际用量扣点。原图与已有成图一起审核。"
-                : "优先复用符合要求的原图。需要检查或补图时按实际用量扣点，完成后一起审核。"
-            : "仅整理当前商品的已有图片，沿用现有画面，不生成图片或扣 AI 点。"}</p>
+              ? "仅补已确认的缺图，原图与补图一起审核。"
+              : spec.existingFillTrial ? "需要时检查原图，原图与已有成图一起审核。"
+                : "优先复用符合要求的原图，必要时检查或补图，完成后一起审核。"
+            : "仅整理当前商品的已有图片，沿用现有画面，不生成图片。"}</p>
         </form>}
         {requestedCount !== undefined && !autonomous && !reviewPending && !reviewChanged && <p role="status" className="text-sm">
           目标 {requestedCount} 张，{reviewedCount} 张可审核。{partialReview && (reviewedCount > 0

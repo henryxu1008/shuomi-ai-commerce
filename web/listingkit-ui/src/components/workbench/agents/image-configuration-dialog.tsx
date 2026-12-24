@@ -41,7 +41,7 @@ export function ImageConfigurationDialog({ initial, onSave, onClose, locked=fals
       <div className={styles.stepLabel}><span>1</span><div><strong>生成方式</strong><small>选择内容模板</small></div></div>
       <div className={styles.options}>{choice("标准方案","可选 8+8 内容任务",draft.mode==="standard",()=>mode("standard"))}{choice("自定义指令","整套最多 32 个任务",draft.mode==="custom",()=>mode("custom"))}</div>
       <div className={styles.stepLabel}><span>2</span><div><strong>图片策略</strong><small>选择原始素材</small></div></div>
-      <div className={styles.options}>{choice("共用原始素材","两组仍独立生成、分别计费",draft.shareOriginals,()=>setDraft({...draft,shareOriginals:true}))}{choice("分别选择素材","主图、详情图各选原图",!draft.shareOriginals,()=>setDraft({...draft,shareOriginals:false}))}</div>
+      <div className={styles.options}>{choice("共用原始素材","两组仍独立生成",draft.shareOriginals,()=>setDraft({...draft,shareOriginals:true}))}{choice("分别选择素材","主图、详情图各选原图",!draft.shareOriginals,()=>setDraft({...draft,shareOriginals:false}))}</div>
       <div className={styles.stepLabel}><span>3</span><div><strong>配置对象</strong><small>选择主图或详情图</small></div></div>
       <div className={styles.options}>{choice("主图","配置主图生成任务",group==="carousel",()=>setGroup("carousel"))}{choice("详情图","配置详情图生成任务",group==="detail",()=>setGroup("detail"))}</div>
       <div className={styles.stepLabel}><span className={styles.statusDisc}><Image src="/images/image-agent/status-disc.svg" width={24} height={24} alt=""/><b>✓</b></span><div><strong>当前状态</strong><small>两组独立生成</small></div></div>
@@ -54,7 +54,7 @@ export function ImageConfigurationDialog({ initial, onSave, onClose, locked=fals
         return <label key={definition.purpose} className={styles.task} data-selected={selected}><Checkbox checked={selected} onChange={()=>toggle(definition.purpose)}/><span className={styles.index}>{String(index+1).padStart(2,"0")}</span><span><strong>{definition.label}</strong><small>{definition.description}</small></span></label>;
       })}</div>:<div className={styles.customTasks}>{draft[group].map((task,index)=><div className={styles.customTask} key={task.id}><label>{group==="carousel"?"主图":"详情图"}任务 {index+1} 指令<textarea aria-label={`${group==="carousel"?"主图":"详情图"}任务 ${index+1} 指令`} value={task.brief??""} onChange={event=>setDraft({...draft,[group]:draft[group].map(item=>item.id===task.id?{...item,brief:event.target.value}:item)})}/></label><Button variant="ghost" onClick={()=>setDraft({...draft,[group]:draft[group].filter(item=>item.id!==task.id)})} aria-label={`删除任务 ${index+1}`}>删除</Button></div>)}<Button variant="outline" disabled={count>=32} onClick={()=>setDraft({...draft,[group]:[...draft[group],{id:`custom-${crypto.randomUUID()}`,purpose:"custom",brief:""}]})}>新增{group==="carousel"?"主图":"详情图"}任务</Button></div>}
     </fieldset>
-    <div className={styles.billing}>计费说明：按实际生成任务分别扣点；生成前确认具体张数与总点数。规格、步骤和配件任务需要真实依据。</div>
+    <div className={styles.billing}>规格、步骤和配件任务需要真实依据。生成前核对具体张数。</div>
     {error&&<p className={styles.error} role="alert">{error}</p>}
     <div className={styles.footer}><p>完成配置后保存，生成前仍需确认计划。</p><Button variant="outline" disabled={locked} onClick={onClose}>取消</Button><Button className={styles.confirm} disabled={locked} onClick={confirm}>确认选择</Button></div>
   </ResourceDialog>;

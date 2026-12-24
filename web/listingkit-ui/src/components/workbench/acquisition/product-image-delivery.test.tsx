@@ -370,7 +370,7 @@ it("authorizes only the missing image while retaining the previous judgment", as
       maxBytes: 3145728, writeEnabled: true, approved: [], taskStartSupported: true,
       autonomousSupported: true, autonomousMaxImages: 4, fixedTrialGoal: true, fixedTrialTaskKey: taskKey, planningContinuationTrial: true }} />);
   fireEvent.click(screen.getByRole("checkbox", { name: "沿用上次判断，只补缺图" }));
-  expect(screen.getByText("本次只按补图的实际用量扣点。原图与补图一起审核。")).toBeVisible();
+  expect(screen.getByText(/原图与补图一起审核/)).toBeVisible();expect(screen.queryByText(/按补图的实际用量扣点/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "授权补图" }));
   expect(await screen.findByText("可用 AI 点数不足，请补充点数或联系管理员检查成员额度。")).toBeVisible();
   expect(api.startDeliveryTask).toHaveBeenCalledExactlyOnceWith(scope, {

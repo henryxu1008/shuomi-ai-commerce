@@ -162,6 +162,8 @@ it.each([
     expect(details).not.toHaveAttribute("open");
     expect(within(details).getByText(op, { exact: false })).toBeInTheDocument();
     expect(within(details).getByText(/model-call/)).toBeInTheDocument();
+    expect(screen.queryByText(/费用估算|预算估价/)).toBeNull();
+    expect(within(details).getByText(/已记录用量 60 tokens/)).toBeInTheDocument();
     expect(fixture.request).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "重新查看本次结果" }));
     await waitFor(() => expect(fixture.request).toHaveBeenCalledTimes(2));
@@ -187,6 +189,8 @@ it("keeps the full translation preview when preparing image text for an own prod
     fireEvent.click(screen.getByRole("button", { name: "读取当前结果" }));
     await screen.findByText("selling_points：Folds flat");
     expect(screen.getByText("title：Storage bag")).toBeInTheDocument();
+    expect(screen.queryByText(/费用估算|预算估价/)).toBeNull();
+    const details=screen.getByText("查看调用记录").closest("details")!;expect(details).not.toHaveAttribute("open");expect(within(details).getByText(/已记录用量 30 tokens/)).toBeInTheDocument();
     expect(screen.getByText(/自动翻译后人工审核，不应用商品/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "提交人工审核" })).toBeEnabled();
     expect(screen.queryByRole("heading", { name: "标题建议结果" })).toBeNull();

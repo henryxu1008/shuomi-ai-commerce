@@ -8,7 +8,7 @@ import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
-import {imageAbilityCharge,imageProviderName,providerImageUsageUnit} from "@/lib/contracts/product-image-set";
+import {imageProviderName,providerImageUsageUnit} from "@/lib/contracts/product-image-set";
 import {readArtworkModels,readArtworkRun,readArtworkByKey,writeArtwork} from "@/lib/api/pod-artwork";
 import {MarketAPIError} from "@/lib/api/supply-market";
 import {knowledgeId} from "@/lib/api/knowledge";
@@ -25,9 +25,8 @@ type TemplateChoice = Pick<AgentTemplate, "templateId" | "version" | "name">;
 const templateKey = (choice: TemplateChoice) => choice.templateId + "/" + choice.version;
 type ModelOption = Awaited<ReturnType<typeof readArtworkModels>>["options"][number];
 
-function charge(model:ModelOption) {
- if(model.quality==="low"&&model.provider)return "向 "+imageProviderName(model.provider)+" 发送主题和设计要求，使用 low 画质。"+imageAbilityCharge(model.unitVersion,model.points,model.provider);
- return model.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"每张预留 "+formatMicropoints(model.points)+" 点，按实际用量结算。";
+function modelInputSummary(model:ModelOption) {
+ return `向 ${model.provider?imageProviderName(model.provider):"本次所选生图模型"} 发送主题和设计要求，使用 ${model.quality} 画质。`;
 }
 
 function sameSave(run:ArtworkRun,key:string){
@@ -86,7 +85,7 @@ function ArtworkIntentDetails({intent,templates,model}:{intent:ArtworkIntent;tem
    <dt>执行模式版本</dt><dd>{expectedModeRevision}</dd>
   </dl>
   {!template&&<p>如果原计划尚未建立，模板会使用当前企业默认版本。</p>}
-  {model&&<p>当前计费说明 · {charge(model)}</p>}
+  {model&&<p>{modelInputSummary(model)}</p>}
   <p>核实只读取原结果。重试可能启动生成并计费，已受理的请求沿用原计划。图案生成后仍需另行确认保存。</p>
  </>;
 }
@@ -249,17 +248,18 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    {models.isError&&<p role="status">暂时无法读取可选的生图模型。<Button type="button" variant="link" disabled={locked||models.isFetching} onClick={()=>void models.refetch()}>重新读取</Button></p>}
    {modelChoice&&<div className={styles.modelCost}>
     <strong>{modelRoute===savedValue?"企业默认":"本次选用"} · {modelChoice.model}</strong>
-    <p>{charge(modelChoice)}</p>
+    <p>{modelInputSummary(modelChoice)}</p>
    </div>}
+   {defaultAvailable&&!modelChoice&&!modelRoute&&<p>图案主题和设计要求将发送给企业默认生图模型。</p>}
    <p>当前输出为一张 1024 × 1024 图案。画布适配不代表达到所有款式的印刷清晰度。</p>
    <Button type="submit" disabled={!newAllowed}>生成一张图案</Button>
    {!entry.canUse?<p>请先完成本企业启用、模板和图片模型配置。未配置时不会调用模型。</p>:null}
   </form>:null}
   {run.error?<p role="alert">{configurationError(run.error)} <Button variant="outline" onClick={()=>void run.refetch()}>读取原运行</Button></p>:runId&&!current?<p role="status">正在读取原图案运行…</p>:null}
   {current?<>
-   <div className={styles.heading}><div><h3>{current.theme}</h3><p role="status">{statusNames[current.status]}</p><p>{executionModeLabels[current.mode]} · {current.unitVersion===providerImageUsageUnit?"企业直接向服务商付费，硕米不扣点。":"点数上限 "+formatMicropoints(current.points)+" · 已结算 "+formatMicropoints(current.settledPoints)}</p></div><Button variant="outline" disabled={busy} onClick={()=>{void run.refetch();void mode.refetch()}}>核实当前状态</Button></div>
+   <div className={styles.heading}><div><h3>{current.theme}</h3><p role="status">{statusNames[current.status]}</p><p>{executionModeLabels[current.mode]}</p></div><Button variant="outline" disabled={busy} onClick={()=>{void run.refetch();void mode.refetch()}}>核实当前状态</Button></div>
    <p>{current.requirements}</p>
-   {current.unitVersion!==providerImageUsageUnit&&current.referencePriceVersion?<p>图片参考估算 · 版本 {current.referencePriceVersion}：预留按估算参数，结算按原用量与冻结参考价；缺输入细分时按较高输入参考费率估算。缺基础用量或超出预留保持待核实，不自动补扣或重试。</p>:null}
+   {current.generationAdmitted&&current.unitVersion!==providerImageUsageUnit?<details><summary>查看原运行用量记录</summary><p>已结算 {formatMicropoints(current.settledPoints)} 点</p></details>:null}
    {candidate?<div className={styles.result}><div className={styles.preview}><button aria-label="放大查看生成图案" onClick={()=>setPreview(true)}><img src={candidate.url} alt={current.theme}/></button><p>{candidate.width} × {candidate.height} · 原生成图案</p></div><div className={styles.controls}><h3>确认作品</h3><p>检查实际图案与使用权。保存后仍需明确批准为印花图案。</p>{current.saveAvailable?<Button disabled={locked||!entry.canUse} onClick={()=>void send({kind:"save",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,resultDigest:current.resultDigest}})}>确认并保存作品</Button>:null}{current.saved?<><p role="status">作品已保存到我的数据。</p>{podAvailable?<Link href={`/workbench/supply/catalogs/sds/design?artwork=${current.saved.itemId}`} prefetch={false}>选择模板，进入布局与效果图 →</Link>:<p>SDS 模板与效果图暂不可用；已生成作品保留，配置就绪后可继续。</p>}<Link href="/workbench/data/mine" prefetch={false}>查看我的数据</Link></>:null}</div></div>:null}
    {!current.generationAllowed&&!current.saved?<p>只读模式或当前授权、配置已变化；新生成和保存操作不可执行，原结果保留。</p>:null}
    {current.recoverableEffects?.map(effect=>typeof effect.SlotID==="string"&&effect.SlotID==="artwork"&&typeof effect.Attempt==="number"?<Button key={effect.Attempt} variant="outline" disabled={locked} onClick={()=>void send({kind:"recover",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,slotId:"artwork",attempt:effect.Attempt as number}})}>恢复原图案结果（不重新生成）</Button>:null)}

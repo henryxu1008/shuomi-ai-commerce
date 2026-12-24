@@ -11,6 +11,7 @@ afterEach(cleanup);
 const initial:ImageSetTemplate={schema:"image-config-v1",mode:"standard",shareOriginals:false,background:"白色背景",language:"en",carousel:[{id:"identity",purpose:"product_identity"}],detail:[]};
 it("configures both task groups while sharing only originals",()=>{
   const saved=vi.fn();render(<ImageConfigurationDialog initial={initial} onSave={saved} onClose={vi.fn()}/>);
+  expect(screen.queryByText(/计费说明|分别计费/)).toBeNull();
   fireEvent.click(screen.getByRole("button",{name:/共用原始素材/}));
   fireEvent.click(screen.getByRole("button",{name:/详情图 配置详情图生成任务/}));
   fireEvent.click(screen.getByRole("checkbox",{name:/商品全貌/}));

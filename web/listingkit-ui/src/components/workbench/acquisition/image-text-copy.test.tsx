@@ -8,7 +8,7 @@ import {ProductTitleReviewError} from "@/lib/api/product-title-review-client";
 const f=vi.hoisted(()=>({read:vi.fn(),decide:vi.fn(),panel:vi.fn(),context:{roles:[] as string[],permissions:["local_agent.write","listingkit.admin.write"]}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
 vi.mock("@/lib/api/product-title-review-client",async original=>({...await original<typeof import("@/lib/api/product-title-review-client")>(),fetchProductTitleProposal:f.read,decideProductTitleProposal:f.decide}));
-vi.mock("./product-agent-panel",()=>({ProductAgentPanel:(props:unknown)=>{f.panel(props);return <p>原文本预算确认与执行入口</p>}}));
+vi.mock("./product-agent-panel",()=>({ProductAgentPanel:(props:unknown)=>{f.panel(props);return <p>原文本确认与执行入口</p>}}));
 function proposal(state="accepted",language="en",title="Fabric storage box"){
  const p=contentProposalFixture(),selection={targetLanguage:language,title:true,sellingPoints:true};
  const values=[{field:"title",value:title},{field:"selling_points",value:'["Holds everyday items"]'}];
@@ -71,7 +71,7 @@ it("retains the original review command on UNKNOWN and permits only same-key exp
 it("archives the exact rejected translation before allowing an explicit new confirmation",async()=>{
  render(<ImageTextCopy {...base} onChange={vi.fn()}/>);
  fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"reviewed"}});
- const translate=await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"});
+ const translate=await screen.findByRole("button",{name:"翻译商品文案"});
  await waitFor(()=>expect(translate).toBeEnabled());
  fireEvent.click(translate);
  await waitFor(()=>expect(f.panel).toHaveBeenCalled());
@@ -228,7 +228,7 @@ it("does not retry or show a stale read if the pending request changes in flight
 it("does not replace or clear a concurrent translation request",async()=>{
  render(<ImageTextCopy {...base} onChange={vi.fn()}/>);
  fireEvent.change(screen.getByRole("combobox",{name:"图片文字方式"}),{target:{value:"reviewed"}});
- const translate=await screen.findByRole("button",{name:"翻译商品文案（先确认文本预算）"});
+ const translate=await screen.findByRole("button",{name:"翻译商品文案"});
  await waitFor(()=>expect(translate).toBeEnabled());
  fireEvent.click(translate);
  await waitFor(()=>expect(f.panel).toHaveBeenCalled());
