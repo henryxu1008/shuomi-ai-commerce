@@ -21,6 +21,7 @@ func (b *book) keepSheet(doc []byte, start time.Time, digest [sha256.Size]byte) 
 	if b.digest != digest {
 		b.openAIModalities = nil
 		b.rows = make(map[string]Observation)
+		b.commerceRows = nil
 		b.digest = digest
 	}
 	b.mediaSheet, b.mediaAt = doc, start

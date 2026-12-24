@@ -52,9 +52,10 @@ func (w *witnessGoalSecrets) ResolveOwnedText(ctx context.Context, m cred.Metada
 
 type goalBalance struct{ Available, Consumed, Reserved, MemberReserved, MemberConsumed, Reservations, HoldEvents, NonDirect, DirectReceipts int64 }
 type goalChatRead struct {
-	Offer       *commerceGoalOfferView `json:"commerceGoalOffer"`
-	Unavailable bool                   `json:"commerceGoalUnavailable"`
-	Messages    []struct {
+	Offer             *commerceGoalOfferView `json:"commerceGoalOffer"`
+	Unavailable       bool                   `json:"commerceGoalUnavailable"`
+	NeedsModelRefresh bool                   `json:"commerceGoalNeedsModelRefresh"`
+	Messages          []struct {
 		ID           string
 		Usage        *commerceUsageView `json:"commerceGoalUsage"`
 		CommerceGoal *struct{ Text string }

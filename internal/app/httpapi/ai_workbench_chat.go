@@ -11,6 +11,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -251,7 +252,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	var ready bool
 	var plainProfile aicapability.ModelProfile
 	var goalOffer *commerceGoalOfferView
-	var goalUnavailable bool
+	var goalUnavailable, goalNeedsModelRefresh bool
 	if ordinary || dynamicGoal {
 		fresh, _, member, gateErr := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatRead, false)
 		if gateErr == nil && member == identity.EffectiveMemberID {
@@ -267,6 +268,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 						goalOffer = commerceOffer(profile, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
 					}
 					goalUnavailable = goalSelected && goalOffer == nil
+					goalNeedsModelRefresh = goalUnavailable && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh)
 					goalSelected = false // ordinary one-call replies are a separate, deliberate choice
 					ready = false
 				}
@@ -301,6 +303,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			page["commerceGoalOffer"] = goalOffer
 		} else if goalUnavailable {
 			page["commerceGoalUnavailable"] = true
+			if goalNeedsModelRefresh {
+				page["commerceGoalNeedsModelRefresh"] = true
+			}
 		}
 		if messageListingAvailable && a.messageListings.goals && !conversation.Archived && !conversation.BusinessScope.TrialQuoteOnly {
 			page["listingGoalAvailable"] = true

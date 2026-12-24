@@ -71,10 +71,22 @@ func (g syntheticGoalDisclosure) AuthorizeCommerceGoalDisclosure(ctx context.Con
 	return nil
 }
 
+// A real native PostgreSQL claim already won by another worker. The
+// second call uses the same authoritative ledger (not a fake ready flag).
+type duplicateDynamicGoalClaim struct{ *led.GormInvocationRecorder }
+
+func (d duplicateDynamicGoalClaim) ClaimCommerceGoalInvocation(ctx context.Context, f ai.InvocationRecord, grant ai.InvocationTaskBudget) (bool, error) {
+	won, err := d.GormInvocationRecorder.ClaimCommerceGoalInvocation(ctx, f, grant)
+	if !won || err != nil {
+		return false, err
+	}
+	return d.GormInvocationRecorder.ClaimCommerceGoalInvocation(ctx, f, grant)
+}
+
 // The model-side facts are derived using real Gin registration, the original
 // governed strict action test and immutable PostgreSQL receipt, and existing
 // purpose selection; no old planning/content anchor is used.
-func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant) (*d.SharedModelService, *witnessGoalSecrets) {
+func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
 	t.Helper()
 	repo, err := rs.New(f.owner)
 	require.NoError(t, err)
@@ -199,7 +211,19 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		saved := pr("POST", purposePath+"/select", x.org, uuid.NewString(), string(body))
 		require.Equal(t, 200, saved.Code, saved.Body.String())
 	}
-	return service, keys
+	resetDocuments := func() {
+		var e error
+		platform.TextTests, e = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
+		require.NoError(t, e)
+	}
+	refreshDocuments := func() {
+		for _, x := range tenants {
+			actor := q.PlatformOpenAITextProbeOperator{Organization: x.org, Project: platform.ProjectID, Member: x.member, Actor: x.actor}
+			request := newOwnedTextHTTPClient(t, fixture, actor, true)
+			request(200, x.org, "GET", "/"+x.connection+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+x.model, "", nil)
+		}
+	}
+	return service, keys, resetDocuments, refreshDocuments
 }
 
 func TestDynamicOwnedCommerceActionChat(t *testing.T) {
@@ -221,7 +245,7 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 				{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-a"},
 				{org: "A", actor: "admin2", member: "member-A-admin2", model: "future-openai-b"},
 			}
-			service, keys := dynamicGoalConfiguredModels(t, f, tenants)
+			service, keys, resetDocuments, refreshDocuments := dynamicGoalConfiguredModels(t, f, tenants)
 			require.NoError(t, ps.InstallSchema(f.owner))
 			st, err := ps.New(f.owner)
 			require.NoError(t, err)
@@ -310,7 +334,7 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 			defer loop.Close()
 			target, err := url.Parse(loop.URL)
 			require.NoError(t, err)
-			exec := &governed.Executor{Ledger: invocations, Admission: app.agent.textAdmission, Resolve: rr.WithPlainReplyMetadata(keys).Resolve, AuthorizeInvocation: app.agent.AuthorizeModelInvocation, Authorize: func(ctx context.Context, in ai.TextInputIdentity) error {
+			exec := &governed.Executor{Ledger: invocations, Admission: app.agent.textAdmission, Resolve: rr.WithPlainReplyMetadata(keys).Resolve, ResolveCommerceMetadata: rr.WithPlainReplyMetadata(keys).ResolveCommerceMetadata, AuthorizeInvocation: app.agent.AuthorizeModelInvocation, Authorize: func(ctx context.Context, in ai.TextInputIdentity) error {
 				return app.agent.AuthorizeModelInvocation(ctx, ai.InvocationRecord{Operation: in.Operation, TenantID: in.OrganizationID, UserID: in.ActorID, MemberID: in.MemberID})
 			}, BaseTransport: platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 				if req.URL.String() != cred.OfficialOpenAIBaseURL+"/responses" && req.URL.String() != cred.OfficialOpenAIBaseURL+"/responses/input_tokens" {
@@ -357,6 +381,24 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 				require.NoError(t, err)
 				return rec, facts
 			}
+			// The current strict receipts are durable, but restarting the official
+			// document owner makes execution unavailable until its existing
+			// anonymous test-offer refresh observes the same materials.
+			resetDocuments()
+			coldKeys := keys.reads.Load()
+			for _, x := range tenants {
+				_, v := open(x)
+				require.Nil(t, v.Offer)
+				require.True(t, v.Unavailable)
+				require.True(t, v.NeedsModelRefresh)
+			}
+			require.Equal(t, coldKeys, keys.reads.Load())
+			require.Zero(t, counts.Load())
+			require.Zero(t, creates.Load())
+			refreshDocuments()
+			require.Equal(t, coldKeys, keys.reads.Load())
+			require.Zero(t, counts.Load())
+			require.Zero(t, creates.Load())
 			// Another current tenant's actual offer is not a task grant for this
 			// chat, even where both tenants have qualified enterprise models.
 			foreignBase, foreignView := open(tenants[1])
@@ -406,12 +448,46 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 				require.Equal(t, initial, balance())
 				require.Equal(t, startCount+2, counts.Load())
 				require.Equal(t, startCreate+2, creates.Load())
+				beforeReplayKeys := keys.reads.Load()
 				require.Equal(t, ack, run(x, base, key, body))
 				call(x, "GET", base, "", nil, 200)
 				require.Equal(t, startCount+2, counts.Load())
 				require.Equal(t, startCreate+2, creates.Load())
+				require.Equal(t, beforeReplayKeys, keys.reads.Load())
 			}
 			x := tenants[0]
+			// A real durable duplicate claim is denied *before* any credential
+			// read. Restore the owner then read back/replay the same message;
+			// its original unresolved claim cannot launch another provider call.
+			exec.Ledger = duplicateDynamicGoalClaim{invocations}
+			duplicateBase, duplicateView := open(x)
+			require.NotNil(t, duplicateView.Offer)
+			duplicateKey := uuid.NewString()
+			duplicateBody := map[string]string{"content": savedMarketGoal, "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": duplicateView.Offer.Revision}
+			beforeDuplicateKeys, beforeDuplicateCounts, beforeDuplicateCreates := keys.reads.Load(), counts.Load(), creates.Load()
+			duplicateAck := run(x, duplicateBase, duplicateKey, duplicateBody)
+			exec.Ledger = invocations
+			_, duplicateFacts := truth(x, duplicateAck.UserMessageID)
+			require.Len(t, duplicateFacts, 1)
+			require.Equal(t, ai.InvocationDispatched, duplicateFacts[0].Outcome)
+			require.Equal(t, duplicateAck, run(x, duplicateBase, duplicateKey, duplicateBody))
+			call(x, "GET", duplicateBase, "", nil, 200)
+			require.Equal(t, beforeDuplicateKeys, keys.reads.Load())
+			require.Equal(t, beforeDuplicateCounts, counts.Load())
+			require.Equal(t, beforeDuplicateCreates, creates.Load())
+			// A real current membership revoked before dispatch cannot read a
+			// key or disclose either wire even with its previously valid offer.
+			revokedBase, revokedView := open(x)
+			require.NotNil(t, revokedView.Offer)
+			bodyBytes, _ := json.Marshal(map[string]string{"content": savedMarketGoal, "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": revokedView.Offer.Revision})
+			f.grants.revoked.Store(true)
+			code, _, revokedErr := acquisitionHTTPRequest(server, "POST", revokedBase+"/messages", x.actor, x.org, uuid.NewString(), string(bodyBytes))
+			f.grants.revoked.Store(false)
+			require.NoError(t, revokedErr)
+			require.Contains(t, []int{403, 404}, code)
+			require.Equal(t, beforeDuplicateKeys, keys.reads.Load())
+			require.Equal(t, beforeDuplicateCounts, counts.Load())
+			require.Equal(t, beforeDuplicateCreates, creates.Load())
 			// Without any source owner publication, the same Registry can
 			// inspect locally but never disclose its result to a second count.
 			textOnly, err := newDynamicCommerceGoalModels(app, service, exec, resource, nil)
@@ -466,10 +542,27 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 					require.Equal(t, ai.InvocationDispatched, facts[0].Outcome)
 				} else {
 					require.True(t, facts[0].NotSent())
+					require.True(t, facts[0].CommerceCountWithoutGeneration())
 				}
 				require.Equal(t, bc+1, counts.Load())
 				require.Equal(t, bg, creates.Load())
+				var readback goalChatRead
+				require.NoError(t, json.Unmarshal(call(x, "GET", base, "", nil, 200), &readback))
+				found := false
+				for _, message := range readback.Messages {
+					if message.ID == ack.UserMessageID && message.Usage != nil {
+						found = true
+						if mode == "unknown-count" {
+							require.Equal(t, "unknown", message.Usage.InputCountState)
+						} else {
+							require.Equal(t, "sent", message.Usage.InputCountState)
+						}
+					}
+				}
+				require.True(t, found, "original usage remains visible")
+				beforeReplayKeys := keys.reads.Load()
 				require.Equal(t, ack, run(x, base, key, body))
+				require.Equal(t, beforeReplayKeys, keys.reads.Load())
 				require.Equal(t, bc+1, counts.Load())
 				require.Equal(t, bg, creates.Load())
 			}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 
@@ -86,6 +87,9 @@ func NewGovernedCommerceGoalModels(settings aiworkbench.CommerceGoalSettings, ro
 			return empty, true, agent.ErrUnavailable
 		}
 		q, rev, err := routes.CommerceDecisionRoute(ctx, id.OrganizationID)
+		if errors.Is(err, routeconfig.ErrCommerceDocumentsRefresh) {
+			return empty, true, err
+		}
 		if err != nil || !q.Ready || q.OrganizationID != id.OrganizationID || q.Category != routeconfig.ModelCategoryText || rev == "" || q.Reference.ID == "" || q.Reference.Version == "" || q.BoundEvidenceVersion == "" {
 			return empty, true, agent.ErrUnavailable
 		}

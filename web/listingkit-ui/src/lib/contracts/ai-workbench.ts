@@ -103,8 +103,8 @@ const goalOffer=z.strictObject({revision:goalRevision,model:z.string().min(1).ma
   billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8),textOnly:z.literal(true).optional()})
   .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.textOnly||v.billingMode==="usage_only"));
 const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,settledMicropoints:micropoints,
-  modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"])})
-  .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&
+  modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"]),inputCountState:z.enum(["sent","unknown"]).optional()})
+  .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.inputCountState||v.billingMode==="usage_only")&&(v.inputCountState!=="unknown"||v.state==="pending"||v.state==="unknown")&&
     BigInt(v.settledMicropoints)<=BigInt(v.maxMicropoints)&&
     (v.state!=="not_sent"||v.settledMicropoints==="0"&&v.modelCalls===0);}catch{return false}});
 export type CommerceGoalOffer=z.infer<typeof goalOffer>;
@@ -602,7 +602,7 @@ export const aiResponseSchemas = {
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),
     "shop-title-receipt": z.strictObject({receipt:shopTitleReceipt}),
-    "conversation-read": z.object({ conversation,commerceGoalOffer:goalOffer.optional(),commerceGoalUnavailable:z.literal(true).optional(), shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation,commerceGoalOffer:goalOffer.optional(),commerceGoalUnavailable:z.literal(true).optional(),commerceGoalNeedsModelRefresh:z.literal(true).optional(), shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),
@@ -619,7 +619,7 @@ export const aiResponseSchemas = {
       }).refine(quote => quote.estimatedMicropoints <= quote.maximumMicropoints).optional(),
       shortDescriptionPilot: z.strictObject({commandKey: id, maximumMicropoints: z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).optional() }).refine(v=>(!v.commerceGoalOffer&&!v.commerceGoalUnavailable&&!v.messages.some(m=>m.commerceGoalUsage) ||
         !v.scopeUnavailable&&v.conversation.businessScope?.kind==="general"&&!v.conversation.businessScope.trialQuoteOnly&&
-        !(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
+        (!v.commerceGoalNeedsModelRefresh||v.commerceGoalUnavailable===true)&&!(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
       &&v.messages.every(m=>{
         const origin=m.commerceGoal?.draftSourceMessageId;
         if(!origin&&!m.listingResearchSuggested)return true;

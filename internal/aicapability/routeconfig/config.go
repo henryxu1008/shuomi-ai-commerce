@@ -21,12 +21,13 @@ import (
 )
 
 var (
-	ErrInvalid            = errors.New("invalid model route configuration")
-	ErrUnavailable        = errors.New("model route configuration unavailable")
-	ErrNotFound           = errors.New("model route configuration not found")
-	ErrConflict           = errors.New("model route configuration conflict")
-	ErrNeedsConfiguration = errors.New("model route binding needs configuration")
-	ErrOutcomeUnknown     = errors.New("publication outcome unknown")
+	ErrInvalid                  = errors.New("invalid model route configuration")
+	ErrUnavailable              = errors.New("model route configuration unavailable")
+	ErrNotFound                 = errors.New("model route configuration not found")
+	ErrConflict                 = errors.New("model route configuration conflict")
+	ErrNeedsConfiguration       = errors.New("model route binding needs configuration")
+	ErrCommerceDocumentsRefresh = errors.New("commerce model documents need refresh")
+	ErrOutcomeUnknown           = errors.New("publication outcome unknown")
 	// ErrStaleSnapshot identifies the pre-write build check; it is also
 	// ErrConflict and does not classify later repository conflicts.
 	ErrStaleSnapshot      = errors.New("platform price snapshot stale before write")

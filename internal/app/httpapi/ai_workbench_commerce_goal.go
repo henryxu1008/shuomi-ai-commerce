@@ -326,6 +326,16 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		return aiworkbench.PlanTerminal{AssistantText: "本次只授权模型处理你输入的文字。已在本地核查资料，但没有授权将这些资料发送给模型，因此未继续分析。你可以在市场调研中核对资料，或提供本次允许模型使用的信息。", Mode: aiworkbench.PlanClarify}, nil
 	}
 	if profile.Qualified() && commerceTaskLimited(run.State) {
+		if profile.Model.CountedCommerceAction() {
+			u, e := models.readUsage.ReadCommerceGoalUsage(ctx, c.Scope.OrganizationID, c.Scope.ActorID, c.MemberID, run.State.RunID)
+			if e != nil || u.CountWithoutGenerationRounds > 0 {
+				msg := "任务额度不足，未能完成本轮生成。输入计数状态以原用量记录为准，不会重复发送。"
+				if e == nil {
+					msg = "已发送输入计数请求，任务额度不足，未进行本轮模型生成。此前的生成仍按实际用量记录。"
+				}
+				return aiworkbench.PlanTerminal{AssistantText: msg, Mode: aiworkbench.PlanClarify}, nil
+			}
+		}
 		return aiworkbench.PlanTerminal{AssistantText: commerceLimitMessage(run.State), Mode: aiworkbench.PlanClarify}, nil
 	}
 	// A confirmed terminal stop with no dispatch record and no observed work

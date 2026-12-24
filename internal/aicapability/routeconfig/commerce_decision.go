@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"time"
 
@@ -41,6 +42,10 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 	return q, nil
 }
 
+type commerceExecutionDocuments interface {
+	CommerceExecutionDocumentsCurrent(CommerceActionConfiguration) bool
+}
+
 // CommerceDecisionRoute re-reads the sole enterprise selection and its
 // qualification. Call again immediately before binding/sending; compare the
 // digest to the frozen one. This never resolves credential material.
@@ -53,8 +58,12 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	// This execution-only projection uses exactly its current strict receipt,
 	// documented fixed snapshot and known price tier, never an old Chat proof.
 	e := *q.CommerceConfiguration
+	documents, ok := s.Catalog.(commerceExecutionDocuments)
 	if rev == "" || !e.Valid(time.Now()) || q.Source != "enterprise" || q.CredentialOwner != "" {
 		return q, "", ErrNeedsConfiguration
+	}
+	if !ok || !documents.CommerceExecutionDocumentsCurrent(e) {
+		return q, "", errors.Join(ErrNeedsConfiguration, ErrCommerceDocumentsRefresh)
 	}
 	output := min(int64(512), e.Capacity.OutputTokens)
 	input := min(int64(8192), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)

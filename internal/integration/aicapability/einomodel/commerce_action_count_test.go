@@ -17,7 +17,7 @@ import (
 )
 
 func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
-	for _, name := range []string{"first", "second", "before-key", "rotated", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -44,7 +44,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 				Operation: ai.OperationCommerceGoalDecision, System: "strict action specification", Prompt: "current user approved synthetic text", Profile: *p, CommerceTaskBudget: &ai.InvocationTaskBudget{Qualification: strings.Repeat("b", 64)}}
 			quote, err := ai.QuoteText(in)
 			require.NoError(t, err)
-			require.Zero(t, reader.reads, "quoting is entirely local")
+			require.Zero(t, reader.reads+reader.owned, "quoting is entirely local")
 			if name == "rotated" {
 				live.policy.Profile.OwnedCommerceAction.CredentialRevision++
 			}
@@ -56,7 +56,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 				ledger.scenario = "task-cap"
 			}
 			const answer = `{"action":{"kind":"interrupt","reason":"need more evidence"}}`
-			exec := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve,
+			exec := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata,
 				AuthorizeInvocation: func(context.Context, ai.InvocationRecord) error { return nil },
 				Authorize:           func(context.Context, ai.TextInputIdentity) error { return nil },
 				BaseTransport: openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
@@ -102,6 +102,9 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 					}
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 				})}
+			if name == "metadata-unavailable" {
+				exec.ResolveCommerceMetadata = nil
+			}
 			one := func() (TextOutput, error) {
 				return exec.GenerateWithGates(t.Context(), in, quote, func(string) error { return nil }, func(context.Context) error {
 					if revoked || name == "before-key" {
@@ -112,14 +115,15 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 			}
 			out, err := one()
 			switch name {
-			case "before-key", "rotated":
+			case "before-key", "rotated", "metadata-unavailable":
 				require.ErrorIs(t, err, ErrNotDispatched)
-				require.Zero(t, reader.reads)
+				require.Zero(t, reader.reads+reader.owned)
 				require.False(t, ledger.claimed)
 				require.Zero(t, countCalls)
 			case "claim-denied":
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.False(t, ledger.claimed)
+				require.Zero(t, reader.reads+reader.owned)
 				require.Zero(t, countCalls)
 			case "revoked-after-count", "over-limit":
 				require.ErrorIs(t, err, ErrNotDispatched)
@@ -127,6 +131,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 				require.Zero(t, createCalls)
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
+				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
 			case "unknown-count", "invalid-count", "unknown-create":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
@@ -136,8 +141,10 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 					require.Zero(t, createCalls)
 				}
 				require.Len(t, ledger.records, 1)
+				reads := reader.reads + reader.owned
 				_, err = one()
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, reads, reader.reads+reader.owned, "replay cannot open credential")
 				require.Equal(t, 1, countCalls)
 			default:
 				require.NoError(t, err)
@@ -147,6 +154,12 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 				require.Equal(t, 44, out.Usage.TotalTokens, "count is not added to actual generation usage")
 				require.Equal(t, ai.ModelUsageOnly, ledger.records[1].BillingMode)
 				require.Empty(t, ledger.records[1].SettlementVersion)
+				reads := reader.reads + reader.owned
+				_, err = one()
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, reads, reader.reads+reader.owned)
+				require.Equal(t, 1, countCalls)
+				require.Equal(t, 1, createCalls)
 			}
 			require.False(t, ledger.reserved)
 		})

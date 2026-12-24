@@ -83,3 +83,14 @@ it("only projects an eligible research continuation on the original USER turn",a
  expect((await read([original,answer],{...cap,conversation:{...conversation,Archived:true}})).status).toBe(502);
  expect((await read([original,answer])).status).toBe(502);
 });
+
+
+it("preserves model-document refresh and input-count disclosure without inventing generation",async()=>{
+ const cold=await read([],{plainReplyAvailable:false,commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true});expect(cold.status).toBe(200);
+ expect((await cold.json()).commerceGoalNeedsModelRefresh).toBe(true);
+ expect((await read([],{commerceGoalNeedsModelRefresh:true})).status).toBe(502);
+ const counted={billingMode:"usage_only",maxMicropoints:"0",settledMicropoints:"0",modelCalls:0,state:"not_sent",inputCountState:"sent"};
+ const response=await read([{...user,commerceGoalUsage:counted}]);expect(response.status).toBe(200);
+ expect((await response.json()).messages[0].commerceGoalUsage).toEqual(counted);
+ expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent"}}])).status).toBe(502);
+});

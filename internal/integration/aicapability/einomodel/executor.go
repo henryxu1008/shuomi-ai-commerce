@@ -119,11 +119,13 @@ func (r QualifiedRoute) StrictProductPlanningProfile() (aicapability.ModelProfil
 // planning and Product Agent title text. Resolve and Authorize must read the
 // current route and permission on every call, including the final handoff.
 type Executor struct {
-	Ledger              InvocationLedger
-	Admission           *BoundedAdmission
-	Resolve             func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error)
-	Authorize           func(context.Context, aicapability.TextInputIdentity) error
-	AuthorizeInvocation func(context.Context, aicapability.InvocationRecord) error
+	Ledger    InvocationLedger
+	Admission *BoundedAdmission
+	Resolve   func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error)
+	// Counted commerce must establish current metadata without decryption before claiming.
+	ResolveCommerceMetadata func(context.Context, aicapability.TextInputIdentity) (QualifiedRoute, error)
+	Authorize               func(context.Context, aicapability.TextInputIdentity) error
+	AuthorizeInvocation     func(context.Context, aicapability.InvocationRecord) error
 	// Only an explicitly assembled image consumer can use the real-time admission gate.
 	AuthorizeDirectImagePlanning func(context.Context, aicapability.InvocationRecord) error
 	// Set only by the scoped Bailian product-image owner. A selected scope
@@ -152,6 +154,27 @@ func sameRoute(a, b QualifiedRoute) bool {
 	}
 	ah, bh := sha256.Sum256([]byte(a.APIKey)), sha256.Sum256([]byte(b.APIKey))
 	return subtle.ConstantTimeCompare(ah[:], bh[:]) == 1
+}
+
+func sameCountedCommerceMetadata(a, b QualifiedRoute) bool {
+	return a.CredentialOwner == "" && b.CredentialOwner == "" && a.Profile == b.Profile &&
+		a.Profile.CountedCommerceAction() && a.Endpoint == b.Endpoint && a.hasBoundEndpoint() && b.hasBoundEndpoint() &&
+		a.ApprovedResponseWireDigest == b.ApprovedResponseWireDigest
+}
+
+func (e *Executor) admittedCountedMetadata(ctx context.Context, in aicapability.TextInputIdentity) (QualifiedRoute, error) {
+	if e == nil || e.Ledger == nil || e.Admission == nil || e.Resolve == nil || e.ResolveCommerceMetadata == nil || e.Authorize == nil || e.AuthorizeInvocation == nil || !dispatchContextActive(ctx) ||
+		in.Operation != aicapability.OperationCommerceGoalDecision || !in.Profile.CountedCommerceAction() || !in.Profile.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) || !ValidRouteProfile(in.Profile, in.Operation) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	if err := e.Authorize(ctx, admissionMetadata(in)); err != nil {
+		return QualifiedRoute{}, errors.Join(ErrNotDispatched, err)
+	}
+	route, err := e.ResolveCommerceMetadata(ctx, admissionMetadata(in))
+	if err != nil || route.APIKey != "" || route.CredentialOwner != "" || route.Profile != in.Profile || !route.hasBoundEndpoint() || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
+		return QualifiedRoute{}, ErrNotDispatched
+	}
+	return route, nil
 }
 
 // The cancellation callback may still be pending after the absolute deadline.
@@ -562,12 +585,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			panic(recovered) // The existing Eino recovery owner remains authoritative.
 		}
 	}()
-	route, err := e.admitted(ctx, input, quote)
+	p := input.Profile
+	counted := p.CountedCommerceAction()
+	var route QualifiedRoute
+	if counted {
+		route, err = e.admittedCountedMetadata(ctx, input)
+	} else {
+		route, err = e.admitted(ctx, input, quote)
+	}
 	if err != nil {
 		diagnostic.emit(ctx, "admission", "rejected_before_claim")
 		return TextOutput{}, err
 	}
-	p := input.Profile
 	usageOnly := p.BillingMode == aicapability.ModelUsageOnly
 	direct := input.DirectImagePlanning || commerceDirect
 	if input.DirectImagePlanning && (e.AuthorizeDirectImagePlanning == nil || !p.BailianProductVisionProfile() || estimated) {
@@ -668,7 +697,6 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	// The counted route freezes the exact SDK create wire before the durable
 	// claim. The transport must later match this very digest, not a recreated
 	// prompt or a provider-chosen alias. No count is sent here.
-	counted := p.CountedCommerceAction()
 	var countWire OpenAISolCountWire
 	if counted {
 		if !commerce || !usageOnly || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
@@ -813,16 +841,61 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
 	}
+	// Once the counted invocation is claimed, even a local component/key
+	// failure must close that original fact, never return to the pre-claim path.
+	failCountedBeforeDispatch := func(cause error) (TextOutput, error) {
+		record.Outcome = aicapability.InvocationFailed
+		record.FinishedAt = time.Now().UTC()
+		record.ErrorCode = "rejected_before_dispatch"
+		if e.terminal(ctx, record) != nil {
+			return TextOutput{}, ErrOutcomeUnknown
+		}
+		return TextOutput{}, errors.Join(ErrNotDispatched, cause)
+	}
+	if counted {
+		// The full create/count wire and authoritative metadata are already
+		// frozen. Recheck disclosure and current owner before the single claim.
+		if beforeReserve(ctx) != nil {
+			return TextOutput{}, ErrNotDispatched
+		}
+		current, checkErr := e.admittedCountedMetadata(ctx, input)
+		if checkErr != nil || !sameCountedCommerceMetadata(route, current) {
+			return TextOutput{}, ErrNotDispatched
+		}
+		acquired, claimErr := commerceClaim.ClaimCommerceGoalInvocation(ctx, record, *input.CommerceTaskBudget)
+		if !acquired && aicapability.CategoryOf(claimErr) == aicapability.ErrorBudgetExceeded && errors.Is(claimErr, aicapability.ErrTextBudgetInsufficient) {
+			return TextOutput{}, errors.Join(ErrNotDispatched, claimErr)
+		}
+		if claimErr != nil || !acquired {
+			return TextOutput{}, ErrOutcomeUnknown
+		}
+		// No credential decryption is permitted until this successful claim.
+		if beforeReserve(ctx) != nil || e.AuthorizeInvocation(ctx, record) != nil {
+			return failCountedBeforeDispatch(ErrNotDispatched)
+		}
+		current, checkErr = e.admittedCountedMetadata(ctx, input)
+		if checkErr != nil || !sameCountedCommerceMetadata(route, current) {
+			return failCountedBeforeDispatch(ErrNotDispatched)
+		}
+		live, checkErr := e.admitted(ctx, input, quote)
+		if checkErr != nil || !sameCountedCommerceMetadata(route, live) || live.APIKey == "" {
+			return failCountedBeforeDispatch(ErrNotDispatched)
+		}
+		route = live
+	}
 	componentConfig := ComponentConfig{commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision, Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
 		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}
 	component, err := NewComponent(ctx, componentConfig, guard)
 	if err != nil {
+		if counted {
+			return failCountedBeforeDispatch(err)
+		}
 		diagnostic.emit(ctx, "component", "rejected_before_claim")
 		return TextOutput{}, ErrNotDispatched
 	}
-	if sharedClaimer == nil {
+	if sharedClaimer == nil && !counted {
 		var acquired bool
 		var err error
 		if commerce {
@@ -884,7 +957,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	}
 	var output TextOutput
 	var generationErr error
-	countUnknown := false
+	countUnknown, countAttempted := false, false
 	release, admissionErr := e.Admission.Acquire(ctx, input)
 	if admissionErr == nil {
 		func() {
@@ -894,7 +967,6 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				// destination. Counting itself discloses the whole input: it
 				// must pass the owner checks, never happen during Quote, and
 				// never become actual billable generation usage.
-				gatePassed := false
 				_, reason := countBoundedInput(ctx, countWire, route.APIKey, func(active context.Context) bool {
 					if beforeReserve(active) != nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
 						return false
@@ -909,13 +981,12 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 						return false
 					}
 					current, err = e.admitted(active, input, quote)
-					gatePassed = err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
-					return gatePassed
-				}, baseTransport, p.MaximumPromptTokens)
+					return err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
+				}, baseTransport, p.MaximumPromptTokens, func() { countAttempted = true })
 				if reason != "" {
 					// An indeterminate count never sends create or triggers
 					// another count. Leave the original durable claim unknown.
-					countUnknown = gatePassed && (reason == "input-count-unknown" || reason == "input-count-failed")
+					countUnknown = countAttempted && (reason == "input-count-unknown" || reason == "input-count-failed")
 					if reason == "input-count-exceeded" {
 						commerceSpendError = aicapability.NewError(aicapability.ErrorBudgetExceeded, "commerce_count", aicapability.ErrTextBudgetInsufficient)
 					}
@@ -959,6 +1030,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()
 		record.ErrorCode = "rejected_before_dispatch"
+		if counted && countAttempted {
+			record.ErrorCode = aicapability.CommerceCountWithoutGenerationCode
+		}
 		record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 		if direct {
 			switch category := aicapability.CategoryOf(errors.Join(commerceSpendError, admissionErr, generationErr)); category {

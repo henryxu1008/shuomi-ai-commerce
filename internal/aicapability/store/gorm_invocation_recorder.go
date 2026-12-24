@@ -561,6 +561,9 @@ func validateUsage(record aicapability.InvocationRecord) error {
 		(record.BillableUsage == nil || record.BillableUsage.MappingVersion != record.OfficialTariff.UsageVersion) {
 		return fmt.Errorf("reference terminal requires its explicit basic usage proof")
 	}
+	if record.ErrorCode == aicapability.CommerceCountWithoutGenerationCode && !record.CommerceCountWithoutGeneration() {
+		return aicapability.ErrInvalidInvocationUsage
+	}
 	if usage := record.BillableUsage; usage != nil {
 		if usage.Validate() != nil || !record.UsageKnown || record.Outcome == aicapability.InvocationDispatched ||
 			usage.InputText+usage.InputImage != int64(record.PromptTokens) || usage.OutputText+usage.OutputImage != int64(record.CompletionTokens) ||

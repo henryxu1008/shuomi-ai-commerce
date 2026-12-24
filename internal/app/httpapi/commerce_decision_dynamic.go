@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -77,6 +78,9 @@ func newDynamicCommerceGoalModels(app *aiWorkbenchApplication, routes *routeconf
 			return none, true, err
 		}
 		p, selected, err := scoped.Resolve(fresh, id, chat)
+		if errors.Is(err, routeconfig.ErrCommerceDocumentsRefresh) {
+			return none, true, err
+		}
 		if err != nil || !selected || !p.Model.CountedCommerceAction() || p.Model.BillingMode != aicapability.ModelUsageOnly ||
 			p.Limits.Tokens < p.Model.MaximumPromptTokens+p.Model.MaximumCompletionTokens {
 			return none, true, agent.ErrUnavailable
