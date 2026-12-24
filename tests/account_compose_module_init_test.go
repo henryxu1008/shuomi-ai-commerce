@@ -368,6 +368,13 @@ func TestFreshNativeV3ChatCommerceMarker(t *testing.T) {
 	for _, variant := range []string{"fresh-v3", "fresh-v2", "retained-v3-prior-chat", "wrong-reader"} {
 		t.Run(variant, func(t *testing.T) {
 			f := newModuleFixture(t, "retained-module-init.sh", "chat-init")
+			// Compose mounts both named volumes before the installer starts.
+			// Fresh fixtures must contain the same empty mount directories.
+			for _, dir := range []string{"state", "runtime"} {
+				if err := os.MkdirAll(filepath.Join(f.root, dir), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			f.write("secrets/admin/admin-password", "synthetic-admin", 0600)
 			f.write("secrets/product-agent-owner/product-agent-db-password", "synthetic-product-owner", 0600)
 			base, marker := v3, "chat-commerce-goal-v2"
