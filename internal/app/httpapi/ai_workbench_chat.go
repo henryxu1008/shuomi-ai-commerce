@@ -260,12 +260,23 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			// advertise legacy streamed deltas: evidence must be reauthorized on GET.
 			var goalSelected bool
 			if a.commerceGoals != nil {
-				profile, selected, resolveErr := a.commerceGoals.models.Resolve(fresh, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
+				executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
+				resolve := a.commerceGoals.models.Resolve
+				profile, selected, resolveErr := resolve(fresh, executionID, id)
+				if before == 0 && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh) && a.configuredCommerceChat(scope.OrganizationID) {
+					// Prepare the exact saved route before the first message. A page
+					// read never submits, retries or requalifies a model.
+					if a.commerceGoalRuntime.routes.RefreshCommerceDecisionDocuments(fresh, scope.OrganizationID, func(check context.Context) bool {
+						checked, _, current, e := a.checkGeneralConversation(check, scope, id, authz.PermissionWorkbenchChatRead, false)
+						return e == nil && current == member && a.goalExecutionAllowed(checked, scope, member)
+					}) {
+						profile, selected, resolveErr = resolve(fresh, executionID, id)
+					}
+				}
 				goalSelected = selected || resolveErr != nil
 				ready = selected && resolveErr == nil && profile.Valid() && a.goalExecutionAllowed(fresh, scope, member)
 				if a.commerceGoals.models.governed {
 					if ready {
-						executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 						goalOffer = commerceOffer(profile, executionID, id)
 						if goalOffer != nil && a.configuredCommerceChat(scope.OrganizationID) && configuredCommerceProfile(profile) {
 							goalOffer.RouteRevision = profile.ConfiguredRouteRevision(executionID, id)

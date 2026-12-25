@@ -46,6 +46,48 @@ type commerceExecutionDocuments interface {
 	CommerceExecutionDocumentsCurrent(CommerceActionConfiguration) bool
 }
 
+// RefreshCommerceDecisionDocuments is a separate, anonymous preparation step
+// for the latest authorized native Chat view. Execution, claim and handoff
+// continue to use only CommerceDecisionRoute and cannot start a network read.
+func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Context, org string, authorize func(context.Context) bool) bool {
+	if s == nil || ctx == nil || authorize == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if ctx.Err() != nil || !authorize(ctx) {
+		return false
+	}
+	docs, ok := s.Catalog.(interface {
+		commerceExecutionDocuments
+		RefreshCommerceDocuments(context.Context, string, func(context.Context) bool)
+	})
+	if !ok {
+		return false
+	}
+	current := func(c context.Context) (ModelQualification, string, error) {
+		return s.ReadModelPurpose(c, org, ai.OperationCommerceGoalDecision, "")
+	}
+	q, rev, err := current(ctx)
+	if err != nil || rev == "" || !q.Ready || q.Source != "enterprise" || q.CredentialOwner != "" || q.CommerceConfiguration == nil {
+		return false
+	}
+	e := *q.CommerceConfiguration
+	if !e.Valid(time.Now()) {
+		return false
+	}
+	if !docs.CommerceExecutionDocumentsCurrent(e) {
+		docs.RefreshCommerceDocuments(ctx, e.Model, func(check context.Context) bool {
+			if check.Err() != nil || !authorize(check) {
+				return false
+			}
+			selected, r, err := current(check)
+			return err == nil && r == rev && selected.Reference == q.Reference && selected.CommerceConfiguration != nil && *selected.CommerceConfiguration == e
+		})
+	}
+	return docs.CommerceExecutionDocumentsCurrent(e)
+}
+
 // CommerceDecisionRoute re-reads the sole enterprise selection and its
 // qualification. Call again immediately before binding/sending; compare the
 // digest to the frozen one. This never resolves credential material.

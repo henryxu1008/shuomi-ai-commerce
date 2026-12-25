@@ -72,6 +72,9 @@ type book struct {
 	hints        map[string]DirectoryHint
 	freshUntil   time.Time
 	candidates   []string
+
+	// In-flight requests/backoff for automatic public-document refreshes.
+	commerceRefresh map[string]commerceDocumentRefresh
 }
 type Catalog struct {
 	client *http.Client
@@ -186,7 +189,7 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 // CommerceExecutionDocumentsCurrent is stricter than the configuration-only
 // negative invalidation check. A cold process has no execution authority.
 // Match the exact model and fixed snapshot to a successfully verified current
-// public observation; never fetch on a read, quote, claim or handoff.
+// public observation; this check (including execution and handoff) never fetches.
 func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.CommerceModelCapacity, maxInput, input, output, cached int64, at time.Time) bool {
 	if c == nil || c.books["openai"] == nil || !capacity.CurrentAt(at) {
 		return false

@@ -86,7 +86,12 @@ func (d duplicateDynamicGoalClaim) ClaimCommerceGoalInvocation(ctx context.Conte
 // The model-side facts are derived using real Gin registration, the original
 // governed strict action test and immutable PostgreSQL receipt, and existing
 // purpose selection; no old planning/content anchor is used.
-func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
+type dynamicDocumentWitness struct {
+	reads                atomic.Int32
+	unavailable, changed atomic.Bool
+}
+
+func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant, witness ...*dynamicDocumentWitness) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
 	t.Helper()
 	repo, err := rs.New(f.owner)
 	require.NoError(t, err)
@@ -118,11 +123,24 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 	keys := &witnessGoalSecrets{Store: channels}
 	docs := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 		require.Empty(t, req.Header.Get("Authorization"))
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, "developers.openai.com", req.URL.Host)
+		require.Empty(t, req.URL.RawQuery)
+		require.Empty(t, req.Header.Get("Cookie"))
+		if len(witness) == 1 {
+			witness[0].reads.Add(1)
+			if witness[0].unavailable.Load() {
+				return nil, fmt.Errorf("fixture: unavailable official documents")
+			}
+		}
 		proxy := req.Clone(req.Context())
 		for _, tenant := range tenants {
 			if strings.HasSuffix(req.URL.Path, "/"+tenant.model+".md") {
 				proxy.URL.Path = strings.ReplaceAll(req.URL.Path, tenant.model, "future-openai")
 				body := strings.ReplaceAll(officialPricingFixture(t, proxy), "future-openai", tenant.model)
+				if len(witness) == 1 && witness[0].changed.Load() {
+					body += "\nVendor card changed.\n"
+				}
 				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+tenant.model+"-2026-01-01`")
 				body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
