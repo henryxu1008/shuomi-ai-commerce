@@ -3,6 +3,7 @@ package printify
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
@@ -52,6 +53,9 @@ func (c *CatalogClient) read(ctx context.Context, a pod.CatalogAccess, path stri
 		return pod.CatalogEvidence{}, err
 	}
 	k, err := c.keys.ReadCatalogCredential(ctx, a.Scope, a.Connection)
+	if errors.Is(err, pod.ErrUnavailable) {
+		return pod.CatalogEvidence{}, pod.ErrUnavailable
+	}
 	if err != nil || k.Scope != a.Scope || k.Connection != a.Connection || !wire.HeaderToken(k.Token) {
 		return pod.CatalogEvidence{}, pod.ErrForbidden
 	}

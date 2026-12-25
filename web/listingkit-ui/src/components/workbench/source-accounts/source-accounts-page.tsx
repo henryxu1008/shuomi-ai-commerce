@@ -12,12 +12,13 @@ import { sourceAccountCreateRequestSchema } from "@/lib/contracts/source-account
 import { ConsoleState } from "../console/console-page";
 import { AccountShell } from "../account/account-shell";
 import styles from "./source-accounts.module.css";
+import {PODSupplierSettings} from "../pod/supplier-catalog";
 
 type Intent = { action: "register"; request: CreateSourceAccountRequest } | { action: "enable" | "disable"; request: ChangeSourceAccountStatusRequest };
 const queryOptions = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: true, refetchOnReconnect: true } as const;
 const accessFailures = new Set(["AUTHENTICATION_REQUIRED", "PERMISSION_DENIED", "ORGANIZATION_ACCESS_REVOKED", "ORGANIZATION_ACCESS_DENIED", "ORGANIZATION_SUSPENDED", "ORGANIZATION_CONTEXT_CHANGED", "IDENTITY_CONTEXT_CHANGED"]);
 
-export function SourceAccountsPage() {
+export function SourceAccountsPage({podCatalogAvailable=false}:{podCatalogAvailable?:boolean}={}) {
   const context = useWorkbenchContext();
   // One in-memory submitted intent survives a context switch. It is never
   // rendered or replayed in another actor/organization and is not a ledger.
@@ -31,6 +32,7 @@ export function SourceAccountsPage() {
     {context.isLoading || context.isSwitching ? <ConsoleState kind="loading" title="正在确认当前企业">旧账号和待操作已清除。</ConsoleState>
       : context.error || context.blockingError || !context.user || !org || context.selectionRequired ? <ConsoleState kind="error" title="企业或登录上下文不可用">请确认当前企业与登录状态。<Button variant="outline" onClick={() => void context.retry()}>重新确认上下文</Button></ConsoleState>
       : <ScopedAccounts key={scope} scope={scope} organizationId={org.id} organizationName={org.name} actor={context.user.id} canManage={canManage} initialIntent={sameIntentScope ? submittedIntent : null} foreignIntent={!!submittedIntent && !sameIntentScope} onIntentChange={setSubmittedIntent} />}
+    {podCatalogAvailable?<PODSupplierSettings/>:null}
   </AccountShell>;
 }
 

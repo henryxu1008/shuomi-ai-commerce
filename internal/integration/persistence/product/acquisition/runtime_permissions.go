@@ -38,6 +38,7 @@ type RuntimeCapabilities struct {
 	SupplyChain         bool
 	SupplyMarket        bool
 	POD                 bool
+	PODCatalog          bool
 	ImageSets           bool
 	GoogleMerchant      bool
 }
@@ -100,6 +101,9 @@ func runtimePermissionsFor(capability RuntimeCapabilities) string {
 		if !capability.SupplyChain {
 			admitted += `,('product_title_proposals','SELECT')`
 		}
+	}
+	if capability.PODCatalog {
+		admitted += `,('product_pod_supplier_connections','SELECT'),('product_pod_supplier_connections','INSERT'),('product_pod_supplier_connections','UPDATE')`
 	}
 	if capability.POD {
 		admitted += podPrivileges
@@ -281,10 +285,11 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 		images := len(capabilities) == 1 && capabilities[0].ImageSets
 		market := len(capabilities) == 1 && capabilities[0].SupplyMarket
 		pod := len(capabilities) == 1 && capabilities[0].POD
+		podCatalog := len(capabilities) == 1 && capabilities[0].PODCatalog
 		plans := len(capabilities) == 1 && capabilities[0].AcquisitionPlans
 		completion := len(capabilities) == 1 && capabilities[0].CompletionDrafts
 		shopifyChannel := len(capabilities) == 1 && capabilities[0].ShopifyChannelTrial
-		if (supply || market || pod || plans || completion) && !enabled || pod && !market || shopifyChannel && !supply {
+		if (supply || market || pod || podCatalog || plans || completion) && !enabled || (pod || podCatalog) && !market || shopifyChannel && !supply {
 			return sourcing.ErrAcquisitionUnavailable
 		}
 		if enabled {
@@ -358,6 +363,12 @@ func GrantRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...R
 				"GRANT SELECT,INSERT ON public.supply_market_events,public.supply_market_commands,public.supply_market_private_uploads TO source_acquisition_runtime",
 				"GRANT SELECT ON public.product_title_proposals TO source_acquisition_runtime")
 		}
+		if podCatalog {
+			if err := podstore.VerifySupplierBindingSchema(ctx, tx); err != nil {
+				return err
+			}
+			statements = append(statements, "GRANT SELECT,INSERT,UPDATE ON public.product_pod_supplier_connections TO source_acquisition_runtime")
+		}
 		if pod {
 			if err := podstore.VerifySchema(ctx, tx); err != nil {
 				return err
@@ -419,7 +430,7 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB, capabilities ...
 	if len(capabilities) == 1 {
 		capability = capabilities[0]
 	}
-	if (capability.AdoptedSheinDrafts || capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || capability.POD && !capability.SupplyMarket || (capability.ShopifyChannelTrial || capability.WalmartReuseDrafts) && !capability.SupplyChain {
+	if (capability.AdoptedSheinDrafts || capability.OfflineRecords || capability.SupplyChain || capability.SupplyMarket || capability.POD || capability.AcquisitionPlans || capability.CompletionDrafts) && !capability.Collections || (capability.POD || capability.PODCatalog) && !capability.SupplyMarket || (capability.ShopifyChannelTrial || capability.WalmartReuseDrafts) && !capability.SupplyChain {
 		return sourcing.ErrAcquisitionUnavailable
 	}
 	var required, forbidden bool
@@ -492,6 +503,11 @@ func verifyRuntimeSchema(ctx context.Context, db *gorm.DB, capability RuntimeCap
 	}
 	if capability.SupplyMarket {
 		if err := marketstore.VerifySchema(ctx, db); err != nil {
+			return err
+		}
+	}
+	if capability.PODCatalog {
+		if err := podstore.VerifySupplierBindingSchema(ctx, db); err != nil {
 			return err
 		}
 	}

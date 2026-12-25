@@ -147,6 +147,7 @@ func readBody(r *http.Request, out any) (string, error) {
 		return "", pod.ErrInvalid
 	}
 	raw, e := io.ReadAll(io.LimitReader(r.Body, 65537))
+	defer clear(raw)
 	if e != nil || len(raw) > 65536 || !utf8.Valid(raw) {
 		return "", pod.ErrInvalid
 	}

@@ -77,6 +77,48 @@ go run ./cmd/current-application -config C:/private/current-application.json
 SendPermit/attempt、merchant/template fence 及 read-only observation，不重复发送。
 启动依赖或 schema/权限验证失败时服务拒绝启动，并清理已打开资源。
 
+## Printify / PrintKK 只读目录（可独立于 SDS）
+
+只启用目录时，原 Product、Collection、供应市场 owner 仍为必要依赖。私密初始化
+manifest 在既有实际启用的全部开关之外增加 `"podCatalog": true`，无需为此增加
+`"pod": true`、Asset 数据库、Temporal worker 或 SDS 商户凭据。新建空库沿原初始化
+入口；确认已有 Product 数据库的 owner 准备权限后，使用同一私密 manifest 的增量入口：
+
+```powershell
+go run ./cmd/product-acquisition-init -config C:/private/product-init.json -enable-pod-catalog -confirm-database <准确Product数据库名>
+```
+
+该入口只新增 `product_pod_supplier_connections` 及其 SELECT、INSERT、UPDATE 窄授予，
+按原 owner 校验现有声明的权限，再验证新增 schema。重复核对不重新初始化已有绑定。
+普通启动只验证 schema、角色和保护配置，不执行 DDL 或访问供应商。实际数据库准备、
+部署密钥配置及切换仍由部署 owner 单独安排，不能直接在现有运行实例执行测试命令。
+
+在原私密 current-application manifest 的 `supplyMarket` 对象内保留已配置的
+`storage`，新增可选字段：
+
+```json
+{
+  "catalogCredentials": {
+    "keyId": "pod-catalog-KEY_ID",
+    "key": "DEDICATED_32_BYTE_BASE64_PROTECTION_KEY"
+  }
+}
+```
+
+替换为目录凭据专用的随机 32 字节保护密钥，不共用 AI 模型、店铺、SDS 或其他 owner
+密钥；不得将实际值提交仓库或写进浏览器。该字段只保护本地密文，不是供应商 API Key。
+省略该字段时目录服务路径未启用。已安装的 schema 与实际声明的功能组合须一致。
+
+前端继续使用原供应市场的 `LISTINGKIT_SUPPLY_MARKET_ENABLED=true` 和原 API 地址；
+无需启用 `LISTINGKIT_SDS_POD_ENABLED`。正常企业管理员同时具备源账号管理及供应市场
+读取权限，在「企业资源 → 源账号」的 POD 供应商连接区填写 Printify API Token 或
+PrintKK API Key / Secret；保存不访问外部供应商。随后在「货盘集成 → POD 货盘目录」进入既有货盘选品页面选择对应供应商，
+明确点击「试读目录」；只有当前版本的合法试读结果才允许有读取权限的成员继续浏览。
+失去权限、轮换、本地断开或新的试读未通过均不会沿用已失效的资格。结果未确认时只读取
+本地状态，原操作键不会重复发送。目录可以查看商品、供应商明确提供的规格和印刷事实，
+未提供的币种、价格、库存或区域关系不推断；当前不支持目录商品自动导入、图案上传、
+成品定制、订单、刊登或支付。
+
 ## 前端与使用入口
 
 前端连接同一正常 API，设置 `LISTINGKIT_SERVICE_API_BASE=<API origin>/api/v1`。

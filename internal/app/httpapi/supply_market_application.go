@@ -19,6 +19,7 @@ import (
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
+	podstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/pod"
 	marketstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/supplymarket"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
@@ -35,8 +36,10 @@ import (
 )
 
 type SupplyMarketDependencies struct {
-	Storage   supplymarket.PrivateFileStorage
-	Merchants supplymarket.VerifiedMerchantReader
+	Storage           supplymarket.PrivateFileStorage
+	Merchants         supplymarket.VerifiedMerchantReader
+	CatalogProtection podapp.CatalogCredentialProtection
+	CatalogTransport  http.RoundTripper
 }
 type PODDependencies struct {
 	GeneratedArtworkBytes func(context.Context, collection.Scope, pod.ArtworkReference, asset.ApprovedAsset, int64) ([]byte, bool, error)
@@ -108,6 +111,20 @@ func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDep
 	}
 	binder := productReviewCapabilityBinder{now: time.Now}
 	result := supplyMarketModule{routes: markethttp.Routes(app.Market, app.Files, binder.Bind)}
+	if (d.CatalogProtection == nil) != (d.CatalogTransport == nil) {
+		return empty, supplymarket.ErrUnavailable
+	}
+	if d.CatalogProtection != nil {
+		repo, e := podstore.NewSupplierBindingRepository(ctx, db)
+		if e != nil {
+			return empty, e
+		}
+		catalog, e := podapp.NewSupplierBindings(auth, repo, d.CatalogProtection, d.CatalogTransport, time.Now)
+		if e != nil {
+			return empty, e
+		}
+		result.routes = append(result.routes, podhttp.SupplierCatalogRoutes(catalog, binder.Bind)...)
+	}
 	if p != nil {
 		if e = assetstore.VerifySourceRuntimePermissions(ctx, p.AssetDB); e != nil {
 			return empty, e
@@ -128,8 +145,17 @@ func buildSupplyMarketModule(ctx context.Context, db *gorm.DB, d SupplyMarketDep
 func marketPODRoute(path string) bool {
 	return path == markethttp.BasePath || strings.HasPrefix(path, markethttp.BasePath+"/") || path == markethttp.AdminPath || strings.HasPrefix(path, markethttp.AdminPath+"/") || path == podhttp.BasePath || strings.HasPrefix(path, podhttp.BasePath+"/")
 }
+func supplierCatalogRoute(path string) bool {
+	for _, r := range podhttp.SupplierCatalogRoutes(nil, nil) {
+		if r.Path == path {
+			return true
+		}
+	}
+	return false
+}
 func validateMarketPODDescriptor(r httproute.Descriptor) error {
 	expected := append(markethttp.Routes(nil, nil, nil), podhttp.Routes(nil, nil)...)
+	expected = append(expected, podhttp.SupplierCatalogRoutes(nil, nil)...)
 	for _, e := range expected {
 		if r.Method == e.Method && r.Path == e.Path {
 			if r.Module != e.Module || r.Permission != e.Permission || r.AuthPolicy != e.AuthPolicy || r.OrganizationAccessPolicy != e.OrganizationAccessPolicy || r.OrganizationTargetResolver != nil || r.RequestTimeout != e.RequestTimeout || r.RejectUnreadRequestBody != e.RejectUnreadRequestBody || r.Handler == nil {

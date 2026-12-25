@@ -1,16 +1,44 @@
 package currentapplication
 
 import (
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/base64"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/credentialprotection"
 	"net"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"time"
 )
 
 type SupplyMarketConfig struct {
-	Storage KnowledgeStorageConfig `json:"storage"`
+	Storage            KnowledgeStorageConfig      `json:"storage"`
+	CatalogCredentials *PODCatalogProtectionConfig `json:"catalogCredentials,omitempty"`
 }
+
+// Private deployment manifest input. Provider credentials themselves are only
+// entered through the scoped binding owner, never this configuration.
+type PODCatalogProtectionConfig struct {
+	KeyID string `json:"keyId"`
+	Key   string `json:"key"`
+}
+
+func (p *PODCatalogProtectionConfig) protection() (*credentialprotection.AESGCM, error) {
+	if p == nil || !strings.HasPrefix(p.KeyID, "pod-catalog-") || len(p.KeyID) > 128 || len(p.KeyID) <= len("pod-catalog-") {
+		return nil, errors.New("catalog credential protection unavailable")
+	}
+	key, e := base64.StdEncoding.Strict().DecodeString(p.Key)
+	if e != nil || len(key) != 32 {
+		return nil, errors.New("catalog credential protection unavailable")
+	}
+	defer clear(key)
+	return credentialprotection.NewAESGCM(p.KeyID, key)
+}
+
 type PODConfig struct {
 	AssetDatabase     DatabaseConfig `json:"assetDatabase"`
 	TemporalAddress   string         `json:"temporalAddress"`
@@ -27,6 +55,14 @@ func (c *Config) validateSupplyMarket() error {
 		return errors.New("supply market requires current Product collections and live membership authorization")
 	}
 	if c.SupplyMarket != nil {
+		if p := c.SupplyMarket.CatalogCredentials; p != nil {
+			if _, e := p.protection(); e != nil {
+				return e
+			}
+			if c.ChannelCredentials != nil && (p.KeyID == c.ChannelCredentials.ProtectionKeyID || subtle.ConstantTimeCompare([]byte(p.Key), []byte(c.ChannelCredentials.ProtectionKey)) == 1) {
+				return errors.New("POD catalog requires its dedicated protection key")
+			}
+		}
 		s := c.SupplyMarket.Storage
 		if !boundedValue(s.Region, 128) || !boundedValue(s.Bucket, 256) || !boundedValue(s.AccessKeyID, 512) || !boundedValue(s.SecretAccessKey, 1024) || s.Mode != "aws" && s.Mode != "cos" || s.Mode == "cos" && !s.COSImmutableNonVersionedBucketPolicy {
 			return errors.New("supply market requires private immutable qualification storage")
@@ -105,4 +141,13 @@ func (c *Config) validateSupplyMarket() error {
 		}
 	}
 	return nil
+}
+
+// Fixed provider URLs and GET-only protocol are enforced by the adapters. The
+// production transport verifies TLS and never installs a proxy/redirect bypass.
+func PODCatalogTransport(enabled bool) http.RoundTripper {
+	if !enabled {
+		return nil
+	}
+	return &http.Transport{DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxIdleConns: 4, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 4, IdleConnTimeout: 30 * time.Second, DisableKeepAlives: true, ForceAttemptHTTP2: false, TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}
 }

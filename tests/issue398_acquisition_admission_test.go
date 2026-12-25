@@ -49,6 +49,9 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 			"internal/app/productsourcing/listing_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1842: explicit owner-only preparation of retained Shopify channel protection.
 			"internal/app/productsourcing/shopify_channel_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
+			// #2352: explicit POD catalog schema preparation by the existing Product owner.
+			// Admit only the exact maintenance file and the existing writable-owner leaves, never serving.
+			"internal/app/productsourcing/pod_catalog_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1075: explicit SHEIN US trial ledger maintenance on the existing database.
 			"internal/app/productsourcing/shein_trial_initialization.go": {"OpenExistingWritableContext", "Close", "Config"},
 			// #1205: same explicit owner-only maintenance boundary; serving cannot install.
@@ -59,7 +62,7 @@ func issue398AcquisitionAPIViolations(sources []listingKitImageBoundarySource) (
 		}},
 		// The retired HTTP provider has no admitted APIs, including siblings.
 		{"internal/integration/acquisition/a1688", issue398HTTP, nil},
-		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "PrepareShopifyChannelTrial", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot", "EnableRetainedResearch"}}},
+		{"cmd/product-acquisition-init", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"cmd/product-acquisition-init/main.go": {"InitializeAcquisitionDatabase", "EnableAcquisitionPlans", "EnableCompletionDrafts", "EnableListing", "PrepareShopifyChannelTrial", "EnableSHEINUSTrialLedger", "EnableResearchAssessments", "AlignAcquisitionPriceSnapshot", "EnableRetainedResearch", "EnablePODCatalog"}}},
 		// #637: precise composition and additive explicit initializer; no sibling admission.
 		{"internal/app/httpapi/acquisition_plan_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", map[string][]string{"internal/app/httpapi/acquisition_plan_application.go": {"PlanAuthority", "NewAcquisitionPlanService", "AcquisitionPlanService", "CreatePlanInput"}}},
 		// #902/#903 frozen plugin design: only the free capture composition and
@@ -229,6 +232,13 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"SHEIN trial maintenance config", "internal/app/productsourcing/shein_trial_initialization.go", issue398Database, "Config", true},
 		{"SHEIN trial maintenance wrong API", "internal/app/productsourcing/shein_trial_initialization.go", issue398Database, "OpenShared", false},
 		{"SHEIN trial maintenance nested", "internal/app/productsourcing/child/shein_trial_initialization.go", issue398Database, "OpenExistingWritableContext", false},
+		{"POD catalog owner maintenance open", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database, "OpenExistingWritableContext", true},
+		{"POD catalog owner maintenance close", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database, "Close", true},
+		{"POD catalog owner maintenance config", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database, "Config", true},
+		{"POD catalog owner cannot use shared serving DB", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database, "OpenShared", false},
+		{"POD catalog owner cannot use sibling database API", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database, "Open", false},
+		{"POD catalog owner maintenance nested denied", "internal/app/productsourcing/child/pod_catalog_initialization.go", issue398Database, "OpenExistingWritableContext", false},
+		{"POD catalog owner maintenance target subpackage denied", "internal/app/productsourcing/pod_catalog_initialization.go", issue398Database + "/child", "Close", false},
 		{"assessment maintenance open", "internal/app/productsourcing/assessment_initialization.go", issue398Database, "OpenExistingWritableContext", true},
 		{"assessment maintenance wrong API", "internal/app/productsourcing/assessment_initialization.go", issue398Database, "OpenShared", false},
 		{"assessment maintenance sibling", "internal/app/productsourcing/child/assessment_initialization.go", issue398Database, "OpenExistingWritableContext", false},
@@ -298,6 +308,10 @@ func TestIssue398CurrentLeafAndInitializerAPIGuard(t *testing.T) {
 		{"assessment initializer sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableResearchAssessments", false},
 		{"serving cannot initialize assessments", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableResearchAssessments", false},
 		{"price alignment CLI", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "AlignAcquisitionPriceSnapshot", true},
+		{"POD catalog explicit CLI", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnablePODCatalog", true},
+		{"POD catalog CLI sibling denied", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnablePODCatalog", false},
+		{"POD catalog CLI target subpackage denied", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing/httpapi", "EnablePODCatalog", false},
+		{"serving cannot enable POD catalog", "internal/app/httpapi/product_acquisition_application.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnablePODCatalog", false},
 		{"retained research CLI", "cmd/product-acquisition-init/main.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableRetainedResearch", true},
 		{"price alignment CLI sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "AlignAcquisitionPriceSnapshot", false},
 		{"retained research CLI sibling", "cmd/product-acquisition-init/other.go", "github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing", "EnableRetainedResearch", false},

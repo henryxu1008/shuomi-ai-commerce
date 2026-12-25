@@ -118,3 +118,8 @@ it.each([undefined,"selection"] as const)("offers the SDS preparation entry only
  expect(screen.queryByRole("link",{name:"SDS POD · 待配置"})).not.toBeInTheDocument();
  expect(useMarketCommands).not.toHaveBeenCalled();
 });
+
+it("offers one direct entry to the shared POD selection page",()=>{
+ render(<SupplyCatalogsPage supplierCatalogAvailable/>);expect(screen.getByRole("link",{name:"POD 货盘目录"})).toHaveAttribute("href","/workbench/supply/catalogs/selection");
+ expect(screen.queryByRole("link",{name:"进入货盘选品"})).not.toBeInTheDocument();
+});
