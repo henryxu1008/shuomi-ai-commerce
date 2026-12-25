@@ -43,7 +43,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  return <section className={styles.form} aria-label="企业自有型号">
   <div className={styles.sectionHeader}>
    <div><h3>已添加型号（{matching.length}）</h3>
-    <p>{commerceActionTestOnly?"企业直接向服务商付费。经营动作测试核实协议与用量，不代表经营用途已可执行。":"企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。"}</p>
+    <p>{commerceActionTestOnly?"这里测试模型能否按要求返回经营动作，不会启动经营任务。":"企业直接向服务商付费，不扣企业点数。测试不会更改已选模型。"}</p>
    </div>
    {!unavailable&&!picker&&!consumeFreshKey&&<Button variant="outline" disabled={disabled} onClick={()=>setPicker("load")}>获取型号与参考价</Button>}
   </div>
@@ -63,7 +63,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
   {matching.map(item=>{
    const terms="测试会请模型回复 OK。";
    const strictControls=<div className={styles.sectionHeader}>
-     <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"模型可配置，经营任务尚未启用。已通过当前经营动作协议测试（含商品录入）。":"模型可配置，经营任务尚未启用。原经营能力已核实，新增录入能力仍待测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
+     <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
       <PlatformTextTest owner="enterprise" ability="commerce-action-v2" preferPriorCommerceHistory scope={scope} member={member} connectionId={connectionId}

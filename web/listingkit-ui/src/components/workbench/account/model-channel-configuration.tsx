@@ -456,7 +456,7 @@ function ModelSearch({value,onChange,label="搜索型号或渠道"}:{value:strin
 }
 
 function purposeFee(option:ModelOption,purpose?:string){
- if(option.configurationOnly)return "模型可配置 · 经营任务尚未启用。企业直接向服务商付费。";
+ if(option.configurationOnly)return "发起任务时会核验模型是否可用";
  if(generationPurposes.some(p=>p===purpose)){
   if(option.billingMode==="usage_only"&&option.channel!=="bailian"&&option.channel!=="enterprise-bailian-beijing-catalog-v1")
    return "企业直接向 "+(option.channel==="openai-direct"?"OpenAI":"服务商")+" 付费，硕米不扣点。超额由企业承担，并暂停该账号的图片调用";

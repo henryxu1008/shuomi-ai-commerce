@@ -193,8 +193,8 @@ it.each([false,true])("shows a commerce configuration link after the documented 
  render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true,...(current?{commerceActionCurrent:true as const}:{})}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
- expect(screen.getByText(/模型可配置，经营任务尚未启用/)).toBeVisible();
- expect(screen.getByText(current?/已通过当前经营动作协议测试/:/新增录入能力仍待测试/)).toBeVisible();
+ expect(screen.queryByText(/经营任务尚未启用/)).toBeNull();
+ expect(screen.getByText(current?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。")).toBeVisible();
  expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
  expect(screen.queryByRole("link",{name:"业务选用"})).toBeNull();
  expect(t.calls).toHaveLength(0);
