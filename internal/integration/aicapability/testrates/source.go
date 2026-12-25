@@ -72,6 +72,9 @@ type book struct {
 	hints        map[string]DirectoryHint
 	freshUntil   time.Time
 	candidates   []string
+
+	// In-flight requests/backoff for automatic public-document refreshes.
+	commerceRefresh map[string]commerceDocumentRefresh
 }
 type Catalog struct {
 	client *http.Client
@@ -186,7 +189,7 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 // CommerceExecutionDocumentsCurrent is stricter than the configuration-only
 // negative invalidation check. A cold process has no execution authority.
 // Match the exact model and fixed snapshot to a successfully verified current
-// public observation; never fetch on a read, quote, claim or handoff.
+// public observation; this check (including execution and handoff) never fetches.
 func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.CommerceModelCapacity, maxInput, input, output, cached int64, at time.Time) bool {
 	if c == nil || c.books["openai"] == nil || !capacity.CurrentAt(at) {
 		return false
@@ -219,6 +222,16 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 }
 
 func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
+	r, reason := c.resolveAbility(ctx, provider, model, ability, allow)
+	if reason == priceFetchBusy {
+		reason = "price-unavailable"
+	}
+	return r, reason
+}
+
+const priceFetchBusy = "price-fetch-busy"
+
+func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
 	var r Observation
 	b := c.books[provider]
 	image := ability == "generation" || ability == "editing"
@@ -234,7 +247,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		return old, ""
 	}
 	if !b.fetching.TryLock() {
-		return r, "price-unavailable"
+		return r, priceFetchBusy
 	}
 	defer b.fetching.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)

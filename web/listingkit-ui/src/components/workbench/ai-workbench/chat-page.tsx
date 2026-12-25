@@ -475,7 +475,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
             // belongs to the detail view: first read, never automatic re-POST.
             finishCreate();router.push("/workbench/ai/chat/"+chat);return;
           }
-          const fresh=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50",scope,signal:controller.signal});
+          const fresh=await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+chat+"?limit=50"+(first.configuredSend&&!createIntent?"&prepare=send":""),scope,signal:controller.signal});
           controller.signal.throwIfAborted();
           const current=fresh.conversation;
           if(first.member!==context.effectiveMemberId||current.ID!==chat||current.Scope.OrganizationID!==scope.organizationId||
@@ -1385,7 +1385,9 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !(activeProposal && !activeProposal.confirmedTaskId) && !productHistoryOffer && !offerRecentHistory &&
     !photosBusy && !photoLocked && !imageDraftLocked && !reviewLocked;
   const routeRevision=plainInput?goalOffer?.routeRevision:undefined;
-  const blockedGoal=plainInput&&(!routeRevision&&!plainAvailable||!!routeRevision&&!goalFresh);
+  const prepareGoal=plainInput&&generalCompose&&goalFresh&&!plainAvailable&&
+    (!!routeRevision||goalUnavailable&&newest?.commerceGoalNeedsModelRefresh===true);
+  const blockedGoal=plainInput&&(!routeRevision&&!plainAvailable&&!prepareGoal||!!routeRevision&&!goalFresh);
   const canSendChatTurn = !plainInput && !pendingMessage && canChatTurn &&
     (skillAuthoringSelected || !subject && (contentTasks || !isAcquisitionUUID(operationId)));
   const intakeCopy=subject && intakeSuggestion?.subject===subject&&!projectTask&&!skillAuthoringSelected&&!usingTextSkill&&
@@ -1470,7 +1472,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
   async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalPlain = false) {
-    const goalRevision=!pendingMessage&&plainInput?routeRevision:undefined;
+    let goalRevision=!pendingMessage&&plainInput?routeRevision:undefined;
     if(abort.current||!pendingMessage&&plainInput&&blockedGoal)return;
     if (detailVoiceActive||retainedOrdinaryDraft||retryOriginalPlain && !canRetryOriginalPlain) return;
     if (reviewLocked||photosBusy||incompatibleReferences||returnUnavailable||countBlocked||confirmedCount && verifiedGeneration.current!==focusGeneration.current) return;
@@ -1522,6 +1524,32 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       ? {key: pilotOffer.commandKey, body: {content, taskSelection: pilotSelection.data, shortDescriptionPilot: true as const}}
       : undefined;
     const plain = pendingPlain || plainInput && !pilotDraft && !useRecentProjectHistory && !confirmedProductHistory && !prepareContentDirectly;
+    if(prepareGoal&&plain&&!originalMessage){
+      // Only a fresh user send can prepare the exact configured route. Do not
+      // change recovery records or use this query for history/receipt reads.
+      if(messageSendDisabled||!content.trim()||!current)return;
+      const controller = new AbortController();
+      const generation = focusGeneration.current, sequence = selectionSequence.current;
+      const originalDraft = activeDraft.current;
+      abort.current = controller;setPending(true);setError("");
+      try{
+        const detail = await requestAIWorkbench({route:"conversation-read",method:"GET",path:"chat/conversations/"+id+"?limit=50&prepare=send",scope,signal:controller.signal});
+        if(controller.signal.aborted)return;
+        const stored = originalDraft && readLocalDraft(sessionStorage.getItem(originalDraft.slot==="handoff"?conversationDraftKey(scope,id):resolvedDraftKey(scope,id)));
+        if(generation!==focusGeneration.current||sequence!==selectionSequence.current||composerInput.current?.value!==content||
+          originalDraft!==activeDraft.current||originalDraft&&(!stored||stored.id!==originalDraft.id||stored.text!==content)||
+          sessionStorage.getItem(messageStorageKey)!==null||sessionStorage.getItem(pendingMessageLegacyKey(scope,id))!==null||
+          detail.conversation.ID!==id||detail.conversation.Scope.OrganizationID!==scope.organizationId||
+          detail.conversation.Scope.ActorID!==scope.userId||detail.conversation.NextSequence!==current.NextSequence||
+          detail.scopeUnavailable||detail.conversation.Archived||detail.conversation.businessScope?.kind!=="general"||
+          detail.conversation.businessScope.trialQuoteOnly||detail.contentVerificationConfirmationOnly||
+          !detail.commerceGoalOffer?.routeRevision||goalRevision&&detail.commerceGoalOffer.routeRevision!==goalRevision){
+          setError("暂时无法确认模型或会话。原文已保留，尚未发送；请刷新页面后重试，如仍不可用请检查模型设置。");return;
+        }
+        goalRevision=detail.commerceGoalOffer.routeRevision;
+      }catch{if(!controller.signal.aborted)setError("暂时无法核对模型资料，原文已保留，尚未发送。");return;}
+      finally{if(!controller.signal.aborted)setPending(false);if(abort.current===controller)abort.current=null;}
+    }
     if(goalRevision&&!plain||plain&&!originalMessage&&!goalRevision&&!plainAvailable)return;
     const choiceOwnsPlainChat = execution.aiWorkbenchStoreChoiceSelected && current?.businessScope?.kind === "general" && !subject && !creatorSelected && !revisionContext && !textSkill;
     const useChatTurn=originalMessage?.route==="chat-turn"||!choiceOwnsPlainChat&&!pilotDraft&&!textSkill&&canSendChatTurn;
@@ -2350,7 +2378,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         }}>改用完整对话</Button>
       </div> : null}
       <GoalControls plainInput={plainInput} plainAvailable={plainAvailable} goalOffer={goalOffer} goalUnavailable={goalUnavailable} goalNeedsModelRefresh={goalUnavailable&&newest?.commerceGoalNeedsModelRefresh===true}
-        goalFresh={goalFresh}/>
+        goalFresh={goalFresh} goalCanPrepare={prepareGoal}/>
       {pendingMessage && !(pendingPlain && pending) ? <p>{pendingPlain ? "核对只会查看上次的回复，不会再次发送。" : pendingRecentHistory ? "上次消息结果待确认，可以核对原消息。" : "上次消息结果待确认，暂时不能修改；重试时系统会先核实，尚未开始的请求可能在准备就绪后发送。"}</p> : null}
       {retainedOrdinaryDraft&&<div><p role="status">首条消息还没发出。文字已保留，可以继续编辑；模型可用后再发送。</p><ModelServicesLink category="text"/></div>}
       {!retainedOrdinaryDraft&&docked&&subjectRequired&&!subject&&content.trim()&&!photosBusy&&!conversationImages.pictures.length&&!conversationImages.pending&&

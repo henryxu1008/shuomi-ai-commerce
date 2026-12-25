@@ -72,7 +72,8 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			ctx := t.Context()
 			f.grants.orgByActor = map[string]string{"admin": "B"}
 			tenants := []dynamicGoalTenant{{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-native"}}
-			service, keys, resetDocuments, refreshDocuments := dynamicGoalConfiguredModels(t, f, tenants)
+			docs := new(dynamicDocumentWitness)
+			service, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, tenants, docs)
 			catalog := service.Catalog.(*q.SharedCatalog)
 			catalog.PurposeEnabled = func(org string, op ai.Operation) bool { return org == "B" && op == ai.OperationCommerceGoalDecision }
 			reader, ok := catalog.Platform.Reader.(d.Repository)
@@ -217,23 +218,60 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			base := workbenchChatBase + "/" + c.Conversation.ID
 			resetDocuments()
 			coldKeys := keys.reads.Load()
-			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
-			require.NoError(t, err)
-			require.Equal(t, 200, code, string(raw))
-			var cold goalChatRead
-			require.NoError(t, json.Unmarshal(raw, &cold))
-			require.Nil(t, cold.Offer)
-			require.True(t, cold.Unavailable)
-			require.True(t, cold.NeedsModelRefresh)
+			readView := func(query string) goalChatRead {
+				code, out, e := acquisitionHTTPRequest(server, "GET", base+query, "admin", "B", "", "")
+				require.NoError(t, e)
+				require.Equal(t, 200, code, string(out))
+				var view goalChatRead
+				require.NoError(t, json.Unmarshal(out, &view))
+				return view
+			}
+			startReads := docs.reads.Load()
+			for _, suffix := range []string{"", "?limit=50", "?before=2"} {
+				read := readView(suffix)
+				require.Nil(t, read.Offer)
+				require.True(t, read.NeedsModelRefresh)
+			}
+			for _, invalid := range []string{"?prepare=", "?prepare=read", "?prepare=send&before=2", "?prepare=send&prepare=send", "?prepare=send&model=other", "?prepare=send&key=" + uuid.NewString()} {
+				bad, _, e := acquisitionHTTPRequest(server, "GET", base+invalid, "admin", "B", "", "")
+				require.NoError(t, e)
+				require.Equal(t, 400, bad, invalid)
+			}
+			require.Equal(t, startReads, docs.reads.Load(), "ordinary latest, pagination and malformed prepare are purely local")
+			f.grants.chatOnly.Store(true)
+			require.Nil(t, readView("?prepare=send").Offer)
+			f.grants.chatOnly.Store(false)
+			foreignCode, _, foreignErr := acquisitionHTTPRequest(server, "GET", base+"?prepare=send", "admin", "A", "", "")
+			require.NoError(t, foreignErr)
+			require.GreaterOrEqual(t, foreignCode, 400)
+			require.Equal(t, startReads, docs.reads.Load(), "no refresh without the current member and enterprise")
+			docs.unavailable.Store(true)
+			for range 2 {
+				blocked := readView("?prepare=send")
+				require.Nil(t, blocked.Offer)
+				require.True(t, blocked.NeedsModelRefresh)
+				require.Empty(t, blocked.Messages)
+			}
+			require.Equal(t, startReads+1, docs.reads.Load(), "unavailable documents must not cause a retry storm")
+			docs.unavailable.Store(false)
+			resetDocuments()
+			docs.changed.Store(true)
+			changed := readView("?prepare=send")
+			require.Nil(t, changed.Offer)
+			require.True(t, changed.Unavailable)
+			require.Empty(t, changed.Messages)
+			require.Equal(t, startReads+3, docs.reads.Load(), "changed card must fail closed")
+			docs.changed.Store(false)
+			resetDocuments()
+			view := readView("?limit=50&prepare=send")
+			require.NotNil(t, view.Offer)
+			require.False(t, view.NeedsModelRefresh)
+			require.Empty(t, view.Messages)
+			require.Equal(t, view.Offer, readView("").Offer)
+			require.Equal(t, startReads+5, docs.reads.Load(), "one anonymous pricing sheet and one exact model card; warm reads stay local")
 			require.Equal(t, coldKeys, keys.reads.Load())
-			refreshDocuments()
-			require.Equal(t, coldKeys, keys.reads.Load())
-			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
-			require.NoError(t, err)
-			require.Equal(t, 200, code, string(raw))
-			var view goalChatRead
-			require.NoError(t, json.Unmarshal(raw, &view))
-			require.NotNil(t, view.Offer, string(raw))
+			require.Zero(t, count.Load())
+			require.Zero(t, create.Load())
 			require.True(t, aiworkbench.ValidCommerceDigest(view.Offer.RouteRevision))
 			require.NotEqual(t, view.Offer.Revision, view.Offer.RouteRevision)
 			// A stale or swapped historical acknowledgement cannot start a
@@ -245,9 +283,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 				require.Equal(t, 409, code)
 			}
 			require.Equal(t, coldKeys, keys.reads.Load())
-			var flags map[string]json.RawMessage
-			require.NoError(t, json.Unmarshal(raw, &flags))
-			require.NotEqual(t, "true", string(flags["plainReplyAvailable"]))
+			require.False(t, view.Plain)
 			for _, body := range []string{`{"content":"ordinary blocked","plainReply":"chat-plain-reply-v2"}`, `{"content":"legacy plan blocked"}`} {
 				code, _, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), body)
 				require.NoError(t, err)
@@ -279,6 +315,24 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.EqualValues(t, 1, usage.KnownRounds)
 			require.EqualValues(t, 0, usage.ActualMicropoints)
 			require.EqualValues(t, 0, usage.SettledMicropoints)
+			// Losing the public cache after a completed send must never lose
+			// the receipt or cause a replay, even when the supplier is offline.
+			resetDocuments()
+			docs.unavailable.Store(true)
+			historyKeys := keys.reads.Load()
+			historyDocs := docs.reads.Load()
+			history := readView("")
+			readView("?before=2")
+			require.Equal(t, historyDocs, docs.reads.Load())
+			require.True(t, history.NeedsModelRefresh)
+			require.Len(t, history.Messages, 2)
+			require.NotNil(t, history.Messages[0].Usage)
+			require.EqualValues(t, 1, history.Messages[0].Usage.ModelCalls)
+			require.Equal(t, historyKeys, keys.reads.Load())
+			require.EqualValues(t, 1, count.Load())
+			require.EqualValues(t, 1, create.Load())
+			docs.unavailable.Store(false)
+			resetDocuments()
 			require.Equal(t, ai.ModelUsageOnly, usage.BillingMode)
 			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
 			require.NoError(t, err)
@@ -296,6 +350,15 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Equal(t, 200, code, string(raw))
 			require.EqualValues(t, 1, create.Load())
 			require.EqualValues(t, 1, count.Load())
+			require.Equal(t, historyDocs, docs.reads.Load(), "history and original key remain pure even with an empty official cache")
+			// One new user send on the same conversation may refresh the cache.
+			followUp := readView("?prepare=send")
+			require.NotNil(t, followUp.Offer)
+			require.Equal(t, view.Offer.RouteRevision, followUp.Offer.RouteRevision)
+			require.Equal(t, historyDocs+2, docs.reads.Load())
+			require.Equal(t, historyKeys, keys.reads.Load())
+			require.EqualValues(t, 1, count.Load())
+			require.EqualValues(t, 1, create.Load())
 			// The same narrow composition may locally read the original research
 			// owner, but the native default cannot disclose its results.
 			localTool.Store(true)

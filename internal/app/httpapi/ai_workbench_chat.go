@@ -123,7 +123,9 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
-	if len(c.Request.URL.Query()) > 2 {
+	query := c.Request.URL.Query()
+	prepare := query.Has("prepare")
+	if len(query) > 2 || prepare && (len(query["prepare"]) != 1 || query.Get("prepare") != "send" || query.Has("before") || len(query) == 2 && (len(query["limit"]) != 1 || query.Get("limit") == "")) {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
@@ -260,12 +262,27 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 			// advertise legacy streamed deltas: evidence must be reauthorized on GET.
 			var goalSelected bool
 			if a.commerceGoals != nil {
-				profile, selected, resolveErr := a.commerceGoals.models.Resolve(fresh, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
+				executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
+				resolve := a.commerceGoals.models.Resolve
+				profile, selected, resolveErr := resolve(fresh, executionID, id)
+				if prepare && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh) && a.configuredCommerceChat(scope.OrganizationID) {
+					// Explicit send preparation only. Ordinary display, receipt recovery
+					// and pagination never reach the anonymous documents owner.
+					if revision := a.commerceGoalRuntime.routes.RefreshCommerceDecisionDocuments(fresh, scope.OrganizationID, func(check context.Context) bool {
+						checked, currentChat, current, e := a.checkPlainReplyConversation(check, scope, id)
+						return e == nil && current == member && currentChat.BusinessScope != nil && !currentChat.BusinessScope.TrialQuoteOnly &&
+							a.goalExecutionAllowed(checked, scope, member)
+					}); revision != "" {
+						candidate, found, candidateErr := resolve(fresh, executionID, id)
+						if candidateErr == nil && found && candidate.Revision == revision {
+							profile, selected, resolveErr = candidate, found, nil
+						}
+					}
+				}
 				goalSelected = selected || resolveErr != nil
 				ready = selected && resolveErr == nil && profile.Valid() && a.goalExecutionAllowed(fresh, scope, member)
 				if a.commerceGoals.models.governed {
 					if ready {
-						executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 						goalOffer = commerceOffer(profile, executionID, id)
 						if goalOffer != nil && a.configuredCommerceChat(scope.OrganizationID) && configuredCommerceProfile(profile) {
 							goalOffer.RouteRevision = profile.ConfiguredRouteRevision(executionID, id)

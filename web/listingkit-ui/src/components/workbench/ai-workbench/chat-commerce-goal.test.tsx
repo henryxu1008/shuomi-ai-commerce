@@ -25,7 +25,7 @@ describe("commerce task presentation",()=>{
     expect(screen.getByRole("status")).toHaveTextContent("当前没有可用的聊天模型或额度");
     expect(screen.queryByRole("checkbox")).toBeNull();
     view.rerender(<GoalControls {...base} plainAvailable={false} goalNeedsModelRefresh/>);
-    expect(screen.getByRole("status")).toHaveTextContent("需要刷新官方模型资料");
+    expect(screen.getByRole("status")).toHaveTextContent("请稍后刷新聊天页面");
   });
 
   it("preserves outcome and usage record status without an inline fee notice",()=>{

@@ -790,6 +790,36 @@ it("fills an example into the local draft without submitting and keeps existing 
   expect(fixture.request.mock.calls.every(([request]) => ["scope-options","image-question-readiness"].includes(request.route))).toBe(true);
 });
 
+it.each([true,false])("new configured conversation sends only if first preparation succeeds: %s", async (available) => {
+  fixture.context.aiWorkbenchGeneralComposeAvailable = true;
+  fixture.context.aiWorkbenchExecutionKind = undefined;
+  const general = {...conversation, businessScope: scopeOptions.options[0].scope};
+  const offer = {revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+  let finishRead: (detail: unknown) => void = () => {};
+  fixture.request.mockImplementation(async ({route}) => {
+    if (route === "scope-options") return scopeOptions;
+    if (route === "conversation-create") return {conversation:general};
+    if (route === "conversation-read") return new Promise(resolve => {finishRead = resolve});
+    if (route === "message") return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
+    throw Error("unexpected route: " + route);
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new" /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByLabelText("需求")).toBeEnabled());
+  fireEvent.change(screen.getByLabelText("需求"), {target:{value:"请帮我选品"}});
+  const start = screen.getByRole("button", {name:"开始对话"});
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  await waitFor(() => expect(fixture.request.mock.calls.some(([r]) => r.route === "conversation-read")).toBe(true));
+  expect(fixture.request.mock.calls.filter(([r]) => r.route === "message")).toHaveLength(0);
+  await act(async () => finishRead({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,...(available?{commerceGoalOffer:offer}:{commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true})}));
+  await waitFor(() => expect(fixture.push).toHaveBeenCalledTimes(1));
+  const calls = fixture.request.mock.calls.map(([r]) => r);
+  expect(calls.filter(r => ["conversation-create","conversation-read","message"].includes(r.route)).map(r => r.route)).toEqual(available?["conversation-create","conversation-read","message"]:["conversation-create","conversation-read"]);
+  expect(calls.find(r => r.route === "conversation-read")?.path).toContain("prepare=send");
+  if(available)expect(calls.find(r => r.route === "message")?.body).toEqual({content:"请帮我选品",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision});
+  else expect(Object.values(sessionStorage).some(raw=>typeof raw==="string"&&raw.includes("请帮我选品")&&raw.includes("plainNotSent"))).toBe(true);
+});
+
 it("keeps a local draft instead of sending when the new general conversation has no reply model", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   fixture.request.mockImplementation(async ({ route }) => route === "scope-options" ? scopeOptions : route === "conversation-create" ? { conversation } : route === "conversation-read" ? {conversation:{...conversation,businessScope:scopeOptions.options[0].scope},plainReplyAvailable:false,messages:[],proposals:[],before:""} : Promise.reject(new Error("unexpected request")));
@@ -5193,6 +5223,62 @@ it.each(["full","stale","revoked","points","no count","original message","pendin
 });
 
 
+it.each([true,false])("prepares cold configured follow-up only on send; available=%s",async(available)=>{
+ fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+ fixture.context.aiWorkbenchExecutionKind=undefined;
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const cold={conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ let prepared=false;
+ fixture.request.mockImplementation(async({route,path})=>{
+   if(route==="conversation-read"){
+     if(path.includes("prepare=send")){prepared=true;return available?{...cold,commerceGoalUnavailable:undefined,commerceGoalNeedsModelRefresh:undefined,commerceGoalOffer:offer}:cold;}
+     return cold;
+   }
+   if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
+   throw Error("unexpected");
+ });
+ render(tree());
+ expect(await screen.findByText(/发送时会自动核对当前模型的官方资料/)).toBeVisible();
+ expect(prepared).toBe(false);
+ const input=screen.getByLabelText("需求");
+ fireEvent.change(input,{target:{value:"下一步做什么"}});
+ const send=screen.getByRole("button",{name:"发送消息"});
+ await waitFor(()=>expect(send).toBeEnabled());
+ expect(prepared).toBe(false);
+ fireEvent.click(send);
+ if(available){
+   await waitFor(()=>expect(input).toHaveValue(""));
+   expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"下一步做什么",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision}]);
+ }else{
+   expect(await screen.findByText(/原文已保留，尚未发送/)).toBeVisible();
+   expect(input).toHaveValue("下一步做什么");
+   expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+ }
+ expect(fixture.request.mock.calls.filter(([r])=>r.path?.includes("prepare=send"))).toHaveLength(1);
+});
+
+it("never silently switches a configured send to a different prepared route",async()=>{
+ fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+ fixture.context.aiWorkbenchExecutionKind=undefined;
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ fixture.request.mockImplementation(async({route,path})=>{
+   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:path.includes("prepare=send")?{...offer,routeRevision:"c".repeat(64)}:offer};
+   throw Error("unexpected");
+ });
+ render(tree());
+ const input=await screen.findByLabelText("需求");
+ fireEvent.change(input,{target:{value:"保留这条需求"}});
+ const send=screen.getByRole("button",{name:"发送消息"});
+ await waitFor(()=>expect(send).toBeEnabled());
+ fireEvent.click(send);
+ expect(await screen.findByText(/原文已保留，尚未发送/)).toBeVisible();
+ expect(input).toHaveValue("保留这条需求");
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+ expect(fixture.request.mock.calls.filter(([r])=>r.path?.includes("prepare=send"))).toHaveLength(1);
+});
+
 it("shows anonymous model-document refresh for a configured cold commerce route, without requesting another paid generation",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
@@ -5201,7 +5287,7 @@ it("shows anonymous model-document refresh for a configured cold commerce route,
    throw Error("unexpected");
  });
  render(tree());
- expect(await screen.findByText(/经营模型已配置，但需要刷新官方模型资料/)).toHaveTextContent("资料相同无需再次执行生成测试");
+ expect(await screen.findByText(/暂时无法核对已配置模型的官方资料/)).toHaveTextContent("资料相同无需再次执行生成测试");
  expect(screen.queryByRole("button",{name:"同意并开始本次任务"})).toBeNull();
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
 });

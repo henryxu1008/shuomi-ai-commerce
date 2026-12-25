@@ -10,13 +10,14 @@ type GoalControlsProps={
   goalFresh:boolean;
   goalUnavailable?:boolean;
   goalNeedsModelRefresh?:boolean;
+  goalCanPrepare?:boolean;
 };
 
-export function GoalControls({plainInput,plainAvailable,goalOffer,goalFresh,goalUnavailable,goalNeedsModelRefresh}:GoalControlsProps){
+export function GoalControls({plainInput,plainAvailable,goalOffer,goalFresh,goalUnavailable,goalNeedsModelRefresh,goalCanPrepare}:GoalControlsProps){
   if(!plainInput||!goalFresh)return null;
   if(goalOffer?.routeRevision)return <p className="text-xs text-muted-foreground">发送的文字由当前配置的模型处理。未经授权的项目和市场资料不会发送给模型。</p>;
   if(plainAvailable)return goalOffer||goalUnavailable?<p role="status">当前使用已配置的普通聊天模型，经营工具暂不可用。</p>:null;
-  return <p role="status">{goalNeedsModelRefresh?"经营模型已配置，但需要刷新官方模型资料。请在企业 AI 配置中核对该模型的测试状态；资料相同无需再次执行生成测试。":"当前没有可用的聊天模型或额度。输入已保留，请检查模型设置。"}</p>;
+  return <p role="status">{goalCanPrepare?"发送时会自动核对当前模型的官方资料；暂不可用时会保留原文。":goalNeedsModelRefresh?"暂时无法核对已配置模型的官方资料。请稍后刷新聊天页面；如果仍不可用，再到企业 AI 配置核对该模型。资料相同无需再次执行生成测试。":"当前没有可用的聊天模型或额度。输入已保留，请检查模型设置。"}</p>;
 }
 export function GoalUsage({usage:u}:{usage:CommerceGoalUsage}){
   const unresolved=u.state==="pending"||u.state==="unknown";
