@@ -3,6 +3,7 @@ package dataservicesapp
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -13,6 +14,52 @@ import (
 )
 
 type capturedResultReader struct{ store sourcing.PublicationReadStore }
+
+// SavedResearchJob is only the original terminal-query metadata. In
+// particular it carries neither the credential, funding, price nor command.
+type SavedResearchJob struct {
+	ID, BatchID, State string
+	Query              dataacquisition.Query
+	Saved, Failed      int
+	CreatedAt          time.Time
+}
+
+// SavedResearchJobs always uses the pure repository read even if execution is
+// enabled. Service.Read/Results would EnsureExecution for a pending job.
+func (m *Module) SavedResearchJobs(ctx context.Context, scope collection.Scope) ([]SavedResearchJob, bool, error) {
+	const limit = 20
+	if m == nil || scope.Validate() != nil {
+		return nil, false, dataacquisition.ErrForbidden
+	}
+	p := dataacquisition.Principal{Scope: scope}
+	current, err := m.access.Resolve(ctx, collection.PermissionRead)
+	if err != nil || current != scope {
+		return nil, false, dataacquisition.ErrForbidden
+	}
+	if err = m.live.CheckRead(ctx, p); err != nil {
+		return nil, false, err
+	}
+	jobs, err := m.repo.List(ctx, scope, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]SavedResearchJob, 0, len(jobs))
+	for _, j := range jobs {
+		// The existing history list is actor-scoped. This new consumer also
+		// requires the original exact current member and an already saved
+		// terminal US keyword/category query (never a synthetic fixture).
+		if j.Scope != scope || !j.Discovered || j.Pending != 0 || j.Saved < 1 || !collection.ValidID(j.ID) || !collection.ValidID(j.BatchID) ||
+			j.Query.Site != "us" || (j.Query.Mode != "keyword" && j.Query.Mode != "category") ||
+			(j.State != "SUCCEEDED" && j.State != "PARTIAL" && j.State != "CANCELED") {
+			continue
+		}
+		out = append(out, SavedResearchJob{ID: j.ID, BatchID: j.BatchID, State: j.State, Query: j.Query, Saved: j.Saved, Failed: j.Failed, CreatedAt: j.CreatedAt})
+	}
+	if err = m.live.CheckRead(ctx, p); err != nil {
+		return nil, false, err
+	}
+	return out, len(jobs) == limit, nil
+}
 
 func (m *Module) Provenance(ctx context.Context, p dataacquisition.Principal, source collection.Source) (dataacquisition.Provenance, error) {
 	return m.reader.Provenance(ctx, p, source, m.results)

@@ -78,6 +78,15 @@ func (a *sheinResearchAccess) Authorize(context.Context, string) (collection.Sco
 	return a.scope, nil
 }
 
+func (a *sheinResearchAccess) Resolve(ctx context.Context, permission string) (collection.Scope, error) {
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	if !ok || permission != collection.PermissionRead || a.denied ||
+		identity.EffectiveOrganizationID != a.scope.OrganizationID || identity.UserID != a.scope.ActorID || identity.EffectiveMemberID != a.scope.MemberID {
+		return collection.Scope{}, collection.ErrForbidden
+	}
+	return a.scope, nil
+}
+
 func (a *sheinResearchAccess) CheckRead(_ context.Context, p dataacquisition.Principal) error {
 	if a.denied || p.Scope != a.scope {
 		return dataacquisition.ErrForbidden

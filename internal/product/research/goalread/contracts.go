@@ -107,14 +107,15 @@ type savedPin struct {
 	Applicability string                 `json:"applicability"`
 }
 type proof struct {
-	InspectionDigest string   `json:"inspectionDigest,omitempty"`
-	Goal             string   `json:"goal"`
-	Parent           string   `json:"parent,omitempty"`
-	Refs             []string `json:"refs,omitempty"`
-	Project          string   `json:"project,omitempty"`
-	After            string   `json:"after,omitempty"`
-	Next             string   `json:"next,omitempty"`
-	Pins             []pin    `json:"pins"`
+	InspectionDigest string               `json:"inspectionDigest,omitempty"`
+	Goal             string               `json:"goal"`
+	Parent           string               `json:"parent,omitempty"`
+	Refs             []string             `json:"refs,omitempty"`
+	Project          string               `json:"project,omitempty"`
+	After            string               `json:"after,omitempty"`
+	Next             string               `json:"next,omitempty"`
+	Pins             []pin                `json:"pins"`
+	SavedQueries     *SavedQueryInventory `json:"savedQueries,omitempty"`
 }
 type output struct {
 	public
