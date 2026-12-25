@@ -164,6 +164,27 @@ class Evidence(unittest.TestCase):
         self.assertEqual("new-install-store",mount["renderVolume"])
         self.assertEqual("new-install-v1",got["retainedVolumes"][mount["alias"]]["newVolume"])
 
+    def test_independently_reviewed_role_crosswalk_cannot_relabel_old_peers(self):
+        p,raw=fixture()
+        edit(raw,"originalPeers",lambda v:v.update({"old-identity":v.pop("zitadel-api")}))
+        edit(raw,"historicalSupport",lambda v:v.update({"old-identity":v.pop("zitadel-api")}))
+        with self.assertRaisesRegex(RuntimeError,"unproved original manual peer"):
+            build(p,raw)
+        crosswalk = {"sourceCommit":p["sourceCommit"],"targetCommit":p["target"]["commit"],
+                     "peersSHA256":digest(raw["originalPeers"]),"inspectsSHA256":digest(raw["originalInspects"]),
+                     "roles":{"zitadel-api":"old-identity"}}
+        raw["roleCrosswalk"] = encoded(crosswalk)
+        result = build(p,raw)
+        self.assertEqual("HISTORICAL_NO_GO",result["candidateServices"]["zitadel-api"]["previousLaunchEvidence"])
+        for field in ("sourceCommit","targetCommit","peersSHA256","inspectsSHA256"):
+            raw["roleCrosswalk"] = encoded(dict(crosswalk,**{field:"f"*64}))
+            with self.subTest(field=field),self.assertRaises(RuntimeError):
+                build(p,raw)
+        for roles in ({}, {"zitadel-api":"zitadel-api"},{"zitadel-api":"unknown"},{"listingkit-ui":"old-identity"}):
+            raw["roleCrosswalk"] = encoded(dict(crosswalk,roles=roles))
+            with self.subTest(roles=roles), self.assertRaises(RuntimeError):
+                build(p,raw)
+
     def test_active_volume_names_include_manual_targets_not_just_project_labels(self):
         p,raw=fixture()
         self.assertEqual("NOT_VERIFIED",build(p,raw)["targetNameSnapshot"])

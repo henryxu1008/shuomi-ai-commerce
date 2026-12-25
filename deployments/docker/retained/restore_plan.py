@@ -199,7 +199,7 @@ def target_origins(p, render, original_ui):
             "target uses a different identity origin")
 
 
-def topology(p, render, mapping, rows, receipt, images, originals, original_ui, peers, legacy):
+def topology(p, render, mapping, rows, receipt, images, originals, original_ui, peers, legacy, crosswalk):
     target = p["target"]
     pair = pair_ids(receipt, target)
     serve = target["serve"]
@@ -217,6 +217,9 @@ def topology(p, render, mapping, rows, receipt, images, originals, original_ui, 
     consumers = target["originalConsumers"]
     require(consumers.keys() == set(serve) and len(set(consumers.values())) == len(serve)
             and set(consumers.values()) <= by_id.keys(), "missing original consumer evidence")
+    require(isinstance(crosswalk, dict) and crosswalk.keys() <= set(serve) - set(ROLES) and
+            all(key != peer and peer in peers for key, peer in crosswalk.items()) and
+            len({crosswalk.get(role, role) for role in serve}) == len(serve), "ambiguous peer-role crosswalk")
     used = set()
     result = {}
     for role in sorted(serve):
@@ -245,18 +248,20 @@ def topology(p, render, mapping, rows, receipt, images, originals, original_ui, 
         prior_role = labels.get("com.docker.compose.service")
         legacy_state = "NOT_APPLICABLE"
         if role not in ROLES:
+            peer_role = crosswalk.get(role, role)
             if prior_role:
+                require(role not in crosswalk, "crosswalk cannot replace original Compose role")
                 require(prior_role == role and labels.get("com.docker.compose.project") == p["originalProject"],
                         "original Compose consumer has another role or project")
             else:
                 # A captured manual peer may have drifted from its old launch pin.
                 # Only use its independently registered name and the original data
                 # mounts as source ownership. Never fix/accept that historical pin.
-                name = peers.get(role)
+                name = peers.get(peer_role)
                 require(isinstance(name, str) and "/" + name.lstrip("/") == consumer["Name"] and
                         sum(c.get("Name") == consumer["Name"] for c in originals) == 1 and
                         sum(v == name for v in peers.values()) == 1, "unproved original manual peer")
-            pin = legacy.get(role, {})
+            pin = legacy.get(peer_role, {})
             legacy_state = ("CAPTURE_MATCH_ONLY" if pin and hex256(pin.get("id")) and pin["id"] == consumer["Id"] and
                            fmt(pin.get("image"), "sha256:[a-f0-9]{64}") and
                            pin.get("image") == consumer.get("Image") and
@@ -321,10 +326,17 @@ def build(p, raw):
     originals = unpack(raw["originalInspects"])
     original_ui = original_contract(p, unpack(raw["pair"]), originals, config, mapping)
     result, release = {}, "NOT_VERIFIED"
+    require("roleCrosswalk" not in raw or RENDER_FILES <= raw.keys(), "orphan peer-role crosswalk")
     if RENDER_FILES <= raw.keys():
+        walk = unpack(raw["roleCrosswalk"]) if "roleCrosswalk" in raw else None
+        if walk is not None:
+            require(walk["roles"] and walk["sourceCommit"] == p["sourceCommit"] and walk["targetCommit"] == p["target"]["commit"]
+                    and walk["peersSHA256"] == sha(raw["originalPeers"])
+                    and walk["inspectsSHA256"] == sha(raw["originalInspects"]), "unbound peer-role crosswalk")
         r = verify_render(raw["baseRender"], raw["imageSelection"], raw["newRender"])
         result = topology(p, r, mapping, rows, unpack(raw["buildReceipt"]), unpack(raw["newImageInspects"]), originals, original_ui,
-                          unpack(raw.get("originalPeers", b"{}")), unpack(raw.get("historicalSupport", b"{}")))
+                          unpack(raw.get("originalPeers", b"{}")), unpack(raw.get("historicalSupport", b"{}")),
+                          walk["roles"] if walk is not None else {})
         release = "OFFLINE_METADATA_MATCH"
     loader = loader_status(p["target"], raw)
     used = {m["alias"] for role in result.values() for m in role["dataMountIntent"].values() if "alias" in m}
@@ -347,7 +359,7 @@ def build(p, raw):
 REQUIRED_FILES = {"manifest","mapping","volumeMap","pair","originalInspects","oldConfig","newConfig","migration"}
 RENDER_FILES = {"baseRender","imageSelection","newRender","buildReceipt","newImageInspects"}
 LOADER_FILES = {"loaderBuild","loaderContainer","loaderResult"}
-FILES = REQUIRED_FILES | RENDER_FILES | LOADER_FILES | {"loaderBinding","loaderModules","loaderHolder","originalPeers","historicalSupport","activeVolumeNames"}
+FILES = REQUIRED_FILES | RENDER_FILES | LOADER_FILES | {"loaderBinding","loaderModules","loaderHolder","originalPeers","historicalSupport","activeVolumeNames","roleCrosswalk"}
 
 
 def loader_status(target, raw):
