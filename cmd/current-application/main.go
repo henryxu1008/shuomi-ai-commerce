@@ -386,7 +386,10 @@ func execute() error {
 			}
 			if features.AIWorkbench != nil && features.AIWorkbench.Enabled {
 				chat := httpapi.AIWorkbenchDependencies{CommerceDecision: features.AIWorkbench.CommerceDecision, Search: features.Search, PlainReplyOrganizationID: features.AIWorkbench.PlainReplyOrganizationID, ChatTurnsEnabled: features.AIWorkbench.ChatTurnsEnabled, DB: features.AIWorkbenchDB, PlanningTextPolicies: features.AIWorkbench.PlanningTextPolicies, StoreRouteTextPolicies: features.AIWorkbench.StoreRouteTextPolicies, ChatIntentTextPolicies: features.AIWorkbench.ChatIntentTextPolicies, ConversationOnly: features.AIWorkbench.ConversationOnly, ContentTasks: features.AIWorkbench.ContentTasks, AllowedOrganizationIDs: features.AIWorkbench.AllowedOrganizationIDs}
-				if features.AIWorkbench.DynamicCommerceGoal {
+				if features.AIWorkbench.DynamicCommerceGoal && !features.AIWorkbench.ConversationOnly {
+					chat.RetainedFullDynamicCommerceGoal = true
+				}
+				if features.AIWorkbench.DynamicCommerceGoal && features.AIWorkbench.ConversationOnly {
 					ledger, err := aistore.NewStartupInvocationRecorder(ctx, features.ProductAgentDB)
 					if err != nil || !ledger.SharedPlatformDispatchPrepared(ctx) {
 						return nil, errors.New("dynamic commerce invocation owner unavailable")

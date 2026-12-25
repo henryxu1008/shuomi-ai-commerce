@@ -38,9 +38,10 @@ import (
 )
 
 type AIWorkbenchDependencies struct {
-	CommerceDecision            *aiworkbench.CommerceGoalDeployment
-	DynamicCommerceGoal         *DynamicCommerceGoalDependencies
-	dynamicCommerceAccountingDB *gorm.DB
+	CommerceDecision                *aiworkbench.CommerceGoalDeployment
+	DynamicCommerceGoal             *DynamicCommerceGoalDependencies
+	RetainedFullDynamicCommerceGoal bool // server composition of the existing full planner only
+	dynamicCommerceAccountingDB     *gorm.DB
 	// No configured operator grants this shared-payer purpose by default.
 	CommercePlatformRisk     CommerceGoalPlatformRisk
 	CommerceGoals            *CommerceGoalModels
@@ -114,6 +115,7 @@ type aiWorkbenchApplication struct {
 	agent                  *productAgentApplication
 	plan                   *workbenchPlanner
 	commerceGoalRuntime    *commerceGoalRuntime
+	retainedFullCommerce   bool
 	conversationOnly       bool
 	allowedOrganizationIDs []string
 	resolver               organizationIdentityResolver
@@ -190,6 +192,13 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		return nil, aiworkbench.ErrUnavailable
 	}
 	if cfg.DynamicCommerceGoal != nil && (!cfg.ConversationOnly || cfg.DynamicCommerceGoal.RunDB == cfg.DB || cfg.dynamicCommerceAccountingDB == cfg.DB || a != nil || cfg.ContentTasks || cfg.CommerceDecision != nil || cfg.CommerceGoals != nil || cfg.PlainReplyOrganizationID != "" || cfg.ChatTurnsEnabled || cfg.StoreRouteChoice != nil || cfg.StoreRouteChoiceRuntime != nil || cfg.ChatImages != nil || cfg.Search != nil || cfg.Schedules != nil || cfg.OwnProductAnalysis != nil || cfg.OwnProductIntakeEnabled) {
+		return nil, aiworkbench.ErrUnavailable
+	}
+	if cfg.RetainedFullDynamicCommerceGoal && (cfg.DynamicCommerceGoal != nil || cfg.CommerceDecision != nil || cfg.CommerceGoals != nil ||
+		cfg.ConversationOnly || !cfg.ContentTasks || a == nil || !a.config.Enabled || !a.config.ContentOnly || !a.config.ContentImageConfigurationOnly ||
+		a.config.ContentTitleOnly || cfg.StoreRouteChoiceRuntime != nil || len(cfg.AllowedOrganizationIDs) != 1 ||
+		len(a.config.AllowedOrganizationIDs) != 1 || cfg.AllowedOrganizationIDs[0] != a.config.AllowedOrganizationIDs[0] ||
+		a.config.ChannelCredentials == nil || a.points == nil) {
 		return nil, aiworkbench.ErrUnavailable
 	}
 	choiceIntentOnly := cfg.StoreRouteChoiceRuntime != nil
@@ -324,7 +333,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	if err != nil {
 		return nil, err
 	}
-	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: resolver.Resolve, BaseTransport: a.config.TextTransport, PresetTransport: a.config.PlatformChannels.PresetTextTransport(), OwnedPresetTransport: a.config.PlatformChannels.OwnedPresetTransport(),
+	executor := &governed.Executor{Ledger: a.config.Ledger, AuthorizeInvocation: a.AuthorizeModelInvocation, Logger: a.config.TextLogger, Admission: a.textAdmission, Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata, BaseTransport: a.config.TextTransport, PresetTransport: a.config.PlatformChannels.PresetTextTransport(), OwnedPresetTransport: a.config.PlatformChannels.OwnedPresetTransport(),
 		Authorize: func(ctx context.Context, in aicapability.TextInputIdentity) error {
 			identity, err := a.freshChatIdentity(ctx)
 			if err != nil || identity.TenantID != in.OrganizationID || identity.UserID != in.ActorID || identity.EffectiveMemberID != in.MemberID {
@@ -335,7 +344,7 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 	planner := &workbenchPlanner{agent: a, routes: resolver, text: executor, model: einoplanner.Planner{Text: &titleGatedPlanningText{
 		executor: executor, selectTitleProfile: a.selectTitleProfile,
 	}}}
-	app := &aiWorkbenchApplication{search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
+	app := &aiWorkbenchApplication{retainedFullCommerce: cfg.RetainedFullDynamicCommerceGoal, search: cfg.Search, plainReplyOrganizationID: cfg.PlainReplyOrganizationID, chatTurnsEnabled: cfg.ChatTurnsEnabled, agent: a, plan: planner, allowedOrganizationIDs: append([]string(nil), cfg.AllowedOrganizationIDs...)}
 	app.store = store.WithProductGapGuard(app.prepareProductGapDispatch).WithListingGoalGuard(app.prepareGoalGap)
 	app.chatImages = cfg.ChatImages
 	app.dailyReportsEnabled = cfg.StoreDailyReports
@@ -358,6 +367,9 @@ func buildAIWorkbenchApplication(ctx context.Context, cfg AIWorkbenchDependencie
 		a.workbenchScopes = app
 	}
 	app.service = &aiworkbench.Service{Store: app.store, Plan: planner, Execute: workbenchExecution{agent: a, workbench: app}}
+	if app.retainedFullCommerce && app.fullCommerceRouteOwner() == nil {
+		return nil, aiworkbench.ErrUnavailable
+	}
 	if cfg.Schedules != nil {
 		app.schedules, app.scheduleStop = cfg.Schedules, cfg.ScheduleStop
 		if app.contentSchedulesEnabled() {

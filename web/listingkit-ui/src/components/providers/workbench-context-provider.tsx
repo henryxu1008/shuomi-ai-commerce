@@ -38,6 +38,7 @@ type WorkbenchContextValue = {
   permissions: string[];
   aiWorkbenchAvailable: boolean;
   aiWorkbenchGeneralComposeAvailable?: boolean;
+  aiWorkbenchCommerceRouteState?: WorkbenchContext["aiWorkbenchCommerceRouteState"];
   imageDeliveryTasksAvailable: boolean;
   storageCapacityAvailable: boolean;
  projectCenterAvailable:boolean;
@@ -267,6 +268,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       permissions: effectiveOrganization?.permissions ?? [],
       aiWorkbenchAvailable: currentContext?.aiWorkbenchAvailable === true,
       aiWorkbenchGeneralComposeAvailable: currentContext?.aiWorkbenchGeneralComposeAvailable === true,
+      aiWorkbenchCommerceRouteState: currentContext?.aiWorkbenchCommerceRouteState,
       imageDeliveryTasksAvailable: currentContext?.imageDeliveryTasksAvailable === true,
       storageCapacityAvailable:currentContext?.storageCapacityAvailable===true,
  projectCenterAvailable:currentContext?.projectCenterAvailable===true,

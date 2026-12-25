@@ -120,7 +120,7 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		return
 	}
 	if a.nativeOwnIntake != nil && message != "" {
-		if origin, notes, ok := a.store.CommerceGoalOrigin(ctx, scope, conversationID, message, identity.EffectiveMemberID); ok {
+		if origin, notes, ok := a.store.CommerceGoalOrigin(ctx, scope, conversationID, message, identity.EffectiveMemberID); ok && (!a.retainedFullCommerce || origin.WorkScope.CommerceGoalRouteRevision != "") {
 			a.serveNativeOwnIntake(c, ctx, origin, notes, conversation, action)
 			return
 		}

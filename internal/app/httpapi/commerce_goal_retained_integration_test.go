@@ -1,0 +1,458 @@
+//go:build integration
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
+	"github.com/stretchr/testify/require"
+)
+
+// A deterministic concurrent T0 barrier: the handler misses Replay before
+// calling Admit; a separate actual PostgreSQL transaction commits the old
+// exact receipt, then the selected purpose rejects prospective admission.
+type retainedRouteAdmissionGap struct {
+	aiworkbench.StoreRouteGateway
+	entered, resume chan struct{}
+}
+
+func (g retainedRouteAdmissionGap) Admit(ctx context.Context, scope aiworkbench.Scope, chat, member, content string) (aiworkbench.StoreRouteRequest, error) {
+	close(g.entered)
+	select {
+	case <-g.resume:
+	case <-ctx.Done():
+		return aiworkbench.StoreRouteRequest{}, ctx.Err()
+	}
+	return g.StoreRouteGateway.Admit(ctx, scope, chat, member, content)
+}
+
+// The retained full composition uses the SAME original Chat planner, executor,
+// Run, invocation and Collection owners. All provider replies and source
+// statements in this disposable PostgreSQL fixture are synthetic.
+func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
+	startIsolatedChatPostgres(t)
+	for _, version := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2} {
+		t.Run(version, func(t *testing.T) {
+			var oldCalls, counts, creates atomic.Int32
+			var multi, localTool, unknown atomic.Bool
+			var frozen map[string]json.RawMessage
+			testProductAgentOwnersWithFixtures(t, "full runtime content flow chat managed-mini", nil, nil, &productContentHTTPFixture{
+				commerceTaskFunds: 200_000_000, plainReply: true,
+				transport: func(*testing.T, *atomic.Int32) http.RoundTripper {
+					return platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
+						rec := httptest.NewRecorder()
+						rec.Header().Set("Content-Type", "application/json")
+						if req.URL.Host != "api.openai.com" {
+							return nil, fmt.Errorf("fixture rejects unexpected destination")
+						}
+						var wire map[string]json.RawMessage
+						require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
+						switch req.URL.Path {
+						case "/v1/chat/completions":
+							require.Equal(t, "Bearer managed-fixture-key", req.Header.Get("Authorization"))
+							oldCalls.Add(1)
+							fmt.Fprintf(rec, `{"id":"retained-fixture","model":%s,"choices":[{"index":0,"message":{"role":"assistant","content":"{\"answer\":\"Original plain answer\",\"listingRequest\":false,\"revisionHint\":\"none\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"prompt_tokens_details":{"cached_tokens":0}}}`, wire["model"])
+						case "/v1/responses/input_tokens", "/v1/responses":
+							require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
+							require.JSONEq(t, `"future-openai-retained-2026-01-01"`, string(wire["model"]))
+							format := ai.CommerceDecisionFormat
+							if version == ai.CommerceDecisionSchemaV2 {
+								format = ai.CommerceDecisionFormatV2
+							}
+							require.JSONEq(t, format, string(wire["text"]))
+							require.NotContains(t, string(wire["input"]), "private-retained-fixture")
+							require.NotContains(t, string(wire["input"]), "Original plain answer")
+							if req.URL.Path == "/v1/responses/input_tokens" {
+								counts.Add(1)
+								frozen = wire
+								fmt.Fprint(rec, `{"object":"response.input_tokens","input_tokens":24}`)
+							} else {
+								creates.Add(1)
+								for k, v := range frozen {
+									require.JSONEq(t, string(v), string(wire[k]))
+								}
+								action := `{"action":{"kind":"propose","text":"Configured commerce answer.","sources":[]}}`
+								if unknown.Load() {
+									return nil, fmt.Errorf("fixture lost original ACK")
+								}
+								if localTool.Load() {
+									ref := goalread.DiscoverRef()
+									action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
+								}
+								if multi.Load() {
+									action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"M"}],"evidence":"White M SKU WM EUR 12 stock 3","sku":"WM","priceSuggestion":{"amount":12,"currency":"EUR","evidence":"EUR 12"},"stockSuggestion":{"quantity":3,"evidence":"stock 3"}}],"questions":[]}}}`
+								}
+								goalWireReply(rec, int(creates.Load()), "future-openai-retained-2026-01-01", action)
+							}
+						default:
+							return nil, fmt.Errorf("fixture rejects unexpected endpoint")
+						}
+						return rec.Result(), nil
+					})
+				},
+				retainedStartup: func(t *testing.T, f *acquisitionHTTPFixture, original *productAgentApplication, chat AIWorkbenchDependencies, collections *collection.Service, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer) {
+					ctx := t.Context()
+					f.grants.orgByActor = map[string]string{"admin": "B"}
+					auth.SetRolePolicyReader(nativeGoalRolePolicy{})
+					a := original.content
+					ledger, admission, run, points := a.config.Ledger, a.textAdmission, a.store, a.points
+					a.config.ContentOnly, a.config.ContentImageConfigurationOnly = true, true
+					reader := a.config.CurrentTextPolicies.(q.SharedTextReader)
+					service := reader.Service.(*d.SharedModelService)
+					oldCatalog := service.Catalog.(*q.SharedCatalog)
+					tenant := dynamicGoalTenant{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-retained"}
+					if version == ai.CommerceDecisionSchemaV2 {
+						tenant.protocolAbility = ai.CommerceActionTestAbilityV2
+					}
+					docs := new(dynamicDocumentWitness)
+					qualified, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, []dynamicGoalTenant{tenant}, docs)
+					oldCatalog.Platform = qualified.Catalog.(*q.SharedCatalog).Platform
+					a.config.ChannelCredentials = keys
+
+					chat.RetainedFullDynamicCommerceGoal = true
+					chat.ChatTurnsEnabled = true
+					chat.ChatIntentTextPolicies = map[string]governed.RoutePolicy{"B": fixtureChatIntentPolicy(chat.PlanningTextPolicies["B"])}
+					chat.resolver, chat.authorizer = deps.organizationResolver, auth
+					module, err := buildAIWorkbenchModule(ctx, chat, original)
+					require.NoError(t, err)
+					m := module.(aiWorkbenchModule)
+					app := m.application
+					require.Same(t, a, app.agent)
+					require.Same(t, ledger, app.plan.text.Ledger)
+					require.Same(t, admission, app.plan.text.Admission)
+					require.Same(t, run, app.agent.store)
+					require.Same(t, points, app.agent.points)
+					require.Same(t, service, app.fullCommerceRouteOwner())
+					require.Nil(t, app.commerceGoalRuntime)
+					require.Equal(t, aiworkbench.ContentTaskKind, m.ExecutionKind())
+
+					require.NoError(t, ps.InstallSchema(f.owner))
+					projectStore, err := ps.New(f.owner)
+					require.NoError(t, err)
+					projectAuth := &projectSources{resolver: deps.organizationResolver, policy: auth}
+					projects := &pc.Service{Store: projectStore, Authorize: projectAuth.authorize}
+					project, err := projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-retained-fixture", Goal: "local evidence only", Kind: "PRODUCT_RESEARCH"}}, nil)
+					require.NoError(t, err)
+					owner := newSavedGoalOwner(t, f.owner, project.ID)
+					owners := researchProjects{service: projects, auth: projectAuth}
+					owner.research.Projects = owners
+					app.attachProjectScopes(projectStore)
+					models, err := newDynamicCommerceGoalModels(app, service, app.plan.text, points, nil)
+					require.NoError(t, err)
+					require.NoError(t, app.attachCommerceGoals(models, owners, owner.research, analysis.Inspector{Research: owner.research, Products: selection.Inspector{Collections: owner.products}}, run))
+					require.NoError(t, workstore.VerifyOwnIntakes(ctx, chat.DB))
+					app.nativeOwnIntake = collections
+					app.ownIntake = collections
+					require.True(t, app.configuredCommerceChat("B"))
+					require.True(t, m.GeneralComposeAvailable("B"))
+
+					server := httptest.NewServer(buildCurrentApplicationHTTPServer(m.routes, deps).Handler)
+					defer server.Close()
+					call := func(method, path, key, body string) (int, []byte) {
+						req, e := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+						require.NoError(t, e)
+						req.Header.Set("Authorization", "Bearer admin")
+						req.Header.Set("X-Requested-Organization-ID", "B")
+						req.Header.Set("X-Expected-Member-ID", "member-B-admin")
+						req.Header.Set("Content-Type", "application/json")
+						if key != "" {
+							req.Header.Set("Idempotency-Key", key)
+						}
+						res, e := server.Client().Do(req)
+						require.NoError(t, e)
+						defer res.Body.Close()
+						raw, e := io.ReadAll(res.Body)
+						require.NoError(t, e)
+						return res.StatusCode, raw
+					}
+					must := func(method, path, key, body string) []byte {
+						code, raw := call(method, path, key, body)
+						require.Equal(t, 200, code, string(raw))
+						return raw
+					}
+					open := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+					var c struct{ Conversation aiworkbench.Conversation }
+					require.NoError(t, json.Unmarshal(must("POST", workbenchChatBase, uuid.NewString(), open), &c))
+					base := workbenchChatBase + "/" + c.Conversation.ID
+					read := func(query string) goalChatRead {
+						var v goalChatRead
+						require.NoError(t, json.Unmarshal(must("GET", base+query, "", ""), &v))
+						return v
+					}
+					purpose := string(ai.OperationCommerceGoalDecision)
+					allow := func(context.Context) error { return nil }
+					current, _, err := service.Current(ctx, "B")
+					require.NoError(t, err)
+					_, err = service.ChooseModelPurpose(ctx, "B", "admin", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: current.ID, Purpose: purpose, Clear: true}, allow)
+					require.NoError(t, err)
+					require.Equal(t, "UNSELECTED", m.CommerceRouteState(ctx, "B"))
+					require.Empty(t, m.CommerceRouteState(ctx, "A"))
+					legacy := read("")
+					require.True(t, legacy.Plain)
+					require.Nil(t, legacy.Offer)
+					oldKey := uuid.NewString()
+					originalBody := `{"plainReply":"chat-plain-reply-v2","content":"Original question"}`
+					originalAck := must("POST", base+"/messages", oldKey, originalBody)
+					require.Contains(t, string(originalAck), `"state":"COMPLETE"`)
+					require.EqualValues(t, 1, oldCalls.Load())
+					require.Zero(t, counts.Load())
+					options, err := service.ModelPurposes(ctx, "B", purpose)
+					require.NoError(t, err)
+					var selected *d.ModelOption
+					for _, o := range options.Options {
+						if o.Model == tenant.model {
+							copy := o
+							selected = &copy
+						}
+					}
+					require.NotNil(t, selected)
+					require.True(t, selected.Ready)
+					_, err = service.ChooseModelPurpose(ctx, "B", "admin", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: options.Revision, Purpose: purpose, Reference: &selected.Reference, Quote: selected.Quote}, allow)
+					require.NoError(t, err)
+					require.Equal(t, "SELECTED", m.CommerceRouteState(ctx, "B"))
+					resetDocuments()
+					startKeys, startDocs := keys.reads.Load(), docs.reads.Load()
+					for _, query := range []string{"", "?limit=50", "?before=2"} {
+						v := read(query)
+						require.Nil(t, v.Offer)
+						require.True(t, v.NeedsModelRefresh)
+						require.False(t, v.Plain)
+					}
+					require.Equal(t, startDocs, docs.reads.Load())
+					require.Equal(t, startKeys, keys.reads.Load())
+					require.JSONEq(t, string(originalAck), string(must("POST", base+"/messages", oldKey, originalBody)))
+					require.EqualValues(t, 1, oldCalls.Load())
+					f.grants.chatOnly.Store(true)
+					denied := read("?prepare=send")
+					require.Nil(t, denied.Offer)
+					require.Equal(t, startDocs, docs.reads.Load())
+					require.Equal(t, startKeys, keys.reads.Load())
+					f.grants.chatOnly.Store(false)
+					v := read("?prepare=send")
+					require.NotNil(t, v.Offer, "%+v", v)
+					require.EqualValues(t, startDocs+2, docs.reads.Load())
+					require.Equal(t, ai.ModelUsageOnly, v.Offer.BillingMode)
+					for _, invalid := range []string{originalBody, `{"plainReply":"chat-plain-reply-v2","content":"Invalid","commerceGoalRouteRevision":"` + strings.Repeat("a", 64) + `"}`} {
+						code, raw := call("POST", base+"/messages", uuid.NewString(), invalid)
+						require.GreaterOrEqual(t, code, 400, string(raw))
+					}
+					require.Equal(t, startKeys, keys.reads.Load())
+					for _, suffix := range []string{"/turns", "/intent"} {
+						code, raw := call("POST", base+suffix, uuid.NewString(), `{"content":"Old implicit route"}`)
+						require.GreaterOrEqual(t, code, 400, "%s: %s", suffix, raw)
+					}
+					require.Len(t, read("").Messages, 2)
+					require.Zero(t, counts.Load())
+					require.Zero(t, creates.Load())
+					require.EqualValues(t, 1, oldCalls.Load())
+
+					send := func(content string) (goalReceipt, string, string) {
+						v := read("")
+						require.NotNil(t, v.Offer)
+						body, e := json.Marshal(map[string]string{"plainReply": aiworkbench.PlainReplyVersion, "content": content, "commerceGoalRouteRevision": v.Offer.RouteRevision})
+						require.NoError(t, e)
+						key := uuid.NewString()
+						raw := must("POST", base+"/messages", key, string(body))
+						var ack goalReceipt
+						require.NoError(t, json.Unmarshal(raw, &ack))
+						require.Equal(t, "COMPLETE", ack.State, string(raw))
+						require.JSONEq(t, string(raw), string(must("POST", base+"/messages", key, string(body))))
+						return ack, key, string(body)
+					}
+					_, _, _ = send("Retained business question")
+					require.EqualValues(t, 1, counts.Load())
+					require.EqualValues(t, 1, creates.Load())
+					require.EqualValues(t, 1, oldCalls.Load())
+					view := read("")
+					require.Len(t, view.Messages, 4)
+					require.Contains(t, string(must("GET", base, "", "")), "Configured commerce answer.")
+					require.NotNil(t, view.Messages[2].Usage)
+					require.EqualValues(t, 1, view.Messages[2].Usage.ModelCalls)
+					require.Equal(t, ai.ModelUsageOnly, view.Messages[2].Usage.BillingMode)
+					require.Equal(t, "0", view.Messages[2].Usage.SettledMicropoints)
+					if version == ai.CommerceDecisionSchemaV2 {
+						multi.Store(true)
+						var before, after int64
+						ownItems := f.owner.Table("product_collection_items").Where("organization_id=? AND actor_id=? AND source_kind=?", "B", "admin", "own")
+						require.NoError(t, ownItems.Count(&before).Error)
+						ack, _, _ := send("Fixture own desk tray; Black M SKU BM USD 10 stock 0; White M SKU WM EUR 12 stock 3")
+						path := base + "/own-product-intakes/" + ack.AssistantMessageID
+						var card ownIntakeView
+						require.NoError(t, json.Unmarshal(must("GET", path, "", ""), &card))
+						require.NotNil(t, card.Preparation)
+						require.Len(t, card.Preparation.Rows, 2)
+						stock0, stock3 := 0, 3
+						product := collection.OwnProduct{Title: "Fixture own desk tray", Images: []string{}, Variants: []collection.OwnVariant{
+							{SourceID: "BM", Title: "Black M", SKU: "BM", Currency: "USD", Price: 10, Stock: &stock0, Attributes: map[string]string{"Color": "Black", "Size": "M"}},
+							{SourceID: "WM", Title: "White M", SKU: "WM", Currency: "EUR", Price: 12, Stock: &stock3, Attributes: map[string]string{"Color": "White", "Size": "M"}},
+						}}
+						command, e := json.Marshal(collection.Mutation{Action: "create_product", Product: &product})
+						require.NoError(t, e)
+						raw, e := json.Marshal(nativeOwnConfirmationInput{Command: command, Images: []collection.OwnIntakeImage{}, SuggestedRows: []nativeOwnRowDecision{{Index: new(0), SourceID: json.RawMessage("\"BM\"")}, {Index: new(1), SourceID: json.RawMessage("\"WM\"")}}})
+						require.NoError(t, e)
+						key := uuid.NewString()
+						require.NoError(t, json.Unmarshal(must("POST", path, key, string(raw)), &card))
+						require.Equal(t, "saved", card.State)
+						require.NotEmpty(t, card.ItemID)
+						var replay ownIntakeView
+						require.NoError(t, json.Unmarshal(must("POST", path, key, string(raw)), &replay))
+						require.Equal(t, card.ItemID, replay.ItemID)
+						require.NoError(t, json.Unmarshal(must("GET", path, "", ""), &replay))
+						require.Equal(t, card.ItemID, replay.ItemID)
+						require.NoError(t, ownItems.Count(&after).Error)
+						require.Equal(t, before+1, after)
+						ident, ok := authidentity.AuthenticatedIdentityFromContext(owner.actor)
+						require.True(t, ok)
+						ident.HomeOrganizationID = "A"
+						ownCtx, e := (productReviewCapabilityBinder{}).Bind(authidentity.WithAuthenticatedIdentity(owner.actor, ident), "Bearer admin")
+						require.NoError(t, e)
+						item, e := collections.ReadItem(ownCtx, card.ItemID)
+						require.NoError(t, e)
+						require.Len(t, item.Product.Variants, 2)
+						for _, want := range product.Variants {
+							found := false
+							for _, got := range item.Product.Variants {
+								if got.SourceID != want.SourceID {
+									continue
+								}
+								found = true
+								require.Equal(t, want.SKU, got.SKU)
+								require.NotNil(t, got.Price)
+								require.Equal(t, want.Currency, got.Price.Currency)
+								require.Equal(t, want.Price, got.Price.Amount)
+								require.True(t, got.OwnStockDeclared)
+								require.NotNil(t, got.Stock)
+								require.Equal(t, *want.Stock, *got.Stock)
+							}
+							require.True(t, found)
+						}
+						require.EqualValues(t, 2, counts.Load())
+						require.EqualValues(t, 2, creates.Load())
+					}
+					multi.Store(false)
+					localTool.Store(true)
+					beforeCount, beforeCreate := counts.Load(), creates.Load()
+					ack, _, _ := send("Consult my existing local research projects")
+					rec, found, e := run.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, ack.UserMessageID, ack.UserMessageID)
+					require.NoError(t, e)
+					require.True(t, found)
+					require.True(t, hasGoalReads(rec.State.History))
+					require.Equal(t, agent.StopReason("message_goal_local_only"), rec.State.StopReason)
+					require.Equal(t, beforeCount+1, counts.Load())
+					require.Equal(t, beforeCreate+1, creates.Load())
+					localTool.Store(false)
+					unknown.Store(true)
+					beforeCount, beforeCreate = counts.Load(), creates.Load()
+					offer := read("").Offer
+					require.NotNil(t, offer)
+					failedBody, _ := json.Marshal(map[string]string{"plainReply": aiworkbench.PlainReplyVersion, "content": "Unknown original ACK", "commerceGoalRouteRevision": offer.RouteRevision})
+					failedKey := uuid.NewString()
+					code, failedRaw := call("POST", base+"/messages", failedKey, string(failedBody))
+					require.EqualValues(t, beforeCount+1, counts.Load())
+					require.EqualValues(t, beforeCreate+1, creates.Load())
+					// Original request remains a readback, never a second model send.
+					_, _ = call("POST", base+"/messages", failedKey, string(failedBody))
+					require.EqualValues(t, beforeCount+1, counts.Load())
+					require.EqualValues(t, beforeCreate+1, creates.Load())
+					require.Equal(t, 200, code, string(failedRaw))
+					var failed goalReceipt
+					require.NoError(t, json.Unmarshal(failedRaw, &failed))
+					require.NotEmpty(t, failed.UserMessageID)
+					result := read("")
+					var observed bool
+					for _, m := range result.Messages {
+						if m.ID == failed.UserMessageID {
+							require.NotNil(t, m.Usage)
+							require.Equal(t, "unknown", m.Usage.State)
+							observed = true
+						}
+					}
+					require.True(t, observed)
+
+					originalGateway := app.storeRoute.Gateway
+					gap := retainedRouteAdmissionGap{StoreRouteGateway: originalGateway, entered: make(chan struct{}), resume: make(chan struct{})}
+					app.storeRoute.Gateway = gap
+					raceKey, raceContent := uuid.NewString(), "Original intent accepted during admission"
+					raceBody, _ := json.Marshal(map[string]string{"content": raceContent})
+					type raceResult struct {
+						code int
+						raw  []byte
+						err  error
+					}
+					done := make(chan raceResult, 1)
+					beforeCount, beforeCreate = counts.Load(), creates.Load()
+					beforeMessages := len(read("").Messages)
+					go func() {
+						code, raw, err := acquisitionHTTPRequest(server, "POST", base+"/intent", "admin", "B", raceKey, string(raceBody))
+						done <- raceResult{code, raw, err}
+					}()
+					select {
+					case <-gap.entered:
+					case early := <-done:
+						t.Fatalf("admission gap not entered: %d %s %v", early.code, early.raw, early.err)
+					case <-time.After(10 * time.Second):
+						t.Fatal("admission gap not entered")
+					}
+					// Original no-send terminal receipt, using the original
+					// Store on a distinct real transaction after the handler's
+					// replay miss. No fixture invocation is created.
+					prior, replayed, e := app.store.BeginStoreRoute(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, c.Conversation.ID, raceKey,
+						aiworkbench.StoreRouteRequest{Content: raceContent, MemberID: "member-B-admin", Unavailable: true})
+					close(gap.resume)
+					require.NoError(t, e)
+					require.False(t, replayed)
+					require.Equal(t, string(aiworkbench.PlanningFailedBeforeDispatch), prior.State)
+					var race raceResult
+					select {
+					case race = <-done:
+					case <-time.After(10 * time.Second):
+						t.Fatal("admission gap did not return")
+					}
+					app.storeRoute.Gateway = originalGateway
+					require.NoError(t, race.err)
+					require.Equal(t, 200, race.code, string(race.raw))
+					var priorReplay goalReceipt
+					require.NoError(t, json.Unmarshal(race.raw, &priorReplay))
+					require.Equal(t, prior.State, priorReplay.State)
+					persisted, found, e := app.store.ReplayStoreRoute(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, c.Conversation.ID, raceKey, "member-B-admin", raceContent)
+					require.NoError(t, e)
+					require.True(t, found)
+					require.Equal(t, prior.UserMessageID, persisted.UserMessageID)
+					require.Equal(t, prior.IdempotencyKey, persisted.IdempotencyKey)
+					require.Equal(t, prior.State, persisted.State)
+					require.Len(t, read("").Messages, beforeMessages+2)
+					require.JSONEq(t, string(race.raw), string(must("POST", base+"/intent", raceKey, string(raceBody))))
+					require.Equal(t, beforeCount, counts.Load())
+					require.Equal(t, beforeCreate, creates.Load())
+					require.EqualValues(t, 1, oldCalls.Load())
+					require.Equal(t, app.agent.config.Limits, app.commerceGoalLimits())
+				},
+			})
+		})
+	}
+}

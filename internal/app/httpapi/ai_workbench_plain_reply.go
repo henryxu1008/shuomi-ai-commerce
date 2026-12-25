@@ -228,6 +228,9 @@ func (p *workbenchPlanner) replyPlain(ctx context.Context, c aiworkbench.Plannin
 			!textTaskBudget(p.agent.config.Limits, snapshot.Profile).Covers(quote) {
 			return nil, governed.ErrNotDispatched
 		}
+		if a.retainedCommerceBlocksLegacy(fresh, c.Scope.OrganizationID) {
+			return nil, governed.ErrNotDispatched
+		}
 		return fresh, nil
 	}
 	check := func(gate context.Context) error {

@@ -56,7 +56,7 @@ func (w *AIWorkbenchConfig) validate(cfg *Config) error {
 	if w == nil {
 		return nil
 	}
-	if w.DynamicCommerceGoal && (!cfg.nativeDynamicCommerceGoalShape() || !cfg.channelManagementEnabled() || cfg.validateChannelSecretReader() != nil) {
+	if w.DynamicCommerceGoal && ((!cfg.nativeDynamicCommerceGoalShape() && !cfg.retainedFullCommerceGoalShape()) || !cfg.channelManagementEnabled() || cfg.validateChannelSecretReader() != nil) {
 		return errors.New("dynamic commerce requires the prepared native scoped Chat and existing model, research and commercial owners")
 	}
 	if s := w.CommerceDecision; s != nil && (!s.Valid() || s.Task.OrganizationID != w.PlainReplyOrganizationID || !w.Enabled || w.ConversationOnly || !w.ContentTasks || cfg.MarketResearch == nil || cfg.ProjectCenter == nil || cfg.ProductAgent == nil || !cfg.ProductAgent.Enabled || cfg.ModelRoutePricing == nil || !cfg.channelManagementEnabled()) {
@@ -343,6 +343,22 @@ func (c *Config) nativeDynamicCommerceGoalShape() bool {
 		(c.ImageAgent == nil || !c.ImageAgent.Generation.Enabled) && !c.webSearchEnabled() &&
 		m.OwnedCommerceActionTests && m.TextTests == nil && m.FixedMiniPurposes == nil && !c.hasFixedMini() && m.OpenAIPlatformTextProbe == nil &&
 		len(m.Bindings)+len(m.CommerceDecisionEvidence) == 0
+}
+
+// retainedFullCommerceGoalShape adds exactly the selected Commerce purpose to
+// the existing single-organization full content/image runtime. It does not
+// admit a native credential bundle, alternate owner, or second agent.
+func (c *Config) retainedFullCommerceGoalShape() bool {
+	if c == nil || c.NativeModelOwnerCredentials || c.AIWorkbench == nil || c.ProductAgent == nil || c.ModelRoutePricing == nil || c.ChannelCredentials == nil ||
+		c.CommercialOwnerDatabase == nil || c.ProjectCenter == nil || c.MarketResearch == nil || !c.ProductCollections {
+		return false
+	}
+	w, p, m := c.AIWorkbench, c.ProductAgent, c.ModelRoutePricing
+	return w.DynamicCommerceGoal && w.Enabled && !w.ConversationOnly && w.ContentTasks && w.CommerceDecision == nil &&
+		p.Enabled && p.ContentOnly && p.ContentImageConfigurationOnly && !p.ContentTitleOnly && !p.ContentConfigurationOnly &&
+		len(w.AllowedOrganizationIDs) == 1 && slices.Equal(w.AllowedOrganizationIDs, p.AllowedOrganizationIDs) &&
+		p.Database.User == "product_agent_runtime" && w.Database.User == "ai_workbench_runtime" &&
+		sameDatabaseTarget(w.Database, p.Database) && m.OwnedCommerceActionTests
 }
 
 type AIWorkbenchSchedulesConfig struct {

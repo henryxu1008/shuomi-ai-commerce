@@ -186,6 +186,11 @@ func TestAIWorkbenchAvailabilityRequiresSelectedOrganizationAdmission(t *testing
 		composeOrganizations = append(composeOrganizations, org)
 		return true
 	})
+	routeOrganizations := []string{}
+	handler.SetAIWorkbenchCommerceRouteState(func(_ context.Context, org string) string {
+		routeOrganizations = append(routeOrganizations, org)
+		return "UNAVAILABLE"
+	})
 	readOrganizations := []string{}
 	handler.SetAIWorkbenchPlanningReadiness(func(_ context.Context, organizationID string) string {
 		readOrganizations = append(readOrganizations, organizationID)
@@ -210,11 +215,15 @@ func TestAIWorkbenchAvailabilityRequiresSelectedOrganizationAdmission(t *testing
 	identity.OrganizationGrants[0].Roles = []string{"listingkit_admin"}
 	body := read()
 	require.Equal(t, true, body["aiWorkbenchGeneralComposeAvailable"])
+	require.Equal(t, "UNAVAILABLE", body["aiWorkbenchCommerceRouteState"])
 	require.NotContains(t, body, "aiWorkbenchExecutionKind")
 	identity.EffectiveOrganizationID = "org-b"
 	require.NotContains(t, read(), "aiWorkbenchAvailable", "a valid but non-admitted organization must not advertise Chat or Task Center")
 	require.NotContains(t, read(), "aiWorkbenchPlanningReadiness")
-	require.NotContains(t, read(), "aiWorkbenchGeneralComposeAvailable")
+	absent := read()
+	require.NotContains(t, absent, "aiWorkbenchGeneralComposeAvailable")
+	require.NotContains(t, absent, "aiWorkbenchCommerceRouteState")
+	require.Equal(t, []string{"org-a"}, routeOrganizations)
 	require.Equal(t, []string{"org-a", "org-a", "org-a", "org-a"}, readOrganizations, "do not resolve a non-admitted organization's model route")
 	require.Equal(t, []string{"org-a"}, composeOrganizations)
 }

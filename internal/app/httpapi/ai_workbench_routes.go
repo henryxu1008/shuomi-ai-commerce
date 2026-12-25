@@ -817,6 +817,23 @@ func (m aiWorkbenchModule) GeneralComposeAvailable(org string) bool {
 	return m.application != nil && (m.application.plainReplyEnabled(org) || m.application.dynamicCommerceChat(org))
 }
 
+// State only inspects the authorized current purpose; no provider qualification,
+// key reads or preparation. A selection-read failure cannot imply unselected.
+func (m aiWorkbenchModule) CommerceRouteState(ctx context.Context, org string) string {
+	a := m.application
+	if a == nil || !a.retainedFullCommerce || !a.admittedOrganization(org) {
+		return ""
+	}
+	selected, err := a.retainedCommerceSelection(ctx, org)
+	if err != nil {
+		return "UNAVAILABLE"
+	}
+	if selected {
+		return "SELECTED"
+	}
+	return "UNSELECTED"
+}
+
 func (m aiWorkbenchModule) ExecutionKind() string {
 	if m.application == nil || m.application.agent == nil {
 		return ""

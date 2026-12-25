@@ -2,6 +2,7 @@ package aiworkbench
 
 import (
 	"context"
+	"errors"
 	"time"
 	"unicode/utf8"
 )
@@ -55,7 +56,17 @@ func (s *StoreRouteService) Route(ctx context.Context, scope Scope, conversation
 			if err = s.Gateway.Authorize(ctx, scope, conversationID, member); err != nil {
 				return StoreRouteCommand{}, err
 			}
-			request = StoreRouteRequest{Content: content, MemberID: member, Unavailable: true}
+			var notAccepted *MessageNotAcceptedError
+			if errors.As(admissionErr, &notAccepted) {
+				// The same scoped key may have committed during admission.
+				// BeginStoreRoute checks it under the original lock first;
+				// this pure failure rejects only a genuinely new command.
+				request = StoreRouteRequest{Content: content, MemberID: member, Prepare: func(string) (StoreRoutePrepared, error) {
+					return StoreRoutePrepared{}, admissionErr
+				}}
+			} else {
+				request = StoreRouteRequest{Content: content, MemberID: member, Unavailable: true}
+			}
 		}
 		if request.MemberID != member || request.Content != content {
 			return StoreRouteCommand{}, ErrInvalid

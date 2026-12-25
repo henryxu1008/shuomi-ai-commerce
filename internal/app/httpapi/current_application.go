@@ -762,7 +762,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, officialModule)
 	}
 	var researchData *dataservicesapp.Module
-	if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil) && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.modelRoutePricing == nil) {
+	if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil || supplied.aiWorkbench.RetainedFullDynamicCommerceGoal) && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.modelRoutePricing == nil) {
 		return nil, errors.New("commerce decision requires research, project and model route owners")
 	}
 	if supplied.marketResearchSupplierReview && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs > 1 || supplied.marketResearchDB != nil && supplied.marketResearchConfigs != 1 || supplied.marketResearchConfigs == 1 && (supplied.marketResearchDB == nil || supplied.projectCenterDB == nil || supplied.dataServices == nil || supplied.productCollections != 1) {
@@ -1480,7 +1480,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
-		if chatConfig.DynamicCommerceGoal != nil && planCollections != nil && workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
+		if (chatConfig.DynamicCommerceGoal != nil || chatConfig.RetainedFullDynamicCommerceGoal) && planCollections != nil && workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.nativeOwnIntake = planCollections
 		}
 		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
@@ -1604,6 +1604,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			workbench.handler.SetImageDeliveryTasksAvailable(projectChat.imageRuntime != nil)
 			workbench.handler.SetAIWorkbenchAdmission(module.(aiWorkbenchModule).AdmittedOrganization)
 			workbench.handler.SetAIWorkbenchGeneralComposeAvailable(module.(aiWorkbenchModule).GeneralComposeAvailable)
+			workbench.handler.SetAIWorkbenchCommerceRouteState(module.(aiWorkbenchModule).CommerceRouteState)
 			workbench.handler.SetAIWorkbenchPlanningReadiness(module.(aiWorkbenchModule).PlanningReadiness)
 			workbench.handler.SetAIWorkbenchStoreRouteReadiness(module.(aiWorkbenchModule).StoreRouteReadiness)
 			workbench.handler.SetAIWorkbenchStoreChoiceSelected(module.(aiWorkbenchModule).StoreChoiceSelected)
@@ -1681,7 +1682,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 				return nil, fmt.Errorf("build current research analysis: %w", e)
 			}
 			modules = append(modules, marketResearchAnalysisModule{app: researchRuntime})
-			if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceGoals != nil || supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil) {
+			if supplied.aiWorkbench != nil && (supplied.aiWorkbench.CommerceGoals != nil || supplied.aiWorkbench.CommerceDecision != nil || supplied.aiWorkbench.DynamicCommerceGoal != nil || supplied.aiWorkbench.RetainedFullDynamicCommerceGoal) {
 				if projectChat == nil || researchRuntime == nil {
 					return nil, errors.New("commerce goals require chat and research owners")
 				}
@@ -1700,6 +1701,16 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 						return nil, errors.New("dynamic commerce cannot borrow a legacy model owner")
 					}
 					models, e = newDynamicCommerceGoalModels(projectChat, dynamic.routes, dynamic.executor, dynamic.usage, nil)
+					if e != nil {
+						return nil, e
+					}
+				}
+				if supplied.aiWorkbench.RetainedFullDynamicCommerceGoal {
+					routes := projectChat.fullCommerceRouteOwner()
+					if models != nil || routes == nil || projectChat.agent.config.RunDB != supplied.agentConfigurationDB {
+						return nil, errors.New("retained commerce requires the existing full Chat, Run and usage owners")
+					}
+					models, e = newDynamicCommerceGoalModels(projectChat, routes, projectChat.plan.text, projectChat.agent.points, nil)
 					if e != nil {
 						return nil, e
 					}

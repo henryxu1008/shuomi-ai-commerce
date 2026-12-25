@@ -176,3 +176,34 @@ func TestSharedModelSelectionDefaultChannelMustBelongToTrustedCatalog(t *testing
 	require.ErrorIs(t, err, ErrNeedsConfiguration)
 	require.Zero(t, repo.commits)
 }
+
+type commerceSelectionReadError struct{ Repository }
+
+func (commerceSelectionReadError) Current(context.Context, Scope) (Revision, error) {
+	return Revision{}, ErrUnavailable
+}
+
+func TestCommerceDecisionSelectionNeverInfersGenericRoute(t *testing.T) {
+	ctx := context.Background()
+	repo, catalog := &sharedRepositoryFixture{}, &sharedCatalogFixture{}
+	s := &SharedModelService{Repository: repo, Catalog: catalog}
+	selected, err := s.CommerceDecisionSelection(ctx, "org-a")
+	require.NoError(t, err)
+	require.False(t, selected)
+	choice := sharedChoiceFixture()
+	repo.current = Revision{ID: "revision", Scope: Scope{OrganizationID: "org-a", Capability: SharedModelCapability}, SchemaVersion: 1, Payload: Payload{SharedModels: &choice}}
+	selected, err = s.CommerceDecisionSelection(ctx, "org-a")
+	require.NoError(t, err)
+	require.False(t, selected, "a generic Text default is not a saved commerce purpose")
+	choice.ModelPurposes = map[string]PurposeSelection{string(aicapability.OperationCommerceGoalDecision): {Reference: choice.Text, Model: "mini"}}
+	selected, err = s.CommerceDecisionSelection(ctx, "org-a")
+	require.NoError(t, err)
+	require.True(t, selected, "an explicit but potentially unqualified choice must block fallback")
+	require.Empty(t, catalog.reads, "selection read only; no qualification")
+	repo.current.SchemaVersion = 99
+	_, err = s.CommerceDecisionSelection(ctx, "org-a")
+	require.Error(t, err)
+	s.Repository = commerceSelectionReadError{}
+	_, err = s.CommerceDecisionSelection(ctx, "org-a")
+	require.ErrorIs(t, err, ErrUnavailable)
+}

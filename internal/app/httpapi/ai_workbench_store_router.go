@@ -71,6 +71,9 @@ func (g gatedStoreRouteText) Generate(ctx context.Context, input aicapability.Te
 		if err := authorize(gateCtx, g.command.Scope, g.command.ConversationID, g.command.MemberID); err != nil {
 			return err
 		}
+		if len(g.command.TurnInput) == 0 && g.router.app.retainedCommerceBlocksLegacy(gateCtx, g.command.Scope.OrganizationID) {
+			return governed.ErrNotDispatched
+		}
 		if input.Operation == aicapability.OperationAIWorkbenchStoreRoute &&
 			(!g.router.allowed[g.command.Scope.OrganizationID] || !textTaskBudget(g.router.app.agent.config.Limits, input.Profile).Covers(quote)) {
 			return governed.ErrNotDispatched
@@ -121,6 +124,9 @@ func (p *workbenchStoreRouter) authorizeSend(ctx context.Context, scope aiworkbe
 func (p *workbenchStoreRouter) Admit(ctx context.Context, scope aiworkbench.Scope, conversation, member, content string) (aiworkbench.StoreRouteRequest, error) {
 	if err := p.authorizeSend(ctx, scope, conversation, member); err != nil {
 		return aiworkbench.StoreRouteRequest{}, err
+	}
+	if p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+		return aiworkbench.StoreRouteRequest{}, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
 	}
 	if p.choiceSelected(scope.OrganizationID) {
 		return p.admitStoreRouteChoice(ctx, scope, member, content)
@@ -191,6 +197,9 @@ func (p *workbenchStoreRouter) storeBudget(ctx context.Context, scope aiworkbenc
 func (p *workbenchStoreRouter) Decide(ctx context.Context, command aiworkbench.StoreRouteCommand) (aiworkbench.StoreRoute, error) {
 	if err := p.Authorize(ctx, command.Scope, command.ConversationID, command.MemberID); err != nil {
 		return aiworkbench.StoreRoute{}, err
+	}
+	if len(command.TurnInput) == 0 && p.app.retainedCommerceBlocksLegacy(ctx, command.Scope.OrganizationID) {
+		return aiworkbench.StoreRoute{}, governed.ErrNotDispatched
 	}
 	if profile, ok := storeRouteChoiceProfile(command); ok {
 		return p.decideStoreRouteChoice(ctx, command, profile)

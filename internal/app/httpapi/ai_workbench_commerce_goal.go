@@ -129,6 +129,9 @@ func (a *aiWorkbenchApplication) admitCommerceGoal(ctx context.Context, scope ai
 	text := input.Content
 	approval := input.CommerceGoalApproval
 	configured := input.CommerceGoalRouteRevision
+	if a.retainedFullCommerce && configured == "" && a.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+		return nil, true, aiworkbench.ErrProposalStale
+	}
 	if configured != "" && !a.configuredCommerceChat(scope.OrganizationID) {
 		return nil, true, aiworkbench.ErrProposalStale
 	}

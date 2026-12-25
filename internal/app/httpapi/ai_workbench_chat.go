@@ -265,10 +265,10 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 				executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 				resolve := a.commerceGoals.models.Resolve
 				profile, selected, resolveErr := resolve(fresh, executionID, id)
-				if prepare && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh) && a.configuredCommerceChat(scope.OrganizationID) {
+				if routeOwner := a.configuredCommerceRouteOwner(scope.OrganizationID); prepare && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh) && routeOwner != nil {
 					// Explicit send preparation only. Ordinary display, receipt recovery
 					// and pagination never reach the anonymous documents owner.
-					if revision := a.commerceGoalRuntime.routes.RefreshCommerceDecisionDocuments(fresh, scope.OrganizationID, func(check context.Context) bool {
+					if revision := routeOwner.RefreshCommerceDecisionDocuments(fresh, scope.OrganizationID, func(check context.Context) bool {
 						checked, currentChat, current, e := a.checkPlainReplyConversation(check, scope, id)
 						return e == nil && current == member && currentChat.BusinessScope != nil && !currentChat.BusinessScope.TrialQuoteOnly &&
 							a.goalExecutionAllowed(checked, scope, member)
@@ -290,7 +290,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 					}
 					goalUnavailable = goalSelected && goalOffer == nil
 					goalNeedsModelRefresh = goalUnavailable && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh)
-					goalSelected = false // ordinary one-call replies are a separate, deliberate choice
+					goalSelected = goalSelected && a.retainedFullCommerce // a retained explicit choice blocks silent fallback
 					ready = false
 				}
 			}
