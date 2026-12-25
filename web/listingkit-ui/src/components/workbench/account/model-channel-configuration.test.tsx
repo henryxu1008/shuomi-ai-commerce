@@ -76,8 +76,7 @@ it("starts Bailian verification explicitly and rereads the original result after
  const verify=await screen.findByRole("button",{name:"验证调用"});
  await waitFor(()=>expect(verify).toBeEnabled());
  await user.click(verify);
- expect(submitted).toBe(false);
- await user.click(within(screen.getByRole("dialog",{name:"验证千问调用"})).getByRole("button",{name:"开始验证"}));
+ expect(screen.queryByRole("dialog",{name:"验证千问调用"})).not.toBeInTheDocument();
  await user.click(await screen.findByRole("button",{name:"重新读取验证结果"}));
  expect(await screen.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
  expect(screen.getByText(/普通回复.*输入 50 Token/)).toBeVisible();
@@ -85,16 +84,11 @@ it("starts Bailian verification explicitly and rereads the original result after
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1);
  const shortTask=await screen.findByRole("button",{name:"验证短任务模式"});
  await user.click(shortTask);
- await user.click(within(screen.getByRole("dialog",{name:"验证千问短任务模式"})).getByRole("button",{name:"开始验证"}));
  expect(await screen.findByText("短任务模式的回复和用量已核对。")).toBeVisible();
  await waitFor(()=>expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-short-task-verification")&&init?.method==="POST")).toHaveLength(1));
  expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-verification")&&init?.method==="POST")).toHaveLength(1);
  const planning=await screen.findByRole("button",{name:"验证商品规划格式"});
  await user.click(planning);
- expect(planningSubmitted).toBe(false);
- const planningDialog=screen.getByRole("dialog",{name:"验证千问商品规划格式"});
- expect(within(planningDialog).getByText(/发送一条测试/)).toBeVisible();
- await user.click(within(planningDialog).getByRole("button",{name:"开始验证"}));
  expect(await screen.findByText(/planning-revision/)).toBeVisible();
  expect(screen.queryByRole("button",{name:"验证商品规划格式"})).not.toBeInTheDocument();
  expect(fetch.mock.calls.filter(([url,init])=>url.endsWith("/bailian-product-planning-verification")&&init?.method==="POST")).toHaveLength(1);
@@ -150,10 +144,7 @@ it("confirms each selling-point format separately and only reads after an uncert
  const plan=within(screen.getByRole("region",{name:"项目卖点规划格式"}));
  const generate=within(screen.getByRole("region",{name:"项目卖点生成格式"}));
  await user.click(await plan.findByRole("button",{name:"核验卖点规划格式"}));
- const dialog=within(screen.getByRole("dialog",{name:"核验项目卖点规划格式"}));
- expect(dialog.getByText(/¥0\.01728/)).toBeVisible();
- expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
- await user.click(dialog.getByRole("button",{name:"开始验证"}));
+ expect(screen.queryByRole("dialog",{name:"核验项目卖点规划格式"})).not.toBeInTheDocument();
  expect(await plan.findByText("本次结果未能确认，请核对百炼用量记录。")).toBeVisible();
  await user.click(plan.getByRole("button",{name:"读取原核验结果"}));
  await waitFor(()=>expect(fetch.mock.calls.some(([url,init])=>url.endsWith("?verificationReference="+prior)&&init?.method!=="POST")).toBe(true));
@@ -203,14 +194,14 @@ it("reads the same-price original and confirms the follow-up generation quote se
  expect(generate.queryByRole("button",{name:"另做一次生成核验"})).not.toBeInTheDocument();
  supportsFollowUp=true;
  await user.click(generate.getByRole("button",{name:"读取当前价目的核验"}));
- expect(await generate.findByText(/新的生成核验参考费用最多 ¥0\.01824/)).toBeVisible();
+ expect(await generate.findByText(/可单独发起新的核验/)).toBeVisible();
  await user.click(generate.getByRole("button",{name:"查看前次核验"}));
  expect(await generate.findByText(/本次结果未能确认/)).toBeVisible();
  await user.click(generate.getByRole("button",{name:"读取当前价目的核验"}));
  await user.click(await generate.findByRole("button",{name:"另做一次生成核验"}));
  const dialog=within(screen.getByRole("dialog",{name:"核验项目卖点生成格式"}));
  expect(dialog.getByText("前次结果待核实，这次会另发一条测试。")).toBeVisible();
- expect(dialog.getByText(/¥0\.01824/)).toBeVisible();
+ expect(dialog.queryByText(/参考费用|最多支付|¥/)).not.toBeInTheDocument();
  expect(sends()).toHaveLength(0);
  await user.click(dialog.getByRole("button",{name:"开始验证"}));
  await waitFor(()=>expect(sends()).toHaveLength(1));
@@ -768,7 +759,6 @@ it("continues the original capped probe after the payer is busy and requires a f
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:"qwen4-max · 百炼千问"}));
  await user.click(await screen.findByRole("button",{name:"验证调用"}));
- await user.click(screen.getByRole("button",{name:"开始验证"}));
  await user.click(await screen.findByRole("button",{name:"继续核验"}));
  expect(screen.getByText("普通回复已核对，本次只发送一条输出上限测试。")).toBeVisible();
  expect(submissions).toBe(1);
@@ -1693,7 +1683,7 @@ it.each(["account","overview"])("tests the selected fixed Mini in %s with one cl
  render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}
   workspace {...(entry==="account"?{initialTextView:"channels" as const,providerRoute:{location:{step:"detail" as const,connectionId},go:vi.fn()}}:{})}/></QueryClientProvider>);
  const trigger=await screen.findByRole("button",{name:"测试模型"});
- expect(trigger).toHaveAccessibleDescription(/OK.*平台.*0.000240/);
+ expect(trigger).toHaveAccessibleDescription(/回复 OK/);
  expect(tests).not.toHaveBeenCalled();
  await user.dblClick(trigger);
  expect(await screen.findByText(/测试成功.*OK/)).toBeVisible();

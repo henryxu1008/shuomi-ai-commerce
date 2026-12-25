@@ -67,7 +67,7 @@ function describe(result:TextTestResult){
  const detail=[result.latencyMs!==undefined?`${result.latencyMs} 毫秒`:"",
   result.images?`已生成 ${result.images} 张图片`:"",
   result.usage?`输入 ${result.usage.input}、输出 ${result.usage.output} token`:"",
-  result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
+  result.status==="failed"&&result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
  const outcome=result.status==="verified"?(result.ability?"测试成功，"+abilityLabels[result.ability]+"已通过。":result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
@@ -84,7 +84,7 @@ function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notic
  return <>
   <span id={details} role="status">{notice}
    {!ready&&new Date(Math.ceil(until/1000)*1000).toLocaleTimeString("zh-CN",{hour12:false})+" 后可重新测试。"}
-   重新测试可能产生费用。{terms}</span>
+   {terms}</span>
   <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-describedby={details}
    disabled={disabled||!ready} onClick={event=>{if(event.detail<2)start()}}>重新测试{ability&&abilityLabels[ability]}</Button>
  </>;
@@ -150,7 +150,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
       localStorage.removeItem(requestSlot);
      setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter,
       notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
-       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实，可能已计费。"}:null);
+       (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实。"}:null);
      setMessage(result.newTestAfter?"":describe(result));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,

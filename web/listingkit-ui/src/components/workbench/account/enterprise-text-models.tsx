@@ -7,7 +7,6 @@ import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
 import type {ManagedConnection} from "@/lib/contracts/channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channels";
-import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
@@ -29,7 +28,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  const [selected,setSelected]=useState<string>();
  const {connectionId,revision}=connection,template=connection.registration?.template;
  const openAI=template==="openai-mini-v1",paged=template===enterpriseBailianCatalogTemplate;
- const {models,currency,maxCostMicros,canRegister,commerceActionTestOnly,commerceActionTestEnabled}=provider;
+ const {models,currency,canRegister,commerceActionTestOnly,commerceActionTestEnabled}=provider;
  const matching=models.filter(item=>commerceActionTestEnabled&&category==="text"||matchesCategory(item.abilities,category));
  const current=matching.find(item=>item.model===selected)??matching[0];
  const notice=textRegistrationOnlyNotice(template,"enterprise");
@@ -62,16 +61,14 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
   {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={models.map(item=>item.abilities)}/>}
   {!!models.length&&!matching.length&&<p role="status">该分类暂无已添加型号。</p>}
   {matching.map(item=>{
-   const mini=openAI&&(item.model.toLowerCase()==="gpt-5.4-mini"||item.model.toLowerCase().startsWith("gpt-5.4-mini-"));
-   const cap=mini?"US$0.000240":(currency==="USD"?"US$":"¥")+formatCurrencyMicros(maxCostMicros);
-   const terms="测试会请模型回复 OK。自动查价后"+(openAI?"核对输入、生成回复各一次":"生成一次")+"，单次最多支付 "+cap+"。";
+   const terms="测试会请模型回复 OK。";
    const strictControls=<div className={styles.sectionHeader}>
      <p>{item.commerceCapacityVerified?"经营动作协议与官方容量已核实；模型可配置，经营任务尚未启用。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
       <PlatformTextTest owner="enterprise" ability="commerce-action-v1" scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
-       terms={"仅发送固定合成测试，不执行任何业务工具。一次输入计数、一次严格动作回复，供应商费用上限 US$"+formatCurrencyMicros(maxCostMicros)+"；不消耗平台积分。"} onVerified={refresh}/>
+       terms="仅发送固定合成测试，不执行任何业务工具。" onVerified={refresh}/>
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>

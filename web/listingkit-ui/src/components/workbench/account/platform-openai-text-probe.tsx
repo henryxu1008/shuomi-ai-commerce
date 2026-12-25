@@ -210,12 +210,12 @@ export function PlatformOpenAITextProbe({scope,member,connectionId,model,modelVe
   {!solOriginal&&!resumable&&(unresolved||result?.status==="checking"||result?.status==="unknown")&&!sending&&
    <Button size="sm" type="button" variant="outline" disabled={current.isFetching} onClick={()=>void readOriginal()}>查看本次结果</Button>}
   {ordinaryChat&&canConfirm&&offer&&<div>
-   <p>发送一条固定样例，平台承担费用，最高预计 {bailian?"¥"+((offer.worstCaseCnyMicros??0)/1000000).toFixed(6):"US$"+((offer.worstCaseUsdMicros??0)/1000000).toFixed(6)}。</p>
+   <p>发送一条固定样例。</p>
    <Button size="sm" type="button" onClick={()=>void start()}>测试普通聊天</Button>
   </div>}
   {!ordinaryChat&&canConfirm&&!confirm&&<Button size="sm" type="button" variant="outline" onClick={()=>setConfirm(true)}>测试能否使用</Button>}
   {!ordinaryChat&&canConfirm&&confirm&&offer&&<div>
-   <p>将发 1 条固定短文本。由平台服务商账号承担，最高预计 US${((offer.worstCaseUsdMicros??0)/1000000).toFixed(6)}；不改价格或企业开放。</p>
+   <p>将发 1 条固定短文本，不改价格或企业开放。</p>
    <div className={styles.actions}>
     <Button size="sm" type="button" onClick={()=>void start()}>确认并测试</Button>
     <Button size="sm" type="button" variant="ghost" onClick={()=>setConfirm(false)}>取消</Button>

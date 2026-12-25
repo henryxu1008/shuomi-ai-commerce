@@ -268,7 +268,7 @@ it("uses a dedicated vision receipt on the enterprise account, without any platf
  const {user,calls,base}=setup({vision:true,unknown:true});
  await user.click(await screen.findByRole("button",{name:"OpenAI 官方"}));
  const test=await screen.findByRole("button",{name:"测试看图理解"});
- expect(test).toHaveAccessibleDescription(/企业直接付费.*US\$0\.01/);
+ expect(test).toHaveAccessibleDescription(/识别 1 张测试图/);
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  await user.click(test);
  await user.click(await screen.findByRole("button",{name:"查看看图理解测试结果"}));
