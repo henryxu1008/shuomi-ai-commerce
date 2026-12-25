@@ -289,8 +289,8 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     const unresolved = result?.unresolved?.length ? <ul>{result.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul> : null;
     const steps = result && <ol>{result.steps.map(step => <li key={step.step}>{step.step}：{step.tool || "文本模型"} · {step.callId}</li>)}</ol>;
     const usage = result && !awaitingReceipt(result) && result.usageStatus === "observed"
-        ? `已观测 ${result.tokens} tokens，预算估价 ${(result.estimatedCostMicros / 1000000).toFixed(4)} ${result.currency}`
-        : "用量尚未确认，显示的预留不能当作实际账单。";
+        ? `已记录用量 ${result.tokens} tokens`
+        : "本次用量尚未确认。";
 
     if (ownSource && !imageTranslation && result) {
         const receipt = "scriptReceipt" in result ? result.scriptReceipt : undefined;
@@ -333,7 +333,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
                     {receipt && <ScriptExecutionDetails receipt={receipt}/>}
                     {title && <p>标题依据：{title.EvidenceIDs?.join("、") || "未提供"}</p>}
                     {result.confidence?.map(value => <p key={value.Field}>模型给出的可信度（供参考）：{value.Known ? `${Math.round(value.Value * 100)}%` : "未知"}</p>)}
-                    <p className="tabular-nums">{!awaitingReceipt(result) && result.usageStatus === "observed" ? `已记录用量 ${result.tokens} tokens，费用估算 ${(result.estimatedCostMicros / 1_000_000).toFixed(4)} ${result.currency}` : "用量尚未确认，预留费用仅供参考。"}</p>
+                    <p className="tabular-nums">{usage}</p>
                     {result.steps.length > 0 && <><p className="font-medium text-foreground">调用记录</p>{steps}</>}
                 </div>
             </details>
@@ -366,8 +366,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
    {!("contentSelection" in result)&&<ImageAdvicePanel advice={result.imageAdvice}/>}
    {result.confidence?.map(value => <p key={value.Field}>模型自报置信度（供参考）：{value.Field} {value.Known ? `${Math.round(value.Value * 100)}%` : "未知"}</p>)}
    {unresolved}
-   <p className="text-sm">{usage}</p>
-   <details><summary>查看调用记录</summary>{steps}</details>
+   <details><summary>查看调用记录</summary><p className="text-sm tabular-nums">{usage}</p>{steps}</details>
    {resumeForm}
    {reviewAction}
   </div>}

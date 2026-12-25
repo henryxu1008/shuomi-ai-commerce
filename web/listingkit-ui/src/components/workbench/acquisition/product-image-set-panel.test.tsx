@@ -88,7 +88,7 @@ it.each(["fresh","not-owned","restored","missing-run"])("applies a manual OpenAI
  const first=`${sha}/${digest}`,second=`${digest}/${sha}`;
  await waitFor(()=>expect(picker).toHaveValue(mode==="fresh"?second:mode==="restored"?first:""));
  if(mode==="fresh"){
-  expect(await screen.findByText(/厂商向企业计费/)).toBeVisible();
+  expect(await screen.findByText(/企业自有 OpenAI/)).toBeVisible();expect(screen.queryByText(/厂商向企业计费/)).toBeNull();
   fireEvent.change(picker,{target:{value:first}});
   fireEvent.click(screen.getByRole("button",{name:"重新读取图片模型"}));
   await waitFor(()=>expect(screen.getByRole("combobox",{name:"企业图片模型"})).toHaveValue(first));
@@ -112,7 +112,7 @@ it.each([true,false])("keeps a tested editing option separate from default image
  const item=screen.getByRole("option",{name:/华北账号.*next-model/});
  fireEvent.change(select,{target:{value:(item as HTMLOptionElement).value}});
  expect(await screen.findByText(/选.*原图.*百炼/)).toBeVisible();
- expect(screen.getByText(owned?/企业向.*百炼.*不扣点/:/预留.*10.*点/)).toBeVisible();
+ expect(screen.getByText(/next-model.*auto.*1024×1024/)).toBeVisible();expect(screen.queryByText(/企业向.*百炼.*不扣点|预留.*10.*点/)).toBeNull();
 });
 
 it.each(["single","multiple","platform-grsai"])("sends exact per-slot references for the %s points plan",async(mode)=>{
@@ -160,7 +160,7 @@ it.each(["single","multiple","platform-grsai"])("sends exact per-slot references
  await waitFor(()=>expect(model).toHaveValue(`${defaultRoute.BindingID}/${defaultRoute.RevisionID}`));
  if(grsai){
   fireEvent.change(model,{target:{value:`${route.BindingID}/${route.RevisionID}`}});
-  expect(await screen.findByText(/每张预留 13 点/)).toBeVisible();
+  expect(await screen.findByText(/gpt-image-2\.5-flare.*auto.*1024×1024/)).toBeVisible();expect(screen.queryByText(/每张预留 13 点/)).toBeNull();
   expect(model).toHaveValue(`${route.BindingID}/${route.RevisionID}`);
  }
  const refs=await screen.findByRole("region",{name:"逐张选择参考原图"});
@@ -358,7 +358,7 @@ async function prepare(){
 it("prepares with the enterprise model and exposes no per-plan model selector",async()=>{
  render(<ProductImageSetPanel kind="acquisition" contextId={operation}/>);
  expect(await screen.findByLabelText("企业图片模型")).toHaveAttribute("readonly");
- await screen.findByText(/每张预留上界 10 点/);expect(screen.queryByRole("combobox",{name:"本次计划使用的图片模型"})).toBeNull();
+ await screen.findByText(/qwen-image-3\.0-pro.*auto.*1024×1024/);expect(screen.queryByText(/每张预留上界/)).toBeNull();expect(screen.queryByRole("combobox",{name:"本次计划使用的图片模型"})).toBeNull();
  await prepare();const sent=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;expect(JSON.parse(String(sent[1]!.body)).route).toBeUndefined();
 });
 it("blocks new preparation when the shared enterprise image model is unavailable",async()=>{
@@ -381,7 +381,7 @@ it.each([true,false])("retains the frozen OpenAI low recipient, payer and limit 
  const real=fetch.getMockImplementation()!;
  fetch.mockImplementation((input,init)=>String(input).endsWith("/runs/"+runId)?Promise.resolve(Response.json(plan)):real(input,init));
  render(<ProductImageSetPanel kind="supply" contextId={operation} initialRunId={runId}/>);
- expect(await screen.findByText(owned?/2 张.*1 张原图.*OpenAI.*不扣点.*超.*企业/:/2 张.*1 张原图.*OpenAI.*最多扣 70 点.*超.*平台/)).toBeVisible();
+ expect(await screen.findByText(/2 张.*1 张原图.*OpenAI/)).toBeVisible();expect(screen.queryByText(/最多扣 70 点|不扣点|点数上限/)).toBeNull();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
@@ -521,7 +521,7 @@ it("quotes the selected template images for every color and shows each frozen or
  const confirmation=await screen.findByRole("region",{name:"核对本次分色图组"});
  for(const {color,originalId} of groups)expect(within(confirmation).getByRole("img",{name:`${color}原图`})).toHaveAttribute("src",`https://images.test/${originalId}.png`);
  expect(within(confirmation).getAllByText("4 张")).toHaveLength(3);
- expect(await screen.findByText(/最多向 GRSai 提交 12 次/)).toHaveTextContent("费用由企业向 GRSai 支付");
+ expect(await screen.findByText(/最多向 GRSai 提交 12 次/)).toBeVisible();expect(screen.queryByText(/费用由企业向 GRSai 支付/)).toBeNull();
  const request=fetch.mock.calls.find(([url])=>String(url).endsWith("/prepare"))!;
  const body=JSON.parse(String(request[1]?.body));
  expect(body).toMatchObject({route,selectedTaskIds:["main","scene","structure","detail"],colorImages:{option:"颜色",groups}});
@@ -2112,6 +2112,46 @@ it.each([
  expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(2);
 });
 
+it.each(["loading","first-page-failed","next-page-failed","unavailable","blocked","partial-recovery","released","completed"])("keeps the conditional GRSai old-task warning honest with %s history",async history=>{
+ const pending={...projection(),unitVersion:providerImageUsageUnit,points:"0",slots:projection().slots.map(slot=>({...slot,recipe:{...slot.recipe,Quote:{Points:"0",BillingMode:"usage_only",Model:"gpt-image-2.6"}}}))};
+ const prior={runId:templateId,contextKind:"acquisition",contextId:operation,status:"blocked",targetPlatform:"product",createdAt:now};
+ const released={...prior,releaseSummary:{unitVersion:"ai-micropoint-v1",releasedPoints:"10000000"}};
+ const partial={...prior,outputRecoverySummary:{unitVersion:"ai-micropoint-v1",settledPoints:"10000000",slots:[{slotId:"main",attempt:1,points:"10000000",unavailable:true}]}};
+ const terminal={...prior,status:"completed"};
+ let finishRecent:(response:Response)=>void=()=>{};
+ const original=fetch.getMockImplementation()!;
+ fetch.mockImplementation(async(input,init)=>{
+  const url=new URL(String(input),"https://app.test");
+  if(url.pathname.endsWith(`/runs/${runId}`))return Response.json(pending);
+  if(url.pathname.endsWith("/images/runs")){
+   if(history==="loading")return new Promise<Response>(resolve=>{finishRecent=resolve});
+   if(history==="first-page-failed"||url.searchParams.has("cursor"))return Response.json({code:"IMAGE_UNAVAILABLE"},{status:503});
+   return Response.json({items:history==="released"?[released]:history==="completed"?[terminal]:history==="blocked"?[prior]:history==="partial-recovery"?[partial]:[],
+    nextCursor:history==="next-page-failed"?"older-page":"",unavailableCount:history==="unavailable"?1:0});
+  }
+  return original(input,init);
+ });
+ render(<ProductImageSetPanel kind="acquisition" contextId={operation} initialRunId={runId}/>);
+ await screen.findByRole("button",{name:"确认生成 2 张图片"});
+ const warning=/同一商品如有结果待核实的旧任务，旧任务仍可能扣费/;
+ if(history==="loading"){
+  await waitFor(()=>expect(fetch.mock.calls.some(([input])=>String(input).endsWith("/images/runs"))).toBe(true));
+  expect(screen.getByText(warning)).toBeVisible();
+  await act(async()=>finishRecent(Response.json({items:[terminal],nextCursor:""})));
+  await waitFor(()=>expect(screen.queryByText(/旧任务仍可能扣费/)).toBeNull());
+ }else{
+  await waitFor(()=>expect(screen.queryByText(/正在读取企业配置与真实商品素材/)).toBeNull());
+  if(history==="released"||history==="completed")expect(screen.queryByText(/旧任务仍可能扣费/)).toBeNull();
+  else expect(screen.getByText(warning)).toBeVisible();
+  if(history==="next-page-failed"){
+   fireEvent.click(screen.getByRole("button",{name:"加载更多图片任务"}));
+   await screen.findByRole("alert");
+   expect(screen.getByText(warning)).toBeVisible();
+  }
+ }
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 it("keeps a genuine UNKNOWN recovery request locked during read-only verification",async()=>{
  state=projection("blocked",templateId);
  Object.assign(state,{approvalAvailable:false,regenerationAvailable:false,recoverableEffects:[{SlotID:"main",Attempt:1,Code:"slot_provider_outcome_unknown"}],block:{Code:"slot_provider_outcome_unknown"}});
@@ -2652,7 +2692,7 @@ it.each([
   }else{
    const model=await screen.findByRole("option",{name:"平台 GRSai · gpt-image-2.5-flare"});
    fireEvent.change(screen.getByRole("combobox",{name:"图片模型"}),{target:{value:(model as HTMLOptionElement).value}});
-   expect(await screen.findByText(/每张预留 13 点/)).toBeInTheDocument();
+   expect(await screen.findByText(/gpt-image-2\.5-flare.*auto.*1024×1024/)).toBeInTheDocument();expect(screen.queryByText(/每张预留 13 点/)).toBeNull();
    expect(screen.queryByRole("button",{name:/准备.*图片|确认生成/})).not.toBeInTheDocument();
   }
   // The neighboring image-analysis panel still reads its own execution mode.

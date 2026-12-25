@@ -1,6 +1,6 @@
 import {z} from "zod";
 import {deliveryAvailabilitySchema,deliveryConfirmSchema,deliveryPreviewSchema,deliveryReceiptSchema,deliveryReusePlanSchema,deliveryReuseRequestSchema,deliveryTaskSchema,deliveryTaskStartSchema,deliveryStartReceiptSchema,deliveryTaskReviewSchema,deliveryRoutes,deliverySourceSchema,imageDeliveryPath} from "./image-delivery";
-import {aiPointUnit,formatMicropoints,micropoints,positiveMicropoints,sumMicropoints} from "./ai-points";
+import {aiPointUnit,micropoints,positiveMicropoints,sumMicropoints} from "./ai-points";
 import {isAcquisitionUUID} from "./product-acquisition";
 import {imageSetTemplateSchema,imageTemplateSchema,imageTemplatesPageSchema} from "./image-set-configuration";
 import {templateRefSchema} from "./agent-configuration";
@@ -31,14 +31,6 @@ const imageUnits=z.union([aiPointUnit,z.literal(providerImageUsageUnit)]);
 const providerLabels={google:"Google Gemini",openrouter:"OpenRouter",minimax:"MiniMax",siliconflow:"硅基流动",volcengine:"火山引擎",zhipu:"智谱",grsai:"GRSai",openai:"OpenAI",bailian:"阿里云百炼",toapis:"ToAPIs"} as const;
 export function imageProviderName(provider:string){
  return Object.hasOwn(providerLabels,provider)?providerLabels[provider as keyof typeof providerLabels]:"企业图片服务商";
-}
-export function imageAbilityCharge(unit:z.infer<typeof imageUnits>,points:string,provider:string){
- if(unit===providerImageUsageUnit){
-  const trigger=provider==="openai"?"超出估算":"超过 "+(provider==="google"||provider==="openrouter"?"US$0.10":"¥0.70");
-  return "企业直接向 "+imageProviderName(provider)+" 付费，硕米不扣点。单张实际费用如"+trigger+"，超额由企业承担，并暂停该账号的图片调用。";
- }
- const cap=formatMicropoints(points);
- return "每张预留 "+cap+" 点，按实际用量结算，最多扣 "+cap+" 点。超额由平台承担，并暂停该账号的图片调用。";
 }
 export const imageGenerationOptionSchema=z.strictObject({
  ability:z.enum(["editing","generation"]).optional(),

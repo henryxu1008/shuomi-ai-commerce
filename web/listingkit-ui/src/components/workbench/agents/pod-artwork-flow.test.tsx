@@ -23,7 +23,7 @@ it("blocks a new artwork command when model lookup fails",async()=>{
  expect(post).not.toHaveBeenCalled();
 });
 
-it.each([["openai","OpenAI",true],["openai","OpenAI",false],["google","Gemini",true],["zhipu","智谱",false]] as const)("explains the %s generation charge before submitting the exact route",async(provider,label,owned)=>{
+it.each([["openai","OpenAI",true],["openai","OpenAI",false],["google","Gemini",true],["zhipu","智谱",false]] as const)("shows the %s data destination and starts generation directly on the exact route",async(provider,label,owned)=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
  const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
  const option={ability:"generation",route,model:"new-image-model",channelName:"官方账号",provider,quality:"low",
@@ -34,7 +34,7 @@ it.each([["openai","OpenAI",true],["openai","OpenAI",false],["google","Gemini",t
  const selector=await screen.findByRole("combobox",{name:"生图模型"});
  expect(selector).toHaveValue("");
  fireEvent.change(selector,{target:{value:route.BindingID+"/"+route.RevisionID}});
- expect(screen.getByText(new RegExp(label+(owned?".*low.*企业.*不扣.*超.*企业":".*low.*预留 70 点.*最多扣 70 点.*超.*平台")))).toBeVisible();
+ expect(screen.getByText(new RegExp(label+".*主题和设计要求.*low"))).toBeVisible();expect(screen.queryByText(/预留|最多扣|计费|不扣点/)).toBeNull();
  expect(post).not.toHaveBeenCalled();
  fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"森林狐狸"}});
  fireEvent.click(screen.getByRole("button",{name:"生成一张图案"}));
@@ -43,7 +43,7 @@ it.each([["openai","OpenAI",true],["openai","OpenAI",false],["google","Gemini",t
  expect(post).toHaveBeenCalledTimes(1);
 });
 
-it.each([true,false])("uses only a chosen generation binding and displays the payer, owned=%s",async owned=>{
+it.each([true,false])("uses only a chosen generation binding without a fee prompt, owned=%s",async owned=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
  const route={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
  const option={ability:"generation",route,model:"new-image-model",channelName:"百炼北京",provider:"bailian",quality:"auto",
@@ -58,7 +58,7 @@ it.each([true,false])("uses only a chosen generation binding and displays the pa
  expect(screen.getByRole("button",{name:"生成一张图案"})).toBeDisabled();
  const opt=await screen.findByRole("option",{name:/百炼北京.*new-image-model/});
  fireEvent.change(selector,{target:{value:(opt as HTMLOptionElement).value}});
- expect(screen.getByText(owned?/企业直接.*不扣点/:/每张.*10.*点/)).toBeVisible();
+ expect(screen.getByText(/百炼.*主题和设计要求/)).toBeVisible();expect(screen.queryByText(/每张.*点|企业直接.*不扣点/)).toBeNull();
  expect(post).not.toHaveBeenCalled();
  fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"森林狐狸"}});
  fireEvent.click(screen.getByRole("button",{name:"生成一张图案"}));
@@ -66,7 +66,7 @@ it.each([true,false])("uses only a chosen generation binding and displays the pa
  expect(post.mock.calls[0]?.[1]).toMatchObject({route});
  expect(post.mock.calls[0]?.[1]).not.toHaveProperty("provider");
  expect(post).toHaveBeenCalledTimes(1);
- if(owned)expect(screen.getByText(/企业直接.*不扣点/)).toBeVisible();
+ expect(screen.queryByText(/企业直接.*不扣点|点数上限/)).toBeNull();
 });
 it.each([false,true])("follows the precise generation default until a deliberate single task change (%s)",async manual=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
@@ -79,13 +79,13 @@ it.each([false,true])("follows the precise generation default until a deliberate
  const selector=await screen.findByRole("combobox",{name:"生图模型"});
  expect(selector).toHaveValue(selected.BindingID+"/"+selected.RevisionID);
  expect(screen.getByText(/企业默认.*chosen/)).toBeVisible();
- expect(screen.getByText(/企业直接.*不扣点/)).toBeVisible();
+ expect(screen.getByText(/百炼.*主题和设计要求/)).toBeVisible();expect(screen.queryByText(/企业直接.*不扣点/)).toBeNull();
  fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:"林间小屋"}});
  const submit=screen.getByRole("button",{name:"生成一张图案"});
  await waitFor(()=>expect(submit).toBeEnabled());
  if(manual){
   fireEvent.change(selector,{target:{value:first.BindingID+"/"+first.RevisionID}});
-  expect(screen.getByText(/每张.*10.*点/)).toBeVisible();
+  expect(screen.getByText(/百炼.*主题和设计要求/)).toBeVisible();expect(screen.queryByText(/每张.*点/)).toBeNull();
  }
  expect(post).not.toHaveBeenCalled();
  fireEvent.click(submit);
@@ -168,6 +168,7 @@ it.each(["enterprise","manual","removed","unbound"])("keeps the original %s rout
  const submit=screen.getByRole("button",{name:"生成一张图案"});
  await waitFor(()=>expect(submit).toBeEnabled());
  if(scenario==="manual")fireEvent.change(screen.getByLabelText("生图模型"),{target:{value:originalRoute.BindingID+"/"+originalRoute.RevisionID}});
+ if(scenario==="unbound"){expect(screen.getByText(/图案主题和设计要求将发送给企业默认生图模型/)).toBeVisible();expect(screen.queryByText(/每张预留|计费说明|点数上限/)).toBeNull();}
  fireEvent.click(submit);
  await waitFor(()=>expect(writes).toHaveLength(1));
  expect(writes[0].key).toBeTruthy();
@@ -187,7 +188,7 @@ it.each(["enterprise","manual","removed","unbound"])("keeps the original %s rout
  }else{
   await waitFor(()=>expect(retry).toBeEnabled());
   expect(details).toHaveTextContent("original-image");
-  expect(details).toHaveTextContent("企业直接向服务商付费");
+  expect(details).toHaveTextContent(/阿里云百炼.*发送主题和设计要求/);expect(details).not.toHaveTextContent("企业直接向服务商付费");
   fireEvent.click(retry);
   await waitFor(()=>expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
@@ -223,7 +224,7 @@ it.each(["original","changed route","read only","permission","mode revision","di
  if(scenario==="original"){
   await waitFor(()=>expect(retry).toBeEnabled());
   expect(details).toHaveTextContent("original-image");
-  expect(details).toHaveTextContent(/OpenAI.*企业.*不扣/);
+  expect(details).toHaveTextContent(/OpenAI.*主题和设计要求/);expect(details).not.toHaveTextContent(/当前计费说明|不扣点/);
   fireEvent.click(retry);
   await waitFor(()=>expect(post).toHaveBeenCalledTimes(1));
   expect(post.mock.calls[0][1]).toEqual(original.body);

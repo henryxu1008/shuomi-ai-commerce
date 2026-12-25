@@ -50,6 +50,7 @@ it("shows generic plans to members without granting configuration writes",async(
   render(<ImageAgentPage scope={{userId:"member",organizationId:"org-a"}} organization="企业A"/>);
   await screen.findByRole("heading",{name:"通用图片模板"});
   expect(screen.getByRole("heading",{name:"通用使用场景"})).toBeVisible();
+  expect(screen.queryByText(/核对整套计划和点数|确认张数、点数/)).toBeNull();
   expect(screen.queryByRole("button",{name:/从通用.*方案新建/})).toBeNull();
 });
 

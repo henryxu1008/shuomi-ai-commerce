@@ -20,7 +20,7 @@ it("requires a readable mode revision before confirming and exposes full policy 
  const view=render(<TitleAgentConfirmation {...props} executionMode={undefined}/>);
  expect(screen.getByText("确认生成")).toBeDisabled();expect(props.onConfirm).not.toHaveBeenCalled();
  view.rerender(<TitleAgentConfirmation {...props} executionMode={{...executionMode,mode:"full_access",revision:"2"}}/>);
- expect(screen.getByText(/未经逐项人工审阅/)).toBeInTheDocument();expect(screen.getByText("确认生成")).toBeEnabled();
+ expect(screen.getByText(/未经逐项人工审阅/)).toBeInTheDocument();expect(screen.queryByText(/成员可用点数/)).toBeNull();expect(screen.getByText("确认生成")).toBeEnabled();
 });
 it("prefills exact-template Knowledge and keeps explicit opt-out cleared",async()=>{
  fixture.request.mockResolvedValueOnce({id:base,name:"默认知识",state:"ACTIVE"}).mockResolvedValueOnce({items:[{id:base,name:"默认来源",state:"ACTIVE",currentReadableRevision:{id:revision,number:3,state:"AVAILABLE"}}]});

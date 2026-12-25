@@ -110,7 +110,7 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
   {pending&&<div className="space-y-2 text-sm"><p className="break-all">原请求编号：{pending.key}</p><Button variant="outline" disabled={busy} onClick={()=>void run("read",pending.key)}>核实原请求</Button></div>}
   {result&&<section className="space-y-3" aria-label="原检查结果">
    <p className="break-all">{result.kind==="source"?"来源图":"批准素材"} {result.imageId} · 商品版本 {result.catalogVersion} · {result.width}×{result.height}</p>
-   <p>模型 {result.modelId}{result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
+   <p>模型 {result.modelId}{result.status!=="completed"&&result.actualMicropoints!==""?` · 实际 ${formatMicropoints(result.actualMicropoints)} 点`:""}</p>
    {result.status==="prepared"?result.sendAvailable?<>{previewURL?<Image src={previewURL} alt="即将发送给模型的图片" width={160} height={160} unoptimized className="max-h-40 object-contain" onLoad={()=>setLoadedPreview(previewURL)} onError={()=>setPreviewFailed(previewKey)}/>:null}
     {previewFailed===previewKey?<p role="status">无法核对这张图片，请重新核对后再发送。</p>:null}
     <Button disabled={!ready||!selectionMatches||!previewURL||loadedPreview!==previewURL||previewFailed===previewKey||busy||pending?.uncertain} onClick={()=>void run("confirm")}>发送所选图片并检查</Button></>:<p>这次准备已失效，请重新核对图片。</p>:result.status==="unknown"?<p role="status">结果尚未确认；保留原请求和原占用，仅查询原结果。</p>:result.status==="not_sent"?<p>已确认未发送，实际用量为零；原请求不会自动重试。</p>:result.status==="failed"?<p>检查未完成可展示结果；已确认用量仍按原账本结算，不自动重试。</p>:<>
@@ -118,6 +118,7 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
     {result.opinion?.observations.map((v,i)=><p key={`o${i}`}>{areas[v.area]} · {observationLabels[v.status]}：{v.reason}</p>)}
     {result.opinion?.suggestions.map((v,i)=><p key={`s${i}`}>{areas[v.area]} · {suggestionLabels[v.action]}：{v.reason}</p>)}
     {result.opinion?.unknowns.map((v,i)=><p key={`u${i}`}>{v}</p>)}
+    {result.actualMicropoints!==""?<details className="text-xs text-muted-foreground"><summary>查看原检查用量记录</summary><p>实际 {formatMicropoints(result.actualMicropoints)} 点</p></details>:null}
    </>}
   </section>}
   <section className="space-y-2" aria-label="图片检查历史"><h4 className="font-medium">图片检查历史</h4>{recent?.items.map(v=><Button key={v.requestKey} variant="outline" disabled={busy} onClick={()=>void run("read",v.requestKey)}>查看原检查 · {v.requestKey}</Button>)}{recent&&!recent.items.length&&<p className="text-sm text-muted-foreground">当前商品暂无已开始的检查。</p>}{recent?.nextCursor&&<Button variant="outline" disabled={busy} onClick={()=>{const abort=new AbortController();controller.current=abort;void analysisRequest(scope,"recent",analysisRecentSchema,{cursor:recent.nextCursor,signal:abort.signal}).then(v=>{if(active.current&&!abort.signal.aborted)setRecent({...v,items:[...recent.items,...v.items]})}).catch(()=>{if(active.current)setError("历史暂不可读，请稍后核实原请求。")})}}>更早记录</Button>}</section>
