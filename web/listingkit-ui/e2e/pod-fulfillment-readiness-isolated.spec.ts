@@ -62,3 +62,73 @@ for(const width of [1440,390]){
   expect(prohibited).toEqual([]);
  });
 }
+
+const handoffAccount="11111111-1111-4111-8111-111111111111",handoffBatch="22222222-2222-4222-8222-222222222222",handoffItem="33333333-3333-4333-8333-333333333333";
+const handoffProduct={id:"6",name:"Fixture supplier template",description:"",brand:"",categoryName:"",model:""};
+for(const {width,provider} of [{width:1440,provider:"printify"},{width:390,provider:"printkk"}] as const){
+ test("catalog reference to original own product preparation "+width+" "+provider,async({page,context,baseURL},info)=>{
+  const origin=new URL(baseURL!).origin;
+  const namespace=createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32);
+  const name="shuomi."+namespace+".session-token",value=await encode({secret,salt:name,maxAge:600,token:{accessToken:"synthetic-pod-catalog-handoff",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+  await context.addCookies([{name,value,url:origin,httpOnly:true,sameSite:"Lax"}]);
+  await page.setViewportSize({width,height:width===390?844:1000});
+  const rejected:string[]=[],supplierReads:string[]=[],ownReads:string[]=[];
+  const connection={organizationId:"org",provider,accountId:handoffAccount,revision:"1"};
+  const verified={provider,accountId:handoffAccount,revision:"1",configured:true,verified:true,verifiedAt:"2026-12-25T00:00:00Z",testState:"verified",testGeneration:"1"};
+  const disabled={provider:provider==="printify"?"printkk":"printify",accountId:"",revision:"0",configured:false,verified:false,testState:"unverified",testGeneration:"0"};
+  const factory={id:"7",name:"Fixture factory",country:"US",region:"",city:""};
+  const variantId=provider==="printify"?"21":"1234567890123456789";
+  const variant={id:variantId,name:provider==="printify"?"Black M":"Fixture raw spec",options:provider==="printify"?[{name:"color",value:"Black"},{name:"size",value:"M"}]:[],placements:provider==="printify"?[{code:"",name:"",position:"front",decorationMethod:"dtg",geometry:{width:1200,height:1400,unit:"px"}}]:[],decorationMethods:provider==="printify"?["dtg"]:[],...(provider==="printkk"?{originalPrice:{amount:"7.50",currency:""}}:{})};
+  const batch={id:handoffBatch,name:"Fixture own products",kind:"own",revision:2,count:1,supplyTransferSupported:true,createdAt:"2026-12-25T00:00:00Z"};
+  const item={id:handoffItem,batchId:handoffBatch,revision:1,createdAt:batch.createdAt,title:"Fixture independently owned finished product",source:{kind:"own",productKey:"user-owned-fixture",publicationId:handoffItem,version:"1"}};
+  const owned={item,product:{title:item.title,description:"Own product only",variants:[{source_id:"own-variant",sku:"OWN-SKU",title:"OWN",price:{currency:"USD",amount:20},stock:0}]}};
+  await page.route("**/*",route=>{
+   const req=route.request(),url=new URL(req.url()),p=url.pathname;
+   if(url.origin!==origin){rejected.push("external "+url.origin);return route.abort()}
+   if(!p.startsWith("/api/"))return route.continue();
+   if(req.method()!=="GET"){rejected.push(req.method()+" "+p);return route.abort()}
+   if(p==="/api/workbench/context")return route.fulfill({json:{user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"隔离测试企业",roles:["listingkit_admin"],permissions:["workbench.supply-market.read","workbench.collection.read","workbench.collection.manage","workbench.supply.read","workbench.supply.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":false}}]}});
+   const expectedOwner=()=>{if(req.headers()["x-expected-organization-id"]!=="org"||req.headers()["x-expected-user-id"]!=="user")rejected.push("wrong owner "+p)};
+   if(p==="/api/workbench/pod/supplier-accounts"){expectedOwner();return route.fulfill({json:[verified,disabled]})}
+   if(p==="/api/workbench/pod/supplier-catalog/list"){expectedOwner();supplierReads.push("list");return route.fulfill({json:{connection,page:1,size:10,total:1,items:[handoffProduct],keyword:"",categoryId:"",productType:""}})}
+   if(p==="/api/workbench/pod/supplier-catalog/detail"){
+    expectedOwner();const manufacture=url.searchParams.get("manufacturerId")||"";supplierReads.push("detail:"+manufacture);
+    return route.fulfill({json:{connection,product:handoffProduct,productId:"6",manufacturerId:manufacture,manufacturers:provider==="printify"?[factory]:[],variants:provider==="printkk"||manufacture==="7"?[variant]:[],variantFilter:manufacture==="7"?"available_subset":"",printGroups:provider==="printkk"?[{whole:true,areas:[{code:"1",name:"Whole",position:"",decorationMethod:""}]}]:[],missing:[]}});
+   }
+   if(p==="/api/workbench/collections/batches"){expectedOwner();ownReads.push("batches");return route.fulfill({json:{items:[batch],total:1}})}
+   if(p==="/api/workbench/collections/batches/"+handoffBatch+"/items"){expectedOwner();ownReads.push("items");return route.fulfill({json:{items:[item],total:1}})}
+   if(p==="/api/workbench/collections/items/"+handoffItem){expectedOwner();ownReads.push("item");return route.fulfill({json:owned})}
+   if(p==="/api/workbench/collections/batches/"+handoffBatch){expectedOwner();ownReads.push("batch");return route.fulfill({json:batch})}
+   if(p.startsWith("/api/workbench/pod/")||p.startsWith("/api/workbench/collections")||p.startsWith("/api/workbench/stores")||p.startsWith("/api/workbench/supply-chain")){
+    rejected.push(p);return route.abort()
+   }
+   if(p.startsWith("/api/admin/supply-market/"))return route.fulfill({status:403,json:{code:"PERMISSION_DENIED"}});
+   return route.fulfill({json:{}});
+  });
+  await page.goto("/workbench/supply/catalogs/selection");
+  await page.getByLabel("POD 供应商").selectOption(provider);await page.getByRole("button",{name:"查询货盘"}).click();await page.getByRole("button",{name:"查看详情",exact:true}).click();
+  if(provider==="printify"){await page.getByLabel("印刷工厂").selectOption("7");await page.getByRole("button",{name:"查看该工厂款式"}).click()}
+  const handoff=page.getByRole("region",{name:"POD 商品资料准备"});
+  await handoff.getByLabel("准备参考规格").selectOption(variantId);
+  await expect(handoff.getByText("库存、运费与完整采购成本：未提供")).toBeVisible();
+  await expect(handoff.getByText(/目录参考，不建立供货商品与自有成品的事实关联/)).toBeVisible();
+  if(provider==="printkk")await expect(handoff.getByText(/7.50（币种未提供）/)).toBeVisible();
+  else await expect(handoff.getByText(/1200 × 1400 px/)).toBeVisible();
+  expect(ownReads).toEqual([]);
+  await handoff.getByRole("button",{name:"选择已拥有的自有成品"}).click();
+  await handoff.getByLabel("我的数据批次").selectOption(handoffBatch);
+  await handoff.getByRole("button",{name:item.title}).click();
+  const next=handoff.getByRole("link",{name:"确认自有成品，进入草稿准备"});
+  await expect(next).toHaveAttribute("href","/workbench/data/mine/own/"+handoffItem+"/prepare");
+  const area=await handoff.boundingBox();expect(area?.x).toBeGreaterThanOrEqual(0);expect((area?.x??0)+(area?.width??width+1)).toBeLessThanOrEqual(width+1);
+  await info.attach("catalog-handoff-"+width,{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
+  await next.click();
+  await expect(page.getByRole("heading",{name:"转入并填写待补全草稿",level:1})).toBeVisible({timeout:30000});
+  await expect(page.getByText("确认来源版本")).toBeVisible({timeout:15000});
+  await expect(page.getByRole("button",{name:"确认转入并填写草稿"})).toBeEnabled({timeout:15000});
+  await expect(page.getByRole("cell",{name:"OWN-SKU",exact:true})).toBeVisible();
+  expect(ownReads.filter(v=>v==="item").length).toBeGreaterThanOrEqual(3);
+  expect(supplierReads).toEqual(provider==="printify"?["list","detail:","detail:7"]:["list","detail:"]);
+  expect(rejected).toEqual([]);
+ });
+}
