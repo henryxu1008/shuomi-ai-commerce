@@ -808,13 +808,14 @@ export async function buildWorkbenchUpstreamRequest(
         const url = new URL(request.url);
         const allowed = action === "project-plan-list" ? new Set(["after"])
           : action === "skill-authoring-list" ? new Set(["purpose", "after"])
-          : action === "conversation-read" ? new Set(["limit", "before"])
+          : action === "conversation-read" ? new Set(["limit", "before", "prepare"])
           : action === "conversation-list" ? new Set(["limit", "after", "saved", "archived"])
           : scopeOptions ? new Set(["kind", "projectId", "storeId", "after"]) : action.startsWith("schedule-")?new Set(["limit","after",...(action==="schedule-list"?["kind"]:[])]):new Set(["limit", "after", "scopeKind", "projectId", "storeId"]);
         const selected = new URLSearchParams();
         for (const [name, value] of url.searchParams) {
           if (!allowed.has(name) || selected.has(name) || !value ||
             (name === "purpose" && value !== "chat-text" && value !== "product-title") ||
+            (name === "prepare" && (value !== "send" || url.searchParams.has("before"))) ||
             (name === "limit" && (!/^[1-9][0-9]?$/.test(value) || Number(value) > 50)) ||
             (name === "after" && !(action === "conversation-list" ? /^[A-Za-z0-9_-]{32}$/.test(value) : scopeOptions || url.searchParams.has("scopeKind") ? /^[A-Za-z0-9_-]{1,512}$/.test(value) : isAcquisitionUUID(value))) ||
             ((name === "kind" || name === "scopeKind") && !(action==="schedule-list"&&name==="kind"?["product.content.localize","store.operating-daily-report"]:["all","general","project","store","unrecorded"]).includes(value)) ||

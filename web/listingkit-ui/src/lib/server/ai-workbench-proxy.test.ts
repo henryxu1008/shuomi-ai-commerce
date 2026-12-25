@@ -6,6 +6,24 @@ const scope = { cookie: "shuomi_effective_organization=org-b", "X-Expected-Organ
 
 describe("AI Workbench BFF boundary", () => {
   beforeEach(() => vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost"));
+  it("accepts only exact explicit latest-conversation send preparation", async()=>{
+    const base=["chat","conversations",id];
+    const send=(parts:string[],query:string)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/")+"?"+query,{headers:scope}),parts,"server-token","user-a");
+    const prepared=await send(base,"limit=50&prepare=send");
+    expect(prepared).not.toBeInstanceOf(Response);
+    if(!(prepared instanceof Response)){
+      expect(prepared.url).toContain("limit=50&prepare=send");
+      expect(prepared.init.cache).toBe("no-store");
+      expect(prepared.init.body).toBeUndefined();
+    }
+    const ordinary=await send(base,"limit=50");
+    expect(ordinary).not.toBeInstanceOf(Response);
+    if(!(ordinary instanceof Response))expect(ordinary.url).not.toContain("prepare=");
+    for(const query of ["prepare=", "prepare=read", "prepare=send&before=2","prepare=send&prepare=send","prepare=send&model=other","prepare=send&key="+id]){
+      expect(await send(base,query)).toBeInstanceOf(Response);
+    }
+    expect(await send([...base,"plain-replies",id],"prepare=send")).toBeInstanceOf(Response);
+  });
   it("pins the title receipt lookup to one member, one explicit shop, one original task and GET only",async()=>{
     const params="storeId="+id+"&scopeConfirmation="+"a".repeat(64)+"&connectionVersion=3";
     const base=["chat","conversations",id,"title-receipts"];

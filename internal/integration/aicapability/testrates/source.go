@@ -222,6 +222,16 @@ func (c *Catalog) Resolve(ctx context.Context, provider, model string, allow fun
 }
 
 func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
+	r, reason := c.resolveAbility(ctx, provider, model, ability, allow)
+	if reason == priceFetchBusy {
+		reason = "price-unavailable"
+	}
+	return r, reason
+}
+
+const priceFetchBusy = "price-fetch-busy"
+
+func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability string, allow func(context.Context) bool) (Observation, string) {
 	var r Observation
 	b := c.books[provider]
 	image := ability == "generation" || ability == "editing"
@@ -237,7 +247,7 @@ func (c *Catalog) ResolveAbility(ctx context.Context, provider, model, ability s
 		return old, ""
 	}
 	if !b.fetching.TryLock() {
-		return r, "price-unavailable"
+		return r, priceFetchBusy
 	}
 	defer b.fetching.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)

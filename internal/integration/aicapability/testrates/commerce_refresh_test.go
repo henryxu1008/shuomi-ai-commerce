@@ -94,3 +94,55 @@ func TestConfiguredCommerceDocumentsRefreshIsBoundedAndShared(t *testing.T) {
 	c.RefreshCommerceDocuments(t.Context(), model, allow)
 	require.EqualValues(t, 7, reads.Load())
 }
+
+func TestCommerceRefreshDifferentModelsShareFetchSlot(t *testing.T) {
+	const first, second = "gpt-5.4-mini", "gpt-other-mini"
+	var reads atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	sheet := strings.Replace(openAIStandardFixture, "| gpt-5.4-mini | $0.75 | $4.50 | $0.075 |", "| gpt-5.4-mini | $0.75 | $4.50 | $0.075 |\n| "+second+" | $0.75 | $4.50 | $0.075 |", 1)
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		if reads.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		if r.URL.String() == openAIURL {
+			return publicReply(sheet), nil
+		}
+		switch r.URL.String() {
+		case "https://developers.openai.com/api/docs/models/" + first + ".md":
+			return publicReply(modelCapacityFixture()), nil
+		case "https://developers.openai.com/api/docs/models/" + second + ".md":
+			return publicReply(strings.ReplaceAll(modelCapacityFixture(), first, second)), nil
+		default:
+			t.Errorf("unexpected official document %s", r.URL)
+			return nil, errors.New("unexpected document")
+		}
+	}))
+	allowed := func(context.Context) bool { return true }
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); c.RefreshCommerceDocuments(t.Context(), first, allowed) }()
+	<-entered
+	// A short deadline while the other model owns the slot is merely local
+	// contention. It must not leave the absent model on a 30s cooldown.
+	short, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	c.RefreshCommerceDocuments(short, second, allowed)
+	cancel()
+	require.EqualValues(t, 1, reads.Load())
+	waiting := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var once sync.Once
+		c.RefreshCommerceDocuments(t.Context(), second, func(context.Context) bool {
+			once.Do(func() { close(waiting) })
+			return true
+		})
+	}()
+	<-waiting
+	close(release)
+	wg.Wait()
+	require.EqualValues(t, 4, reads.Load())
+	_, ok := c.Current("openai", second, time.Now())
+	require.True(t, ok, "different model fetched rather than incorrectly backed off")
+}

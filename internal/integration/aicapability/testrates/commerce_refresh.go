@@ -19,6 +19,8 @@ func (c *Catalog) RefreshCommerceDocuments(ctx context.Context, model string, al
 	if c == nil || ctx == nil || ctx.Err() != nil || !ai.ValidRegisteredPlatformTextModel(model) || allow == nil || !allow(ctx) {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
 	b := c.books["openai"]
 	if b == nil {
 		return
@@ -50,11 +52,22 @@ func (c *Catalog) RefreshCommerceDocuments(ctx context.Context, model string, al
 	done := make(chan struct{})
 	b.commerceRefresh[model] = commerceDocumentRefresh{done: done}
 	b.mu.Unlock()
-	_, reason := c.Resolve(ctx, "openai", model, allow)
+	_, reason := c.resolveAbility(ctx, "openai", model, "", allow)
+	// Different models share the existing supplier fetch slot. Local
+	// contention is not an upstream failure and must not impose cooldown.
+	for reason == priceFetchBusy && ctx.Err() == nil {
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-timer.C:
+			_, reason = c.resolveAbility(ctx, "openai", model, "", allow)
+		case <-ctx.Done():
+			timer.Stop()
+		}
+	}
 	b.mu.Lock()
 	// Revocation/caller cancellation says nothing about the public source and
 	// must not cause a different authorized tenant to back off.
-	if reason == "account-changed" || ctx.Err() == context.Canceled {
+	if reason == "account-changed" || reason == priceFetchBusy || ctx.Err() == context.Canceled {
 		delete(b.commerceRefresh, model)
 	} else {
 		b.commerceRefresh[model] = commerceDocumentRefresh{until: c.now().Add(30 * time.Second)}
