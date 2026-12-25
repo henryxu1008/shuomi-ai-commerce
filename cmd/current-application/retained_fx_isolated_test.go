@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -33,5 +34,12 @@ func TestIsolatedFXArtifactIsNonServingAndStrict(t *testing.T) {
 		if tc.ok != (e == nil) {
 			t.Fatalf("strict frame: %v", e)
 		}
+	}
+}
+
+func TestIsolatedFXFailureReportsOnlySafeStage(t *testing.T) {
+	e := isolatedFXFailure(errors.New("private-credential-value"))
+	if !errors.Is(e, errIsolatedFX) || !strings.Contains(e.Error(), "stage=owner-prerequisite-or-unclassified") || strings.Contains(e.Error(), "private-credential-value") {
+		t.Fatal("isolated artifact exposed unclassified error data")
 	}
 }

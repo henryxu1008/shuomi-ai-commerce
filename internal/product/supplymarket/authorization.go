@@ -25,7 +25,7 @@ func (a *ContextAuthorizer) Authorize(ctx context.Context, permission string) (c
 	if ctx == nil || ctx.Err() != nil || a == nil || a.live == nil || a.permissions == nil {
 		return collection.Scope{}, ErrForbidden
 	}
-	if permission != PermissionRead && permission != PermissionSelect && permission != PermissionApply && permission != PermissionDesign && permission != collection.PermissionManage && permission != collection.PermissionRead {
+	if permission != PermissionRead && permission != PermissionSelect && permission != PermissionApply && permission != PermissionDesign && permission != collection.PermissionManage && permission != collection.PermissionRead && permission != authz.PermissionWorkbenchSourceAccountManage {
 		return collection.Scope{}, ErrForbidden
 	}
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)

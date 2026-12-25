@@ -25,5 +25,5 @@ it("redirects the retired standalone application to the catalog when the market 
 });
 it.each([[false,false],[true,false],[false,true],[true,true]])("passes actual configured capabilities to selection (%s / %s)",async(acquisition,sds)=>{
   process.env.LISTINGKIT_SUPPLY_MARKET_ENABLED="true"; process.env.LISTINGKIT_SDS_POD_ENABLED=String(sds);gates.acquisition.mockReturnValue(acquisition);
-  const element=await SelectionPage();expect(element.props).toEqual({view:"selection",acquisitionAvailable:acquisition,sdsAvailable:sds});
+  const element=await SelectionPage();expect(element.props).toEqual({view:"selection",acquisitionAvailable:acquisition,sdsAvailable:sds,supplierCatalogAvailable:true});
 });

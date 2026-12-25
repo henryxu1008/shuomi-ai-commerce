@@ -12,6 +12,7 @@ import (
 
 func main() {
 	manifest := flag.String("config", "", "absolute private initialization manifest path")
+	podCatalog := flag.Bool("enable-pod-catalog", false, "explicitly add the POD supplier binding table and exact grants to existing Product database")
 	confirmed := flag.String("confirm-empty-database", "", "exact pre-created empty database name")
 	feature := flag.Bool("enable-acquisition-plans", false, "explicitly add current acquisition-plan and preparation tables; preserve existing Product facts")
 	walmartDrafts := flag.Bool("enable-walmart-reuse-drafts", false, "explicitly install Walmart text reuse draft storage on the confirmed Product database")
@@ -34,7 +35,7 @@ func main() {
 	var err error
 	var shopifyInstalled bool
 	features := 0
-	for _, enabled := range []bool{*feature, *walmartDrafts, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment, *retained, *inspect} {
+	for _, enabled := range []bool{*feature, *walmartDrafts, *adoptedDrafts, *completion, *supply, *delivery, *shopifyChannel, *sheinTrial, *assessment, *priceAlignment, *retained, *inspect, *podCatalog} {
 		if enabled {
 			features++
 		}
@@ -55,6 +56,8 @@ func main() {
 				fmt.Println("Retained research schema:", state)
 				return
 			}
+		} else if *podCatalog {
+			err = productsourcing.EnablePODCatalog(ctx, *manifest, *featureDatabase)
 		} else if *priceAlignment {
 			err = productsourcing.AlignAcquisitionPriceSnapshot(ctx, *manifest, *featureDatabase)
 		} else if *assessment {
