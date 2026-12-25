@@ -38,6 +38,71 @@ type retainedFXReader interface {
 
 var errRetainedVisibilityLag = errors.New("original completed FX run not yet reflected in visibility")
 
+// Fixed diagnostic phases describe where an isolated attempt refused to
+// certify success. They grant no retry/continuation and contain no error data.
+type retainedFXStage uint8
+
+const (
+	retainedFXUnclassified retainedFXStage = iota
+	retainedFXSettledDescribe
+	retainedFXSettledHistory
+	retainedFXSettledQuery
+	retainedFXSettledCheck
+	retainedFXHistoryRecheck
+	retainedFXPostStopQueue
+	retainedFXFinalPrice
+)
+
+func (s retainedFXStage) code() string {
+	switch s {
+	case retainedFXSettledDescribe:
+		return "settled-describe"
+	case retainedFXSettledHistory:
+		return "settled-history"
+	case retainedFXSettledQuery:
+		return "settled-query"
+	case retainedFXSettledCheck:
+		return "settled-check"
+	case retainedFXHistoryRecheck:
+		return "history-recheck"
+	case retainedFXPostStopQueue:
+		return "post-stop-queue"
+	case retainedFXFinalPrice:
+		return "final-price"
+	default:
+		return "owner-prerequisite-or-unclassified"
+	}
+}
+
+type retainedFXStageError struct {
+	stage retainedFXStage
+	cause error
+}
+
+func (e *retainedFXStageError) Error() string { return e.stage.code() }
+func (e *retainedFXStageError) Unwrap() error { return e.cause }
+
+func markRetainedFXStage(stage retainedFXStage, err error) error {
+	if err == nil {
+		return nil
+	}
+	var specific *retainedFXStageError
+	if errors.As(err, &specific) && specific != nil {
+		stage = specific.stage
+	}
+	return &retainedFXStageError{stage: stage, cause: err}
+}
+
+// RetainedFXFailureStage returns only a fixed phase, never a raw cause. An
+// unclassified error still means UNKNOWN and is not safe to retry.
+func RetainedFXFailureStage(err error) string {
+	var specific *retainedFXStageError
+	if errors.As(err, &specific) && specific != nil {
+		return specific.stage.code()
+	}
+	return retainedFXUnclassified.code()
+}
+
 func (t RetainedFXTask) isolatedQueues(ctx context.Context, c retainedFXReader, before bool) error {
 	schedules, e := c.ListSchedules(ctx, &svc.ListSchedulesRequest{Namespace: t.Namespace, MaximumPageSize: 2})
 	if e != nil || len(schedules.GetNextPageToken()) != 0 || len(schedules.GetSchedules()) != 1 || schedules.GetSchedules()[0].GetScheduleId() != ScheduleID {
@@ -183,13 +248,13 @@ func (r retainedExecution) run(ctx context.Context) error {
 		}
 		length, err := r.checkSettled(ctx, o)
 		if err != nil {
-			return err
+			return markRetainedFXStage(retainedFXSettledCheck, err)
 		}
 		if length > 0 {
 			unchanged := func() error {
 				now, e := r.deliveryLength(ctx, o)
 				if e != nil || length != now {
-					return ErrControlUnknown
+					return markRetainedFXStage(retainedFXHistoryRecheck, ErrControlUnknown)
 				}
 				return nil
 			}
@@ -203,11 +268,11 @@ func (r retainedExecution) run(ctx context.Context) error {
 					return unchanged()
 				}
 				if !errors.Is(err, errRetainedVisibilityLag) {
-					return err
+					return markRetainedFXStage(retainedFXPostStopQueue, err)
 				}
 				select {
 				case <-ctx.Done():
-					return ErrControlUnknown
+					return markRetainedFXStage(retainedFXPostStopQueue, ErrControlUnknown)
 				case <-t.C:
 				}
 			}
@@ -259,16 +324,16 @@ func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.Pl
 			d, e := api.DescribeWorkflowExecution(ctx, &svc.DescribeWorkflowExecutionRequest{Namespace: task.Namespace, Execution: &common.WorkflowExecution{WorkflowId: task.TickID, RunId: task.TickRun}})
 			i := d.GetWorkflowExecutionInfo()
 			if e != nil || !sameFXRun(i.GetExecution(), task.TickID, task.TickRun) || i.GetType().GetName() != TickWorkflowName || len(d.GetPendingActivities()) != 0 || len(d.GetPendingChildren()) != 0 || len(d.GetCallbacks()) != 0 || len(d.GetPendingNexusOperations()) != 0 || d.GetPendingWorkflowTask().GetAttempt() > 1 {
-				return 0, ErrControlUnknown
+				return 0, markRetainedFXStage(retainedFXSettledDescribe, ErrControlUnknown)
 			}
 			coord, e := api.DescribeWorkflowExecution(ctx, &svc.DescribeWorkflowExecutionRequest{Namespace: task.Namespace, Execution: &common.WorkflowExecution{WorkflowId: CoordinatorID, RunId: task.CoordinatorRun}})
 			ci := coord.GetWorkflowExecutionInfo()
 			if e != nil || !sameFXRun(ci.GetExecution(), CoordinatorID, task.CoordinatorRun) || ci.GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING || len(coord.GetPendingChildren()) != 0 || len(coord.GetCallbacks()) != 0 || len(coord.GetPendingNexusOperations()) != 0 || coord.GetPendingWorkflowTask().GetAttempt() > 1 {
-				return 0, ErrControlUnknown
+				return 0, markRetainedFXStage(retainedFXSettledDescribe, ErrControlUnknown)
 			}
 			for _, a := range coord.GetPendingActivities() {
 				if a.GetActivityType().GetName() != FetchActivity || a.GetAttempt() != 1 {
-					return 0, ErrControlUnknown
+					return 0, markRetainedFXStage(retainedFXSettledDescribe, ErrControlUnknown)
 				}
 			}
 			switch i.GetStatus() {
@@ -276,26 +341,26 @@ func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.Pl
 				return 0, nil
 			case enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
 			default:
-				return 0, ErrControlUnknown
+				return 0, markRetainedFXStage(retainedFXSettledDescribe, ErrControlUnknown)
 			}
 			if coord.GetPendingWorkflowTask() != nil || len(coord.GetPendingActivities()) != 0 || ci.GetHistoryLength() <= o.coordinatorEvents {
 				return 0, nil
 			}
 			knownLength, e := o.deliveryLength(ctx, api)
 			if e != nil {
-				return 0, e
+				return 0, markRetainedFXStage(retainedFXSettledHistory, e)
 			}
 			q, e := c.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: CoordinatorID, RunID: task.CoordinatorRun, QueryType: "status", QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
 			var status StatusSnapshot
 			if e != nil || q == nil || q.QueryRejected != nil || q.QueryResult == nil || q.QueryResult.Get(&status) != nil || status.StopRequested {
-				return 0, ErrControlUnknown
+				return 0, markRetainedFXStage(retainedFXSettledQuery, ErrControlUnknown)
 			}
 			// A publication or ambiguous outcome is not passive recovery under
 			// network isolation. Never certify these as a successful dry run.
 			switch status.State {
 			case "SOURCE_UNAVAILABLE":
 			default:
-				return 0, errors.New("retained FX coordinator has not reached a known passive state")
+				return 0, markRetainedFXStage(retainedFXSettledQuery, errors.New("retained FX coordinator has not reached a known passive state"))
 			}
 			return knownLength, nil
 		},
@@ -305,7 +370,7 @@ func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.Pl
 	}
 	after, err := prices.Current(ctx)
 	if err != nil || before.ID != after.ID || before.Fingerprint != after.Fingerprint {
-		return ErrControlUnknown
+		return markRetainedFXStage(retainedFXFinalPrice, ErrControlUnknown)
 	}
 	return nil
 }
