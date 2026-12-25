@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	strict "sigs.k8s.io/json"
 )
 
 //go:embed schema.sql
@@ -238,4 +240,54 @@ func decode(row runRow) (agent.Record, error) {
 		return agent.Record{}, agent.ErrUnavailable
 	}
 	return record, nil
+}
+
+// RetainedMessageGoalRun is the existing persisted row envelope, projected by
+// the startup guard under its read-only snapshot. No run claim is made here.
+type RetainedMessageGoalRun runRow
+
+// RetainsUnknownInvocation verifies that the original native owner cannot
+// resume this unknown model call. Prior known, effect-free model observations
+// must match actual settled ledger facts; tool history remains unadmitted.
+func (row RetainedMessageGoalRun) RetainsUnknownInvocation(member, trace, invocation, promptVersion string, started time.Time, upperTokens int64, earlier map[string]int64) bool {
+	var typed agent.Record
+	if len(row.Payload) > agent.MaxStateBytes {
+		return false
+	}
+	errs, err := strict.UnmarshalStrict(row.Payload, &typed)
+	if err != nil || len(errs) != 0 {
+		return false
+	}
+	record, err := decode(runRow(row))
+	if err != nil {
+		return false
+	}
+	st := record.State
+	if st.Phase != agent.Stopped || st.StopReason != agent.StopModelUnknown || len(record.Checkpoint) != 0 || st.Request.RuntimeVersion != agent.RuntimeADKV2 ||
+		st.Request.Binding.ContextKind != agent.MessageGoalContextKind || st.Request.Key != st.Request.Binding.ContextID || st.Request.PromptVersion != promptVersion ||
+		(st.Request.PolicyVersion != "commerce-goal-v1" && st.Request.PolicyVersion != goalresult.LongReplyPolicy) ||
+		st.Request.Binding.MessageGoal.MemberID != member || !agent.ValidID(member) || st.TraceID != trace || st.PendingInvocationID != invocation || !agent.ValidID(invocation) ||
+		st.RejectedPayload != nil || len(st.Unresolved) != 0 || st.Validation != nil && st.Validation.Valid || !agent.ValidMessageGoalText(st.Request.GoalSummary) ||
+		started.Before(st.StartedAt.Truncate(time.Microsecond)) || started.After(st.Deadline) || upperTokens <= 0 || st.Usage.CostMicros != 0 || st.Usage.Tokens < upperTokens ||
+		len(st.History) == 0 || len(st.History) != st.Usage.ModelCalls || len(earlier) != len(st.History)-1 || st.Usage.ModelCalls > st.Request.Limits.ModelCalls || st.Usage.Steps > st.Request.Limits.Steps || st.Usage.Tokens > st.Request.Limits.Tokens {
+		return false
+	}
+	remaining, previousStep := st.Usage.Tokens-upperTokens, 0
+	for i, o := range st.History {
+		if o.Step <= previousStep || o.CallID != agent.StepCallID(st.RunID, o.Step) || o.InvocationID != o.CallID || o.Tool.ID != "" || o.Tool.Version != "" ||
+			o.NotDispatched || o.AuditStatus != "" || o.ObservationInput != nil || o.ProviderToolCallID != "" || len(o.Output) != 0 {
+			return false
+		}
+		previousStep = o.Step
+		if i == len(st.History)-1 {
+			return o.CallID == invocation && o.Step == st.Usage.Steps && o.ObservedUsage == nil && remaining == 0
+		}
+		u := o.ObservedUsage
+		tokens, ok := earlier[o.CallID]
+		if !ok || u == nil || !u.Known || !u.UsageOnly || u.Currency != "" || u.CostMicros != 0 || u.Tokens <= 0 || tokens != u.Tokens || tokens > remaining {
+			return false
+		}
+		remaining -= tokens
+	}
+	return false
 }
