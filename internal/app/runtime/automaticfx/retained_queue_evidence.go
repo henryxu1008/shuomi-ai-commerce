@@ -144,6 +144,7 @@ func (p *RetainedFXQueueEvidence) matches(ctx context.Context, c retainedFXReade
 	}
 	seen := map[int64]bool{}
 	ids := map[string]bool{}
+	var liveTick, expired RetainedFXQueueRow
 	for _, row := range p.Rows {
 		key := row.Type + " " + row.Partition
 		digest, err := hex.DecodeString(row.SHA256)
@@ -162,12 +163,14 @@ func (p *RetainedFXQueueEvidence) matches(ctx context.Context, c retainedFXReade
 				return false
 			}
 			event = 0
+			liveTick = row
 		case row.WorkflowID == CoordinatorID && row.RunID == t.CoordinatorRun && row.Scheduled == old.GetEventId():
 			expiry, err := time.Parse(time.RFC3339Nano, row.Expiry)
 			if err != nil || row.HasVersionDirective || row.Directive != "absent" || created.Before(old.GetEventTime().AsTime()) || expiry.Sub(created) != 5*time.Second || expiry.Before(miss.GetEventTime().AsTime()) || !expiry.Before(time.Now()) {
 				return false
 			}
 			event = 1
+			expired = row
 		case row.WorkflowID == CoordinatorID && row.RunID == t.CoordinatorRun && row.Scheduled == replacement.GetEventId():
 			if row.Expiry != "" || row.HasVersionDirective || row.Directive != "absent" || created.Before(replacement.GetEventTime().AsTime()) {
 				return false
@@ -186,5 +189,7 @@ func (p *RetainedFXQueueEvidence) matches(ctx context.Context, c retainedFXReade
 			return false
 		}
 	}
-	return len(seen) == 3
+	// The earlier live Tick prevents the same partition from acknowledging
+	// and deleting the subsequently expired sticky row before the worker runs.
+	return len(seen) == 3 && liveTick.Partition == expired.Partition && liveTick.ID < expired.ID
 }

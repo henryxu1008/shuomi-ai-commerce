@@ -167,13 +167,17 @@ func (t RetainedFXTask) isolatedQueues(ctx context.Context, c retainedFXReader, 
 				max = 2
 			}
 		}
-		if count := q.GetStats().GetApproximateBacklogCount(); count != max {
-			// Temporal's approximate count can include the one original expired sticky task.
-			// Only complete locked AdminService evidence for the exact old events qualifies.
-			if !(before && kind == enums.TASK_QUEUE_TYPE_WORKFLOW && max == 2 && count == 3 && evidence.matches(ctx, c, t)) {
+		count := q.GetStats().GetApproximateBacklogCount()
+		if before && kind == enums.TASK_QUEUE_TYPE_WORKFLOW && evidence != nil {
+			// An explicit original expired-task receipt must still match the
+			// live three-row queue. Never silently fall back on stale evidence.
+			if max != 2 || count != 3 || !evidence.matches(ctx, c, t) {
 				return ErrControlUnknown
 			}
 			max = count
+		}
+		if count != max {
+			return ErrControlUnknown
 		}
 		for _, stat := range q.GetStatsByPriorityKey() {
 			if stat == nil || stat.ApproximateBacklogCount < 0 || stat.ApproximateBacklogCount > max {

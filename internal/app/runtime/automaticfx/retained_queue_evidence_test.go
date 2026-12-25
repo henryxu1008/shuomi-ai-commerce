@@ -74,7 +74,7 @@ func expiredQueueProof(t *testing.T) (expiredQueueFixture, RetainedFXTask, *Reta
 	return expiredQueueFixture{queuesFixture{f, ""}}, RetainedFXTask{fixtureNS, fixtureTickID, fixtureTickRun, fixtureCoordRun, pin}, a
 }
 func TestOnlyOriginalExpiredTaskMayExplainThirdQueueRow(t *testing.T) {
-	for _, tc := range []string{"ok", "missing", "wrong version", "wrong namespace", "unknown versions", "fair", "partial page", "extra activity", "missing partition", "other run", "extra task", "wrong event", "duplicate task", "wrong digest", "missing expiry", "future expiry", "wrong ttl", "wrong directive", "unexpected assigned owner", "started timeout", "other timeout", "wrong replacement", "other poller", "single live gate", "after stop"} {
+	for _, tc := range []string{"ok", "missing", "wrong version", "wrong namespace", "unknown versions", "fair", "partial page", "extra activity", "missing partition", "other run", "extra task", "wrong event", "duplicate task", "swapped physical IDs", "different expired partition", "stale evidence count two", "wrong digest", "missing expiry", "future expiry", "wrong ttl", "wrong directive", "unexpected assigned owner", "started timeout", "other timeout", "wrong replacement", "other poller", "single live gate", "after stop"} {
 		t.Run(tc, func(t *testing.T) {
 			f, task, a := expiredQueueProof(t)
 			before := true
@@ -104,6 +104,17 @@ func TestOnlyOriginalExpiredTaskMayExplainThirdQueueRow(t *testing.T) {
 				a.Rows[1].Scheduled++
 			case "duplicate task":
 				a.Rows[1].ID = a.Rows[0].ID
+			case "swapped physical IDs":
+				a.Rows[0].ID, a.Rows[1].ID = a.Rows[1].ID, a.Rows[0].ID
+			case "different expired partition":
+				a.Rows[1].Partition = retainedPartitionName(3)
+				a.Partitions[1].Rows, a.Partitions[1].Backlog = 1, 1
+				a.Partitions[3].Rows, a.Partitions[3].Backlog = 1, 1
+			case "stale evidence count two":
+				if err := task.isolatedQueues(context.Background(), f.queuesFixture, true, a); err == nil {
+					t.Fatal("explicit stale evidence must not take ordinary two-task path")
+				}
+				return
 			case "wrong digest":
 				a.Rows[1].SHA256 = "not a digest"
 			case "missing expiry":

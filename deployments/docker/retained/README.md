@@ -70,6 +70,8 @@ python -B tests/acceptance/retained/cold.py --context <local-context> --engine-t
 4. 子程序独立读取真实历史和原发布回执，使用原 worker（2 个工作流、4 个活动）。允许原取汇率请求在物理断网下自然失败；不创建新汇率。必须原 Tick 正常完成、信号抵达同一 Coordinator、回到已知等待状态，无新准备/发布/查单，原价格版本不变。
 5. `require_helper_exited_and_exclusive` 核实 worker 退出后，`check_original_full_idle` 再执行**原入口完整** `-check`。成功仅说明此隔离副本可恢复；不启动应用、不安装镜像、不修改计划，也不据此直接切换生产。
 
+Temporal 1.31.2 的原 sticky 任务已超时却仍被近似积压统计计入时，仅允许上述双任务隔离恢复使用 `QueueEvidence`。私有适配器必须在原锁内用官方只读 `GetTaskQueueTasks` 和分区检查完整枚举原队列，并通过 `read_original_expired_fx_queue` 在启动前、nonce 确认时分别实时重读同一结构化证据；缺页、其他版本/分区/活动或证据变化均拒绝。只接受原 Tick、原 Coordinator 当前任务和同一 Coordinator 已超时的上一条任务，非普通启动旁路；后置原队列归零、SQL、历史及完整原门禁仍需通过。
+
 离线单测不等于旧数据恢复成功。副本演练和正式切换需要分别验收。
 
 ## 原数据迁入新栈：先核离线清单
