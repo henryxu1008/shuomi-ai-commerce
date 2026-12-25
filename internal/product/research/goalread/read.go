@@ -30,9 +30,22 @@ func (g *Gateway) read(ctx context.Context, t commercetool.ToolRef, b agent.Bind
 		}
 	}
 	var e error
+	if q.IncludeSavedQueries && (t != DiscoverRef() || b.MessageGoal.ProjectID != "" || g.savedQueries == nil) {
+		return nil, agent.ErrInvalid
+	}
 	switch t {
 	case DiscoverRef():
 		e = g.discover(ctx, b, s, &o)
+		if e == nil && q.IncludeSavedQueries && o.Status == "NO_VISIBLE_PROJECTS" && len(o.Rows) == 0 && !o.Incomplete {
+			inventory, err := g.savedQueries.ReadSavedQueries(ctx, s)
+			if err != nil {
+				return nil, err
+			}
+			if !inventory.valid() {
+				return nil, agent.ErrInvalid
+			}
+			o.Proof.SavedQueries = &inventory
+		}
 	case SamplesRef():
 		e = g.samples(ctx, s, q, &o)
 	case InspectRef():

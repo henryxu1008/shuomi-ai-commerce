@@ -20,23 +20,25 @@ import (
 )
 
 type request struct {
-	Conversation string   `json:"conversation"`
-	Message      string   `json:"message"`
-	Member       string   `json:"member"`
-	BoundProject string   `json:"boundProject,omitempty"`
-	Parent       string   `json:"parent,omitempty"`
-	Refs         []string `json:"refs,omitempty"`
-	PriorDigest  string   `json:"priorDigest,omitempty"`
-	Project      string   `json:"project,omitempty"`
-	After        string   `json:"after,omitempty"`
-	Pins         []pin    `json:"pins,omitempty"`
+	Conversation        string   `json:"conversation"`
+	Message             string   `json:"message"`
+	Member              string   `json:"member"`
+	BoundProject        string   `json:"boundProject,omitempty"`
+	Parent              string   `json:"parent,omitempty"`
+	Refs                []string `json:"refs,omitempty"`
+	PriorDigest         string   `json:"priorDigest,omitempty"`
+	Project             string   `json:"project,omitempty"`
+	After               string   `json:"after,omitempty"`
+	Pins                []pin    `json:"pins,omitempty"`
+	IncludeSavedQueries bool     `json:"includeSavedQueries,omitempty"`
 }
 type Gateway struct {
-	projects  ProjectReader
-	research  ResearchReader
-	inspector Inspector
-	bound     *commercetool.BoundToolSet
-	deps      commercetool.InvocationDependencies
+	projects     ProjectReader
+	research     ResearchReader
+	inspector    Inspector
+	bound        *commercetool.BoundToolSet
+	deps         commercetool.InvocationDependencies
+	savedQueries SavedQueryReader
 }
 
 func Definitions() []commercetool.Definition {
@@ -64,11 +66,14 @@ func Definitions() []commercetool.Definition {
 // BoundDefinitions returns only the tools admitted by this gateway’s registry.
 func (g *Gateway) BoundDefinitions() []commercetool.Definition { return g.bound.Definitions() }
 
-func New(p ProjectReader, r ResearchReader, i Inspector, def commercetool.AgentDefinition, deps commercetool.InvocationDependencies) (*Gateway, error) {
-	if p == nil || r == nil || i == nil {
+func New(p ProjectReader, r ResearchReader, i Inspector, def commercetool.AgentDefinition, deps commercetool.InvocationDependencies, saved ...SavedQueryReader) (*Gateway, error) {
+	if p == nil || r == nil || i == nil || len(saved) > 1 {
 		return nil, agent.ErrUnavailable
 	}
 	g := &Gateway{projects: p, research: r, inspector: i, deps: deps}
+	if len(saved) == 1 {
+		g.savedQueries = saved[0]
+	}
 	var ts []commercetool.Tool
 	for _, d := range Definitions() {
 		ts = append(ts, commercetool.Tool{Definition: d, Executor: g})
@@ -99,6 +104,17 @@ func (g *Gateway) Invoke(ctx context.Context, ref commercetool.ToolRef, m commer
 		return commercetool.Result{}, guard(agent.ErrInvalid)
 	}
 	return g.invoke(ctx, ref, m, input(b))
+}
+
+// InvokeLocalDiscovery extends only the server-selected native local read.
+// The model still selects the original root tool without parameters.
+func (g *Gateway) InvokeLocalDiscovery(ctx context.Context, ref commercetool.ToolRef, m commercetool.CallMetadata, b agent.Binding) (commercetool.Result, error) {
+	if !b.Valid() || b.ContextKind != agent.MessageGoalContextKind || ref != DiscoverRef() {
+		return commercetool.Result{}, guard(agent.ErrInvalid)
+	}
+	q := input(b)
+	q.IncludeSavedQueries = g.savedQueries != nil && b.MessageGoal.ProjectID == ""
+	return g.invoke(ctx, ref, m, q)
 }
 func resolve(ref commercetool.ToolRef, b agent.Binding, s collection.Scope, obs agent.Observation, in agent.ObservationInput) (request, error) {
 	q := input(b)
@@ -253,6 +269,9 @@ func (g *Gateway) verify(ctx context.Context, b agent.Binding, obs []agent.Obser
 			return e
 		}
 		q := input(b)
+		if item.Tool == DiscoverRef() && saved.Proof.SavedQueries != nil {
+			q.IncludeSavedQueries = true
+		}
 		if item.Tool != DiscoverRef() {
 			prev, ok := prior[saved.Proof.Parent]
 			if !ok {

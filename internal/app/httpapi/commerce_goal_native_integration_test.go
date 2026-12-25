@@ -210,6 +210,10 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NotContains(t, body.Input, "29.99")
 				require.NotContains(t, body.Input, "24.99")
 				require.NotContains(t, body.Input, project.ID)
+				for _, private := range []string{"private-saved-query-fixture", "private-job-original-fixture", "private-old-member-query", "private-other-org-query", "fixture.invalid/query", "fixture-tab", strings.Repeat("测", 180)} {
+					require.NotContains(t, body.Input, private)
+					require.NotContains(t, body.Instructions, private)
+				}
 				require.NotContains(t, body.Input, "inspectionDigest")
 				require.NotContains(t, body.Input, "适用于当前候选的经营评估")
 				switch req.URL.Path {
@@ -1532,6 +1536,110 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.GreaterOrEqual(t, code, 400)
 				require.Equal(t, stableCount, countOwn())
 			}
+			// With no active project, the same explicit Discover intent may
+			// show recent terminal original queries locally, never to the model.
+			// The earlier saved-but-running jobs and other memberships are not
+			// eligible, even though their originals exist in the owner DB.
+			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(),
+				pc.Command{Operation: "archive", ID: project.ID, Expected: project.Revision}, nil)
+			require.NoError(t, err)
+			now := time.Now().UTC()
+			saved := owner.saveTerminalQuery(t, owner.access.scope, "private-saved-query-fixture", "123456789",
+				goalStorageSample("B000923456", "private-job-original-fixture", "1 piece", 99.99, now))
+			other := owner.access.scope
+			other.MemberID = "old-member-B-admin"
+			owner.saveTerminalQuery(t, other, "private-old-member-query", "",
+				goalStorageSample("B000923457", "private member original", "1 piece", 19.99, now))
+			other.OrganizationID, other.MemberID = "A", "member-A-admin"
+			owner.saveTerminalQuery(t, other, "private-other-org-query", "",
+				goalStorageSample("B000923458", "private org original", "1 piece", 39.99, now))
+			// A valid owner query may not be safe to display. Preserve long
+			// Unicode text exactly, skip unsafe labels without hiding the
+			// other current originals, and mark the list incomplete.
+			longKeyword := strings.Repeat("测", 180)
+			owner.saveTerminalQuery(t, owner.access.scope, longKeyword, "",
+				goalStorageSample("B000923459", "private unicode original", "1 piece", 29.99, now))
+			owner.saveTerminalQuery(t, owner.access.scope, "https://fixture.invalid/query", "",
+				goalStorageSample("B000923460", "private URL original", "1 piece", 29.99, now))
+			owner.saveTerminalQuery(t, owner.access.scope, "fixture-tab\tkeyword", "",
+				goalStorageSample("B000923461", "private tab original", "1 piece", 29.99, now))
+			var beforeJobs int64
+			require.NoError(t, owner.db.Table("data_acquisition_jobs").Count(&beforeJobs).Error)
+			f.grants.chatOnly.Store(false)
+			owner.access.denied = false
+			for _, mode := range []*atomic.Bool{&localSample, &localCompare, &ownPrepare, &ownMulti, &ownPartial, &ownNoSKU, &ownCrossFacts, &ownNumericGroup, &ownWideQuote, &ownCroppedQuote} {
+				mode.Store(false)
+			}
+			localTool.Store(true)
+			open = workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+			code, raw, err = acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), open)
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &c))
+			base = workbenchChatBase + "/" + c.Conversation.ID
+			direct := readView("?prepare=send")
+			require.NotNil(t, direct.Offer)
+			newBody, err := json.Marshal(map[string]string{"content": "native test question - find market opportunities", "plainReply": aiworkbench.PlainReplyVersion,
+				"commerceGoalRouteRevision": direct.Offer.RouteRevision})
+			require.NoError(t, err)
+			reuseKey := uuid.NewString()
+			countBefore, createBefore := count.Load(), create.Load()
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", reuseKey, string(newBody))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var reuseReceipt goalReceipt
+			require.NoError(t, json.Unmarshal(raw, &reuseReceipt))
+			require.Equal(t, string(aiworkbench.PlanningComplete), reuseReceipt.State, string(raw))
+			reuseRecord, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, reuseReceipt.UserMessageID, reuseReceipt.UserMessageID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.EqualValues(t, 1, reuseRecord.State.Usage.ModelCalls)
+			require.Len(t, reuseRecord.State.History, 2)
+			require.Equal(t, goalread.DiscoverRef(), reuseRecord.State.History[1].Tool)
+			require.Equal(t, agent.StopReason("message_goal_local_only"), reuseRecord.State.StopReason)
+			var beforeJobsAudit int64
+			require.NoError(t, run.Table("product_agent_tool_calls").Where("run_id = ?", reuseRecord.State.RunID).Count(&beforeJobsAudit).Error)
+			require.EqualValues(t, 1, beforeJobsAudit)
+			reads := keys.reads.Load()
+			readSaved := func(want bool) {
+				code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+				require.NoError(t, err)
+				require.Equal(t, 200, code, string(raw))
+				if want {
+					require.Contains(t, string(raw), "private-saved-query-fixture")
+					require.Contains(t, string(raw), "类目过滤 123456789")
+					require.Contains(t, string(raw), longKeyword)
+					require.Contains(t, string(raw), "尚未查全")
+					require.Contains(t, string(raw), "不代表与本次关键词匹配")
+				} else {
+					require.NotContains(t, string(raw), "private-saved-query-fixture")
+				}
+				for _, private := range []string{"private-job-original-fixture", "private-old-member-query", "private-other-org-query", "under sink organizer", "fixture.invalid/query", "fixture-tab", saved.ID, saved.BatchID} {
+					require.NotContains(t, string(raw), private)
+				}
+			}
+			readSaved(true)
+			owner.access.denied = true
+			readSaved(false)
+			owner.access.denied = false
+			readSaved(true)
+			batch, err := owner.products.ReadBatch(owner.actor, saved.BatchID)
+			require.NoError(t, err)
+			_, err = owner.products.Mutate(owner.actor, uuid.NewString(), collection.Mutation{Action: "archive_batch", BatchID: batch.ID, ExpectedRevision: batch.Revision})
+			require.NoError(t, err)
+			readSaved(false)
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", reuseKey, string(newBody))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var replay goalReceipt
+			require.NoError(t, json.Unmarshal(raw, &replay))
+			require.Equal(t, reuseReceipt, replay)
+			require.EqualValues(t, countBefore+1, count.Load())
+			require.EqualValues(t, createBefore+1, create.Load())
+			require.Equal(t, reads, keys.reads.Load())
+			var afterJobs int64
+			require.NoError(t, owner.db.Table("data_acquisition_jobs").Count(&afterJobs).Error)
+			require.Equal(t, beforeJobs, afterJobs)
 			require.False(t, ledger.CommerceGoalDirectPrepared())
 			require.Zero(t, accountingSQL.Load(), "native usage-only has no platform accounting or sweep")
 			t.Log("actual storage-only Chat, distinct configured-route CAS, one direct answer, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")

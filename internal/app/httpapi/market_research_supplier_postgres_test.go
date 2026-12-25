@@ -78,13 +78,17 @@ func (fixture1688Charges) Reconcile(context.Context, orgresource.ConsumerChargeI
 
 func publishResearchAmazonFixture(t *testing.T, ctx context.Context, db *gorm.DB, access *sheinResearchAccess, keyword string, samples ...dataacquisition.Evidence) map[string]collection.Source {
 	t.Helper()
+	return publishResearchAmazonQueryFixture(t, ctx, db, access, dataacquisition.Query{Site: "us", Mode: "keyword", Keyword: keyword, Limit: 5, Fields: []string{"attributes", "price", "currency"}}, samples...)
+}
+
+func publishResearchAmazonQueryFixture(t *testing.T, ctx context.Context, db *gorm.DB, access *sheinResearchAccess, q dataacquisition.Query, samples ...dataacquisition.Evidence) map[string]collection.Source {
+	t.Helper()
 	publisher, err := dataservicesapp.NewProductPublisher(access)
 	require.NoError(t, err)
 	repo, err := jobstore.NewRepository(ctx, db, access, publisher, func(*gorm.DB) (dataacquisition.CapturedResultReader, error) {
 		return nil, dataacquisition.ErrUnavailable
 	})
 	require.NoError(t, err)
-	q := dataacquisition.Query{Site: "us", Mode: "keyword", Keyword: keyword, Limit: 5, Fields: []string{"attributes", "price", "currency"}}
 	asins := make([]string, 0, len(samples))
 	evidenceByASIN := make(map[string]dataacquisition.Evidence, len(samples))
 	for _, sample := range samples {
