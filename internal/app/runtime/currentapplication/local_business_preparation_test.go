@@ -312,3 +312,45 @@ func TestFreshNativeDynamicCommerceGoalIsOnlyConsumer(t *testing.T) {
 	require.NoError(t, legacy.loadNativeModelOwnerCredentials(bundle))
 	require.False(t, legacy.needsChannelSecrets())
 }
+
+func TestRetainedFullDynamicCommerceKeepsExistingOwners(t *testing.T) {
+	fixture := func() *Config {
+		c := contentTasksConfig(t)
+		c.ProductAgent.ContentImageConfigurationOnly = true
+		c.AIWorkbench.DynamicCommerceGoal = true
+		c.ProjectCenter = &ProjectCenterConfig{}
+		c.MarketResearch = &ResearchConfig{}
+		writer := c.ProductAgent.Database
+		writer.User, writer.MaxConnections = "model_route_config_writer", 2
+		c.ModelRoutePricing = &ModelRoutePricingConfig{Writer: &writer, OwnedCommerceActionTests: true}
+		cc, _ := channelProvisionFixture()
+		c.ChannelCredentials = cc.ChannelCredentials
+		m, r := c.ProductAgent.Database, c.ProductAgent.Database
+		m.User, m.MaxConnections = "title_credential_writer", 2
+		r.User, r.MaxConnections = "ai_channel_secret_reader", 2
+		c.ChannelCredentials.ManagementWriter, c.ChannelCredentials.Reader = &m, r
+		return c
+	}
+	c := fixture()
+	require.True(t, c.retainedFullCommerceGoalShape())
+	require.False(t, c.nativeDynamicCommerceGoalShape())
+	require.NoError(t, c.AIWorkbench.validate(c))
+	require.True(t, c.ProductAgent.Enabled)
+	require.True(t, c.AIWorkbench.ContentTasks)
+	require.NotEmpty(t, c.AIWorkbench.PlanningTextPolicies)
+	for name, change := range map[string]func(*Config){
+		"native bundle":         func(c *Config) { c.NativeModelOwnerCredentials = true },
+		"second org":            func(c *Config) { c.AIWorkbench.AllowedOrganizationIDs = []string{"org", "other"} },
+		"other run database":    func(c *Config) { c.ProductAgent.Database.Database = "another" },
+		"separate mode":         func(c *Config) { c.ProductAgent.Enabled = false },
+		"old activation":        func(c *Config) { c.AIWorkbench.CommerceDecision = &aiworkbench.CommerceGoalDeployment{} },
+		"missing qualification": func(c *Config) { c.ModelRoutePricing.OwnedCommerceActionTests = false },
+		"wrong reader":          func(c *Config) { c.ChannelCredentials.Reader.User = "product_agent_runtime" },
+		"missing research":      func(c *Config) { c.MarketResearch = nil },
+	} {
+		t.Run(name, func(t *testing.T) { bad := fixture(); change(bad); require.Error(t, bad.AIWorkbench.validate(bad)) })
+	}
+	c.AIWorkbench.DynamicCommerceGoal = false
+	require.False(t, c.retainedFullCommerceGoalShape())
+	require.NoError(t, c.AIWorkbench.validate(c))
+}

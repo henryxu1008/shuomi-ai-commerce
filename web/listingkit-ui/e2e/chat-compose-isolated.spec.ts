@@ -602,7 +602,10 @@ test("keeps project operations out of Chat and resumes its rebound conversation"
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
 
-for(const outcome of ["complete","model failure","rejection","capacity rejection"] as const)test(`sends two ordered images and ${outcome==="complete"?"recovers the original request after reload":`keeps an editable draft after ${outcome}`}`, async ({page,context,baseURL})=>{
+const imageCases=[...(["complete","model failure","rejection","capacity rejection"] as const).map(outcome=>({outcome,retained:undefined})),
+  {outcome:"complete" as const,retained:"selected-unavailable"},
+  {outcome:"model failure" as const,retained:"stale-text-handoff"}];
+for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${outcome==="complete"?"recovers the original request after reload":`keeps an editable draft after ${outcome}`}${retained?" (retained "+retained+")":""}`, async ({page,context,baseURL})=>{
   test.setTimeout(60_000);
   const failedReply=outcome!=="complete";
   const origin=baseURL!;
@@ -619,20 +622,29 @@ for(const outcome of ["complete","model failure","rejection","capacity rejection
   ];
   const date="2026-11-18T00:00:00Z",businessScope={version:"workbench-scope-v1",kind:"general"};
   const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope};
-  let firstKey="", firstBody="", requests=0, creates=0, complete=false;
+  let firstKey="", firstBody="", requests=0, creates=0, prepares=0, complete=false;
+  if(retained==="stale-text-handoff")await page.addInitScript(({id,question})=>{
+    if(sessionStorage.getItem("retained-handoff-seeded"))return;
+    sessionStorage.setItem("retained-handoff-seeded","1");
+    sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user","org",id]),
+      JSON.stringify({id:"44444444-4444-4444-8444-444444444444",text:question,plainNotSent:true,goalReviewMember:"member"}));
+  },{id,question});
   await page.route("**/*",async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin!==origin)return route.abort();
     if(!path.startsWith("/api/"))return route.continue();
     const json=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
-    if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,projectCenterAvailable:!failedReply,aiWorkbenchChatTurnsReady:true,aiWorkbenchChatIntentReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+    if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,aiWorkbenchAvailable:true,projectCenterAvailable:!failedReply,...(retained?{aiWorkbenchGeneralComposeAvailable:true,aiWorkbenchCommerceRouteState:retained==="stale-text-handoff"?"UNAVAILABLE":"SELECTED",aiWorkbenchStoreChoiceSelected:true}:{}),aiWorkbenchChatTurnsReady:true,aiWorkbenchChatIntentReadiness:"AVAILABLE",aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
     if(path===base+"/scopes")return json({options:[{scope:businessScope,confirmation:"a".repeat(64)}],next:"",incomplete:false});
     if(path===base+"/image-questions")return json({available:true});
     if(path===base&&req.method()==="POST"){creates++;return json({conversation,replay:false});}
-    if(path===detail)return json({conversation,messages:complete?[
+    if(path===detail){
+      if(url.searchParams.has("prepare"))prepares++;
+      return json({conversation,messages:complete?[
       {ID:questionId,ConversationID:id,Sequence:1,Author:"USER",Content:question,CreatedAt:date,imageCount:2},
       {ID:answerId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"图 1 是红色，图 2 是蓝色。",CreatedAt:date},
-    ]:[],proposals:[],before:""});
+    ]:[],proposals:[],before:"",...(retained?{plainReplyAvailable:false,...(retained==="selected-unavailable"?{commerceGoalUnavailable:true}:{})}:{})});
+    }
     if(path===detail+"/image-questions"){
       requests++;
       const key=req.headers()["idempotency-key"],body=req.postData()!;
@@ -771,6 +783,7 @@ for(const outcome of ["complete","model failure","rejection","capacity rejection
   await expect(page.getByRole("img",{name:"图 2"})).toBeVisible();
   expect(creates).toBe(failedReply?0:1);
   expect(requests).toBe(failedReply?3:2);
+  expect(prepares).toBe(0);
 });
 
 for (const qwenPilot of [false, true]) {

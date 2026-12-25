@@ -152,6 +152,9 @@ func (p chatTurnGateway) Admit(ctx context.Context, scope aiworkbench.Scope, con
 	if err != nil {
 		return request, err
 	}
+	if row.BusinessScope != nil && row.BusinessScope.Kind == "general" && plainChatTurn(p.input) && p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+		return request, &aiworkbench.MessageNotAcceptedError{Cause: aiworkbench.ErrProposalStale}
+	}
 	creator, authoring, authoringRoute := p.app.resolveChatTurnCreator(ctx, scope, conversation)
 	authoringProfile := authoringRoute.Profile
 	envelope := aiworkbench.ChatTurnEnvelope{Version: 1, Input: p.input, Creator: creator, Authoring: authoring,
@@ -285,6 +288,9 @@ func (p chatTurnGateway) Decide(ctx context.Context, command aiworkbench.StoreRo
 		if err := p.Authorize(ctx, scope, conversation, member); err != nil {
 			return err
 		}
+		if envelope.GeneralScope && plainChatTurn(envelope.Input) && p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+			return governed.ErrNotDispatched
+		}
 		if envelope.Version != 1 &&
 			!textTaskBudget(p.app.agent.config.Limits, snapshot.Profile).Covers(prepared.Quote) {
 			return aicapability.ErrTextBudgetInsufficient
@@ -381,6 +387,9 @@ func (p workbenchChatTurnRoutes) Submit(ctx context.Context, scope aiworkbench.S
 	_, found, err := p.app.store.ReplayChatTurn(ctx, scope, conversation, key, member, input)
 	if err != nil {
 		return aiworkbench.ChatTurnCommand{}, err
+	}
+	if general && plainChatTurn(input) && p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+		gateway.suppressPlainDispatch = true
 	}
 	if !found && !p.app.chatTurnsEnabled {
 		return aiworkbench.ChatTurnCommand{}, aiworkbench.ErrUnavailable

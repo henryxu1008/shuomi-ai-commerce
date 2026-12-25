@@ -34,6 +34,7 @@ type Handler struct {
 	storageCapacityAvailable       bool
 	aiWorkbenchAdmission           func(string) bool
 	generalComposeAvailable        func(string) bool
+	commerceRouteState             func(context.Context, string) string
 	aiWorkbenchPlanningReadiness   func(context.Context, string) string
 	aiWorkbenchStoreRouteReadiness func(context.Context, string) string
 	aiWorkbenchStoreChoiceSelected func(string) bool
@@ -142,6 +143,14 @@ func (h *Handler) SetAIWorkbenchChatIntentReadiness(read func(context.Context, s
 func (h *Handler) SetAIWorkbenchGeneralComposeAvailable(available func(string) bool) {
 	if h != nil {
 		h.generalComposeAvailable = available
+	}
+}
+
+// Commerce route state is only a read-only composition hint. The original send
+// admission owns the current selection and authorization.
+func (h *Handler) SetAIWorkbenchCommerceRouteState(read func(context.Context, string) string) {
+	if h != nil {
+		h.commerceRouteState = read
 	}
 }
 
@@ -276,6 +285,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 	chatIntentReadiness := ""
 	chatTurnsReady := false
 	generalComposeAvailable := false
+	commerceRouteState := ""
 	titleReadiness := ""
 	available := false
 	if h.aiWorkbenchAvailable {
@@ -287,6 +297,12 @@ func (h *Handler) writeContext(c *gin.Context) {
 				}
 				executionKind = h.aiWorkbenchExecutionKind
 				generalComposeAvailable = organization.Capabilities.ChatUse && h.generalComposeAvailable != nil && h.generalComposeAvailable(organization.ID)
+				if generalComposeAvailable && h.commerceRouteState != nil {
+					value := h.commerceRouteState(c.Request.Context(), organization.ID)
+					if value == "SELECTED" || value == "UNSELECTED" || value == "UNAVAILABLE" {
+						commerceRouteState = value
+					}
+				}
 				chatTurnsReady = h.aiWorkbenchChatTurnsReady != nil && h.aiWorkbenchChatTurnsReady(c.Request.Context(), organization.ID)
 				executionReadiness = "UNAVAILABLE"
 				if h.aiWorkbenchExecutionReadiness != nil {
@@ -369,6 +385,7 @@ func (h *Handler) writeContext(c *gin.Context) {
 		Organizations:                  organizations,
 		AIWorkbenchAvailable:           available,
 		AIWorkbenchGeneralCompose:      generalComposeAvailable,
+		AIWorkbenchCommerceRouteState:  commerceRouteState,
 		ImageDeliveryTasksAvailable:    imageTasksAvailable,
 		ProjectCenterAvailable:         h.projectCenterAvailable,
 		ProjectExecutionAvailable:      h.projectExecutionAvailable && available,
@@ -413,6 +430,7 @@ type contextResponse struct {
 	ImageDeliveryTasksAvailable    bool                   `json:"imageDeliveryTasksAvailable,omitempty"`
 	AIWorkbenchAvailable           bool                   `json:"aiWorkbenchAvailable,omitempty"`
 	AIWorkbenchGeneralCompose      bool                   `json:"aiWorkbenchGeneralComposeAvailable,omitempty"`
+	AIWorkbenchCommerceRouteState  string                 `json:"aiWorkbenchCommerceRouteState,omitempty"`
 	AIWorkbenchPlanningReadiness   string                 `json:"aiWorkbenchPlanningReadiness,omitempty"`
 	AIWorkbenchStoreRouteReadiness string                 `json:"aiWorkbenchStoreRouteReadiness,omitempty"`
 	AIWorkbenchStoreChoiceSelected bool                   `json:"aiWorkbenchStoreChoiceSelected,omitempty"`

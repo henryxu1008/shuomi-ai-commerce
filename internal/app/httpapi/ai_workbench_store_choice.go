@@ -118,6 +118,9 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 			if err := p.Authorize(ctx, scope, command.ConversationID, command.MemberID); err != nil {
 				return err
 			}
+			if p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+				return governed.ErrNotDispatched
+			}
 			points, err := availableModelPoints(ctx, p.pointAccountingDB, agent.ExecutionIdentity{
 				OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: command.MemberID,
 			})
@@ -127,6 +130,9 @@ func (p *workbenchStoreRouter) decideStoreRouteChoice(ctx context.Context, comma
 			return nil
 		},
 		BeforeSend: func(ctx context.Context) error {
+			if p.app.retainedCommerceBlocksLegacy(ctx, scope.OrganizationID) {
+				return governed.ErrNotDispatched
+			}
 			return p.app.store.VerifyStoreRouteDispatch(ctx, command)
 		},
 		OutputDigest: func(answer aicapability.DecisionChoiceAnswer) (string, error) {

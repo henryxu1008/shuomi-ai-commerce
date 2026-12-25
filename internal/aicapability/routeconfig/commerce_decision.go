@@ -92,6 +92,28 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 	return ""
 }
 
+// CommerceDecisionSelection distinguishes absence of an explicit current purpose
+// from a configured but unqualified selection. It never qualifies any model,
+// reads keys or uses the generic text default. Call after fresh authorization.
+func (s *SharedModelService) CommerceDecisionSelection(ctx context.Context, org string) (bool, error) {
+	if s == nil || s.Repository == nil || ctx == nil || ctx.Err() != nil || !ValidFact(org, 128) {
+		return false, ErrUnavailable
+	}
+	scope := Scope{OrganizationID: org, Capability: SharedModelCapability}
+	r, err := s.Repository.Current(ctx, scope)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if r.Scope != scope || !validSharedRevision(r) || r.Payload.SharedModels.Validate() != nil {
+		return false, ErrInvalid
+	}
+	_, selected := r.Payload.SharedModels.ModelPurposes[string(ai.OperationCommerceGoalDecision)]
+	return selected, nil
+}
+
 // CommerceDecisionRoute re-reads the sole enterprise selection and its
 // qualification. Call again immediately before binding/sending; compare the
 // digest to the frozen one. This never resolves credential material.

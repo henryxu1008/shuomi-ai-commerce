@@ -61,8 +61,19 @@ func newDynamicCommerceGoalModels(app *aiWorkbenchApplication, routes *routeconf
 		}
 		scope := aiworkbench.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}
 		fresh, c, member, err := app.checkGeneralConversation(ctx, scope, chat, authz.PermissionWorkbenchChatRead, false)
-		if err != nil || c.BusinessScope == nil || c.BusinessScope.TrialQuoteOnly || member != id.MemberID ||
-			!app.goalExecutionAllowed(fresh, scope, member) {
+		if err != nil || c.BusinessScope == nil || c.BusinessScope.TrialQuoteOnly || member != id.MemberID {
+			return none, true, agent.ErrUnavailable
+		}
+		if app.retainedFullCommerce {
+			selected, err := app.retainedCommerceSelection(fresh, id.OrganizationID)
+			if err != nil {
+				return none, true, err
+			}
+			if !selected {
+				return none, false, nil
+			}
+		}
+		if !app.goalExecutionAllowed(fresh, scope, member) {
 			return none, true, agent.ErrUnavailable
 		}
 		frozen, err := app.scopes.reader.Freeze(fresh, scope, chat, member, *c.BusinessScope)

@@ -132,15 +132,59 @@ func commerceMessage(input aiworkbench.MessageInput) bool {
 		(aiworkbench.ValidCommerceDigest(input.CommerceGoalApproval) || aiworkbench.ValidCommerceDigest(input.CommerceGoalRouteRevision))
 }
 
-// A configured send belongs only to the native Chat runtime and its exact
-// planning port. Dynamic model resolution is also used by older full-workbench
-// owners; it is not sufficient to replace their configured ordinary route.
+// The retained full runtime must be the exact original planner and execution
+// owner. A test-injected dynamic model or an unrelated consumer cannot opt in.
+func (a *aiWorkbenchApplication) fullCommerceRouteOwner() *routeconfig.SharedModelService {
+	if a == nil || !a.retainedFullCommerce || a.conversationOnly || a.agent == nil || a.plan == nil || a.plan.text == nil || a.plan.routes == nil ||
+		a.service == nil || a.store == nil || a.service.Store != a.store || a.service.Plan != a.plan ||
+		a.plan.workbench != a || a.plan.agent != a.agent || a.agent.points == nil || a.agent.config.ChannelCredentials == nil ||
+		a.plan.text.Ledger != a.agent.config.Ledger || a.plan.text.Admission != a.agent.textAdmission || a.plan.text.ResolveCommerceMetadata == nil {
+		return nil
+	}
+	execution, ok := a.service.Execute.(workbenchExecution)
+	if !ok || execution.workbench != a || execution.agent != a.agent {
+		return nil
+	}
+	return a.commerceRouteOwner()
+}
+
+func (a *aiWorkbenchApplication) configuredCommerceRouteOwner(org string) *routeconfig.SharedModelService {
+	if !a.configuredCommerceChat(org) {
+		return nil
+	}
+	if a.retainedFullCommerce {
+		return a.fullCommerceRouteOwner()
+	}
+	return a.commerceGoalRuntime.routes
+}
+
 func (a *aiWorkbenchApplication) configuredCommerceChat(org string) bool {
+	if a != nil && a.retainedFullCommerce {
+		return a.dynamicCommerceChat(org) && a.fullCommerceRouteOwner() != nil
+	}
 	if a == nil || a.commerceGoalRuntime == nil || !a.dynamicCommerceChat(org) || a.service == nil || a.service.Execute != nil {
 		return false
 	}
 	owner, ok := a.service.Plan.(commerceGoalPlanningPort)
 	return ok && owner.app == a
+}
+
+// A missing/unreadable current purpose is not evidence of a legacy route.
+// Call only after the existing Chat/tenant authorization.
+func (a *aiWorkbenchApplication) retainedCommerceSelection(ctx context.Context, org string) (bool, error) {
+	if a == nil || !a.retainedFullCommerce || !a.admittedOrganization(org) {
+		return false, nil
+	}
+	routes := a.fullCommerceRouteOwner()
+	if routes == nil {
+		return false, aiworkbench.ErrUnavailable
+	}
+	return routes.CommerceDecisionSelection(ctx, org)
+}
+
+func (a *aiWorkbenchApplication) retainedCommerceBlocksLegacy(ctx context.Context, org string) bool {
+	selected, err := a.retainedCommerceSelection(ctx, org)
+	return selected || err != nil
 }
 
 // The current-message direct route is only admitted on the actual native
