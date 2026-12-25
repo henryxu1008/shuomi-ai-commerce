@@ -85,3 +85,21 @@ func TestKernelCatalogGlobalAuthorityMiddleware(t *testing.T) {
 		})
 	}
 }
+
+func TestBrowserInventoryExactAdminOnlyRoute(t *testing.T) {
+	var base []httproute.Descriptor
+	for _, r := range currentWorkbenchApplicationRoutes {
+		base = append(base, httproute.Descriptor{Method: r.Method, Path: r.Path})
+	}
+	route := kh.InventoryRoute(nil)
+	require.Equal(t, "GET", route.Method)
+	require.Equal(t, authz.PermissionListingKitPlatformAdm, route.Permission)
+	require.Equal(t, httproute.AuthPolicyCurrentIdentityWithVerifiedRoles, route.AuthPolicy)
+	validate := func(routes []httproute.Descriptor) error {
+		return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{BrowserKernel: true, BrowserInventory: true})
+	}
+	require.NoError(t, validate(append(append([]httproute.Descriptor{}, base...), route)))
+	require.Error(t, validate(append(append([]httproute.Descriptor{}, base...), kh.Routes(nil)...)))
+	route.Permission = ""
+	require.Error(t, validate(append(append([]httproute.Descriptor{}, base...), route)))
+}

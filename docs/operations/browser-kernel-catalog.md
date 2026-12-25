@@ -18,6 +18,8 @@ Issue #1013。设计与精确 HTTP DTO 见 [发行目录 V1](../architecture/pla
 
 `cmd/current-application` 读取可选 manifest `browserKernel`。省略时不打开目录数据库、不挂五条路由，不改变其他模块或账号权限。启用时要求独立 `browser_kernel` 数据库、既有 `browser_kernel_runtime` 角色、1..4连接和1..8个规范HTTPS资产origin。origin不含路径、默认443端口、凭据、query或通配符。
 
+保留环境如已具有专用 SELECT-only 发行目录，明确配置 `artifactOrigins: []` 表示只读目录（缺字段或 null 仍拒绝）；只注册原管理员摘要 GET，不提供制品地址、登记、推荐、撤回或下载能力。非空 origins 按原完整运行态校验。旧 `catalogOnly` 不是现行字段；仅对已核实原只读实例，在获准的版本迁移中去除此旧标记并明确设置空数组。运行时验证原目录及 ACL，绝不自动授予、撤销或修复权限。
+
 示例结构只用于后续获准的独立部署准备，不能原样写入现有私有配置：
 
 ```json

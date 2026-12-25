@@ -70,12 +70,12 @@ function Panel({ title, detail, link, children, id, className = "" }: {
   </Card>;
 }
 
-export function CockpitOverview({ scope, permissions, enabled }: { scope?: CockpitScope; permissions?: readonly string[]; enabled: boolean }) {
+export function CockpitOverview({ scope, permissions, enabled, observationHistoryReadOnly }: { scope?: CockpitScope; permissions?: readonly string[]; enabled: boolean; observationHistoryReadOnly?: boolean }) {
   if (!enabled || !scope) return <OverviewPanels message={enabled ? "没有运营驾驶舱查看权限" : "经营数据暂未接入"} />;
-  return <ReadOverview scope={scope} permissions={permissions} />;
+  return <ReadOverview scope={scope} permissions={permissions} observationHistoryReadOnly={observationHistoryReadOnly} />;
 }
 
-function ReadOverview({ scope, permissions }: { scope: CockpitScope; permissions?: readonly string[] }) {
+function ReadOverview({ scope, permissions, observationHistoryReadOnly }: { scope: CockpitScope; permissions?: readonly string[]; observationHistoryReadOnly?: boolean }) {
   const query = useQuery({
     queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "home-capabilities", permissions],
     queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }),
@@ -85,11 +85,11 @@ function ReadOverview({ scope, permissions }: { scope: CockpitScope; permissions
   if (query.error || !query.data) return <OverviewPanels message={cockpitErrorText(query.error)}
     filters={<Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>重新读取</Button>} />;
   return <ConnectedOverview key={JSON.stringify([scope, query.data.access])}
-    scope={scope} capabilities={query.data} refreshing={query.isFetching} permissions={permissions} />;
+    scope={scope} capabilities={query.data} refreshing={query.isFetching} permissions={permissions} observationHistoryReadOnly={observationHistoryReadOnly} />;
 }
 
-function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
-  scope: CockpitScope; capabilities: CockpitCapabilities; refreshing: boolean; permissions?: readonly string[];
+function ConnectedOverview({ scope, capabilities, refreshing, permissions, observationHistoryReadOnly }: {
+  scope: CockpitScope; capabilities: CockpitCapabilities; refreshing: boolean; permissions?: readonly string[]; observationHistoryReadOnly?: boolean;
 }) {
   const client = useQueryClient();
   const [platform, setPlatform] = useState("");
@@ -121,9 +121,9 @@ function ConnectedOverview({ scope, capabilities, refreshing, permissions }: {
   const countOwner = selectedPlatform === "shein" ? "shein-publish"
     : store && selected.length === 1 && selected[0].platform === "temu" ? "temu-create" : undefined;
   const publicationAllowed = Boolean(countOwner) && listingAllowed;
-  const ordersAllowed = permissions?.includes("workbench.store.orders.read") ?? false;
+  const ordersAllowed = !observationHistoryReadOnly && (permissions?.includes("workbench.store.orders.read") ?? false);
   const supplyStore = store && selected.length === 1 && selected[0].platform === "shein" ? store : undefined;
-  const showOrderAmount = store !== supplyApplicableStore && (selectedPlatform === "temu" || selectedPlatform === "shein" || selectedPlatform === "walmart" || selectedPlatform === "tiktokshop");
+  const showOrderAmount = !observationHistoryReadOnly && store !== supplyApplicableStore && (selectedPlatform === "temu" || selectedPlatform === "shein" || selectedPlatform === "walmart" || selectedPlatform === "tiktokshop");
   const access = capabilities.access;
   const key = ["operations-cockpit", scope.userId, scope.organizationId];
   const matrix = useQuery({ queryKey: [...key, "home-matrix", query, access.storesRead], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), enabled: access.storesRead && valid, retry: false, gcTime: 0 });

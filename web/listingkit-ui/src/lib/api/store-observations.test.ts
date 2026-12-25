@@ -163,3 +163,12 @@ it("admits only the public Temu order progress fields",()=>{
  expect(observationSyncSchema.safeParse(source).success).toBe(true);
  expect(observationSyncSchema.safeParse({...source,progress:{...source.progress,temuOrders:{total:2,complete:false,token:"PRIVATE"}}}).success).toBe(false);
 });
+
+it("accepts only a local list capability when access to the provider is disabled", () => {
+ const saved = { historyReadOnly: true, available: true, runtimeReady: false, providerConfigured: false, canSync: false, kind: "products", site: "store-native", platformUrl: "" };
+ expect(observationCapabilitiesSchema.safeParse(saved).success).toBe(true);
+ for (const extra of [{ historyReadOnly:false },{ providerConfigured:true },{ canSync:true },{ runtimeReady:true },{ shopifyOrders:true },{ amazonOrders:true },{ kind:"supply-orders", site:"unknown" }]) {
+   expect(observationCapabilitiesSchema.safeParse({...saved, ...extra}).success).toBe(false);
+ }
+ expect(observationCapabilitiesSchema.safeParse({...saved, kind:"supply-orders", site:"unknown", available:false}).success).toBe(true);
+});

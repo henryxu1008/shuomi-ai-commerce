@@ -99,7 +99,8 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
   }
   return (
     <ScopedPage
-      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}`}
+      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}:${context.storeObservationsHistoryReadOnly === true}`}
+      historyContext={context.storeObservationsHistoryReadOnly === true}
       initialStore={initialStore}
       initialStatus={initialStatus}
       kind={kind}
@@ -114,17 +115,19 @@ function ScopedPage({
   kind,
   scope,
   permissions,
+  historyContext,
 }: {
   initialStore:string;
   initialStatus: string;
   kind: ObservationKind;
   scope: ObservationScope;
   permissions: string[];
+  historyContext: boolean;
 }) {
   const queryClient = useQueryClient();
   const prefix = useMemo(
-    () => ["store-observations", scope.organizationId, scope.userId, kind],
-    [scope.organizationId, scope.userId, kind],
+    () => [historyContext ? "store-observations-history" : "store-observations", scope.organizationId, scope.userId, kind],
+    [scope.organizationId, scope.userId, kind, historyContext],
   );
   const lifetime = useRef(new AbortController());
   const [store, setStore] = useState(initialStore),
@@ -176,27 +179,28 @@ function ScopedPage({
       ),
     retry: false,
   });
-  const shopifyOrders = kind === "orders" && caps.data?.shopifyOrders === true;
-  const amazonOrders = kind === "orders" && caps.data?.amazonOrders === true;
+  const historyReadOnly = historyContext || caps.data?.historyReadOnly === true;
+  const shopifyOrders = !historyReadOnly && kind === "orders" && caps.data?.shopifyOrders === true;
+  const amazonOrders = !historyReadOnly && kind === "orders" && caps.data?.amazonOrders === true;
   const orderPlatform =
     amazonOrders && platform === "amazon" ? "amazon" :
     shopifyOrders && platform === "shopify" ? "shopify" : "shein";
   const singleStoreOrder = orderPlatform !== "shein";
   const orderPlatformName = orderPlatform === "amazon" ? "Amazon 美国站" : "Shopify";
   const stores = useQuery({
-    queryKey: [...prefix, "stores", kind === "orders" ? orderPlatform : "", permissions],
+    queryKey: [...prefix, "stores", kind === "orders" ? orderPlatform : "", permissions, historyReadOnly],
     enabled: caps.data?.available === true,
     queryFn: async ({ signal }) => {
       const out: WorkbenchStore[] = [];
       for (let page = 1; page <= 5; page++) {
         const result = await listWorkbenchStores(
-          { page, pageSize: 100, ...(kind === "orders" && orderPlatform !== "amazon" ? { platform: orderPlatform } : {}), status: "active" },
+          { page, pageSize: 100, ...(historyReadOnly ? { platform: "shein" as const } : kind === "orders" && orderPlatform !== "amazon" ? { platform: orderPlatform } : {}), status: "active" },
           scope.organizationId,
           signal,
         );
         if (result.pagination.total > 500)
           throw new ObservationError("DEPENDENCY_UNAVAILABLE", 503);
-        out.push(...(orderPlatform === "amazon" ? result.items.filter(store => store.platform === "amazon" && store.region === "US") : result.items));
+        out.push(...(historyReadOnly ? result.items.filter(store => store.platform === "shein" && store.region === "US") : orderPlatform === "amazon" ? result.items.filter(store => store.platform === "amazon" && store.region === "US") : result.items));
         if (page * 100 >= result.pagination.total) return out;
       }
       return out;
@@ -204,7 +208,7 @@ function ScopedPage({
     retry: false,
   });
   const params = new URLSearchParams({ limit: "20" });
-  if (singleStoreOrder || kind === "products" && platform) params.set("platform", platform);
+  if (!historyReadOnly && (singleStoreOrder || kind === "products" && platform)) params.set("platform", platform);
   if (store) params.set("storeId", store);
   if (status) params.set("status", status);
   if (keyword) params.set("keyword", keyword);
@@ -222,12 +226,12 @@ function ScopedPage({
       ),
     retry: false,
     refetchInterval: (q) =>
-      q.state.data?.latest.some((s) => !terminal(s)) ? 3000 : false,
+      !historyReadOnly && q.state.data?.latest.some((s) => !terminal(s)) ? 3000 : false,
   });
   const commandKey = [...prefix, "command", intent?.key];
   const command = useQuery({
     queryKey: commandKey,
-    enabled: hydrated && intent !== null && caps.data?.available === true,
+    enabled: hydrated && intent !== null && caps.data?.available === true && !historyReadOnly,
     queryFn: ({ signal }) =>
       observationRequest(
         `${kind}/commands/${intent!.key}`,
@@ -237,7 +241,7 @@ function ScopedPage({
       ),
     retry: false,
     refetchInterval: (q) =>
-      q.state.data?.syncs.some((s) => !terminal(s)) ? 3000 : false,
+      !historyReadOnly && q.state.data?.syncs.some((s) => !terminal(s)) ? 3000 : false,
   });
   const sync = useMutation({
     mutationFn: (captured: Intent) =>
@@ -255,7 +259,7 @@ function ScopedPage({
       void queryClient.invalidateQueries({ queryKey: [...prefix, "list"] });
     },
     onError: () => {
-      if (!lifetime.current.signal.aborted) void command.refetch();
+      if (!historyReadOnly && !lifetime.current.signal.aborted) void command.refetch();
     },
   });
   const ensure = useMutation({
@@ -274,7 +278,7 @@ function ScopedPage({
     },
     retry: false,
   });
-  const receipt = inaccessibleReceipt(command.error) ? undefined : command.data;
+  const receipt = historyReadOnly || inaccessibleReceipt(command.error) ? undefined : command.data;
   const isActive = receipt?.syncs.some((s) => !terminal(s)) ?? false;
   const canDiscardIntent =
     intent !== null &&
@@ -298,7 +302,7 @@ function ScopedPage({
     queryClient.removeQueries({ queryKey: commandKey, exact: true });
   };
   const begin = () => {
-    if (intent && !receipt) return;
+    if (historyReadOnly || !caps.data?.canSync || intent && !receipt) return;
     if (isActive || singleStoreOrder && !store) return;
     if(platform&&!stores.data?.some(s=>s.platform===platform)) return;
     const captured: Intent = {
@@ -323,7 +327,7 @@ function ScopedPage({
   const names = new Map(stores.data?.map((s) => [s.id, s.name]));
   const data = list.data;
   const canStart =
-    caps.data?.canSync === true &&
+    !historyReadOnly && caps.data?.canSync === true &&
     hydrated &&
     !sync.isPending &&
     !isActive &&
@@ -344,7 +348,7 @@ function ScopedPage({
         ]
       : [
           [
-            "今日下单（截至同步）",
+            !caps.data || historyReadOnly ? "今日下单（已保存）" : "今日下单（截至同步）",
             data?.summary.todayUnknown
               ? "平台未提供完整时间"
               : metric(data?.summary.today),
@@ -358,9 +362,9 @@ function ScopedPage({
     return <ConsolePage layout={kind === "products" ? "overview" : undefined} title={route.node.label} className={kind === "products" ? styles.productsPage : undefined} breadcrumbs={route.trail} description={kind === "products" ? productDescription : "同步并查看店铺的平台商品、订单、物流和异常记录。"}><ConsoleState kind="unavailable" title={caps.isFetching?"正在确认店铺同步状态":caps.data.runtimeReady?(kind==="products"?"店铺同步内部已就绪，平台待配置":"店铺同步内部已就绪，SHEIN 待配置"):"店铺同步暂不可用"}>配置和本店资格齐备后才开放平台读取与同步；当前没有发起同步。</ConsoleState><SelectedStoreReadiness storeId={store} scope={scope} permissions={permissions} caps={caps} kind={kind}/></ConsolePage>;
   }
   const selectedPlatform = productPlatforms.find(option => option.value === platform);
-  const productStoreGroup = selectedPlatform ? `${selectedPlatform.label} 店铺` : "全部可查看店铺";
+  const productStoreGroup = historyReadOnly ? "全部可查看的 SHEIN 美国站店铺" : selectedPlatform ? `${selectedPlatform.label} 店铺` : "全部可查看店铺";
   const productScope = store ? names.get(store) ?? "指定店铺" : productStoreGroup;
-  const syncButton = (
+  const syncButton = !caps.data || historyReadOnly ? null : (
     <Button disabled={!canStart || !hasSelectedStores} onClick={begin}>
       <RefreshCw aria-hidden="true" />
       {kind === "products" ? "同步商品" : "同步订单"}
@@ -393,7 +397,13 @@ function ScopedPage({
       title={kind === "products" ? "店铺商品" : "平台订单记录"}
       breadcrumbs={findConsoleRoute(kind === "products" ? "/workbench/store-products" : "/workbench/store-orders/records")?.trail}
       description={
-        kind === "products"
+        !caps.data
+          ? "查看当前企业已保存的店铺记录。"
+          : historyReadOnly
+          ? kind === "products"
+            ? "仅查看已保存的 SHEIN 美国站商品和库存，未开启平台同步。"
+            : "仅查看已保存的 SHEIN 美国站订单，未开启平台同步和物流查询。Shopify 商品授权不包含订单读取权限。"
+          : kind === "products"
           ? productDescription
           : singleStoreOrder
             ? `手动同步 ${orderPlatformName} 最近 30 天的订单，查看订单状态和下单商品。`
@@ -416,12 +426,12 @@ function ScopedPage({
       {kind === "products" ? (
         <Card role="region" aria-labelledby="store-products-sync" className={styles.productSync}>
           <div>
-            <h2 id="store-products-sync">选择店铺与同步商品</h2>
-            <p>{caps.data?.canSync ? "页面显示已保存的记录。手动同步时会核对各店的授权和服务状态。" : "页面显示已保存的商品记录。"}</p>
+            <h2 id="store-products-sync">{!caps.data || historyReadOnly ? "选择店铺" : "选择店铺与同步商品"}</h2>
+            <p>{!historyReadOnly && caps.data?.canSync ? "页面显示已保存的记录。手动同步时会核对各店的授权和服务状态。" : "页面显示已保存的商品记录。"}</p>
           </div>
           <div className={styles.productSyncControls}>
             {storePicker}
-            <p>同步范围：{productScope}</p>
+            <p>{!caps.data || historyReadOnly ? "查看" : "同步"}范围：{productScope}</p>
             {syncButton}
           </div>
         </Card>
@@ -429,9 +439,9 @@ function ScopedPage({
       <ConsoleToolbar>
         <label>
           平台
-          <Select aria-label="平台" disabled={kind === "orders" && (!shopifyOrders && !amazonOrders || isActive)} value={kind === "products" ? platform : orderPlatform}
+          <Select aria-label="平台" disabled={historyReadOnly || kind === "orders" && (!shopifyOrders && !amazonOrders || isActive)} value={historyReadOnly ? "shein" : kind === "products" ? platform : orderPlatform}
             onChange={e => { setPlatform(e.target.value); setStore(""); setStatus(""); setSelected(null); resetPage(); }}>
-            {kind === "products" ? <><option value="">全部平台</option>{productPlatforms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</>
+            {kind === "products" && !historyReadOnly ? <><option value="">全部平台</option>{productPlatforms.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</>
               : <><option value="shein">SHEIN</option>{shopifyOrders ? <option value="shopify">Shopify</option> : null}{amazonOrders ? <option value="amazon">Amazon 美国站</option> : null}</>}
           </Select>
         </label>
@@ -508,12 +518,12 @@ function ScopedPage({
           </div>
         </form>
       </ConsoleToolbar>
-      {storageFailed ? (
+      {storageFailed && caps.data && !historyReadOnly ? (
         <p role="alert" className={styles.notice}>
           无法保存本次同步操作。请允许当前浏览器使用会话存储后重试。
         </p>
       ) : null}
-      {intent && caps.data?.available ? (
+      {intent && caps.data?.available && !historyReadOnly ? (
         <Card className={styles.progress}>
           {receipt ? (
             <>
@@ -616,11 +626,13 @@ function ScopedPage({
       ) : data ? (
         <>
           <p className={styles.coverage} role="status">
-            {kind === "products"
+            {historyReadOnly
+              ? data.complete ? "统计基于已保存的记录。" : "已保存的记录可能不完整。"
+              : kind === "products"
               ? data.complete ? "已读取所选店铺的商品。" : "当前范围的商品同步结果尚不完整。"
               : data.complete ? "已完成所选店铺的范围遍历。" : "覆盖不完整：含未同步、部分结果或当前不可用的店铺。"}
             {partial ? " 当前查看指定同步的部分结果。" : ""}
-            {kind === "products" ? "统计按当前筛选条件汇总。平台商品在同步期间可能发生变化。" : !singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
+            {historyReadOnly ? "" : kind === "products" ? "统计按当前筛选条件汇总。平台商品在同步期间可能发生变化。" : !singleStoreOrder ? "统计基于全部筛选结果，平台列表不保证取得期间的原子快照。" : ""}
             {kind === "orders" && !singleStoreOrder ? "今日按 UTC+8 下单时间统计。" : ""}
           </p>
           {data.syncs.length ? (
@@ -669,10 +681,12 @@ function ScopedPage({
                   ? "没有已取得且符合筛选的记录"
                   : data.latest.length
                     ? "最近同步未取得可显示的记录"
-                    : "尚未同步平台数据"
+                    : historyReadOnly ? "暂无已保存的记录" : "尚未同步平台数据"
               }
             >
-              {kind === "orders"
+              {historyReadOnly
+                ? "可调整筛选条件。这里没有记录不代表平台上没有数据。"
+                : kind === "orders"
                 ? "使用页面上方同步按钮取得平台数据。只有完整遍历后的空结果才表示此范围内未取得记录。"
                 : data.syncs.length
                   ? "可调整店铺或商品筛选条件。"
@@ -686,12 +700,12 @@ function ScopedPage({
                 <h2 id="store-products-list">商品列表</h2>
                 <span>横向滚动可查看库存和状态</span>
               </div>
-              <ProductTable rows={data.items} names={names} open={setSelected} />
+              <ProductTable rows={data.items} names={names} open={setSelected} historyReadOnly={historyReadOnly} />
             </section>
           ) : singleStoreOrder ? (
             <SavedOrderTable rows={data.items} names={names} open={setSelected} />
           ) : (
-            <OrderTable rows={data.items} names={names} open={setSelected} />
+            <OrderTable rows={data.items} names={names} open={historyReadOnly ? undefined : setSelected} />
           )}
           <div className={styles.pagination}>
             <span>
@@ -734,12 +748,13 @@ function ScopedPage({
           </div>
         </>
       ) : null}
-      {selected && caps.data?.available && !caps.isError ? (
+      {selected && caps.data?.available && !caps.isError && (!historyReadOnly || (kind === "products" && data?.items.includes(selected))) ? (
         <Detail
           key={`${selected.storeId}:${selected.syncId}:${selected.id}`}
           kind={kind}
           scope={scope}
           selected={selected}
+          historyReadOnly={historyReadOnly}
           close={() => setSelected(null)}
         />
       ) : null}
@@ -747,12 +762,14 @@ function ScopedPage({
   );
 }
 function ProductTable({
+  historyReadOnly,
   rows,
   names,
   open,
 }: {
   rows: ObservationRecord[];
   names: Map<string, string>;
+  historyReadOnly: boolean;
   open: (v: ObservationRecord) => void;
 }) {
   return (
@@ -782,22 +799,22 @@ function ProductTable({
               <TableCell>{p.sku}</TableCell><TableCell>Walmart<br/>美国站</TableCell><TableCell>{names.get(r.storeId)??r.storeId}</TableCell>
               <TableCell>{p.price?`${p.price.currency} ${p.price.amount}`:"平台未返回"}</TableCell><TableCell>本期未读取库存</TableCell>
               <TableCell>{p.publishedStatus||"发布状态未知"}<small>{p.lifecycleStatus||"生命周期未知"}</small></TableCell>
-              <TableCell>{timestamp(r.observedAt)}</TableCell><TableCell><Button size="sm" variant="ghost" onClick={()=>open(r)}>查看详情</Button></TableCell>
+              <TableCell>{timestamp(r.observedAt)}</TableCell><TableCell><Button size="sm" variant="ghost" onClick={()=>open(r)}>{historyReadOnly ? "查看已保存规格" : "查看详情"}</Button></TableCell>
             </TableRow>}
             if(r.temuProduct){const p=r.temuProduct;return <TableRow key={`${r.storeId}:${r.id}`}>
-			 <TableCell><div className={styles.identity}><Thumbnail src={p.imageUrl}/><div><strong>{p.title||"平台未提供标题"}</strong><small>商品 {p.productId}{p.entity==="supplier_skc"?<><br/>SKC {p.id}</>:null}</small></div></div></TableCell>
+			 <TableCell><div className={styles.identity}><Thumbnail src={historyReadOnly ? "" : p.imageUrl}/><div><strong>{p.title||"平台未提供标题"}</strong><small>商品 {p.productId}{p.entity==="supplier_skc"?<><br/>SKC {p.id}</>:null}</small></div></div></TableCell>
 			 <TableCell>{p.skus.slice(0,3).map(s=><small key={s.id}>{s.externalCode||s.serialNumber||s.id}</small>)}{p.skus.length>3?"更多见详情":null}</TableCell>
 			 <TableCell>TEMU<br/>{p.mode==="local"?"本土":p.mode==="fully_managed"?"全托管":"半托管"}</TableCell>
 			 <TableCell>{names.get(r.storeId)??r.storeId}</TableCell><TableCell>该接口未提供</TableCell><TableCell>按 SKU 查看官方数量</TableCell>
 			 <TableCell><span className={styles.pill}>{p.saleState==="active"?"在售":p.saleState==="off"?"已下架":`状态待核实${p.rawStatus?` (${p.rawStatus})`:""}`}</span></TableCell>
-			 <TableCell>{timestamp(r.observedAt)}</TableCell><TableCell><Button size="sm" variant="ghost" onClick={()=>open(r)}>查看详情</Button></TableCell>
+			 <TableCell>{timestamp(r.observedAt)}</TableCell><TableCell><Button size="sm" variant="ghost" onClick={()=>open(r)}>{historyReadOnly ? "查看已保存规格" : "查看详情"}</Button></TableCell>
 			</TableRow>}
             const skc = r.product!.skcs[0];
             return (
               <TableRow key={`${r.storeId}:${r.id}:${skc.id}`}>
                 <TableCell>
                   <div className={styles.identity}>
-                    <Thumbnail src={skc.imageUrl} />
+                    <Thumbnail src={historyReadOnly ? "" : skc.imageUrl} />
                     <div>
                       <strong>{skc.title || "平台未提供标题"}</strong>
                       <small>
@@ -842,7 +859,7 @@ function ProductTable({
                 <TableCell>{timestamp(r.observedAt)}</TableCell>
                 <TableCell>
                   <Button size="sm" variant="ghost" onClick={() => open(r)}>
-                    查看详情
+                    {historyReadOnly ? "查看已保存规格" : "查看详情"}
                   </Button>
                 </TableCell>
               </TableRow>
@@ -906,7 +923,7 @@ function OrderTable({
 }: {
   rows: ObservationRecord[];
   names: Map<string, string>;
-  open: (v: ObservationRecord) => void;
+  open?: (v: ObservationRecord) => void;
 }) {
   return (
     <Card className={styles.table}>
@@ -922,7 +939,7 @@ function OrderTable({
               "平台状态",
               "物流 / 异常",
               "发货时限",
-              "操作",
+              ...(open ? ["操作"] : []),
             ].map((h) => (
               <TableHead key={h}>{h}</TableHead>
             ))}
@@ -959,6 +976,7 @@ function OrderTable({
                 <TableCell>
                   {problems.length
                     ? problems.slice(0, 2).join("；")
+                    : !open ? "未查询物流"
                     : o.status === 4
                       ? "已发货，轨迹见详情"
                       : o.status === 7
@@ -966,14 +984,14 @@ function OrderTable({
                         : "轨迹见详情"}
                 </TableCell>
                 <TableCell>{timestamp(o.needDeliveryAt)}</TableCell>
-                <TableCell>
+                {open ? <TableCell>
                   <div className={styles.actions}>
                     <Button size="sm" variant="ghost" onClick={() => open(r)}>
                       详情 / 物流
                     </Button>
                     <PlatformLink />
                   </div>
-                </TableCell>
+                </TableCell> : null}
               </TableRow>
             );
           })}
@@ -986,11 +1004,13 @@ function Detail({
   kind,
   scope,
   selected,
+  historyReadOnly,
   close,
 }: {
   kind: ObservationKind;
   scope: ObservationScope;
   selected: ObservationRecord;
+  historyReadOnly: boolean;
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1008,7 +1028,9 @@ function Detail({
     selected.id,
   ];
   const detail = useQuery({
-    queryKey: prefix,
+    queryKey: [...prefix, historyReadOnly],
+    enabled: !historyReadOnly,
+    placeholderData: historyReadOnly ? selected : undefined,
     queryFn: ({ signal }) =>
       observationRequest(base, scope, observationRecordSchema, signal),
     retry: false,
@@ -1022,7 +1044,7 @@ function Detail({
   const tracks = useQuery({
     queryKey: [...prefix, "tracks", packageID],
     enabled:
-      kind === "orders" &&
+      !historyReadOnly && kind === "orders" &&
       Boolean(packageID) &&
       !detail.isError &&
       !detail.data?.stale,
@@ -1084,7 +1106,7 @@ function Detail({
                 : "包裹来自本次平台只读查询；平台省略的状态和更新时间沿用同来源已保存观察，列表保留原同步观察。"
               : "库存和价格按平台原维度展示，不推算未提供字段。"}
           </p>
-          {detail.data.stale ? (
+          {!historyReadOnly && detail.data.stale ? (
             <Button
               size="sm"
               variant="outline"

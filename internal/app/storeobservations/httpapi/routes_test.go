@@ -150,3 +150,12 @@ func TestTemuAmountQueryReachesTheOriginalIdentityBoundary(t *testing.T) {
 	require.True(t, called)
 	require.Equal(t, 403, out.Code)
 }
+
+func TestHistoryOnlyDoesNotRegisterAnyExecutionOrProviderDependentRoute(t *testing.T) {
+	var paths []string
+	for _, r := range Routes(&app.Application{HistoryOnly: true}, nil) {
+		require.Equal(t, http.MethodGet, r.Method)
+		paths = append(paths, strings.TrimPrefix(r.Path, BasePath))
+	}
+	require.ElementsMatch(t, []string{"/products", "/orders", "/products/capabilities", "/orders/capabilities", "/supply-orders/capabilities"}, paths)
+}

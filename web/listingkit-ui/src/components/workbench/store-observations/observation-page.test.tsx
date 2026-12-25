@@ -12,6 +12,7 @@ const context = vi.hoisted(() => ({
   ],
   isSwitching: false,
   storeObservationsAvailable: true,
+  storeObservationsHistoryReadOnly: false,
   retry: vi.fn(),
 }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
@@ -57,6 +58,7 @@ afterEach(() => {
 beforeEach(() => {
   route.search = "";
   context.storeObservationsAvailable=true;
+  context.storeObservationsHistoryReadOnly=false;
   context.permissions = [
     "workbench.store.products.read",
     "workbench.store.products.sync",
@@ -245,7 +247,7 @@ it("shows the selected shop and actual product status counts in the read-only vi
   });
   vi.stubGlobal("fetch", fetcher);
   renderPage();
-  const sync = screen.getByRole("region", { name: "选择店铺与同步商品" });
+  const sync = await screen.findByRole("region", { name: "选择店铺与同步商品" });
   expect(await within(sync).findByText("同步范围：北美鞋履店")).toBeVisible();
   expect(within(sync).getByRole("combobox", { name: "店铺" })).toHaveValue(id);
   expect(within(sync).getByRole("button", { name: "同步商品" })).toBeDisabled();
@@ -608,4 +610,72 @@ it.each([
   expect(within(screen.getByRole("dialog")).getByRole("cell", { name: "平台未提供" })).toBeVisible();
   expect(screen.getByRole("cell", {name:"2"})).toBeVisible();
   expect(fetcher.mock.calls.some(([path]) => String(path).includes("/packages/"))).toBe(false);
+});
+
+it.each(["products","orders"] as const)("reads only saved %s and retains the original command without probing it", async kind => {
+  context.permissions = [`workbench.store.${kind}.read`, `workbench.store.${kind}.sync`];
+  const key = `store-observations:org-a:actor-a:${kind}`;
+  const previous = JSON.stringify({ key:id, input:{kind, stores:[id]} });
+  sessionStorage.setItem(key, previous);
+  const product = {...record,product:{...record.product,skcs:[{...record.product.skcs[0],imageUrl:"https://example.org/image.jpg"}]}};
+  const order = {storeId:id,syncId:id,id:"order-a",observedAt:record.observedAt,order:{id:"order-a",site:"shein-us",status:2,stockMode:null,type:null,tag:null,reasons:[],items:[],packages:[],amount:null,supplyCost:null,createdAt:"",updatedAt:"",issuedAt:"",needDeliveryAt:"",handoverAt:"",expectedCollectAt:""}};
+  const request = vi.fn(async (path:string) => Response.json({
+    organizationId:"org-a", userId:"actor-a",
+    data: path.endsWith("/capabilities")
+      ? { historyReadOnly:true,available:true,runtimeReady:false,providerConfigured:false,canSync:false,kind,site:kind==="products"?"store-native":"shein-us",platformUrl:kind==="products"?"":"https://sellerhub.shein.com/" }
+      : { items:[kind==="products"?product:order],next:"",summary:{total:1,active:0,offShelf:0,today:0,todayUnknown:0,pending:0,transit:0,exceptional:0,unknown:0},syncs:[],latest:[],complete:false },
+  }));
+  vi.stubGlobal("fetch",request);
+  const {container} = renderPage(kind);
+  expect(await screen.findByText(kind==="products"?"Sample Shoe":"order-a")).toBeVisible();
+  expect(screen.getByText(/仅查看已保存/)).toBeVisible();
+  expect(screen.getByLabelText("平台")).toHaveValue("shein");
+  expect(screen.getByLabelText("平台")).toBeDisabled();
+  expect(vi.mocked(listWorkbenchStores)).toHaveBeenLastCalledWith(expect.objectContaining({platform:"shein"}),"org-a",expect.anything());
+  if (kind==="orders") expect(screen.getByText(/Shopify 商品授权/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:/同步|回执|物流/})).not.toBeInTheDocument();
+  if (kind==="products") {
+    await userEvent.click(screen.getByRole("button",{name:"查看已保存规格"}));
+    expect(await screen.findByText("SKU sku-a")).toBeVisible();
+  }
+  expect(container.querySelector("img, a[href^='https://']")).toBeNull();
+  expect(request.mock.calls.map(([path])=>path)).toEqual([`/api/workbench/store-observations/${kind}/capabilities`,`/api/workbench/store-observations/${kind}?limit=20`]);
+  expect(sessionStorage.getItem(key)).toBe(previous);
+});
+
+it("does not advertise order synchronization before its capability is known", () => {
+  context.permissions = ["workbench.store.orders.read"];
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+  renderPage("orders", true);
+  expect(screen.queryByRole("button", {name: "同步订单"})).not.toBeInTheDocument();
+  expect(screen.queryByText(/同步最近 30 天/)).not.toBeInTheDocument();
+});
+
+it("isolates historical reads from prior full-mode capabilities, data and commands", async () => {
+  context.storeObservationsHistoryReadOnly = true;
+  const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+  const prefix = ["store-observations","org-a","actor-a","products"];
+  const fullCaps = { available:true,runtimeReady:true,providerConfigured:true,canSync:true,kind:"products",site:"store-native",platformUrl:"" };
+  const summary = {total:1,active:0,offShelf:0,today:0,todayUnknown:0,pending:0,transit:0,exceptional:0,unknown:0};
+  const old = {...record,product:{...record.product,skcs:[{...record.product.skcs[0],title:"FULL cache only"}]}};
+  client.setQueryData([...prefix,"capabilities",context.permissions],fullCaps);
+  client.setQueryData([...prefix,"list","limit=20",context.permissions],{items:[old],next:"",summary,syncs:[],latest:[],complete:true});
+  const saved = JSON.stringify({key:id,input:{kind:"products",stores:[id]}});
+  sessionStorage.setItem("store-observations:org-a:actor-a:products",saved);
+  const reads=vi.fn(async(path:string)=>{
+    const data = path.endsWith("/capabilities")
+      ? {...fullCaps,historyReadOnly:true,runtimeReady:false,providerConfigured:false,canSync:false}
+      : {items:[record],next:"",summary,syncs:[],latest:[],complete:false};
+    if(!path.endsWith("/capabilities") && !path.endsWith("/products?limit=20")) throw Error("unexpected read");
+    return Response.json({organizationId:"org-a",userId:"actor-a",data});
+  });
+  vi.stubGlobal("fetch",reads);
+  render(<QueryClientProvider client={client}><ObservationPage kind="products"/></QueryClientProvider>);
+  expect(screen.queryByText("FULL cache only")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button",{name:"同步商品"})).not.toBeInTheDocument();
+  expect(await screen.findByText("Sample Shoe")).toBeVisible();
+  expect(screen.getByText(/仅查看已保存/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:/同步|回执|物流/})).not.toBeInTheDocument();
+  expect(reads.mock.calls.map(([path])=>path)).toEqual(["/api/workbench/store-observations/products/capabilities","/api/workbench/store-observations/products?limit=20"]);
+  expect(sessionStorage.getItem("store-observations:org-a:actor-a:products")).toBe(saved);
 });

@@ -17,16 +17,19 @@ import (
 )
 
 type Service struct {
-	ShopifyOrders ShopifyOrderReader
-	AmazonOrders  AmazonOrderReader
-	TemuOrders    TemuOrderReader
-	TikTokOrders  TikTokOrderReader
-	WalmartOrders WalmartOrderReader
-	Repository    Repository
-	Access        Access
-	Directory     Directory
-	Starter       Starter
-	Now           func() time.Time
+	// HistoryBinding authorizes a persisted snapshot and returns a local-only
+	// recheck. A history reader has neither an execution handle nor a starter.
+	HistoryBinding func(context.Context, Scope, string, Kind, Binding) (func(context.Context) error, error)
+	ShopifyOrders  ShopifyOrderReader
+	AmazonOrders   AmazonOrderReader
+	TemuOrders     TemuOrderReader
+	TikTokOrders   TikTokOrderReader
+	WalmartOrders  WalmartOrderReader
+	Repository     Repository
+	Access         Access
+	Directory      Directory
+	Starter        Starter
+	Now            func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -613,12 +616,32 @@ func (s *Service) Fail(ctx context.Context, org, id string) (Sync, error) {
 	}
 	return s.Repository.Stop(ctx, sync, "failed", "read_retry_exhausted")
 }
+func (s *Service) listBinding(ctx context.Context, scope Scope, kind Kind, sync Sync) (func(context.Context) error, error) {
+	if s.HistoryBinding != nil {
+		if sync.Binding.StoreID != sync.StoreID || sync.Binding.OrganizationID != scope.OrganizationID || sync.Kind != kind || sync.Owner.OrganizationID != scope.OrganizationID || !sync.Terminal() {
+			return nil, ErrConflict
+		}
+		return s.HistoryBinding(ctx, scope, sync.StoreID, kind, sync.Binding)
+	}
+	m, err := s.Access.Open(ctx, scope, sync.StoreID, kind, false, &sync.Binding)
+	if err != nil || m == nil {
+		return nil, err
+	}
+	return m.Check, nil
+}
+
 func (s *Service) List(ctx context.Context, scope Scope, q Query) (Result, error) {
 	if !s.available() || !q.Kind.Valid() || !Text(q.Keyword, 200) || q.Limit < 1 || q.Limit > 50 || len(q.After) > 4096 {
 		return Result{}, ErrInvalid
 	}
 	if q.Kind == Products && q.Status != "" && q.Status != "active" && q.Status != "off" && q.Status != "unknown" {
 		return Result{}, ErrInvalid
+	}
+	if s.HistoryBinding != nil {
+		if q.Kind != Products && q.Kind != Orders || q.Platform != "" && q.Platform != "shein" {
+			return Result{}, ErrInvalid
+		}
+		q.Platform = "shein"
 	}
 	externalOrder := q.Platform == "shopify" || q.Platform == "amazon"
 	if externalOrder && !s.validExternalOrderQuery(q) {
@@ -666,17 +689,17 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Result, error
 		}
 		heads = []Sync{chosen}
 	}
-	handles := []Merchant{}
-	validated := map[Binding]Merchant{}
+	handles := []func(context.Context) error{}
+	validated := map[Binding]func(context.Context) error{}
 	selected := []Sync{}
 	complete := len(stores) > 0
-	headHandles := make([]Merchant, len(heads))
+	headHandles := make([]func(context.Context) error, len(heads))
 	e = forStores(ctx, len(heads), func(ctx context.Context, i int) error {
 		head := heads[i]
 		if head.Binding.ApplicationID == "" {
 			return nil
 		}
-		m, e := s.Access.Open(ctx, scope, head.StoreID, q.Kind, false, &head.Binding)
+		m, e := s.listBinding(ctx, scope, q.Kind, head)
 		if e != nil {
 			if errors.Is(e, ErrUnavailable) {
 				return e
@@ -707,13 +730,13 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Result, error
 		complete = false
 	}
 	currentLatest := []Sync{}
-	latestHandles := make([]Merchant, len(latest))
+	latestHandles := make([]func(context.Context) error, len(latest))
 	e = forStores(ctx, len(latest), func(ctx context.Context, i int) error {
 		sync := latest[i]
 		if sync.Binding.ApplicationID == "" || validated[sync.Binding] != nil {
 			return nil
 		}
-		m, e := s.Access.Open(ctx, scope, sync.StoreID, q.Kind, false, &sync.Binding)
+		m, e := s.listBinding(ctx, scope, q.Kind, sync)
 		if e != nil {
 			if errors.Is(e, ErrUnavailable) {
 				return e
@@ -730,9 +753,12 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Result, error
 		if sync.Binding.ApplicationID == "" {
 			// This records a rejected local attempt, not a platform observation.
 			// The current directory is rechecked below before any metadata escapes.
-			if sync.Status == "suspended" && (sync.ErrorCode == "unsupported_application" || sync.ErrorCode == "store_unavailable") {
+			if s.HistoryBinding == nil && sync.Status == "suspended" && (sync.ErrorCode == "unsupported_application" || sync.ErrorCode == "store_unavailable") {
 				currentLatest = append(currentLatest, batchSync(sync))
 			}
+			continue
+		}
+		if s.HistoryBinding != nil && (!sync.Terminal() || sync.Owner.OrganizationID != scope.OrganizationID || sync.Binding.OrganizationID != scope.OrganizationID || sync.Binding.StoreID != sync.StoreID || sync.Kind != q.Kind) {
 			continue
 		}
 		if validated[sync.Binding] == nil {
@@ -762,7 +788,7 @@ func (s *Service) List(ctx context.Context, scope Scope, q Query) (Result, error
 	if e != nil {
 		return Result{}, e
 	}
-	if e = forStores(ctx, len(handles), func(ctx context.Context, i int) error { return handles[i].Check(ctx) }); e != nil {
+	if e = forStores(ctx, len(handles), func(ctx context.Context, i int) error { return handles[i](ctx) }); e != nil {
 		return Result{}, e
 	}
 	// Recheck the currently authorized directory too; aggregates must never retain

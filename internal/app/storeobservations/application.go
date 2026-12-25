@@ -110,8 +110,10 @@ type Application struct {
 	Service         *o.Service
 	Ready           func() bool
 	PreparationOnly bool
+	HistoryOnly     bool
 }
 type Capabilities struct {
+	HistoryReadOnly    bool   `json:"historyReadOnly,omitempty"`
 	AmazonOrders       bool   `json:"amazonOrders,omitempty"`
 	ShopifyOrders      bool   `json:"shopifyOrders,omitempty"`
 	Available          bool   `json:"available"`
@@ -132,8 +134,12 @@ func Scope(ctx context.Context) (o.Scope, error) {
 	return s, nil
 }
 func (a *Application) RuntimeReady() bool {
-	return a != nil && a.Service != nil && a.Service.Repository != nil && a.Service.Access != nil && a.Service.Directory != nil && a.Service.Starter != nil && a.Ready != nil && a.Ready()
+	return a != nil && !a.HistoryOnly && a.Service != nil && a.Service.HistoryBinding == nil && a.Service.Repository != nil && a.Service.Access != nil && a.Service.Directory != nil && a.Service.Starter != nil && a.Ready != nil && a.Ready()
 }
+func (a *Application) HistoryReady() bool {
+	return a != nil && a.HistoryOnly && !a.PreparationOnly && a.Service != nil && a.Service.Repository != nil && a.Service.Access != nil && a.Service.Directory != nil && a.Service.HistoryBinding != nil && a.Service.Starter == nil && a.Ready == nil && a.Service.WalmartOrders == nil && a.Service.TikTokOrders == nil && a.Service.TemuOrders == nil && a.Service.ShopifyOrders == nil && a.Service.AmazonOrders == nil
+}
+func (a *Application) EntryReady() bool { return a.RuntimeReady() || a.HistoryReady() }
 func (a *Application) Available() bool {
 	return a.RuntimeReady() && !a.PreparationOnly
 }
@@ -154,6 +160,11 @@ func (a *Application) Capabilities(ctx context.Context, s o.Scope, k o.Kind) (Ca
 		return c, e
 	}
 	c.RuntimeReady = a.RuntimeReady()
+	if a.HistoryOnly {
+		c.HistoryReadOnly = true
+		c.Available = a.HistoryReady() && (k == o.Products || k == o.Orders)
+		return c, nil
+	}
 	c.ProviderConfigured = !a.PreparationOnly
 	c.Available = c.RuntimeReady && c.ProviderConfigured
 	c.ShopifyOrders = c.Available && k == o.Orders && a.Service.ShopifyOrders != nil

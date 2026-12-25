@@ -169,6 +169,9 @@ func inspectionOwner(c *Config, id string) (*DatabaseConfig, func(context.Contex
 		}
 	case "browserKernel":
 		if c.BrowserKernel != nil {
+			if c.BrowserKernel.InventoryOnly() {
+				return &c.BrowserKernel.Database, kernelstore.VerifyInventory
+			}
 			return &c.BrowserKernel.Database, kernelstore.VerifySchema
 		}
 	case "productCollections", "acquisitionPlans", "supplyCompletionDrafts", "supplyChain", "controlledLocalDraft":

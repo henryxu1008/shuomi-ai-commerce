@@ -55,7 +55,8 @@ func TestShopifySigningKeyFileLoadsBothPKCS8KeyTypes(t *testing.T) {
 	}
 }
 
-func TestShopifyConfigPreparesWithRS256CredentialFile(t *testing.T) {
+func syntheticShopifyStoreConfig(t *testing.T) ShopifyConfig {
+	t.Helper()
 	dir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		current, err := user.Current()
@@ -92,6 +93,12 @@ func TestShopifyConfigPreparesWithRS256CredentialFile(t *testing.T) {
 		PairingKeyID: "fixture-pairing", SigningKey: signingKey, SigningKeyID: "fixture-signing",
 		StartedInstallation: true,
 	}
+	return cfg
+}
+
+func TestShopifyConfigPreparesWithRS256CredentialFile(t *testing.T) {
+	cfg := syntheticShopifyStoreConfig(t)
+	signingKey := cfg.SigningKey
 	ctx := context.Background()
 	registry, err := cfg.prepare(ctx, nil, false, nil)
 	if err != nil || registry == nil {
@@ -100,7 +107,10 @@ func TestShopifyConfigPreparesWithRS256CredentialFile(t *testing.T) {
 	if _, err := readOfficialPrivateFile(ctx, signingKey); err == nil {
 		t.Fatal("the ordinary Store credential file limit admitted a large signing key")
 	}
-	oversized := writePrivate("oversized-signing.pem", bytes.Repeat([]byte{'x'}, maxShopifySigningKeyBytes+1))
+	oversized := filepath.Join(filepath.Dir(signingKey), "oversized-signing.pem")
+	if err := os.WriteFile(oversized, bytes.Repeat([]byte{'x'}, maxShopifySigningKeyBytes+1), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := readOfficialPrivateFileBounded(ctx, oversized, maxShopifySigningKeyBytes); err == nil {
 		t.Fatalf("expected oversized signing file to fail before parsing: %v", err)
 	}

@@ -348,7 +348,11 @@ func execute() error {
 				options = append(options, httpapi.WithNotificationCenter(features.NotificationCenterDB))
 			}
 			if features.BrowserKernel != nil {
-				options = append(options, httpapi.WithBrowserKernelCatalog(features.BrowserKernelDB, features.BrowserKernel.ArtifactOrigins))
+				if features.BrowserKernel.InventoryOnly() {
+					options = append(options, httpapi.WithBrowserKernelInventory(features.BrowserKernelDB))
+				} else {
+					options = append(options, httpapi.WithBrowserKernelCatalog(features.BrowserKernelDB, features.BrowserKernel.ArtifactOrigins))
+				}
 			}
 			if features.Knowledge != nil {
 				options = append(options, httpapi.WithKnowledge(features.Knowledge))
@@ -435,7 +439,9 @@ func execute() error {
 			if features.OperationsCockpit {
 				options = append(options, httpapi.WithOperationsCockpit())
 			}
-			if features.StoreObservationsWorkflow != nil {
+			if features.StoreObservationsHistoryOnly {
+				options = append(options, httpapi.WithStoreObservations(httpapi.StoreObservationsDependencies{HistoryOnly: true}))
+			} else if features.StoreObservationsWorkflow != nil {
 				options = append(options, httpapi.WithStoreObservations(httpapi.StoreObservationsDependencies{PreparationOnly: features.StoreObservationsPreparationOnly, Starter: observationruntime.Starter{Client: features.StoreObservationsWorkflow}, Lifecycle: features.StoreObservationsLifecycle, NewWorker: observationruntime.WorkerFactory(features.StoreObservationsWorkflow, features.StoreObservationsLifecycle)}))
 			}
 			if features.LocalTrialDB != nil {

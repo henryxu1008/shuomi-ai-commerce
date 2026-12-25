@@ -38,6 +38,7 @@ import (
 	registration "github.com/henryxu1008/shuomi-ai-commerce/internal/app/referralregistration"
 	appruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/app/runtime"
 	storeapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storecenter"
+	observationapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storeobservations"
 	observationhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/storeobservations/httpapi"
 	zitadelruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/authruntime/zitadel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
@@ -189,6 +190,7 @@ type currentApplicationOptions struct {
 	browserKernels               int
 	browserKernelDB              *gorm.DB
 	browserKernelOrigins         []string
+	browserKernelInventory       bool
 	agentConfigurationDB         *gorm.DB
 	knowledgeServices            int
 	knowledge                    *knowledge.Service
@@ -480,14 +482,15 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.amazonStoreAuthorizationCount > 1 || supplied.amazonStoreAuthorizationCount == 1 && (supplied.storeCenters != 1 || supplied.amazonStoreAuthorization == nil) {
 		return nil, errors.New("Amazon Store authorization requires one explicitly configured current Store module")
 	}
-	if supplied.storeObservations > 0 && (supplied.storeCenters != 1 || supplied.storeObservationDependencies == nil || supplied.storeObservationDependencies.Starter == nil || supplied.storeObservationDependencies.NewWorker == nil || supplied.storeObservationDependencies.Lifecycle == nil || supplied.storeObservationDependencies.PreparationOnly && supplied.officialStoreApplications != nil || !supplied.storeObservationDependencies.PreparationOnly && supplied.officialStoreApplications == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "") {
+	if supplied.storeObservations > 0 && (supplied.storeCenters != 1 || !supplied.storeObservationDependencies.valid(supplied.officialStoreApplications) || cfg.ListingKit.Zitadel.TenantDirectoryToken == "") {
 		return nil, errors.New("Store observations require current Store, official registry, exact authorization and worker lifecycle")
 	}
 	if supplied.operationsCockpits > 0 && (supplied.storeCenters != 1 || supplied.storeCenterDB == nil) {
 		return nil, errors.New("operations cockpit requires current Store owner")
 	}
+	historyOnly := supplied.storeObservations == 1 && supplied.storeObservationDependencies.HistoryOnly
 	storeCapabilities := storecenter.RuntimeCapabilities{
-		Observations: supplied.storeObservations == 1, OperationsCockpit: supplied.operationsCockpits == 1,
+		ObservationHistory: historyOnly, Observations: supplied.storeObservations == 1 && !historyOnly, OperationsCockpit: supplied.operationsCockpits == 1,
 		TikTokShop: supplied.officialStoreApplications.TikTokConfigured(), WalmartUS: supplied.officialStoreApplications.WalmartConfigured(),
 		AmazonAuthorization: supplied.amazonStoreAuthorization != nil,
 		GoogleMerchant:      supplied.officialStoreApplications.GoogleMerchantConfigured(),
@@ -892,9 +895,10 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		if workbench.handler != nil {
-			workbench.handler.SetStoreObservationsReadiness(module.application.RuntimeReady)
+			workbench.handler.SetStoreObservationsReadiness(module.application.EntryReady)
+			workbench.handler.SetStoreObservationsHistoryReadOnly(module.application.HistoryOnly)
 		}
-		if !module.application.PreparationOnly {
+		if !module.application.PreparationOnly && !module.application.HistoryOnly {
 			savedObservations = module.application.Service
 		}
 	}
@@ -1822,6 +1826,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 			return nil, err
 		}
 		modules = append(modules, module)
+		if workbench.handler != nil {
+			workbench.handler.SetBrowserKernelCatalogOnly(supplied.browserKernelInventory)
+		}
 	}
 	if usageObjects != nil {
 		if supplied.storeCenterDB != nil && supplied.storeCenters > 0 {
@@ -1872,6 +1879,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		ShopDiagnosis:        diagnosisRuntime != nil,
 		NotificationCenter:   supplied.notifications > 0,
 		BrowserKernel:        supplied.browserKernels > 0,
+		BrowserInventory:     supplied.browserKernelInventory,
 		ZitadelSMS:           true,
 		StoreCenter:          supplied.storeCenters > 0,
 		TikTokShop:           supplied.officialStoreApplications.TikTokConfigured(),
@@ -1880,6 +1888,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		ShopifyLifecycle:     supplied.officialStoreApplications.ShopifyLifecycleConfigured(),
 		GoogleMerchant:       supplied.officialStoreApplications.GoogleMerchantConfigured(),
 		StoreObservations:    supplied.storeObservations > 0,
+		ObservationHistory:   historyOnly,
 		Fulfillment:          supplied.fulfillments == 1,
 		LocalTrial:           supplied.localTrials > 0,
 		Knowledge:            supplied.knowledgeServices > 0,
@@ -2057,6 +2066,7 @@ type currentApplicationOptionalRoutes struct {
 	ShopDiagnosis        bool
 	NotificationCenter   bool
 	BrowserKernel        bool
+	BrowserInventory     bool
 	AgentConfiguration   bool
 	ModelRoutePricing    bool
 	Knowledge            bool
@@ -2069,6 +2079,7 @@ type currentApplicationOptionalRoutes struct {
 	ShopifyMediaTrial    bool
 	GoogleMerchant       bool
 	StoreObservations    bool
+	ObservationHistory   bool
 	LocalTrial           bool
 	Resources            bool
 	OwnedModelUsage      bool
@@ -2262,8 +2273,15 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}
+	if optional.BrowserInventory && !optional.BrowserKernel {
+		return errors.New("browser inventory requires its current owner")
+	}
 	if optional.BrowserKernel {
-		for _, r := range kernelhttp.Routes(nil) {
+		routes := kernelhttp.Routes(nil)
+		if optional.BrowserInventory {
+			routes = []httproute.Descriptor{kernelhttp.InventoryRoute(nil)}
+		}
+		for _, r := range routes {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}
@@ -2352,11 +2370,14 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 		}
 		admitted = append(admitted, currentApplicationRoute{Method: http.MethodPost, Path: storehttp.ShopifyShopRedactPath})
 	}
+	if optional.ObservationHistory && !optional.StoreObservations {
+		return errors.New("observation history requires current observation routes")
+	}
 	if optional.StoreObservations {
 		if !optional.StoreCenter {
 			return errors.New("Store observations require current Store routes")
 		}
-		for _, route := range observationhttp.Routes(nil, nil) {
+		for _, route := range observationhttp.Routes(&observationapp.Application{HistoryOnly: optional.ObservationHistory}, nil) {
 			admitted = append(admitted, currentApplicationRoute{Method: route.Method, Path: route.Path})
 		}
 	}
@@ -2702,7 +2723,11 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			if !optional.BrowserKernel {
 				return errors.New("browser kernel not admitted")
 			}
-			if err := kernelhttp.ValidateDescriptor(descriptor); err != nil {
+			validate := kernelhttp.ValidateDescriptor
+			if optional.BrowserInventory {
+				validate = kernelhttp.ValidateInventoryDescriptor
+			}
+			if err := validate(descriptor); err != nil {
 				return err
 			}
 		}
@@ -2873,7 +2898,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			if !optional.StoreObservations {
 				return errors.New("Store observation feature not admitted")
 			}
-			if err := validateCurrentObservationDescriptor(descriptor); err != nil {
+			if err := validateCurrentObservationDescriptor(descriptor, optional.ObservationHistory); err != nil {
 				return err
 			}
 		}

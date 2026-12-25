@@ -67,3 +67,26 @@ func TestPreparationCapabilitiesNeverEnableProviderExecution(t *testing.T) {
 	require.False(t, a.RuntimeReady())
 	require.False(t, a.Available())
 }
+
+func TestSavedCapabilitiesReadOnlyWithoutWorkerOrOrdersProvider(t *testing.T) {
+	p := &preparationPorts{}
+	a := &Application{Service: &o.Service{Repository: p, Access: p, Directory: p, HistoryBinding: func(context.Context, o.Scope, string, o.Kind, o.Binding) (func(context.Context) error, error) {
+		panic("unexpected binding call")
+	}}, HistoryOnly: true}
+	s := o.Scope{OrganizationID: "org-a", ActorID: "actor-a", MemberID: "member-a"}
+	for _, k := range []o.Kind{o.Products, o.Orders, o.SupplyOrders} {
+		c, e := a.Capabilities(context.Background(), s, k)
+		require.NoError(t, e)
+		require.True(t, c.HistoryReadOnly)
+		require.False(t, c.RuntimeReady)
+		require.True(t, a.HistoryReady())
+		require.False(t, c.CanSync || c.ProviderConfigured || c.ShopifyOrders || c.AmazonOrders)
+		require.Equal(t, k != o.SupplyOrders, c.Available)
+	}
+	p.denied = true
+	_, e := a.Capabilities(context.Background(), s, o.Products)
+	require.ErrorIs(t, e, o.ErrForbidden)
+	a.Service.Starter = p
+	require.False(t, a.HistoryReady())
+	require.False(t, a.RuntimeReady())
+}

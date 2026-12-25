@@ -28,6 +28,7 @@ export function StoreReadinessNotice({ caps, permissions, kind = "products", sto
   const canRead = permissions.includes(`workbench.store.${kind}.read`), canSync = permissions.includes(`workbench.store.${kind}.sync`);
   const canManage = permissions.includes("workbench.store.update"), canViewStore = permissions.includes("workbench.store.read");
   const label = kind === "products" ? "商品" : "订单";
+  if (data?.historyReadOnly) return <section className={styles.readiness} role="status"><p>仅查看已保存的{label}记录，仍核对当前店铺授权；未开启平台同步。</p></section>;
   const runtime = data?.runtimeReady === true ? "已就绪" : data?.runtimeReady === false ? "暂不可用" : "待确认";
   const provider = data?.providerConfigured === true ? "已配置" : data?.providerConfigured === false ? "待配置" : "待确认";
   const connection = { connected: "已连接", disconnected: "未连接", expired: "授权已失效", unavailable: "待确认" };

@@ -10,6 +10,11 @@ type BrowserKernelConfig struct {
 	ArtifactOrigins []string       `json:"artifactOrigins"`
 }
 
+// InventoryOnly is an explicit empty set of artifact origins, not an omitted setting.
+func (c *BrowserKernelConfig) InventoryOnly() bool {
+	return c != nil && c.ArtifactOrigins != nil && len(c.ArtifactOrigins) == 0
+}
+
 func (c *Config) validateBrowserKernel() error {
 	if c.BrowserKernel == nil {
 		return nil
@@ -21,7 +26,7 @@ func (c *Config) validateBrowserKernel() error {
 	if d.User != "browser_kernel_runtime" || d.Database != "browser_kernel" || d.MaxConnections > 4 {
 		return errors.New("browser kernel requires its dedicated bounded runtime owner")
 	}
-	if e := k.ValidateOrigins(c.BrowserKernel.ArtifactOrigins); e != nil {
+	if e := k.ValidateOrigins(c.BrowserKernel.ArtifactOrigins); !c.BrowserKernel.InventoryOnly() && e != nil {
 		return errors.New("browser kernel requires exact approved HTTPS artifact origins")
 	}
 	owners := []*DatabaseConfig{&c.SourceAccountDatabase, c.CommercialOwnerDatabase, c.MoneyOwnerDatabase, c.ProductAcquisitionDatabase, c.NotificationCenterDatabase, c.AgentCustomizationDatabase}

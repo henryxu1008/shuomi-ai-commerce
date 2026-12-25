@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { KernelReleasesPage } from "./kernel-releases";
 import { proxyKernelReleases } from "@/lib/server/kernel-releases-proxy";
 
-const state = vi.hoisted(() => ({ context: { user: { id: "admin" }, permissions: ["listingkit.platform_admin"], isLoading: false, isSwitching: false, error: null, blockingError: null } }));
+const state = vi.hoisted(() => ({ context: { user: { id: "admin" }, permissions: ["listingkit.platform_admin"], isLoading: false, isSwitching: false, browserKernelCatalogOnly: false, error: null, blockingError: null } }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => state.context }));
 const id = "12345678-1234-4234-8234-123456789abc";
 const payload = { version: "150.0.7871.186", os: "windows", arch: "amd64", minClientVersion: "1.8.0", maxClientVersionExclusive: "1.8.1-0", archiveFormat: "zip", size: 1, sha256: "a".repeat(64), downloadUrl: "https://assets.example.test/k.zip" };
@@ -16,7 +16,7 @@ function fill() {
   for (const [name, value] of values) fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 }
 function save() { fireEvent.click(screen.getByRole("button", { name: "登记并核实" })); }
-afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); sessionStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); state.context.permissions = ["listingkit.platform_admin"]; });
+afterEach(() => { cleanup(); clients.splice(0).forEach(c => c.clear()); sessionStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); state.context.permissions = ["listingkit.platform_admin"]; state.context.browserKernelCatalogOnly=false; });
 
 it("waits for matching readback and prevents duplicate publication while in flight", async () => {
   let finish!: (response: Response) => void;
@@ -107,4 +107,37 @@ it("runs the production component, client and BFF together against isolated owne
   }));
   mount(); fill(); save(); await screen.findByRole("heading", { name: "已登记并读回确认" });
   expect(writes).toBe(1); expect(stored).toEqual(payload); expect(Object.keys(stored!)).toHaveLength(9);
+});
+
+
+it("shows the administrator inventory without offering registration or fetching an artifact",async()=>{
+ const fetch=vi.fn().mockResolvedValue(Response.json({catalogOnly:true,releases:[{releaseId:id,version:payload.version,os:payload.os,arch:payload.arch,minClientVersion:payload.minClientVersion,maxClientVersionExclusive:payload.maxClientVersionExclusive,recommended:false}],nextCursor:""}));
+ vi.stubGlobal("fetch",fetch); const page=mount(false);
+ expect(await screen.findByText(/发行目录仅供管理员只读查看/)).toBeVisible();
+ expect(screen.getByText(id)).toBeVisible();
+ expect(screen.queryByRole("link",{name:"登记内核"})).not.toBeInTheDocument();
+ expect(fetch).toHaveBeenCalledTimes(1);
+ page.unmount();
+ state.context.browserKernelCatalogOnly=true;
+ mount(true);
+ expect(screen.getByRole("heading",{name:"内核发行目录仅限只读"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"登记并核实"})).not.toBeInTheDocument();
+ expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("does not use a prior full catalog cache to restore registration", async () => {
+  state.context.browserKernelCatalogOnly=true;
+  const client=new QueryClient({defaultOptions:{queries:{staleTime:Infinity}}});
+  clients.push(client);
+  const summary={releaseId:id,version:payload.version,os:payload.os,arch:payload.arch,minClientVersion:payload.minClientVersion,maxClientVersionExclusive:payload.maxClientVersionExclusive,recommended:false};
+  client.setQueryData(["kernel-admin","admin",{os:"windows",arch:"amd64",clientVersion:"1.8.0"},""],{releases:[{...summary,version:"9.9.9"}],nextCursor:""});
+  const fetch=vi.fn().mockResolvedValue(Response.json({catalogOnly:true,releases:[summary],nextCursor:""}));
+  vi.stubGlobal("fetch",fetch);
+  render(<QueryClientProvider client={client}><KernelReleasesPage expectedUserId="admin"/></QueryClientProvider>);
+  expect(screen.queryByRole("link",{name:"登记内核"})).not.toBeInTheDocument();
+  expect(screen.queryByText("9.9.9")).not.toBeInTheDocument();
+  expect(await screen.findByText(/发行目录仅供管理员只读查看/)).toBeVisible();
+  expect(screen.getByText(payload.version)).toBeVisible();
+  expect(screen.queryByRole("link",{name:"登记内核"})).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

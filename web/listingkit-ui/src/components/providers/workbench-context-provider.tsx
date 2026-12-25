@@ -44,6 +44,8 @@ type WorkbenchContextValue = {
  projectExecutionAvailable?:boolean;
  marketResearchAvailable?:boolean;
   storeObservationsAvailable: boolean;
+  storeObservationsHistoryReadOnly?: boolean;
+  browserKernelCatalogOnly?: boolean;
   operationsCockpitAvailable: boolean;
   aiWorkbenchPlanningReadiness: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
   aiWorkbenchStoreRouteReadiness?: "AVAILABLE" | "NEEDS_CONFIGURATION" | "UNAVAILABLE";
@@ -271,6 +273,8 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
  projectExecutionAvailable:currentContext?.projectExecutionAvailable===true,
  marketResearchAvailable:currentContext?.marketResearchAvailable===true,
       storeObservationsAvailable: currentContext?.storeObservationsAvailable === true,
+      storeObservationsHistoryReadOnly: currentContext?.storeObservationsAvailable === true && currentContext?.storeObservationsHistoryReadOnly === true,
+      browserKernelCatalogOnly: currentContext?.browserKernelCatalogOnly === true,
       operationsCockpitAvailable: currentContext?.operationsCockpitAvailable === true,
       aiWorkbenchPlanningReadiness: currentContext?.aiWorkbenchPlanningReadiness ?? "UNAVAILABLE",
       aiWorkbenchStoreRouteReadiness: currentContext?.aiWorkbenchStoreRouteReadiness ?? "UNAVAILABLE",

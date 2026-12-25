@@ -6,6 +6,7 @@ import (
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel"
 	kh "github.com/henryxu1008/shuomi-ai-commerce/internal/browserkernel/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	kp "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/browserkernel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"gorm.io/gorm"
@@ -21,17 +22,26 @@ func WithBrowserKernelCatalog(db *gorm.DB, origins []string) CurrentApplicationO
 	}
 }
 
-type browserKernelModule struct{ handler *kh.Handler }
+// WithBrowserKernelInventory mounts only the platform administrator projection.
+func WithBrowserKernelInventory(db *gorm.DB) CurrentApplicationOption {
+	return func(o *currentApplicationOptions) {
+		o.browserKernels++
+		o.browserKernelDB = db
+		o.browserKernelInventory = true
+	}
+}
+
+type browserKernelModule struct{ routes []httproute.Descriptor }
 
 func (browserKernelModule) Name() string                { return kh.Module }
 func (browserKernelModule) Enabled(*config.Config) bool { return true }
 func (m browserKernelModule) Register(reg *modulecontract.Registry) error {
-	reg.AddRoutes(kh.Routes(m.handler)...)
+	reg.AddRoutes(m.routes...)
 	return nil
 }
 func buildBrowserKernelModule(ctx context.Context, source *gorm.DB, o currentApplicationOptions) (modulecontract.Module, error) {
 	db := o.browserKernelDB
-	if db == nil || o.browserKernels != 1 {
+	if db == nil || o.browserKernels != 1 || o.browserKernelInventory && len(o.browserKernelOrigins) != 0 {
 		return nil, errors.New("browser kernel requires one owner pool")
 	}
 	others := []*gorm.DB{source, o.commercialOwnerDB, o.moneyOwnerDB, o.referralDB, o.productAcquisitionDB, o.imageAgentDB, o.storeCenterDB, o.localTrialDB, o.agentConfigurationDB, o.accountAuditImageDB, o.accountAuditProductDB, o.notificationDB, o.agentCustomizationDB, o.reportCenterDB, o.projectCenterDB, o.sourceMaterialDB}
@@ -67,16 +77,23 @@ func buildBrowserKernelModule(ctx context.Context, source *gorm.DB, o currentApp
 			return nil, errors.New("browser kernel cannot share an owner pool")
 		}
 	}
-	if e := kp.VerifySchema(ctx, db); e != nil {
+	verify := kp.VerifySchema
+	if o.browserKernelInventory {
+		verify = kp.VerifyInventory
+	}
+	if e := verify(ctx, db); e != nil {
 		return nil, e
 	}
 	repo, e := kp.New(db)
 	if e != nil {
 		return nil, e
 	}
+	if o.browserKernelInventory {
+		return browserKernelModule{[]httproute.Descriptor{kh.InventoryRoute(&k.Inventory{Reader: repo})}}, nil
+	}
 	service, e := k.New(repo, o.browserKernelOrigins)
 	if e != nil {
 		return nil, e
 	}
-	return browserKernelModule{&kh.Handler{Service: service}}, nil
+	return browserKernelModule{kh.Routes(&kh.Handler{Service: service})}, nil
 }

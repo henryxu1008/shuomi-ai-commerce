@@ -26,6 +26,17 @@ type StoreObservationsDependencies struct {
 	NewWorker       func(*o.Service) (observationruntime.Worker, error)
 	Lifecycle       *observationruntime.Lifecycle
 	PreparationOnly bool
+	HistoryOnly     bool
+}
+
+func (d *StoreObservationsDependencies) valid(apps *storeapp.OfficialApplicationRegistry) bool {
+	if d == nil {
+		return false
+	}
+	if d.HistoryOnly {
+		return !d.PreparationOnly && d.Starter == nil && d.NewWorker == nil && d.Lifecycle == nil && apps.RetainedObservationHistoryConfigured()
+	}
+	return d.Starter != nil && d.NewWorker != nil && d.Lifecycle != nil && d.PreparationOnly == (apps == nil)
 }
 
 func WithStoreObservations(d StoreObservationsDependencies) CurrentApplicationOption {
@@ -50,19 +61,27 @@ func (m storeObservationModule) Register(r *modulecontract.Registry) error {
 func buildCurrentStoreObservations(ctx context.Context, db *gorm.DB, d StoreObservationsDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, applications *storeapp.OfficialApplicationRegistry, cfg *config.Config, capabilities storecenter.RuntimeCapabilities) (storeObservationModule, error) {
 	var empty storeObservationModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
-	if !ok || resolver == nil || permissions == nil || db == nil || d.Starter == nil || d.NewWorker == nil || d.Lifecycle == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" || d.PreparationOnly && applications != nil || !d.PreparationOnly && applications == nil {
+	if !ok || resolver == nil || permissions == nil || db == nil || !d.valid(applications) || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
 		return empty, o.ErrUnavailable
 	}
 	if err := storecenter.VerifyCurrentSchemaForCapabilities(ctx, db, capabilities); err != nil {
 		return empty, err
 	}
-	if !capabilities.Observations {
-		return empty, o.ErrUnavailable
+	newRepository := observationstore.NewRepository
+	if d.HistoryOnly {
+		if capabilities != storecenter.RetainedShopifyObservationHistoryCapabilities() {
+			return empty, o.ErrUnavailable
+		}
+		newRepository = observationstore.NewHistoryRepository
+	} else {
+		if !capabilities.Observations || capabilities.ObservationHistory {
+			return empty, o.ErrUnavailable
+		}
+		if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, db, capabilities); err != nil {
+			return empty, err
+		}
 	}
-	if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, db, capabilities); err != nil {
-		return empty, err
-	}
-	repo, err := observationstore.NewRepository(ctx, db)
+	repo, err := newRepository(ctx, db)
 	if err != nil {
 		return empty, err
 	}
@@ -84,6 +103,14 @@ func buildCurrentStoreObservations(ctx context.Context, db *gorm.DB, d StoreObse
 		}
 	}
 	service := &o.Service{Repository: repo, Access: observationapp.Access{Authorization: authorization, Official: official}, Directory: observationapp.Directory{Stores: stores}, Starter: d.Starter}
+	if d.HistoryOnly {
+		// A history reader exposes no provider handle, Starter or lifecycle.
+		service.Access = observationapp.Access{Authorization: authorization}
+		service.HistoryBinding = official.HistoryBinding
+		application := &observationapp.Application{Service: service, HistoryOnly: true}
+		binder := productReviewCapabilityBinder{now: time.Now}
+		return storeObservationModule{application: application, routes: observationhttp.Routes(application, binder.Bind)}, nil
+	}
 	if official != nil {
 		service.WalmartOrders = official
 		service.TikTokOrders = official
@@ -99,8 +126,8 @@ func buildCurrentStoreObservations(ctx context.Context, db *gorm.DB, d StoreObse
 	return storeObservationModule{application: application, routes: observationhttp.Routes(application, binder.Bind)}, nil
 }
 
-func validateCurrentObservationDescriptor(d httproute.Descriptor) error {
-	for _, expected := range observationhttp.Routes(nil, nil) {
+func validateCurrentObservationDescriptor(d httproute.Descriptor, historyOnly bool) error {
+	for _, expected := range observationhttp.Routes(&observationapp.Application{HistoryOnly: historyOnly}, nil) {
 		if d.Method == expected.Method && d.Path == expected.Path {
 			if d.Module == expected.Module && d.Permission == expected.Permission && d.AuthPolicy == expected.AuthPolicy && d.OrganizationAccessPolicy == expected.OrganizationAccessPolicy && d.OrganizationTargetResolver == nil && d.RequestTimeout == expected.RequestTimeout && d.RejectUnreadRequestBody == expected.RejectUnreadRequestBody && d.Handler != nil {
 				return nil

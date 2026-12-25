@@ -150,14 +150,20 @@ func validVersion(v string) bool {
 func validPlatform(os, arch string) bool {
 	return (os == "windows" || os == "linux" || os == "darwin") && (arch == "amd64" || arch == "arm64")
 }
-func (s *Service) validPublish(p Publish) bool {
-	if !validPlatform(p.OS, p.Arch) || !validVersion(p.MinClientVersion) || (p.MaxClientVersionExclusive != "" && (!validVersion(p.MaxClientVersionExclusive) || semver.Compare("v"+p.MaxClientVersionExclusive, "v"+p.MinClientVersion) <= 0)) || p.Size < 1 || p.Size > MaxArtifactSize || !digest.MatchString(p.SHA256) || (p.ArchiveFormat != "zip" && p.ArchiveFormat != "tar.gz" && p.ArchiveFormat != "tar.xz") || p.Version == "" || len(p.Version) > 64 || !utf8.ValidString(p.Version) || strings.TrimSpace(p.Version) != p.Version {
+func validSummary(p Publish) bool {
+	if !validPlatform(p.OS, p.Arch) || !validVersion(p.MinClientVersion) || (p.MaxClientVersionExclusive != "" && (!validVersion(p.MaxClientVersionExclusive) || semver.Compare("v"+p.MaxClientVersionExclusive, "v"+p.MinClientVersion) <= 0)) || p.Version == "" || len(p.Version) > 64 || !utf8.ValidString(p.Version) || strings.TrimSpace(p.Version) != p.Version {
 		return false
 	}
 	for _, c := range p.Version {
 		if unicode.IsControl(c) {
 			return false
 		}
+	}
+	return true
+}
+func (s *Service) validPublish(p Publish) bool {
+	if !validSummary(p) || p.Size < 1 || p.Size > MaxArtifactSize || !digest.MatchString(p.SHA256) || (p.ArchiveFormat != "zip" && p.ArchiveFormat != "tar.gz" && p.ArchiveFormat != "tar.xz") {
+		return false
 	}
 	if len(p.DownloadURL) > 2048 {
 		return false
@@ -203,6 +209,23 @@ func storageError(e error) error {
 	return nil
 }
 func (s *Service) List(ctx context.Context, q Query) (Page, error) {
+	return list(ctx, q, s.repository.Candidates, s.validPublish)
+}
+
+// Inventory uses a summary-only projection. It has no artifact or command authority.
+type Inventory struct {
+	Reader interface {
+		InventoryCandidates(context.Context, string, string, string, int) ([]Release, error)
+	}
+}
+
+func (i Inventory) List(ctx context.Context, q Query) (Page, error) {
+	if i.Reader == nil {
+		return Page{}, ErrUnavailable
+	}
+	return list(ctx, q, i.Reader.InventoryCandidates, validSummary)
+}
+func list(ctx context.Context, q Query, candidates func(context.Context, string, string, string, int) ([]Release, error), valid func(Publish) bool) (Page, error) {
 	out := Page{Releases: []Summary{}}
 	if !validQuery(q) {
 		return out, ErrInvalid
@@ -210,7 +233,7 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 	if q.Limit == 0 {
 		q.Limit = 50
 	}
-	rows, e := s.repository.Candidates(ctx, q.OS, q.Arch, q.Cursor, q.Limit+1)
+	rows, e := candidates(ctx, q.OS, q.Arch, q.Cursor, q.Limit+1)
 	if e != nil {
 		return out, storageError(e)
 	}
@@ -223,7 +246,7 @@ func (s *Service) List(ctx context.Context, q Query) (Page, error) {
 	}
 	last := q.Cursor
 	for _, r := range rows {
-		if !ValidID(r.ReleaseID) || r.ReleaseID <= last || !s.validPublish(r.Publish) || r.OS != q.OS || r.Arch != q.Arch || r.WithdrawnAt != nil {
+		if !ValidID(r.ReleaseID) || r.ReleaseID <= last || !valid(r.Publish) || r.OS != q.OS || r.Arch != q.Arch || r.WithdrawnAt != nil {
 			return Page{}, ErrUnavailable
 		}
 		last = r.ReleaseID
