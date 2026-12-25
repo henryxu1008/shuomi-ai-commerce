@@ -12,6 +12,7 @@ import {MarketAPIError,type MarketScope} from "@/lib/api/supply-market";
 import {readSupplierBindings,configureSupplier,verifySupplier,listSupplierCatalog,readSupplierDetail,readSupplierCategories,type SupplierFilters} from "@/lib/api/pod-supplier";
 import {supplierConfigureSchema,type SupplierBinding,type SupplierProvider,type SupplierAccount,type SupplierPage,type SupplierDetail,type SupplierCategory} from "@/lib/contracts/pod-supplier";
 import {ConsoleState} from "../console/console-page";
+import {PODCatalogHandoff} from "./catalog-product-handoff";
 
 const settingsPath="/workbench/account/organization/resources/source-accounts";
 const catalogPath="/workbench/supply/catalogs/selection";
@@ -19,6 +20,7 @@ const providers:Record<SupplierProvider,string>={printify:"Printify",printkk:"Pr
 const emptyFilters:SupplierFilters={keyword:"",categoryId:"",productType:""};
 type SupplierView={scope:MarketScope;identity:string;canManage:boolean};
 type Pending={provider:SupplierProvider;key:string;kind:"configure"|"verify"};
+type OwnPreparationCapabilities={ownProductsAvailable:boolean;completionAvailable:boolean};
 function SupplierBoundary({children}:{children:(v:SupplierView)=>ReactNode}){
  const c=useWorkbenchContext(),org=c.effectiveOrganization;
  if(c.isLoading||c.isSwitching||c.error||c.blockingError||c.selectionRequired||!c.user||!org||!c.effectiveMemberId)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
@@ -117,15 +119,15 @@ function ConfigureBinding({v,binding,apply,refresh,refreshing}:{v:SupplierView;b
  {unresolved?<div className="flex flex-wrap gap-2"><Button variant="outline" disabled={refreshing} onClick={()=>void check()}>重新读取原操作状态</Button><Button variant="ghost" disabled={refreshing} onClick={()=>{setPending(null);setNotice("已结束本地等待，请核对当前连接后再决定是否操作。")}}>结束等待</Button></div>:null}
  </div>
 }
-export function PODSupplierCatalog(){return <SupplierBoundary>{v=><Explorer v={v}/>}</SupplierBoundary>}
-function Explorer({v}:{v:SupplierView}){
+export function PODSupplierCatalog({ownProductsAvailable=false,completionAvailable=false}:Partial<OwnPreparationCapabilities>={}){return <SupplierBoundary>{v=><Explorer v={v} ownProductsAvailable={ownProductsAvailable} completionAvailable={completionAvailable}/>}</SupplierBoundary>}
+function Explorer({v,ownProductsAvailable,completionAvailable}:{v:SupplierView}&OwnPreparationCapabilities){
  const {query,apply}=useBindings(v),[provider,setProvider]=useState<SupplierProvider>("printify");
  return <Card className="space-y-4 p-5">
  <div className="flex flex-wrap justify-between gap-2"><div><h2 className="font-semibold">POD 货盘目录</h2><p className="text-sm text-muted-foreground">从 Printify 或 PrintKK 浏览商品及供应商提供的规格，当前仅支持只读目录。</p></div><Button variant="outline" asChild><Link href={settingsPath} prefetch={false}>配置供应商连接</Link></Button></div>
- {query.isPending?<ConsoleState kind="loading" title="正在读取连接"/>:query.error?<><p role="alert">当前实例未配置 POD 目录能力，或连接暂不可读取。</p><Button variant="outline" onClick={()=>void query.refetch()}>重新读取状态</Button></>:query.data?<><ProviderSelect value={provider} onChange={setProvider}/>{query.data.filter(b=>b.provider===provider).map(b=><CatalogChannel key={b.provider+":"+b.accountId+":"+b.revision} v={v} binding={b} apply={apply} refreshing={query.isFetching} refresh={()=>query.refetch()}/>)}</>:null}
+ {query.isPending?<ConsoleState kind="loading" title="正在读取连接"/>:query.error?<><p role="alert">当前实例未配置 POD 目录能力，或连接暂不可读取。</p><Button variant="outline" onClick={()=>void query.refetch()}>重新读取状态</Button></>:query.data?<><ProviderSelect value={provider} onChange={setProvider}/>{query.data.filter(b=>b.provider===provider).map(b=><CatalogChannel key={b.provider+":"+b.accountId+":"+b.revision} v={v} binding={b} apply={apply} refreshing={query.isFetching} refresh={()=>query.refetch()} ownProductsAvailable={ownProductsAvailable} completionAvailable={completionAvailable}/>)}</>:null}
  </Card>
 }
-function CatalogChannel({v,binding,apply,refreshing,refresh}:{v:SupplierView;binding:SupplierBinding;apply:(b:SupplierBinding)=>void;refreshing:boolean;refresh:()=>Promise<unknown>}){
+function CatalogChannel({v,binding,apply,refreshing,refresh,ownProductsAvailable,completionAvailable}:{v:SupplierView;binding:SupplierBinding;apply:(b:SupplierBinding)=>void;refreshing:boolean;refresh:()=>Promise<unknown>}&OwnPreparationCapabilities){
  const account:SupplierAccount={provider:binding.provider,accountId:binding.accountId,revision:binding.revision};
  const {busy,run}=useScopedAction();
  const [notice,setNotice]=useState(""),[pending,setPending]=useState<Pending|null>(null);
@@ -142,6 +144,7 @@ function CatalogChannel({v,binding,apply,refreshing,refresh}:{v:SupplierView;bin
  const page=pageGeneration===binding.testGeneration?observedPage:null;
  const detail=detailGeneration===binding.testGeneration?observedDetail:null;
  const categories=categoryGeneration===binding.testGeneration?observedCategories:[];
+ const handoffKey=detail?JSON.stringify([v.identity,binding.provider,binding.accountId,binding.revision,binding.testGeneration,detail.productId,detail.manufacturerId]):"";
  const activeFilters={...filters,categoryId:categoryGeneration===binding.testGeneration?filters.categoryId:""};
  async function verify(){
   if(!v.canManage||!binding.configured||busy||refreshing||unresolved||binding.testState==="checking")return;
@@ -192,11 +195,12 @@ function CatalogChannel({v,binding,apply,refreshing,refresh}:{v:SupplierView;bin
  {detail?<Card className="space-y-3 p-4"><h3 className="font-semibold">{detail.product.name}</h3>{detail.product.description?<p className="whitespace-pre-wrap break-words text-sm">{detail.product.description}</p>:null}
  {detail.manufacturers.length?<div className="flex flex-wrap items-end gap-2"><label className="flex-1 space-y-1">印刷工厂<Select aria-label="印刷工厂" value={manufacturer} disabled={disabled} onChange={e=>setManufacturer(e.target.value)}><option value="">请选择工厂</option>{detail.manufacturers.map(m=><option key={m.id} value={m.id}>{m.name}{m.country?" · "+m.country:""}</option>)}</Select></label><Button disabled={!manufacturer||disabled} onClick={()=>void product(detail.productId,manufacturer)}>查看该工厂款式</Button></div>:null}
  {detail.variantFilter==="available_subset"?<p className="text-sm text-muted-foreground">显示供应商当前返回的可用款式子集，不代表库存数量或可下单承诺。</p>:null}
+ {manufacturer===detail.manufacturerId?<PODCatalogHandoff key={handoffKey} scope={v.scope} authorizationKey={handoffKey} detail={detail} disabled={disabled} ownProductsAvailable={ownProductsAvailable} completionAvailable={completionAvailable}/>:null}
  {detail.variants.length?<div className="space-y-2"><h4>供应商规格</h4>{detail.variants.map(item=><div key={item.id} className="rounded-md border p-3 text-sm"><p className="font-medium">{item.name}</p><p className="text-muted-foreground">供应商规格编号 {item.id}</p><p>{item.options.map(o=>o.name==="color"?"颜色："+o.value:o.name==="size"?"尺码："+o.value:o.name+"："+o.value).join(" · ")}</p>
  {item.originalPrice?<p>供应商原始价格：{item.originalPrice.amount}{item.originalPrice.currency?" "+item.originalPrice.currency:"（币种未提供）"}，不是报价。</p>:null}
  {item.placements.map((p,i)=><p key={i}>{p.position||p.name} {p.decorationMethod} {p.geometry?`${p.geometry.width} × ${p.geometry.height} px`:"尺寸未提供"}</p>)}</div>)}</div>:<p className="text-sm text-muted-foreground">尚未读取到规格。</p>}
  {detail.printGroups.length?<div><h4>商品级印刷区域</h4>{detail.printGroups.map((g,i)=><p key={i} className="text-sm">{g.whole?"整幅印刷":"分片印刷"}：{g.areas.map(a=>a.name).join("、")}</p>)}<p className="text-sm text-muted-foreground">供应商未提供规格与印刷区域的对应关系或尺寸。</p></div>:null}
- <p className="text-sm text-muted-foreground">仅为供应商目录资料。当前不可从这里导入、下单或刊登。</p></Card>:null}
+ <p className="text-sm text-muted-foreground">仅为供应商目录资料。不能直接导入为自有商品、下单或刊登。</p></Card>:null}
  </>:null}
  </div>
 }
