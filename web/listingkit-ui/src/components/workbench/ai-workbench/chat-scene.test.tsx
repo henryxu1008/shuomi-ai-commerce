@@ -174,6 +174,8 @@ it("offers home scenes on demand without a recommendation and only sends after c
  expect(posts).toEqual([]);
  await click("居家场景");await click("准备补图方案");
  await screen.findByRole("button",{name:"确认生成场景图"});
+ expect(screen.getByText("生成 1 张 1024x1024 场景图，不加文字。将原图发送至企业 OpenAI。")).toBeVisible();
+ expect(screen.queryByText(/按企业账户用量计费/)).toBeNull();
  expect(posts).toEqual(["prepare"]);
  await click("确认生成场景图");await screen.findByAltText("生成的使用场景图");
  expect(posts).toEqual(["prepare","confirm"]);
@@ -299,6 +301,8 @@ it("keeps reused, uncertain and unphotographed details out of a mixed preview",a
  expect(screen.getByText(/待核实.*核实图案/)).toBeVisible();
  await click("准备首张");
  await screen.findByRole("button",{name:"生成首张预览"});
+ expect(screen.getByText(/企业 OpenAI · 1 张/)).toBeVisible();
+ expect(screen.queryByText(/按企业账户实际用量计费/)).toBeNull();
  expect(a.requests[0]).toMatchObject({selectedTaskIds:["product_overview"],gallery:{shots:[{taskId:"product_overview",originalId:original}]}});
  expect(posts).toEqual(["prepare"]);
 });
@@ -569,6 +573,8 @@ it("uses a new version only after selection and recovers a mixed ordered gallery
  await click("查看材质微距，第 2 张");
  await click("重新生成");
  await screen.findByRole("button",{name:"确认重做这一张"});
+ expect(screen.getByText("沿用原图和构图，将参考原图再次发送给企业 OpenAI。")).toBeVisible();
+ expect(screen.queryByText(/按实际用量计费/)).toBeNull();
  expect(calls).toEqual(["regenerate"]);
  await click("确认重做这一张");
  await click("使用新版");

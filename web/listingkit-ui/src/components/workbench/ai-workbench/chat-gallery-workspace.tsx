@@ -161,7 +161,7 @@ function Selection({group,list}:{group:Group;list:Photo[]}){
    {!locked&&child&&<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
     {alternative?<><GalleryDetail label="对照新旧版本" className="text-primary hover:underline" original={{src:original.src,label:"原先生成"}} candidate={{src:alternative.src,label:"重新生成"}}>对照新旧版本</GalleryDetail>
      <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={()=>setUseNew({...useNew,[focus.key]:!useNew[focus.key]})}>{useNew[focus.key]?"换回原版":"使用新版"}</Button></>:
-     child.status==="awaiting_plan_approval"?<><span>沿用原图和构图，企业 OpenAI 按实际用量计费。</span>
+     child.status==="awaiting_plan_approval"?<><span>沿用原图和构图，将参考原图再次发送给企业 OpenAI。</span>
      <Button type="button" size="sm" disabled={disabled||!child.generationAllowed||!!child.pendingCommand||waiting} onClick={()=>void step("generate")}>确认重做这一张</Button></>:
      <span role="status">{processing.includes(child.status)?"正在重做，原版会保留。":"新版还不能用，原版已保留。"}</span>}
    </div>}

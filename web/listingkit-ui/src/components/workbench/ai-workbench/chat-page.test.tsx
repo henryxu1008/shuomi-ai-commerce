@@ -493,91 +493,105 @@ it("hides old store counts when the same user rejoins with a new membership",asy
  await act(async()=>resolveNext({conversation,messages:[{...ref,currentStoreOverview:undefined,storeOverviewUnavailable:true}],proposals:[],before:""}));expect(await screen.findByText(/当前无权查看或店铺数据暂不可用/)).toBeInTheDocument();
 });
 
-it.each(["platform_points","usage_only"] as const)("requires one informed approval, never Enter or a second model prompt (%s)",async mode=>{
+it("sends through the configured Harness once without a mode or expense prompt",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
- const offer={revision:"d".repeat(64),model:mode==="platform_points"?"Model A":"Model B",billingMode:mode,maxMicropoints:mode==="platform_points"?"2000000":"0",maxModelCalls:5,...(mode==="usage_only"?{textOnly:true as const}:{})};
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- let ran=false;
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
  fixture.request.mockImplementation(async({route})=>{
-  if(route==="conversation-read")return {conversation:general,proposals:[],before:"",plainReplyAvailable:mode==="platform_points",commerceGoalOffer:offer,messages:ran?[{
-    ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",kind:"TEXT",Content:"测试经营方向",CreatedAt:conversation.CreatedAt,
-    commerceGoalUsage:{billingMode:mode,maxMicropoints:offer.maxMicropoints,settledMicropoints:mode==="platform_points"?"250000":"0",modelCalls:3,state:"settled"}}]:[]};
-  if(route==="message"){ran=true;return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId}}
-  throw Error("unexpected route");
- });
- render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"测试经营方向"}});
- expect(screen.queryByLabelText("本次任务费用")).toBeNull();const pick=screen.getByRole("checkbox",{name:"作为经营任务"});expect(pick).not.toBeChecked();fireEvent.click(pick);
- const button=await screen.findByRole("button",{name:"同意并开始本次任务"});expect(screen.getByText(new RegExp(offer.model))).toBeVisible();
- if(mode==="usage_only")expect(screen.getByText(/本次仅授权模型处理你输入的文字/)).toBeVisible();
- else expect(screen.queryByText(/本次仅授权模型处理你输入的文字/)).toBeNull();
- fireEvent.keyDown(input,{key:"Enter",keyCode:13});expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
- fireEvent.click(button);await waitFor(()=>expect(input).toHaveValue(""));
- const posts=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.method==="POST");
- expect(posts).toHaveLength(1);expect(posts[0].body).toEqual({content:"测试经营方向",plainReply:"chat-plain-reply-v2",commerceGoalApproval:offer.revision});
- expect(screen.getByRole("checkbox",{name:"作为经营任务"})).not.toBeChecked();
- expect(await screen.findByLabelText("本次经营任务用量")).toHaveTextContent(mode==="platform_points"?"已扣 0.25 / 2 AI 点":"已调用 3 次");
-});
-it("requires a new explicit decision when the approved quote changed before acceptance",async()=>{
- fixture.context.aiWorkbenchExecutionKind="product.content.localize";
- const offer={revision:"a".repeat(64),model:"Original A",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:4};
- const newer={...offer,revision:"b".repeat(64),model:"Alternative B",billingMode:"usage_only",maxMicropoints:"0"};
- const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};let n=0;
- fixture.request.mockImplementation(async({route})=>{
-   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:n?newer:offer};
-   if(route==="message"){n++;throw new AIWorkbenchError("PROPOSAL_STALE",false);}
+   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer};
+   if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
    throw Error("unexpected");
  });
- render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"经营方向"}});
- fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
- expect(await screen.findByText(/本次任务未受理/)).toBeVisible();expect(screen.queryByLabelText("本次任务费用")).toBeNull();fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));expect(screen.getByLabelText("本次任务费用")).toHaveTextContent("Alternative B");
- expect(input).toHaveValue("经营方向");expect(n).toBe(1);
- fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"发送消息"}));await waitFor(()=>expect(n).toBe(2));
- const requests=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.route==="message");expect(requests[0].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2",commerceGoalApproval:offer.revision});
- expect(requests[1].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2"});expect(requests[1].key).not.toBe(requests[0].key);
+ render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
+ expect(screen.queryByLabelText("本次任务费用")).toBeNull();
+ fireEvent.change(input,{target:{value:"你好"}});
+ fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+ await waitFor(()=>expect(input).toHaveValue(""));
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"你好",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision}]);
 });
-it("does not recover an old member's task receipt under another membership",async()=>{
- fixture.context.aiWorkbenchExecutionKind="product.content.localize";
- const offer={revision:"a".repeat(64),model:"Original A",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:4};
- const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- fixture.request.mockImplementation(async({route})=>{
-   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer};
-   if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
-   throw Error("unexpected");
- });
- const view=render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
- fireEvent.change(input,{target:{value:"经营方向"}});fireEvent.click(screen.getByRole("checkbox",{name:"作为经营任务"}));fireEvent.click(screen.getByRole("button",{name:"同意并开始本次任务"}));
- expect(await screen.findByRole("button",{name:"核对原消息"})).toBeVisible();fixture.context.effectiveMemberId="member-changed";view.rerender(tree());
- expect(await screen.findByText(/原消息恢复记录不可读取或身份无法确认/)).toBeVisible();
- expect(screen.queryByRole("button",{name:"核对原消息"})).toBeNull();
- expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST"||r.route==="plain-reply-receipt")).toHaveLength(1);
-});
-it("restores a task-review draft only for its member; switching identities cancels the unsubmitted mode",async()=>{
- fixture.context.aiWorkbenchExecutionKind="product.content.localize";
- const offer={revision:"b".repeat(64),model:"Eligible",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4};
- const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer});
- const key="ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
- sessionStorage.setItem(key,JSON.stringify({id:operationId,text:"留给原成员的任务需求",goalReviewMember:"member-a",reviewGoalOnOpen:true}));
- const view=render(tree());expect(await screen.findByDisplayValue("留给原成员的任务需求")).toBeVisible();
- expect(screen.getByRole("checkbox",{name:"作为经营任务"})).toBeChecked();expect(screen.getByLabelText("本次任务费用")).toBeVisible();
- fixture.context.effectiveMemberId="other-member";view.rerender(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
- expect(input).toHaveValue("");expect(screen.getByRole("checkbox",{name:"作为经营任务"})).not.toBeChecked();expect(screen.queryByLabelText("本次任务费用")).toBeNull();
- expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
-});
-it("keeps normal Enter ordinary with an eligible offer, including after explicitly switching back",async()=>{
+it("does not replace a selected ordinary model with an old paid offer",async()=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- const offer={revision:"a".repeat(64),model:"Model A",billingMode:"platform_points",maxMicropoints:"3000000",maxModelCalls:4};
+ const offer={revision:"a".repeat(64),model:"Old separate model",billingMode:"platform_points",maxMicropoints:"2000000",maxModelCalls:4};
  fixture.request.mockImplementation(async({route})=>{
   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:true,commerceGoalOffer:offer};
   if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
   throw Error("unexpected");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
- fireEvent.change(input,{target:{value:"普通话题"}});const mode=screen.getByRole("checkbox",{name:"作为经营任务"});
- expect(mode).not.toBeChecked();fireEvent.click(mode);expect(screen.getByLabelText("本次任务费用")).toBeVisible();fireEvent.click(mode);
- expect(screen.queryByLabelText("本次任务费用")).toBeNull();expect(input).toHaveValue("普通话题");fireEvent.keyDown(input,{key:"Enter",keyCode:13});
- await waitFor(()=>expect(input).toHaveValue(""));expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"普通话题",plainReply:"chat-plain-reply-v2"}]);
+ expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
+ expect(screen.getByText(/经营工具暂不可用/)).toBeVisible();
+ fireEvent.change(input,{target:{value:"普通话题"}});fireEvent.keyDown(input,{key:"Enter",keyCode:13});
+ await waitFor(()=>expect(input).toHaveValue(""));
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"普通话题",plainReply:"chat-plain-reply-v2"}]);
+});
+it("requires a new explicit send when the configured route revision changed before acceptance",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Original A",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const newer={...offer,revision:"c".repeat(64),routeRevision:"d".repeat(64),model:"Alternative B"};
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};let n=0;
+ fixture.request.mockImplementation(async({route})=>{
+   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:n?newer:offer};
+   if(route==="message"){n++;if(n===1)throw new AIWorkbenchError("PROPOSAL_STALE",false);return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};}
+   throw Error("unexpected");
+ });
+ render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());fireEvent.change(input,{target:{value:"经营方向"}});
+ fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+ expect(await screen.findByText(/本次任务未受理/)).toBeVisible();
+ expect(input).toHaveValue("经营方向");expect(n).toBe(1);
+ const button=screen.getByRole("button",{name:"发送消息"});await waitFor(()=>expect(button).toBeEnabled());fireEvent.click(button);await waitFor(()=>expect(n).toBe(2));
+ const requests=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.route==="message");expect(requests[0].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision});
+ expect(requests[1].body).toEqual({content:"经营方向",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:newer.routeRevision});expect(requests[1].key).not.toBe(requests[0].key);
+});
+it("does not recover an old member's configured task receipt under another membership",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Original A",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockImplementation(async({route})=>{
+   if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer};
+   if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+   throw Error("unexpected");
+ });
+ const view=render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ fireEvent.change(input,{target:{value:"经营方向"}});fireEvent.click(screen.getByRole("button",{name:"发送消息"}));
+ expect(await screen.findByRole("button",{name:"核对原消息"})).toBeVisible();fixture.context.effectiveMemberId="member-changed";view.rerender(tree());
+ expect(await screen.findByText(/原消息恢复记录不可读取或身份无法确认/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"核对原消息"})).toBeNull();
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST"||r.route==="plain-reply-receipt")).toHaveLength(1);
+});
+it("preserves the old task-review draft without ever turning it into an automatic send",async()=>{
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Eligible",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer});
+ const key="ai-workbench:conversation-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
+ sessionStorage.setItem(key,JSON.stringify({id:operationId,text:"留给原成员的任务需求",goalReviewMember:"member-a",reviewGoalOnOpen:true}));
+ const view=render(tree());expect(await screen.findByDisplayValue("留给原成员的任务需求")).toBeVisible();
+ expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
+ fixture.context.effectiveMemberId="other-member";view.rerender(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ expect(input).toHaveValue("");
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+});
+it("keeps the input when no configured route or ordinary model is available",async()=>{
+ fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+ fixture.context.aiWorkbenchExecutionKind=undefined;
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ fixture.request.mockResolvedValue({conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalUnavailable:true});
+ const first=render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ fireEvent.change(input,{target:{value:"原始问题"}});expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
+ expect(screen.getByText(/当前没有可用的聊天模型或额度/)).toBeVisible();
+ fireEvent.keyDown(input,{key:"Enter",keyCode:13});expect(input).toHaveValue("原始问题");
+ const key="ai-workbench:resolved-draft:"+JSON.stringify(["user-a","org-a",conversationId]);
+ const original=JSON.parse(sessionStorage.getItem(key)!);
+ expect(original).toMatchObject({text:"原始问题",goalReviewMember:"member-a"});
+ first.unmount();const reopened=render(tree());expect(await screen.findByDisplayValue("原始问题")).toBeVisible();
+ expect(screen.getByRole("button",{name:"发送消息"})).toBeDisabled();
+ fixture.context.effectiveMemberId="another-member";reopened.rerender(tree());
+ const other=await screen.findByLabelText("需求");await waitFor(()=>expect(other).toBeEnabled());expect(other).toHaveValue("");
+ fireEvent.change(other,{target:{value:"另一个成员的输入"}});
+ expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual(original);
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
 });
 it("keeps ordinary replies on one request when store classification is also ready", async () => {
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
@@ -2419,16 +2433,21 @@ it("sends the authorized short description trial only after explicitly choosing 
   expect(submissions[1][0]).toMatchObject({key: commandKey, body: submissions[0][0].body});
 });
 
-it("confirms a content proposal without exposing internal execution units",async()=>{
+it.each([true,false])("retains optional execution details without interrupting content confirmation (owned=%s)",async usageOnly=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
- const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,usageOnly:true,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60};
+ const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,usageOnly,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60,...(!usageOnly&&{estimatedMicropoints:"1200000",maximumMicropoints:"2000000"})};
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[{ID:operationId,Sequence:1,Author:"USER",Content:"需求",CreatedAt:conversation.CreatedAt}],proposals:[proposal],before:""};throw new AIWorkbenchError("OUTCOME_UNKNOWN")});
  render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeEnabled();
  expect(screen.queryByRole("link",{name:"设为定时任务"})).toBeNull();expect(fixture.request.mock.calls.some(([input])=>input.route==="schedule-availability")).toBe(false);
  expect(screen.getByText("en-US · 描述、卖点")).toBeVisible();
  expect(screen.queryByText("卖点条数")).not.toBeInTheDocument();
- expect(screen.getByText("平台渠道按用量扣 AI 点数，企业自有渠道由厂商计费。模型规划不会直接修改商品。")).toBeVisible();
- expect(screen.getByText(/企业自有，不消耗硕米 AI 点数/)).toBeVisible();
+ expect(screen.getByText("模型规划不会直接修改商品。")).toBeVisible();
+ const historicalDetail=usageOnly?screen.getByText(/企业自有，不消耗硕米 AI 点数/):screen.getByText("2 AI 点");
+ expect(historicalDetail).not.toBeVisible();
+ fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).toBeVisible();
+ expect(screen.getByRole("button",{name:"确认并创建任务"})).toBeEnabled();
+ fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).not.toBeVisible();
+ expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
  expect(screen.queryByText(/6000 tokens|1000 μCNY|3 次模型调用/)).not.toBeInTheDocument();
  fixture.context.aiWorkbenchExecutionReadiness="NEEDS_CONFIGURATION";
  cleanup();render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeDisabled();
@@ -3276,7 +3295,10 @@ it("starts product planning once under the authorized budget and shows actual us
   await screen.findByText(/版本 3/);
   fireEvent.change(screen.getByLabelText("需求"), {target:{value:"准备商品英文描述"}});
   fireEvent.click(screen.getByRole("button", {name:"发送消息"}));
-  await screen.findByText(/扣除 6 AI 点/);
+  const usageDetails=await screen.findByText("查看方案用量详情");
+  expect(screen.getByText(/225 Token 用量/)).not.toBeVisible();
+  expect(screen.getByText(/已扣除 6 AI 点/)).not.toBeVisible();
+  fireEvent.click(usageDetails);expect(screen.getByText(/225 Token 用量/)).toBeVisible();expect(screen.getByText(/已扣除 6 AI 点/)).toBeVisible();
   expect(sent()).toHaveLength(1);
   expect(sent()[0][0].body).toMatchObject({
     content:"准备商品英文描述",
@@ -3470,6 +3492,10 @@ it.each(["title","description","direct description","combined only","plan title"
   expect(fixture.request.mock.calls.filter(([v])=>v.method!=="GET")).toHaveLength(0);
   const send=screen.getByRole("button",{name:plan?"生成文案方案":description?"直接准备内容方案":"直接准备标题方案"});
   await waitFor(()=>expect(send).toBeEnabled());
+  if(plan){
+    expect(screen.getByText(/使用当前模型规划文案，确认方案后再生成/)).toBeVisible();
+    expect(screen.queryByText(/企业自有渠道由模型供应商计费/)).toBeNull();
+  }
   fireEvent.click(send);
   await waitFor(()=>expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({route:"message",body:expect.objectContaining({
     ...(plan?{}:{prepareProductContent:true}),taskSelection:{subject,capability:"product.content.localize",parameters:{targetLanguage:"en-US",[description?"description":"title"]:true}}

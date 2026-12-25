@@ -26,7 +26,7 @@ func (s *Store) CommerceUsageOrigins(ctx context.Context, scope aiworkbench.Scop
 		ids = append(ids, id)
 	}
 	var rows []commandRow
-	e := s.db.WithContext(ctx).Where("organization_id=? AND actor_id=? AND member_id=? AND conversation_id=? AND operation=? AND user_message_id IN ? AND work_scope->>'commerce_goal_approval' IS NOT NULL", scope.OrganizationID, scope.ActorID, member, chat, messageOperation, ids).Limit(len(ids) + 1).Find(&rows).Error
+	e := s.db.WithContext(ctx).Where("organization_id=? AND actor_id=? AND member_id=? AND conversation_id=? AND operation=? AND user_message_id IN ? AND (work_scope->>'commerce_goal_approval' IS NOT NULL OR work_scope->>'commerce_goal_route_revision' IS NOT NULL)", scope.OrganizationID, scope.ActorID, member, chat, messageOperation, ids).Limit(len(ids) + 1).Find(&rows).Error
 	if e != nil {
 		return nil, unavailable(e)
 	}
@@ -34,7 +34,7 @@ func (s *Store) CommerceUsageOrigins(ctx context.Context, scope aiworkbench.Scop
 		c := command(r)
 		m, ok := users[c.UserMessageID]
 		p, goal := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
-		if !ok || !goal || !p.Qualified() || !c.PlainReplyCommand() || c.SourceSequence != m.Sequence || c.WorkScope.CommerceGoalApproval != p.OfferRevision(agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, chat) || messageFingerprint(chat, aiworkbench.MessageInput{PlainReply: c.WorkScope.PlainReply, CommerceGoalApproval: c.WorkScope.CommerceGoalApproval, Content: m.Content}) != c.RequestFingerprint {
+		if !ok || !goal || !p.Qualified() || !c.PlainReplyCommand() || c.SourceSequence != m.Sequence || !p.MatchesMessageRoute(c.WorkScope, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, chat) || messageFingerprint(chat, aiworkbench.MessageInput{PlainReply: c.WorkScope.PlainReply, CommerceGoalApproval: c.WorkScope.CommerceGoalApproval, CommerceGoalRouteRevision: c.WorkScope.CommerceGoalRouteRevision, Content: m.Content}) != c.RequestFingerprint {
 			return nil, aiworkbench.ErrUnavailable
 		}
 		if _, dup := out[m.ID]; dup {

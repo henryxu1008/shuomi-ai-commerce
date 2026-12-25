@@ -287,7 +287,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
     (draft.retried?" 补充或修改资料后，可以按新资料整理。":canRepeat?" 原图和资料已保留。":" 请核对原资料。"):
    draft.outcome==="not_sent"?"本次未发送到模型，请核对智能体设置。":"结果待核实，请查看最新进度。"}</p>}
   {canRepeat&&!locked&&!over&&<div className="space-y-2">
-   <p className="text-xs text-muted-foreground">原图和资料会再次发送给 OpenAI，费用由企业承担。已填内容会保留。</p>
+   <p className="text-xs text-muted-foreground">原图和资料会再次发送给 OpenAI。已填内容会保留。</p>
    <Button type="button" variant="outline" onClick={()=>void act("reanalyze")}>{manual?"重新分析一次":"重新整理这份资料"}</Button>
   </div>}
   {conflict&&<p role="alert">保留了本页的改动。请先复制要保留的内容，再载入其他窗口的版本。</p>}
@@ -299,7 +299,7 @@ export function useChatProposal(scope:AIScope,card:ProposalCard|undefined,opened
  </>;
  const actions=card&&<>
   {(!draft.request||changed)&&(draft.canAnalyze||changed)&&<>
-   {draft.available!==false&&<p className="text-xs text-muted-foreground">整理时，图片和文字会发给 OpenAI，费用由企业承担。</p>}
+   {draft.available!==false&&<p className="text-xs text-muted-foreground">整理时，图片和文字会发给 OpenAI。</p>}
    <Button type="button" disabled={locked||!draft.available||!typed.success||!media.length||over||draft.referencesPending&&!files.length&&!clear}
      onClick={()=>void act("claim")}>{draft.request?"按新资料整理":draft.copy&&!dirty&&draft.copy.input.notes?"继续智能整理":"整理商品资料"}</Button>
   </>}

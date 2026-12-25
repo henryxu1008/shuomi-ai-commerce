@@ -146,7 +146,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
   if(routeKind==="direct"){
     await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();
     const images=panel.getByRole("region",{name:"商品主图"}),check=images.getByRole("button",{name:"核对主图原记录"});
-    const adopt=images.getByRole("button",{name:/原图作主图/});await images.getByLabel("选择原图").selectOption(source.id);
+    const adopt=images.getByRole("button",{name:"用这张原图作主图",exact:true});await images.getByLabel("选择原图").selectOption(source.id);
     const preview=images.getByRole("img",{name:"原图："+source.label});
     await expect(preview).toBeVisible(); await expect.poll(()=>preview.evaluate(el=>(el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     expect(managedReads).toBeGreaterThan(0);await expect(adopt).toBeEnabled();expect(imageReads).toBe(0);await adopt.click();
@@ -200,7 +200,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
   await expect(panel.getByText(/无法核实商品当前版本或店铺授权/)).toBeVisible();expect(imageReads).toBe(0);
   staleSubject=false;await page.reload();await expect(panel.getByText(/尚无已核准主图/)).toBeVisible();await expect(panel.getByRole("button",{name:"核对 Shopify 草稿"})).toHaveCount(0);
   const images=panel.getByRole("region",{name:"商品主图"}),check=images.getByRole("button",{name:"核对主图原记录"});
-  const prepare=images.getByRole("button",{name:"查看一张主图的报价"}),confirm=images.getByRole("button",{name:"确认费用并处理主图"}),approve=images.getByRole("button",{name:"采用为商品主图"});
+  const prepare=images.getByRole("button",{name:"核对主图处理"}),confirm=images.getByRole("button",{name:"处理主图"}),approve=images.getByRole("button",{name:"采用为商品主图"});
   await expect(images.getByRole("button",{name:/原图作主图/})).toBeDisabled();expect(imageWrites).toEqual([]);expect(imageReads).toBe(0);
   originalsAllowed=false;await check.click();await expect(images.getByText("没有可用于这件商品的已授权原图。")).toBeVisible();
   originalsAllowed=true;modelsAllowed=false;await check.click();
@@ -219,11 +219,12 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
   await expect.poll(()=>originalPreview.evaluate(img=>(img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   expect(managedReads).toBeGreaterThan(0);
   await prepare.click();if(width===390)await expect(images.getByText(/暂时无法确认结果/)).toBeVisible();
-  await page.reload();await expect(images.getByText(/最多扣 1.25 点/)).toBeVisible();expect(imageWrites).toEqual(["prepare"]);
+  await page.reload();await expect(images.getByText(/编辑 1 张主图/)).toBeVisible();
+  await expect(confirm).toBeEnabled();await expect(images.getByText(/最多扣|按实际用量结算|确认费用/)).toHaveCount(0);expect(imageWrites).toEqual(["prepare"]);
   enterprisePrice=true;await check.click();await expect(images.getByText(/1 张不是金额上限/)).toBeVisible();await expect(confirm).toHaveCount(0);
   enterprisePrice=false;await check.click();await expect(confirm).toBeEnabled();
   const tab=await context.newPage();await tab.goto("/workbench/ai/chat/"+conv);
-  const peer=tab.getByRole("region",{name:"商品主图"});await expect(peer.getByRole("button",{name:"确认费用并处理主图"})).toBeEnabled();
+  const peer=tab.getByRole("region",{name:"商品主图"});await expect(peer.getByRole("button",{name:"处理主图"})).toBeEnabled();
   await confirm.click();
   if(width===390){
     await expect(images.getByText(/暂时无法确认结果/)).toBeVisible();await expect(confirm).toBeDisabled();
@@ -232,7 +233,7 @@ for(const routeKind of ["edit","direct"] as const)for(const width of [1440,390])
     imageState="processing";await check.click();
   }
   await expect(images.getByText(/正在处理这张主图/)).toBeVisible();
-  await peer.getByRole("button",{name:"确认费用并处理主图"}).click();await expect(peer.getByText(/正在处理这张主图/)).toBeVisible();await tab.close();
+  await peer.getByRole("button",{name:"处理主图"}).click();await expect(peer.getByText(/正在处理这张主图/)).toBeVisible();await tab.close();
   await page.reload();await expect(images.getByText(/正在处理这张主图/)).toBeVisible();expect(imageWrites).toEqual(["prepare","confirm"]);
   imageState="review";previewLoads=false;await check.click();await expect(images.getByText(/无法预览图片/)).toBeVisible();await expect(approve).toBeDisabled();
   previewLoads=true;await page.reload();await expect(images.getByRole("img",{name:"待审核的商品主图"})).toBeVisible();await expect(approve).toBeEnabled();

@@ -888,7 +888,7 @@ export async function buildWorkbenchUpstreamRequest(
             body = JSON.stringify(valid.data);
             headers.set("Content-Type", "application/json");
             if (action==="message" && request.headers.get("Accept")===plainReplyEventStream &&
-                typeof valid.data==="object" && valid.data && "plainReply" in valid.data && !("commerceGoalApproval" in valid.data)) {
+                typeof valid.data==="object" && valid.data && "plainReply" in valid.data && !("commerceGoalApproval" in valid.data) && !("commerceGoalRouteRevision" in valid.data)) {
               headers.set("Accept",plainReplyEventStream);
             }
           }

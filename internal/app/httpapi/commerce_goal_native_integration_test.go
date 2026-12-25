@@ -139,7 +139,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 					fmt.Fprint(w, `{"object":"response.input_tokens","input_tokens":24}`)
 				case "/v1/responses":
 					create.Add(1)
-					action := `{"action":{"kind":"interrupt","reason":"Please confirm the target market."}}`
+					action := `{"action":{"kind":"propose","text":"Hello from the configured model.","sources":[]}}`
 					if localTool.Load() {
 						ref := goalread.DiscoverRef()
 						action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
@@ -228,6 +228,17 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			var view goalChatRead
 			require.NoError(t, json.Unmarshal(raw, &view))
 			require.NotNil(t, view.Offer, string(raw))
+			require.True(t, aiworkbench.ValidCommerceDigest(view.Offer.RouteRevision))
+			require.NotEqual(t, view.Offer.Revision, view.Offer.RouteRevision)
+			// A stale or swapped historical acknowledgement cannot start a
+			// configured message. No credential or provider invocation occurs.
+			for _, stale := range []string{view.Offer.Revision, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"} {
+				refused, _ := json.Marshal(map[string]string{"content": "native test question", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": stale})
+				code, _, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(refused))
+				require.NoError(t, err)
+				require.Equal(t, 409, code)
+			}
+			require.Equal(t, coldKeys, keys.reads.Load())
 			var flags map[string]json.RawMessage
 			require.NoError(t, json.Unmarshal(raw, &flags))
 			require.NotEqual(t, "true", string(flags["plainReplyAvailable"]))
@@ -238,7 +249,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			}
 			require.Zero(t, count.Load())
 			require.Zero(t, create.Load())
-			body, err := json.Marshal(map[string]string{"content": "native test question", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": view.Offer.Revision})
+			body, err := json.Marshal(map[string]string{"content": "native test question", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": view.Offer.RouteRevision})
 			require.NoError(t, err)
 			key := uuid.NewString()
 			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
@@ -266,7 +277,14 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
-			require.Contains(t, string(raw), "Please confirm the target market.")
+			require.Contains(t, string(raw), "Hello from the configured model.")
+			require.NotContains(t, string(raw), "private-native-fixture")
+			var readback goalChatRead
+			require.NoError(t, json.Unmarshal(raw, &readback))
+			require.Len(t, readback.Messages, 2)
+			require.NotNil(t, readback.Messages[0].Usage)
+			require.EqualValues(t, 1, readback.Messages[0].Usage.ModelCalls)
+			require.False(t, hasGoalReads(rec.State.History))
 			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", key, string(body))
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
@@ -275,7 +293,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			// The same narrow composition may locally read the original research
 			// owner, but the native default cannot disclose its results.
 			localTool.Store(true)
-			body, err = json.Marshal(map[string]string{"content": "native test question - consult local evidence", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": view.Offer.Revision})
+			body, err = json.Marshal(map[string]string{"content": "native test question - consult local evidence", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": view.Offer.RouteRevision})
 			require.NoError(t, err)
 			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
 			require.NoError(t, err)
@@ -307,7 +325,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.EqualValues(t, 2, create.Load())
 			require.False(t, ledger.CommerceGoalDirectPrepared())
 			require.Zero(t, accountingSQL.Load(), "native usage-only has no platform accounting or sweep")
-			t.Log("actual storage-only Chat, purpose-qualified model, count/create, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")
+			t.Log("actual storage-only Chat, distinct configured-route CAS, one direct answer, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")
 		},
 	})
 }

@@ -50,6 +50,7 @@ type CommerceGoalUsageReader interface {
 	ReadCommerceGoalUsage(context.Context, string, string, string, string) (aicapability.CommerceGoalUsage, error)
 }
 type commerceGoalOfferView struct {
+	RouteRevision  string                        `json:"routeRevision,omitempty"`
 	Revision       string                        `json:"revision"`
 	Model          string                        `json:"model"`
 	BillingMode    aicapability.ModelBillingMode `json:"billingMode"`
@@ -63,7 +64,7 @@ func commerceOffer(p CommerceGoalProfile, id agent.ExecutionIdentity, chat strin
 	if v == "" {
 		return nil
 	}
-	return &commerceGoalOfferView{v, p.Model.ModelID, p.Model.BillingMode, strconv.FormatInt(p.MaxMicropoints, 10), p.Limits.ModelCalls, p.TextOnly}
+	return &commerceGoalOfferView{Revision: v, Model: p.Model.ModelID, BillingMode: p.Model.BillingMode, MaxMicropoints: strconv.FormatInt(p.MaxMicropoints, 10), MaxModelCalls: p.Limits.ModelCalls, TextOnly: p.TextOnly}
 }
 
 // Metadata selection and actual invocation both use the enterprise's existing

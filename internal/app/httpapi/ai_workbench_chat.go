@@ -265,7 +265,11 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 				ready = selected && resolveErr == nil && profile.Valid() && a.goalExecutionAllowed(fresh, scope, member)
 				if a.commerceGoals.models.governed {
 					if ready {
-						goalOffer = commerceOffer(profile, agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, id)
+						executionID := agent.ExecutionIdentity{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
+						goalOffer = commerceOffer(profile, executionID, id)
+						if goalOffer != nil && a.configuredCommerceChat(scope.OrganizationID) && configuredCommerceProfile(profile) {
+							goalOffer.RouteRevision = profile.ConfiguredRouteRevision(executionID, id)
+						}
 					}
 					goalUnavailable = goalSelected && goalOffer == nil
 					goalNeedsModelRefresh = goalUnavailable && errors.Is(resolveErr, routeconfig.ErrCommerceDocumentsRefresh)
@@ -555,10 +559,10 @@ func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context
 		ctx = context.WithValue(ctx, descriptionPilotMessageKey{}, key)
 	}
 	input := body.input()
-	// The storage-only baseline permits exactly an explicitly approved
-	// dynamic commerce message, never the ordinary planner or plain reply.
+	// The storage-only baseline permits an admitted dynamic commerce message,
+	// never the legacy planner or an unqualified plain reply.
 	if a.conversationOnly {
-		if !a.dynamicCommerceChat(scope.OrganizationID) || !explicitCommerceMessage(input) || a.service == nil {
+		if !a.dynamicCommerceChat(scope.OrganizationID) || !commerceMessage(input) || a.service == nil {
 			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 			return
 		}

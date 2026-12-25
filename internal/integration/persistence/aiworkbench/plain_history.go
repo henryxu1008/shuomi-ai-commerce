@@ -55,7 +55,7 @@ type PlainHint struct {
 
 func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
 	c := command(p.Receipt)
-	in := aiworkbench.MessageInput{CommerceGoalApproval: c.WorkScope.CommerceGoalApproval, PlainReply: c.WorkScope.PlainReply, Content: p.UserText}
+	in := aiworkbench.MessageInput{CommerceGoalApproval: c.WorkScope.CommerceGoalApproval, CommerceGoalRouteRevision: c.WorkScope.CommerceGoalRouteRevision, PlainReply: c.WorkScope.PlainReply, Content: p.UserText}
 	if !c.PlainReplyCommand() || messageFingerprint(c.ConversationID, in) != c.RequestFingerprint {
 		return c, PlainHint{}, aiworkbench.ErrUnavailable
 	}
