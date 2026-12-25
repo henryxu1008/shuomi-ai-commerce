@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/stretchr/testify/require"
 )
 
@@ -88,4 +90,74 @@ func TestPrepareOwnTextIntakeUsesExplicitCombinationAndExistingOwnerLimits(t *te
 		require.ErrorIs(t, e, ErrInvalid)
 	}
 	require.Empty(t, repo.commands, "preparation never writes Collection data")
+}
+
+type currentOwnCreateFixture struct {
+	*historyFixture
+	key, digest string
+	receipt     Receipt
+}
+
+func (r currentOwnCreateFixture) ReadOwnCreate(_ context.Context, scope Scope, key, digest string) (Receipt, error) {
+	if scope != r.scope || key != r.key {
+		return Receipt{}, ErrNotFound
+	}
+	if digest != r.digest {
+		return Receipt{}, ErrConflict
+	}
+	return r.receipt, nil
+}
+
+func TestCurrentOwnCreateProofPreservesOriginalIdentityAcrossAuthorizedRevision(t *testing.T) {
+	ctx := context.Background()
+	scope := Scope{"org", "actor", "member"}
+	key := uuid.NewString()
+	op := StableID(scope.OrganizationID, scope.ActorID, key)
+	itemID := StableID(scope.OrganizationID, scope.ActorID, op, "item")
+	input := Mutation{Action: "create_product", Product: &OwnProduct{Title: "Tray", Images: []string{}}}
+	original := Item{ID: itemID, BatchID: uuid.NewString(), Source: Source{Kind: "own", ProductKey: "own-" + op, PublicationID: op, Version: 1}, Revision: 1}
+	history := &historyFixture{scope: scope, item: original}
+	repo := &currentOwnCreateFixture{historyFixture: history, key: key, digest: Digest(input), receipt: Receipt{OperationID: op, ItemID: itemID, Revision: 1}}
+	auth := &testAuth{scope: scope}
+	service, e := NewService(repo, auth, testSources{})
+	require.NoError(t, e)
+	root := historyPublication(t, scope, op, original.Source.ProductKey, 1, "")
+	p2 := uuid.NewString()
+	revised := original
+	revised.Revision = 2
+	revised.Source.PublicationID = p2
+	revised.Source.Version = 2
+	second := historyPublication(t, scope, p2, original.Source.ProductKey, 2, op)
+	identity := catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: original.Source.ProductKey}
+	snapshots := adoptedTestSnapshots{1: {Identity: identity, Version: 1, PublicationID: op, Snapshot: root.Snapshot}, 2: {Identity: identity, Version: 2, PublicationID: p2, Snapshot: second.Snapshot}}
+	evidence := &historyEvidence{publications: map[string]sourcing.PersistedPublication{op: root, p2: second}, refs: []sourcing.OwnHistoryReference{{PublicationID: p2, Version: 2}, {PublicationID: op, Version: 1}}}
+	service.WithSnapshots(snapshots).WithOwnHistory(evidence)
+	initial, e := service.ReadCurrentOwnCreateProof(ctx, key, input)
+	require.NoError(t, e)
+	require.NotNil(t, initial.Item)
+	require.Equal(t, original.Source, initial.Item.Source)
+	history.item = revised
+	legacy, e := service.ReadOwnCreateProof(ctx, key, input)
+	require.NoError(t, e)
+	require.Nil(t, legacy.Item)
+	current, e := service.ReadCurrentOwnCreateProof(ctx, key, input)
+	require.NoError(t, e)
+	require.NotNil(t, current.Item)
+	require.Equal(t, revised.Source, current.Item.Source)
+	require.Equal(t, initial.Receipt, current.Receipt)
+	for _, mutate := range []func(){
+		func() { history.archived = true },
+		func() { evidence.refs = []sourcing.OwnHistoryReference{{PublicationID: p2, Version: 2}} },
+		func() { repo.receipt.ItemID = uuid.NewString() },
+		func() { auth.scope.MemberID = "different-member" },
+		func() { history.item.Source.ProductKey = "own-" + uuid.NewString() },
+		func() { evidence.after = func() { history.item.Source.PublicationID = uuid.NewString() } },
+	} {
+		history.item, history.archived, repo.receipt, auth.scope = revised, false, initial.Receipt, scope
+		evidence.refs = []sourcing.OwnHistoryReference{{PublicationID: p2, Version: 2}, {PublicationID: op, Version: 1}}
+		evidence.after = nil
+		mutate()
+		bad, err := service.ReadCurrentOwnCreateProof(ctx, key, input)
+		require.True(t, err != nil || bad.Item == nil)
+	}
 }

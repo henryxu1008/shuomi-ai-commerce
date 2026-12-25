@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -174,7 +175,33 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					require.True(t, app.configuredCommerceChat("B"))
 					require.True(t, m.GeneralComposeAvailable("B"))
 
-					server := httptest.NewServer(buildCurrentApplicationHTTPServer(m.routes, deps).Handler)
+					routes := m.routes
+					var listing *titleToShopifyFixture
+					if version == ai.CommerceDecisionSchemaV2 {
+						var target workstore.ChatTurnTarget
+						require.NoError(t, f.owner.Raw("SELECT current_database() AS database, host(inet_server_addr()) AS address, inet_server_port() AS port").Scan(&target).Error)
+						// startIsolatedChatPostgres provisions this disposable
+						// database through a loopback host port; PostgreSQL can
+						// report its own private container address.
+						require.Regexp(t, "^issue398_http_[a-f0-9]{32}$", target.Database)
+						address := net.ParseIP(target.Address)
+						require.True(t, address != nil && (address.IsLoopback() || address.IsPrivate()))
+						require.NoError(t, workstore.InstallMessageListings(ctx, f.owner, "ai_workbench_runtime", target))
+						require.NoError(t, workstore.InstallMessageListingGoalSelections(ctx, f.owner, "ai_workbench_runtime", target))
+						require.NoError(t, workstore.VerifyMessageListingGoalSelections(ctx, chat.DB))
+						ident, ok := authidentity.AuthenticatedIdentityFromContext(owner.actor)
+						require.True(t, ok)
+						ident.HomeOrganizationID = "A"
+						ownCtx, e := (productReviewCapabilityBinder{}).Bind(authidentity.WithAuthenticatedIdentity(owner.actor, ident), "Bearer admin")
+						require.NoError(t, e)
+						history, e := newOwnProductHistoryReader(f.owner)
+						require.NoError(t, e)
+						collections.WithOwnHistory(history)
+						listing = newTitleToShopifyFixture(t, ownCtx, f.owner, app, deps, auth)
+						require.True(t, app.messageListings.goals)
+						routes = append(routes, listing.routes()...)
+					}
+					server := httptest.NewServer(buildCurrentApplicationHTTPServer(routes, deps).Handler)
 					defer server.Close()
 					call := func(method, path, key, body string) (int, []byte) {
 						req, e := http.NewRequest(method, server.URL+path, strings.NewReader(body))
@@ -309,6 +336,8 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.NoError(t, json.Unmarshal(must("GET", path, "", ""), &card))
 						require.NotNil(t, card.Preparation)
 						require.Len(t, card.Preparation.Rows, 2)
+						unready, _ := call("GET", base+"/listing/goals/"+ack.UserMessageID+"/selection", "", "")
+						require.Equal(t, 404, unready, "no saved owner receipt yet")
 						stock0, stock3 := 0, 3
 						product := collection.OwnProduct{Title: "Fixture own desk tray", Images: []string{}, Variants: []collection.OwnVariant{
 							{SourceID: "BM", Title: "Black M", SKU: "BM", Currency: "USD", Price: 10, Stock: &stock0, Attributes: map[string]string{"Color": "Black", "Size": "M"}},
@@ -354,6 +383,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 							}
 							require.True(t, found)
 						}
+						listing.checkNativeOwnListing(t, server, chat.DB, base, ack.UserMessageID, ack.AssistantMessageID, card.ItemID, product)
 						require.EqualValues(t, 2, counts.Load())
 						require.EqualValues(t, 2, creates.Load())
 					}

@@ -30,20 +30,40 @@ const ambiguousPreparation={title:"Fixture desk tray",rows:[
 ],questions:[]};
 for(const {width,mode} of [
  {width:1440,mode:"single"},{width:390,mode:"single"},{width:390,mode:"unknown"},{width:390,mode:"omit"},
- {width:1440,mode:"multi"},{width:390,mode:"multi"},{width:390,mode:"edit"},{width:390,mode:"partial"},{width:390,mode:"ambiguous"}
+ {width:1440,mode:"multi"},{width:390,mode:"multi"},{width:390,mode:"edit"},{width:390,mode:"partial"},{width:390,mode:"ambiguous"},
+ {width:1440,mode:"listing"},{width:390,mode:"listing"}
 ]){
  test("native own preparation "+width+" "+mode,async({page,context,baseURL},info)=>{
   test.setTimeout(100000);
-  const unknown=mode==="unknown",omit=mode==="omit",multi=mode==="multi"||mode==="edit",partial=mode==="partial",ambiguous=mode==="ambiguous";
+  const unknown=mode==="unknown",omit=mode==="omit",listing=mode==="listing",multi=mode==="multi"||mode==="edit"||listing,partial=mode==="partial",ambiguous=mode==="ambiguous";
   const prompt=multi?"Add my own desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3.":partial?"Add my own desk tray SKU BM and SKU WM.":ambiguous?"Add my own desk tray. Black M SKU BM USD 10 stock 0; White L SKU WL EUR 20 stock 8.":singlePrompt;
   const preparation=multi?multiPreparation:partial?partialPreparation:ambiguous?ambiguousPreparation:singlePreparation,draft={state:"editing",messageId:assistant.ID,preparation};
   const origin=baseURL!,messages:unknown[]=[],saves:unknown[]=[],unexpected:string[]=[];
-  let accepted=false,receipt:unknown=draft,reads=0;
+  let accepted=false,receipt:unknown=draft,reads=0,selected=false;
+  const user=view.messages[0].ID,shop="05000000-1111-4111-8111-000000000001";
+  const goalPath=upstream+"/listing/goals/"+user+"/selection",goalWrites:unknown[]=[];
+  const selection=()=>selected?{selected:true,itemId:saved.itemId,storeId:shop,itemVersion:1,childMessageIds:[],mainImageApproved:false,mainImageState:"missing"}:{selected:false};
   const json=(res:ServerResponse,status:number,body:unknown)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(body))};
   const server=createServer(async(req,res)=>{
    const path=new URL(req.url??"/","http://localhost").pathname;
    if(req.headers["x-requested-organization-id"]!==org)return json(res,403,{code:"FORBIDDEN"});
-   if(req.method==="GET"&&path===upstream)return json(res,200,{...view,plainReplyAvailable:false,commerceGoalOffer:offer,conversation:{...conv,NextSequence:accepted?3:1},messages:accepted?[{...view.messages[0],Content:prompt},{...assistant,commerceGoal:{text:"自有商品资料",ownPreparation:receipt}}]:[]});
+   if(req.method==="GET"&&path===upstream){
+    const eligible=listing&&receipt===saved;
+    return json(res,200,{...view,plainReplyAvailable:false,commerceGoalOffer:offer,conversation:{...conv,NextSequence:accepted?3:1},
+     ...(listing?{messageListingAvailable:true,listingGoalAvailable:true}:{}),messages:accepted?[
+      {...view.messages[0],Content:prompt,...(eligible?{listingSavedOwn:{itemId:saved.itemId,title:saved.title},...(selected?{listingGoalSelected:true}:{})}:{})},
+      {...assistant,commerceGoal:{text:"自有商品资料",ownPreparation:receipt,...(eligible?{draftSourceMessageId:user}:{})}}]:[]});
+   }
+   if(listing&&path===goalPath){
+    if(receipt!==saved)return json(res,404,{code:"NOT_FOUND"});
+    if(req.method==="GET")return json(res,200,selection());
+    if(req.method==="POST"){
+     const chunks=[];for await(const part of req)chunks.push(Buffer.from(part));
+     const body=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+     goalWrites.push(body);expect(body).toEqual({itemId:saved.itemId,storeId:shop});expect(selected).toBe(false);
+     selected=true;return json(res,200,selection());
+    }
+   }
    if(req.method==="GET"&&path.startsWith(upstream+"/plain-replies/"))return json(res,200,sample.receipt);
    if(req.method==="POST"&&(path===upstream+"/messages"||path===intakePath)){
     const chunks=[];for await(const part of req)chunks.push(Buffer.from(part));
@@ -65,8 +85,10 @@ for(const {width,mode} of [
     const u=new URL(route.request().url()),p=u.pathname;
     if(u.origin!==origin)return route.abort();
     if(!p.startsWith("/api/"))return route.continue();
-    if(p===api||p===api+"/messages"||p.startsWith(api+"/plain-replies/")||p===intakePath.replace("/api/v1","/api"))return route.continue();
-    if(p==="/api/workbench/context")return route.fulfill({json:{user:{id:actor},homeOrganizationId:org,effectiveOrganizationId:org,effectiveMemberId:member,selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchGeneralComposeAvailable:true,aiWorkbenchChatTurnsReady:false,aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",organizations:[{id:org,name:"Fixture org",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.collection.read","workbench.collection.manage"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]}});
+    if(p===api||p===api+"/messages"||p.startsWith(api+"/plain-replies/")||p===intakePath.replace("/api/v1","/api")||listing&&p===goalPath.replace("/api/v1","/api"))return route.continue();
+    if(listing&&p==="/api/workbench/stores")return route.fulfill({json:{items:[{id:shop,name:"Fixture Shopify",platform:"shopify",region:"US",externalStoreId:"",recordStatus:"active",serviceStatus:"pending_activation",serviceStartedAt:null,serviceExpiresAt:null,connectionStatus:"connected",version:1,createdAt:new Date(conv.CreatedAt).toISOString(),updatedAt:new Date(conv.UpdatedAt).toISOString()}],pagination:{page:1,pageSize:100,total:1}}});
+    if(listing&&p==="/api/workbench/chat/subjects/own_product/"+saved.itemId)return route.fulfill({json:{subject:{kind:"own_product",id:saved.itemId,catalogVersion:"1",publicationId:"pub-fixture"},productKey:"TRAY",gapWorkState:"clear",contentFacts:{titlePresent:true,descriptionPresent:false,sellingPointCount:0}}});
+    if(p==="/api/workbench/context")return route.fulfill({json:{user:{id:actor},homeOrganizationId:org,effectiveOrganizationId:org,effectiveMemberId:member,selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchGeneralComposeAvailable:true,aiWorkbenchChatTurnsReady:false,aiWorkbenchChatIntentReadiness:"UNAVAILABLE",aiWorkbenchPlanningReadiness:"UNAVAILABLE",organizations:[{id:org,name:"Fixture org",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read","workbench.collection.read","workbench.collection.manage",...(listing?["workbench.store.read","workbench.supply.read","workbench.supply.manage","workbench.listing.submit"]:[])],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]}});
     if(route.request().method()!=="GET")unexpected.push(route.request().method()+" "+p);
     return route.fulfill({status:404,json:{code:"NOT_FOUND"}});
    });
@@ -158,6 +180,27 @@ for(const {width,mode} of [
    }else{
     expect(variants).toMatchObject([{sku:"X1",currency:"USD",price:0,stock:0}]);
     expect(payload.suggestedRows).toEqual([{index:0,sourceId:variants[0].sourceId}]);
+   }
+   if(listing){
+    // The successful save immediately refreshes the original message and
+    // opens the existing fixed-product goal; no second product selection.
+    await box.getByRole("button",{name:"继续准备这件商品的 Shopify 草稿"}).click();
+    const plan=page.locator('[data-chat-message-id="'+user+'"]').getByRole("region",{name:"Shopify 草稿计划"});
+    await expect(plan).toContainText(saved.title);
+    await plan.getByRole("button",{name:"选择目标店铺"}).click();
+    await expect(plan.getByRole("option",{name:"Fixture Shopify"})).toHaveCount(1);
+    await expect(plan.getByLabel("目标店铺")).toBeEnabled();
+    await expect(plan.getByLabel("我的采集批次")).toHaveCount(0);
+    await expect(plan.getByRole("button",{name:"从智能选品结果选择"})).toHaveCount(0);
+    await plan.getByLabel("目标店铺").selectOption(shop);
+    const confirmStore=plan.getByRole("button",{name:"用这件商品和店铺开始"});
+    await expect(confirmStore).toBeEnabled();
+    await confirmStore.click();
+    await expect.poll(()=>goalWrites.length).toBe(1);
+    await page.reload();
+    await expect(plan).toContainText("Fixture Shopify");
+    expect(goalWrites).toEqual([{itemId:saved.itemId,storeId:shop}]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
    }
    await page.reload();
    if(unknown){

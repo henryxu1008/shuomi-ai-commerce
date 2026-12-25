@@ -34,8 +34,8 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		return
 	}
 	hints, err := a.store.PlainSuggestions(ctx, scope, chat, member, []string{message})
-	assistant, research, sourceErr := a.researchListingEligibility(ctx, scope, chat, message, member)
-	if err != nil || sourceErr != nil || !research && !hints[message].Listing {
+	origin, protected, sourceErr := a.protectedListingEligibility(ctx, scope, chat, message, member)
+	if err != nil || sourceErr != nil || !protected && !hints[message].Listing {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -45,7 +45,7 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		return
 	}
 	if write {
-		if research {
+		if protected {
 			if _, e := a.researchListingChoiceAccess(ctx, scope, chat, member); e != nil {
 				writeAIWorkbenchError(c, e)
 				return
@@ -70,10 +70,18 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		workbenchReply(c, http.StatusOK, gin.H{"selected": false})
 		return
 	}
+	if !origin.acceptsItemID(selected.ItemID) {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
 	owner := collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}
 	facts, err := a.currentMessageListingItem(ctx, scope, owner, selected.ItemID, selected.StoreID)
 	if err != nil {
 		writeAIWorkbenchError(c, messageListingError(err))
+		return
+	}
+	if !origin.acceptsItem(facts.item.Item) {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
 	approved, imageErr := a.goalMainApproved(ctx, owner, facts)
@@ -104,21 +112,21 @@ func (a *aiWorkbenchApplication) listingGoal(c *gin.Context, ctx context.Context
 		}
 	}
 	if write {
-		if research {
-			err = a.store.SelectResearchListingGoal(fresh, scope, chat, member, selected, assistant, func() error {
+		if protected {
+			err = a.store.SelectResearchListingGoal(fresh, scope, chat, member, selected, origin.assistant, func() error {
 				f, e := a.researchListingChoiceAccess(fresh, scope, chat, member)
 				if e != nil {
 					return aiworkbench.ErrNotFound
 				}
-				current, candidate, e := a.researchListingEligibility(f, scope, chat, message, member)
-				if e != nil || !candidate || current != assistant {
+				current, candidate, e := a.protectedListingEligibility(f, scope, chat, message, member)
+				if e != nil || !candidate || !origin.sameProof(current) {
 					return aiworkbench.ErrNotFound
 				}
 				now, e := a.currentMessageListingItem(f, scope, owner, selected.ItemID, selected.StoreID)
 				if e != nil {
 					return messageListingError(e)
 				}
-				if now.version != facts.version || now.store.Version != facts.store.Version || now.item.Item.Source != facts.item.Item.Source || now.item.Item.Revision != facts.item.Item.Revision {
+				if !current.acceptsItem(now.item.Item) || now.version != facts.version || now.store.Version != facts.store.Version || now.item.Item.Source != facts.item.Item.Source || now.item.Item.Revision != facts.item.Item.Revision {
 					return aiworkbench.ErrProposalStale
 				}
 				return nil
@@ -157,12 +165,19 @@ func (a *aiWorkbenchApplication) prepareGoalGap(ctx context.Context, scope aiwor
 	if !ok || g.ItemID != item {
 		return aiworkbench.ErrNotFound
 	}
-	if err = a.requireCurrentResearchListing(ctx, scope, chat, message, member); err != nil {
+	origin, _, err := a.protectedListingEligibility(ctx, scope, chat, message, member)
+	if err != nil {
 		return err
 	}
-	_, err = a.currentMessageListingItem(ctx, scope, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, item, g.StoreID)
+	if !origin.acceptsItemID(item) {
+		return aiworkbench.ErrNotFound
+	}
+	facts, err := a.currentMessageListingItem(ctx, scope, collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, item, g.StoreID)
 	if err != nil {
 		return messageListingError(err)
+	}
+	if !origin.acceptsItem(facts.item.Item) {
+		return aiworkbench.ErrNotFound
 	}
 	_, err = a.scopeIdentity(ctx, scope, authz.PermissionWorkbenchListingManage)
 	return err

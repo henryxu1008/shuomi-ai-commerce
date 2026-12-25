@@ -497,6 +497,9 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 		view, err := a.nativeOwnView(fresh, c, run.State.RunID, draft)
 		if err == nil {
 			m.CommerceGoal = &commerceGoalView{Text: "\u81ea\u6709\u5546\u54c1\u8d44\u6599", OwnPreparation: &view}
+			if view.State == "saved" {
+				a.offerProtectedListing(fresh, scope, chat, member, c.UserMessageID, m.CommerceGoal)
+			}
 		}
 		return
 	}

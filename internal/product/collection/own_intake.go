@@ -165,3 +165,57 @@ func (s *Service) ReadOwnCreateProof(ctx context.Context, key string, input Muta
 	}
 	return proof, nil
 }
+
+// ReadCurrentOwnCreateProof keeps the native saved-product handoff attached to
+// the original create receipt across intentional revisions. Legacy callers
+// keep ReadOwnCreateProof's exact original-version semantics.
+func (s *Service) ReadCurrentOwnCreateProof(ctx context.Context, key string, input Mutation) (OwnCreateProof, error) {
+	if ctx == nil || s == nil {
+		return OwnCreateProof{}, ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	scope, err := s.authorize(ctx, PermissionRead)
+	if err != nil {
+		return OwnCreateProof{}, err
+	}
+	proof, err := s.ReadOwnCreateProof(ctx, key, input)
+	if err != nil {
+		return OwnCreateProof{}, err
+	}
+	op := proof.Receipt.OperationID
+	id := StableID(scope.OrganizationID, scope.ActorID, op, "item")
+	if op != StableID(scope.OrganizationID, scope.ActorID, key) || proof.Receipt.ItemID != id {
+		return OwnCreateProof{}, ErrUnavailable
+	}
+	matches := func(i Item) bool {
+		return i.ID == id && i.ArchivedAt == nil && i.Source.Kind == "own" && i.Source.ProductKey == "own-"+op
+	}
+	if proof.Item == nil {
+		// Only the Collection owner's original version history can establish
+		// that an edited item belongs to this exact original create.
+		root, err := s.ReadOwnVersion(ctx, id, 1)
+		if errors.Is(err, ErrNotFound) {
+			return proof, nil
+		}
+		if err != nil {
+			return OwnCreateProof{}, err
+		}
+		if root.Version.Version != 1 || root.Version.PublicationID != op || !matches(root.Item) || root.Item.Source.Version <= 1 {
+			return OwnCreateProof{}, ErrUnavailable
+		}
+		current, err := s.ReadItem(ctx, id)
+		if err != nil || !matches(current.Item) || current.Item.Source != root.Item.Source || current.Item.Revision != root.Item.Revision {
+			return OwnCreateProof{}, ErrUnavailable
+		}
+		current.Item.Title = current.Product.Title
+		proof.Item = &current.Item
+	}
+	if !matches(*proof.Item) {
+		return OwnCreateProof{}, ErrUnavailable
+	}
+	if fresh, err := s.authorize(ctx, PermissionRead); err != nil || fresh != scope {
+		return OwnCreateProof{}, ErrForbidden
+	}
+	return proof, nil
+}

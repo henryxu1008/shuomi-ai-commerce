@@ -390,12 +390,18 @@ func (a *aiWorkbenchApplication) projectOwnIntake(ctx context.Context, message s
 }
 
 func projectOwnIntakeWithOwner(ctx context.Context, owner *collection.Service, message string, record *workstore.OwnIntakeRecord) (ownIntakeView, error) {
+	return projectOwnIntakeProof(message, record, func(r workstore.OwnIntakeRecord) (collection.OwnCreateProof, error) {
+		return ownIntakeProof(ctx, owner, r)
+	})
+}
+
+func projectOwnIntakeProof(message string, record *workstore.OwnIntakeRecord, read func(workstore.OwnIntakeRecord) (collection.OwnCreateProof, error)) (ownIntakeView, error) {
 	view := ownIntakeView{State: "editing", MessageID: message}
 	if record == nil {
 		return view, nil
 	}
 	view.State, view.Key = "pending", record.Key
-	proof, err := ownIntakeProof(ctx, owner, *record)
+	proof, err := read(*record)
 	if errors.Is(err, collection.ErrNotFound) {
 		return view, nil
 	}

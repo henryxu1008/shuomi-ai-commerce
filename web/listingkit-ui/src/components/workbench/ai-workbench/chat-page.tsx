@@ -1882,7 +1882,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   }
   const goalSource=(m:(typeof messages)[number])=>(!!newest?.listingGoalAvailable||!!current?.Archived&&!!m.listingGoalSelected)&&m.Author==="USER"&&m.ConversationID===id&&
     (!m.kind||m.kind==="TEXT")&&!m.imageCount&&!m.textSkillVersion&&!m.listingTitle&&!m.listingAdopted&&
-    (!!m.listingGoalSelected||m.listingSuggested&&m.listingManualAllowed||m.listingResearchSuggested&&canReadResearchListingStores&&canReadProducts&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable);
+    (!!m.listingGoalSelected||m.listingSuggested&&m.listingManualAllowed||(m.listingResearchSuggested||m.listingSavedOwn)&&canReadResearchListingStores&&canReadProducts&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable);
   // Never attach the newest visible task by proximity: follow the exact child
   // source, its one proposal, and its independently projected task/review.
   const goalHistory=new Map(messages.filter(m=>m.ConversationID===id&&m.Author==="USER").map(m=>{
@@ -2132,14 +2132,14 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       </small>{item.kind==="COMMERCE_GOAL_REF" ? historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&item.commerceGoal
         ? <>{item.commerceGoal.markdown?<ReplyMarkdown text={item.commerceGoal.text}/>:<p>{item.commerceGoal.text}</p>}{item.commerceGoal.ownPreparation&&execution.effectiveMemberId&&<NativeOwnProductPreparation
           key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId} conversation={id} message={item.ID}
-          canSave={canUse&&!current?.Archived&&execution.permissions.includes("workbench.collection.manage")} initial={item.commerceGoal.ownPreparation}/>}
+          canSave={canUse&&!current?.Archived&&execution.permissions.includes("workbench.collection.manage")} initial={item.commerceGoal.ownPreparation} onSaved={()=>{void detail.refetch();}}/>}
           {item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&canReadResearchListingStores&&
           <Button size="sm" variant="outline" onClick={()=>{
             const source=item.commerceGoal!.draftSourceMessageId!;
             const original=document.querySelector('[data-chat-message-id="'+source+'"]');
             if(original)original.scrollIntoView({block:"center"});
             else if(detail.hasNextPage)void loadEarlierMessages();
-          }}>{messages.some(m=>m.ID===item.commerceGoal?.draftSourceMessageId)?"继续：选择本轮自有商品":"加载原经营请求，继续选择自有商品"}</Button>}</> : <p>{item.Content===commerceLongReplyContent?(historyProjectionFresh&&!detail.isFetching?"当前无法查看此回复内容。":"正在核对此回复内容。"):historyProjectionFresh&&!detail.isFetching?"当前无法查看这条回复引用的资料。":"正在核对这条回复引用的资料…"}</p>
+          }}>{item.commerceGoal.ownPreparation?.state==="saved"?"继续准备这件商品的 Shopify 草稿":messages.some(m=>m.ID===item.commerceGoal?.draftSourceMessageId)?"继续：选择本轮自有商品":"加载原经营请求，继续选择自有商品"}</Button>}</> : <p>{item.Content===commerceLongReplyContent?(historyProjectionFresh&&!detail.isFetching?"当前无法查看此回复内容。":"正在核对此回复内容。"):historyProjectionFresh&&!detail.isFetching?"当前无法查看这条回复引用的资料。":"正在核对这条回复引用的资料…"}</p>
         : item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <ReplyMarkdown text={item.Content}/> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
       {item?.commerceGoalUsage&&goalFresh&&<GoalUsage usage={item.commerceGoalUsage}/>}
@@ -2219,7 +2219,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       />:null}
       {messageListingAvailable && item && !item.listingBound && !listingOrigin && goalSource(item) && <ChatListingGoal
         scope={scope} access={authorizationKey} conversation={id} message={rowId}
-        selectedInHistory={!!item.listingGoalSelected} archived={!!current?.Archived} research={!!item.listingResearchSuggested} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&(canManuallyBind(item)||item.listingResearchSuggested&&canReadResearchListingStores&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable))}
+        selectedInHistory={!!item.listingGoalSelected} archived={!!current?.Archived} research={!!item.listingResearchSuggested} fixedOwn={item.listingSavedOwn?{id:item.listingSavedOwn.itemId,title:item.listingSavedOwn.title}:undefined} available={availableGapFields} canChoose={!!(listingManage&&canReadProducts&&(canManuallyBind(item)||(item.listingResearchSuggested||item.listingSavedOwn)&&canReadResearchListingStores&&historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable))}
         canBind={!!(listingManage&&listingSubmit&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable)} canFill={!!(canChooseSaved&&canReadProducts&&!content.trim()&&!awaitingConfirm)}
         imageRead={execution.permissions.includes("listingkit.image_agent.read")&&execution.permissions.includes("workbench.supply.read")}
         imageWrite={!!(listingManage&&canReadProducts&&historyProjectionFresh&&!detail.isError&&!detail.isFetching&&!newest?.scopeUnavailable&&execution.permissions.includes("listingkit.image_agent.write"))}

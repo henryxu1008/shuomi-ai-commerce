@@ -101,3 +101,25 @@ it("preserves model-document refresh and input-count disclosure without inventin
  expect((await response.json()).messages[0].commerceGoalUsage).toEqual(counted);
  expect((await read([{...user,commerceGoalUsage:{...usage,inputCountState:"sent"}}])).status).toBe(502);
 });
+
+it("projects only the exact saved native product and original USER for draft preparation",async()=>{
+ const source="98000000-1111-4111-8111-000000000003",item="98000000-1111-4111-8111-000000000004";
+ const original={...ref,ID:source,Sequence:1,Author:"USER",kind:"TEXT",Content:"保存自有商品",listingSavedOwn:{itemId:item,title:"已保存托盘"}};
+ const ownPreparation={state:"saved",messageId:ref.ID,itemId:item,title:"已保存托盘"};
+ const answer={...verified,commerceGoal:{text:"自有商品资料",ownPreparation,draftSourceMessageId:source}};
+ const cap={listingGoalAvailable:true,messageListingAvailable:true};
+ expect((await read([original,answer],cap)).status).toBe(200);
+ expect((await read([answer],cap)).status).toBe(200);
+ for(const bad of [
+  [original,{...answer,commerceGoal:{...answer.commerceGoal,ownPreparation:{state:"native_pending",messageId:ref.ID}}}],
+  [{...original,listingSavedOwn:{...original.listingSavedOwn,itemId:key}},answer],
+  [{...original,listingResearchSuggested:true},answer],
+  [{...original,listingManualAllowed:true},answer],
+  [{...original,listingSavedOwn:undefined},answer],
+  [original,{...answer,commerceGoal:{...answer.commerceGoal,ownPreparation:{...ownPreparation,messageId:source}}}],
+  [{...original,Sequence:3},answer],
+  [original,{...answer,commerceGoal:{...answer.commerceGoal,draftSourceMessageId:ref.ID}}],
+ ])expect((await read(bad,cap)).status).toBe(502);
+ expect((await read([original,answer],{...cap,scopeUnavailable:true})).status).toBe(502);
+ expect((await read([original,answer],{...cap,conversation:{...conversation,Archived:true}})).status).toBe(502);
+});
