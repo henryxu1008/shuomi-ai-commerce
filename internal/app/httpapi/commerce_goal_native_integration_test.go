@@ -189,7 +189,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			longText := strings.Repeat("## Long natural reply\n\n", 850)
+			longText := strings.Repeat("## \u957f\u7bc7\u7ecf\u8425\u7b54\u590d\n\n", 850)
 			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
@@ -1469,9 +1469,9 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				// A schema-valid, metered preparation without a current owner fails
 				// only at local domain validation. It must not repair by sending the
 				// same model request again or create a business object.
-				direct := readView("?prepare=send")
-				require.NotNil(t, direct.Offer)
-				invalidBody, _ := json.Marshal(map[string]string{"content": "native test question - add my own Fixture own desk tray; SKU X1, 0 in stock", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": direct.Offer.RouteRevision})
+				invalidOffer := readView("?prepare=send")
+				require.NotNil(t, invalidOffer.Offer)
+				invalidBody, _ := json.Marshal(map[string]string{"content": "native test question - add my own Fixture own desk tray; SKU X1, 0 in stock", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": invalidOffer.Offer.RouteRevision})
 				invalidKey := uuid.NewString()
 				priorOwner := app.nativeOwnIntake
 				app.nativeOwnIntake = nil

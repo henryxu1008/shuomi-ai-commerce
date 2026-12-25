@@ -19,10 +19,14 @@ const signals=[
 for(const width of [1440,390])for(const [index,signal] of signals.entries())
 test("ordinary Chat goal evidence: "+signal.name+" at "+width,async({page,context,baseURL},info)=>{
  test.setTimeout(100_000);
- const longOrdinary=signal.name==="long-ordinary",sample=cases.samples[longOrdinary?0:index],{name:scenario,visible}=signal,sourceView=sample.conversation,conv=sourceView.conversation,[user,sourceAssistant]=sourceView.messages;
+ const longOrdinary=signal.name==="long-ordinary",sample=cases.samples[longOrdinary?0:index],{name:scenario,visible}=signal,sourceView=sample.conversation,conv=sourceView.conversation,[sourceUser,sourceAssistant]=sourceView.messages;
  const longText="## Long natural reply heading\n\n"+"Detailed natural reply. ".repeat(850)+"\n\n**End of long natural reply** [unsafe](https://example.invalid) ![remote](https://example.invalid/a.png)";
- const assistant=longOrdinary?{...sourceAssistant,Content:"\u6b64\u56de\u590d\u5df2\u4fdd\u5b58\u3002",ordinaryReply:true,commerceGoal:{text:longText,markdown:true}}:sourceAssistant;
- const view={...sourceView,messages:[user,assistant]};
+ const older=longOrdinary?Array.from({length:28},(_,index)=>{const identity={ID:"03000000-1111-4111-8111-"+String(index+1).padStart(12,"0"),ConversationID:conv.ID,Sequence:index+1,CreatedAt:sourceUser.CreatedAt};return index%2===0?{...identity,Author:"USER",Content:"Earlier normal question "+index,kind:"TEXT"}:{...identity,Author:"ASSISTANT",Content:"\u6b64\u56de\u590d\u5df2\u4fdd\u5b58\u3002",kind:"COMMERCE_GOAL_REF",ordinaryReply:true,commerceGoal:{text:("Earlier detailed result "+index+". ").repeat(800),markdown:true}};}):[];
+ const user=longOrdinary?{...sourceUser,Sequence:older.length+1}:sourceUser;
+ const assistant=longOrdinary?{...sourceAssistant,Sequence:older.length+2,Content:"\u6b64\u56de\u590d\u5df2\u4fdd\u5b58\u3002",ordinaryReply:true,commerceGoal:{text:longText,markdown:true}}:sourceAssistant;
+ const view={...sourceView,conversation:{...conv,NextSequence:older.length+3},messages:[...older,user,assistant]};
+ const receipt=longOrdinary?{...sample.receipt,sourceSequence:user.Sequence}:sample.receipt;
+ if(longOrdinary)expect(Buffer.byteLength(JSON.stringify(view))).toBeGreaterThan(256*1024);
  const id=conv.ID,{ActorID:actor,OrganizationID:org}=conv.Scope,origin=baseURL!;if(!longOrdinary)expect(sample.tools).toEqual(signal.tools);
  const path=sample.path,api=path.replace("/api/v1","/api"),url="/workbench/ai/chat/"+id;
  const writes:{body:unknown;key:string|undefined}[]=[],receipts:string[]=[],unexpected:string[]=[];let reads=0,accepted=false,revoked=false,normal=false,pause=false;
@@ -36,22 +40,23 @@ test("ordinary Chat goal evidence: "+signal.name+" at "+width,async({page,contex
   if(req.method==="GET"&&u.pathname===path){
    reads++;if(pause)await gate;
    if(accepted&&revoked&&!normal&&scenario==="enough")return reply(res,200,cases.archived);
-   const projected=revoked?Object.fromEntries(Object.entries(assistant).filter(([k])=>k!=="commerceGoal"&&k!=="ordinaryReply")):assistant;
-   const messages:object[]=accepted?[user,projected]:[];
+   const withheld=(item:object)=>revoked?Object.fromEntries(Object.entries(item).filter(([k])=>k!=="commerceGoal"&&k!=="ordinaryReply")):item;
+   const projected=withheld(assistant);
+   const messages:object[]=accepted?[...older.map(withheld),user,projected]:older.map(withheld);
    if(normal)messages.push({ID:followUser,ConversationID:id,Sequence:3,Author:"USER",Content:normalUser,CreatedAt:stamp},
     {ID:followReply,ConversationID:id,Sequence:4,Author:"ASSISTANT",Content:normalText,CreatedAt:stamp});
    return reply(res,200,accepted&&!revoked&&!normal?view:{...view,conversation:{...conv,NextSequence:messages.length+1},messages});
   }
   if(req.method==="GET"&&u.pathname.startsWith(path+"/plain-replies/")){
    const key=u.pathname.split("/").at(-1)!;receipts.push(key);
-   if(key===writes[0]?.key)return reply(res,200,sample.receipt);
+   if(key===writes[0]?.key)return reply(res,200,receipt);
    if(normal&&key===writes[1]?.key)return reply(res,200,{state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:3,userMessageId:followUser,assistantMessageId:followReply});
    return reply(res,404,{code:"NOT_FOUND"});
   }
   if(req.method==="POST"&&u.pathname===path+"/messages"){
    const chunks=[];for await(const chunk of req)chunks.push(Buffer.from(chunk));
    const body=JSON.parse(Buffer.concat(chunks).toString("utf8"));writes.push({body,key:req.headers["idempotency-key"]?.toString()});
-   if(!accepted){accepted=true;return reply(res,200,sample.receipt);}
+   if(!accepted){accepted=true;return reply(res,200,receipt);}
    if(body.content!==normalUser||normal)return reply(res,409,{code:"UNEXPECTED_MESSAGE"});normal=true;
    return reply(res,200,{state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:3,userMessageId:followUser,assistantMessageId:followReply});
   }

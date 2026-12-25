@@ -1,4 +1,4 @@
-import { aiProductHistoryRange, aiResponseSchemas, aiSellingPointEvidenceGap, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
+import { maximumConversationReadResponseBytes, aiProductHistoryRange, aiResponseSchemas, aiSellingPointEvidenceGap, parseAIWorkbenchResponse, type AIWorkbenchRoute, type ProductHistoryRange, type SellingPointEvidenceGap } from "@/lib/contracts/ai-workbench";
 import {originalSelectionRejected} from "@/lib/contracts/listing-goal-image";
 import { positiveMicropoints } from "@/lib/contracts/ai-points";
 import { readBoundedStrictJSON } from "./strict-json-response";
@@ -50,7 +50,7 @@ async function decodeAIWorkbenchResponse<R extends AIWorkbenchRoute>(
   input: AIRequest & {route:R}, response:Response
 ):Promise<ReturnType<(typeof aiResponseSchemas)[R]["parse"]>> {
   let payload: unknown;
-  try { payload = await readBoundedStrictJSON(response, 256 * 1024, input.signal); }
+  try { payload = await readBoundedStrictJSON(response, input.method==="GET"&&input.route==="conversation-read"?maximumConversationReadResponseBytes:256*1024, input.signal); }
   catch { throw new AIWorkbenchError(input.method === "GET" ? "DEPENDENCY_UNAVAILABLE" : "OUTCOME_UNKNOWN"); }
   if (!response.ok) {
     const code = payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string" ? payload.code : "DEPENDENCY_UNAVAILABLE";

@@ -25,7 +25,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -261,8 +261,9 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						switch name {
 						case "adaptive-stream-cancel":
 							cancelCall()
-						case "adaptive-stream-truncated":
+						case "adaptive-stream-truncated", "reply-v2-truncated":
 							stream = stream[:strings.Index(stream, "event: response.completed")]
+							require.Contains(t, stream, "response.output_text.done")
 						case "adaptive-stream-wrong-id":
 							pos := strings.Index(stream, "event: response.completed")
 							stream = stream[:pos] + strings.ReplaceAll(stream[pos:], "resp_synthetic", "resp_other")
@@ -320,10 +321,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
 				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
-			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "reply-v2-oversize", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
+			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "reply-v2-oversize", "reply-v2-truncated", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
-				if name == "unknown-create" || name == "reply-v2-oversize" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
+				if name == "unknown-create" || strings.HasPrefix(name, "reply-v2-") || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls)
 				} else {
 					require.Zero(t, createCalls)
@@ -335,7 +336,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, reads, reader.reads+reader.owned, "replay cannot open credential")
 				require.Equal(t, 1, countCalls)
 				require.Zero(t, validations, "unknown wrapper never reaches action validation")
-				if name == "unknown-create" || name == "reply-v2-oversize" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
+				if name == "unknown-create" || strings.HasPrefix(name, "reply-v2-") || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls, "unknown create is never resent")
 				}
 			case "oversize-action", "profile-action-limit", "envelope-token-overrun", "adaptive-known-overrun", "adaptive-stream-incomplete":

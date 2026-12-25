@@ -131,6 +131,9 @@ const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,
     (v.state!=="not_sent"||v.settledMicropoints==="0"&&v.modelCalls===0);}catch{return false}});
 export type CommerceGoalOffer=z.infer<typeof goalOffer>;
 export type CommerceGoalUsage=z.infer<typeof goalUsage>;
+// One existing page contains at most 50 messages. At 24 KiB each, even
+// six-byte JSON escaping plus receipt/page metadata fits this finite ceiling.
+export const maximumConversationReadResponseBytes=8*1024*1024;
 export const commerceLongReplyContent="此回复已保存。";
 const commerceGoalText=z.string().max(24*1024).refine(text=>!!text.trim()&&!text.includes("\0")&&new TextEncoder().encode(text).length<=24*1024);
 const goalRefFields=new Set(["ID","Sequence","ConversationID","Author","CreatedAt","Content","kind","commerceGoal","ordinaryReply"]);
@@ -630,7 +633,7 @@ export const aiResponseSchemas = {
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),
     "shop-title-receipt": z.strictObject({receipt:shopTitleReceipt}),
-    "conversation-read": z.object({ conversation,commerceGoalOffer:goalOffer.optional(),commerceGoalUnavailable:z.literal(true).optional(),commerceGoalNeedsModelRefresh:z.literal(true).optional(), shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
+    "conversation-read": z.object({ conversation,commerceGoalOffer:goalOffer.optional(),commerceGoalUnavailable:z.literal(true).optional(),commerceGoalNeedsModelRefresh:z.literal(true).optional(), shopTitleReceiptsAvailable:z.literal(true).optional(), plainReplyAvailable:z.boolean().optional(), plainReplyStreamingAvailable:z.literal(true).optional(), messages: z.array(message).max(50), proposals: z.array(proposal), before: z.string(),scopeUnavailable:z.boolean().optional(),listingAvailable:z.boolean().optional(),messageListingAvailable:z.boolean().optional(),listingGoalAvailable:z.literal(true).optional(),ownProductIntakeAvailable:z.boolean().optional(),
       contentProgressLinks: z.array(contentLink.extend({summary:contentStage})).max(50).optional(),
       contentSubmissionLinks: z.array(contentLink.extend({summary:contentStage.optional()})).max(50).optional(),
       contentReviewLinks: z.array(contentLink.extend({reviewId:id,summary:reviewedContent.optional()})).max(50).optional(),

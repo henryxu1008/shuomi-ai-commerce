@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {commerceLongReplyContent,maximumConversationReadResponseBytes} from "@/lib/contracts/ai-workbench";
+import {requestAIWorkbench} from "@/lib/api/ai-workbench";
 
 import {
   buildWorkbenchBrowserResponse,
@@ -1877,4 +1879,31 @@ it("preserves the definitive uploaded-original conflict only on the approval rou
   const inventory = await buildWorkbenchBrowserResponse(response(),"supply-inventory");
   expect(inventory.status).toBe(502);
   await expect(inventory.json()).resolves.toMatchObject({code:"DEPENDENCY_UNAVAILABLE"});
+});
+
+
+it("preserves the whole authorized 50-message long history across BFF and browser, with a bounded page",async()=>{
+ const id=storeId,stamp="2026-10-03T00:00:00Z",owner={OrganizationID:"org-b",ActorID:"user-1"};
+ const conversation={ID:id,Scope:owner,Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:51,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const messages=Array.from({length:50},(_,index)=>{const identity={ID:crypto.randomUUID(),ConversationID:id,Sequence:index+1,CreatedAt:stamp};
+  return index%2===0?{...identity,Author:"USER",Content:"Original request "+index,kind:"TEXT"}:{...identity,Author:"ASSISTANT",Content:commerceLongReplyContent,kind:"COMMERCE_GOAL_REF",ordinaryReply:true,commerceGoal:{text:"Long reply "+index+"\n"+"<escaped> ".repeat(2000),markdown:true}};
+ });
+ const page={conversation,messages,before:"1",proposals:[]};
+ const wire=JSON.stringify(page).replaceAll("<","\\u003c").replaceAll(">","\\u003e");
+ expect(new TextEncoder().encode(wire).length).toBeGreaterThan(256*1024);
+ const bound=JSON.stringify([id,owner.OrganizationID,owner.ActorID]);
+ const upstream=(body:string)=>new Response(body,{headers:{"content-type":"application/json"}});
+ const mapped=await buildWorkbenchBrowserResponse(upstream(wire),"ai-conversation-read",bound);expect(mapped.status).toBe(200);
+ const request=()=>requestAIWorkbench({route:"conversation-read",method:"GET",path:`chat/conversations/${id}?limit=50`,scope:{organizationId:owner.OrganizationID,userId:owner.ActorID}});
+ try{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(mapped));await expect(request()).resolves.toMatchObject(page);
+  const tooLarge=wire+" ".repeat(maximumConversationReadResponseBytes);
+  expect((await buildWorkbenchBrowserResponse(upstream(tooLarge),"ai-conversation-read",bound)).status).toBe(502);
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(upstream(tooLarge)));await expect(request()).rejects.toMatchObject({code:"DEPENDENCY_UNAVAILABLE"});
+  expect((await buildWorkbenchBrowserResponse(Response.json({...page,messages:[...messages,messages[0]]}),"ai-conversation-read",bound)).status).toBe(502);
+  expect((await buildWorkbenchBrowserResponse(upstream(wire),"ai-conversation-read",JSON.stringify([id,"wrong-org",owner.ActorID]))).status).toBe(502);
+  const receipt=JSON.stringify({state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:messages[0].ID,assistantMessageId:messages[1].ID});
+  expect((await buildWorkbenchBrowserResponse(upstream(receipt),"ai-message")).status).toBe(200);
+  expect((await buildWorkbenchBrowserResponse(upstream(receipt+" ".repeat(256*1024)),"ai-message")).status).toBe(502);
+ }finally{vi.unstubAllGlobals()}
 });
