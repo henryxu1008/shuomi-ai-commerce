@@ -256,7 +256,7 @@ it("explains the unverified platform shipping capability on a direct link", asyn
 });
 
 it("shows the retained configuration requirement even with a deep-linked original order, without reading it",async()=>{
- const request=vi.fn(async(_path:string)=>Response.json({available:false,addressConfigured:false,realPlatformValidation:"NOT_RUN"}));
+ const request=vi.fn(async(path:string)=>{expect(path).toBe("/api/workbench/fulfillment/capabilities");return Response.json({available:false,addressConfigured:false,realPlatformValidation:"NOT_RUN"});});
  vi.stubGlobal("fetch",request);
  mount();
  expect(await screen.findByRole("heading",{name:"履约管理 · 待配置"})).toBeVisible();
@@ -279,7 +279,7 @@ it("requires the current capability GET before a cached full account can read an
  const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
  client.setQueryData(["fulfillment","org","user","capabilities",permissions],{available:true,addressConfigured:true,realPlatformValidation:"NOT_RUN"});
  let finish!:(result:Response)=>void;
- const fetch=vi.fn((_path:string)=>new Promise<Response>(resolve=>{finish=resolve}));
+ const fetch=vi.fn((path:string)=>{expect(path).toBe("/api/workbench/fulfillment/capabilities");return new Promise<Response>(resolve=>{finish=resolve});});
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><FulfillmentPage/></QueryClientProvider>);
  await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
