@@ -25,6 +25,7 @@ import (
 	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
@@ -125,11 +126,13 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "A", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-other-tenant", Goal: "not visible", Kind: "PRODUCT_RESEARCH"}}, nil)
 			require.NoError(t, err)
 			owner := newSavedGoalOwner(t, f.owner, project.ID)
+			items := owner.save(t, false, goalStorageSample("B000123456", "local-only organizer A", "1 piece", 29.99, time.Now().UTC()), goalStorageSample("B000123457", "local-only organizer B", "1 piece", 24.99, time.Now().UTC()))
+			require.Len(t, items, 2)
 			owners := researchProjects{service: projects, auth: projectAuth}
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			var localTool atomic.Bool
+			var localTool, localSample atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
@@ -139,6 +142,8 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 				require.NotContains(t, body.Input, "private-native-fixture")
 				require.NotContains(t, body.Input, "private-native-second")
 				require.NotContains(t, body.Input, "private-other-tenant")
+				require.NotContains(t, body.Input, "local-only organizer A")
+				require.NotContains(t, body.Input, "local-only organizer B")
 				switch req.URL.Path {
 				case "/v1/responses/input_tokens":
 					count.Add(1)
@@ -149,6 +154,9 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 					action := `{"action":{"kind":"propose","text":"Hello from the configured model.","sources":[]}}`
 					if localTool.Load() {
 						ref := goalread.DiscoverRef()
+						if localSample.Load() {
+							ref = goalread.SamplesRef()
+						}
 						action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
 					}
 					goalWireReply(w, int(create.Load()), body.Model, action)
@@ -454,6 +462,30 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
 			require.Contains(t, string(raw), "private-native-fixture")
+			// Explicit sample intent is not permission to silently choose
+			// between two eligible projects. Keep both locally visible.
+			localSample.Store(true)
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			var multiReceipt goalReceipt
+			require.NoError(t, json.Unmarshal(raw, &multiReceipt))
+			multiRec, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, multiReceipt.UserMessageID, multiReceipt.UserMessageID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, agent.StopMessageGoalLocalOnly, multiRec.State.StopReason)
+			require.Len(t, multiRec.State.History, 2)
+			require.Equal(t, goalread.LocalSamplesIntent, string(multiRec.State.History[0].Output))
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.Contains(t, string(raw), "private-native-fixture")
+			require.Contains(t, string(raw), "private-native-second")
+			require.NotContains(t, string(raw), "local-only organizer A")
+			require.NotContains(t, string(raw), "local-only organizer B")
+			require.EqualValues(t, 3, count.Load())
+			require.EqualValues(t, 3, create.Load())
+			knownKeys = keys.reads.Load()
 			// Loss of one original project hides the entire local projection.
 			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "archive", ID: secondProject.ID, Expected: secondProject.Revision}, nil)
 			require.NoError(t, err)
@@ -464,6 +496,82 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.NotContains(t, string(raw), "private-native-second")
 			require.EqualValues(t, 1, auditCount())
 			require.Equal(t, knownKeys, keys.reads.Load())
+			// The first model explicitly requests samples (not just projects).
+			// With one complete project remaining, the original run must read
+			// one saved page without another model invocation.
+			localSample.Store(true)
+			sampleKey := uuid.NewString()
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", sampleKey, string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
+			sampleRec, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, agent.StopMessageGoalLocalOnly, sampleRec.State.StopReason)
+			require.Len(t, sampleRec.State.History, 3)
+			require.Equal(t, goalread.LocalSamplesIntent, string(sampleRec.State.History[0].Output))
+			require.Equal(t, goalread.DiscoverRef(), sampleRec.State.History[1].Tool)
+			require.Equal(t, goalread.SamplesRef(), sampleRec.State.History[2].Tool)
+			require.NotNil(t, sampleRec.State.History[2].ObservationInput)
+			require.Equal(t, sampleRec.State.History[1].CallID, sampleRec.State.History[2].ObservationInput.CallID)
+			require.Equal(t, []string{"s1"}, sampleRec.State.History[2].ObservationInput.Refs)
+			require.EqualValues(t, 4, count.Load())
+			require.EqualValues(t, 4, create.Load())
+			var sampleAuditCount int64
+			require.NoError(t, run.Table("product_agent_tool_calls").Where("run_id = ?", sampleRec.State.RunID).Count(&sampleAuditCount).Error)
+			require.EqualValues(t, 2, sampleAuditCount)
+			readbackKeys := keys.reads.Load()
+			sampleReceipt := receipt
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", sampleKey, string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, sampleReceipt, receipt)
+			require.NoError(t, chat.DB.Raw("SELECT content FROM ai_workbench.messages WHERE id=?", receipt.AssistantMessageID).Scan(&stored).Error)
+			require.Equal(t, aiworkbench.CommerceGoalContent, stored)
+			for _, mutate := range []func(*agent.Record){
+				func(r *agent.Record) { r.State.History[0].Output = nil },
+				func(r *agent.Record) { r.State.History[0].Output = json.RawMessage("{\"kind\":\"other\"}") },
+				func(r *agent.Record) { r.State.History[2].ObservationInput = nil },
+				func(r *agent.Record) {
+					r.State.History[2].ObservationInput = &agent.ObservationInput{CallID: "foreign:step:2", Refs: []string{"s1"}}
+				},
+				func(r *agent.Record) { r.State.History[2].AuditStatus = "" },
+			} {
+				modified := sampleRec
+				modified.State.History = append([]agent.Observation(nil), sampleRec.State.History...)
+				mutate(&modified)
+				_, ok := localGoalDiscovery(profile, modified)
+				require.False(t, ok)
+			}
+			for i := 0; i < 2; i++ {
+				code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+				require.NoError(t, err)
+				require.Equal(t, 200, code, string(raw))
+				require.Contains(t, string(raw), "local-only organizer A")
+				require.Contains(t, string(raw), "local-only organizer B")
+				require.NotContains(t, string(raw), "draftSourceMessageId")
+			}
+			require.Equal(t, readbackKeys, keys.reads.Load())
+			facts, err = ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", sampleRec.State.RunID)
+			require.NoError(t, err)
+			require.Len(t, facts, 1)
+			require.NoError(t, run.Table("product_agent_tool_calls").Where("run_id = ?", sampleRec.State.RunID).Count(&sampleAuditCount).Error)
+			require.EqualValues(t, 2, sampleAuditCount)
+			// A previously selected sample is withdrawn by its actual owner.
+			// Readback must hide the entire stale result, not the surviving row.
+			svc := *owner.research
+			svc.Projects = sheinResearchProject{owner.access}
+			_, err = svc.Execute(owner.actor, owner.access.scope, project.ID, uuid.NewString(), research.Command{Action: "unlink", CandidateID: items[0].ID, ExpectedRevision: items[0].Revision, LinkID: items[0].SelectedLinkID})
+			require.NoError(t, err)
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NotContains(t, string(raw), "local-only organizer A")
+			require.NotContains(t, string(raw), "local-only organizer B")
+			require.Equal(t, readbackKeys, keys.reads.Load())
 			// Chat-only membership cannot approve another goal, even with a
 			// prior valid offer and surviving current model qualification.
 			f.grants.chatOnly.Store(true)
@@ -478,8 +586,8 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.NoError(t, err)
 			require.GreaterOrEqual(t, code, 400, string(raw))
 			require.Equal(t, beforeKeys, keys.reads.Load())
-			require.EqualValues(t, 2, count.Load())
-			require.EqualValues(t, 2, create.Load())
+			require.EqualValues(t, 4, count.Load())
+			require.EqualValues(t, 4, create.Load())
 			require.False(t, ledger.CommerceGoalDirectPrepared())
 			require.Zero(t, accountingSQL.Load(), "native usage-only has no platform accounting or sweep")
 			t.Log("actual storage-only Chat, distinct configured-route CAS, one direct answer, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")

@@ -47,17 +47,17 @@ func DescribeLocalDiscovery(obs agent.Observation) (string, error) {
 	return summary + " 本轮只核对了项目，未将本地查询结果发送给模型，也未检查商品、报价、销量或成本，尚不能给出选品建议。可在市场调研中查看项目下的样本。", nil
 }
 
-// LocalDiscoveryResult admits only the known first-slice shape: one settled
-// current-text decision and one audited local project discovery. The stop
-// reason comes from the text-only owner guard, never from the model. An old
-// generic unauthorized stop, pending model, incomplete audit, or other
-// local read failure cannot be converted into a reference.
+// LocalDiscoveryResult accepts one settled current-text decision and its
+// original audited project discovery, optionally followed by the one exact
+// native local sample request's audited page. The stop reason comes from the
+// text-only owner guard, never from the model. The original typed marker is
+// necessary but not sufficient for the more specific local result.
 func LocalDiscoveryResult(run agent.Record) (string, bool) {
 	s := run.State
 	if s.Phase != agent.Stopped || s.StopReason != agent.StopMessageGoalLocalOnly ||
 		s.Request.Binding.ContextKind != agent.MessageGoalContextKind || s.PendingInvocationID != "" || s.RejectedPayload != nil ||
-		s.DomainProposal != nil || s.Validation != nil || len(run.Checkpoint) != 0 || len(s.History) != 2 ||
-		s.Usage.Steps != 2 || s.Usage.ModelCalls != 1 {
+		s.DomainProposal != nil || s.Validation != nil || len(run.Checkpoint) != 0 || len(s.History) < 2 || len(s.History) > 3 ||
+		s.Usage.Steps != len(s.History) || s.Usage.ModelCalls != 1 {
 		return "", false
 	}
 	model, read := s.History[0], s.History[1]
@@ -68,6 +68,25 @@ func LocalDiscoveryResult(run agent.Record) (string, bool) {
 		read.AuditStatus != commercetool.AuditStatusRecorded || read.InvocationID != "" || read.NotDispatched || read.ObservedUsage != nil {
 		return "", false
 	}
-	text, err := DescribeLocalDiscovery(read)
+	requestedSamples := string(model.Output) == LocalSamplesIntent
+	if len(model.Output) != 0 && !requestedSamples {
+		return "", false
+	}
+	if len(s.History) == 2 {
+		if requestedSamples {
+			input, err := LocalSamplesInput(read)
+			if err != nil || input != nil && s.Usage.Steps < s.Request.Limits.Steps {
+				return "", false
+			}
+		}
+		text, err := DescribeLocalDiscovery(read)
+		return text, err == nil
+	}
+	page := s.History[2]
+	if !requestedSamples || page.Tool != SamplesRef() || page.Step != 3 || page.CallID != agent.StepCallID(s.RunID, 3) ||
+		page.AuditStatus != commercetool.AuditStatusRecorded || page.InvocationID != "" || page.NotDispatched || page.ObservedUsage != nil {
+		return "", false
+	}
+	text, err := DescribeLocalSamples(read, page)
 	return text, err == nil
 }

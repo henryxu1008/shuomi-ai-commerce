@@ -72,6 +72,9 @@ func (e *execution) currentGoalSources(ctx context.Context, s *flowState) bool {
 }
 
 func (e *execution) model(ctx context.Context, s *flowState) {
+	if e.continueLocalGoalRead(ctx, s) {
+		return
+	}
 	limits := s.State.Request.Limits
 	if s.State.Usage.Steps >= limits.Steps {
 		s.stop(agent.StopSteps)
@@ -259,6 +262,7 @@ func (e *execution) model(ctx context.Context, s *flowState) {
 			return
 		}
 		next.Next = "tool"
+		e.localGoalReadRoot(&next)
 	case "propose":
 		next.State.ContextCitationRefs = clone(result.ContextCitationRefs)
 		confidence, ok := e.proposalConfidence(result.Action)

@@ -318,6 +318,7 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	run, attempted, e := commercegoal.Start(ctx, request, commercegoal.Dependencies{
 		BindModel: func(ctx context.Context) (agent.GovernedModel, error) { return models.Bind(ctx, profile, prior) },
 		Gateway:   gateway, Revalidate: gateway.revalidate, Authorizer: auth, Store: a.commerceGoals.store,
+		LocalSamples: a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != "",
 	})
 	if e != nil && !attempted {
 		return refusal, governed.ErrNotDispatched

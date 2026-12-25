@@ -4,6 +4,7 @@ package commercegoal
 
 import (
 	"context"
+	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
@@ -34,9 +35,11 @@ type Dependencies struct {
 		BoundDefinitions() []commercetool.Definition
 		agent.ObservationToolGateway
 	}
-	Revalidate func(context.Context, agent.Binding, []agent.Observation) error
-	Authorizer agent.Authorizer
-	Store      agent.Store
+	// LocalSamples is the native text-only Chat composition, not a data grant.
+	LocalSamples bool
+	Revalidate   func(context.Context, agent.Binding, []agent.Observation) error
+	Authorizer   agent.Authorizer
+	Store        agent.Store
 }
 
 // Start preserves the original claim boundary: even an ambiguous store claim
@@ -49,8 +52,20 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 	if err != nil {
 		return agent.Record{}, false, err
 	}
+	definitions := d.Gateway.BoundDefinitions()
+	var localRead *einoruntime.LocalGoalReadPlan
+	if d.LocalSamples {
+		intent, root, description := goalread.LocalSamplesRootRead()
+		definitions = slices.Clone(definitions)
+		for i := range definitions {
+			if definitions[i].Ref == intent {
+				definitions[i].Description = description
+			}
+		}
+		localRead = &einoruntime.LocalGoalReadPlan{IntentTool: intent, RootTool: root, Marker: []byte(goalread.LocalSamplesIntent), Followup: goalread.LocalSamplesInput}
+	}
 	runtime, err := einoruntime.New(einoruntime.Config{
-		Definition: Definition(), Tools: d.Gateway.BoundDefinitions(), Model: model, Gateway: d.Gateway,
+		Definition: Definition(), Tools: definitions, Model: model, Gateway: d.Gateway, LocalGoalRead: localRead,
 		GoalModelRefs: goalread.ModelRefs, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: d.Revalidate,
 		DomainProposalKind: goalresult.Kind, DomainValidator: goalresult.Validator{LocalRefs: goalread.LocalRefs},
 		Authorizer: d.Authorizer, Store: d.Store,
