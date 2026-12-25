@@ -170,6 +170,9 @@ func completedFixture(f *coldReadFixture) {
 		event(t, 11, "ACTIVITY_TASK_FAILED", "activityTaskFailed", `{"scheduledEventId":"9","startedEventId":"10"}`),
 		event(t, 12, "WORKFLOW_TASK_SCHEDULED", "workflowTaskScheduled", `{"attempt":1}`),
 		event(t, 13, "WORKFLOW_TASK_STARTED", "workflowTaskStarted", `{"scheduledEventId":"12"}`), event(t, 14, "WORKFLOW_TASK_COMPLETED", "workflowTaskCompleted", `{"scheduledEventId":"12","startedEventId":"13"}`))
+	f.events[fixtureTickID][4].GetSignalExternalWorkflowExecutionInitiatedEventAttributes().Input = ownerJSON(t, struct{}{})
+	f.events[CoordinatorID][4].GetWorkflowExecutionSignaledEventAttributes().Input = ownerJSON(t, struct{}{})
+	f.events[CoordinatorID][10].GetActivityTaskFailedEventAttributes().Failure = unavailableFetch
 	f.desc[CoordinatorID].WorkflowExecutionInfo.HistoryLength = 14
 }
 func TestOriginalNaturalTickDelivery(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	common "go.temporal.io/api/common/v1"
 	enums "go.temporal.io/api/enums/v1"
 	history "go.temporal.io/api/history/v1"
 	workflow "go.temporal.io/api/workflow/v1"
@@ -60,7 +61,7 @@ func originalDueFixture(t *testing.T) (*coldReadFixture, int64) {
 	return f, timer
 }
 func TestRetainedDualTaskRequiresKnownPublicationAndNaturalTimer(t *testing.T) {
-	for _, scenario := range []string{"valid", "single-task gate", "unverified immutable receipt", "wrong timer", "other workflow", "extra signal", "prepare did not publish", "wrong published input", "missing field", "duplicate field", "not dispatched", "stale", "unknown timer", "wrong timer reference", "different deadline", "started sticky task", "different timeout", "foreign sticky normal", "wrong retry queue", "retry attempt", "new activity"} {
+	for _, scenario := range []string{"valid", "single-task gate", "unverified immutable receipt", "wrong timer", "other workflow", "extra signal", "prepare did not publish", "wrong published input", "missing field", "external payload", "duplicate field", "not dispatched", "stale", "unknown timer", "wrong timer reference", "different deadline", "started sticky task", "different timeout", "foreign sticky normal", "wrong retry queue", "retry attempt", "new activity"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, pin := originalDueFixture(t)
 			h := f.events[CoordinatorID]
@@ -83,6 +84,8 @@ func TestRetainedDualTaskRequiresKnownPublicationAndNaturalTimer(t *testing.T) {
 				p.Data = []byte("{}")
 			case "missing field":
 				h[22].GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads()[0].Data = []byte(`{"StaleSnapshot":false}`)
+			case "external payload":
+				h[22].GetActivityTaskCompletedEventAttributes().GetResult().Payloads[0].ExternalPayloads = []*common.Payload_ExternalPayloadDetails{{}}
 			case "duplicate field":
 				h[22].GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads()[0].Data = []byte(`{"NotDispatched":true,"NotDispatched":false,"StaleSnapshot":false}`)
 			case "not dispatched":

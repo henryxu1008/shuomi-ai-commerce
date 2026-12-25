@@ -157,7 +157,7 @@ func (o *RetainedTickObservation) sentOnce(ev []*history.HistoryEvent) bool {
 		return e.GetWorkflowId() == CoordinatorID && (e.GetRunId() == "" || e.GetRunId() == o.coordinatorRun)
 	}
 	return ev[2].GetWorkflowTaskStartedEventAttributes().GetScheduledEventId() == 2 && workflowCompletion(ev[3], 2, 3) &&
-		cmd.GetWorkflowTaskCompletedEventId() == 4 && cmd.GetSignalName() == TickSignal && cmd.GetNamespace() == o.namespace && !cmd.GetChildWorkflowOnly() && validTarget(cmd.GetWorkflowExecution()) &&
+		cmd.GetWorkflowTaskCompletedEventId() == 4 && cmd.GetSignalName() == TickSignal && originalJSON(cmd.GetInput(), &struct{}{}) && cmd.GetNamespace() == o.namespace && !cmd.GetChildWorkflowOnly() && validTarget(cmd.GetWorkflowExecution()) &&
 		ack.GetInitiatedEventId() == 5 && ack.GetNamespace() == o.namespace && validTarget(ack.GetWorkflowExecution()) &&
 		ev[6].GetWorkflowTaskScheduledEventAttributes().GetAttempt() == 1 && ev[7].GetWorkflowTaskStartedEventAttributes().GetScheduledEventId() == 7 && workflowCompletion(ev[8], 7, 8) &&
 		end.GetWorkflowTaskCompletedEventId() == 9 && end.GetNewExecutionRunId() == ""
@@ -168,27 +168,35 @@ func (o *RetainedTickObservation) sentOnce(ev []*history.HistoryEvent) bool {
 // not assert that an exchange rate was fetched/published or that it is safe to
 // start services: settlement, queue isolation and all original guards are separate.
 func (o *RetainedTickObservation) VerifyDelivery(ctx context.Context, c retainedTickReader) error {
+	_, err := o.deliveryLength(ctx, c)
+	return err
+}
+
+// History for an exact Temporal run is append-only. Both original run IDs,
+// normal Tick termination, and the full accepted receiver history are checked
+// here. Equal lengths across the same runs fence all post-query/stop events.
+func (o *RetainedTickObservation) deliveryLength(ctx context.Context, c retainedTickReader) (int64, error) {
 	if ctx == nil || c == nil || o == nil || o.coordinatorEvents <= 0 || o.coordinatorRun == "" {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
 	d, err := retainedRun(ctx, c, o.namespace, o.tickID, o.tickRun, TickWorkflowName, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED)
 	if err != nil || d.GetPendingWorkflowTask() != nil || d.GetWorkflowExecutionInfo().GetHistoryLength() != 10 {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
 	ev, err := retainedEvents(ctx, c, o.namespace, o.tickID, o.tickRun, 10)
 	if err != nil || !o.sentOnce(ev) {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
 	coord, err := retainedRun(ctx, c, o.namespace, CoordinatorID, o.coordinatorRun, CoordinatorWorkflowName, enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
 	if err != nil || coord.GetPendingWorkflowTask() != nil {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
 	ev, err = retainedEvents(ctx, c, o.namespace, CoordinatorID, o.coordinatorRun, 1152)
 	if err != nil || int64(len(ev)) != coord.GetWorkflowExecutionInfo().GetHistoryLength() || int64(len(ev)) <= o.coordinatorEvents {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
 	if !o.settledIsolatedHistory(ev[o.coordinatorEvents:]) {
-		return errRetainedTick
+		return 0, errRetainedTick
 	}
-	return nil
+	return int64(len(ev)), nil
 }

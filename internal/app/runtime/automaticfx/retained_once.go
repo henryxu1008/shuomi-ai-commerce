@@ -137,7 +137,8 @@ type retainedExecution struct {
 	revalidateAndClaim func(context.Context) error
 	start              func() error
 	stop               func()
-	checkSettled       func(context.Context, *RetainedTickObservation) (bool, error)
+	checkSettled       func(context.Context, *RetainedTickObservation) (int64, error)
+	deliveryLength     func(context.Context, *RetainedTickObservation) (int64, error)
 }
 
 // Unknown is terminal for this single attempt. No retry of a worker start,
@@ -180,14 +181,27 @@ func (r retainedExecution) run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ErrControlUnknown
 		}
-		ok, err := r.checkSettled(ctx, o)
+		length, err := r.checkSettled(ctx, o)
 		if err != nil {
 			return err
 		}
-		if ok {
+		if length > 0 {
+			unchanged := func() error {
+				now, e := r.deliveryLength(ctx, o)
+				if e != nil || length != now {
+					return ErrControlUnknown
+				}
+				return nil
+			}
+			if err = unchanged(); err != nil {
+				return err
+			}
 			stop() // even if schedule visibility lags, no worker remains polling
 			for {
 				err = r.isolated(ctx, false)
+				if err == nil {
+					return unchanged()
+				}
 				if !errors.Is(err, errRetainedVisibilityLag) {
 					return err
 				}
@@ -238,48 +252,52 @@ func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.Pl
 			})
 		},
 		revalidateAndClaim: revalidateAndClaim, start: w.Start, stop: w.Stop,
-		checkSettled: func(ctx context.Context, o *RetainedTickObservation) (bool, error) {
+		deliveryLength: func(ctx context.Context, o *RetainedTickObservation) (int64, error) {
+			return o.deliveryLength(ctx, api)
+		},
+		checkSettled: func(ctx context.Context, o *RetainedTickObservation) (int64, error) {
 			d, e := api.DescribeWorkflowExecution(ctx, &svc.DescribeWorkflowExecutionRequest{Namespace: task.Namespace, Execution: &common.WorkflowExecution{WorkflowId: task.TickID, RunId: task.TickRun}})
 			i := d.GetWorkflowExecutionInfo()
 			if e != nil || !sameFXRun(i.GetExecution(), task.TickID, task.TickRun) || i.GetType().GetName() != TickWorkflowName || len(d.GetPendingActivities()) != 0 || len(d.GetPendingChildren()) != 0 || len(d.GetCallbacks()) != 0 || len(d.GetPendingNexusOperations()) != 0 || d.GetPendingWorkflowTask().GetAttempt() > 1 {
-				return false, ErrControlUnknown
+				return 0, ErrControlUnknown
 			}
 			coord, e := api.DescribeWorkflowExecution(ctx, &svc.DescribeWorkflowExecutionRequest{Namespace: task.Namespace, Execution: &common.WorkflowExecution{WorkflowId: CoordinatorID, RunId: task.CoordinatorRun}})
 			ci := coord.GetWorkflowExecutionInfo()
 			if e != nil || !sameFXRun(ci.GetExecution(), CoordinatorID, task.CoordinatorRun) || ci.GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING || len(coord.GetPendingChildren()) != 0 || len(coord.GetCallbacks()) != 0 || len(coord.GetPendingNexusOperations()) != 0 || coord.GetPendingWorkflowTask().GetAttempt() > 1 {
-				return false, ErrControlUnknown
+				return 0, ErrControlUnknown
 			}
 			for _, a := range coord.GetPendingActivities() {
 				if a.GetActivityType().GetName() != FetchActivity || a.GetAttempt() != 1 {
-					return false, ErrControlUnknown
+					return 0, ErrControlUnknown
 				}
 			}
 			switch i.GetStatus() {
 			case enums.WORKFLOW_EXECUTION_STATUS_RUNNING:
-				return false, nil
+				return 0, nil
 			case enums.WORKFLOW_EXECUTION_STATUS_COMPLETED:
 			default:
-				return false, ErrControlUnknown
+				return 0, ErrControlUnknown
 			}
 			if coord.GetPendingWorkflowTask() != nil || len(coord.GetPendingActivities()) != 0 || ci.GetHistoryLength() <= o.coordinatorEvents {
-				return false, nil
+				return 0, nil
 			}
-			if e = o.VerifyDelivery(ctx, api); e != nil {
-				return false, e
+			knownLength, e := o.deliveryLength(ctx, api)
+			if e != nil {
+				return 0, e
 			}
 			q, e := c.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: CoordinatorID, RunID: task.CoordinatorRun, QueryType: "status", QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
 			var status StatusSnapshot
 			if e != nil || q == nil || q.QueryRejected != nil || q.QueryResult == nil || q.QueryResult.Get(&status) != nil || status.StopRequested {
-				return false, ErrControlUnknown
+				return 0, ErrControlUnknown
 			}
 			// A publication or ambiguous outcome is not passive recovery under
 			// network isolation. Never certify these as a successful dry run.
 			switch status.State {
 			case "SOURCE_UNAVAILABLE":
 			default:
-				return false, errors.New("retained FX coordinator has not reached a known passive state")
+				return 0, errors.New("retained FX coordinator has not reached a known passive state")
 			}
-			return true, nil
+			return knownLength, nil
 		},
 	}
 	if err = r.run(ctx); err != nil {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestRetainedDueAndTickSettleWithoutWritingPrices(t *testing.T) {
-	for _, mode := range []string{"single fetch", "two fetches", "third fetch", "foreign activity", "attempt two", "unrelated completion", "unhandled result", "price prepared", "late task", "timer added"} {
+	for _, mode := range []string{"single fetch", "two fetches", "third fetch", "foreign activity", "attempt two", "unrelated completion", "unhandled result", "unknown failure", "price prepared", "late task", "timer added"} {
 		t.Run(mode, func(t *testing.T) {
 			f, pin := originalDueFixture(t)
 			o, e := observeRetainedTick(context.Background(), f, fixtureNS, fixtureTickID, fixtureTickRun, fixtureCoordRun, pin, func(Intent) bool { return true })
@@ -37,6 +37,9 @@ func TestRetainedDueAndTickSettleWithoutWritingPrices(t *testing.T) {
 				appendEvent("ACTIVITY_TASK_SCHEDULED", "activityTaskScheduled", fmt.Sprintf(`{"activityType":{"name":%q},"taskQueue":{"name":%q},"workflowTaskCompletedEventId":%q,"retryPolicy":{"maximumAttempts":1}}`, FetchActivity, TaskQueue, fmt.Sprint(id-1)))
 				appendEvent("ACTIVITY_TASK_STARTED", "activityTaskStarted", fmt.Sprintf(`{"scheduledEventId":%q,"attempt":1}`, fmt.Sprint(id)))
 				appendEvent("ACTIVITY_TASK_FAILED", "activityTaskFailed", fmt.Sprintf(`{"scheduledEventId":%q,"startedEventId":%q}`, fmt.Sprint(id), fmt.Sprint(id+1)))
+				if mode != "unknown failure" {
+					h[len(h)-1].GetActivityTaskFailedEventAttributes().Failure = unavailableFetch
+				}
 			}
 			if mode == "two fetches" || mode == "third fetch" {
 				task(len(orig))
@@ -58,6 +61,9 @@ func TestRetainedDueAndTickSettleWithoutWritingPrices(t *testing.T) {
 				}
 			}
 			for _, ev := range h[len(orig):] {
+				if a := ev.GetWorkflowExecutionSignaledEventAttributes(); a != nil {
+					a.Input = ownerJSON(t, struct{}{})
+				}
 				if a := ev.GetActivityTaskScheduledEventAttributes(); a != nil {
 					if mode == "foreign activity" {
 						a.ActivityType.Name = "other"

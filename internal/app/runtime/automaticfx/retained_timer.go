@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"reflect"
 
+	source "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/automaticfx"
+	"go.temporal.io/sdk/temporal"
+	"google.golang.org/protobuf/proto"
+
 	common "go.temporal.io/api/common/v1"
 	enums "go.temporal.io/api/enums/v1"
 	history "go.temporal.io/api/history/v1"
@@ -18,7 +22,7 @@ func originalJSON(p *common.Payloads, target any) bool {
 	// The exact Go SDK default JSON converter serializes these owner structs.
 	// Canonical round trip rejects unknown, duplicate or missing result fields.
 	// Never print or retain payloads; only the resulting predicate is recorded.
-	if string(v.GetMetadata()["encoding"]) != "json/plain" || len(v.GetMetadata()) != 1 || len(v.GetData()) > 1<<20 || json.Unmarshal(v.GetData(), target) != nil {
+	if len(v.GetExternalPayloads()) != 0 || string(v.GetMetadata()["encoding"]) != "json/plain" || len(v.GetMetadata()) != 1 || len(v.GetData()) > 1<<20 || json.Unmarshal(v.GetData(), target) != nil {
 		return false
 	}
 	raw, err := json.Marshal(target)
@@ -90,6 +94,11 @@ func knownDueTask(events []*history.HistoryEvent, pinnedTimer int64, receipt fun
 		e[16].GetEventType() == enums.EVENT_TYPE_WORKFLOW_TASK_SCHEDULED && repl.GetAttempt() == 1 && repl.GetTaskQueue().GetName() == TaskQueue && repl.GetTaskQueue().GetNormalName() == "" && (repl.GetTaskQueue().GetKind() == enums.TASK_QUEUE_KIND_NORMAL || repl.GetTaskQueue().GetKind() == enums.TASK_QUEUE_KIND_UNSPECIFIED) && receipt(published)
 }
 
+// Compare with the same SDK converter used by the original worker: a panic,
+// an unknown provider outcome or any other Failed event is not a natural
+// no-egress fetch result. The owner intentionally normalizes transport errors.
+var unavailableFetch = temporal.NewDefaultFailureConverter(temporal.DefaultFailureConverterOptions{}).ErrorToFailure(source.ErrSourceUnavailable)
+
 // With no pending coordinator task, the supported lane is deliberately
 // narrow: first-run empty state and exactly one completed initial WFT. A
 // pending-intent timer can otherwise look idle in DescribeWorkflowExecution.
@@ -119,7 +128,7 @@ func (o *RetainedTickObservation) settledIsolatedHistory(ev []*history.HistoryEv
 		switch e.GetEventType() {
 		case enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
 			a := e.GetWorkflowExecutionSignaledEventAttributes()
-			if signal != 0 || a.GetSignalName() != TickSignal || !sameFXRun(a.GetExternalWorkflowExecution(), o.tickID, o.tickRun) {
+			if signal != 0 || a.GetSignalName() != TickSignal || !originalJSON(a.GetInput(), &struct{}{}) || !sameFXRun(a.GetExternalWorkflowExecution(), o.tickID, o.tickRun) {
 				return false
 			}
 			signal = e.GetEventId()
@@ -159,7 +168,7 @@ func (o *RetainedTickObservation) settledIsolatedHistory(ev []*history.HistoryEv
 		case enums.EVENT_TYPE_ACTIVITY_TASK_FAILED:
 			a := e.GetActivityTaskFailedEventAttributes()
 			f, ok := fetches[a.GetScheduledEventId()]
-			if !ok || f.started == 0 || f.ended != 0 || a.GetStartedEventId() != f.started {
+			if !ok || f.started == 0 || f.ended != 0 || a.GetStartedEventId() != f.started || !proto.Equal(a.GetFailure(), unavailableFetch) {
 				return false
 			}
 			f.ended = e.GetEventId()

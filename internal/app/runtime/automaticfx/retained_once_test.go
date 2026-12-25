@@ -12,15 +12,17 @@ func TestIsolatedOwnerOneShotLifecycle(t *testing.T) {
 		name, want string
 		ok         bool
 	}{
-		{"normal", "before,original,claim,before,original,start,settled,stop,after", true},
+		{"normal", "before,original,claim,before,original,start,settled,fence,stop,after,fence", true},
 		{"lost claim", "before,original,claim", false},
 		{"initial guard", "before", false},
 		{"changed run", "before,original,claim,before,original", false},
 		{"second observer guard", "before,original,claim,before", false},
 		{"unknown start", "before,original,claim,before,original,start,stop", false},
+		{"late history after stop", "before,original,claim,before,original,start,settled,fence,stop,after,fence", false},
+		{"late history at query", "before,original,claim,before,original,start,settled,fence,stop", false},
 		{"unknown settlement", "before,original,claim,before,original,start,settled,stop", false},
-		{"external backlog", "before,original,claim,before,original,start,settled,stop,after", false},
-		{"settled visibility lag", "before,original,claim,before,original,start,settled,stop,after,after", true},
+		{"external backlog", "before,original,claim,before,original,start,settled,fence,stop,after", false},
+		{"settled visibility lag", "before,original,claim,before,original,start,settled,fence,stop,after,after,fence", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uncertain := errors.New("unknown")
@@ -70,12 +72,19 @@ func TestIsolatedOwnerOneShotLifecycle(t *testing.T) {
 					return nil
 				},
 				stop: func() { calls = append(calls, "stop") },
-				checkSettled: func(context.Context, *RetainedTickObservation) (bool, error) {
+				deliveryLength: func(context.Context, *RetainedTickObservation) (int64, error) {
+					calls = append(calls, "fence")
+					if tc.name == "late history at query" || post > 0 && tc.name == "late history after stop" {
+						return 42, nil
+					}
+					return 41, nil
+				},
+				checkSettled: func(context.Context, *RetainedTickObservation) (int64, error) {
 					calls = append(calls, "settled")
 					if tc.name == "unknown settlement" {
-						return false, uncertain
+						return 0, uncertain
 					}
-					return true, nil
+					return 41, nil
 				},
 			}
 			if err := r.run(context.Background()); (err == nil) != tc.ok {
