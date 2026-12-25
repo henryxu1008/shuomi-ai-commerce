@@ -70,7 +70,9 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 		compare, compareDescription := goalread.LocalInspectRootRead()
 		definitions = slices.Clone(definitions)
 		for i := range definitions {
-			if definitions[i].Ref == intent {
+			if definitions[i].Ref == root {
+				definitions[i].Description = "Discover eligible active private research projects. If none are visible, also check recent already saved queries locally; never start acquisition or infer matching keyword or market demand."
+			} else if definitions[i].Ref == intent {
 				definitions[i].Description = description
 			} else if definitions[i].Ref == compare {
 				definitions[i].Description = compareDescription

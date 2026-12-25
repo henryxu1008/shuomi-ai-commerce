@@ -44,6 +44,13 @@ func DescribeLocalDiscovery(obs agent.Observation) (string, error) {
 			summary += "。"
 		}
 	}
+	if o.Proof.SavedQueries != nil {
+		queries, err := describeSavedQueries(o)
+		if err != nil {
+			return "", err
+		}
+		return summary + "。" + queries + " 本地查询结果未发送给模型，尚未核对报价、需求、销量或成本，不据此给出选品建议。", nil
+	}
 	return summary + " 本轮只核对了项目，未将本地查询结果发送给模型，也未检查商品、报价、销量或成本，尚不能给出选品建议。可在市场调研中查看项目下的样本。", nil
 }
 

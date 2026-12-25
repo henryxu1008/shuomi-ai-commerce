@@ -95,7 +95,8 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 	if err != nil {
 		return err
 	}
-	gateway, err := goalread.New(projects.service, scopedReader, inspector, commercegoal.Definition(), commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second})
+	savedQueries, _ := researchOwner.Sources.(goalread.SavedQueryReader)
+	gateway, err := goalread.New(projects.service, scopedReader, inspector, commercegoal.Definition(), commercetool.InvocationDependencies{PrincipalResolver: fresh, Authorizer: permissions, Recorder: store, Tracer: otel.Tracer("commerce-chat"), Now: time.Now, AuditTimeout: 2 * time.Second}, savedQueries)
 	if err != nil {
 		return err
 	}
@@ -220,8 +221,9 @@ func (g goalAuthority) Authorize(ctx context.Context, b agent.Binding) (agent.Sc
 // Tool access additionally binds a freshly resolved principal for the specific
 // evidence owner. Running a governed turn alone never grants project read.
 type goalToolAccess struct {
-	app       *aiWorkbenchApplication
-	authority goalAuthority
+	app            *aiWorkbenchApplication
+	authority      goalAuthority
+	localDiscovery bool
 }
 
 func (p goalToolAccess) toolCtx(ctx context.Context, b agent.Binding) (context.Context, error) {
@@ -248,6 +250,9 @@ func (p goalToolAccess) Invoke(ctx context.Context, t commercetool.ToolRef, m co
 	fresh, e := p.toolCtx(ctx, b)
 	if e != nil {
 		return commercetool.Result{}, e
+	}
+	if p.localDiscovery {
+		return p.app.commerceGoals.gateway.InvokeLocalDiscovery(fresh, t, m, b)
 	}
 	return p.app.commerceGoals.gateway.Invoke(fresh, t, m, b)
 }
@@ -318,7 +323,8 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if profile.Qualified() {
 		prior = nil // ordinary task consent does not include earlier conversations
 	}
-	gateway := goalToolAccess{a, auth}
+	localDiscovery := a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != ""
+	gateway := goalToolAccess{app: a, authority: auth, localDiscovery: localDiscovery}
 	request := commercegoal.Request(last.ID, b, prompt, profile.Limits, profile.Model)
 	run, attempted, e := commercegoal.Start(ctx, request, commercegoal.Dependencies{
 		BindModel: func(ctx context.Context) (agent.GovernedModel, error) { return models.Bind(ctx, profile, prior) },
@@ -326,7 +332,7 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		AuthorizePreparation: func(ctx context.Context) bool {
 			return a.nativeOwnIntake != nil && !c.FrozenScope.Scope.TrialQuoteOnly && c.FrozenScope.Scope.Kind == "general" && a.canConfirmNativeOwn(ctx, c.Scope, c.MemberID)
 		},
-		LocalSamples: a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != "",
+		LocalSamples: localDiscovery,
 	})
 	if e != nil && !attempted {
 		return refusal, governed.ErrNotDispatched
