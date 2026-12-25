@@ -62,7 +62,7 @@ func PrepareShopifyChannelTrial(ctx context.Context, manifest, confirmedDatabase
 		}
 		capabilities := acquisitionstore.RuntimeCapabilities{
 			Collections: true, CompletionDrafts: true, SupplyChain: true, ShopifyChannelTrial: ready,
-			AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, ImageSets: cfg.ImageSets,
+			AcquisitionPlans: cfg.AcquisitionPlans, SupplyMarket: cfg.SupplyMarket, PODCatalog: cfg.PODCatalog, ImageSets: cfg.ImageSets,
 			AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, WalmartReuseDrafts: cfg.WalmartReuseDrafts, OfflineRecords: cfg.OfflineRecords,
 			POD: cfg.POD, GoogleMerchant: cfg.GoogleMerchant,
 		}

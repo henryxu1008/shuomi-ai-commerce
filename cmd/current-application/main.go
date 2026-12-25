@@ -540,7 +540,7 @@ func execute() error {
 				options = append(options, httpapi.WithListing(httpapi.ListingDependencies{AssetDB: features.ApprovedAssetDB, ShopifyChannelWindow: currentapplication.ReadShopifyChannelWindowFile(features.ShopifyChannelWindowFile), Starter: listingoperation.TemporalOperationStarter{Client: features.ListingWorkflow}, NewWorker: listingoperation.WorkerFactory(features.ListingWorkflow), Worker: features.ListingWorker}))
 			}
 			if features.MarketStorage != nil {
-				options = append(options, httpapi.WithSupplyMarket(httpapi.SupplyMarketDependencies{Storage: features.MarketStorage}))
+				options = append(options, httpapi.WithSupplyMarket(httpapi.SupplyMarketDependencies{Storage: features.MarketStorage, CatalogProtection: features.PODCatalogProtection, CatalogTransport: currentapplication.PODCatalogTransport(features.PODCatalogProtection != nil)}))
 			}
 			if features.POD != nil {
 				p := features.POD

@@ -13,7 +13,7 @@ import (
 func enableWalmartReuseDrafts(ctx context.Context, db *gorm.DB, cfg acquisitionInitManifest, refused error) error {
 	cap := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, WalmartReuseDrafts: true,
 		AdoptedSheinDrafts: cfg.AdoptedSheinDrafts, CompletionDrafts: cfg.CompletionDrafts, AcquisitionPlans: cfg.AcquisitionPlans,
-		OfflineRecords: cfg.OfflineRecords, SupplyMarket: cfg.SupplyMarket, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial}
+		OfflineRecords: cfg.OfflineRecords, SupplyMarket: cfg.SupplyMarket, PODCatalog: cfg.PODCatalog, POD: cfg.POD, ImageSets: cfg.ImageSets, GoogleMerchant: cfg.GoogleMerchant, ShopifyChannelTrial: cfg.ShopifyChannelTrial}
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':source-acquisition-init',0))").Error != nil ||
 			verifyListingTableOwner(tx, []string{"product_collection_batches", "product_collection_items", "product_snapshot_versions",

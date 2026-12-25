@@ -9,6 +9,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/credentialprotection"
 	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/sds"
@@ -160,13 +162,66 @@ func TestSupplyMarketNativeCompositionPostgres(t *testing.T) {
 		built, err := buildSupplyMarketModule(ctx, walmartProduct, market, nil, deps, auth, cfg, walmartFlags...)
 		require.NoError(t, err, "Supply Market must forward the explicit Walmart slot without changing scopes")
 		require.NotEmpty(t, built.routes)
-		_, err = buildSupplyMarketModule(ctx, walmartProduct, market, nil, deps, auth, cfg, append(walmartFlags, false)...)
+		_, err = buildSupplyMarketModule(ctx, walmartProduct, market, nil, deps, auth, cfg, append(walmartFlags, false, false)...)
 		require.ErrorIs(t, err, supplymarket.ErrUnavailable, "unknown slot still fails closed")
-		_, err = buildProductCollectionModuleWithSourceMedia(ctx, walmartProduct, deps, auth, nil, true, nil, nil, append(suffix, false)...)
+		_, err = buildProductCollectionModuleWithSourceMedia(ctx, walmartProduct, deps, auth, nil, true, nil, nil, append(suffix, false, false)...)
 		require.Error(t, err, "unknown trailing Product option cannot reach a new owner")
 	})
 
+	t.Run("catalog capability can be prepared on existing Product/Market without SDS or workflow", func(t *testing.T) {
+		const catalogDB = "native_catalog_product"
+		require.NoError(t, owner.Exec("CREATE DATABASE "+catalogDB+" OWNER native_owner").Error)
+		init := map[string]any{"schemaVersion": 1, "collections": true, "supplyMarket": true, "database": map[string]any{"host": "127.0.0.1", "port": port, "user": "native_owner", "password": "isolated-owner", "database": catalogDB}}
+		body, err := json.Marshal(init)
+		require.NoError(t, err)
+		manifest := filepath.Join(t.TempDir(), "catalog-product.json")
+		require.NoError(t, os.WriteFile(manifest, body, 0600))
+		require.NoError(t, productsourcing.InitializeAcquisitionDatabase(ctx, manifest, catalogDB))
+		init["podCatalog"] = true
+		body, err = json.Marshal(init)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(manifest, body, 0600))
+		require.NoError(t, productsourcing.EnablePODCatalog(ctx, manifest, catalogDB))
+		require.NoError(t, productsourcing.EnablePODCatalog(ctx, manifest, catalogDB))
+		rt := *u
+		rt.Path = "/" + catalogDB
+		rt.User = url.UserPassword(acquisitionstore.RuntimeRole, "isolated-runtime")
+		catalogProduct := open(&rt)
+		cap := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyMarket: true, PODCatalog: true}
+		require.NoError(t, acquisitionstore.VerifyRuntimePermissions(ctx, catalogProduct, cap))
+		cap.PODCatalog = false
+		require.Error(t, acquisitionstore.VerifyRuntimePermissions(ctx, catalogProduct, cap))
+		protection, err := credentialprotection.NewAESGCM("fixture-catalog-key", make([]byte, 32))
+		require.NoError(t, err)
+		deps := routeAuthDependencies{organizationResolver: &workbenchcontext.Resolver{}}
+		var transport catalogNoDispatchTransport
+		module, err := buildSupplyMarketModule(ctx, catalogProduct, SupplyMarketDependencies{Storage: nativeMarketStorage{}, CatalogProtection: protection, CatalogTransport: &transport}, nil, deps, authz.DefaultListingKitAuthorizer(), cfg, false, false, false, false, false, false, false, false, true)
+		require.NoError(t, err)
+		require.Nil(t, module.worker)
+		require.Zero(t, transport.calls)
+		for _, r := range module.routes {
+			require.NoError(t, validateMarketPODDescriptor(r))
+		}
+		require.Equal(t, 6, countCatalogRoutes(module.routes))
+		require.Error(t, catalogProduct.Exec("DELETE FROM product_pod_supplier_connections").Error)
+	})
 	cap.AdoptedSheinDrafts = true
 	require.NoError(t, owner.Exec("GRANT DELETE ON supply_market_records TO source_acquisition_runtime").Error)
 	require.Error(t, acquisitionstore.VerifyRuntimePermissions(ctx, product, cap), "extra destructive permission refuses startup")
+}
+
+type catalogNoDispatchTransport struct{ calls int }
+
+func (t *catalogNoDispatchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	t.calls++
+	panic("startup must not contact a supplier")
+}
+func countCatalogRoutes(routes []httproute.Descriptor) int {
+	n := 0
+	for _, r := range routes {
+		if supplierCatalogRoute(r.Path) {
+			n++
+		}
+	}
+	return n
 }

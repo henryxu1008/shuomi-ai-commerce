@@ -1,7 +1,9 @@
 package currentapplication
 
 import (
+	"encoding/base64"
 	"github.com/stretchr/testify/require"
+	"net/http"
 	"testing"
 )
 
@@ -31,4 +33,25 @@ func TestPODAssetsStaySeparateFromReportCenter(t *testing.T) {
 	c.ReportCenter = &ReportCenterConfig{Database: c.POD.AssetDatabase}
 	c.ReportCenter.Database.User = "report_center_runtime"
 	require.Error(t, c.validateSupplyMarket(), "POD cannot open the report owner's database")
+}
+
+func TestPODCatalogConfigurationIndependentOfSDSAndUsesDedicatedProtection(t *testing.T) {
+	c := supplyRuntimeConfig(t)
+	c.POD = nil
+	key := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	c.SupplyMarket = &SupplyMarketConfig{Storage: KnowledgeStorageConfig{Region: "local", Bucket: "private", AccessKeyID: "fixture", SecretAccessKey: "fixture", Mode: "aws"}, CatalogCredentials: &PODCatalogProtectionConfig{KeyID: "pod-catalog-fixture", Key: key}}
+	require.NoError(t, c.validateSupplyMarket())
+	c.ChannelCredentials = &ChannelCredentialsConfig{ProtectionKeyID: "other-key", ProtectionKey: key}
+	require.Error(t, c.validateSupplyMarket(), "do not reuse AI protection material")
+	c.ChannelCredentials = nil
+	c.SupplyMarket.CatalogCredentials.KeyID = "ordinary-key"
+	require.Error(t, c.validateSupplyMarket())
+	require.Nil(t, PODCatalogTransport(false))
+	tr, ok := PODCatalogTransport(true).(*http.Transport)
+	require.True(t, ok)
+	require.True(t, tr.DisableKeepAlives)
+	require.False(t, tr.ForceAttemptHTTP2)
+	require.Empty(t, tr.TLSNextProto)
+	require.Nil(t, tr.Proxy)
+	require.False(t, tr.TLSClientConfig.InsecureSkipVerify)
 }
