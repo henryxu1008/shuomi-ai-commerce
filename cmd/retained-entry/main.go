@@ -181,7 +181,16 @@ func checkProfile(ctx context.Context, p *policy, profileName string) error {
 	return nil
 }
 
+// Non-nil only for a separately built read-only, non-serving isolation probe.
+var isolatedColdPrerequisites func([]string) error
+
 func main() {
+	if isolatedColdPrerequisites != nil {
+		if err := isolatedColdPrerequisites(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	config := flag.String("config", "", "read-only instance startup policy")
 	profileName := flag.String("profile", "", "profile in the policy")
 	verify := flag.Bool("check", false, "check without starting the application")

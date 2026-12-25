@@ -35,6 +35,10 @@ func queuesClear(ctx context.Context, client svc.WorkflowServiceClient, ns, name
 	return nil
 }
 
+// A precise read-only diagnosis, not admission. The normal entry always
+// returns this error; a pending FX workflow never passes the serving gate.
+var errOriginalFXPending = errors.New("FX schedule has imminent or pending work")
+
 func checkTemporal(ctx context.Context, client svc.WorkflowServiceClient, defaultNS, fxNS string) error {
 	if _, err := client.GetSystemInfo(ctx, &svc.GetSystemInfoRequest{}); err != nil {
 		return errors.New("Temporal unavailable")
@@ -73,8 +77,14 @@ func checkTemporal(ctx context.Context, client svc.WorkflowServiceClient, defaul
 	info := schedule.GetInfo()
 	future := info.GetFutureActionTimes()
 	if tick.GetWorkflowId() != "platform-fx-tick-v1" || tick.GetWorkflowType().GetName() != "PlatformFXTickV1" ||
-		tick.GetTaskQueue().GetName() != fxQueue || len(info.GetRunningWorkflows()) > 0 ||
+		tick.GetTaskQueue().GetName() != fxQueue ||
 		(!settings.GetState().GetPaused() && (len(future) == 0 || !future[0].AsTime().After(time.Now().Add(3*time.Minute)))) {
+		return errors.New("FX schedule has imminent or pending work")
+	}
+	if len(info.GetRunningWorkflows()) != 0 {
+		if len(info.GetRunningWorkflows()) == 1 && !settings.GetState().GetPaused() && info.GetBufferSize() == 0 {
+			return errOriginalFXPending
+		}
 		return errors.New("FX schedule has imminent or pending work")
 	}
 	ran, err = client.ListWorkflowExecutions(ctx, &svc.ListWorkflowExecutionsRequest{Namespace: fxNS, Query: "ExecutionStatus = 'Running'", PageSize: 10})
