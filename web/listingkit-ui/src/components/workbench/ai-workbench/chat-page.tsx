@@ -27,7 +27,7 @@ import {GoalControls,GoalUsage} from "./chat-commerce-goal";
 import { formatMicropoints } from "@/lib/contracts/ai-points";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 import { WorkScopePicker, scopeLabel, scopeSelection } from "./work-scope-picker";
-import { aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
+import { commerceLongReplyContent, aiChatSkillRevision, aiChatTurnBody, aiCreateBody, aiMessageBody, aiStoreChoice, aiStoreRouteBody, titleSkillSnapshotFits, type WorkScopeOption, type WorkScopeSelection, type AIConversation, type AIProposal, type ProductHistoryRange, type EstimatedUsage } from "@/lib/contracts/ai-workbench";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import {executionModeLabels,executionModeAdoptionText} from "../agents/execution-mode-settings";
 import {ChatSkillAuthoring, ChatSkillDrawer, ChatSkillTurn, ContinueTextSkill, GeneralSkillAuthoring, TitleSkillDraftFields, type ChatSkillRevision, type SelectedTextSkill} from "./chat-skill-authoring";
@@ -63,6 +63,12 @@ import {textFailureMessage, textFailureReason} from "./text-failure-feedback";
 import {ChatMessageActions} from "./chat-message-actions";
 import {PlainReplyPreview,usePlainReplyPreview} from "./chat-plain-reply-preview";
 import styles from "./chat-page.module.css";
+function ReplyMarkdown({text}:{text:string}) {
+  return <div className={styles.markdownReply}>
+    <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a","img","input"]} unwrapDisallowed
+      components={{table: ({children}) => <Table>{children}</Table>}}>{text}</Markdown>
+  </div>
+}
 function putVoiceText(input:HTMLTextAreaElement|null,text:string,onChange:(value:string)=>void) {
   if(!input)return;
   const cursor=input.selectionEnd;
@@ -2124,7 +2130,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
       </small>{item.kind==="COMMERCE_GOAL_REF" ? historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&item.commerceGoal
-        ? <><p>{item.commerceGoal.text}</p>{item.commerceGoal.ownPreparation&&execution.effectiveMemberId&&<NativeOwnProductPreparation
+        ? <>{item.commerceGoal.markdown?<ReplyMarkdown text={item.commerceGoal.text}/>:<p>{item.commerceGoal.text}</p>}{item.commerceGoal.ownPreparation&&execution.effectiveMemberId&&<NativeOwnProductPreparation
           key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId} conversation={id} message={item.ID}
           canSave={canUse&&!current?.Archived&&execution.permissions.includes("workbench.collection.manage")} initial={item.commerceGoal.ownPreparation}/>}
           {item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&canReadResearchListingStores&&
@@ -2133,11 +2139,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             const original=document.querySelector('[data-chat-message-id="'+source+'"]');
             if(original)original.scrollIntoView({block:"center"});
             else if(detail.hasNextPage)void loadEarlierMessages();
-          }}>{messages.some(m=>m.ID===item.commerceGoal?.draftSourceMessageId)?"继续：选择本轮自有商品":"加载原经营请求，继续选择自有商品"}</Button>}</> : <p>{historyProjectionFresh&&!detail.isFetching?"当前无法查看这条回复引用的资料。":"正在核对这条回复引用的资料…"}</p>
-        : item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <div className={styles.markdownReply}>
-        <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed
-          components={{table: ({children}) => <Table>{children}</Table>}}>{item.Content}</Markdown>
-      </div> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
+          }}>{messages.some(m=>m.ID===item.commerceGoal?.draftSourceMessageId)?"继续：选择本轮自有商品":"加载原经营请求，继续选择自有商品"}</Button>}</> : <p>{item.Content===commerceLongReplyContent?(historyProjectionFresh&&!detail.isFetching?"当前无法查看此回复内容。":"正在核对此回复内容。"):historyProjectionFresh&&!detail.isFetching?"当前无法查看这条回复引用的资料。":"正在核对这条回复引用的资料…"}</p>
+        : item.kind!=="AGENT_SKILL_REF" ? item.Author==="ASSISTANT" && (item.kind===undefined || item.kind==="TEXT") ? <ReplyMarkdown text={item.Content}/> : <p>{item.Content}</p>:null}</> : <p>{canDisplayConversation ?
         "原消息已移出当前页，可在这里核实原审核。" : "会话可读后，可以继续核实原审核。"}</p>}
       {item?.commerceGoalUsage&&goalFresh&&<GoalUsage usage={item.commerceGoalUsage}/>}
       {renderRevision(rowId,item)}

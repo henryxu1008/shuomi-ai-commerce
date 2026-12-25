@@ -119,6 +119,12 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 		writeAIWorkbenchError(c, aiworkbench.ErrConversationArchived)
 		return
 	}
+	if message != "" {
+		if _, _, ok := a.store.CommerceLongReplyOrigin(ctx, scope, conversationID, message, identity.EffectiveMemberID); ok {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+	}
 	if a.nativeOwnIntake != nil && message != "" {
 		if origin, notes, ok := a.store.CommerceGoalOrigin(ctx, scope, conversationID, message, identity.EffectiveMemberID); ok && (!a.retainedFullCommerce || origin.WorkScope.CommerceGoalRouteRevision != "") {
 			a.serveNativeOwnIntake(c, ctx, origin, notes, conversation, action)

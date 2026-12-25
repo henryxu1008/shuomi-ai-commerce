@@ -344,3 +344,25 @@ func TestCommercePreparationExplicitMultipleRowsAndMissingSpecs(t *testing.T) {
 	_, e = commerceActionForSchema(prefix+"["+partial1+","+strings.Replace(partial2, `"sku":"BL"`, `"sku":""`, 1)+"]"+suffix, in, ai.CommerceDecisionSchemaV2)
 	require.Error(t, e)
 }
+
+func TestLongReplyPolicyDoesNotExpandStructuredAction(t *testing.T) {
+	in := agent.ModelInput{PolicyVersion: goalresult.LongReplyPolicy}
+	text := strings.Repeat("a", 20<<10)
+	raw, err := json.Marshal(map[string]any{"action": map[string]any{"kind": "propose", "text": text, "sources": []string{}}})
+	require.NoError(t, err)
+	action, err := commerceActionForSchema(string(raw), in, ai.CommerceDecisionSchema)
+	require.NoError(t, err)
+	require.NotNil(t, action.DomainProposal)
+	legacy := in
+	legacy.PolicyVersion = "commerce-goal-v1"
+	_, err = commerceActionForSchema(string(raw), legacy, ai.CommerceDecisionSchema)
+	require.Error(t, err)
+	escaped := strings.Repeat("<", 12<<10)
+	raw, err = json.Marshal(map[string]any{"action": map[string]any{"kind": "propose", "text": escaped, "sources": []string{}}})
+	require.NoError(t, err)
+	_, err = commerceActionForSchema(string(raw), in, ai.CommerceDecisionSchema)
+	require.Error(t, err)
+	raw = []byte(`{"action":{"kind":"interrupt","reason":"clarify"}}` + strings.Repeat(" ", 16<<10))
+	_, err = commerceActionForSchema(string(raw), in, ai.CommerceDecisionSchema)
+	require.Error(t, err)
+}

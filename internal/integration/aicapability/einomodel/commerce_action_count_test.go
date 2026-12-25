@@ -25,7 +25,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -68,6 +68,14 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				p.CommerceExecutionVersion = ai.CommerceExecutionCountedStreamV1
 				in.Profile = *p
 				in.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1, TokensRemaining: 9000, ModelCallsRemaining: 2}
+			}
+			if strings.HasPrefix(name, "reply-v2-") {
+				p.CommerceExecutionVersion = ai.CommerceExecutionLongReplyV2
+				p.OwnedCommerceAction.Capacity.OutputTokens = 8192
+				p.MaximumCompletionTokens = 8192
+				p.MaximumOutputBytes = 64 << 10
+				in.Profile = *p
+				in.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1, TokensRemaining: 32000, ModelCallsRemaining: 2}
 			}
 			if strings.Contains(name, "envelope") {
 				in.System += strings.Repeat(" Synthetic formatting constraint.", 50)
@@ -121,6 +129,11 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				generationTokens = 700
 				require.Greater(t, len(answer), 512)
 			}
+			if strings.HasPrefix(name, "reply-v2-") {
+				answer = fmt.Sprintf(`{"action":{"kind":"propose","text":%q,"sources":[]}}`, strings.Repeat("## Long natural reply\n\n", 850))
+				generationTokens = 6000
+				require.Greater(t, quote.EffectiveBudget.OutputTokens, int64(4096))
+			}
 			responseAnswer := answer
 			if name == "oversize-action" || name == "profile-action-limit" {
 				responseAnswer = fmt.Sprintf(`{"action":{"kind":"interrupt","reason":%q}}`, strings.Repeat("x", p.MaximumOutputBytes+1))
@@ -168,7 +181,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						createCalls++
 						require.Equal(t, 1, countCalls)
 						require.JSONEq(t, fmt.Sprint(quote.EffectiveBudget.OutputTokens), string(wire["max_output_tokens"]))
-						if in.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 {
+						if in.Profile.AdaptiveCommerceExecution() {
 							require.Equal(t, "true", string(wire["stream"]))
 							require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
 						} else {
@@ -228,7 +241,19 @@ func testCountedCommerceAction(t *testing.T, version string) {
 					default:
 						t.Fatalf("unexpected endpoint %s", req.URL.Path)
 					}
-					if req.URL.Path == "/v1/responses" && in.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 && name != "adaptive-stream-nonstream" {
+					if req.URL.Path == "/v1/responses" && in.Profile.AdaptiveCommerceExecution() && name != "adaptive-stream-nonstream" {
+						if strings.HasPrefix(name, "reply-v2-") {
+							var env map[string]any
+							require.NoError(t, json.Unmarshal([]byte(body), &env))
+							echo := 90 << 10
+							if name == "reply-v2-oversize" {
+								echo = 1 << 20
+							}
+							env["instructions"] = strings.Repeat("x", echo)
+							b, e := json.Marshal(env)
+							require.NoError(t, e)
+							body = string(b)
+						}
 						var frames bytes.Buffer
 						err := responsewire.WriteMiniPlainFixtureStream(&frames, []byte(body))
 						require.NoError(t, err)
@@ -295,10 +320,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
 				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
-			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
+			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "reply-v2-oversize", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
-				if name == "unknown-create" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
+				if name == "unknown-create" || name == "reply-v2-oversize" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls)
 				} else {
 					require.Zero(t, createCalls)
@@ -310,7 +335,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, reads, reader.reads+reader.owned, "replay cannot open credential")
 				require.Equal(t, 1, countCalls)
 				require.Zero(t, validations, "unknown wrapper never reaches action validation")
-				if name == "unknown-create" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
+				if name == "unknown-create" || name == "reply-v2-oversize" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls, "unknown create is never resent")
 				}
 			case "oversize-action", "profile-action-limit", "envelope-token-overrun", "adaptive-known-overrun", "adaptive-stream-incomplete":

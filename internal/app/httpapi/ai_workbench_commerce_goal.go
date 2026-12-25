@@ -61,6 +61,7 @@ func goalProject(f *aiworkbench.FrozenScope, p CommerceGoalProfile) (string, boo
 
 type commerceGoalView struct {
 	Text                   string         `json:"text"`
+	Markdown               bool           `json:"markdown,omitempty"`
 	OwnPreparation         *ownIntakeView `json:"ownPreparation,omitempty"`
 	DraftSourceMessageID   string         `json:"draftSourceMessageId,omitempty"`
 	currentListingEvidence bool
@@ -318,7 +319,7 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		prior = nil // ordinary task consent does not include earlier conversations
 	}
 	gateway := goalToolAccess{a, auth}
-	request := commercegoal.Request(last.ID, b, prompt, profile.Limits, profile.Model.OutputSchemaVersion)
+	request := commercegoal.Request(last.ID, b, prompt, profile.Limits, profile.Model)
 	run, attempted, e := commercegoal.Start(ctx, request, commercegoal.Dependencies{
 		BindModel: func(ctx context.Context) (agent.GovernedModel, error) { return models.Bind(ctx, profile, prior) },
 		Gateway:   gateway, Revalidate: gateway.revalidate, Authorizer: auth, Store: a.commerceGoals.store,
@@ -406,6 +407,12 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if strings.ContainsRune(result.Text, 0) || result.ListingSuggested && result.RevisionHint != "" || result.RevisionHint != "" && !slices.Contains(aiworkbench.PlainRevisionHints(), result.RevisionHint) {
 		return refusal, governed.ErrOutcomeUnknown
 	}
+	if len(result.Text) > goalresult.InlineReplyBytes {
+		if _, ok := goalresult.LongPlainText(run); !ok || !profile.Model.LongCommerceReplies() {
+			return refusal, governed.ErrOutcomeUnknown
+		}
+		return aiworkbench.PlanTerminal{AssistantText: aiworkbench.CommerceLongReplyContent, CommerceGoalRef: true, Mode: aiworkbench.PlanClarify}, nil
+	}
 	return aiworkbench.PlanTerminal{AssistantText: result.Text, Mode: aiworkbench.PlanClarify, ListingSuggested: result.ListingSuggested, RevisionHint: result.RevisionHint}, nil
 }
 
@@ -423,7 +430,15 @@ func commerceGoalQuestion(p CommerceGoalProfile, s agent.State) (string, bool) {
 }
 
 func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope aiworkbench.Scope, chat, member string, m *projectedWorkbenchMessage) {
-	c, originalText, ok := a.store.CommerceGoalOrigin(ctx, scope, chat, m.ID, member)
+	longReply := m.Content == aiworkbench.CommerceLongReplyContent
+	var c aiworkbench.PlanningCommand
+	var originalText string
+	var ok bool
+	if longReply {
+		c, originalText, ok = a.store.CommerceLongReplyOrigin(ctx, scope, chat, m.ID, member)
+	} else {
+		c, originalText, ok = a.store.CommerceGoalOrigin(ctx, scope, chat, m.ID, member)
+	}
 	if !ok {
 		return
 	}
@@ -458,8 +473,15 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	}
 	owner := agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 	run, found, e := a.commerceGoals.store.Lookup(fresh, owner, b, c.UserMessageID)
-	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits, profile.Model.OutputSchemaVersion)
+	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits, profile.Model)
 	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected {
+		return
+	}
+	if longReply {
+		if text, ok := goalresult.LongPlainText(run); ok && profile.Model.LongCommerceReplies() {
+			m.CommerceGoal = &commerceGoalView{Text: text, Markdown: true}
+			m.OrdinaryReply = true
+		}
 		return
 	}
 	if draft, ok := commercegoal.OwnPreparation(profile, run); ok {

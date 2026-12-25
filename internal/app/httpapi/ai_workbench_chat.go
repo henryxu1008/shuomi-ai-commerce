@@ -217,7 +217,7 @@ func (a *aiWorkbenchApplication) getConversation(c *gin.Context, ctx context.Con
 	projected := a.projectStoreMessages(ctx, scope, messages)
 	for i, m := range projected {
 		projected[i].OrdinaryReply = ordinaryReplies[m.ID]
-		if m.Author == aiworkbench.AuthorAssistant && m.Content == aiworkbench.CommerceGoalContent && ordinaryReplies[m.ID] {
+		if m.Author == aiworkbench.AuthorAssistant && (m.Content == aiworkbench.CommerceGoalContent || m.Content == aiworkbench.CommerceLongReplyContent) && ordinaryReplies[m.ID] {
 			a.projectCommerceGoal(ctx, scope, id, identity.EffectiveMemberID, &projected[i])
 		}
 	}

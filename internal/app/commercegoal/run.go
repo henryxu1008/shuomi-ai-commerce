@@ -24,10 +24,15 @@ func Definition() commercetool.AgentDefinition {
 
 // Request recreates the same frozen request for dispatch and readback. It
 // does not bind a model, read credentials, or begin a run.
-func Request(key string, binding agent.Binding, prompt string, limits agent.Limits, schema ...string) agent.Request {
+func Request(key string, binding agent.Binding, prompt string, limits agent.Limits, models ...ai.ModelProfile) agent.Request {
 	request := agent.Request{Key: key, Binding: binding, GoalSummary: prompt, Limits: limits, RuntimeVersion: agent.RuntimeADKV2, PolicyVersion: "commerce-goal-v1", PromptVersion: "commerce-chat-v1"}
-	if len(schema) == 1 && schema[0] == ai.CommerceDecisionSchemaV2 {
-		request.PromptVersion = "commerce-chat-v2"
+	if len(models) == 1 {
+		if models[0].OutputSchemaVersion == ai.CommerceDecisionSchemaV2 {
+			request.PromptVersion = "commerce-chat-v2"
+		}
+		if models[0].LongCommerceReplies() {
+			request.PolicyVersion = goalresult.LongReplyPolicy
+		}
 	}
 	return request
 }
@@ -76,7 +81,7 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 			FinalIntentTool: compare, FinalMarker: []byte(goalread.LocalInspectIntent), FinalFollowup: goalread.LocalInspectInput,
 		}
 	}
-	validator := goalresult.Validator{LocalRefs: goalread.LocalRefs}
+	validator := goalresult.Validator{LocalRefs: goalread.LocalRefs, DescribeSource: goalread.DescribeSource}
 	if request.PromptVersion == "commerce-chat-v2" && d.AuthorizePreparation != nil {
 		validator.Prepare = func(ctx context.Context, p goalresult.Preparation, notes string) bool {
 			_, ok := ownCandidate(p, notes)

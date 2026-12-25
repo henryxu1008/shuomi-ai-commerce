@@ -13,15 +13,21 @@ import (
 // transport independently from output tokens, while retaining at most one
 // frame and the terminal response (never the accumulated reasoning/deltas).
 const countedResponsesStreamLimit = 4 << 20
+const longCommerceStreamLimit = 64 << 20
 
 func readCountedResponsesStream(ctx context.Context, src io.Reader, cfg GuardConfig) ([]byte, error) {
-	if ctx.Err() != nil || cfg.MaximumResponseBytes <= 0 || cfg.MaximumResponseBytes > maximumResponsesEnvelopeBytes {
+	total, envelope := int64(countedResponsesStreamLimit), int64(maximumResponsesEnvelopeBytes)
+	maxEvents := 32768
+	if cfg.longCommerceRoute() {
+		total, envelope, maxEvents = longCommerceStreamLimit, 1<<20, 1<<20
+	}
+	if ctx.Err() != nil || cfg.MaximumResponseBytes <= 0 || cfg.MaximumResponseBytes > envelope {
 		return nil, ErrOutcomeUnknown
 	}
-	state := countedResponsesStream{cfg: cfg, seq: -1, seen: map[string]bool{}}
-	// The full 64 KiB terminal envelope itself is a single event payload.
+	state := countedResponsesStream{cfg: cfg, seq: -1, maxEvents: maxEvents, seen: map[string]bool{}}
+	// The full terminal envelope itself is a single event payload.
 	// Allow bounded SSE/event JSON framing in addition to that envelope.
-	return readResponsesEventStream(ctx, src, countedResponsesStreamLimit, int(cfg.MaximumResponseBytes)+4096, state.consume)
+	return readResponsesEventStream(ctx, src, total, int(cfg.MaximumResponseBytes)+4096, state.consume)
 }
 
 type countedStreamItem struct {
@@ -68,6 +74,7 @@ type countedStreamEvent struct {
 type countedResponsesStream struct {
 	cfg        GuardConfig
 	seq        int
+	maxEvents  int
 	responseID string
 	progress   bool
 	items      []countedStreamItemState
@@ -87,7 +94,7 @@ func (s *countedResponsesStream) response(raw []byte) (countedStreamResponse, bo
 // JSON to the existing Responses SDK, raw usage observer and action validator.
 func (s *countedResponsesStream) consume(name string, raw []byte) ([]byte, bool) {
 	var e countedStreamEvent
-	if !decodeOfficialUsage(raw, &e) || e.Sequence == nil || *e.Sequence < 0 || *e.Sequence > 32768 ||
+	if !decodeOfficialUsage(raw, &e) || e.Sequence == nil || *e.Sequence < 0 || *e.Sequence > s.maxEvents ||
 		(s.seq < 0 && *e.Sequence > 1) || (s.seq >= 0 && *e.Sequence != s.seq+1) || (name != "" && name != e.Type) {
 		return nil, false
 	}

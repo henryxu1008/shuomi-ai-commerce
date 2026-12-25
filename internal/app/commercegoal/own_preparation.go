@@ -21,7 +21,11 @@ func ownCandidate(p goalresult.Preparation, notes string) (intake.Candidate, boo
 // native v2 run. No business operation is authorized by this proof alone.
 func OwnPreparation(profile aiworkbench.CommerceGoalProfile, run agent.Record) (intake.Candidate, bool) {
 	s := run.State
-	if !profile.TextOnly || !profile.Model.CountedCommerceAction() || profile.Model.OutputSchemaVersion != ai.CommerceDecisionSchemaV2 || s.Request.PromptVersion != "commerce-chat-v2" || s.Request.PolicyVersion != "commerce-goal-v1" || s.Repairs != 0 || s.Usage.ModelCalls != 1 || s.Usage.Steps != 2 /* model and local validation */ || len(s.History) != 1 || s.Usage.CostMicros != 0 || len(s.Unresolved) != 0 || s.RejectedPayload != nil {
+	policy := "commerce-goal-v1"
+	if profile.Model.LongCommerceReplies() {
+		policy = goalresult.LongReplyPolicy
+	}
+	if !profile.TextOnly || !profile.Model.CountedCommerceAction() || profile.Model.OutputSchemaVersion != ai.CommerceDecisionSchemaV2 || s.Request.PromptVersion != "commerce-chat-v2" || s.Request.PolicyVersion != policy || s.Repairs != 0 || s.Usage.ModelCalls != 1 || s.Usage.Steps != 2 /* model and local validation */ || len(s.History) != 1 || s.Usage.CostMicros != 0 || len(s.Unresolved) != 0 || s.RejectedPayload != nil {
 		return intake.Candidate{}, false
 	}
 	o := s.History[0]

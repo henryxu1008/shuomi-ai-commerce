@@ -637,7 +637,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{countedCommerceStream: countedCommerceStream(p), commerceSchema: commerceWireSchema(input), registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{countedCommerceStream: countedCommerceStream(p), longCommerceReply: p.LongCommerceReplies(), commerceSchema: commerceWireSchema(input), registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
@@ -649,6 +649,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		// qualification transport's finite envelope ceiling, not the model's
 		// generated-output limit. The frozen profile and output checks remain.
 		guardCfg.MaximumResponseBytes = maximumResponsesEnvelopeBytes
+		if guardCfg.longCommerceReply {
+			guardCfg.MaximumResponseBytes = 1 << 20 // Existing generic guarded response envelope ceiling.
+		}
 	}
 	guardCfg.ownedText = p.OwnedEnterpriseText()
 	if guardCfg.ownedText {

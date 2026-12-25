@@ -56,8 +56,13 @@ func projectPlatformOpenAICount(w OpenAITextProbeWire) (OpenAISolCountWire, erro
 	return OpenAISolCountWire{Endpoint: OpenAISolCountEndpoint, Body: body, CountSHA: wireSHA(body), CreateSHA: w.digest}, nil
 }
 
+func (c GuardConfig) longCommerceRoute() bool {
+	return c.longCommerceReply && c.countedCommerceStream && c.ownedText && c.UsageOnly && c.operation == ai.OperationCommerceGoalDecision &&
+		c.Adapter == AdapterOpenAIResponses && c.AdapterPolicyVersion == ai.PlatformOpenAITextPolicy && c.Endpoint == credential.OfficialOpenAIBaseURL && c.ModelID == c.ResponseModelID
+}
+
 func validPlatformOpenAIConfig(c GuardConfig) bool {
-	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.decisionFormat != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 ||
+	if c.UsageOnly != c.ownedText || c.BillingUsageVersion != "openai-text-v1" || c.registeredResponsesReasoning != "" || c.decisionFormat != "" || c.MaximumOutputTokens < 16 || c.MaximumOutputTokens > 4096 && !c.longCommerceRoute() ||
 		c.ProductPlanning || c.ProjectSellingPoints != "" || c.SingleImage != nil || c.visionText != nil || c.chatImages != nil || c.estimatedSettlement || c.directSettlement != (c.operation == ai.OperationCommerceGoalDecision && !c.UsageOnly) ||
 		c.platformProbeMetering || c.nativeProductContentDigest != nil || c.nativeBailianContentDigest != nil || c.Endpoint != credential.OfficialOpenAIBaseURL ||
 		!ai.ValidRegisteredPlatformTextModel(c.ResponseModelID) || ai.TextTestLimit("openai", c.ResponseModelID) != ai.TextTestLimit("openai", c.ModelID) {

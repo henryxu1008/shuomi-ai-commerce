@@ -131,8 +131,9 @@ const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,
     (v.state!=="not_sent"||v.settledMicropoints==="0"&&v.modelCalls===0);}catch{return false}});
 export type CommerceGoalOffer=z.infer<typeof goalOffer>;
 export type CommerceGoalUsage=z.infer<typeof goalUsage>;
+export const commerceLongReplyContent="此回复已保存。";
 const commerceGoalText=z.string().max(24*1024).refine(text=>!!text.trim()&&!text.includes("\0")&&new TextEncoder().encode(text).length<=24*1024);
-const goalRefFields=new Set(["ID","Sequence","ConversationID","Author","CreatedAt","Content","kind","commerceGoal"]);
+const goalRefFields=new Set(["ID","Sequence","ConversationID","Author","CreatedAt","Content","kind","commerceGoal","ordinaryReply"]);
 const message = z.preprocess((raw,ctx)=>{
   if(raw&&typeof raw==="object"&&"kind" in raw&&raw.kind==="COMMERCE_GOAL_REF"&&Object.keys(raw).some(k=>!goalRefFields.has(k))){
     ctx.addIssue({code:"custom",message:"Unexpected field on a goal reference"});
@@ -141,7 +142,7 @@ const message = z.preprocess((raw,ctx)=>{
   return raw;
 },z.object({
   commerceGoalUsage:goalUsage.optional(),
-  commerceGoal:z.strictObject({text:commerceGoalText,draftSourceMessageId:id.optional(),ownPreparation:ownIntakeView.optional()}).refine(v=>!(v.draftSourceMessageId&&v.ownPreparation)).optional(),
+  commerceGoal:z.strictObject({text:commerceGoalText,markdown:z.literal(true).optional(),draftSourceMessageId:id.optional(),ownPreparation:ownIntakeView.optional()}).refine(v=>!(v.draftSourceMessageId&&v.ownPreparation)).optional(),
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
   textSkillVersion: z.number().int().positive().optional(),
@@ -151,14 +152,19 @@ const message = z.preprocess((raw,ctx)=>{
 }).superRefine((m,ctx)=>{
   if(m.commerceGoalUsage&&(m.Author!=="USER"||m.kind!=="TEXT"&&m.kind!==undefined))ctx.addIssue({code:"custom",message:"Misbound goal usage"});
   if(m.kind==="COMMERCE_GOAL_REF"){
-    if(m.Author!=="ASSISTANT"||m.Content!=="此回复引用了经营资料。"||m.commerceGoal?.draftSourceMessageId===m.ID)
+    const long=m.Content===commerceLongReplyContent;
+    if(m.Author!=="ASSISTANT"||!long&&m.Content!=="此回复引用了经营资料。"||m.commerceGoal?.draftSourceMessageId===m.ID)
       ctx.addIssue({code:"custom",message:"Invalid goal reference"});
+    if(long){
+      if(m.commerceGoal&&(!m.ordinaryReply||!m.commerceGoal.markdown||m.commerceGoal.ownPreparation||m.commerceGoal.draftSourceMessageId||new TextEncoder().encode(m.commerceGoal.text).length<=16*1024)||!m.commerceGoal&&m.ordinaryReply)
+        ctx.addIssue({code:"custom",message:"Invalid long ordinary reply reference"});
+    }else if(m.ordinaryReply||m.commerceGoal?.markdown)ctx.addIssue({code:"custom",message:"Invalid protected goal rendering"});
   }else if(m.commerceGoal)ctx.addIssue({code:"custom",message:"Unexpected goal projection"});
   if(m.listingResearchSuggested&&(m.Author!=="USER"||m.kind&&m.kind!=="TEXT"||m.listingBound||m.listingManualAllowed||m.listingSuggested||m.imageCount||m.textSkillVersion||m.listingTitle||m.listingAdopted))ctx.addIssue({code:"custom",message:"Invalid research listing origin"});
   if(m.listingManualAllowed && (m.Author!=="USER" || m.kind && m.kind!=="TEXT"))ctx.addIssue({code:"custom",message:"Invalid manual listing origin"});
   if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
     ctx.addIssue({code:"custom",message:"Invalid adopted listing origin"});
-  if(m.ordinaryReply && (m.Author!=="ASSISTANT" || m.kind && m.kind!=="TEXT" || m.textSkillVersion))
+  if(m.ordinaryReply && (m.Author!=="ASSISTANT" || m.kind && m.kind!=="TEXT" && !(m.kind==="COMMERCE_GOAL_REF"&&m.Content===commerceLongReplyContent&&m.commerceGoal?.markdown) || m.textSkillVersion))
     ctx.addIssue({code:"custom",message:"Invalid ordinary reply"});
   if(m.revisionHint && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.imageCount || m.listingBound || m.listingSuggested || !m.Content.trim()))
     ctx.addIssue({code:"custom",message:"Invalid revision hint"});

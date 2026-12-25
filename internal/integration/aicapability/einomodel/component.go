@@ -203,6 +203,7 @@ type GuardConfig struct {
 	decisionFormat               string
 	commerceSchema               string
 	countedCommerceStream        bool
+	longCommerceReply            bool
 	plainMessages                []aicapability.PlainReplyMessage
 	platformPlainMini            bool
 	estimatedSettlement          bool
@@ -345,7 +346,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		cfg.MaximumOutputTokens > 65536 || cfg.MaximumRequestBytes < 1 ||
 		cfg.MaximumRequestBytes > limit || cfg.MaximumResponseBytes < 1 ||
 		cfg.MaximumResponseBytes > 1<<20 || cfg.Timeout <= 0 || cfg.Timeout > 2*time.Minute ||
-		finalGate == nil {
+		finalGate == nil || cfg.longCommerceReply && !cfg.longCommerceRoute() {
 		return nil, ErrInvalid
 	}
 	ownedMini := cfg.ownedText && cfg.UsageOnly && cfg.Adapter == AdapterOpenAIResponses && cfg.ProviderID == "openai" &&
@@ -387,7 +388,7 @@ func NewGuardedClient(cfg GuardConfig, base http.RoundTripper, finalGate func(co
 		return nil, ErrInvalid
 	}
 	if isResponsesTextAdapter(cfg.Adapter) && (cfg.UsageOnly && !cfg.ownedText || !platformOpenAI && cfg.BillingUsageVersion != aicapability.ReferenceTextTotalsV1 ||
-		cfg.MaximumOutputTokens > ResponsesTextMaximumOutputTokens || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
+		cfg.MaximumOutputTokens > ResponsesTextMaximumOutputTokens && !cfg.longCommerceRoute() || cfg.SingleImage != nil || cfg.chatImages != nil || cfg.visionText != nil) {
 		return nil, ErrInvalid
 	}
 	if standardResponsesAdapter(cfg.Adapter) && cfg.MaximumOutputTokens < 16 {
@@ -1029,12 +1030,16 @@ func generateMessages(ctx context.Context, component model.BaseChatModel, messag
 		diagnostic.emit(ctx, "usage", "usage_missing_or_invalid")
 		return output, ErrUsageUnknown
 	}
+	maxContent := 16 << 10
+	if guard.cfg.longCommerceRoute() {
+		maxContent = 64 << 10 // strict action payload; natural text is validated separately.
+	}
 	if guard.decisionRejected.Load() || message == nil || message.Role != schema.Assistant || message.ResponseMeta == nil ||
 		!usage.matchesSDKUsage(guard.cfg.Adapter, message.ResponseMeta.Usage) ||
 		len(message.ToolCalls) != 0 || message.ToolCallID != "" ||
 		!validComponentTextParts(message, guard.cfg.Adapter) ||
 		message.ReasoningContent != "" || !safeComponentMetadata(message.Extra) ||
-		message.Content == "" || len(message.Content) > 16384 ||
+		message.Content == "" || len(message.Content) > maxContent ||
 		(output.FinishReason != "stop" && output.FinishReason != "end_turn" && !((guard.cfg.Adapter == AdapterGoogleGenerateContent || guard.cfg.Adapter == AdapterGRSaiGenerateContent) && output.FinishReason == "STOP")) {
 		diagnostic.emit(ctx, "output_validation", "rejected")
 		return output, ErrInvalid

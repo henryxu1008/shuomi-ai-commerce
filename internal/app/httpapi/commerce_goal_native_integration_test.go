@@ -39,6 +39,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -188,6 +189,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
+			longText := strings.Repeat("## Long natural reply\n\n", 850)
 			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
@@ -254,7 +256,18 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					if ownCroppedQuote.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU A USD 10","sku":"A","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":null}],"questions":[]}}}`
 					}
-					goalWireStreamReply(t, w, int(create.Load()), body.Model, action)
+					if version == ai.CommerceDecisionSchemaV2 && create.Load() == 1 {
+						encoded, err := json.Marshal(longText)
+						require.NoError(t, err)
+						action = fmt.Sprintf(`{"action":{"kind":"propose","text":%s,"sources":[]}}`, encoded)
+						require.Greater(t, body.MaxTokens, 4096)
+						complete := httptest.NewRecorder()
+						goalWireUsageReply(complete, int(create.Load()), body.Model, action, 80, 6000)
+						w.Header().Set("Content-Type", "text/event-stream")
+						require.NoError(t, responsewire.WriteMiniPlainFixtureStream(w, complete.Body.Bytes()))
+					} else {
+						goalWireStreamReply(t, w, int(create.Load()), body.Model, action)
+					}
 				default:
 					t.Error("unexpected outbound path")
 					w.WriteHeader(400)
@@ -408,6 +421,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			var receipt goalReceipt
 			require.NoError(t, json.Unmarshal(raw, &receipt))
 			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
+			firstReply := receipt.AssistantMessageID
 			require.EqualValues(t, 1, count.Load())
 			require.EqualValues(t, 1, create.Load())
 			rec, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
@@ -445,7 +459,36 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
-			require.Contains(t, string(raw), "Hello from the configured model.")
+			if version == ai.CommerceDecisionSchemaV2 {
+				var detailed struct {
+					Messages []struct {
+						ID, Content, Kind string
+						OrdinaryReply     bool
+						CommerceGoal      *commerceGoalView
+					}
+				}
+				require.NoError(t, json.Unmarshal(raw, &detailed))
+				require.Len(t, detailed.Messages, 2)
+				m := detailed.Messages[1]
+				require.Equal(t, receipt.AssistantMessageID, m.ID)
+				require.Equal(t, aiworkbench.CommerceGoalMessageKind, m.Kind)
+				require.Equal(t, aiworkbench.CommerceLongReplyContent, m.Content)
+				require.True(t, m.OrdinaryReply)
+				require.NotNil(t, m.CommerceGoal)
+				require.True(t, m.CommerceGoal.Markdown)
+				require.Equal(t, longText, m.CommerceGoal.Text)
+				require.Nil(t, m.CommerceGoal.OwnPreparation)
+				require.Empty(t, m.CommerceGoal.DraftSourceMessageID)
+				owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+				_, _, ok := app.store.CommerceGoalOrigin(ctx, owner, c.Conversation.ID, m.ID, "member-B-admin")
+				require.False(t, ok)
+				_, _, ok = app.store.CommerceLongReplyOrigin(ctx, owner, c.Conversation.ID, m.ID, "member-B-admin")
+				require.True(t, ok)
+				_, _, ok = app.store.CommerceLongReplyOrigin(ctx, owner, c.Conversation.ID, m.ID, "other-member")
+				require.False(t, ok)
+			} else {
+				require.Contains(t, string(raw), "Hello from the configured model.")
+			}
 			require.NotContains(t, string(raw), "private-native-fixture")
 			var readback goalChatRead
 			require.NoError(t, json.Unmarshal(raw, &readback))
@@ -869,6 +912,13 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					require.NotNil(t, read.Messages[len(read.Messages)-1].CommerceGoal.OwnPreparation)
 					require.Equal(t, beforeOwn, countOwn())
 				}
+				// A long natural answer is never an own-product preparation or Shopify draft source.
+				ordinary := base + "/own-product-intakes/" + firstReply
+				for _, route := range []struct{ method, path string }{{"GET", ordinary}, {"POST", ordinary}, {"POST", ordinary + "/shopify-preview"}} {
+					code, out := call(route.method, route.path, "admin", "B", "member-B-admin", uuid.NewString(), `{}`)
+					require.Equal(t, 404, code, string(out))
+				}
+				require.Equal(t, beforeOwn, countOwn())
 				for _, foreign := range [][3]string{{"admin", "A", "member-A-admin"}, {"admin", "B", "wrong-member"}} {
 					code, _ := call("GET", path, foreign[0], foreign[1], foreign[2], "", "")
 					require.GreaterOrEqual(t, code, 400)

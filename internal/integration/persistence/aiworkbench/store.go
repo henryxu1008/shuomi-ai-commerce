@@ -1379,7 +1379,7 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 		}
 		selection := command(receipt).WorkScope
 		if terminal.CommerceGoalRef {
-			if _, ok := aiworkbench.DecodeCommerceGoalProfile(command(receipt).ModelProfile); !ok || selection.PlainReply != aiworkbench.PlainReplyVersion || terminal.AssistantText != aiworkbench.CommerceGoalContent || terminal.RevisionHint != "" || terminal.ListingSuggested {
+			if profile, ok := aiworkbench.DecodeCommerceGoalProfile(command(receipt).ModelProfile); !ok || selection.PlainReply != aiworkbench.PlainReplyVersion || !profile.ValidReferenceContent(terminal.AssistantText) || terminal.RevisionHint != "" || terminal.ListingSuggested {
 				return aiworkbench.ErrInvalid
 			}
 		}
