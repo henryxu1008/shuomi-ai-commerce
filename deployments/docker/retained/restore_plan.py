@@ -56,19 +56,21 @@ def index(rows, key):
     return result
 
 
-def volume_plan(raw, mapping, original_project):
+def volume_plan(raw, mapping, original_map, original_project):
     m = unpack(raw)
     new = mapping["project"]
     require(fmt(new, "[a-z0-9][a-z0-9_-]*") and new != original_project and
             sha(raw) == mapping["backupManifestSHA256"], "wrong project or frozen manifest")
     source, targets = index(m["volumes"], "alias"), index(mapping["volumes"], "alias")
+    captured = index(original_map, "alias")
     require(m["failure"] == "" and m["network"] == "none" and m["readonlySource"] is True and
-            type(m["count"]) is int and len(source) == m["count"] and source.keys() == targets.keys(),
+            type(m["count"]) is int and len(source) == m["count"] and source.keys() == targets.keys() == captured.keys(),
             "incomplete backup or mapping")
     original_names, clone_names = set(), set()
     result = {}
     for alias, r in source.items():
         t = targets[alias]
+        require(t["source"] == captured[alias]["name"], "original volume alias differs from capture")
         require(fmt(alias, "[A-Za-z0-9][A-Za-z0-9_.-]*") and hex256(r["sha256"]) and
                 isinstance(r["archive"], str) and r["archive"] and t["archive"] == r["archive"] and
                 type(r["bytes"]) is int and r["bytes"] > 0 and type(r["entries"]) is int and r["entries"] >= 0 and
@@ -140,10 +142,9 @@ def original_contract(p, pair, inspections, config, mapping):
             "ambiguous original pair or holder")
     # The sealed full original inspect roster includes manually retained peers.
     # Their membership comes from this receipt, not a Compose label scan.
-    for c in by_id.values():
-        for m in normalized_mounts(c["Mounts"]).values():
-            if m["Type"] == "volume":
-                require(m["Name"] in old_names, "unaccounted original mounted volume")
+    mounted = {m["Name"] for c in by_id.values() for m in normalized_mounts(c["Mounts"]).values()
+               if m["Type"] == "volume"}
+    require(mounted == old_names, "original mount roster differs from captured volume inventory")
     require(not p["target"]["originalConsumers"] or p["target"]["originalConsumers"].get("zitadel-api")
             == p["oldIdentityContainer"], "target identity consumer changed")
     z = env(by_id[p["oldIdentityContainer"]])
@@ -153,17 +154,22 @@ def original_contract(p, pair, inspections, config, mapping):
             origin("https://" + z["ZITADEL_EXTERNALDOMAIN"] + ("" if z_port == "443" else ":" + z_port)) and
             origin(p["appOrigin"]) == origin(ui["AUTH_URL"]) == origin(ui["LISTINGKIT_PUBLIC_BASE_URL"]) and
             p["appOrigin"] != p["issuerOrigin"], "protected identity or application origin mismatch")
+    return ui
 
 
 def verify_render(base_bytes, selection_bytes, actual_bytes):
     # Reuse the official offline overlay boundary; do not invoke start.sh/Compose.
     # Never send the private renders or the child diagnostic to stdout/stderr.
     parts = (base_bytes, selection_bytes, actual_bytes)
+    # Do not let the JavaScript parser silently resolve duplicate key spellings.
+    for value in parts:
+        unpack(value)
     script = Path(__file__).resolve().parents[1] / "verify-release-images.cjs"
     sep = b"\n@shuomi-next-model\n"
     require(all(sep not in b for b in parts), "invalid private render")
     checked = subprocess.run(["node", str(script)], input=sep.join(parts) + b"\n@shuomi-models-complete\n",
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                             env={k:v for k,v in os.environ.items() if not k.upper().startswith("NODE_")})
     require(checked.returncode == 0, "standard release image selection rejected")
     return unpack(actual_bytes)
 
@@ -178,14 +184,14 @@ def pair_ids(receipt, target):
     return dict(zip(ROLES, [items[c]["imageId"] for c in ("Backend", "UI")]))
 
 
-def target_origins(p, render):
+def target_origins(p, render, original_ui):
     ui = render["services"]["listingkit-ui"]["environment"]
     issuer = origin(p["issuerOrigin"])
     app = origin(p["appOrigin"])
     require(origin(ui["ZITADEL_ISSUER_URL"]) == issuer and origin(ui["AUTH_URL"]) == app
             and origin(ui["LISTINGKIT_PUBLIC_BASE_URL"]) == app and
-            ui["ZITADEL_REDIRECT_URI"] == app + "/api/auth/callback/zitadel" and
-            ui["ZITADEL_POST_LOGOUT_REDIRECT_URI"] == app, "target changes protected origins")
+            ui["ZITADEL_REDIRECT_URI"] == original_ui["ZITADEL_REDIRECT_URI"] == app + "/api/auth/callback/zitadel" and
+            ui["ZITADEL_POST_LOGOUT_REDIRECT_URI"] == original_ui["ZITADEL_POST_LOGOUT_REDIRECT_URI"] == app, "target changes protected origins")
     z = render["services"]["zitadel-api"]["environment"]
     port = str(z["ZITADEL_EXTERNALPORT"])
     require(str(z["ZITADEL_EXTERNALSECURE"]).lower() == "true" and port.isdigit() and
@@ -193,11 +199,11 @@ def target_origins(p, render):
             "target uses a different identity origin")
 
 
-def topology(p, render, mapping, rows, receipt, images, originals):
+def topology(p, render, mapping, rows, receipt, images, originals, original_ui, peers, legacy):
     target = p["target"]
     pair = pair_ids(receipt, target)
     serve = target["serve"]
-    target_origins(p, render)
+    target_origins(p, render, original_ui)
     require(isinstance(serve, list) and len(serve) == len(set(serve)) and
             set(serve) == images.keys() == target["approvedImageIDs"].keys() and
             set(ROLES) <= set(serve) <= render["services"].keys() and render["name"] == mapping["project"],
@@ -217,6 +223,12 @@ def topology(p, render, mapping, rows, receipt, images, originals):
         require(fmt(role, "[a-z][a-z0-9-]*") and role not in {"bootstrap", "acceptance-fixture"}
                 and not role.endswith(("-init", "-worker")), "non-serving role in recovery topology")
         service, img = render["services"][role], images[role]
+        deps = set(service.get("depends_on", {}))
+        mode = service.get("network_mode", "")
+        if mode.startswith("service:"):
+            deps.add(mode.split(":", 1)[1])
+        require(all(name in serve or name == "bootstrap" or name.endswith("-init") for name in deps),
+                "missing serving dependency")
         ref, image_id = service["image"], img["Id"]
         require(fmt(image_id, "sha256:[a-f0-9]{64}") and image_id == target["approvedImageIDs"][role]
                 and img["Os"] == "linux" and img["Architecture"] == "amd64" and
@@ -228,7 +240,29 @@ def topology(p, render, mapping, rows, receipt, images, originals):
                     and labels["org.opencontainers.image.tree"] == target["tree"] and
                     (role != ROLES[0] or labels["io.shuomi.build.backend-target"] == "data-services-runtime"),
                     "new build/OCI mismatch")
-        old = normalized_mounts(by_id[consumers[role]]["Mounts"])
+        consumer = by_id[consumers[role]]
+        labels = consumer["Config"].get("Labels") or {}
+        prior_role = labels.get("com.docker.compose.service")
+        legacy_state = "NOT_APPLICABLE"
+        if role not in ROLES:
+            if prior_role:
+                require(prior_role == role and labels.get("com.docker.compose.project") == p["originalProject"],
+                        "original Compose consumer has another role or project")
+            else:
+                # A captured manual peer may have drifted from its old launch pin.
+                # Only use its independently registered name and the original data
+                # mounts as source ownership. Never fix/accept that historical pin.
+                name = peers.get(role)
+                require(isinstance(name, str) and "/" + name.lstrip("/") == consumer["Name"] and
+                        sum(c.get("Name") == consumer["Name"] for c in originals) == 1 and
+                        sum(v == name for v in peers.values()) == 1, "unproved original manual peer")
+            pin = legacy.get(role, {})
+            legacy_state = ("CAPTURE_MATCH_ONLY" if pin and hex256(pin.get("id")) and pin["id"] == consumer["Id"] and
+                           fmt(pin.get("image"), "sha256:[a-f0-9]{64}") and
+                           pin.get("image") == consumer.get("Image") and
+                           pin.get("launch") == launch_hash(consumer, normalize=True) else
+                           "HISTORICAL_NO_GO" if pin else "UNPROVEN")
+        old = normalized_mounts(consumer["Mounts"])
         mounted = {}
         for m in service.get("volumes", []):
             dest = m["target"]
@@ -236,8 +270,10 @@ def topology(p, render, mapping, rows, receipt, images, originals):
                     and dest not in mounted, "invalid target mount")
             if m["type"] == "volume":
                 logical = m["source"]
-                require(logical in aliases and
-                        render["volumes"][logical].get("name") == rows[aliases[logical]]["newVolume"] and
+                name = render["volumes"][logical].get("name")
+                require(logical in aliases and name not in old_volumes and
+                        (name == rows[aliases[logical]]["newVolume"] or
+                         name == mapping["project"] + "-" + logical and not render["volumes"][logical].get("external")) and
                         render["volumes"][logical].get("driver", "local") == "local" and
                         not render["volumes"][logical].get("driver_opts"), "unmapped/redirected target volume")
                 require(type(m.get("read_only", False)) is bool, "invalid mount mode")
@@ -245,7 +281,7 @@ def topology(p, render, mapping, rows, receipt, images, originals):
                 require(o.get("Type") == "volume" and old_volumes.get(o.get("Name")) == aliases[logical]
                         and type(o.get("RW")) is bool and o["RW"] != m.get("read_only", False),
                         "consumer changed retained volume or access mode")
-                mounted[dest] = {"alias": aliases[logical], "readOnly": m.get("read_only", False)}
+                mounted[dest] = {"alias": aliases[logical], "renderVolume": name, "readOnly": m.get("read_only", False)}
                 used.add(logical)
             elif m["type"] == "bind":
                 require(m.get("read_only") is True, "unreviewed writable source bind")
@@ -254,7 +290,7 @@ def topology(p, render, mapping, rows, receipt, images, originals):
                 raise ValueError("unsupported target mount")
         require(all(m["Type"] != "volume" or dest in mounted and "alias" in mounted[dest]
                     for dest, m in old.items()), "target omitted a previously mounted original volume")
-        result[role] = {"imageID": image_id, "dataMountIntent": mounted}
+        result[role] = {"imageID": image_id, "dataMountIntent": mounted, "previousLaunchEvidence": legacy_state}
     require(used == set(aliases), "unconsumed data mapping")
     return result
 
@@ -266,18 +302,29 @@ def build(p, raw):
             and set(p["oldRoleSlots"]) == set(ROLES) and
             all(fmt(x, "[0-9a-f]{40}") for x in (p["sourceCommit"], p["sourceTree"],
                 p["target"]["commit"], p["target"]["tree"])), "invalid plan inputs")
+    require(REQUIRED_FILES <= raw.keys() <= FILES and
+            (not RENDER_FILES.intersection(raw) or RENDER_FILES <= raw.keys()), "incomplete private evidence")
     mapping = unpack(raw["mapping"])
     require(isinstance(p["excludedProjects"], list) and p["originalProject"] in p["excludedProjects"] and
             mapping["project"] not in p["excludedProjects"], "project is not independent")
-    rows = volume_plan(raw["manifest"], mapping, p["originalProject"])
+    rows = volume_plan(raw["manifest"], mapping, unpack(raw["volumeMap"]), p["originalProject"])
+    names_status = "NOT_VERIFIED"
+    if "activeVolumeNames" in raw:
+        active = unpack(raw["activeVolumeNames"])
+        require(isinstance(active, list) and active and all(isinstance(n, str) and n for n in active) and
+                len(set(active)) == len(active) and
+                set(active).isdisjoint(row["newVolume"] for row in rows.values()),
+                "existing volume collides with clone target or snapshot incomplete")
+        names_status = "DISJOINT_IN_CAPTURE_ONLY"
     config = config_plan(raw["oldConfig"], raw["newConfig"], unpack(raw["migration"]),
                          p["sourceCommit"], p["target"]["commit"])
     originals = unpack(raw["originalInspects"])
-    original_contract(p, unpack(raw["pair"]), originals, config, mapping)
+    original_ui = original_contract(p, unpack(raw["pair"]), originals, config, mapping)
     result, release = {}, "NOT_VERIFIED"
     if RENDER_FILES <= raw.keys():
         r = verify_render(raw["baseRender"], raw["imageSelection"], raw["newRender"])
-        result = topology(p, r, mapping, rows, unpack(raw["buildReceipt"]), unpack(raw["newImageInspects"]), originals)
+        result = topology(p, r, mapping, rows, unpack(raw["buildReceipt"]), unpack(raw["newImageInspects"]), originals, original_ui,
+                          unpack(raw.get("originalPeers", b"{}")), unpack(raw.get("historicalSupport", b"{}")))
         release = "OFFLINE_METADATA_MATCH"
     loader = loader_status(p["target"], raw)
     used = {m["alias"] for role in result.values() for m in role["dataMountIntent"].values() if "alias" in m}
@@ -288,40 +335,49 @@ def build(p, raw):
     return {"planOnly": True, "executable": False, "status": "BLOCKED_PENDING_ACCEPTANCE",
             "sourceCommit": p["sourceCommit"], "targetCommit": p["target"]["commit"],
             "project": mapping["project"], "backupManifestSHA256": sha(raw["manifest"]),
-            "retainedVolumes": rows, "candidateServices": result,
+            "targetNameSnapshot": names_status, "retainedVolumes": rows, "candidateServices": result,
             "standardReleaseEvidence": release, "strictConfigLoaderEvidence": loader,
-            "notVerified": ["exact target strict loader and original capabilities", "private binds and target availability",
+            "notVerified": ["exact target strict loader and original capabilities", "private binds and live target-volume name exclusivity",
+                            "serving graph, commands, no initializers, isolation and host ports",
                             "database roles and schema", "OIDC, redirects, TLS and ingress",
                             "exclusive host ownership and original full SQL/Temporal idle",
                             "files, original features and Edge acceptance"]}
 
 
-REQUIRED_FILES = {"manifest","mapping","pair","originalInspects","oldConfig","newConfig","migration"}
+REQUIRED_FILES = {"manifest","mapping","volumeMap","pair","originalInspects","oldConfig","newConfig","migration"}
 RENDER_FILES = {"baseRender","imageSelection","newRender","buildReceipt","newImageInspects"}
 LOADER_FILES = {"loaderBuild","loaderContainer","loaderResult"}
-FILES = REQUIRED_FILES | RENDER_FILES | LOADER_FILES | {"loaderBinding","loaderModules"}
+FILES = REQUIRED_FILES | RENDER_FILES | LOADER_FILES | {"loaderBinding","loaderModules","loaderHolder","originalPeers","historicalSupport","activeVolumeNames"}
 
 
 def loader_status(target, raw):
     if not LOADER_FILES <= raw.keys():
-        require(not (LOADER_FILES | {"loaderBinding", "loaderModules"}).intersection(raw), "incomplete loader evidence")
+        require(not (LOADER_FILES | {"loaderBinding", "loaderModules", "loaderHolder"}).intersection(raw), "incomplete loader evidence")
         return "NOT_RUN"
     build, run, result = (unpack(raw[k]) for k in ("loaderBuild", "loaderContainer", "loaderResult"))
     require(build["source"] == target["commit"] == run["source"] and build["tree"] == target["tree"] and
             hex256(build["binarySHA"]) and run["binarySHA"] == build["binarySHA"] and
-            run["network"] == "none" and run["readonlyRoot"] is True and type(result["exit"]) is int,
+            run["readonlyRoot"] is True and type(result["exit"]) is int,
             "invalid diagnostic provenance")
+    if run["network"] != "none" or "loaderHolder" in raw:
+        holder = unpack(raw["loaderHolder"])
+        require(hex256(holder["Id"]) and run["network"] == "container:" + holder["Id"] and
+                holder["HostConfig"]["NetworkMode"] == "none" and not holder["HostConfig"].get("PortBindings")
+                and set(holder["NetworkSettings"]["Networks"]) == {"none"},
+                "diagnostic did not share the isolated holder")
+    require(not run.get("hostPorts") and not run.get("oldMounts"), "diagnostic exposed ports or original volumes")
     if result["exit"] != 0:
         require("loaderModules" not in raw, "failed loader cannot attest accepted configuration")
-        return "REJECTED"
     # A past exit code by itself is not evidence about this specific copied config.
     if "loaderBinding" not in raw:
-        return "UNBOUND_NOT_VERIFIED"
+        return "REJECTED_UNBOUND" if result["exit"] != 0 else "UNBOUND_NOT_VERIFIED"
     bind = unpack(raw["loaderBinding"])
     require(bind["configSHA256"] == sha(raw["newConfig"]) and bind["containerID"] == run["id"] and
             bind["binarySHA256"] == build["binarySHA"] and bind["resultSHA256"] == sha(raw["loaderResult"]) and
-            bind["mode"] == "current-application -inspect-modules" and
-            "loaderModules" in raw and sha(raw["loaderModules"]) == bind["stdoutSHA256"],
+            bind["mode"] == "current-application -inspect-modules", "strict loader run not bound")
+    if result["exit"] != 0:
+        return "REJECTED"
+    require("loaderModules" in raw and sha(raw["loaderModules"]) == bind["stdoutSHA256"],
             "strict loader response not bound")
     modules = index(unpack(raw["loaderModules"]), "id")
     require(all(type(v["configured"]) is bool and type(v["enabled"]) is bool and
@@ -343,6 +399,9 @@ def main():
     ap.add_argument("output", type=Path, help="new file in a private operator directory")
     args = ap.parse_args()
     try:
+        repo = Path(__file__).resolve().parents[3]
+        require(not args.profile.resolve().is_relative_to(repo) and not args.output.resolve().is_relative_to(repo),
+                "private inputs and output must be outside the repository")
         profile = read_regular(args.profile)
         require(sha(profile) == args.profile_sha256, "unverified plan profile")
         p = unpack(profile)
@@ -361,12 +420,13 @@ def main():
         summary["profileSHA256"] = args.profile_sha256
         body = json.dumps(summary, sort_keys=True, indent=2).encode() + b"\n"
         # First and only write, outside the repository in a private caller-owned directory.
-        repo = Path(__file__).resolve().parents[3]
-        require(not args.output.resolve().is_relative_to(repo), "private output cannot be in the repository")
         with os.fdopen(os.open(args.output, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600), "wb") as out:
             out.write(body)
         print("Retained data inventory written. No service is authorized to start.")
-    except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+    except RuntimeError as e:
+        # require()'s diagnostics above and in normalized_mounts are fixed strings.
+        sys.exit("Recovery plan rejected: " + str(e) + ". No service was started.")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
         sys.exit("Recovery plan rejected: missing, changed or incompatible private evidence. No service was started.")
 
 

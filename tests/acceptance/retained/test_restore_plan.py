@@ -37,18 +37,26 @@ def inventory():
     return manifest, scope
 
 
+def capture_map(scope):
+    return [{"alias":r["alias"],"name":r["source"]} for r in scope["volumes"]]
+
+
 class Inventory(unittest.TestCase):
     def test_preserve_all_including_empty_and_unused(self):
         manifest, scope = inventory()
-        rows = volume_plan(manifest, scope, "old-install")
+        rows = volume_plan(manifest, scope, capture_map(scope), "old-install")
         self.assertEqual({"v0","v1","v2"}, set(rows))
         self.assertEqual("new-install-v1", rows["v1"]["newVolume"])
         self.assertNotIn("source", rows["v1"])
 
     def test_reject_omission_duplicate_collision_unverified_and_wrong_manifest(self):
         for mut in ("missing", "dup", "source", "orig", "outside", "manifest", "sha", "validation",
-                    "same-project", "archive"):
+                    "same-project", "archive", "swapped"):
             raw, scope = inventory()
+            captured = capture_map(scope)
+            if mut == "swapped":
+                v=scope["volumes"]
+                v[0]["source"],v[1]["source"]=v[1]["source"],v[0]["source"]
             if mut == "missing": scope["volumes"].pop()
             if mut == "dup": scope["volumes"][1]["alias"] = "v2"
             if mut == "source": scope["volumes"][1]["source"] = scope["volumes"][0]["source"]
@@ -62,7 +70,7 @@ class Inventory(unittest.TestCase):
                 raw = encoded(m)
                 scope["backupManifestSHA256"] = digest(raw)
             with self.subTest(mut=mut), self.assertRaises((ValueError, RuntimeError)):
-                volume_plan(raw, scope, scope["project"] if mut == "same-project" else "old-install")
+                volume_plan(raw, scope, captured, scope["project"] if mut == "same-project" else "old-install")
 
 
 
@@ -81,7 +89,7 @@ def fixture():
     for n, (role, cid) in enumerate(ids.items()):
         sources = [("prior-v1", "/private/data")] if n == 0 else []
         environment = [{}, env_ui, env_z][n]
-        c = {"Id": cid, "Config":{"Labels":projects if n != 2 else {},
+        c = {"Id": cid, "Image":"sha256:"+"a"*64, "Name":"/original-"+role,"Config":{"Labels":dict(projects, **{"com.docker.compose.service":role}) if n != 2 else {},
             "Env":[k+"="+v for k,v in environment.items()]},
             "HostConfig":{"NetworkMode":"container:"+holder}, "Mounts":[
                 {"Type":"volume","Name":vol,"Destination":d,"RW":False} for vol,d in sources]}
@@ -96,7 +104,10 @@ def fixture():
         images[role] = {"Id":image, "Os":"linux", "Architecture":"amd64","Config":{"Labels":{
             "org.opencontainers.image.revision":new_c,"org.opencontainers.image.tree":new_t,
             "io.shuomi.build.backend-target":"data-services-runtime"}}}
-    rows.append({"Id":holder,"Mounts":[],"Config":{"Labels":projects}})
+    rows.append({"Id":holder,"Mounts":[{"Type":"volume","Name":"prior-v"+i,
+                 "Destination":"/retained/"+i,"RW":True} for i in ("0","2")],"Config":{"Labels":projects}})
+    original_roles = {"zitadel-api":rows[2]["Name"].lstrip("/")}
+    historical = {"zitadel-api":{"id":zit,"image":rows[2]["Image"],"launch":"9"*64}}
     pair.update({"holder":holder, "revision":old_c,"tree":old_t})
     raw_config = {"identity":{"issuerURL":issuer,"clientSecret":"never-print-this-secret"},
                   "startupTimeoutSeconds":30, "enabled":False,"observation":{"savedOnly":True}}
@@ -110,7 +121,8 @@ def fixture():
     render = {"name":mapping["project"],"services":services,
               "volumes":{"store":{"name":"new-install-v1"}}}
     selection = {"services":{r:{"image":s["image"]} for r,s in services.items()}}
-    raw = {"manifest":manifest,"mapping":encoded(mapping),"pair":encoded(pair),"originalInspects":encoded(rows),
+    raw = {"manifest":manifest,"mapping":encoded(mapping),"volumeMap":encoded(capture_map(mapping)),
+           "originalPeers":encoded(original_roles),"historicalSupport":encoded(historical),"pair":encoded(pair),"originalInspects":encoded(rows),
            "oldConfig":encoded(raw_config),"newConfig":encoded(candidate),"migration":encoded(change),
            "buildReceipt":encoded(receipt),"newImageInspects":encoded(images),"baseRender":encoded(render),
            "newRender":encoded(render),"imageSelection":encoded(selection)}
@@ -137,10 +149,29 @@ class Evidence(unittest.TestCase):
         self.assertFalse(result["executable"])
         self.assertEqual("NOT_RUN", result["strictConfigLoaderEvidence"])
         self.assertEqual("OFFLINE_METADATA_MATCH", result["standardReleaseEvidence"])
+        self.assertEqual("HISTORICAL_NO_GO",result["candidateServices"]["zitadel-api"]["previousLaunchEvidence"])
         self.assertEqual("mapped-clone", result["retainedVolumes"]["v1"]["disposition"])
         self.assertEqual("preserve-unmounted", result["retainedVolumes"]["v2"]["disposition"])
         for private in ("never-print", "shop.test", "login.test", "prior-v0", "candidateLaunch", "HostConfig"):
             self.assertNotIn(private, str(result))
+
+    def test_explicit_mapping_keeps_normal_render_separate_from_clone(self):
+        p, raw = fixture()
+        for k in ("baseRender", "newRender"):
+            edit(raw,k,lambda v: v["volumes"]["store"].update(name="new-install-store"))
+        got=build(p,raw)
+        mount=got["candidateServices"]["current-application"]["dataMountIntent"]["/private/data"]
+        self.assertEqual("new-install-store",mount["renderVolume"])
+        self.assertEqual("new-install-v1",got["retainedVolumes"][mount["alias"]]["newVolume"])
+
+    def test_active_volume_names_include_manual_targets_not_just_project_labels(self):
+        p,raw=fixture()
+        self.assertEqual("NOT_VERIFIED",build(p,raw)["targetNameSnapshot"])
+        raw["activeVolumeNames"]=encoded(["some-active-volume","another-unlabelled-volume"])
+        self.assertEqual("DISJOINT_IN_CAPTURE_ONLY",build(p,raw)["targetNameSnapshot"])
+        raw["activeVolumeNames"]=encoded(["new-install-v1"])
+        with self.assertRaisesRegex(RuntimeError,"collides"):
+            build(p,raw)
 
     def test_missing_official_images_still_returns_honest_inventory(self):
         from restore_plan import RENDER_FILES
@@ -175,10 +206,18 @@ class Evidence(unittest.TestCase):
     def test_refuse_unproved_launch_new_pins_origin_volumes_and_mutating_overlay(self):
         for bad in ("original-pair", "issuer", "new-issuer","image-tag-as-receipt", "old-support",
                     "wrong-tree", "swap-volumes", "mount-ro", "external-driver", "old-target-volume",
-                    "port-overlay", "added-init", "source-role", "busy-project"):
+                    "port-overlay", "added-init", "source-role", "busy-project","wrong-support-role","missing-old-volume",
+                    "unproved-manual","missing-serving-dependency"):
             p, raw = fixture()
             if bad == "original-pair":
                 edit(raw,"pair",lambda v:v["current-application"].update(candidateLaunch="f"*64))
+            if bad == "missing-old-volume": edit(raw,"originalInspects",lambda r:r[-1]["Mounts"].pop())
+            if bad == "unproved-manual": raw.pop("originalPeers")
+            if bad == "wrong-support-role":
+                edit(raw,"originalInspects",lambda v:v[2]["Config"]["Labels"].update({"com.docker.compose.service":"identity-db"}))
+            if bad == "missing-serving-dependency":
+                for key in ("baseRender","newRender"):
+                    edit(raw,key,lambda r:r["services"]["zitadel-api"].update(depends_on={"identity-db":{}}))
             if bad == "issuer": p["issuerOrigin"]="https://localhost:5000"
             if bad == "image-tag-as-receipt":
                 edit(raw,"buildReceipt",lambda v:v["images"][0].update(imageId="fake:latest"))
@@ -211,7 +250,19 @@ class Evidence(unittest.TestCase):
         raw["loaderContainer"] = encoded({"id":"a"*64,"source":t["commit"],"binarySHA":"d"*64,
                                               "network":"none","readonlyRoot":True})
         raw["loaderResult"] = encoded({"exit":1,"unknownField":"savedOnly"})
+        raw["loaderHolder"] = encoded({"Id":"b"*64,"HostConfig":{"NetworkMode":"none","PortBindings":{}},
+                                      "NetworkSettings":{"Networks":{"none":{}}}})
+        edit(raw,"loaderContainer",lambda d:d.update(network="container:"+"b"*64,oldMounts=0,hostPorts=0))
+        edit(raw,"loaderHolder",lambda d:d["HostConfig"].update(NetworkMode="bridge"))
+        with self.assertRaises(RuntimeError):
+            loader_status(t, raw)
+        edit(raw,"loaderHolder",lambda d:d["HostConfig"].update(NetworkMode="none"))
+        self.assertEqual("REJECTED_UNBOUND", loader_status(t, raw))
+        raw["loaderBinding"] = encoded({"containerID":"a"*64,"binarySHA256":"d"*64,
+                 "resultSHA256":digest(raw["loaderResult"]),"configSHA256":digest(raw["newConfig"]),
+                 "mode":"current-application -inspect-modules"})
         self.assertEqual("REJECTED", loader_status(t, raw))
+        raw.pop("loaderBinding")
         raw["loaderResult"] = encoded({"exit":0})
         self.assertEqual("UNBOUND_NOT_VERIFIED", loader_status(t,raw))
         raw["loaderModules"] = encoded([{"id":"fixture","configured":True,"enabled":True,"ready":False,"checkStatus":"unavailable"}])
@@ -247,6 +298,11 @@ class Evidence(unittest.TestCase):
             self.assertNotEqual(0,res.returncode)
             self.assertFalse(Path(args[-1]).exists())
             self.assertNotIn(b"never-print",res.stdout+res.stderr)
+            p["files"]["oldConfig"]["name"] = "../other.json"
+            profile.write_bytes(encoded(p))
+            args[-2] = digest(encoded(p))
+            self.assertNotEqual(0,run().returncode)
+            self.assertFalse(Path(args[-1]).exists())
 
 
 if __name__ == "__main__":
