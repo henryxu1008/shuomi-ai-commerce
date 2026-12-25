@@ -34,6 +34,11 @@ func init() { isolatedOriginalFXEntry = isolatedEntry }
 
 var errIsolatedFX = errors.New("isolated original FX owner was not verified; do not retry")
 
+// The private artifact's stdout remains the existing two-frame protocol.
+func isolatedFXFailure(err error) error {
+	return fmt.Errorf("%w; stage=%s", errIsolatedFX, fx.RetainedFXFailureStage(err))
+}
+
 type frozenOriginalFX struct {
 	Installation, ConfigSHA256, HelperSHA256 string
 	Address                                  string
@@ -163,7 +168,7 @@ func isolatedEntry(args []string) error {
 		return nil
 	})
 	if e != nil || !approved {
-		return errIsolatedFX
+		return isolatedFXFailure(e)
 	}
 	_, e = fmt.Fprintln(out, "tick-delivered-owner-stopped")
 	return e
