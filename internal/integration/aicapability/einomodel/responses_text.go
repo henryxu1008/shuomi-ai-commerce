@@ -224,8 +224,15 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 		protocol, _ := aicapability.CommerceProtocolForSchema(cfg.commerceSchema)
 		format = protocol.Format
 	}
-	if format != "" {
-		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
+	if format != "" || cfg.countedCommerceStream {
+		extra := map[string]any{}
+		if format != "" {
+			extra["text"] = json.RawMessage(format)
+		}
+		if cfg.countedCommerceStream {
+			extra["stream"] = true
+		}
+		request.SetExtraFields(extra)
 	}
 	return request
 }
@@ -245,6 +252,10 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 		return "", err
 	}
 	return responseWireDigest(wire), nil
+}
+
+func countedCommerceStream(p aicapability.ModelProfile) bool {
+	return p.CountedCommerceAction() && p.CommerceExecutionVersion == aicapability.CommerceExecutionCountedStreamV1
 }
 
 func commerceWireSchema(input aicapability.TextInputIdentity) string {
@@ -269,9 +280,10 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 	}
 	profile := input.Profile
 	request := responsesTextRequest(ComponentConfig{
-		commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision,
-		commerceSchema:   commerceWireSchema(input),
-		Adapter:          AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
+		commerceDecision:      input.Operation == aicapability.OperationCommerceGoalDecision,
+		countedCommerceStream: countedCommerceStream(profile),
+		commerceSchema:        commerceWireSchema(input),
+		Adapter:               AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
 	}, wireSystem(input), input.Prompt)
@@ -339,6 +351,13 @@ func (*responsesTextComponent) Stream(context.Context, []*schema.Message, ...mod
 	return nil, ErrInvalid
 }
 
+func matchesCountedStreamFlag(raw json.RawMessage, expected bool) bool {
+	if expected {
+		return bytes.Equal(raw, []byte("true"))
+	}
+	return len(raw) == 0
+}
+
 func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	var request struct {
 		Model        string          `json:"model"`
@@ -350,8 +369,9 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		ServiceTier  json.RawMessage `json:"service_tier"`
 		Text         json.RawMessage `json:"text"`
 		Reasoning    json.RawMessage `json:"reasoning"`
+		Stream       json.RawMessage `json:"stream"`
 	}
-	if !decodeClosedSingleImageJSON(raw, &request) {
+	if !decodeClosedSingleImageJSON(raw, &request) || !matchesCountedStreamFlag(request.Stream, cfg.countedCommerceStream) {
 		return false
 	}
 	if input := cfg.responsesInput; input != nil && (request.Input != input.Prompt || request.Instructions != input.System) {

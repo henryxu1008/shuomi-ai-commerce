@@ -88,10 +88,13 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 							require.NotContains(t, string(wire["input"]), "private-retained-fixture")
 							require.NotContains(t, string(wire["input"]), "Original plain answer")
 							if req.URL.Path == "/v1/responses/input_tokens" {
+								require.NotContains(t, wire, "stream")
 								counts.Add(1)
 								frozen = wire
 								fmt.Fprint(rec, `{"object":"response.input_tokens","input_tokens":24}`)
 							} else {
+								require.Equal(t, "true", string(wire["stream"]))
+								require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
 								creates.Add(1)
 								for k, v := range frozen {
 									require.JSONEq(t, string(v), string(wire[k]))
@@ -107,7 +110,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 								if multi.Load() {
 									action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"M"}],"evidence":"White M SKU WM EUR 12 stock 3","sku":"WM","priceSuggestion":{"amount":12,"currency":"EUR","evidence":"EUR 12"},"stockSuggestion":{"quantity":3,"evidence":"stock 3"}}],"questions":[]}}}`
 								}
-								goalWireReply(rec, int(creates.Load()), "future-openai-retained-2026-01-01", action)
+								goalWireStreamReply(t, rec, int(creates.Load()), "future-openai-retained-2026-01-01", action)
 							}
 						default:
 							return nil, fmt.Errorf("fixture rejects unexpected endpoint")

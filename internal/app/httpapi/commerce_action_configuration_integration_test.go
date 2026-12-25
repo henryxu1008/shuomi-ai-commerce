@@ -150,6 +150,7 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 			require.Contains(t, string(input["text"]), `"strict":true`)
 			require.JSONEq(t, ai.CommerceDecisionFormat, string(input["text"]))
 			require.Empty(t, input["tools"])
+			require.NotContains(t, input, "stream", "historical paid qualification remains nonstream")
 			if req.URL.Path == "/v1/responses/input_tokens" {
 				count++
 				schema = input["text"]

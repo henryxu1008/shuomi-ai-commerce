@@ -98,7 +98,7 @@ func newDynamicCommerceGoalModels(app *aiWorkbenchApplication, routes *routeconf
 			return none, true, err
 		}
 		if err != nil || !selected || !p.Model.CountedCommerceAction() || p.Model.BillingMode != aicapability.ModelUsageOnly ||
-			p.Limits.Tokens < p.Model.MaximumPromptTokens+p.Model.MaximumCompletionTokens {
+			p.Limits.Tokens <= 16 || p.Model.CommerceExecutionVersion == "" && p.Limits.Tokens < p.Model.MaximumPromptTokens+p.Model.MaximumCompletionTokens {
 			return none, true, agent.ErrUnavailable
 		}
 		p.TextOnly = textOnly

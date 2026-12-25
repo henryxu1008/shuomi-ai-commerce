@@ -24,6 +24,10 @@ type CommerceModelCapacity struct {
 }
 
 const CommerceModelCapacityVersion = "openai-responses-capacity-v1"
+
+// New counted executions bind adaptive allocation and the Responses transport
+// to a single version. Absent preserves the historical frozen profile bytes.
+const CommerceExecutionCountedStreamV1 = "commerce-counted-stream-v1"
 const CommerceModelCapacityLifetime = 24 * time.Hour
 
 func (c CommerceModelCapacity) Valid() bool {
@@ -77,7 +81,8 @@ func (p ModelProfile) ownedCommerceActionShape() bool {
 		p.MaximumPromptTokens > 0 && p.MaximumPromptTokens <= e.Capacity.InputTokens &&
 		p.MaximumPromptTokens <= e.PriceMaxInput && p.MaximumCompletionTokens >= 16 &&
 		p.MaximumCompletionTokens <= e.Capacity.OutputTokens &&
-		p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens &&
+		(p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 && p.MaximumPromptTokens <= e.Capacity.ContextTokens-16 && p.MaximumCompletionTokens < e.Capacity.ContextTokens ||
+			p.CommerceExecutionVersion == "" && p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens) &&
 		p.PlatformTextLimits == (TextPurposeSpendLimits{})
 }
 

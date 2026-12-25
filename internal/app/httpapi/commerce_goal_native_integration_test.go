@@ -209,10 +209,15 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NotContains(t, body.Input, "inspectionDigest")
 				switch req.URL.Path {
 				case "/v1/responses/input_tokens":
+					require.Nil(t, body.Stream)
 					count.Add(1)
 					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprint(w, `{"object":"response.input_tokens","input_tokens":24}`)
 				case "/v1/responses":
+					require.NotNil(t, body.Stream)
+					require.True(t, *body.Stream)
+					require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
+					require.Greater(t, body.MaxTokens, 512)
 					create.Add(1)
 					action := `{"action":{"kind":"propose","text":"Hello from the configured model.","sources":[]}}`
 					if localTool.Load() {
@@ -249,7 +254,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					if ownCroppedQuote.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU A USD 10","sku":"A","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":null}],"questions":[]}}}`
 					}
-					goalWireReply(w, int(create.Load()), body.Model, action)
+					goalWireStreamReply(t, w, int(create.Load()), body.Model, action)
 				default:
 					t.Error("unexpected outbound path")
 					w.WriteHeader(400)

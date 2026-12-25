@@ -61,24 +61,25 @@ var (
 )
 
 type ComponentConfig struct {
-	commerceDecision     bool
-	commerceSchema       string
-	ProductPlanning      bool
-	ProjectSellingPoints aicapability.Operation
-	ThinkingMode         string
-	Adapter              AdapterKind
-	ProviderID           string
-	AdapterPolicyVersion string
-	Endpoint             string
-	APIKey               string
-	ModelID              string
-	MaximumOutputTokens  int
+	commerceDecision      bool
+	countedCommerceStream bool
+	commerceSchema        string
+	ProductPlanning       bool
+	ProjectSellingPoints  aicapability.Operation
+	ThinkingMode          string
+	Adapter               AdapterKind
+	ProviderID            string
+	AdapterPolicyVersion  string
+	Endpoint              string
+	APIKey                string
+	ModelID               string
+	MaximumOutputTokens   int
 }
 
 // NewComponent always constructs an unbound model instance. Neither callers
 // nor model output may supply Eino model.Option or a tool schema.
 func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient) (model.BaseChatModel, error) {
-	if ctx == nil || guard == nil || guard.Client == nil || cfg.commerceDecision != (guard.cfg.operation == aicapability.OperationCommerceGoalDecision) || cfg.commerceSchema != guard.cfg.commerceSchema || cfg.APIKey == "" || cfg.ModelID == "" ||
+	if ctx == nil || guard == nil || guard.Client == nil || cfg.commerceDecision != (guard.cfg.operation == aicapability.OperationCommerceGoalDecision) || cfg.commerceSchema != guard.cfg.commerceSchema || cfg.countedCommerceStream != guard.cfg.countedCommerceStream || cfg.APIKey == "" || cfg.ModelID == "" ||
 		cfg.MaximumOutputTokens < 1 || cfg.MaximumOutputTokens > 65536 ||
 		!ValidAdapterEndpoint(cfg.Adapter, cfg.Endpoint) || cfg.Adapter != guard.cfg.Adapter ||
 		cfg.ProviderID != guard.cfg.ProviderID || cfg.ProductPlanning != guard.cfg.ProductPlanning || cfg.ProjectSellingPoints != guard.cfg.ProjectSellingPoints || cfg.AdapterPolicyVersion != guard.cfg.AdapterPolicyVersion ||
@@ -201,6 +202,7 @@ type GuardConfig struct {
 	operation                    aicapability.Operation
 	decisionFormat               string
 	commerceSchema               string
+	countedCommerceStream        bool
 	plainMessages                []aicapability.PlainReplyMessage
 	platformPlainMini            bool
 	estimatedSettlement          bool
@@ -547,6 +549,17 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 		g.cfg.AdapterPolicyVersion == OpenAIMiniTextAdapterPolicy && g.cfg.UsageOnly &&
 		len(g.cfg.plainMessages) >= 2 && g.cfg.decisionFormat == aicapability.PlainReplyFormat
 	responsesStream := preview != nil && officialPlainResponsesPolicy(g.cfg.AdapterPolicyVersion)
+	countedStream := g.cfg.countedCommerceStream
+	if countedStream {
+		// The stream option is already part of the exact SDK Create digest;
+		// unlike ordinary preview, never append fields after Count/claim.
+		if g.cfg.operation != aicapability.OperationCommerceGoalDecision || !g.cfg.ownedText || !g.cfg.UsageOnly || g.cfg.Adapter != AdapterOpenAIResponses ||
+			g.cfg.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy || g.cfg.approvedResponseWireDigest == "" || g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint {
+			return nil, ErrNotDispatched
+		}
+		req = req.Clone(req.Context())
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	if stream || responsesStream {
 		// This path is bound to the ordinary official Mini input above;
 		// don't turn another adapter, a route approval or a new execution
@@ -613,14 +626,16 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	diagnostic.response(response.StatusCode, response.Header.Get("X-Request-Id"), nil, g.cfg.Adapter)
 	contentType := response.Header.Get("Content-Type")
-	if (stream || responsesStream) && response.StatusCode == http.StatusOK {
+	if (stream || responsesStream || countedStream) && response.StatusCode == http.StatusOK {
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil || mediaType != "text/event-stream" {
 			_ = response.Body.Close()
 			return nil, ErrOutcomeUnknown
 		}
 		var normalized []byte
-		if responsesStream {
+		if countedStream {
+			normalized, err = readCountedResponsesStream(req.Context(), response.Body, g.cfg)
+		} else if responsesStream {
 			normalized, err = readOfficialPlainResponsesStream(req.Context(), response.Body, g.cfg, preview)
 		} else {
 			normalized, err = readPlainProviderStream(req.Context(), response.Body, g.cfg.ModelID, g.cfg.MaximumResponseBytes, preview)

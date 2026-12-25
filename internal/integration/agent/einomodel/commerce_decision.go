@@ -135,6 +135,14 @@ func (m *commerceDecisionModel) prepare(in agent.ModelInput) (ai.TextInputIdenti
 	}
 	input = ai.TextInputIdentity{OrganizationID: m.identity.OrganizationID, ActorID: m.identity.ActorID, MemberID: m.identity.MemberID, AgentRunID: in.AgentRunID,
 		Profile: m.profile.Model, Operation: ai.OperationCommerceGoalDecision, System: system, Prompt: string(prompt), CommerceTaskBudget: &ai.InvocationTaskBudget{MaxMicropoints: m.profile.MaxMicropoints, Qualification: m.profile.Qualification}}
+	if input.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 {
+		used := in.UsageBeforeDecision
+		if used.Steps < 0 || used.ModelCalls < 0 || used.Tokens < 0 || used.CostMicros < 0 || used.Steps >= m.profile.Limits.Steps || used.ModelCalls >= m.profile.Limits.ModelCalls || used.Tokens >= m.profile.Limits.Tokens {
+			return input, q, upper, ai.ErrTextBudgetInsufficient
+		}
+		input.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1,
+			TokensRemaining: m.profile.Limits.Tokens - used.Tokens, ModelCallsRemaining: m.profile.Limits.ModelCalls - used.ModelCalls}
+	}
 	q, err = ai.QuoteText(input)
 	if err != nil {
 		return input, q, upper, err
