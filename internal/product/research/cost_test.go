@@ -83,6 +83,18 @@ func TestCostOriginalVectorsAndNormalization(t *testing.T) {
 
 func TestCostMissingZeroInvalidAndUnsupported(t *testing.T) {
 	in := costFixture()
+	// #1070 W4: a displayed starting price is not an effective quote for
+	// the selected SKU and purchase quantity. Both procurement costs
+	// remain unknown; the original calculator must not invent a result.
+	in.Completed.Costs["procurement"] = CostValue{Kind: "value"}
+	in.Refunded.Costs["procurement"] = CostValue{Kind: "value"}
+	_, missingQuote := CalculateCost(in)
+	require.Equal(t, "INSUFFICIENT_INPUT", missingQuote.Status)
+	require.Contains(t, missingQuote.Fields, "completed.procurement")
+	require.Contains(t, missingQuote.Fields, "refunded.procurement")
+	require.Empty(t, missingQuote.Contribution)
+	require.Nil(t, missingQuote.BreakEven)
+	in = costFixture()
 	in.Completed.Costs["procurement"] = CostValue{Kind: "value"}
 	_, out := CalculateCost(in)
 	require.Equal(t, "INSUFFICIENT_INPUT", out.Status)
