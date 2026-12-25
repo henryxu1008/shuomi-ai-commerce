@@ -176,6 +176,7 @@ type productContentHTTPFixture struct {
 	setupPlatformTitle  func(*testing.T, *ProductAgentDependencies, *gorm.DB)
 	managedChatProduct  func(*testing.T, *acquisitionHTTPFixture, *aiWorkbenchApplication, *httptest.Server, agent.Binding, *atomic.Int32, *atomic.Int32)
 	nativeStartup       func(*testing.T, *acquisitionHTTPFixture, ProductAgentDependencies, AIWorkbenchDependencies)
+	retainedStartup     func(*testing.T, *acquisitionHTTPFixture, *productAgentApplication, AIWorkbenchDependencies, *collection.Service, routeAuthDependencies, *authz.ListingKitAuthorizer)
 	shopTitleReceipts   *shopTitleFixture
 	descriptionStarted  chan struct{}
 	descriptionRelease  chan struct{}
@@ -505,6 +506,10 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	}
 	chat := AIWorkbenchDependencies{DB: db, PlainReplyOrganizationID: plainOrg, ContentTasks: true, ChatTurnsEnabled: chatTurns,
 		ShopTitleReceipts: contentFixture != nil && contentFixture.shopTitleReceipts != nil, AllowedOrganizationIDs: organizations, PlanningTextPolicies: map[string]governed.RoutePolicy{"B": policy}, StoreRouteTextPolicies: routePolicies, ChatIntentTextPolicies: intentPolicies}
+	if contentFixture != nil && contentFixture.retainedStartup != nil {
+		contentFixture.retainedStartup(t, f, m.application, chat, collections, deps, auth)
+		return
+	}
 	if contentFixture != nil && contentFixture.nativeStartup != nil {
 		contentFixture.nativeStartup(t, f, m.application.config, chat)
 		require.Zero(t, calls.Load())

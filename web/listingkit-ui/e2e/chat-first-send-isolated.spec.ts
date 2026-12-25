@@ -254,3 +254,82 @@ for(const {mode,general,migration} of cases)test("first plain send uses its orig
  expect(creates).toBe(1);expect(seen).toHaveLength(mode==="offline"?2:1);
  expect(lookup).toBe(mode==="lost"||mode==="offline"?1:0);
 });
+
+for(const width of [1440,390])test("retained full ordinary Chat uses its configured Harness: "+width,async({page,context,baseURL})=>{
+  const origin=baseURL!,issuer="https://chat-compose.invalid",client="chat-compose-fixture";
+  const salt="shuomi."+createHash("sha256").update(JSON.stringify([origin,issuer,client])).digest("hex").slice(0,32)+".session-token";
+  const token=await encode({secret,salt,maxAge:600,token:{accessToken:"synthetic-retained-full",expiresAt:Math.floor(Date.now()/1000)+600,identityVersion:3,
+    identity:{tenantId:"org",userId:"user",userType:"zitadel",roles:[]}}});
+  await context.addCookies([{name:salt,value:token,url:origin,httpOnly:true,sameSite:"Lax"}]);
+  await page.setViewportSize({width,height:width===390?844:900});
+  const id="11111111-1111-4111-8111-111111111111",api="/api/workbench/chat/conversations",path="/workbench/ai/chat/"+id;
+  const stamp="2026-12-25T00:00:00Z",confirmation="a".repeat(64),revision="b".repeat(64);
+  const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,
+    NextSequence:1,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+  const offer={revision:"c".repeat(64),routeRevision:revision,model:"Qualified model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+  const sent:{key:string;content:string}[]=[],messages:object[]=[];
+  let creates=0,prepares=0,ready=true;
+  await page.route("**/*",async route=>{
+    const req=route.request(),url=new URL(req.url()),p=url.pathname;
+    if(url.origin!==origin)return route.abort();
+    if(!p.startsWith("/api/"))return route.continue();
+    const reply=(body:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(body)});
+    if(p==="/api/workbench/context")return reply({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",
+      selectionRequired:false,aiWorkbenchAvailable:true,aiWorkbenchGeneralComposeAvailable:true,aiWorkbenchCommerceRouteState:"SELECTED",
+      aiWorkbenchExecutionKind:"product.content.localize",aiWorkbenchChatTurnsReady:true,aiWorkbenchStoreChoiceSelected:true,
+      aiWorkbenchChatIntentReadiness:"AVAILABLE",aiWorkbenchPlanningReadiness:"AVAILABLE",
+      organizations:[{id:"org",name:"合成企业",roles:["listingkit_admin"],permissions:["workbench.chat.use","workbench.chat.read"],capabilities:{"workbench.source_account.manage":false,"workbench.chat.use":true}}]});
+    if(p===api+"/scopes")return reply({options:[{scope:conversation.businessScope,confirmation}],next:"",incomplete:false});
+    if(req.method()==="POST"&&p===api){
+      creates++;
+      expect(req.postDataJSON()).toEqual({scopeConfirmation:confirmation,scopeSelection:{kind:"general"}});
+      return reply({conversation,replay:false});
+    }
+    if(req.method()==="GET"&&p===api+"/"+id){
+      const prepare=url.searchParams.get("prepare")==="send";
+      if(prepare)prepares++;
+      return reply({conversation:{...conversation,NextSequence:messages.length+1},messages,proposals:[],before:"",plainReplyAvailable:false,
+        ...(prepare&&ready?{commerceGoalOffer:offer}:{commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true})});
+    }
+    if(req.method()==="POST"&&p===api+"/"+id+"/messages"){
+      const key=req.headers()["idempotency-key"],body=req.postDataJSON();
+      expect(key).toBeTruthy();expect(body).toEqual({content:body.content,plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:revision});
+      expect(sent.some(x=>x.key===key)).toBe(false);
+      sent.push({key,content:body.content});
+      const n=messages.length+1,userMessageId="22222222-2222-4222-8222-22222222222"+n,assistantMessageId="33333333-3333-4333-8333-33333333333"+n;
+      messages.push({ID:userMessageId,ConversationID:id,Sequence:n,Author:"USER",Content:body.content,CreatedAt:stamp},
+        {ID:assistantMessageId,ConversationID:id,Sequence:n+1,Author:"ASSISTANT",Content:"经营回复 "+n,CreatedAt:stamp});
+      return reply({state:"COMPLETE",sourceSequence:n,plainReply:"chat-plain-reply-v2",userMessageId,assistantMessageId});
+    }
+    if(req.method()!=="GET")throw Error("unexpected mutation "+p);
+    return reply({code:"NOT_FOUND"},404);
+  });
+  const input=page.getByRole("textbox",{name:"需求",exact:true});
+  await page.goto("/workbench/ai/chat/new");
+  await expect(input).toBeEditable({timeout:30000});
+  await input.fill("请帮我规划新品");
+  await expect(page.getByText("作为经营任务",{exact:true})).toHaveCount(0);
+  expect(prepares).toBe(0);
+  await page.getByRole("button",{name:"开始对话",exact:true}).click();
+  await expect(page).toHaveURL(origin+path);
+  await expect(page.getByText("经营回复 1",{exact:true})).toBeVisible();
+  expect(creates).toBe(1);expect(sent).toHaveLength(1);expect(prepares).toBe(1);
+  await page.reload();
+  await expect(page.getByText("经营回复 1",{exact:true})).toBeVisible();
+  expect(prepares).toBe(1);expect(sent).toHaveLength(1);
+  ready=false;
+  await input.fill("再补充两个真实型号");
+  await page.getByRole("button",{name:"发送消息",exact:true}).click();
+  await expect(page.getByText(/原文已保留，尚未发送/)).toBeVisible();
+  await expect(input).toHaveValue("再补充两个真实型号");
+  expect(prepares).toBe(2);expect(sent).toHaveLength(1);
+  await page.reload();
+  await expect(input).toHaveValue("再补充两个真实型号");
+  expect(prepares).toBe(2);
+  ready=true;
+  await page.getByRole("button",{name:"发送消息",exact:true}).click();
+  await expect(page.getByText("经营回复 3",{exact:true})).toBeVisible();
+  expect(creates).toBe(1);expect(sent).toHaveLength(2);expect(prepares).toBe(3);
+  await expect(input).toHaveValue("");
+  await expect(page.getByText("作为经营任务",{exact:true})).toHaveCount(0);
+});

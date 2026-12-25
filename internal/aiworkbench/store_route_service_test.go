@@ -10,11 +10,12 @@ import (
 )
 
 type routeStoreFixture struct {
-	command       StoreRouteCommand
-	found         bool
-	completes     int
-	lostChecks    int
-	replayAtBegin bool
+	command           StoreRouteCommand
+	found             bool
+	completes         int
+	lostChecks        int
+	replayAtBegin     bool
+	concurrentAtBegin *StoreRouteCommand
 }
 
 func (f *routeStoreFixture) FinalizeStoreRouteFailure(ctx context.Context, _ Scope, _ string, verify func(context.Context, StoreRouteCommand) (PlanningState, error)) (StoreRouteCommand, bool, error) {
@@ -33,6 +34,15 @@ func (f *routeStoreFixture) ReplayStoreRoute(context.Context, Scope, string, str
 	return f.command, f.found, nil
 }
 func (f *routeStoreFixture) BeginStoreRoute(_ context.Context, scope Scope, conversation, key string, in StoreRouteRequest) (StoreRouteCommand, bool, error) {
+	if f.concurrentAtBegin != nil {
+		f.command, f.found = *f.concurrentAtBegin, true
+		return f.command, true, nil
+	}
+	if in.Prepare != nil {
+		if _, err := in.Prepare("fixture-invocation"); err != nil {
+			return StoreRouteCommand{}, false, err
+		}
+	}
 	f.found = true
 	f.command = StoreRouteCommand{Scope: scope, ConversationID: conversation, IdempotencyKey: key, MemberID: in.MemberID, Content: in.Content, State: "READY_TO_DISPATCH", ModelDeadline: time.Now().Add(time.Minute)}
 	if in.Unavailable {
@@ -56,11 +66,15 @@ func (f *routeStoreFixture) MarkStoreRouteLost(ctx context.Context, _ Scope, _ s
 type routeGatewayFixture struct {
 	admissionCalls, decisionCalls                        int
 	fail, proofMissing, failProven, admissionUnavailable bool
+	admissionNotAccepted                                 bool
 }
 
 func (f *routeGatewayFixture) Authorize(context.Context, Scope, string, string) error { return nil }
 func (f *routeGatewayFixture) Admit(_ context.Context, _ Scope, _ string, member, content string) (StoreRouteRequest, error) {
 	f.admissionCalls++
+	if f.admissionNotAccepted {
+		return StoreRouteRequest{}, &MessageNotAcceptedError{Cause: ErrProposalStale}
+	}
 	if f.admissionUnavailable {
 		return StoreRouteRequest{}, ErrUnavailable
 	}
@@ -174,4 +188,37 @@ func TestStoreRouteServiceChoiceReplayOnlyReadsOriginalCommand(t *testing.T) {
 		require.Equal(t, sends, gateway.decisionCalls)
 		require.Equal(t, 2, store.lostChecks)
 	}
+}
+
+// A prospective route selection change must not create a new unavailable
+// receipt, while the original completed command remains readable.
+func TestStoreRouteSelectionChangeDoesNotAcceptNewMessage(t *testing.T) {
+	store := &routeStoreFixture{}
+	gateway := &routeGatewayFixture{}
+	service := StoreRouteService{Store: store, Gateway: gateway}
+	scope := Scope{OrganizationID: "org", ActorID: "actor"}
+	original, err := service.Route(t.Context(), scope, "conversation", "old", "member", "question")
+	require.NoError(t, err)
+	require.Equal(t, "COMPLETE", original.State)
+	gateway.admissionNotAccepted = true
+	replayed, err := service.Route(t.Context(), scope, "conversation", "old", "member", "question")
+	require.NoError(t, err)
+	require.Equal(t, original, replayed)
+	require.Equal(t, 1, gateway.decisionCalls)
+	// A competing original request commits during admission, after the
+	// initial replay misses but before the original scoped-key lock wins.
+	store.found = false
+	store.concurrentAtBegin = &original
+	concurrent, err := service.Route(t.Context(), scope, "conversation", "old", "member", "question")
+	require.NoError(t, err)
+	require.Equal(t, original, concurrent)
+	require.Equal(t, 1, gateway.decisionCalls)
+	store.concurrentAtBegin = nil
+	store.found = false
+	_, err = service.Route(t.Context(), scope, "conversation", "new", "member", "next")
+	var blocked *MessageNotAcceptedError
+	require.ErrorAs(t, err, &blocked)
+	require.ErrorIs(t, err, ErrProposalStale)
+	require.False(t, store.found, "no new acceptance")
+	require.Equal(t, 1, gateway.decisionCalls)
 }

@@ -18,7 +18,7 @@ import { stageProjectPlanGeneration } from "./chat-project-planning";
 const fixture = vi.hoisted(() => ({
   request: vi.fn(), skillRequest:vi.fn(), projectRequest: vi.fn(), templates:vi.fn(), knowledge:vi.fn(), connection:vi.fn(), push: vi.fn(), search: new URLSearchParams(),
   context: { user: { id: "user-a" }, effectiveMemberId:"member-a", effectiveOrganization: { id: "org-a", capabilities: { "workbench.chat.use": true } }, roles: ["listingkit_operator"], permissions: ["product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.commercial.read"],
-    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
+    projectCenterAvailable:false, marketResearchAvailable:false, aiWorkbenchChatTurnsReady:false, aiWorkbenchChatIntentReadiness:"UNAVAILABLE", aiWorkbenchStoreChoiceSelected:false, aiWorkbenchExecutionKind:undefined as "product.title.optimize"|"product.content.localize"|undefined,aiWorkbenchExecutionReadiness:"AVAILABLE",aiWorkbenchAvailable: true, aiWorkbenchGeneralComposeAvailable:false, aiWorkbenchCommerceRouteState:undefined as "SELECTED"|"UNSELECTED"|"UNAVAILABLE"|undefined, aiWorkbenchPlanningReadiness: "AVAILABLE", aiWorkbenchStoreRouteReadiness:"AVAILABLE", aiWorkbenchTitleReadiness: "AVAILABLE", isLoading: false, isSwitching: false, selectionRequired: false, error: null, blockingError: null },
 }));
 vi.mock("@/lib/api/ai-workbench", async original => ({ ...await original<typeof import("@/lib/api/ai-workbench")>(), requestAIWorkbench: fixture.request }));
 vi.mock("@/lib/api/skill", async original=>({...await original<object>(),skillRequest:fixture.skillRequest}));
@@ -1287,6 +1287,7 @@ beforeEach(() => {
   fixture.skillRequest.mockReset().mockResolvedValue({items:[]});
   fixture.context.aiWorkbenchAvailable = true;
   fixture.context.aiWorkbenchGeneralComposeAvailable=false;
+  fixture.context.aiWorkbenchCommerceRouteState=undefined;
   fixture.context.effectiveMemberId = "member-a";
   fixture.context.aiWorkbenchExecutionKind=undefined;fixture.context.aiWorkbenchExecutionReadiness="AVAILABLE";
   fixture.context.aiWorkbenchPlanningReadiness = "AVAILABLE";
@@ -5301,4 +5302,96 @@ it("distinguishes a disclosed input count from zero model generation and from an
  expect(screen.getByLabelText("本次经营任务用量")).toHaveTextContent("输入计数或生成状态待核对");
  view.rerender(<GoalUsage usage={{...usage,state:"not_sent"}}/>);
  expect(screen.getByLabelText("本次经营任务用量")).toHaveTextContent("未调用模型");
+});
+
+it.each(["ready","unavailable","selection-removed"] as const)("full selected Chat first send uses only the configured route: %s",async state=>{
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  fixture.context.aiWorkbenchCommerceRouteState="SELECTED";
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.aiWorkbenchStoreChoiceSelected=true;
+  fixture.context.aiWorkbenchChatTurnsReady=true;
+  fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+  const general={...conversation,businessScope:scopeOptions.options[0].scope};
+  const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+  fixture.request.mockImplementation(async({route,path})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="conversation-create")return {conversation:general};
+    if(route==="conversation-read"){
+      expect(path).toContain("prepare=send");
+      return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:state==="selection-removed",
+        ...(state==="ready"?{commerceGoalOffer:offer}:state==="unavailable"?{commerceGoalUnavailable:true}:{} )};
+    }
+    if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
+    throw Error("unexpected route "+route);
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new"/></QueryClientProvider>);
+  const input=await screen.findByLabelText("需求");
+  fireEvent.change(input,{target:{value:"请帮我选品"}});
+  const start=screen.getByRole("button",{name:"开始对话"});
+  await waitFor(()=>expect(start).toBeEnabled());
+  expect(screen.queryByText("作为经营任务")).toBeNull();
+  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+  fireEvent.click(start);
+  await waitFor(()=>expect(fixture.push).toHaveBeenCalledTimes(1));
+  const writes=fixture.request.mock.calls.map(([r])=>r).filter(r=>r.method==="POST");
+  expect(writes.map(r=>r.route)).toEqual(state==="ready"?["conversation-create","message"]:["conversation-create"]);
+  if(state==="ready")expect(writes[1].body).toEqual({content:"请帮我选品",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision});
+  else expect(Object.values(sessionStorage).some(raw=>typeof raw==="string"&&raw.includes("请帮我选品")&&raw.includes("plainNotSent"))).toBe(true);
+});
+
+it("retained unselected full Chat keeps the original Choice path",async()=>{
+  fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+  fixture.context.aiWorkbenchCommerceRouteState="UNSELECTED";
+  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+  fixture.context.aiWorkbenchStoreChoiceSelected=true;
+  fixture.context.aiWorkbenchChatTurnsReady=true;
+  fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+  const general={...conversation,businessScope:scopeOptions.options[0].scope};
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="scope-options")return scopeOptions;
+    if(route==="conversation-create")return {conversation:general};
+    if(route==="store-route")return {state:"COMPLETE"};
+    throw Error("unexpected route "+route);
+  });
+  render(<QueryClientProvider client={client}><ChatPage mode="new"/></QueryClientProvider>);
+  const input=await screen.findByLabelText("需求");
+  fireEvent.change(input,{target:{value:"我有几个店铺"}});
+  const start=screen.getByRole("button",{name:"开始对话"});
+  await waitFor(()=>expect(start).toBeEnabled());
+  fireEvent.click(start);
+  await waitFor(()=>expect(fixture.push).toHaveBeenCalledTimes(1));
+  expect(fixture.request.mock.calls.map(([r])=>r).filter(r=>r.method==="POST").map(r=>r.route)).toEqual(["conversation-create","store-route"]);
+});
+
+it.each([true,false])("retained full cold follow-up prepares only on an explicit send: %s",async available=>{
+ fixture.context.aiWorkbenchGeneralComposeAvailable=true;
+ fixture.context.aiWorkbenchCommerceRouteState="SELECTED";
+ fixture.context.aiWorkbenchExecutionKind="product.content.localize";
+ fixture.context.aiWorkbenchStoreChoiceSelected=true;
+ fixture.context.aiWorkbenchChatTurnsReady=true;
+ fixture.context.aiWorkbenchChatIntentReadiness="AVAILABLE";
+ const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const cold={conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalUnavailable:true,commerceGoalNeedsModelRefresh:true};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ fixture.request.mockImplementation(async({route,path})=>{
+   if(route==="conversation-read")return path.includes("prepare=send")&&available?{...cold,commerceGoalUnavailable:undefined,commerceGoalNeedsModelRefresh:undefined,commerceGoalOffer:offer}:cold;
+   if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
+   throw Error("unexpected route "+route);
+ });
+ render(tree());
+ const input=await screen.findByLabelText("需求");
+ fireEvent.change(input,{target:{value:"下一步做什么"}});
+ const send=screen.getByRole("button",{name:"发送消息"});
+ await waitFor(()=>expect(send).toBeEnabled());
+ expect(fixture.request.mock.calls.filter(([r])=>r.path?.includes("prepare=send"))).toHaveLength(0);
+ fireEvent.click(send);
+ if(available){
+   await waitFor(()=>expect(input).toHaveValue(""));
+   expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"下一步做什么",plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision}]);
+ }else{
+   expect(await screen.findByText(/原文已保留，尚未发送/)).toBeVisible();
+   expect(input).toHaveValue("下一步做什么");
+   expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
+ }
+ expect(fixture.request.mock.calls.filter(([r])=>r.path?.includes("prepare=send"))).toHaveLength(1);
 });
