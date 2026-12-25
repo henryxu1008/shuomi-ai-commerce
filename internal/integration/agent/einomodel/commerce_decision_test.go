@@ -166,7 +166,7 @@ func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {
 
 func TestVersionedCommercePreparationIsNotTextOrExecution(t *testing.T) {
 	const ready = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU X1, 0 in stock","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}}],"questions":["Price and currency?"]}}}`
-	in := agent.ModelInput{GoalSummary: "Add my own Desk tray SKU X1, 0 in stock."}
+	in := agent.ModelInput{GoalSummary: "Add my own Desk tray; SKU X1, 0 in stock"}
 	a, err := commerceActionForSchema(ready, in, ai.CommerceDecisionSchemaV2)
 	require.NoError(t, err)
 	require.Equal(t, "propose", a.Kind)
@@ -176,6 +176,17 @@ func TestVersionedCommercePreparationIsNotTextOrExecution(t *testing.T) {
 	require.Contains(t, string(result.Preparation.Args), `"quantity":0`)
 	require.NotContains(t, string(result.Preparation.Args), "priceSuggestion")
 	require.Empty(t, result.Text)
+	// A cropped quote from a larger statement remains a preparation, but
+	// cannot auto-fill even an exact literal zero from incomplete evidence.
+	cropped := agent.ModelInput{GoalSummary: "Add my own Desk tray SKU X1, 0 in stock."}
+	croppedAction, err := commerceActionForSchema(ready, cropped, ai.CommerceDecisionSchemaV2)
+	require.NoError(t, err)
+	var croppedResult goalresult.Result
+	require.NoError(t, json.Unmarshal(croppedAction.DomainProposal.Payload, &croppedResult))
+	require.NotNil(t, croppedResult.Preparation)
+	require.Contains(t, string(croppedResult.Preparation.Args), `"sku":"X1"`)
+	require.NotContains(t, string(croppedResult.Preparation.Args), `"quantity":0`)
+	require.NotContains(t, string(croppedResult.Preparation.Args), "stockSuggestion")
 	for _, raw := range []string{ready, strings.Replace(ready, "v1.0.0", "v2.0.0", 1), strings.Replace(ready, "collection.create_own_product", "collection.publish", 1), strings.Replace(ready, `"title":"Desk tray"`, `"title":"Desk tray","extra":0`, 1)} {
 		_, err = commerceActionForSchema(raw, in, ai.CommerceDecisionSchema)
 		require.Error(t, err)
@@ -203,7 +214,7 @@ func TestCommercePreparationExplicitMultipleRowsAndMissingSpecs(t *testing.T) {
 	const row1 = `{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":{"quantity":0,"evidence":"stock 0"}}`
 	const row2 = `{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"L"}],"evidence":"Black L SKU BL CNY 20","sku":"BL","priceSuggestion":{"amount":20,"currency":"CNY","evidence":"CNY 20"},"stockSuggestion":null}`
 	const row3 = `{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"M"}],"evidence":"White M SKU WM EUR 12","sku":"WM","priceSuggestion":{"amount":12,"currency":"EUR","evidence":"EUR 12"},"stockSuggestion":null}`
-	in := agent.ModelInput{GoalSummary: "Add my own desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12."}
+	in := agent.ModelInput{GoalSummary: "Add my own desk tray; Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12"}
 	ready := prefix + "[" + row1 + "," + row2 + "," + row3 + "]" + suffix
 	a, e := commerceActionForSchema(ready, in, ai.CommerceDecisionSchemaV2)
 	require.NoError(t, e)
