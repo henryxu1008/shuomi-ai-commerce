@@ -23,6 +23,9 @@ const (
 	openAITextProbeInstruction = "This is a connectivity check. Reply exactly as requested."
 	openAITextProbeInput       = "Reply only with OK."
 	openAITextProbeReply       = "OK"
+	// A complete provider response can include echoed schema and metadata in
+	// addition to the generated text. Bound that envelope independently.
+	maximumResponsesEnvelopeBytes = 64 << 10
 )
 
 type OpenAITextProbeWire struct {
@@ -304,9 +307,8 @@ func sendPlatformTextProbe(ctx context.Context, w OpenAITextProbeWire, id, key s
 		out.Status = "probe_usage_unverified"
 		return out
 	}
-	const maxReply = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxReply)+1))
-	if err != nil || len(raw) > maxReply {
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(maximumResponsesEnvelopeBytes)+1))
+	if err != nil || len(raw) > maximumResponsesEnvelopeBytes {
 		return out
 	}
 	var u ObservedUsage
