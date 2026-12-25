@@ -1,6 +1,6 @@
 "use client";
 
-import {useState} from "react";
+import {useState,type ReactNode} from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {ConsolePage,ConsoleState} from "@/components/workbench/console/console-page";
@@ -12,7 +12,7 @@ import {CatalogConnectionForm} from "./catalog-connection-form";
 import {catalogDirectory,catalogRegions,catalogWarehouseMatches,type CatalogEntry,type CatalogRegion,type WarehouseKind} from "./catalog-directory";
 import styles from "./catalog-overview.module.css";
 
-export function CatalogOverview({scope}:{scope:MarketScope}){
+export function CatalogOverview({scope,podEntry}:{scope:MarketScope;podEntry?:ReactNode}){
  const [applying,setApplying]=useState(false);
  const [method,setMethod]=useState<"api"|"plugin">("api");
  const [warehouse,setWarehouse]=useState<WarehouseKind|"">(""),[region,setRegion]=useState<CatalogRegion|"">("");
@@ -24,7 +24,7 @@ export function CatalogOverview({scope}:{scope:MarketScope}){
  }
  return <ConsolePage layout="overview" title="货盘集成" description="按对接方式、仓库类型和国家地区寻找合适的货盘。"
   breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:"货盘集成"}]}
-  actions={<><Button onClick={()=>setApplying(true)}>申请对接货盘</Button><Button variant="ghost" asChild><Link href="/workbench/supply/catalogs/apply?view=progress" prefetch={false}>查看对接进度与记录</Link></Button></>}>
+  actions={<>{podEntry}<Button onClick={()=>setApplying(true)}>申请对接货盘</Button><Button variant="ghost" asChild><Link href="/workbench/supply/catalogs/apply?view=progress" prefetch={false}>查看对接进度与记录</Link></Button></>}>
   <div className={styles.methods} role="group" aria-label="货盘对接方式">
    <Button variant={method==="api"?"default":"ghost"} aria-pressed={method==="api"} onClick={()=>setMethod("api")}>API 对接</Button>
    <Button variant={method==="plugin"?"default":"ghost"} aria-pressed={method==="plugin"} onClick={()=>setMethod("plugin")}>浏览器插件对接</Button>

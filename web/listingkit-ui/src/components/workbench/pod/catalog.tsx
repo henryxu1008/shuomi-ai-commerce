@@ -5,6 +5,7 @@ import Link from "next/link";
 import {ConsolePage,ConsoleState} from "../console/console-page";
 import {MarketBoundary,MarketLinks,MarketReadError} from "../supply-market/shared";
 import {Card} from "@/components/ui/card";
+import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {Input} from "@/components/ui/input";
 import {Button} from "@/components/ui/button";
 import {listPODTemplates,readPODTemplate} from "@/lib/api/pod";
@@ -13,6 +14,20 @@ import {podReceiptSchema} from "@/lib/contracts/pod";
 import {usePODCommands} from "./commands";
 
 export function PODCatalogPage(){return <MarketBoundary>{scope=><Catalog scope={scope}/>}</MarketBoundary>}
+export function PODPreparationPage({collectionsAvailable}:{collectionsAvailable:boolean}){
+ return <MarketBoundary>{()=><PODPreparation collectionsAvailable={collectionsAvailable}/>}</MarketBoundary>;
+}
+function PODPreparation({collectionsAvailable}:{collectionsAvailable:boolean}){
+ const context=useWorkbenchContext();
+ if(!context.permissions.includes("workbench.supply-market.read"))return <ConsoleState kind="unavailable" title="当前成员没有查看供应市场的权限"/>;
+ const canReadOwn=collectionsAvailable&&context.permissions.includes("workbench.collection.read");
+ return <ConsolePage layout="overview" title="SDS POD · 待配置" description="当前实例未启用 SDS 定制服务，可先准备本企业自有的商品资料和已批准图案。" breadcrumbs={[{label:"供应市场",href:"/workbench/supply"},{label:"货盘集成",href:"/workbench/supply/catalogs"},{label:"SDS POD"}]}>
+  <div className="grid gap-4 sm:grid-cols-2">
+   <Card className="space-y-3 p-6"><h2>需要完成的接入</h2><p>由管理员配置正式 SDS 商家账户 API 凭据和允许访问的 OSS 存储域，再核对供应商连接。不要在此页填写密钥。</p><p role="status">待配置：当前不读取 SDS 模板，不上传图案或生成效果图，不创建成品或订单。</p></Card>
+   <Card className="space-y-3 p-6"><h2>准备本人有权使用的原资料</h2><p>可先整理自有商品、规格及具有明确使用许可的图案。接通 SDS 后，再按已有流程选择模板、款式和已批准的图案。</p>{canReadOwn?<div className="flex flex-wrap gap-3"><Button asChild variant="outline"><Link href="/workbench/data/mine?view=own" prefetch={false}>查看自有商品</Link></Button><Button asChild variant="outline"><Link href="/workbench/data/mine" prefetch={false}>查看我的数据与图案</Link></Button></div>:<p>当前未开放自有商品资料读取，或成员无相应权限。</p>}</Card>
+  </div>
+ </ConsolePage>;
+}
 function Catalog({scope}:{scope:MarketScope}){
  const [keyword,setKeyword]=useState(""),[search,setSearch]=useState(""),[page,setPage]=useState(1),[id,setID]=useState("");
  const commands=usePODCommands(scope),key=["pod",scope.userId,scope.organizationId];

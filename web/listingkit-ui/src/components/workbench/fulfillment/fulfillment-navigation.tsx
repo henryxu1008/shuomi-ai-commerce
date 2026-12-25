@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ConsoleNavigation } from "../console/console-navigation";
 import {
   fulfillmentCapabilities,
+  fulfillmentNeedsConfiguration,
   fulfillmentRequest,
   type FulfillmentScope,
 } from "@/lib/api/fulfillment";
@@ -25,17 +26,20 @@ export function useFulfillmentEntryCapability(scope: FulfillmentScope, permissio
     queryFn: ({ signal }) =>
       fulfillmentRequest(scope, "capabilities", fulfillmentCapabilities, signal),
     retry: false,
+    refetchOnMount: "always",
   });
 }
 
 export function FulfillmentNavigation(props: Props) {
-  if (!props.enabled) return props.children;
+  if (!props.enabled || !props.scope.organizationId || !props.scope.userId || !props.permissions.includes("workbench.fulfillment.read")) return props.children;
   return <ScopedNavigation {...props} />;
 }
 
 function ScopedNavigation({ scope, permissions, children }: Props) {
   const capability = useFulfillmentEntryCapability(scope, permissions);
+  const current = capability.isSuccess && capability.isFetchedAfterMount && !capability.isFetching ? capability.data : undefined;
   return cloneElement(children, {
-    fulfillmentAvailable: capability.data?.available === true,
+    fulfillmentAvailable: current?.available === true,
+    fulfillmentPreparationAvailable: fulfillmentNeedsConfiguration(current),
   });
 }

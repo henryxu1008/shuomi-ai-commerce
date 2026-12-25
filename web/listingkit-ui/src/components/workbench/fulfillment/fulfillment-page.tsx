@@ -21,6 +21,7 @@ import {
 } from "@/lib/api/workbench-stores";
 import {
   fulfillmentCapabilities,
+  fulfillmentNeedsConfiguration,
   fulfillmentCatalog,
   fulfillmentDetail,
   fulfillmentID,
@@ -99,6 +100,8 @@ export function FulfillmentPage() {
     return <ConsoleState kind="loading" title="正在确认企业…" />;
   if (!org || !user || context.selectionRequired)
     return <ConsoleState kind="unavailable" title="请先选择可访问的企业" />;
+  if (!context.permissions.includes("workbench.fulfillment.read"))
+    return <ConsoleState kind="unavailable" title="当前成员没有办理订单履约的权限" />;
   return (
     <ScopedPage
       key={JSON.stringify([org, user, initial(params, "storeId"), initial(params, "sourceId"), params?.get("kind")])}
@@ -234,8 +237,11 @@ function ScopedPage({
         signal,
       ),
     retry: false,
+    refetchOnMount: "always",
   });
-  const available = caps.data?.available === true;
+  const current = caps.isSuccess && caps.isFetchedAfterMount && !caps.isFetching ? caps.data : undefined;
+  const available = current?.available === true;
+  const needsSetup = fulfillmentNeedsConfiguration(current);
   const stores = useQuery({
     queryKey: [...prefix, "stores", permissions],
     enabled: available,
@@ -327,13 +333,14 @@ function ScopedPage({
     setMessage("");
   };
   const refresh = async () => {
+    if (!available) return;
     setPrivateData(null);
     await queries.invalidateQueries({ queryKey: prefix });
   };
   const send = async (
     input: FulfillmentInput,
   ): Promise<FulfillmentReceipt | null> => {
-    if (busy.current || !hydrated || lifetime.current.signal.aborted)
+    if (!available || busy.current || !hydrated || lifetime.current.signal.aborted)
       return null;
     busy.current = true;
     setWorking(true);
@@ -378,7 +385,7 @@ function ScopedPage({
     permissions.includes(`workbench.fulfillment.${purpose}`);
   const disabled = working || !hydrated || intent !== null;
   const resolvePending = async (cancelOriginal = false) => {
-    if (!intent || busy.current) return;
+    if (!available || !intent || busy.current) return;
     const original = intent;
     busy.current = true;
     setWorking(true);
@@ -432,23 +439,27 @@ function ScopedPage({
     <ConsolePage
       layout="overview"
       className={isPurchase ? styles.navigationPage : undefined}
-      title={isPurchase ? "采购管理" : "订单履约"}
-      description={isPurchase
+      title={needsSetup ? "履约管理 · 待配置" : isPurchase ? "采购管理" : "订单履约"}
+      description={needsSetup ? "履约服务尚未接入，保留原订单记录。" : isPurchase
         ? "根据平台原单查看采购单，核对供应商信息和分批收货记录。"
         : "核对平台原单、采购收货、库存装箱和发货交接记录。"}
       breadcrumbs={findConsoleRoute(isPurchase ? purchaseManagementHref : "/workbench/store-orders/fulfill")?.trail}
-      actions={
+      actions={available ?
         <Button
           variant="outline"
           disabled={working}
           onClick={() => void refresh()}
         >
           刷新原单与回执
-        </Button>
+        </Button> : undefined
       }
     >
-      {caps.isPending ? (
+      {caps.isPending || caps.isFetching ? (
         <ConsoleState kind="loading" title="正在确认履约能力…" />
+      ) : caps.isError ? (
+        <ConsoleState kind="error" title="暂时无法确认履约能力"><Button variant="outline" onClick={() => void caps.refetch()}>重新确认</Button></ConsoleState>
+      ) : needsSetup ? (
+        <ConsoleState kind="unavailable" title="履约服务尚未接入">请管理员配置企业独立的 ERPNext HTTPS 站点及 API，并接入具有相应履约权限的正式店铺应用。当前不开放采购、收货、发货及面单操作。</ConsoleState>
       ) : !available ? (
         <ConsoleState kind="unavailable" title={isPurchase ? "采购管理暂不可用" : "履约暂不可用"}>
           请联系企业管理员确认开通情况及当前成员权限。

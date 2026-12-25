@@ -51,6 +51,7 @@ type SidebarAccess = ConsolePrimaryCapabilities & {
   marketResearchAvailable?: boolean;
   storeObservationsAvailable?: boolean;
   fulfillmentAvailable?: boolean;
+  fulfillmentPreparationAvailable?: boolean;
 };
 
 type ConsoleNavigationProps = SidebarAccess & {
@@ -141,6 +142,7 @@ export function ConsoleNavigation({ pathname, ariaLabel, onNavigate, ...access }
     const children = entry.children?.filter(child => pages.has(child.href))
       .map(child => ({
         ...child,
+        label: child.href === "/workbench/store-orders" && access.fulfillmentPreparationAvailable && !access.fulfillmentAvailable && access.permissions.includes("workbench.fulfillment.read") ? "履约管理 · 待配置" : child.label,
         destination: destinations[child.href],
         children: undefined,
         availability: "connected" as const,

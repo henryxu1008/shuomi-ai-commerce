@@ -46,6 +46,9 @@ export const fulfillmentCapabilities = z
     realPlatformValidation: z.literal("NOT_RUN"),
   })
   .strict();
+export function fulfillmentNeedsConfiguration(capability: z.infer<typeof fulfillmentCapabilities> | undefined) {
+  return capability?.available === false && capability.addressConfigured === false && capability.realPlatformValidation === "NOT_RUN";
+}
 const sourceLine = z
   .object({
     id: fulfillmentID,
