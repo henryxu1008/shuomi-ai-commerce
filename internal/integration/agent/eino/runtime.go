@@ -135,6 +135,7 @@ func New(config Config) (*Runtime, error) {
 		}
 		plan := *config.LocalGoalRead
 		plan.Marker = append(json.RawMessage(nil), plan.Marker...)
+		plan.FinalMarker = append(json.RawMessage(nil), plan.FinalMarker...)
 		config.LocalGoalRead = &plan
 	}
 	config.Definition.AllowedTools = append([]commercetool.ToolRef(nil), config.Definition.AllowedTools...)
