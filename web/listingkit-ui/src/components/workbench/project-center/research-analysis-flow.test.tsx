@@ -291,9 +291,9 @@ it("shows the bound saved image, original quote and distinct missing states", as
  fireEvent.error(image);
  expect(rows.getByText("主图暂不可用")).toBeVisible();
 });
-it("requires a fact read, explicit preparation and separate cost confirmation before starting",async()=>{
+it("requires a fact read, explicit preparation and a business start without a cost prompt",async()=>{
  open();await screen.findByRole("button",{name:"准备AI分析"});expect(mock.inspect).not.toHaveBeenCalled();expect(mock.prepare).not.toHaveBeenCalled();expect(mock.execute).not.toHaveBeenCalled();
- await prepare();await screen.findByRole("heading",{name:"确认本次AI分析"});expect(screen.getByText(/费用按此版本估算，不代表厂商最终账单/)).toHaveTextContent("reference-v1");expect(mock.execute).not.toHaveBeenCalled();await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"确认生成AI建议"}));await screen.findByText("Saved advisory overview");expect(mock.execute).toHaveBeenCalledOnce();expect(screen.getByText("建议进一步了解 · Sample A")).toBeInTheDocument();expect(screen.queryByRole("button",{name:"批准测试"})).toBeNull();
+ await prepare();await screen.findByRole("heading",{name:"确认本次AI分析"});expect(screen.getByText("所选 2 件商品")).toBeVisible();expect(screen.queryByText(/费用估算上限|参考价版本|处理用量上限/)).toBeNull();expect(mock.execute).not.toHaveBeenCalled();await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"确认生成AI建议"}));await screen.findByText("Saved advisory overview");expect(mock.execute).toHaveBeenCalledOnce();expect(mock.execute.mock.calls[0][1].body).toEqual({configurationSnapshotRef:prepared.configurationSnapshotRef});expect(screen.getByText("建议进一步了解 · Sample A")).toBeInTheDocument();expect(screen.queryByText(/费用估算 0.000030 CNY|已记录处理用量/)).toBeNull();expect(screen.queryByRole("button",{name:"批准测试"})).toBeNull();
 });
 it("keeps unreadable preparation uncertainty and verifies the original receipt without preparing again",async()=>{
  mock.prepare.mockRejectedValue(new MarketAPIError("PERMISSION_DENIED",403,true));open();await prepare();await screen.findByRole("heading",{name:"查询本次分析结果"});const intent=mock.prepare.mock.calls[0][1];mock.preparation.mockRejectedValueOnce(new MarketAPIError("PERMISSION_DENIED",403,true));
@@ -490,7 +490,8 @@ it("keeps confirmed owned usage separate from the unresolved second call",async(
  mock.execute.mockImplementation(async(_s,intent)=>({...result,requestKey:intent.key,billingMode:"usage_only",currency:undefined,costMicros:undefined,tokens:30,phase:"stopped",validated:false,proposal:undefined,usageStatus:"pending"}));
  open();
  await prepare();
- await screen.findByText(/不消耗硕米 AI 点数/);
+ await screen.findByText("所选 2 件商品");
+ expect(screen.queryByText(/不消耗硕米 AI 点数|处理用量上限/)).toBeNull();
  expect(screen.queryByText(/费用估算上限/)).toBeNull();
  expect(mock.execute).not.toHaveBeenCalled();
  await waitFor(()=>expect(screen.getByRole("button",{name:"确认生成AI建议"})).toBeEnabled());

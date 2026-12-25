@@ -267,7 +267,8 @@ it("reopens with GET only, keeps forbidden receipts and recovers the frozen owne
  allowed=true;
  fireEvent.click(await screen.findByRole("button",{name:"核实原请求"}));
  await screen.findByRole("heading",{name:"确认本次分析"});
- expect(screen.getByText(/不消耗硕米 AI 点数/)).toBeTruthy();
+ expect(screen.getByText(/候选 2 个/)).toBeVisible();
+ expect(screen.queryByText(/不消耗硕米 AI 点数|处理上限.*tokens|费用估算上限/)).toBeNull();
  expect(screen.queryByText(/费用估算上限/)).toBeNull();
  expect(attempts).toBe(1);
  expect(writes.every(write=>!write.path.endsWith("/runs"))).toBe(true);
@@ -339,14 +340,27 @@ async function loseSelectionStart() {
   );
   fireEvent.click(screen.getByRole("button", { name: "准备分析" }));
   await screen.findByRole("heading", { name: "确认本次分析" });
+  expect(screen.getByText(/候选 2 个/)).toBeVisible();
+  expect(screen.queryByText(/单次调用费用估算|本次费用估算上限|参考价版本/)).toBeNull();
   expect(writes).toHaveLength(2);
   expect((writes[1].body as { requestKey: string }).requestKey).toBe(
     writes[1].key,
   );
   await waitFor(()=>expect(screen.getByRole("button", { name: "确认生成建议" })).toBeEnabled());
+  const originalFetch=fetch;
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve});
+  vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+    if(init?.method==="POST"&&String(url).endsWith("/runs"))await held;
+    return originalFetch(url,init);
+  }));
   fireEvent.click(screen.getByRole("button", { name: "确认生成建议" }));
+  try{
+    await screen.findByText("正在处理原请求…");
+    expect(screen.queryByText(/单次调用费用估算|本次费用估算上限|可能产生费用/)).toBeNull();
+  }finally{release()}
   await screen.findByRole("button", { name: "核实原请求" });
-  expect(writes).toHaveLength(3);
+  await waitFor(()=>expect(writes).toHaveLength(3));
   expect(writes[2].key).toBe(writes[1].key);
 }
 

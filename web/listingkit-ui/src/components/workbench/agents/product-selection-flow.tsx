@@ -485,14 +485,16 @@ export function ProductSelectionFlow({
           <p>{saved.input.goalSummary}</p>
           <p>
             候选 {saved.input.candidates.length} 个 · 准备权限版本 {saved.prepared.modeRevision} · 当前模式{" "}
-            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"} ·
-            {saved.prepared.billingMode==="usage_only" ? <>最多调用 2 次，处理上限 {saved.prepared.maximumTokens} tokens。企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</> : <>单次调用费用估算最多{" "}
-            {(saved.prepared.maximumCallCostMicros / 1000000).toFixed(6)}{" "}
-            {saved.prepared.currency} · 本次费用估算上限{" "}
-            {(saved.prepared.maximumCostMicros / 1000000).toFixed(6)}{" "}
-            {saved.prepared.currency}</>}
+            {currentMode ? executionModeLabels[currentMode.mode] : "待核对"}
           </p>
-          {saved.prepared.billingMode==="platform_points" && saved.prepared.referencePriceVersion ? <p>参考价版本：{saved.prepared.referencePriceVersion}。估算不代表厂商最终账单。</p> : null}
+          {!busy&&decision?.kind==="start"&&decision.key===saved.prepared.requestKey&&decision.contextId===saved.prepared.contextId&&<>
+            <p>{saved.prepared.billingMode==="usage_only" ? <>最多调用 2 次，处理上限 {saved.prepared.maximumTokens} tokens。企业自有模型由企业向厂商付费，不消耗硕米 AI 点数。</> : <>单次调用费用估算最多{" "}
+              {(saved.prepared.maximumCallCostMicros / 1000000).toFixed(6)}{" "}
+              {saved.prepared.currency} · 本次费用估算上限{" "}
+              {(saved.prepared.maximumCostMicros / 1000000).toFixed(6)}{" "}
+              {saved.prepared.currency}</>}</p>
+            {saved.prepared.billingMode==="platform_points" && saved.prepared.referencePriceVersion ? <p>参考价版本：{saved.prepared.referencePriceVersion}。估算不代表厂商最终账单。</p> : null}
+          </>}
           <p>建议保存在原运行历史，所有模式均只分析，不采购或修改商品。</p>
           {!preparedModeMatch ? <p role="alert">权限模式已变化或待核对，请重新准备；原请求编号和运行保留。</p> : null}
           {!run.data && !preparedFactsMatch ? <><p>请先核对本次准备对应的商品事实。</p><Button variant="outline" disabled={unavailable || !factsReady || (!!decision && !actions.canStart)} onClick={()=>void inspect()}>核对确认依据</Button></> : null}
@@ -538,7 +540,7 @@ export function ProductSelectionFlow({
           {waiting ? <>
             {conflictingPreparation && <p>当前还保留着另一份准备，不能覆盖。请先核对其他页面的记录。</p>}
             {receipt.error ? <p role="status">{missingReceipt
-              ? "暂未查到准备回执，原请求可能仍在处理。重试只提交原准备，不会启动分析或产生模型费用。"
+              ? "暂未查到准备回执，原请求可能仍在处理。重试只提交原准备，不会启动分析。"
               : "暂时无法核实原准备，已保留请求编号。"}</p> : null}
             {missingReceipt && <>
               {waitingFactsMatch ? <>
@@ -552,12 +554,12 @@ export function ProductSelectionFlow({
               </>}
             </>}
           </> : <>
-            {decision?.kind === "start" && !saved && <p>未核实原准备和预算，只能查询原运行。</p>}
+            {decision?.kind === "start" && !saved && <p>未核实原准备，只能查询原运行。</p>}
             {decision?.kind === "resume" && originalRun && (runFacts
               ? <p className="break-all">继续原运行的第 {decision.body.revision} 版，原目标 {decision.body.feedback}</p>
               : resumeInput ? <Button variant="outline" disabled={unavailable || !factsReady} onClick={() => void inspect()}>核对原商品</Button>
                 : <p>暂时无法核实原商品，只能查询原运行。</p>)}
-            <p>重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>
+            {!busy&&<p>重试会按原请求{decision?.kind === "resume" ? "继续" : "启动"}分析，可能产生费用。</p>}
           </>}
           {display && <ul aria-label="原请求商品" className="space-y-1">
             {display.products.map(({ref, facts}) => (
@@ -609,13 +611,8 @@ export function ProductSelectionFlow({
             {executionModeLabels[run.data.executionMode]}
           </p>
           {run.data.stopReason ? <p>{analysisStopMessage(run.data.stopReason)}</p> : null}
-          {run.data.billingMode==="usage_only" ? <p>企业自有模型，不消耗硕米 AI 点数。{ownedDecisionUsage(run.data)}</p> : run.data.usageStatus === "unknown_reserved" ? (
+          {run.data.billingMode==="usage_only" ? run.data.usageStatus!=="observed"&&<p>{ownedDecisionUsage(run.data)}</p> : run.data.usageStatus === "unknown_reserved" && (
             <p>原操作结果或费用待核实，请保留原请求。</p>
-          ) : (
-            <p>
-              已观察 {run.data.tokens} tokens，费用估算{" "}
-              {(run.data.costMicros / 1000000).toFixed(6)} {run.data.currency}
-            </p>
           )}
           {run.data.validated && run.data.proposal ? (
             <>
@@ -670,7 +667,7 @@ export function ProductSelectionFlow({
           ) : null}
           {run.data.phase === "interrupted" && run.data.canResume === false ? (
             <p role="status" aria-label="分析已暂停">
-              本次分析已暂停，无法继续。请先核对缺失信息。如需重新分析，请重新选择商品并确认预算。
+              本次分析已暂停，无法继续。请先核对缺失信息。如需重新分析，请重新选择商品并核对分析目标。
             </p>
           ) : null}
           {entry && run.data.canResume === true && run.data.phase === "interrupted" ? (
@@ -914,7 +911,7 @@ export function SavedProductComparison({ scope }: { scope: ConfigurationScope })
         <Button variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "收起商品对比" : "比较已保存商品"}
         </Button>
-        <p>从“我的数据”选 2–5 件商品，核对价格、规格和缺失信息。无需 AI，不消耗点数。</p>
+        <p>从“我的数据”选 2–5 件商品，核对价格、规格和缺失信息。无需 AI。</p>
       </div>
       {open && <SavedFacts scope={scope} />}
       <Button variant="ghost" aria-expanded={history} onClick={()=>setHistory(!history)}>{history?"收起选品历史":"查看选品历史"}</Button>

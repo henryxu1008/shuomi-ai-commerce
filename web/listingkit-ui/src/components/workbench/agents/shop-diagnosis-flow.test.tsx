@@ -317,15 +317,28 @@ async function loseStart() {
   );
   fireEvent.click(screen.getByRole("button", { name: "准备分析" }));
   await screen.findByRole("heading", { name: "确认本次分析" });
+  expect(screen.getByText(/周期 2026-10-01 至 2026-10-07/)).toBeVisible();
+  expect(screen.queryByText(/单次调用最多|本次总预算最多/)).toBeNull();
   expect(writes).toHaveLength(2);
   expect((writes[1].body as { requestKey: string }).requestKey).toBe(
     writes[1].key,
   );
   const start = screen.getByRole("button", { name: "确认生成建议" });
   await waitFor(() => expect(start).toBeEnabled());
+  const originalFetch=fetch;
+  let release!:()=>void;
+  const held=new Promise<void>(resolve=>{release=resolve});
+  vi.stubGlobal("fetch",vi.fn(async(url,init)=>{
+    if(init?.method==="POST"&&String(url).endsWith("/runs"))await held;
+    return originalFetch(url,init);
+  }));
   fireEvent.click(start);
+  try{
+    await screen.findByText("正在处理原请求…");
+    expect(screen.queryByText(/单次调用最多|本次总预算最多|可能产生费用/)).toBeNull();
+  }finally{release()}
   await screen.findByRole("button", { name: "核实原请求" });
-  expect(writes).toHaveLength(3);
+  await waitFor(()=>expect(writes).toHaveLength(3));
   expect(writes[2].key).toBe(writes[1].key);
   cleanup();
 }
@@ -767,7 +780,7 @@ it("does not discard a diagnosis with unresolved usage when viewing another stor
  expect(clear()).toBeDisabled();
  fireEvent.click(screen.getByRole("button",{name:/stopped/}));
  await screen.findByText(/此前的诊断/);
- expect(screen.getByText("已观察 60 tokens，费用估算 0.000030 CNY")).toBeVisible();
+ expect(screen.queryByText(/已观察 60 tokens|费用估算 0.000030 CNY/)).toBeNull();
  expect(clear()).toBeDisabled();
  expect(start()).toBeDisabled();
  expect(JSON.stringify(localStorage)).toContain(writes[1].key);
