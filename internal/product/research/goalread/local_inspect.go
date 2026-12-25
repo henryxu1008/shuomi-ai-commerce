@@ -2,6 +2,7 @@ package goalread
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 const LocalInspectIntent = `{"kind":"local-inspect-request-v1","tool":{"ID":"product.research.goal_inspect","Version":"v1.0.0"}}`
 
 func LocalInspectRootRead() (commercetool.ToolRef, string) {
-	return InspectRef(), "Compare saved local displayed price observations. In the initial decision use from:null only when the user requests this comparison. The server first finds exactly one complete eligible project, then reads one complete page of two to five Amazon samples and inspects every saved row. For other sources, insufficient or incomplete samples it shows only the available local list. No price ranking, sales or profit conclusion; the local result cannot leave the system."
+	return InspectRef(), "Compare saved local displayed prices and saved business assessment availability. Use from:null only for this requested comparison. The server first finds exactly one complete eligible project, then inspects one complete page of two to five Amazon samples. Otherwise it shows available local choices. No ranking, sales or profit conclusion; local results cannot leave the system."
 }
 
 // LocalInspectInput derives the complete set of exact original refs. A valid
@@ -98,7 +99,9 @@ func missingQuoteFields(r row) []string {
 			"sales": "无销量证据", "market_demand": "无市场需求证据",
 			"shipping": "无运费证据", "commission": "无佣金证据",
 			"tax": "无税费证据", "landed_cost": "无到岸成本证据",
-		}[field]
+			"rating": "缺评分证据", "reviewCount": "缺评价数量证据",
+			"variants": "缺规格变体资料", "availability": "缺可售状态证据",
+		}[strings.TrimPrefix(field, "observation.")]
 		if label != "" && !slices.Contains(gaps, label) {
 			gaps = append(gaps, label)
 		}
@@ -106,9 +109,34 @@ func missingQuoteFields(r row) []string {
 	return gaps
 }
 
+// The original bounded assessment inventory distinguishes a supported lookup
+// from a verified saved scenario. Never turn a missing/partial inventory into
+// a negative business decision, or a CURRENT scenario into a valid quote.
+func localAssessmentInventory(r row) string {
+	current := func() string {
+		return "已找到 " + strconv.Itoa(r.CurrentSaved) + " 份适用于当前候选的经营评估"
+	}
+	switch r.AssessmentState {
+	case "CURRENT_AVAILABLE":
+		if r.CurrentSaved > 0 {
+			return current()
+		}
+	case "HISTORICAL_ONLY":
+		return "仅找到历史经营评估，不作当前依据"
+	case "NO_VISIBLE_SAVED_ASSESSMENT":
+		return "未找到可见的已保存经营评估"
+	case "LOOKUP_INCOMPLETE":
+		if r.CurrentSaved > 0 {
+			return current() + "，但存档未查全"
+		}
+		return "经营评估存档未查全，不能判断是否已有当前评估"
+	}
+	return "本次无法核验经营评估"
+}
+
 // DescribeLocalInspection is called only after the complete original owner
 // lineage is reauthorized. Use the existing inspect labels, never serialize a
-// private row, proof, cost/assessment probe, or invent missing facts.
+// private row, proof, assessment conditions/amounts, or invent missing facts.
 func DescribeLocalInspection(discovery, samples, inspected agent.Observation) (string, error) {
 	sampleInput, err := LocalSamplesInput(discovery)
 	if err != nil || !sameLocalInput(sampleInput, samples.ObservationInput) {
@@ -155,6 +183,7 @@ func DescribeLocalInspection(discovery, samples, inspected agent.Observation) (s
 		if gaps := missingQuoteFields(r); len(gaps) > 0 {
 			label += "（" + strings.Join(gaps, "、") + "）"
 		}
+		label += "；经营评估：" + localAssessmentInventory(r)
 		parts = append(parts, label)
 	}
 	status := ""
@@ -168,5 +197,7 @@ func DescribeLocalInspection(discovery, samples, inspected agent.Observation) (s
 		status = "所保存的展示价在站点、币种、报价口径、采集日、包装数量和销售单位这些已知字段上口径一致。"
 	}
 	return title + "。本地保存的报价观察：" + strings.Join(parts, "；") + "。" + status +
-		" 未将本地查询结果发送给模型。不代表相同商品、运费或优惠一致，也不是实际成交价、销售量、需求、成本、盈利或市场整体情况；不据此排名或给出选品推荐。", nil
+		" 未将本地查询结果发送给模型。不代表相同商品、运费或优惠一致，也不是实际成交价、销售量、需求、成本、盈利或市场整体情况；不据此排名或给出选品推荐。" +
+		" 本次未核实市场需求变化、竞争程度和实际采购报价。验证市场机会仍需获准的同范围多时点观察及竞争样本，评分和评价数量也不代表销量。即使已有当前经营评估，也只是已保存的情景假设，不代表条件齐全或真正盈利。" +
+		" 下一步：在市场调研的同一项目中进入智能选品，打开对应候选的「经营评估」。有相应操作权限时，核对已有当前记录后可「查看并使用此记录中的条件」，历史或不完整记录需重新核实；无有效条件则「填写经营假设」。补齐指定 SKU、数量、有效采购报价及运费、平台费、税费、广告、汇率和退款等适用条件，不能把起价或缺项当作采购成本或零值来计算利润及保本价。由本人复核理由，再选择批准测试或放弃商品；不自动生成自有商品、采购或刊登。", nil
 }

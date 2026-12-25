@@ -3,10 +3,13 @@ package goalread
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	"github.com/stretchr/testify/require"
 )
 
@@ -72,14 +75,92 @@ func TestLocalInspectRequiresWholeCompleteAmazonPage(t *testing.T) {
 }
 
 func TestLocalInspectionDoesNotInventMissingComparableFields(t *testing.T) {
-	gaps := missingQuoteFields(row{Gaps: []string{"shipping", "tax", "secret_internal_path"}})
+	gaps := missingQuoteFields(row{Gaps: []string{"shipping", "tax", "observation.market_demand", "observation.sales", "observation.landed_cost", "observation.rating", "observation.reviewCount", "observation.variants", "observation.availability", "secret_internal_path"}})
 	require.Contains(t, gaps, "展示报价未记录")
 	require.Contains(t, gaps, "币种未记录")
 	require.Contains(t, gaps, "包装数量未记录或无法核实")
 	require.Contains(t, gaps, "销售单位未记录或无法核实")
 	require.Contains(t, gaps, "无运费证据")
 	require.Contains(t, gaps, "无税费证据")
+	require.Contains(t, gaps, "无市场需求证据")
+	require.Contains(t, gaps, "无销量证据")
+	require.Contains(t, gaps, "无到岸成本证据")
+	require.Contains(t, gaps, "缺评分证据")
+	require.Contains(t, gaps, "缺评价数量证据")
+	require.Contains(t, gaps, "缺规格变体资料")
+	require.Contains(t, gaps, "缺可售状态证据")
 	require.NotContains(t, gaps, "secret_internal_path")
+}
+
+func TestLocalInspectionPresentsExistingAssessmentAndNextDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name, applicability, expected  string
+		paginated, hidden, unavailable bool
+	}{
+		{name: "current", applicability: "CURRENT", expected: "已找到 1 份适用于当前候选的经营评估"},
+		{name: "historical", applicability: "HISTORICAL", expected: "仅找到历史经营评估，不作当前依据"},
+		{name: "none", expected: "未找到可见的已保存经营评估"},
+		{name: "partial-current", applicability: "CURRENT", paginated: true, expected: "已找到 1 份适用于当前候选的经营评估，但存档未查全"},
+		{name: "partial-hidden", hidden: true, expected: "经营评估存档未查全，不能判断是否已有当前评估"},
+		{name: "unavailable", unavailable: true, expected: "本次无法核验经营评估"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := setup(t, 2)
+			if r.samples.Items[1].Observation.Ref.Selection.ItemID < r.samples.Items[0].Observation.Ref.Selection.ItemID {
+				r.samples.Items[0], r.samples.Items[1] = r.samples.Items[1], r.samples.Items[0]
+			}
+			v := &r.samples.Items[0]
+			r.assessmentCandidate = v.ID
+			v.Assessment = !tc.unavailable
+			if tc.applicability != "" || tc.hidden {
+				id := uuid.NewString()
+				record := research.AssessmentView{ID: id, Revision: 1, At: time.Now().UTC(), Applicability: tc.applicability}
+				if !tc.hidden {
+					record.Detail = &research.AssessmentDetail{
+						Ref:    research.AssessmentRef{ID: id, Revision: 1, InputHash: strings.Repeat("a", 64), ContextHash: strings.Repeat("b", 64)},
+						Market: v.Observation.Ref.Selection, RuleVersion: research.CostRuleVersion,
+						Input:  research.CostInput{Channel: "private-scenario-channel"},
+						Result: research.CostResult{Status: "COMPUTABLE", Contribution: "987.65"},
+					}
+				}
+				r.assessments.Items = []research.AssessmentView{record}
+			}
+			if tc.paginated {
+				r.assessments.NextBefore = 1
+			}
+			r.ok(DiscoverRef(), 0)
+			r.ok(SamplesRef(), 1, "s1")
+			r.ok(InspectRef(), 2, "s1", "s2")
+			d, p, ins := r.observations[0], r.observations[1], r.observations[2]
+			var err error
+			p.ObservationInput, err = LocalSamplesInput(d)
+			require.NoError(t, err)
+			ins.ObservationInput, err = LocalInspectInput(p)
+			require.NoError(t, err)
+			require.NoError(t, r.g.AuthorizeReadback(r.ctx, r.b, r.observations))
+			text, err := DescribeLocalInspection(d, p, ins)
+			require.NoError(t, err)
+			require.Contains(t, text, tc.expected)
+			require.Contains(t, text, "填写经营假设")
+			require.Contains(t, text, "查看并使用此记录中的条件")
+			require.Contains(t, text, "采购报价")
+			require.Contains(t, text, "竞争程度")
+			require.Contains(t, text, "不据此排名或给出选品推荐")
+			require.NotContains(t, text, "987.65")
+			require.NotContains(t, text, "private-scenario-channel")
+			require.Len(t, r.audits, 3, "no new tool invocations")
+			if len(r.assessments.Items) > 0 {
+				require.NotContains(t, text, r.assessments.Items[0].ID)
+			}
+			if tc.applicability == "CURRENT" {
+				r.assessments.Items[0].Applicability = "HISTORICAL"
+				require.ErrorIs(t, r.g.AuthorizeReadback(r.ctx, r.b, r.observations), ErrHistorical)
+			}
+			r.denied = true
+			require.Error(t, r.g.AuthorizeReadback(r.ctx, r.b, r.observations))
+			require.Len(t, r.audits, 3)
+		})
+	}
 }
 
 func TestLocalInspectionLabelsSyntheticPriceBasisAndNeverInventsPrice(t *testing.T) {

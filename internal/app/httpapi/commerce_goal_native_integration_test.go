@@ -183,7 +183,9 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "A", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-other-tenant", Goal: "not visible", Kind: "PRODUCT_RESEARCH"}}, nil)
 			require.NoError(t, err)
 			owner := newSavedGoalOwner(t, f.owner, project.ID)
-			items := owner.save(t, false, goalStorageSample("B000123456", "local-only organizer A", "1 piece", 29.99, time.Now().UTC()), goalStorageSample("B000123457", "local-only organizer B", "1 piece", 24.99, time.Now().UTC()))
+			// The existing owner persists an incomplete, synthetic assessment
+			// for one candidate. The other has none; neither is proof of profit.
+			items := owner.save(t, true, goalStorageSample("B000123456", "local-only organizer A", "1 piece", 29.99, time.Now().UTC()), goalStorageSample("B000123457", "local-only organizer B", "1 piece", 24.99, time.Now().UTC()))
 			require.Len(t, items, 2)
 			owners := researchProjects{service: projects, auth: projectAuth}
 			owner.research.Projects = owners
@@ -209,6 +211,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NotContains(t, body.Input, "24.99")
 				require.NotContains(t, body.Input, project.ID)
 				require.NotContains(t, body.Input, "inspectionDigest")
+				require.NotContains(t, body.Input, "适用于当前候选的经营评估")
 				switch req.URL.Path {
 				case "/v1/responses/input_tokens":
 					require.Nil(t, body.Stream)
@@ -793,6 +796,13 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.Contains(t, string(raw), "24.99 USD")
 				require.Contains(t, string(raw), items[0].Observation.CapturedAt)
 				require.Contains(t, string(raw), "piece")
+				require.Contains(t, string(raw), "已找到 1 份适用于当前候选的经营评估")
+				require.Contains(t, string(raw), "未找到可见的已保存经营评估")
+				require.Contains(t, string(raw), "不代表条件齐全或真正盈利")
+				require.Contains(t, string(raw), "查看并使用此记录中的条件")
+				require.Contains(t, string(raw), "填写经营假设")
+				require.Contains(t, string(raw), "本次未核实市场需求变化、竞争程度和实际采购报价")
+				require.NotContains(t, string(raw), "completed.procurement")
 				require.NotContains(t, string(raw), "inspectionDigest")
 				require.NotContains(t, string(raw), "draftSourceMessageId")
 			}
