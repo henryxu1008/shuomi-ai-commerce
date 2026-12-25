@@ -642,6 +642,13 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
+	if counted {
+		// The exact Responses Count/Create protocol can return the request's
+		// schema and metadata in its response envelope. Use the existing
+		// qualification transport's finite envelope ceiling, not the model's
+		// generated-output limit. The frozen profile and output checks remain.
+		guardCfg.MaximumResponseBytes = maximumResponsesEnvelopeBytes
+	}
 	guardCfg.ownedText = p.OwnedEnterpriseText()
 	if guardCfg.ownedText {
 		guardCfg.ResponseModelID = p.OwnedTextSnapshot
@@ -1113,6 +1120,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	usageExceeded := estimated && quote.Estimate.UsageExceedsCapacity(int64(record.PromptTokens), int64(record.CompletionTokens))
 	if usageExceeded || commerce && boundExceeded || direct && int64(output.Usage.CompletionTokens) > record.MaximumCompletionTokens {
 		validErr = ErrInvalid
+	}
+	if counted && len(output.Content) > p.MaximumOutputBytes {
+		validErr = ErrInvalid // Generated action bytes remain bounded by the frozen profile.
 	}
 	if validErr == nil && validate != nil {
 		validErr = validate(output.Content)

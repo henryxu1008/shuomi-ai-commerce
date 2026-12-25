@@ -23,7 +23,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -40,11 +40,17 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			require.True(t, ok)
 			p.PromptVersion, p.OutputSchemaVersion = protocol.Prompt, protocol.Schema
 			p.MaximumPromptTokens, p.MaximumCompletionTokens, p.MaximumInputBytes = 8192, 64, 8192
+			if strings.Contains(name, "envelope") {
+				p.MaximumCompletionTokens = 512 // Current counted route's actual token limit.
+			}
 			p.OwnedCommerceAction = ai.OwnedCommerceActionEvidence{
 				Capacity: ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: model, Snapshot: snapshot, ContextTokens: 65536, InputTokens: 32768, OutputTokens: 2048,
 					PriceDocumentSHA: strings.Repeat("a", 64), ModelCardSHA: strings.Repeat("b", 64), SourceSHA: strings.Repeat("c", 64), ObservedAt: now.Unix(), ValidUntil: now.Add(time.Hour).Unix()},
 				ReceiptProof: ai.ScopedCommandID("ability-", "action", "tenant", p.ConnectionID, model), RegisteredModel: model,
 				ModelVersion: "v1", CredentialRevision: 1, RegistrationRevision: 1, PriceMaxInput: 8192, InputMicros: 100, CachedMicros: 10, OutputMicros: 200,
+			}
+			if name == "profile-action-limit" {
+				p.MaximumOutputBytes = 1024
 			}
 			if version == ai.CommerceDecisionSchemaV2 {
 				require.False(t, p.CountedCommerceAction(), "v1 proof cannot authorize v2")
@@ -54,6 +60,9 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			require.NoError(t, p.Validate())
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", AgentRunID: "run", InvocationID: "run:step:1",
 				Operation: ai.OperationCommerceGoalDecision, System: "strict action specification", Prompt: "current user approved synthetic text", Profile: *p, CommerceTaskBudget: &ai.InvocationTaskBudget{Qualification: strings.Repeat("b", 64)}}
+			if strings.Contains(name, "envelope") {
+				in.System += strings.Repeat(" Synthetic formatting constraint.", 50)
+			}
 			quote, err := ai.QuoteText(in)
 			require.NoError(t, err)
 			require.Zero(t, reader.reads+reader.owned, "quoting is entirely local")
@@ -68,6 +77,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				ledger.scenario = "task-cap"
 			}
 			const answer = `{"action":{"kind":"interrupt","reason":"need more evidence"}}`
+			responseAnswer := answer
+			if name == "oversize-action" || name == "profile-action-limit" {
+				responseAnswer = fmt.Sprintf(`{"action":{"kind":"interrupt","reason":%q}}`, strings.Repeat("x", p.MaximumOutputBytes+1))
+			}
 			exec := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata,
 				AuthorizeInvocation: func(context.Context, ai.InvocationRecord) error { return nil },
 				Authorize:           func(context.Context, ai.TextInputIdentity) error { return nil },
@@ -102,13 +115,54 @@ func testCountedCommerceAction(t *testing.T, version string) {
 					case "/v1/responses":
 						createCalls++
 						require.Equal(t, 1, countCalls)
+						require.JSONEq(t, fmt.Sprint(p.MaximumCompletionTokens), string(wire["max_output_tokens"]))
 						for k, v := range counted {
 							require.JSONEq(t, string(v), string(wire[k]), k)
 						}
 						if name == "unknown-create" {
 							return nil, errors.New("lost create acknowledgement")
 						}
-						body = fmt.Sprintf(`{"id":"resp_synthetic","object":"response","status":"completed","model":%q,"service_tier":"default","tools":[],"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":44}}`, snapshot, answer)
+						body = fmt.Sprintf(`{"id":"resp_synthetic","object":"response","status":"completed","model":%q,"service_tier":"default","tools":[],"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":44}}`, snapshot, responseAnswer)
+						if strings.Contains(name, "envelope") {
+							// Synthetic complete Responses envelope, not larger model output:
+							// echo the actual request's schema/instructions and include
+							// bounded response metadata. No historical provider body is used.
+							var envelope map[string]any
+							require.NoError(t, json.Unmarshal([]byte(body), &envelope))
+							metadata := map[string]string{}
+							for i := range 16 {
+								metadata[fmt.Sprintf("fixture-%d", i)] = strings.Repeat("m", 512)
+							}
+							envelope["metadata"] = metadata
+							envelope["instructions"] = in.System
+							envelope["text"] = wire["text"]
+							envelope["max_output_tokens"] = p.MaximumCompletionTokens
+							envelope["store"] = false
+							envelope["background"] = false
+							raw, err := json.MarshalIndent(envelope, "", "    ")
+							require.NoError(t, err)
+							require.Greater(t, len(raw), p.MaximumOutputBytes)
+							require.LessOrEqual(t, len(raw), 64<<10)
+							body = string(raw)
+							switch name {
+							case "envelope-at-limit", "oversize-envelope":
+								// JSON whitespace preserves a complete valid response while
+								// exercising the exact finite byte boundary.
+								body += strings.Repeat(" ", (64<<10)-len(body))
+								if name == "oversize-envelope" {
+									body += " "
+								}
+							case "malformed-envelope":
+								body = body[:len(body)-1]
+							case "unknown-envelope-usage":
+								body = strings.Replace(body, `"input_tokens": 32,`, `"input_tokens": 32, "input_tokens": 33,`, 1)
+								require.Contains(t, body, `"input_tokens": 32, "input_tokens": 33,`)
+							case "envelope-token-overrun":
+								body = strings.Replace(body, `"output_tokens": 12,`, `"output_tokens": 513,`, 1)
+								body = strings.Replace(body, `"total_tokens": 44`, `"total_tokens": 545`, 1)
+								require.Contains(t, body, `"output_tokens": 513,`)
+							}
+						}
 					default:
 						t.Fatalf("unexpected endpoint %s", req.URL.Path)
 					}
@@ -117,8 +171,13 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			if name == "metadata-unavailable" {
 				exec.ResolveCommerceMetadata = nil
 			}
+			validations := 0
 			one := func() (TextOutput, error) {
-				return exec.GenerateWithGates(t.Context(), in, quote, func(string) error { return nil }, func(context.Context) error {
+				return exec.GenerateWithGates(t.Context(), in, quote, func(s string) error {
+					validations++
+					require.Equal(t, answer, s)
+					return nil
+				}, func(context.Context) error {
 					if revoked || name == "before-key" {
 						return ErrNotDispatched
 					}
@@ -144,10 +203,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
 				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
-			case "unknown-count", "invalid-count", "unknown-create":
+			case "unknown-count", "invalid-count", "unknown-create", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
-				if name == "unknown-create" {
+				if name == "unknown-create" || strings.Contains(name, "envelope") {
 					require.Equal(t, 1, createCalls)
 				} else {
 					require.Zero(t, createCalls)
@@ -158,8 +217,33 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, reads, reader.reads+reader.owned, "replay cannot open credential")
 				require.Equal(t, 1, countCalls)
+				require.Zero(t, validations, "unknown wrapper never reaches action validation")
+				if name == "unknown-create" || strings.Contains(name, "envelope") {
+					require.Equal(t, 1, createCalls, "unknown create is never resent")
+				}
+			case "oversize-action", "profile-action-limit", "envelope-token-overrun":
+				require.ErrorIs(t, err, ErrObservedInvalidSettled)
+				require.Equal(t, 1, countCalls)
+				require.Equal(t, 1, createCalls)
+				require.Zero(t, validations, "oversize output never reaches the action validator")
+				require.Len(t, ledger.records, 2)
+				require.Equal(t, ai.InvocationUsageObservedFailed, ledger.records[1].Outcome)
+				if name == "envelope-token-overrun" {
+					require.ErrorIs(t, err, ErrCommerceUsageExceeded)
+					require.Equal(t, 545, out.Usage.TotalTokens)
+				} else {
+					require.Equal(t, 44, out.Usage.TotalTokens)
+				}
+				reads := reader.reads + reader.owned
+				_, err = one()
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, reads, reader.reads+reader.owned)
+				require.Equal(t, 1, countCalls)
+				require.Equal(t, 1, createCalls)
 			default:
 				require.NoError(t, err)
+				require.Equal(t, answer, out.Content)
+				require.Equal(t, 1, validations)
 				require.Equal(t, 1, countCalls)
 				require.Equal(t, 1, createCalls)
 				require.Len(t, ledger.records, 2)
