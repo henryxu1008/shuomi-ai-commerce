@@ -193,7 +193,9 @@ for(const {width,mode} of [
     await expect(plan.getByLabel("我的采集批次")).toHaveCount(0);
     await expect(plan.getByRole("button",{name:"从智能选品结果选择"})).toHaveCount(0);
     await plan.getByLabel("目标店铺").selectOption(shop);
-    await plan.getByRole("button",{name:"确认商品和店铺开始"}).click();
+    const confirmStore=plan.getByRole("button",{name:"用这件商品和店铺开始"});
+    await expect(confirmStore).toBeEnabled();
+    await confirmStore.click();
     await expect.poll(()=>goalWrites.length).toBe(1);
     await page.reload();
     await expect(plan).toContainText("Fixture Shopify");
