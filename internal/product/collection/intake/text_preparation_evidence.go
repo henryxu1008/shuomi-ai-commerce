@@ -5,42 +5,118 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/text/currency"
 )
 
-// Native preparation is advisory, but must not prefill a fact from another
-// row or a speculative combination. These are narrow literal checks, not a
-// natural-language parser. Unknown/ambiguous values stay editable and empty.
-var nativePricePrefix = regexp.MustCompile(`(?i)^(?:(?:price|价格|售价)[\s:：=]*)?([A-Z]{3})\s*([0-9]+(?:\.[0-9]+)?)$`)
-var nativePriceSuffix = regexp.MustCompile(`(?i)^(?:(?:price|价格|售价)[\s:：=]*)?([0-9]+(?:\.[0-9]+)?)\s*([A-Z]{3})$`)
-var nativeStockPrefix = regexp.MustCompile(`(?i)^(?:stock|inventory|库存(?:数量)?)[\s:：=为]*([0-9]+)$`)
+// Native preparation is advisory. Only a compact, closed literal row quote
+// can prefill its specifications and numeric suggestions. Other prose remains
+// visible but is not interpreted as a complete row by this lexical contract.
+const nativeDecimal = `[0-9]+(?:\.[0-9]+)?`
+const nativeNumberSpan = `[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?`
+const nativePriceLabel = `(?:(?:price|价格|售价)[\s:：=]*)?`
+const nativeStockLabel = `(?:stock|inventory|库存(?:数量)?)[\s:：=为]*`
+
+var nativePricePrefix = regexp.MustCompile(`(?i)^` + nativePriceLabel + `([A-Z]{3})\s*(` + nativeDecimal + `)$`)
+var nativePriceSuffix = regexp.MustCompile(`(?i)^` + nativePriceLabel + `(` + nativeDecimal + `)\s*([A-Z]{3})$`)
+var nativeStockPrefix = regexp.MustCompile(`(?i)^` + nativeStockLabel + `([0-9]+)$`)
 var nativeStockSuffix = regexp.MustCompile(`(?i)^([0-9]+)\s+(?:in stock|库存)$`)
 
-// Multiple different literal amounts in one row remain a human decision.
-var nativeMoneyStatements = regexp.MustCompile(`(?i)\b(?:[A-Z]{3}\s*[0-9]+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?\s*[A-Z]{3})\b`)
-var nativeStockStatements = regexp.MustCompile(`(?i)(?:stock|inventory|库存(?:数量)?)[\s:：=为]*[0-9]+|[0-9]+\s+(?:in stock|库存)`)
+// Scan complete declarations independently of the model's suggestions. Prefix
+// declarations take precedence over an overlapping accidental suffix, e.g.
+// size 10 USD 30. Grouped numbers may be recognized as spans without accepting
+// a numeric suggestion from their fragments.
+var nativeMoneyPrefixes = regexp.MustCompile(`(?i)` + nativePriceLabel + `([A-Z]{3})\s*` + nativeNumberSpan)
+var nativeMoneySuffixes = regexp.MustCompile(`(?i)` + nativePriceLabel + nativeNumberSpan + `\s*([A-Z]{3})`)
+var nativeStockPrefixes = regexp.MustCompile(`(?i)` + nativeStockLabel + nativeNumberSpan)
+var nativeStockSuffixes = regexp.MustCompile(`(?i)` + nativeNumberSpan + `\s+(?:in stock|库存)`)
+
+func digit(b byte) bool { return b >= '0' && b <= '9' }
+
+func wholeNativeSpan(quote string, start, end int) bool {
+	if start > end || (start > 0 && !evidenceBoundary(quote[start-1])) ||
+		(end < len(quote) && !evidenceBoundary(quote[end])) {
+		return false
+	}
+	// Do not treat the suffix of a decimal, grouped number or range as a
+	// complete number (1,000 USD is not 000 USD).
+	if start < end && digit(quote[start]) {
+		before := quote[:start]
+		for _, sep := range []string{".", ",", "/", "-", "–", "—", "~", "～"} {
+			if strings.HasSuffix(before, sep) {
+				prefix := strings.TrimSuffix(before, sep)
+				if len(prefix) > 0 && digit(prefix[len(prefix)-1]) {
+					return false
+				}
+			}
+		}
+	}
+	after := strings.TrimSpace(quote[end:])
+	return !strings.HasPrefix(after, "-") && !strings.HasPrefix(after, "–") &&
+		!strings.HasPrefix(after, "—") && !strings.HasPrefix(after, "~") &&
+		!strings.HasPrefix(after, "～") && !strings.HasPrefix(after, "/") &&
+		!(len(after) > 1 && (after[0] == '.' || after[0] == ',') && digit(after[1]))
+}
 
 func exactStatement(quote, statement string) bool {
-	// The quoted statement must not be a substring of an adjacent SKU,
-	// number, decimal, range or currency token.
+	if statement == "" {
+		return false
+	}
 	for start := 0; start < len(quote); {
 		pos := strings.Index(quote[start:], statement)
 		if pos < 0 {
 			return false
 		}
 		pos += start
-		end := pos + len(statement)
-		if (pos == 0 || evidenceBoundary(quote[pos-1])) && (end == len(quote) || evidenceBoundary(quote[end])) {
-			after := strings.TrimSpace(quote[end:])
-			if !strings.HasPrefix(after, "-") && !strings.HasPrefix(after, "–") && !strings.HasPrefix(after, "—") && !strings.HasPrefix(after, "~") && !strings.HasPrefix(after, "～") && !strings.HasPrefix(after, "/") &&
-				!(len(after) > 1 && (after[0] == '.' || after[0] == ',') && after[1] >= '0' && after[1] <= '9') {
-				return true
-			}
+		if wholeNativeSpan(quote, pos, pos+len(statement)) {
+			return true
 		}
 		start = pos + 1
 	}
 	return false
+}
+
+type nativeSpan struct{ start, end int }
+
+// Keep byte offsets with a non-input NUL marker: literal matching must not
+// cross a consumed declaration, and the remaining evidence must retain
+// its original token boundaries, and later validation must never rely on
+// whether a numeric suggestion happened to survive the previous pass.
+func maskNativeSpans(quote string, spans []nativeSpan) string {
+	b := []byte(quote)
+	for _, span := range spans {
+		for i := span.start; i < span.end; i++ {
+			b[i] = 0
+		}
+	}
+	return string(b)
+}
+
+func nativeDeclarationSpans(quote string, prefix, suffix *regexp.Regexp, money bool) []nativeSpan {
+	var spans []nativeSpan
+	for _, pattern := range []*regexp.Regexp{prefix, suffix} {
+		for _, match := range pattern.FindAllStringSubmatchIndex(quote, -1) {
+			start, end := match[0], match[1]
+			if !wholeNativeSpan(quote, start, end) {
+				continue
+			}
+			if money {
+				code := strings.ToUpper(quote[match[2]:match[3]])
+				if _, err := currency.ParseISO(code); err != nil {
+					continue
+				}
+			}
+			overlap := false
+			for _, span := range spans {
+				overlap = overlap || (start < span.end && end > span.start)
+			}
+			if !overlap {
+				spans = append(spans, nativeSpan{start, end})
+			}
+		}
+	}
+	return spans
 }
 
 func statementIsIdentity(row Row, statement string) bool {
@@ -55,27 +131,25 @@ func statementIsIdentity(row Row, statement string) bool {
 	return false
 }
 
-func nativePriceFact(row Row) bool {
+func nativePriceFact(row Row, spans []nativeSpan) bool {
 	p := row.PriceSuggestion
 	if p == nil || p.Amount == nil || p.Currency == "" || statementIsIdentity(row, p.Evidence) || !exactStatement(row.Evidence, p.Evidence) {
 		return false
 	}
-	amount, currency := nativePricePair(p.Evidence)
-	if currency == "" || !strings.EqualFold(currency, p.Currency) || amount != *p.Amount {
+	amount, code := nativePricePair(p.Evidence)
+	if code == "" || !strings.EqualFold(code, p.Currency) || amount != *p.Amount {
 		return false
 	}
-	moneySource := nativeStockStatements.ReplaceAllString(row.Evidence, " ")
-	for _, literal := range nativeMoneyStatements.FindAllString(moneySource, -1) {
+	found := false
+	for _, span := range spans {
+		literal := row.Evidence[span.start:span.end]
 		n, c := nativePricePair(literal)
-		// A literal such as "SKU 123" is not an ISO currency/amount pair.
-		if c == "" {
-			continue
-		}
-		if !strings.EqualFold(c, p.Currency) || n != *p.Amount {
+		if c == "" || !strings.EqualFold(c, p.Currency) || n != *p.Amount {
 			return false
 		}
+		found = found || exactStatement(literal, p.Evidence)
 	}
-	return true
+	return found
 }
 
 func nativePricePair(evidence string) (float64, string) {
@@ -96,7 +170,7 @@ func nativePricePair(evidence string) (float64, string) {
 	return n, strings.ToUpper(code)
 }
 
-func nativeStockFact(row Row) bool {
+func nativeStockFact(row Row, spans []nativeSpan) bool {
 	p := row.StockSuggestion
 	if p == nil || p.Quantity == nil || statementIsIdentity(row, p.Evidence) || !exactStatement(row.Evidence, p.Evidence) {
 		return false
@@ -105,13 +179,16 @@ func nativeStockFact(row Row) bool {
 	if !ok || quantity != *p.Quantity {
 		return false
 	}
-	for _, literal := range nativeStockStatements.FindAllString(row.Evidence, -1) {
+	found := false
+	for _, span := range spans {
+		literal := row.Evidence[span.start:span.end]
 		n, valid := nativeStockQuantity(literal)
 		if !valid || n != *p.Quantity {
 			return false
 		}
+		found = found || exactStatement(literal, p.Evidence)
 	}
-	return true
+	return found
 }
 
 func nativeStockQuantity(evidence string) (int64, bool) {
@@ -126,17 +203,42 @@ func nativeStockQuantity(evidence string) (int64, bool) {
 	return quantity, e == nil
 }
 
-// A shared literal list on exactly one varying axis is not a Cartesian
-// expansion. Match only the actual known values separated by an explicit
-// list separator; whitespace alone does not assert a list of combinations.
-func explicitNativeList(quote string, values map[string]bool) bool {
-	if len(values) < 2 {
-		return false
+// Every row in a shared no-SKU quote must have the same fixed axes and
+// exactly one varying axis. The whole explicit list, not a Cartesian
+// expansion or a subset of an ambiguous quote, is the evidence.
+func sharedNativeAxis(row Row, group []Row) (string, map[string]bool, bool) {
+	if row.SKU != "" || len(row.Attributes) == 0 {
+		return "", nil, false
 	}
+	varying := ""
+	var values map[string]bool
+	for axis, value := range row.Attributes {
+		if value == "" {
+			return "", nil, false
+		}
+		seen := map[string]bool{value: true}
+		for _, other := range group {
+			v := other.Attributes[axis]
+			if other.SKU != "" || len(other.Attributes) != len(row.Attributes) || v == "" {
+				return "", nil, false
+			}
+			seen[v] = true
+		}
+		if len(seen) > 1 {
+			if varying != "" || len(seen) != len(group) {
+				return "", nil, false
+			}
+			varying, values = axis, seen
+		}
+	}
+	return varying, values, varying != ""
+}
+
+func consumeNativeList(quote, label string, values map[string]bool) (string, bool) {
 	literals := make([]string, 0, len(values))
 	for value := range values {
 		if strings.ContainsAny(value, "/、,，") {
-			return false
+			return quote, false
 		}
 		literals = append(literals, regexp.QuoteMeta(value))
 	}
@@ -147,121 +249,144 @@ func explicitNativeList(quote string, values map[string]bool) bool {
 		return literals[i] < literals[j]
 	})
 	item := "(?:" + strings.Join(literals, "|") + ")"
-	pattern, e := regexp.Compile(item + `(?:\s*[/、,，]\s*` + item + `)+`)
+	pattern, e := regexp.Compile(nativeOptionalLabel(label) + `(` + item + `(?:\s*[/、,，]\s*` + item + `)+)`)
 	if e != nil {
-		return false
+		return quote, false
 	}
-	for _, p := range pattern.FindAllStringIndex(quote, -1) {
-		match := quote[p[0]:p[1]]
-		if !exactStatement(quote, match) {
+	for _, p := range pattern.FindAllStringSubmatchIndex(quote, -1) {
+		if !wholeNativeSpan(quote, p[0], p[1]) {
 			continue
 		}
 		seen := map[string]bool{}
-		for _, part := range strings.FieldsFunc(match, func(r rune) bool { return strings.ContainsRune("/、,，", r) }) {
+		for _, part := range strings.FieldsFunc(quote[p[2]:p[3]], func(r rune) bool { return strings.ContainsRune("/、,，", r) }) {
 			value := strings.TrimSpace(part)
 			if !values[value] || seen[value] {
-				break
+				return quote, false
 			}
 			seen[value] = true
 		}
 		if len(seen) == len(values) {
+			return maskNativeSpans(quote, []nativeSpan{{p[0], p[1]}}), true
+		}
+	}
+	return quote, false
+}
+
+func nativeExplicitSKU(quote, sku string) bool {
+	if sku == "" {
+		return false
+	}
+	pattern := regexp.MustCompile(`(?i:SKU)[\s:：=]+` + regexp.QuoteMeta(sku))
+	for _, p := range pattern.FindAllStringIndex(quote, -1) {
+		if wholeNativeSpan(quote, p[0], p[1]) {
 			return true
 		}
 	}
 	return false
 }
 
+func nativeOptionalLabel(label string) string {
+	return `(?:(?i:` + regexp.QuoteMeta(label) + `)[\s:：=]+)?`
+}
+
+func consumeNativeField(quote, label, literal string) (string, bool) {
+	// An optional field label must introduce its own adjacent value; it
+	// cannot disappear independently and legitimize swapped identities.
+	pattern := nativeOptionalLabel(label) + regexp.QuoteMeta(literal)
+	for _, p := range regexp.MustCompile(pattern).FindAllStringIndex(quote, -1) {
+		if wholeNativeSpan(quote, p[0], p[1]) {
+			return maskNativeSpans(quote, []nativeSpan{{p[0], p[1]}}), true
+		}
+	}
+	return quote, false
+}
+
+func compactNativeIdentity(row Row, quote string, group []Row) bool {
+	varying := ""
+	if len(group) > 1 {
+		var values map[string]bool
+		var ok bool
+		varying, values, ok = sharedNativeAxis(row, group)
+		if !ok {
+			return false
+		}
+		quote, ok = consumeNativeList(quote, varying, values)
+		if !ok {
+			return false
+		}
+	}
+	// Match longer identities first so a shorter overlapping literal does
+	// not consume a part of another known attribute.
+	type identityField struct{ label, value string }
+	var identities []identityField
+	if row.SKU != "" {
+		identities = append(identities, identityField{"SKU", row.SKU})
+	}
+	for axis, value := range row.Attributes {
+		if axis != varying && value != "" {
+			identities = append(identities, identityField{axis, value})
+		}
+	}
+	sort.Slice(identities, func(i, j int) bool {
+		if len(identities[i].value) != len(identities[j].value) {
+			return len(identities[i].value) > len(identities[j].value)
+		}
+		if identities[i].value != identities[j].value {
+			return identities[i].value < identities[j].value
+		}
+		return identities[i].label < identities[j].label
+	})
+	for _, field := range identities {
+		var ok bool
+		quote, ok = consumeNativeField(quote, field.label, field.value)
+		if !ok {
+			return false
+		}
+	}
+	// Unknown words or additional row identifiers are not a literal closed
+	// row declaration. Do not try to infer their business meaning.
+	return strings.IndexFunc(quote, func(r rune) bool {
+		return r != 0 && !unicode.IsSpace(r) && !strings.ContainsRune(":：=,，、;；.。()（）[]", r)
+	}) < 0
+}
+
 func normalizeNativeTextFacts(c Candidate, in Input) (Candidate, error) {
 	if !in.Valid() || len(c.Rows) > 256 {
 		return Candidate{}, ErrInvalid
 	}
-	axes := map[string]map[string]bool{}
-	// Validate the source first, before removing the now-ambiguous facts.
+	groups := map[string][]Row{}
 	for i, row := range c.Rows {
 		if err := row.validate(in, i, true); err != nil {
 			return Candidate{}, err
 		}
-		for axis, value := range row.Attributes {
-			if value == "" {
-				continue
-			}
-			if axes[axis] == nil {
-				axes[axis] = map[string]bool{}
-			}
-			axes[axis][value] = true
-		}
+		groups[row.Evidence] = append(groups[row.Evidence], row)
 	}
 	original := c.Rows
 	c.Rows = append([]Row(nil), original...)
 	for i, row := range original {
-		price, stock := nativePriceFact(row), nativeStockFact(row)
-		// Money and stock statements are not competing size/SKU tokens.
-		quote := row.Evidence
-		if price {
-			quote = strings.ReplaceAll(quote, row.PriceSuggestion.Evidence, " ")
-		}
-		if stock {
-			quote = strings.ReplaceAll(quote, row.StockSuggestion.Evidence, " ")
-		}
-		shared, foreignSKU, partialGroup := false, false, false
-		for j, other := range original {
-			if i == j {
-				continue
-			}
-			if other.SKU != "" && !strings.EqualFold(other.SKU, row.SKU) && containsValue(quote, other.SKU) {
-				foreignSKU = true
-			}
-			if other.Evidence == row.Evidence {
-				shared = true
-				if len(other.Attributes) != len(row.Attributes) {
-					partialGroup = true
-				}
-				for k, v := range other.Attributes {
-					if v == "" || row.Attributes[k] == "" {
-						partialGroup = true
-					}
-				}
-			}
-		}
-		varying := 0
-		list := false
-		for _, values := range axes {
-			competing := map[string]bool{}
-			for value := range values {
-				if containsValue(quote, value) {
-					competing[value] = true
-				}
-			}
-			if len(competing) > 1 {
-				varying++
-				list = explicitNativeList(quote, competing)
-			}
-		}
-		ambiguous := foreignSKU || varying > 1 ||
-			(row.SKU != "" && varying > 0) ||
-			(row.SKU == "" && ((varying == 1 && !list) || (shared && (varying != 1 || partialGroup))))
-		if ambiguous {
-			if strings.TrimSpace(row.SKU) == "" {
+		stockSpans := nativeDeclarationSpans(row.Evidence, nativeStockPrefixes, nativeStockSuffixes, false)
+		stockFree := maskNativeSpans(row.Evidence, stockSpans)
+		moneySpans := nativeDeclarationSpans(stockFree, nativeMoneyPrefixes, nativeMoneySuffixes, true)
+		quote := maskNativeSpans(stockFree, moneySpans)
+		group := groups[row.Evidence]
+		compact := compactNativeIdentity(row, quote, group)
+		if !compact {
+			// Only a distinctly quoted SKU may survive as an incomplete
+			// suggestion; do not invent a no-SKU combination out of prose.
+			if !nativeExplicitSKU(quote, row.SKU) {
 				return Candidate{}, ValidationIssue{"rows", "source_evidence"}
 			}
-			// Exact SKU identity still exists, but this quote cannot assign
-			// particular variants or amounts. Keep axis names and the original
-			// text so the user can fill the missing values on the same card.
 			row.Attributes = make(map[string]string, len(row.Attributes))
 			for k := range original[i].Attributes {
 				row.Attributes[k] = ""
 			}
-			price, stock = false, false
 		}
-		// Even an explicit shared one-axis list doesn't assign its amounts or
-		// inventory to every individual variant.
-		if shared || varying > 0 {
-			price, stock = false, false
-		}
-		if !price {
+		// Shared quote values need an explicit assignment per variant. Their
+		// source remains visible; the user can fill each row in the same card.
+		if !compact || len(group) > 1 || !nativePriceFact(row, moneySpans) {
 			row.PriceSuggestion = nil
 		}
-		if !stock {
+		if !compact || len(group) > 1 || !nativeStockFact(row, stockSpans) {
 			row.StockSuggestion = nil
 		}
 		c.Rows[i] = row

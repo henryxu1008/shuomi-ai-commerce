@@ -188,7 +188,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts atomic.Bool
+			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
@@ -239,6 +239,12 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					}
 					if ownCrossFacts.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"L"}],"evidence":"White L SKU WL EUR 20 stock 8","sku":"WL","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}}],"questions":[]}}}`
+					}
+					if ownNumericGroup.Load() {
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"10"}],"evidence":"Black 10/20 USD 30","sku":"","priceSuggestion":{"amount":30,"currency":"USD","evidence":"USD 30"},"stockSuggestion":null},{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"20"}],"evidence":"Black 10/20 USD 30","sku":"","priceSuggestion":{"amount":30,"currency":"USD","evidence":"USD 30"},"stockSuggestion":null},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"30"}],"evidence":"White 30","sku":"","priceSuggestion":null,"stockSuggestion":null}],"questions":[]}}}`
+					}
+					if ownWideQuote.Load() {
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM and White L SKU WL price not EUR 20 stock 8","sku":"BM","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}}],"questions":[]}}}`
 					}
 					goalWireReply(w, int(create.Load()), body.Model, action)
 				default:
@@ -1299,6 +1305,38 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NoError(t, json.Unmarshal(out, &crossSaved))
 				checkProduct(crossSaved, corrected)
 				require.Equal(t, multiCount+5, countOwn())
+				// Numeric specifications are not mistaken for the price during
+				// either normalization or the ordinary Chat history readback.
+				ownNumericGroup.Store(true)
+				groupPath, groupView := newCard("native test question - add my own tray. Black 10/20 USD 30 and White 30", false, false)
+				ownNumericGroup.Store(false)
+				var groupDraft ownIntakeView
+				require.NoError(t, json.Unmarshal(groupView, &groupDraft))
+				require.Len(t, groupDraft.Preparation.Rows, 3)
+				require.Equal(t, "10", groupDraft.Preparation.Rows[0].Attributes["Size"])
+				require.Equal(t, "20", groupDraft.Preparation.Rows[1].Attributes["Size"])
+				require.Equal(t, "30", groupDraft.Preparation.Rows[2].Attributes["Size"])
+				require.Nil(t, groupDraft.Preparation.Rows[0].PriceSuggestion)
+				require.Nil(t, groupDraft.Preparation.Rows[1].PriceSuggestion)
+				// Only BM was returned. The wide quote still cannot bind the
+				// omitted second SKU's or negated numeric statement to BM.
+				ownWideQuote.Store(true)
+				widePath, wideView := newCard("native test question - add my own tray. Black M SKU BM and White L SKU WL price not EUR 20 stock 8", false, false)
+				ownWideQuote.Store(false)
+				var wideDraft ownIntakeView
+				require.NoError(t, json.Unmarshal(wideView, &wideDraft))
+				require.Len(t, wideDraft.Preparation.Rows, 1)
+				require.Equal(t, "BM", wideDraft.Preparation.Rows[0].SKU)
+				require.Equal(t, map[string]string{"Color": "", "Size": ""}, wideDraft.Preparation.Rows[0].Attributes)
+				require.Nil(t, wideDraft.Preparation.Rows[0].PriceSuggestion)
+				require.Nil(t, wideDraft.Preparation.Rows[0].StockSuggestion)
+				stableCalls := create.Load()
+				for _, candidatePath := range []string{groupPath, widePath} {
+					code, _ := call("GET", candidatePath, "admin", "B", "member-B-admin", "", "")
+					require.Equal(t, 200, code)
+				}
+				require.Equal(t, stableCalls, create.Load())
+				require.Equal(t, multiCount+5, countOwn())
 				stableCount := countOwn()
 				for _, committed := range []bool{false, true} {
 					direct := readView("?prepare=send")
@@ -1355,8 +1393,8 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					}
 					require.Equal(t, stableCount, countOwn())
 				}
-				require.EqualValues(t, 16, count.Load())
-				require.EqualValues(t, 16, create.Load())
+				require.EqualValues(t, 18, count.Load())
+				require.EqualValues(t, 18, create.Load())
 				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
 				require.NoError(t, e)

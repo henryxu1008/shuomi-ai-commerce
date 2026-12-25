@@ -177,3 +177,95 @@ func TestNativeTextUnknownRangeCurrencyAndNumericFragmentsAreNotAutofilled(t *te
 	require.NotNil(t, got.Rows[0].PriceSuggestion)
 	require.NotNil(t, got.Rows[0].StockSuggestion)
 }
+
+func TestNativeTextNumericSpecificationAndDeclarationSpansAreCanonical(t *testing.T) {
+	const notes = "Black 10/20 USD 30 stock 40 and White 30; Blue 40"
+	rows := []textVariant{
+		{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "10"}}, Evidence: "Black 10/20 USD 30 stock 40", PriceSuggestion: &PriceSuggestion{Amount: new(30.0), Currency: "USD", Evidence: "USD 30"}, StockSuggestion: &StockSuggestion{Quantity: new(int64(40)), Evidence: "stock 40"}},
+		{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "20"}}, Evidence: "Black 10/20 USD 30 stock 40", PriceSuggestion: &PriceSuggestion{Amount: new(30.0), Currency: "USD", Evidence: "USD 30"}, StockSuggestion: &StockSuggestion{Quantity: new(int64(40)), Evidence: "stock 40"}},
+		{Attributes: []textAttribute{{"Color", "White"}, {"Size", "30"}}, Evidence: "White 30"},
+		{Attributes: []textAttribute{{"Color", "Blue"}, {"Size", "40"}}, Evidence: "Blue 40"},
+	}
+	got, err := DecodeTextPreparation(textCandidateWire(t, rows), notes)
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 4)
+	require.Equal(t, "10", got.Rows[0].Attributes["Size"])
+	require.Equal(t, "20", got.Rows[1].Attributes["Size"])
+	require.Nil(t, got.Rows[0].PriceSuggestion)
+	require.Nil(t, got.Rows[0].StockSuggestion)
+	require.Nil(t, got.Rows[1].PriceSuggestion)
+	require.Nil(t, got.Rows[1].StockSuggestion)
+	canonical, err := json.Marshal(got)
+	require.NoError(t, err)
+	for i := 0; i < 2; i++ {
+		read, err := ReadTextPreparation(canonical, notes)
+		require.NoError(t, err)
+		encoded, err := json.Marshal(read)
+		require.NoError(t, err)
+		require.Equal(t, canonical, encoded)
+	}
+
+	// Prefix ISO declaration is not a suffix declaration of the preceding
+	// numeric size; both native labels and bare compact values work.
+	for _, quote := range []string{"Black 10 USD 30 stock 0", "Black size 10 USD 30 stock 0", "Black 10 30 USD stock 0"} {
+		row := textVariant{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "10"}}, Evidence: quote,
+			PriceSuggestion: &PriceSuggestion{Amount: new(30.0), Currency: "USD", Evidence: "USD 30"}, StockSuggestion: &StockSuggestion{Quantity: new(int64(0)), Evidence: "stock 0"}}
+		if strings.Contains(quote, "30 USD") {
+			row.PriceSuggestion.Evidence = "30 USD"
+		}
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), quote)
+		require.NoError(t, err, quote)
+		require.Equal(t, "10", got.Rows[0].Attributes["Size"], quote)
+		require.NotNil(t, got.Rows[0].PriceSuggestion, quote)
+		require.EqualValues(t, 30, *got.Rows[0].PriceSuggestion.Amount)
+		require.NotNil(t, got.Rows[0].StockSuggestion, quote)
+		require.EqualValues(t, 0, *got.Rows[0].StockSuggestion.Quantity)
+	}
+}
+
+func TestNativeTextGroupedNumberFragmentsAreNotDeclaredFacts(t *testing.T) {
+	for _, trial := range []struct{ quote, price, stock string }{
+		{"SKU A 1,000 USD 1,000 in stock", "000 USD", "000 in stock"},
+		{"SKU A 1.000 USD 1.000 in stock", "000 USD", "000 in stock"},
+		{"SKU A 1/000 USD 1/000 in stock", "000 USD", "000 in stock"},
+		{"SKU A USD 0,100 stock 0,100", "USD 0", "stock 0"},
+	} {
+		row := textVariant{Attributes: []textAttribute{}, Evidence: trial.quote, SKU: "A",
+			PriceSuggestion: &PriceSuggestion{Amount: new(0.0), Currency: "USD", Evidence: trial.price}, StockSuggestion: &StockSuggestion{Quantity: new(int64(0)), Evidence: trial.stock}}
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), trial.quote)
+		require.NoError(t, err, trial.quote)
+		require.Equal(t, "A", got.Rows[0].SKU)
+		require.Nil(t, got.Rows[0].PriceSuggestion, trial.quote)
+		require.Nil(t, got.Rows[0].StockSuggestion, trial.quote)
+	}
+}
+
+func TestNativeTextRequiresClosedRowEvidenceEvenWhenModelOmitsOtherRows(t *testing.T) {
+	// The model supplied only BM. A second candidate is not needed to
+	// detect the unclaimed other SKU, price statement, or negated prose.
+	for _, quote := range []string{
+		"Black M SKU BM and White L SKU WL EUR 20 stock 8",
+		"Black M SKU BM price not EUR 20 stock 8",
+		"Black M SKU BM EUR 20 or 30 stock 8",
+		"Black M SKU BM EUR 20 inventory not stock 8",
+	} {
+		row := textVariant{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "M"}}, Evidence: quote, SKU: "BM",
+			PriceSuggestion: &PriceSuggestion{Amount: new(20.0), Currency: "EUR", Evidence: "EUR 20"},
+			StockSuggestion: &StockSuggestion{Quantity: new(int64(8)), Evidence: "stock 8"}}
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), quote)
+		require.NoError(t, err, quote)
+		require.Equal(t, "BM", got.Rows[0].SKU)
+		require.Equal(t, map[string]string{"Color": "", "Size": ""}, got.Rows[0].Attributes, quote)
+		require.Nil(t, got.Rows[0].PriceSuggestion, quote)
+		require.Nil(t, got.Rows[0].StockSuggestion, quote)
+	}
+	// A bare list of alternative axes must not prove even one combination
+	// when the model silently omitted all of the other candidates.
+	row := textVariant{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "M"}}, Evidence: "Colors Black White sizes M L"}
+	_, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), row.Evidence)
+	require.Error(t, err)
+	// Explicit field labels do not support swapping model-proposed values.
+	row = textVariant{Attributes: []textAttribute{{"Color", "BM"}}, Evidence: "SKU BM Color WL", SKU: "WL"}
+	_, err = DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), row.Evidence)
+	require.Error(t, err)
+}
