@@ -17,7 +17,14 @@ import (
 
 const Kind = "message-goal-answer-v1"
 
+// Preparation is a structured, owner-validated suggestion, never an
+// execution command. The composition grants one closed operation target.
+type Preparation struct {
+	Operation commercetool.ToolRef `json:"operation"`
+	Args      json.RawMessage      `json:"args"`
+}
 type Result struct {
+	Preparation      *Preparation             `json:"preparation,omitempty"`
 	Text             string                   `json:"text"`
 	Sources          []agent.ObservationInput `json:"sources,omitempty"`
 	ListingSuggested bool                     `json:"listingSuggested,omitempty"`
@@ -27,6 +34,7 @@ type Validator struct {
 	// The source owner enumerates only the actual references disclosed in this
 	// audited observation. An empty page may itself be cited as evidence of scope.
 	LocalRefs func(agent.Observation) ([]string, error)
+	Prepare   func(context.Context, Preparation, string) bool
 }
 
 func decode(p agent.DomainProposal) (Result, bool) {
@@ -35,16 +43,23 @@ func decode(p agent.DomainProposal) (Result, bool) {
 		return r, false
 	}
 	errs, err := strict.UnmarshalStrict(p.Payload, &r)
-	if err != nil || len(errs) > 0 || len(r.Text) > 8<<10 || !utf8.ValidString(r.Text) || strings.TrimSpace(r.Text) == "" || strings.ContainsRune(r.Text, 0) || len(r.Sources) > agent.MaxObservationRefs || len(r.RevisionHint) > 64 || r.ListingSuggested && r.RevisionHint != "" {
+	if err != nil || len(errs) > 0 || len(r.Text) > 8<<10 || !utf8.ValidString(r.Text) || (r.Preparation == nil && strings.TrimSpace(r.Text) == "") || strings.ContainsRune(r.Text, 0) || len(r.Sources) > agent.MaxObservationRefs || len(r.RevisionHint) > 64 || r.ListingSuggested && r.RevisionHint != "" {
+		return Result{}, false
+	}
+	if r.Preparation != nil && (r.Text != "" || len(r.Sources) != 0 || r.ListingSuggested || r.RevisionHint != "" || r.Preparation.Operation.Validate() != nil || len(r.Preparation.Args) == 0 || !json.Valid(r.Preparation.Args)) {
 		return Result{}, false
 	}
 	return r, true
 }
 
-func (v Validator) ValidateDomain(_ context.Context, req agent.Request, p agent.DomainProposal, history []agent.Observation) (agent.Validation, error) {
+func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agent.DomainProposal, history []agent.Observation) (agent.Validation, error) {
 	out := agent.Validation{PolicyVersion: req.PolicyVersion}
 	answer, ok := decode(p)
 	if !ok || !req.Binding.Valid() || req.Binding.ContextKind != agent.MessageGoalContextKind || req.Key != req.Binding.ContextID {
+		return out, nil
+	}
+	if answer.Preparation != nil {
+		out.Valid = v.Prepare != nil && len(history) == 1 && settledPreparationObservation(history[0]) && v.Prepare(ctx, *answer.Preparation, req.GoalSummary)
 		return out, nil
 	}
 	tools := map[string]agent.Observation{}
@@ -89,6 +104,10 @@ func (v Validator) ValidateDomain(_ context.Context, req agent.Request, p agent.
 	}
 	out.Valid = true
 	return out, nil
+}
+
+func settledPreparationObservation(o agent.Observation) bool {
+	return o.Tool == (commercetool.ToolRef{}) && o.Step == 1 && o.InvocationID != "" && o.CallID == o.InvocationID && !o.NotDispatched && o.ObservedUsage != nil && o.ObservedUsage.Known && o.ObservedUsage.UsageOnly && o.ObservedUsage.CostMicros == 0 && o.ObservedUsage.Tokens > 0 && o.AuditStatus == "" && o.ObservationInput == nil && o.ProviderToolCallID == "" && len(o.Output) == 0
 }
 
 // FromRecord only decodes a terminal validated result. It grants no

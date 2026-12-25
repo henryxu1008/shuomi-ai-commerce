@@ -99,8 +99,8 @@ func validTextTestIdentity(f ai.InvocationRecord) bool {
 		if q.Ability == "vision" {
 			return f.MaximumPromptTokens == 4096 && f.MaximumCompletionTokens == 32
 		}
-		if q.Ability == ai.CommerceActionTestAbility {
-			return q.Owned != nil && f.PolicyVersion == ai.OwnedCommerceActionTestPolicy && f.MaximumPromptTokens == ai.CommerceActionTestInput && f.MaximumCompletionTokens == ai.CommerceActionTestOutput
+		if protocol, ok := ai.CommerceProtocolForAbility(q.Ability); ok {
+			return q.Owned != nil && f.PolicyVersion == protocol.TestPolicy && f.MaximumPromptTokens == ai.CommerceActionTestInput && f.MaximumCompletionTokens == ai.CommerceActionTestOutput
 		}
 		return f.MaximumPromptTokens == 128 && f.MaximumCompletionTokens >= 16 && f.MaximumCompletionTokens <= 192 &&
 			(limit == ai.TextTestLimit(f.ProviderID, "") || f.MaximumCompletionTokens <= ai.OpenAITextProbeMaximumOutput)
@@ -120,7 +120,7 @@ func validateTextTestUsage(f ai.InvocationRecord) error {
 	p := f.PlatformVerification
 	q := p.TextTest
 	if p.Passed != (f.Outcome == ai.InvocationSucceeded) || q.ReplyOK && !p.Passed ||
-		(q.Ability == "vision" || q.Ability == ai.CommerceActionTestAbility || q.Owned != nil && q.Ability == "") && q.ReplyOK != p.Passed ||
+		(q.Ability == "vision" || ai.IsCommerceActionAbility(q.Ability) || q.Owned != nil && q.Ability == "") && q.ReplyOK != p.Passed ||
 		q.Owned != nil && f.ProviderID == "openai" && q.CachedTokens > 0 && q.CachedMicros == 0 {
 		return bad
 	}

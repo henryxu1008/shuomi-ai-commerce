@@ -89,7 +89,7 @@ it("limits a new test time to original receipts with a confirmed refusal or an u
 
 it("uses the existing enterprise test for strict commerce actions, not the ordinary reply or a ready purpose",async()=>{
  const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
- const ability="commerce-action-v1",target={...t.target,ability};
+ const ability="commerce-action-v2",target={...t.target,ability};
  t.quote.mockImplementation(async()=>t.reply({...target,status:"ready",offer:t.offer}));
  t.post.mockImplementation(async(key:string)=>t.reply({...t.result,ability},key));
  const connection={...t.row.connection,organizationId:scope.organizationId,

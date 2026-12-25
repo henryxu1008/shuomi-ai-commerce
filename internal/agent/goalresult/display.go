@@ -12,7 +12,7 @@ import (
 // Never return partial text on a missing reference or projection failure.
 func DisplayText(record agent.Record, describe func(agent.Observation, string) (string, error)) (string, error) {
 	result, ok := FromRecord(record)
-	if !ok {
+	if !ok || result.Preparation != nil {
 		return "", agent.ErrInvalid
 	}
 	if len(result.Sources) == 0 {

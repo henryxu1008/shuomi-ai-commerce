@@ -54,8 +54,8 @@ func CountPlatformTestInput(ctx context.Context, w PlatformTestWire, key string,
 		count = OpenAISolCountWire{Endpoint: OpenAISolCountEndpoint, Body: p.countBody, CreateSHA: p.digest, CountSHA: wireSHA(p.countBody)}
 		return countBoundedInput(ctx, count, key, gate, transport, 4096)
 	}
-	if p.ability == aicapability.CommerceActionTestAbility {
-		expected, ok := NewOwnedCommerceActionTestWire(credential.OfficialOpenAIBaseURL, p.model, p.responseModel)
+	if aicapability.IsCommerceActionAbility(p.ability) {
+		expected, ok := NewOwnedCommerceProtocolTestWire(credential.OfficialOpenAIBaseURL, p.model, p.responseModel, p.ability)
 		if !ok || expected.Digest() != p.digest || string(expected.wire.body) != string(p.body) || string(expected.wire.countBody) != string(p.countBody) {
 			return 0, "input-count-failed"
 		}
@@ -133,12 +133,12 @@ func observePlatformTest(w OpenAITextProbeWire, raw []byte, out OpenAITextProbeO
 		if !fixedMiniResponseEnvelope(raw) {
 			return out
 		}
-		if w.ability == aicapability.CommerceActionTestAbility {
+		if aicapability.IsCommerceActionAbility(w.ability) {
 			cfg.AdapterPolicyVersion = aicapability.PlatformOpenAITextPolicy
 			cfg.operation = aicapability.OperationCommerceGoalDecision
 			// The exact model snapshot, action and reference are mandatory;
 			// accepted JSON alone is not a strict capability proof.
-			valid = envelope.Model == w.responseModel && checkResponsesReply(raw, envelope.Model, exactCommerceActionTestReply)
+			valid = envelope.Model == w.responseModel && checkResponsesReply(raw, envelope.Model, func(text string) bool { return exactCommerceActionTestReply(text, w.ability) })
 			replyOK = valid
 		} else if w.openaiJSON {
 			cfg.AdapterPolicyVersion = aicapability.PlatformOpenAITextPolicy

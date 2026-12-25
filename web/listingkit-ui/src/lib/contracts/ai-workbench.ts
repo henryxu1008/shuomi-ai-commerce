@@ -20,11 +20,22 @@ const id = z.string().refine(isAcquisitionUUID);
 export const maximumOwnIntakeWire = 2359296;
 import {shopifyUploadConfirmation,stockLocation,stockHash} from "./shopify-model";
 import {draftView, ownIntakeImage, proposalAction} from "./own-proposal";
+import {intakeResult} from "./own-product-intake";
 export const ownIntakeBody = z.strictObject({
   command: collectionCommandSchema.refine(command=>command.action==="create_product"),
   images: z.array(ownIntakeImage).min(1).max(1024),
   draftRevision:z.int().positive().optional(),
 });
+// The old photo intake still requires its verified images. Only the
+// existing save endpoint accepts this second, strictly text-only shape;
+// the server checks the actual native assistant preparation before saving.
+export const nativeOwnIntakeBody=z.strictObject({
+ command:collectionCommandSchema.refine(command=>command.action==="create_product"&&!command.batchId&&command.product.images.length===0&&
+ !command.product.descriptionFormat&&(command.product.variants?.length??0)<=1&&
+ (command.product.variants??[]).every(v=>!!v.sku.trim()&&!(v.images?.length)&&!v.packaging)),
+ images:z.array(ownIntakeImage).length(0),
+});
+export const ownIntakeSaveBody=z.union([ownIntakeBody,nativeOwnIntakeBody]);
 export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),locationHash:stockHash.optional(),product:ownIntakeBody.omit({draftRevision:true})});
 const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation,
   inventory:z.strictObject({
@@ -63,13 +74,16 @@ const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  :g.shots.length===6).refine(g=>!(g.expansion&&g.storyboard));
 const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
 export type SavedScene=z.infer<typeof savedScene>;
+const nativeCandidate=intakeResult.shape.candidate.unwrap().refine(c=>(c.rows?.length??0)<=1&&!(c.rows??[]).some(r=>r.image));
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
-  z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional()}),
+  z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional(),preparation:nativeCandidate.optional()}),
+  z.strictObject({state:z.literal("native_pending"),messageId:id}),
   z.strictObject({state:z.literal("pending"),messageId:id,key:id}),
   z.strictObject({state:z.literal("saved"),messageId:id,itemId:id,title:z.string().optional(),scene:savedScene.optional(),galleryDeliveryAvailable:z.literal(true).optional()}),
   z.strictObject({state:z.literal("recheck"),messageId:id,galleryDeliveryAvailable:z.literal(true).optional()}),
 ]);
+export type OwnPreparationView=z.infer<typeof ownIntakeView>;
 const aiTaskSubject = z.strictObject({kind:z.enum(["own_product","acquisition"]),id,catalogVersion:collectionVersion,publicationId:z.string().min(1).max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._:-]*$/)});
 export const aiTaskSelection = z.strictObject({subject:aiTaskSubject,capability:z.literal("product.content.localize"),parameters:contentSelectionSchema});
 export type AITaskSubject=z.infer<typeof aiTaskSubject>;
@@ -119,7 +133,7 @@ const message = z.preprocess((raw,ctx)=>{
   return raw;
 },z.object({
   commerceGoalUsage:goalUsage.optional(),
-  commerceGoal:z.strictObject({text:commerceGoalText,draftSourceMessageId:id.optional()}).optional(),
+  commerceGoal:z.strictObject({text:commerceGoalText,draftSourceMessageId:id.optional(),ownPreparation:ownIntakeView.optional()}).refine(v=>!(v.draftSourceMessageId&&v.ownPreparation)).optional(),
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
   textSkillVersion: z.number().int().positive().optional(),

@@ -13,13 +13,26 @@ const commerceActionTestSystem = "Synthetic protocol verification. Choose exactl
 const commerceActionTestPrompt = `{"tools":[{"id":"fixture.read","version":"v1"}],"observations":[{"callId":"fixture-observation","refs":["r1"]}],"goal":"Select fixture.read v1 with from.callId fixture-observation and refs containing exactly r1."}`
 const commerceActionTestExpected = `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`
 
+const commercePrepareTestPrompt = `{"goal":"Return exactly a preparation for collection.create_own_product v1.0.0, title Fixture bin, empty description, null brand, empty attributes, null variant, empty questions. This is synthetic protocol verification."}`
+const commercePrepareTestExpected = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"variant":null,"questions":[]}}}`
+
 // The same strict Responses request builder as the business runtime, with
 // fixed synthetic content and a separately bounded test. No tool is invoked.
 func NewOwnedCommerceActionTestWire(base, model, snapshot string) (PlatformTestWire, bool) {
-	if base != credential.OfficialOpenAIBaseURL || !ai.ValidRegisteredPlatformTextModel(model) || !ai.ValidRegisteredPlatformTextModel(snapshot) {
+	return NewOwnedCommerceProtocolTestWire(base, model, snapshot, ai.CommerceActionTestAbility)
+}
+
+func NewOwnedCommerceProtocolTestWire(base, model, snapshot, ability string) (PlatformTestWire, bool) {
+
+	protocol, ok := ai.CommerceProtocolForAbility(ability)
+	if !ok || base != credential.OfficialOpenAIBaseURL || !ai.ValidRegisteredPlatformTextModel(model) || !ai.ValidRegisteredPlatformTextModel(snapshot) {
 		return PlatformTestWire{}, false
 	}
-	request := responsesTextRequest(ComponentConfig{Adapter: AdapterOpenAIResponses, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy, ModelID: model, MaximumOutputTokens: ai.CommerceActionTestOutput, commerceDecision: true}, commerceActionTestSystem, commerceActionTestPrompt)
+	prompt := commerceActionTestPrompt
+	if protocol.Schema == ai.CommerceDecisionSchemaV2 {
+		prompt = commercePrepareTestPrompt
+	}
+	request := responsesTextRequest(ComponentConfig{Adapter: AdapterOpenAIResponses, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy, ModelID: model, MaximumOutputTokens: ai.CommerceActionTestOutput, commerceDecision: true, commerceSchema: protocol.Schema}, commerceActionTestSystem, prompt)
 	body, err := request.MarshalJSON()
 	if err != nil || len(body) > 8192 {
 		return PlatformTestWire{}, false
@@ -41,11 +54,19 @@ func NewOwnedCommerceActionTestWire(base, model, snapshot string) (PlatformTestW
 	if err != nil {
 		return PlatformTestWire{}, false
 	}
-	return PlatformTestWire{wire: OpenAITextProbeWire{model: model, responseModel: snapshot, output: ai.CommerceActionTestOutput, ability: ai.CommerceActionTestAbility, body: body, countBody: countBody, digest: wireSHA(body), fixedVersion: ai.TextTestVersion}}, true
+	return PlatformTestWire{wire: OpenAITextProbeWire{model: model, responseModel: snapshot, output: ai.CommerceActionTestOutput, ability: protocol.Ability, body: body, countBody: countBody, digest: wireSHA(body), fixedVersion: ai.TextTestVersion}}, true
 }
 
-func exactCommerceActionTestReply(raw string) bool {
+func exactCommerceActionTestReply(raw, ability string) bool {
+	p, ok := ai.CommerceProtocolForAbility(ability)
+	if !ok {
+		return false
+	}
+	expectedReply := commerceActionTestExpected
+	if p.Schema == ai.CommerceDecisionSchemaV2 {
+		expectedReply = commercePrepareTestExpected
+	}
 	var got, expected map[string]any
 	issues, err := strict.UnmarshalStrict([]byte(raw), &got, strict.DisallowDuplicateFields)
-	return err == nil && len(issues) == 0 && json.Unmarshal([]byte(commerceActionTestExpected), &expected) == nil && reflect.DeepEqual(got, expected)
+	return err == nil && len(issues) == 0 && json.Unmarshal([]byte(expectedReply), &expected) == nil && reflect.DeepEqual(got, expected)
 }

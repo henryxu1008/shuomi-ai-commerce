@@ -6,9 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,14 +24,20 @@ import (
 	led "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
 	ps "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench/projectcenter"
+	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
+	collectionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/collection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/analysis"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -60,10 +69,33 @@ func (p nativeGoalRolePolicy) RoleModules(ctx context.Context, org string, keys 
 	return out, err
 }
 
+// A witness around the original real Collection repository simulates losing
+// its ACK before or after a business commit, without replaying any operation.
+type nativeOwnAckWitness struct {
+	*collectionstore.Repository
+	attempts  *atomic.Int32
+	committed bool
+}
+
+func (w nativeOwnAckWitness) Execute(ctx context.Context, cmd collection.Command) (collection.Receipt, error) {
+	w.attempts.Add(1)
+	if w.committed {
+		if _, err := w.Repository.Execute(ctx, cmd); err != nil {
+			return collection.Receipt{}, err
+		}
+	}
+	return collection.Receipt{}, collection.ErrUnknown
+}
+
 // Compose the native Chat module itself without any Product Agent. The
 // existing disposable fixture supplies actual PG schemas and registered
 // synthetic model receipts; no real provider or deployed instance is used.
 func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
+	for _, version := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2} {
+		t.Run(version, func(t *testing.T) { testNativeDynamicCommerceGoalOnStorageChat(t, version) })
+	}
+}
+func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 	testProductAgentOwnersWithFixtures(t, "content flow chat managed-compatible", nil, nil, &productContentHTTPFixture{
 		commerceTaskFunds: 200_000_000, plainReply: true,
 		transport: func(*testing.T, *atomic.Int32) http.RoundTripper {
@@ -73,6 +105,9 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			ctx := t.Context()
 			f.grants.orgByActor = map[string]string{"admin": "B"}
 			tenants := []dynamicGoalTenant{{org: "B", actor: "admin", member: "member-B-admin", model: "future-openai-native"}}
+			if version == ai.CommerceDecisionSchemaV2 {
+				tenants[0].protocolAbility = ai.CommerceActionTestAbilityV2
+			}
 			docs := new(dynamicDocumentWitness)
 			service, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, tenants, docs)
 			catalog := service.Catalog.(*q.SharedCatalog)
@@ -132,13 +167,16 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			var localTool, localSample, localCompare atomic.Bool
+			var localTool, localSample, localCompare, ownPrepare atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
 				require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 				require.Equal(t, tenants[0].model+"-2026-01-01", body.Model)
 				require.Contains(t, body.Input, "native test question")
+				if ownPrepare.Load() {
+					require.Contains(t, body.Instructions, "collection.create_own_product")
+				}
 				require.NotContains(t, body.Input, "private-native-fixture")
 				require.NotContains(t, body.Input, "private-native-second")
 				require.NotContains(t, body.Input, "private-other-tenant")
@@ -165,6 +203,9 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 							ref = goalread.InspectRef()
 						}
 						action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
+					}
+					if ownPrepare.Load() {
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variant":{"attributes":[],"evidence":"SKU X1","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}},"questions":["Price and currency?"]}}}`
 					}
 					goalWireReply(w, int(create.Load()), body.Model, action)
 				default:
@@ -203,6 +244,11 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.NoError(t, err)
 			m := module.(aiWorkbenchModule)
 			app := m.application
+			if version == ai.CommerceDecisionSchemaV2 {
+				require.NoError(t, workstore.VerifyOwnIntakes(ctx, chat.DB))
+				app.nativeOwnIntake, err = composeProductCollectionService(ctx, f.owner, deps, auth)
+				require.NoError(t, err)
+			}
 			require.Nil(t, app.agent)
 			require.Nil(t, app.plan)
 			require.Nil(t, app.service.Execute)
@@ -613,6 +659,7 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Equal(t, []string{"s1", "s2"}, compareRec.State.History[3].ObservationInput.Refs)
 			require.EqualValues(t, 6, count.Load())
 			require.EqualValues(t, 6, create.Load())
+
 			for _, mutate := range []func(*agent.Record){
 				func(r *agent.Record) { r.State.History[0].Output = []byte(goalread.LocalSamplesIntent) },
 				func(r *agent.Record) { r.State.History[0].Output = nil },
@@ -698,6 +745,250 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.Equal(t, beforeKeys, keys.reads.Load())
 			require.EqualValues(t, 6, count.Load())
 			require.EqualValues(t, 6, create.Load())
+			if version == ai.CommerceDecisionSchemaV2 {
+				f.grants.chatOnly.Store(false)
+				ownPrepare.Store(true)
+				prepared := readView("?prepare=send")
+				require.NotNil(t, prepared.Offer)
+				text := "native test question - add my own Fixture own desk tray SKU X1, 0 in stock."
+				body, _ := json.Marshal(map[string]string{"content": text, "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": prepared.Offer.RouteRevision})
+				code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
+				require.NoError(t, err)
+				require.Equal(t, 200, code, string(raw))
+				var ownReceipt goalReceipt
+				require.NoError(t, json.Unmarshal(raw, &ownReceipt))
+				ownRec, found, e := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, ownReceipt.UserMessageID, ownReceipt.UserMessageID)
+				require.NoError(t, e)
+				require.True(t, found)
+				require.Equal(t, string(aiworkbench.PlanningComplete), ownReceipt.State, string(raw))
+				require.Equal(t, agent.HumanReviewRequired, ownRec.State.Phase)
+				require.EqualValues(t, 1, ownRec.State.Usage.ModelCalls)
+				require.EqualValues(t, 2, ownRec.State.Usage.Steps, "model plus local validation")
+				require.Len(t, ownRec.State.History, 1)
+				require.Equal(t, aiworkbench.CommerceGoalContent, func() string {
+					var content string
+					require.NoError(t, chat.DB.Raw("SELECT content FROM ai_workbench.messages WHERE id=?", ownReceipt.AssistantMessageID).Scan(&content).Error)
+					return content
+				}())
+				facts, e := ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", ownRec.State.RunID)
+				require.NoError(t, e)
+				require.Len(t, facts, 1)
+				require.Equal(t, ai.CommerceDecisionSchemaV2, facts[0].PromptKey)
+				beforeKeys := keys.reads.Load()
+				countOwn := func() int64 {
+					var n int64
+					require.NoError(t, f.owner.Table("product_collection_items").Where("organization_id=? AND actor_id=? AND source_kind=?", "B", "admin", "own").Count(&n).Error)
+					return n
+				}
+				beforeOwn := countOwn()
+				path := base + "/own-product-intakes/" + ownReceipt.AssistantMessageID
+				call := func(method, path, actor, org, member, key, body string) (int, []byte) {
+					req, e := http.NewRequest(method, server.URL+path, strings.NewReader(body))
+					if e != nil {
+						t.Error(e)
+						return 0, nil
+					}
+					req.Header.Set("Authorization", "Bearer "+actor)
+					req.Header.Set("X-Requested-Organization-ID", org)
+					req.Header.Set("X-Expected-Member-ID", member)
+					req.Header.Set("Content-Type", "application/json")
+					if key != "" {
+						req.Header.Set("Idempotency-Key", key)
+					}
+					res, e := server.Client().Do(req)
+					if e != nil {
+						t.Error(e)
+						return 0, nil
+					}
+					defer res.Body.Close()
+					out, e := io.ReadAll(res.Body)
+					if e != nil {
+						t.Error(e)
+					}
+					return res.StatusCode, out
+				}
+				for range 2 {
+					code, out := call("GET", path, "admin", "B", "member-B-admin", "", "")
+					require.Equal(t, 200, code, string(out))
+					require.Contains(t, string(out), "Fixture own desk tray")
+					require.Contains(t, string(out), "Price and currency?")
+					require.NotContains(t, string(out), "29.99")
+					read := readView("")
+					require.NotNil(t, read.Messages[len(read.Messages)-1].CommerceGoal)
+					require.NotNil(t, read.Messages[len(read.Messages)-1].CommerceGoal.OwnPreparation)
+					require.Equal(t, beforeOwn, countOwn())
+				}
+				for _, foreign := range [][3]string{{"admin", "A", "member-A-admin"}, {"admin", "B", "wrong-member"}} {
+					code, _ := call("GET", path, foreign[0], foreign[1], foreign[2], "", "")
+					require.GreaterOrEqual(t, code, 400)
+				}
+				f.grants.chatOnly.Store(true)
+				code, _ = call("GET", path, "admin", "B", "member-B-admin", "", "")
+				require.GreaterOrEqual(t, code, 400)
+				f.grants.chatOnly.Store(false)
+				bad := `{"command":{"action":"create_product","product":{"title":"Fixture own desk tray","description":"","images":[]}},"images":[]}`
+				code, out := call("POST", path, "admin", "B", "member-B-admin", uuid.NewString(), bad)
+				require.Equal(t, 400, code, string(out))
+				require.Equal(t, beforeOwn, countOwn())
+				for _, partial := range []string{
+					`{"command":{"action":"create_product","product":{"title":"Fixture own desk tray","description":"","images":[],"variants":[{"sourceId":"X1","title":"Desk tray","sku":"X1","currency":"USD","attributes":{}}]}},"images":[]}`,
+					`{"command":{"action":"create_product","product":{"title":"Fixture own desk tray","description":"","images":[],"variants":[{"sourceId":"X1","title":"Desk tray","sku":" ","currency":"USD","price":0,"attributes":{}}]}},"images":[]}`,
+				} {
+					code, out = call("POST", path, "admin", "B", "member-B-admin", uuid.NewString(), partial)
+					require.Equal(t, 400, code, string(out))
+					require.Equal(t, beforeOwn, countOwn())
+				}
+				// The original normal Collection operation requires an explicit price.
+				stock := 0
+				product := collection.OwnProduct{Title: "Fixture own desk tray", Images: []string{}, Variants: []collection.OwnVariant{{SourceID: "X1", Title: "Fixture own desk tray", SKU: "X1", Currency: "USD", Price: 0, Stock: &stock}}}
+				command := collection.Mutation{Action: "create_product", Product: &product}
+				rawCommand, _ := json.Marshal(command)
+				saveBody, _ := json.Marshal(ownIntakeInput{Command: rawCommand, Images: []collection.OwnIntakeImage{}})
+				saveKey := uuid.NewString()
+				// Foreign or revoked callers cannot acquire the original confirmation.
+				code, _ = call("POST", path, "admin", "B", "wrong-member", saveKey, string(saveBody))
+				require.GreaterOrEqual(t, code, 400)
+				f.grants.chatOnly.Store(true)
+				code, _ = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+				require.GreaterOrEqual(t, code, 400)
+				f.grants.chatOnly.Store(false)
+				require.Equal(t, beforeOwn, countOwn())
+				var wg sync.WaitGroup
+				codes := make([]int, 2)
+				outputs := make([][]byte, 2)
+				for i := range codes {
+					wg.Add(1)
+					go func(i int) {
+						defer wg.Done()
+						codes[i], outputs[i] = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+					}(i)
+				}
+				wg.Wait()
+				for i, status := range codes {
+					require.Equal(t, 200, status, string(outputs[i]))
+				}
+				code, out = call("GET", path, "admin", "B", "member-B-admin", "", "")
+				require.Equal(t, 200, code, string(out))
+				var view ownIntakeView
+				require.NoError(t, json.Unmarshal(out, &view))
+				require.Equal(t, "saved", view.State, string(out))
+				require.NotEmpty(t, view.ItemID)
+				require.Equal(t, beforeOwn+1, countOwn())
+				var item struct {
+					PublicationID, ProductKey, SourceKind string
+					OriginalVersion, Revision             uint64
+				}
+				require.NoError(t, f.owner.Table("product_collection_items").Select("publication_id,product_key,source_kind,original_version,revision").
+					Where("id=? AND organization_id=? AND actor_id=?", view.ItemID, "B", "admin").Take(&item).Error)
+				require.Equal(t, "own", item.SourceKind)
+				require.Equal(t, collection.StableID("B", "admin", saveKey), item.PublicationID)
+				require.EqualValues(t, 1, item.OriginalVersion)
+				require.EqualValues(t, 1, item.Revision)
+				for _, table := range []string{"product_source_publications", "product_source_publication_receipts"} {
+					var n int64
+					require.NoError(t, f.owner.Table(table).Where("organization_id=? AND actor_id=? AND publication_id=? AND product_key=? AND catalog_version=1 AND catalog_publication_id=?", "B", "admin", item.PublicationID, item.ProductKey, item.PublicationID).Count(&n).Error)
+					require.EqualValues(t, 1, n)
+				}
+				var snapshot catalogstore.SnapshotVersionRecord
+				require.NoError(t, f.owner.Where("tenant_id=? AND product_key=? AND publication_id=? AND version=1", "B", item.ProductKey, item.PublicationID).Take(&snapshot).Error)
+				require.Contains(t, string(snapshot.SnapshotJSON), "own_stock_declared")
+				var operations int64
+				require.NoError(t, f.owner.Table("product_collection_operations").Where("organization_id=? AND actor_id=? AND command_key=? AND id=?", "B", "admin", saveKey, item.PublicationID).Count(&operations).Error)
+				require.EqualValues(t, 1, operations)
+				code, out = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+				require.Equal(t, 200, code, string(out))
+				var replay ownIntakeView
+				require.NoError(t, json.Unmarshal(out, &replay))
+				require.Equal(t, view.ItemID, replay.ItemID)
+				product.Title = "Changed payload"
+				rawCommand, _ = json.Marshal(command)
+				changed, _ := json.Marshal(ownIntakeInput{Command: rawCommand, Images: []collection.OwnIntakeImage{}})
+				code, _ = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(changed))
+				require.GreaterOrEqual(t, code, 400)
+				code, _ = call("POST", path+"/continue", "admin", "B", "member-B-admin", saveKey, "")
+				require.GreaterOrEqual(t, code, 400)
+				code, _ = call("POST", base+"/own-product-intakes/"+compareReceipt.AssistantMessageID, "admin", "B", "member-B-admin", uuid.NewString(), string(saveBody))
+				require.GreaterOrEqual(t, code, 400)
+				// Archiving the saved product through its actual owner changes
+				// only readback, never restarts the original create.
+				_, e = owner.products.Mutate(owner.actor, uuid.NewString(), collection.Mutation{Action: "archive_item", ItemID: view.ItemID, ExpectedRevision: 1})
+				require.NoError(t, e)
+				code, out = call("GET", path, "admin", "B", "member-B-admin", "", "")
+				require.Equal(t, 200, code, string(out))
+				var archived ownIntakeView
+				require.NoError(t, json.Unmarshal(out, &archived))
+				require.Equal(t, "recheck", archived.State)
+				require.Empty(t, archived.ItemID)
+				require.Equal(t, beforeOwn+1, countOwn())
+				require.Equal(t, beforeKeys, keys.reads.Load())
+				require.EqualValues(t, 7, count.Load())
+				require.EqualValues(t, 7, create.Load())
+				// Real source/readback intact; preserve the original one-attempt
+				// semantics even if the application's ACK is lost on either side
+				// of the original Collection commit.
+				live := &productReviewLiveOrganizationAccess{resolver: deps.organizationResolver, now: time.Now}
+				authority, e := collection.NewContextAuthorizer(live, auth)
+				require.NoError(t, e)
+				repo, e := collectionstore.NewRepository(ctx, f.owner, func(tx *gorm.DB) (collectionstore.OwnPublisher, error) {
+					return productsourcing.NewOwnProductWriter(tx, authority)
+				})
+				require.NoError(t, e)
+				snapshots, e := catalogstore.NewBoundedSnapshotReader(f.owner, sourcing.MaxEncodedSnapshotBytes)
+				require.NoError(t, e)
+				stableCount := countOwn()
+				for _, committed := range []bool{false, true} {
+					direct := readView("?prepare=send")
+					require.NotNil(t, direct.Offer)
+					code, out = call("POST", base+"/messages", "admin", "B", "member-B-admin", uuid.NewString(), string(body))
+					require.Equal(t, 200, code, string(out))
+					var pendingReceipt goalReceipt
+					require.NoError(t, json.Unmarshal(out, &pendingReceipt))
+					require.Equal(t, string(aiworkbench.PlanningComplete), pendingReceipt.State)
+					path := base + "/own-product-intakes/" + pendingReceipt.AssistantMessageID
+					attempts := new(atomic.Int32)
+					service, e := collection.NewService(nativeOwnAckWitness{Repository: repo, attempts: attempts, committed: committed}, authority, owner.access)
+					require.NoError(t, e)
+					app.nativeOwnIntake = service.WithSnapshots(snapshots)
+					saveKey := uuid.NewString()
+					code, out = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+					require.GreaterOrEqual(t, code, 400, string(out))
+					beforeRecovery := keys.reads.Load()
+					for range 2 {
+						code, out = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+						require.Equal(t, 200, code, string(out))
+						code, out = call("GET", path, "admin", "B", "member-B-admin", "", "")
+						require.Equal(t, 200, code, string(out))
+						var receipt ownIntakeView
+						require.NoError(t, json.Unmarshal(out, &receipt))
+						if committed {
+							require.Equal(t, "saved", receipt.State)
+							require.NotEmpty(t, receipt.ItemID)
+						} else {
+							require.Equal(t, "native_pending", receipt.State)
+							require.Empty(t, receipt.Key)
+						}
+						require.EqualValues(t, 1, attempts.Load(), "never a second Collection attempt after the original ACK is unknown")
+						require.Equal(t, beforeRecovery, keys.reads.Load())
+					}
+					if committed {
+						stableCount++
+					}
+					require.Equal(t, stableCount, countOwn())
+				}
+				require.EqualValues(t, 9, count.Load())
+				require.EqualValues(t, 9, create.Load())
+				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
+				require.NoError(t, e)
+				closed := true
+				_, e = app.store.SetMetadata(ctx, scope, c.Conversation.ID, current.MetadataRevision, aiworkbench.MetadataChange{Archived: &closed})
+				require.NoError(t, e)
+				code, _ = call("GET", path, "admin", "B", "member-B-admin", "", "")
+				require.GreaterOrEqual(t, code, 400)
+				code, _ = call("POST", path, "admin", "B", "member-B-admin", saveKey, string(saveBody))
+				require.GreaterOrEqual(t, code, 400)
+				require.Equal(t, stableCount, countOwn())
+			}
 			require.False(t, ledger.CommerceGoalDirectPrepared())
 			require.Zero(t, accountingSQL.Load(), "native usage-only has no platform accounting or sweep")
 			t.Log("actual storage-only Chat, distinct configured-route CAS, one direct answer, local-only source read, original receipt and revoked Agent permission; no ordinary/legacy planner; platform accounting SQL=0, no settler")

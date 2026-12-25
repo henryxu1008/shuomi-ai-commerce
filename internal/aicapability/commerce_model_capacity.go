@@ -40,6 +40,7 @@ func (c CommerceModelCapacity) CurrentAt(at time.Time) bool {
 // and official model/price facts, not the old ordinary-text qualification or
 // a platform tariff. ModelProfile freezes the exact documented wire snapshot.
 type OwnedCommerceActionEvidence struct {
+	SchemaVersion        string `json:",omitempty"`
 	Capacity             CommerceModelCapacity
 	ReceiptProof         string
 	RegisteredModel      string
@@ -53,7 +54,8 @@ type OwnedCommerceActionEvidence struct {
 }
 
 func (e OwnedCommerceActionEvidence) Valid() bool {
-	return e.Capacity.Valid() && IsScopedCommandID("ability-", e.ReceiptProof) &&
+	_, protocolOK := CommerceProtocolForSchema(CommerceEvidenceSchema(e.SchemaVersion))
+	return protocolOK && e.Capacity.Valid() && IsScopedCommandID("ability-", e.ReceiptProof) &&
 		(e.RegisteredModel == e.Capacity.PublicModel || e.RegisteredModel == e.Capacity.Snapshot) &&
 		validTextFact(e.ModelVersion, 79) && e.CredentialRevision > 0 && e.RegistrationRevision > 0 &&
 		e.PriceMaxInput >= CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 &&
@@ -82,5 +84,5 @@ func (p ModelProfile) ownedCommerceActionShape() bool {
 // CountedCommerceAction describes the structural owned route. The current
 // authority additionally checks freshness of its receipt and supplier facts.
 func (p ModelProfile) CountedCommerceAction() bool {
-	return p.PromptVersion == CommerceDecisionPrompt && p.OutputSchemaVersion == CommerceDecisionSchema && p.ownedCommerceActionShape()
+	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) && p.OutputSchemaVersion == CommerceEvidenceSchema(p.OwnedCommerceAction.SchemaVersion) && p.ownedCommerceActionShape()
 }

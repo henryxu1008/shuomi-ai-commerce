@@ -60,8 +60,9 @@ func goalProject(f *aiworkbench.FrozenScope, p CommerceGoalProfile) (string, boo
 }
 
 type commerceGoalView struct {
-	Text                   string `json:"text"`
-	DraftSourceMessageID   string `json:"draftSourceMessageId,omitempty"`
+	Text                   string         `json:"text"`
+	OwnPreparation         *ownIntakeView `json:"ownPreparation,omitempty"`
+	DraftSourceMessageID   string         `json:"draftSourceMessageId,omitempty"`
 	currentListingEvidence bool
 }
 
@@ -314,10 +315,13 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 		prior = nil // ordinary task consent does not include earlier conversations
 	}
 	gateway := goalToolAccess{a, auth}
-	request := commercegoal.Request(last.ID, b, prompt, profile.Limits)
+	request := commercegoal.Request(last.ID, b, prompt, profile.Limits, profile.Model.OutputSchemaVersion)
 	run, attempted, e := commercegoal.Start(ctx, request, commercegoal.Dependencies{
 		BindModel: func(ctx context.Context) (agent.GovernedModel, error) { return models.Bind(ctx, profile, prior) },
 		Gateway:   gateway, Revalidate: gateway.revalidate, Authorizer: auth, Store: a.commerceGoals.store,
+		AuthorizePreparation: func(ctx context.Context) bool {
+			return a.nativeOwnIntake != nil && !c.FrozenScope.Scope.TrialQuoteOnly && c.FrozenScope.Scope.Kind == "general" && a.canConfirmNativeOwn(ctx, c.Scope, c.MemberID)
+		},
 		LocalSamples: a.configuredCommerceChat(c.Scope.OrganizationID) && configuredCommerceProfile(profile) && c.WorkScope.CommerceGoalRouteRevision != "",
 	})
 	if e != nil && !attempted {
@@ -384,6 +388,12 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	if e := gateway.revalidate(ctx, b, run.State.History); e != nil {
 		return refusal, governed.ErrOutcomeUnknown
 	}
+	if result.Preparation != nil {
+		if _, ok := commercegoal.OwnPreparation(profile, run); !ok || a.nativeOwnIntake == nil || !a.canConfirmNativeOwn(ctx, c.Scope, c.MemberID) {
+			return refusal, governed.ErrOutcomeUnknown
+		}
+		return aiworkbench.PlanTerminal{AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true, Mode: aiworkbench.PlanClarify}, nil
+	}
 	if hasGoalReads(run.State.History) {
 		return aiworkbench.PlanTerminal{AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true, Mode: aiworkbench.PlanClarify}, nil
 	}
@@ -445,8 +455,21 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	}
 	owner := agent.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID}
 	run, found, e := a.commerceGoals.store.Lookup(fresh, owner, b, c.UserMessageID)
-	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits)
-	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected || !hasGoalReads(run.State.History) {
+	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits, profile.Model.OutputSchemaVersion)
+	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected {
+		return
+	}
+	if draft, ok := commercegoal.OwnPreparation(profile, run); ok {
+		if a.nativeOwnIntake == nil || conv.Archived || c.FrozenScope.Scope.TrialQuoteOnly {
+			return
+		}
+		view, err := a.nativeOwnView(fresh, c, draft)
+		if err == nil {
+			m.CommerceGoal = &commerceGoalView{Text: "\u81ea\u6709\u5546\u54c1\u8d44\u6599", OwnPreparation: &view}
+		}
+		return
+	}
+	if !hasGoalReads(run.State.History) {
 		return
 	}
 	if run.State.StopReason == agent.StopMessageGoalLocalOnly {

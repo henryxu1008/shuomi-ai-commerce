@@ -32,7 +32,7 @@ func (m modelRoutePricingModule) serveAccountDirectory(c *gin.Context, id authid
 	}
 	conn := c.Param("id")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
-	if len(c.Request.Header.Values("Idempotency-Key")) != 0 || !credential.IsRegisteredConnection(conn) || modelRouteDecode(c, &in) != nil || in.ExpectedRevision < 1 || in.ExpectedRevision >= 1<<62 || in.Page < 0 || in.Page > qualified.PlatformBailianDirectoryMaxPage || in.Ability != "" && (!owned || in.Ability != ai.CommerceActionTestAbility || in.Page != 0) {
+	if len(c.Request.Header.Values("Idempotency-Key")) != 0 || !credential.IsRegisteredConnection(conn) || modelRouteDecode(c, &in) != nil || in.ExpectedRevision < 1 || in.ExpectedRevision >= 1<<62 || in.Page < 0 || in.Page > qualified.PlatformBailianDirectoryMaxPage || in.Ability != "" && (!owned || !ai.IsCommerceActionAbility(in.Ability) || in.Page != 0) {
 		credentialHTTPFailure(c, credential.ErrInvalid)
 		return
 	}
@@ -44,7 +44,7 @@ func (m modelRoutePricingModule) serveAccountDirectory(c *gin.Context, id authid
 	kind, query := platformUnified, admission.Service.TextDirectory
 	if owned {
 		kind, query = enterpriseUnified, admission.Service.OwnedTextDirectory
-		if in.Ability == ai.CommerceActionTestAbility {
+		if ai.IsCommerceActionAbility(in.Ability) {
 			query = admission.Service.OwnedCommerceActionDirectory
 		}
 	}

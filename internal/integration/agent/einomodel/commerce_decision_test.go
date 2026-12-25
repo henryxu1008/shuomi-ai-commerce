@@ -163,3 +163,36 @@ func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionedCommercePreparationIsNotTextOrExecution(t *testing.T) {
+	const ready = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Desk tray","description":"","brand":null,"attributes":[],"variant":{"attributes":[],"evidence":"SKU X1","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}},"questions":["Price and currency?"]}}}`
+	in := agent.ModelInput{GoalSummary: "Add my own Desk tray SKU X1, 0 in stock."}
+	a, err := commerceActionForSchema(ready, in, ai.CommerceDecisionSchemaV2)
+	require.NoError(t, err)
+	require.Equal(t, "propose", a.Kind)
+	var result goalresult.Result
+	require.NoError(t, json.Unmarshal(a.DomainProposal.Payload, &result))
+	require.NotNil(t, result.Preparation)
+	require.Contains(t, string(result.Preparation.Args), `"quantity":0`)
+	require.NotContains(t, string(result.Preparation.Args), "priceSuggestion")
+	require.Empty(t, result.Text)
+	for _, raw := range []string{ready, strings.Replace(ready, "v1.0.0", "v2.0.0", 1), strings.Replace(ready, "collection.create_own_product", "collection.publish", 1), strings.Replace(ready, `"title":"Desk tray"`, `"title":"Desk tray","extra":0`, 1)} {
+		_, err = commerceActionForSchema(raw, in, ai.CommerceDecisionSchema)
+		require.Error(t, err)
+		if raw != ready {
+			_, err = commerceActionForSchema(raw, in, ai.CommerceDecisionSchemaV2)
+			require.Error(t, err)
+		}
+	}
+	in.History = []agent.Observation{{Step: 1}}
+	_, err = commerceActionForSchema(ready, in, ai.CommerceDecisionSchemaV2)
+	require.Error(t, err)
+	in.History = nil
+	raw, _ := json.Marshal(map[string]any{"action": map[string]any{"kind": "propose", "text": ready, "sources": []any{}}})
+	a, err = commerceActionForSchema(string(raw), in, ai.CommerceDecisionSchemaV2)
+	require.NoError(t, err)
+	result = goalresult.Result{}
+	require.NoError(t, json.Unmarshal(a.DomainProposal.Payload, &result))
+	require.Nil(t, result.Preparation)
+	require.Equal(t, ready, result.Text)
+}

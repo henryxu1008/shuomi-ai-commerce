@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"time"
 
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -118,6 +120,45 @@ func (s *Store) FreezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 }
 
 func (s *Store) FreezeOwnIntakeRevision(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64) (OwnIntakeRecord, bool, error) {
+	return s.freezeOwnIntake(ctx, scope, conversation, message, member, next, expected, nil, nil)
+}
+
+// Native cards are only the exact v2 completed assistant message. Other TEXT
+// and the old USER-intake verifier are never promoted to native cards.
+func verifyNativeOwnIntake(db *gorm.DB, scope aiworkbench.Scope, conversation, message, member string, origin aiworkbench.PlanningCommand) error {
+	var pair plainPair
+	if err := plainPairs(db, scope, conversation, member).Where("c.assistant_message_id=?", message).Take(&pair).Error; err != nil {
+		return missing(err)
+	}
+	current, _, ok := pair.commerceGoal(message)
+	if !ok || !reflect.DeepEqual(current, origin) || current.FrozenScope == nil || current.WorkScope.CommerceGoalRouteRevision == "" {
+		return aiworkbench.ErrNotFound
+	}
+	profile, ok := aiworkbench.DecodeCommerceGoalProfile(current.ModelProfile)
+	if !ok || !profile.TextOnly || !profile.Model.CountedCommerceAction() || profile.Model.OutputSchemaVersion != ai.CommerceDecisionSchemaV2 {
+		return aiworkbench.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ReadNativeOwnIntake(ctx context.Context, origin aiworkbench.PlanningCommand) (*OwnIntakeRecord, error) {
+	db := s.db.WithContext(ctx)
+	if err := verifyNativeOwnIntake(db, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID, origin); err != nil {
+		return nil, err
+	}
+	return readOwnIntakeRecord(db, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID)
+}
+
+// The original immutable run is owned separately. The caller's callback
+// rechecks the exact validated preparation and current member permission under
+// this existing conversation lock, before any frozen confirmation is inserted.
+func (s *Store) FreezeNativeOwnIntake(ctx context.Context, origin aiworkbench.PlanningCommand, next OwnIntakeRecord, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
+	if revalidate == nil {
+		return OwnIntakeRecord{}, false, aiworkbench.ErrInvalid
+	}
+	return s.freezeOwnIntake(ctx, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID, next, 0, &origin, revalidate)
+}
+func (s *Store) freezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64, native *aiworkbench.PlanningCommand, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
 	hash, err := hex.DecodeString(next.InputHash)
 	if !validScope(scope) || !validKey(conversation) || !validKey(message) || !validKey(next.Key) ||
 		member == "" || len(member) > 128 || err != nil || len(hash) != 32 ||
@@ -127,11 +168,21 @@ func (s *Store) FreezeOwnIntakeRevision(ctx context.Context, scope aiworkbench.S
 	var result OwnIntakeRecord
 	var won bool
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := s.lockOwnIntakeConversation(tx, scope, conversation); err != nil {
+		row, err := s.lockOwnIntakeConversation(tx, scope, conversation)
+		if err != nil {
 			return err
 		}
-		if err := verifyOwnIntakeMessage(tx, scope, conversation, message); err != nil {
-			return err
+		if native == nil {
+			if err := verifyOwnIntakeMessage(tx, scope, conversation, message); err != nil {
+				return err
+			}
+		} else {
+			if err := verifyNativeOwnIntake(tx, scope, conversation, message, member, *native); err != nil {
+				return err
+			}
+			if row.BusinessScope == nil || native.FrozenScope.Scope != *row.BusinessScope || !revalidate(ctx) {
+				return aiworkbench.ErrNotFound
+			}
 		}
 		prior, err := readOwnIntakeRecord(tx, scope, conversation, message, member)
 		if err != nil {
@@ -144,8 +195,10 @@ func (s *Store) FreezeOwnIntakeRevision(ctx context.Context, scope aiworkbench.S
 			result = *prior
 			return nil
 		}
-		if err := checkDraftFreeze(tx, OwnDraftCard{scope, conversation, message, member}, expected, next.InputHash); err != nil {
-			return err
+		if native == nil {
+			if err := checkDraftFreeze(tx, OwnDraftCard{scope, conversation, message, member}, expected, next.InputHash); err != nil {
+				return err
+			}
 		}
 		insert := tx.Exec(`INSERT INTO ai_workbench.message_own_product_intakes
 			(message_id,organization_id,owner_user_id,conversation_id,member_id,request_key,input_hash,input,created_at)

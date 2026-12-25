@@ -3,7 +3,7 @@ import {routeFact} from "./model-route-pricing";
 import {miniInput,miniKey,miniReply} from "./platform-fixed-mini";
 import {mediaAbility,platformTextModelId} from "./platform-model-channels";
 
-const testAbility=z.union([mediaAbility,z.literal("commerce-action-v1")]);
+const testAbility=z.union([mediaAbility,z.enum(["commerce-action-v1","commerce-action-v2"])]);
 export type TestAbility=z.infer<typeof testAbility>;
 export const textTestInput=miniInput.extend({model:platformTextModelId,ability:testAbility.optional()});
 const {connectionId,credentialRevision,usage,response,reason}=miniReply.shape.result.shape;

@@ -13,6 +13,7 @@ import (
 // ModelProfile or old operator-attested TextCapacityEvidence. An actual task
 // must still authorize data and bind/calculate the full counted request.
 type CommerceActionConfiguration struct {
+	SchemaVersion                                          string `json:",omitempty"`
 	Capacity                                               ai.CommerceModelCapacity
 	ReceiptProof                                           string
 	CredentialReference                                    string
@@ -23,7 +24,8 @@ type CommerceActionConfiguration struct {
 }
 
 func (e CommerceActionConfiguration) Valid(at time.Time) bool {
-	return e.Capacity.CurrentAt(at) && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
+	_, protocolOK := ai.CommerceProtocolForSchema(ai.CommerceEvidenceSchema(e.SchemaVersion))
+	return protocolOK && e.Capacity.CurrentAt(at) && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
 		e.CredentialRevision > 0 && e.RegistrationRevision > 0 && ai.ValidRegisteredPlatformTextModel(e.Model) && ValidFact(e.ModelVersion, 79) &&
 		(e.Model == e.Capacity.PublicModel || e.Model == e.Capacity.Snapshot) && e.PriceMaxInput >= ai.CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 && e.InputMicros > 0 && e.OutputMicros > 0 && e.CachedMicros >= 0 && e.CachedMicros <= e.InputMicros
 }

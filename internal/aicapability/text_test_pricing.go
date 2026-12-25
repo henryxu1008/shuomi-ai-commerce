@@ -76,7 +76,7 @@ func TestAbilityLimit(provider, model, ability string) int64 {
 		return TextTestLimit(provider, model)
 	case "vision":
 		return TextTestLimit(provider, "")
-	case CommerceActionTestAbility:
+	case CommerceActionTestAbility, CommerceActionTestAbilityV2:
 		if provider == "openai" {
 			return TextTestLimit(provider, "")
 		}
@@ -132,7 +132,7 @@ func TestReceiptCost(f InvocationRecord) (int64, bool) {
 	}
 	q := f.PlatformVerification.TextTest
 	switch q.Ability {
-	case "", "vision", CommerceActionTestAbility:
+	case "", "vision", CommerceActionTestAbility, CommerceActionTestAbilityV2:
 		if q.ImageMicros != 0 || *f.BillableUsage != (BillableModelUsage{MappingVersion: ReferenceTextTotalsV1, Complete: true, InputText: int64(f.PromptTokens), OutputText: int64(f.CompletionTokens)}) {
 			return 0, false
 		}

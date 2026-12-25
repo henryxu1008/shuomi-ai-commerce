@@ -20,11 +20,11 @@ export type EnterpriseBailianDraftView=z.infer<typeof bailianDraftView>;
 const textProvider=z.strictObject({
  currency:z.enum(["USD","CNY"]),maxCostMicros:z.number().int().positive(),revision:routeFact,canRegister:z.boolean(),
  commerceActionTestOnly:z.literal(true).optional(),commerceActionTestEnabled:z.literal(true).optional(),
- models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional(),abilities:modelAbilities.optional(),commerceActionVerified:z.literal(true).optional(),commerceCapacityVerified:z.literal(true).optional()})).max(32),
+ models:z.array(bailianDraft.extend({ready:z.boolean(),reason:routeFact.optional(),abilities:modelAbilities.optional(),commerceActionVerified:z.literal(true).optional(),commerceCapacityVerified:z.literal(true).optional(),commerceActionCurrent:z.literal(true).optional()})).max(32),
 }).refine(v=>(v.revision==="NONE"?v.models.length===0:v.models.at(-1)?.version===v.revision)&&
  (!v.canRegister||v.models.length<32)&&new Set(v.models.map(m=>m.model)).size===v.models.length&&
  (!v.commerceActionTestOnly||v.commerceActionTestEnabled)&&
- v.models.every(model=>(!v.commerceActionTestOnly||!model.ready)&&(v.commerceActionTestEnabled||!model.commerceActionVerified)&&(!model.commerceCapacityVerified||model.commerceActionVerified)));
+ v.models.every(model=>(!v.commerceActionTestOnly||!model.ready)&&(v.commerceActionTestEnabled||!model.commerceActionVerified)&&(!model.commerceCapacityVerified||model.commerceActionVerified)&&(!model.commerceActionCurrent||model.commerceCapacityVerified)));
 export type EnterpriseTextProvider=z.infer<typeof textProvider>;
 const inventoryModels=z.array(z.strictObject({model:enterpriseBailianModelID,abilities:modelAbilities})).min(1).max(32)
  .refine(rows=>new Set(rows.map(row=>row.model)).size===rows.length);

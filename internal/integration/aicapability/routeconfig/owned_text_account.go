@@ -187,6 +187,7 @@ type OwnedTextModel struct {
 	Ready                    bool     `json:"ready"`
 	Abilities                []string `json:"abilities,omitempty"`
 	CommerceActionVerified   bool     `json:"commerceActionVerified,omitempty"`
+	CommerceActionCurrent    bool     `json:"commerceActionCurrent,omitempty"`
 	CommerceCapacityVerified bool     `json:"commerceCapacityVerified,omitempty"`
 }
 type OwnedTextProvider struct {
@@ -234,6 +235,7 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 				// certified capacity. No existing media/ordinary test is opened.
 				model.CommerceActionVerified = q.BoundEvidenceVersion != ""
 				model.CommerceCapacityVerified = q.Ready && q.CommerceConfiguration != nil
+				model.CommerceActionCurrent = model.CommerceCapacityVerified && q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2
 				if model.CommerceActionVerified && !legacy {
 					model.Abilities = []string{"text"}
 				}

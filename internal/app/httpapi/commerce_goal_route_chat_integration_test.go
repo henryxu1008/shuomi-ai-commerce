@@ -59,6 +59,9 @@ type goalChatRead struct {
 	Messages          []struct {
 		ID           string
 		Usage        *commerceUsageView `json:"commerceGoalUsage"`
-		CommerceGoal *struct{ Text string }
+		CommerceGoal *struct {
+			Text           string
+			OwnPreparation *ownIntakeView
+		}
 	}
 }

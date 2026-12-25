@@ -111,19 +111,23 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	if !ok || !documents.CommerceExecutionDocumentsCurrent(e) {
 		return q, "", errors.Join(ErrNeedsConfiguration, ErrCommerceDocumentsRefresh)
 	}
+	protocol, ok := ai.CommerceProtocolForSchema(ai.CommerceEvidenceSchema(e.SchemaVersion))
+	if !ok {
+		return q, "", ErrNeedsConfiguration
+	}
 	output := min(int64(512), e.Capacity.OutputTokens)
 	input := min(int64(8192), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)
 	endpoint := sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))
 	p := ai.ModelProfile{
 		OwnedCommerceAction: ai.OwnedCommerceActionEvidence{
-			Capacity: e.Capacity, ReceiptProof: e.ReceiptProof, RegisteredModel: e.Model, ModelVersion: e.ModelVersion,
+			SchemaVersion: e.SchemaVersion, Capacity: e.Capacity, ReceiptProof: e.ReceiptProof, RegisteredModel: e.Model, ModelVersion: e.ModelVersion,
 			CredentialRevision: e.CredentialRevision, RegistrationRevision: e.RegistrationRevision,
 			PriceMaxInput: e.PriceMaxInput, InputMicros: e.InputMicros, OutputMicros: e.OutputMicros, CachedMicros: e.CachedMicros,
 		},
 		ClientName: q.Reference.ID, ConnectionID: e.ConnectionID, ProviderID: "openai",
 		AdapterKind: "openai-responses", ModelID: e.Capacity.Snapshot, EndpointIdentityDigest: hex.EncodeToString(endpoint[:]),
 		CredentialVersion: e.CredentialReference, RoutingPolicyVersion: rev, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy,
-		PromptVersion: ai.CommerceDecisionPrompt, OutputSchemaVersion: ai.CommerceDecisionSchema, UsageMappingVersion: "openai-text-v1",
+		PromptVersion: protocol.Prompt, OutputSchemaVersion: protocol.Schema, UsageMappingVersion: "openai-text-v1",
 		BillingMode: ai.ModelUsageOnly, MaximumPromptTokens: input, MaximumCompletionTokens: output,
 		MaximumInputBytes: int(input), MaximumOutputBytes: 16 << 10, DeadlineBound: 30 * time.Second,
 	}

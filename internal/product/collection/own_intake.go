@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 type OwnIntakeImage struct {
@@ -73,6 +74,30 @@ func (s *Service) PrepareOwnIntake(ctx context.Context, key string, input Mutati
 			return "", ErrInvalid
 		}
 		delete(required, image.URL)
+	}
+	return hash, nil
+}
+
+// PrepareOwnTextIntake uses the original create digest and authoritative
+// product envelope, restricted to a text-only own product and at most one SKU.
+// It never reads media or writes a business object.
+func (s *Service) PrepareOwnTextIntake(ctx context.Context, key string, input Mutation) (string, error) {
+	scope, err := s.authorize(ctx, PermissionManage)
+	if err != nil {
+		return "", err
+	}
+	hash, err := ownIntakeDigest(scope, key, input)
+	if err != nil {
+		return "", err
+	}
+	p := input.Product
+	if input.BatchID != "" || len(p.Images) != 0 || len(p.Variants) > 1 || p.DescriptionFormat != "" {
+		return "", ErrInvalid
+	}
+	for _, v := range p.Variants {
+		if strings.TrimSpace(v.SKU) == "" || len(v.Images) != 0 || v.Currency == "" || v.Packaging != nil {
+			return "", ErrInvalid
+		}
 	}
 	return hash, nil
 }

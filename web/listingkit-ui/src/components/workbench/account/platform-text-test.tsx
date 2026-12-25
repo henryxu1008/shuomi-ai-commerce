@@ -10,7 +10,7 @@ import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {textTestReply,type TextTestResult,type TestAbility} from "@/lib/contracts/platform-text-test";
 import {miniReasons,useStoredTestKey} from "./platform-fixed-mini-test";
 import css from "./platform-provider-detail.module.css";
-const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议"} as const;
+const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议","commerce-action-v2":"经营动作协议"} as const;
 
 const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
  ...miniReasons,
@@ -59,7 +59,7 @@ const priceNotice={
 function describe(result:TextTestResult){
  const mediaCauses={
   "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
-  probe_reply_unverified:result.ability==="commerce-action-v1"?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
+  probe_reply_unverified:(result.ability==="commerce-action-v1"||result.ability==="commerce-action-v2")?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
  };
  const cause=result.reason&&({...causes,...(result.ability?mediaCauses:{})})[result.reason];
  if(result.status==="unknown")return (cause??"")+pending;
