@@ -364,6 +364,14 @@ class IsolatedColdFX:
             require(isinstance(frame, dict) and frame.get("Installation") == expected
                     and frame.get("Task", {}).get("TickRun") == original_tick_run,
                     "Original isolated helper frame changed")
+            queue_evidence = copy.deepcopy(frame.get("QueueEvidence"))
+            frame = copy.deepcopy(frame)
+            if queue_evidence is not None:
+                require(isinstance(queue_evidence, dict) and
+                        locked.read_original_expired_fx_queue(original_tick_run, expected) == queue_evidence,
+                        "Original expired FX task evidence changed")
+                record["queueEvidenceSHA256"] = hashlib.sha256(json.dumps(queue_evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+                durable(receipt, record)
             # Private host adapter owns the verified isolated process/container
             # through exit (including timeout). A disconnected docker exec or
             # missing exit receipt must not count as the helper having stopped.
@@ -371,7 +379,9 @@ class IsolatedColdFX:
                 with locked.start_isolated_original_helper() as child:
                     def reverify():
                         locked.check_original_non_fx_prerequisites(expected)
-                        return locked.verify_isolated_original(original_tick_run) == expected
+                        return (locked.verify_isolated_original(original_tick_run) == expected and
+                                (queue_evidence is None or
+                                 locked.read_original_expired_fx_queue(original_tick_run, expected) == queue_evidence))
                     self._exchange(child, frame, reverify)
             finally:
                 # Launch is an operation with an unknown outcome if even

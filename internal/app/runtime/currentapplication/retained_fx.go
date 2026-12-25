@@ -13,7 +13,7 @@ import (
 // installation adapter. Never exposed through normal application flags/HTTP.
 // Its caller holds the release lock, a no-egress clone and the one-time claim;
 // the original config and pinned owner address must agree before any DB open.
-func RetainedFXOwner(ctx context.Context, cfg *Config, expectedAddress string, task fx.RetainedFXTask, deps Dependencies, revalidateAndClaim func(context.Context) error) (res error) {
+func RetainedFXOwner(ctx context.Context, cfg *Config, expectedAddress string, task fx.RetainedFXTask, evidence *fx.RetainedFXQueueEvidence, deps Dependencies, revalidateAndClaim func(context.Context) error) (res error) {
 	if ctx == nil || cfg == nil || revalidateAndClaim == nil || expectedAddress == "" || cfg.ProductAgent == nil || cfg.ModelRoutePricing == nil || cfg.ModelRoutePricing.Writer == nil || cfg.ModelRoutePricing.AutomaticFX == nil || deps.OpenProductAgent == nil || deps.OpenModelRouteWriter == nil || deps.DialDataServicesWorkflow == nil || deps.CloseDatabase == nil {
 		return errors.New("original FX owner configuration unavailable")
 	}
@@ -54,5 +54,5 @@ func RetainedFXOwner(ctx context.Context, cfg *Config, expectedAddress string, t
 	if err != nil || c == nil || closeOwner == nil {
 		return errors.New("original FX namespace unavailable")
 	}
-	return fx.RunIsolatedRetainedOwner(ctx, c, prices, task, revalidateAndClaim)
+	return fx.RunIsolatedRetainedOwner(ctx, c, prices, task, evidence, revalidateAndClaim)
 }
