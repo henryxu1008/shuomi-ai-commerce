@@ -240,3 +240,13 @@ func validStoredCommerceGrant(grant aicapability.InvocationTaskBudget, f aicapab
 	upper, err := f.OfficialTariff.ReserveTextMicropoints(f.MaximumPromptTokens, f.MaximumCompletionTokens)
 	return err == nil && upper <= grant.MaxMicropoints
 }
+
+// RetainsOwnedCommerceInvocation checks the original immutable usage-only
+// owner contract, not whether a provider response was received or may be sent.
+// The retained installation guard separately proves the matching stopped Run
+// and that there is no due settlement or competing pending invocation.
+func RetainsOwnedCommerceInvocation(f aicapability.InvocationRecord, privateGrant string) bool {
+	p, ok := decodeCommerceTaskPricing(invocationRow{Operation: string(f.Operation), OfficialTariffJSON: privateGrant})
+	return ok && f.BillingMode == aicapability.ModelUsageOnly && f.ValidCommerceGoalBinding() && p.Tariff == f.OfficialTariff &&
+		validStoredCommerceGrant(p.Budget, f) && validateOwnedUsage(f) == nil
+}

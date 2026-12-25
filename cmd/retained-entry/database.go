@@ -226,16 +226,7 @@ func (c trialConfig) checkDatabases(ctx context.Context, a appPolicy) error {
 	}
 
 	if err := c.ProductAgent.Database.check(ctx, a.Databases.ProductAgent, "product_agent_runtime", a.DatabasePort, func(tx pgx.Tx) error {
-		if a.RetainedInvocationsSHA256 != "" {
-			var preserved bool
-			if tx.QueryRow(ctx, retainedInvocationsQuery, a.RetainedInvocationsSHA256, a.Databases.ProductAgent).Scan(&preserved) == nil && preserved {
-				return nil
-			}
-		}
-		if err := requireVisible(ctx, tx, "SELECT NOT row_security_active('public.ai_invocations')", "model invocation"); err != nil {
-			return err
-		}
-		return noRows(ctx, tx, "model invocation", "SELECT count(*) FROM public.ai_invocations WHERE outcome='dispatched' OR settlement_due_at IS NOT NULL")
+		return checkModelInvocations(ctx, tx, a.Databases.ProductAgent, a.RetainedInvocationsSHA256)
 	}); err != nil {
 		return err
 	}
@@ -290,4 +281,4 @@ const retainedInvocationsQuery = `SELECT ( current_database()=$2 AND current_use
  AND encode(sha256(convert_to(string_agg(encode(sha256(convert_to(to_jsonb(a)::text,'UTF8')),'hex'),'' ORDER BY invocation_id),'UTF8')),'hex')=
  $1
 )
- FROM public.ai_invocations a WHERE outcome='dispatched' OR settlement_due_at IS NOT NULL`
+ FROM public.ai_invocations a WHERE (outcome='dispatched' OR settlement_due_at IS NOT NULL) AND NOT (invocation_id=ANY($3::text[]))`
