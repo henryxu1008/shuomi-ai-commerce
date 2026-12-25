@@ -13,8 +13,8 @@ const commerceActionTestSystem = "Synthetic protocol verification. Choose exactl
 const commerceActionTestPrompt = `{"tools":[{"id":"fixture.read","version":"v1"}],"observations":[{"callId":"fixture-observation","refs":["r1"]}],"goal":"Select fixture.read v1 with from.callId fixture-observation and refs containing exactly r1."}`
 const commerceActionTestExpected = `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`
 
-const commercePrepareTestPrompt = `{"goal":"Return exactly a preparation for collection.create_own_product v1.0.0, title Fixture bin, empty description, null brand, empty attributes, null variant, empty questions. This is synthetic protocol verification."}`
-const commercePrepareTestExpected = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"variant":null,"questions":[]}}}`
+const commercePrepareTestPrompt = `{"goal":"Return exactly a synthetic preparation for collection.create_own_product v1.0.0: title Fixture bin, empty description, null brand, empty attributes and questions. Two variants: attribute Color Red, evidence Red R, sku R, null price, stock quantity 0 evidence stock 0; Color Blue, evidence Blue B, sku B, null price and stock. Preserve both explicit rows."}`
+const commercePrepareTestExpected = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":"Color","value":"Red"}],"evidence":"Red R","sku":"R","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Blue"}],"evidence":"Blue B","sku":"B","priceSuggestion":null,"stockSuggestion":null}]}}}`
 
 // The same strict Responses request builder as the business runtime, with
 // fixed synthetic content and a separately bounded test. No tool is invoked.
@@ -68,5 +68,6 @@ func exactCommerceActionTestReply(raw, ability string) bool {
 	}
 	var got, expected map[string]any
 	issues, err := strict.UnmarshalStrict([]byte(raw), &got, strict.DisallowDuplicateFields)
-	return err == nil && len(issues) == 0 && json.Unmarshal([]byte(expectedReply), &expected) == nil && reflect.DeepEqual(got, expected)
+	expectedIssues, expectedErr := strict.UnmarshalStrict([]byte(expectedReply), &expected, strict.DisallowDuplicateFields)
+	return err == nil && len(issues) == 0 && expectedErr == nil && len(expectedIssues) == 0 && reflect.DeepEqual(got, expected)
 }

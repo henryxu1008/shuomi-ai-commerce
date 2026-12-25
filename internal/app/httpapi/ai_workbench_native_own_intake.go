@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -93,6 +94,51 @@ func (a *aiWorkbenchApplication) nativeOwnView(ctx context.Context, origin aiwor
 	return view, err
 }
 
+// Every suggested row receives a decision. Null explicitly removes a row;
+// a source ID binds that original row to exactly one final edited variant.
+// Additional final variants are user-added rows, never generated combinations.
+type nativeOwnRowDecision struct {
+	Index    *int            `json:"index"`
+	SourceID json.RawMessage `json:"sourceId"`
+}
+type nativeOwnConfirmationInput struct {
+	Command       json.RawMessage             `json:"command"`
+	Images        []collection.OwnIntakeImage `json:"images"`
+	SuggestedRows []nativeOwnRowDecision      `json:"suggestedRows"`
+}
+
+func normalizeNativeOwnRows(original int, variants []collection.OwnVariant, decisions []nativeOwnRowDecision) ([]nativeOwnRowDecision, bool) {
+	if decisions == nil || len(decisions) != original {
+		return nil, false
+	}
+	byID := map[string]bool{}
+	for _, v := range variants {
+		byID[v.SourceID] = true
+	}
+	seen := map[int]bool{}
+	normalized := make([]nativeOwnRowDecision, original)
+	for _, d := range decisions {
+		if d.Index == nil || *d.Index < 0 || *d.Index >= original || seen[*d.Index] || len(d.SourceID) == 0 {
+			return nil, false
+		}
+		i := *d.Index
+		seen[i] = true
+		var canonical json.RawMessage
+		if strings.TrimSpace(string(d.SourceID)) == "null" {
+			canonical = json.RawMessage("null")
+		} else {
+			var id string
+			if json.Unmarshal(d.SourceID, &id) != nil || id == "" || !byID[id] {
+				return nil, false
+			}
+			delete(byID, id)
+			canonical, _ = json.Marshal(id)
+		}
+		normalized[i] = nativeOwnRowDecision{Index: &i, SourceID: canonical}
+	}
+	return normalized, true
+}
+
 func (a *aiWorkbenchApplication) serveNativeOwnIntake(c *gin.Context, ctx context.Context, origin aiworkbench.PlanningCommand, notes string, conv aiworkbench.Conversation, action string) {
 	unavailable := func() { writeAIWorkbenchError(c, aiworkbench.ErrNotFound) }
 	if origin.FrozenScope == nil || conv.Archived || conv.BusinessScope == nil || origin.FrozenScope.Scope != *conv.BusinessScope ||
@@ -132,21 +178,22 @@ func (a *aiWorkbenchApplication) serveNativeOwnIntake(c *gin.Context, ctx contex
 		workbenchReply(c, http.StatusBadRequest, gin.H{"code": "INVALID_REQUEST", "commandAccepted": false})
 	}
 	key, err := workbenchKey(c)
-	var input struct {
-		Command              json.RawMessage             `json:"command"`
-		Images               []collection.OwnIntakeImage `json:"images"`
-		OmitSuggestedVariant bool                        `json:"omitSuggestedVariant,omitempty"`
-	}
+	var input nativeOwnConfirmationInput
 	if err != nil || workbenchJSONLimit(c, &input, workstore.MaxOwnIntakeBytes) != nil || len(input.Images) != 0 {
 		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 		return
 	}
 	cmd, err := collectionhttp.ParseMutation(input.Command)
-	if err != nil || cmd.Product == nil || (input.OmitSuggestedVariant && (len(draft.Rows) != 1 || len(cmd.Product.Variants) != 0)) ||
-		(!input.OmitSuggestedVariant && len(draft.Rows) == 1 && len(cmd.Product.Variants) != 1) {
+	if err != nil || cmd.Product == nil {
 		rejectInput()
 		return
 	}
+	decisions, ok := normalizeNativeOwnRows(len(draft.Rows), cmd.Product.Variants, input.SuggestedRows)
+	if !ok {
+		rejectInput()
+		return
+	}
+	input.SuggestedRows = decisions
 	digest, err := a.nativeOwnIntake.PrepareOwnTextIntake(ctx, key, cmd)
 	if err != nil {
 		if errors.Is(err, collection.ErrInvalid) {

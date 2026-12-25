@@ -26,21 +26,21 @@ type textVariant struct {
 	StockSuggestion *StockSuggestion `json:"stockSuggestion"`
 }
 type textArguments struct {
-	Title       string       `json:"title"`
-	Description string       `json:"description"`
-	Brand       *Fact        `json:"brand"`
-	Attributes  []textFact   `json:"attributes"`
-	Variant     *textVariant `json:"variant"`
-	Questions   []string     `json:"questions"`
+	Title       string        `json:"title"`
+	Description string        `json:"description"`
+	Brand       *Fact         `json:"brand"`
+	Attributes  []textFact    `json:"attributes"`
+	Variants    []textVariant `json:"variants"`
+	Questions   []string      `json:"questions"`
 }
 
 // DecodeTextPreparation converts the closed v2 wire into our existing
 // evidence-checked Candidate. Schema enforcement is also performed by the
-// governed model decoder. No image or second variant can enter this path.
+// governed model decoder. Only supplied rows may enter; no image inference.
 func DecodeTextPreparation(raw []byte, notes string) (Candidate, error) {
 	var in textArguments
 	errs, err := strict.UnmarshalStrict(raw, &in)
-	if err != nil || len(errs) != 0 {
+	if err != nil || len(errs) != 0 || in.Variants == nil {
 		return Candidate{}, ErrInvalid
 	}
 	c := Candidate{Title: in.Title, Description: in.Description, Brand: in.Brand, Questions: in.Questions}
@@ -53,7 +53,7 @@ func DecodeTextPreparation(raw []byte, notes string) (Candidate, error) {
 			c.Attributes[f.Name] = Fact{Value: f.Value, Evidence: f.Evidence}
 		}
 	}
-	if v := in.Variant; v != nil {
+	for _, v := range in.Variants {
 		row := Row{Attributes: make(map[string]string, len(v.Attributes)), Evidence: v.Evidence, SKU: v.SKU, PriceSuggestion: v.PriceSuggestion, StockSuggestion: v.StockSuggestion}
 		for _, a := range v.Attributes {
 			if _, dup := row.Attributes[a.Name]; dup {
@@ -61,17 +61,22 @@ func DecodeTextPreparation(raw []byte, notes string) (Candidate, error) {
 			}
 			row.Attributes[a.Name] = a.Value
 		}
-		c.Rows = []Row{row}
+		c.Rows = append(c.Rows, row)
 	}
-	if err := c.Validate(Input{Notes: notes}); err != nil {
+	if err := c.validate(Input{Notes: notes}, true); err != nil {
 		return Candidate{}, err
 	}
-	return c, nil
+	canonical, err := json.Marshal(c)
+	if err != nil {
+		return Candidate{}, ErrInvalid
+	}
+	// Enforce the same existing bounded persisted Candidate, without truncating.
+	return ReadTextPreparation(canonical, notes)
 }
 
 func ReadTextPreparation(raw []byte, notes string) (Candidate, error) {
-	c, err := Decode(raw, Input{Notes: notes})
-	if err != nil || len(c.Rows) > 1 {
+	c, err := decode(raw, Input{Notes: notes}, true)
+	if err != nil {
 		return Candidate{}, ErrInvalid
 	}
 	canonical, err := json.Marshal(c)

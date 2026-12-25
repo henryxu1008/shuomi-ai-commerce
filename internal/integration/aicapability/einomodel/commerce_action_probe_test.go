@@ -26,6 +26,11 @@ func TestCommerceProtocolProbeExactVersions(t *testing.T) {
 	}
 	require.True(t, exactCommerceActionTestReply(commerceActionTestExpected, ai.CommerceActionTestAbility))
 	require.True(t, exactCommerceActionTestReply(commercePrepareTestExpected, ai.CommerceActionTestAbilityV2))
+	const unpublishedSingle = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"variant":null,"questions":[]}}}`
+	require.False(t, exactCommerceActionTestReply(unpublishedSingle, ai.CommerceActionTestAbilityV2))
+	require.LessOrEqual(t, len(current.wire.body), 8192)
+	require.EqualValues(t, ai.CommerceActionTestOutput, current.wire.output)
+
 	require.False(t, exactCommerceActionTestReply(commerceActionTestExpected, ai.CommerceActionTestAbilityV2))
 	require.False(t, exactCommerceActionTestReply(commercePrepareTestExpected, ai.CommerceActionTestAbility))
 }

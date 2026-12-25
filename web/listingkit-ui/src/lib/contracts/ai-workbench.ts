@@ -31,11 +31,18 @@ export const ownIntakeBody = z.strictObject({
 // the server checks the actual native assistant preparation before saving.
 export const nativeOwnIntakeBody=z.strictObject({
  command:collectionCommandSchema.refine(command=>command.action==="create_product"&&!command.batchId&&command.product.images.length===0&&
- !command.product.descriptionFormat&&(command.product.variants?.length??0)<=1&&
+ !command.product.descriptionFormat&&
  (command.product.variants??[]).every(v=>!!v.sku.trim()&&!(v.images?.length)&&!v.packaging)),
  images:z.array(ownIntakeImage).length(0),
- omitSuggestedVariant:z.literal(true).optional(),
-}).refine(value=>!value.omitSuggestedVariant||!(value.command.action==="create_product"&&value.command.product.variants?.length));
+ suggestedRows:z.array(z.strictObject({index:z.number().int().min(0).max(255),sourceId:z.string().min(1).max(128).nullable()})).max(256),
+}).superRefine((value,ctx)=>{
+ if(value.command.action!=="create_product")return;
+ const ids=new Set((value.command.product.variants??[]).map(v=>v.sourceId)),seen=new Set<number>();
+ for(const decision of value.suggestedRows){
+  if(seen.has(decision.index)||decision.sourceId!==null&&!ids.delete(decision.sourceId))ctx.addIssue({code:"custom",path:["suggestedRows"],message:"原建议 SKU 与确认的规格无法一一对应"});
+  seen.add(decision.index);
+ }
+});
 export const ownIntakeSaveBody=z.union([ownIntakeBody,nativeOwnIntakeBody]);
 export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),locationHash:stockHash.optional(),product:ownIntakeBody.omit({draftRevision:true})});
 const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation,
@@ -75,7 +82,7 @@ const savedGallery=z.strictObject({conversationId:z.uuid(),messageId:z.uuid(),
  :g.shots.length===6).refine(g=>!(g.expansion&&g.storyboard));
 const savedScene=z.strictObject({gallery:savedGallery.optional(),manual:z.literal(true).optional(),home:z.strictObject({key:z.uuid(),image:imageSetTemplateSchema}).optional(),transferKey:z.uuid(),planKey:z.uuid(),confirmKey:z.uuid(),approvalKey:z.uuid(),value:z.string().min(1),image:ownIntakeImage.shape.url,publicationId:z.string().min(1),version:z.string().regex(/^[1-9][0-9]*$/)});
 export type SavedScene=z.infer<typeof savedScene>;
-const nativeCandidate=intakeResult.shape.candidate.unwrap().refine(c=>(c.rows?.length??0)<=1&&!(c.rows??[]).some(r=>r.image));
+const nativeCandidate=intakeResult.shape.candidate.unwrap().refine(c=>!(c.rows??[]).some(r=>r.image));
 const ownIntakeView = z.discriminatedUnion("state",[
   z.strictObject({state:z.literal("draft_unavailable"),messageId:id}),
   z.strictObject({state:z.literal("editing"),messageId:id,draft:draftView.optional(),preparation:nativeCandidate.optional()}),

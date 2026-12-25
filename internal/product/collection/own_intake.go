@@ -79,7 +79,7 @@ func (s *Service) PrepareOwnIntake(ctx context.Context, key string, input Mutati
 }
 
 // PrepareOwnTextIntake uses the original create digest and authoritative
-// product envelope, restricted to a text-only own product and at most one SKU.
+// product envelope, restricted to text-only, explicitly edited SKU combinations.
 // It never reads media or writes a business object.
 func (s *Service) PrepareOwnTextIntake(ctx context.Context, key string, input Mutation) (string, error) {
 	scope, err := s.authorize(ctx, PermissionManage)
@@ -91,13 +91,37 @@ func (s *Service) PrepareOwnTextIntake(ctx context.Context, key string, input Mu
 		return "", err
 	}
 	p := input.Product
-	if input.BatchID != "" || len(p.Images) != 0 || len(p.Variants) > 1 || p.DescriptionFormat != "" {
+	if input.BatchID != "" || len(p.Images) != 0 || p.DescriptionFormat != "" {
 		return "", ErrInvalid
 	}
+	// Only the native text confirmation requires complete, uniquely
+	// identified explicit combinations. Do not change legacy owner rules.
+	// Missing combinations are permitted: never expand the axes Cartesianly.
+	var axes map[string]string
+	skus, combinations := map[string]bool{}, map[string]bool{}
 	for _, v := range p.Variants {
-		if strings.TrimSpace(v.SKU) == "" || len(v.Images) != 0 || v.Currency == "" || v.Packaging != nil {
+		sku := strings.ToLower(strings.TrimSpace(v.SKU))
+		if sku == "" || skus[sku] || len(v.Images) != 0 || v.Currency == "" || v.Packaging != nil || (len(p.Variants) > 1 && len(v.Attributes) == 0) {
 			return "", ErrInvalid
 		}
+		skus[sku] = true
+		if axes == nil {
+			axes = v.Attributes
+		}
+		if len(v.Attributes) != len(axes) {
+			return "", ErrInvalid
+		}
+		for name, value := range v.Attributes {
+			_, known := axes[name]
+			if !known || strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) || strings.TrimSpace(value) == "" || value != strings.TrimSpace(value) {
+				return "", ErrInvalid
+			}
+		}
+		combination, _ := json.Marshal(v.Attributes)
+		if combinations[string(combination)] {
+			return "", ErrInvalid
+		}
+		combinations[string(combination)] = true
 	}
 	return hash, nil
 }

@@ -68,6 +68,10 @@ type StockSuggestion struct {
 }
 
 func Decode(raw []byte, in Input) (Candidate, error) {
+	return decode(raw, in, false)
+}
+
+func decode(raw []byte, in Input, nativePartial bool) (Candidate, error) {
 	var out Candidate
 	if len(raw) == 0 || len(raw) > 28<<10 || !utf8.Valid(raw) {
 		return Candidate{}, ValidationIssue{"candidate", "invalid_json"}
@@ -94,13 +98,17 @@ func Decode(raw []byte, in Input) (Candidate, error) {
 			return Candidate{}, ValidationIssue{fmt.Sprintf("rows[%d].stock", i), "invalid_value"}
 		}
 	}
-	if err := out.Validate(in); err != nil {
+	if err := out.validate(in, nativePartial); err != nil {
 		return Candidate{}, err
 	}
 	return out, nil
 }
 
 func (c Candidate) Validate(in Input) error {
+	return c.validate(in, false)
+}
+
+func (c Candidate) validate(in Input, nativePartial bool) error {
 	if !in.Valid() {
 		return ValidationIssue{"candidate", "invalid_value"}
 	}
@@ -135,23 +143,42 @@ func (c Candidate) Validate(in Input) error {
 			return ValidationIssue{"questions", "invalid_value"}
 		}
 	}
+	// Ordinary photo intake retains its historical exact combination rule.
+	// A native text draft may keep incomplete rows identified by explicit,
+	// unique SKUs until the user supplies missing specification values.
+	axes := map[string]bool{}
+	if nativePartial {
+		for _, r := range c.Rows {
+			for k := range r.Attributes {
+				axes[k] = true
+			}
+		}
+	}
 	combinations, skus := map[string]bool{}, map[string]bool{}
+	identified := map[string]bool{}
 	for i, row := range c.Rows {
 		if err := row.validate(in, i); err != nil {
 			return err
 		}
 		key, _ := json.Marshal(row.Attributes)
-		if len(c.Rows) > 1 && len(row.Attributes) == 0 {
+		sku := row.SKU
+		if nativePartial {
+			sku = strings.TrimSpace(sku)
+		}
+		explicitSKU := sku != ""
+		incomplete := nativePartial && (len(row.Attributes) == 0 || len(row.Attributes) < len(axes))
+		if len(c.Rows) > 1 && len(row.Attributes) == 0 && !(incomplete && explicitSKU) {
 			return ValidationIssue{fmt.Sprintf("rows[%d].attributes", i), "invalid_value"}
 		}
-		if combinations[string(key)] {
+		if combinations[string(key)] && !(incomplete && explicitSKU && identified[string(key)]) {
 			return ValidationIssue{fmt.Sprintf("rows[%d].attributes", i), "duplicate_variant"}
 		}
-		if row.SKU != "" && skus[strings.ToLower(row.SKU)] {
+		if explicitSKU && skus[strings.ToLower(sku)] {
 			return ValidationIssue{fmt.Sprintf("rows[%d].sku", i), "duplicate_sku"}
 		}
 		combinations[string(key)] = true
-		skus[strings.ToLower(row.SKU)] = true
+		identified[string(key)] = explicitSKU
+		skus[strings.ToLower(sku)] = true
 	}
 	return nil
 }

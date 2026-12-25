@@ -10,16 +10,29 @@ const sample=established.samples[0],view=sample.conversation,conv=view.conversat
 const {ID:id,Scope:{ActorID:actor,OrganizationID:org}}=conv;
 const member="member-B-admin",upstream=sample.path,api=upstream.replace("/api/v1","/api"),assistant=view.messages[1];
 const intakePath=upstream+"/own-product-intakes/"+assistant.ID;
-const prompt="Add my own Fixture desk tray SKU X1, 0 in stock.";
+const singlePrompt="Add my own Fixture desk tray SKU X1, 0 in stock.";
 const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Fixture strict v2",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:1,textOnly:true};
-const preparation={title:"Fixture desk tray",rows:[{attributes:{},evidence:"SKU X1",sku:"X1",stockSuggestion:{quantity:0,evidence:"0 in stock"}}],questions:["Price and currency?"]};
-const draft={state:"editing",messageId:assistant.ID,preparation};
+const singlePreparation={title:"Fixture desk tray",rows:[{attributes:{},evidence:"SKU X1",sku:"X1",stockSuggestion:{quantity:0,evidence:"0 in stock"}}],questions:["Price and currency?"]};
 const saved={state:"saved",messageId:assistant.ID,itemId:"03000000-1111-4111-8111-000000000001",title:"Fixture desk tray"};
 const pending={state:"native_pending",messageId:assistant.ID};
 
-for(const {width,unknown,omit} of [{width:1440,unknown:false,omit:false},{width:390,unknown:false,omit:false},{width:390,unknown:true,omit:false},{width:390,unknown:false,omit:true}]){
- test("native own preparation "+width+(unknown?" unknown ACK":omit?" explicit no SKU":" confirmed"),async({page,context,baseURL},info)=>{
+const multiPreparation={title:"Fixture desk tray",rows:[
+ {attributes:{Color:"Black",Size:"M"},evidence:"Black M SKU BM USD 10 stock 0",sku:"BM",priceSuggestion:{amount:10,currency:"USD",evidence:"USD 10"},stockSuggestion:{quantity:0,evidence:"stock 0"}},
+ {attributes:{Color:"Black",Size:"L"},evidence:"Black L SKU BL CNY 20",sku:"BL",priceSuggestion:{amount:20,currency:"CNY",evidence:"CNY 20"}},
+ {attributes:{Color:"White",Size:"M"},evidence:"White M SKU WM EUR 12 stock 3",sku:"WM",priceSuggestion:{amount:12,currency:"EUR",evidence:"EUR 12"},stockSuggestion:{quantity:3,evidence:"stock 3"}},
+],questions:[]};
+const partialPreparation={title:"Fixture desk tray",rows:[
+ {attributes:{},evidence:"SKU BM",sku:"BM"},{attributes:{},evidence:"SKU WM",sku:"WM"}
+],questions:["Specify color and prices"]};
+for(const {width,mode} of [
+ {width:1440,mode:"single"},{width:390,mode:"single"},{width:390,mode:"unknown"},{width:390,mode:"omit"},
+ {width:1440,mode:"multi"},{width:390,mode:"multi"},{width:390,mode:"edit"},{width:390,mode:"partial"}
+]){
+ test("native own preparation "+width+" "+mode,async({page,context,baseURL},info)=>{
   test.setTimeout(100000);
+  const unknown=mode==="unknown",omit=mode==="omit",multi=mode==="multi"||mode==="edit",partial=mode==="partial";
+  const prompt=multi?"Add my own desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3.":partial?"Add my own desk tray SKU BM and SKU WM.":singlePrompt;
+  const preparation=multi?multiPreparation:partial?partialPreparation:singlePreparation,draft={state:"editing",messageId:assistant.ID,preparation};
   const origin=baseURL!,messages:unknown[]=[],saves:unknown[]=[],unexpected:string[]=[];
   let accepted=false,receipt:unknown=draft,reads=0;
   const json=(res:ServerResponse,status:number,body:unknown)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(body))};
@@ -59,28 +72,73 @@ for(const {width,unknown,omit} of [{width:1440,unknown:false,omit:false},{width:
    const confirm=box.getByRole("button",{name:"确认保存"});
    await expect(confirm).toBeEnabled({timeout:20000});
    await expect(box.getByLabel("商品名称")).toHaveValue("Fixture desk tray");
-   await expect(box.getByLabel("SKU",{exact:true})).toHaveValue("X1");
-   await expect(box.getByLabel("币种",{exact:true})).toHaveValue("");
-   await expect(box.getByLabel("价格",{exact:true})).toHaveValue("");
-   await expect(box.getByLabel("库存（未知留空）")).toHaveValue("0");
+   const row=(n:number)=>box.getByRole("group",{name:`SKU ${n}`,exact:true});
+   const sku=(n:number)=>row(n).getByLabel("SKU",{exact:true});
+   if(multi){
+    await expect(sku(1)).toHaveValue("BM");await expect(sku(2)).toHaveValue("BL");await expect(sku(3)).toHaveValue("WM");
+    await expect(row(1).getByLabel("Color",{exact:true})).toHaveValue("Black");await expect(row(1).getByLabel("Size",{exact:true})).toHaveValue("M");
+    await expect(row(2).getByLabel("Color",{exact:true})).toHaveValue("Black");await expect(row(2).getByLabel("Size",{exact:true})).toHaveValue("L");
+    await expect(row(3).getByLabel("Color",{exact:true})).toHaveValue("White");await expect(row(3).getByLabel("Size",{exact:true})).toHaveValue("M");
+    await expect(row(1).getByLabel("库存（未知留空）")).toHaveValue("0");
+    await expect(row(2).getByLabel("库存（未知留空）")).toHaveValue("");
+    await expect(row(4)).toHaveCount(0);
+   }else if(partial){
+    await expect(sku(1)).toHaveValue("BM");await expect(sku(2)).toHaveValue("WM");
+    await expect(row(1).getByLabel("币种",{exact:true})).toHaveValue("");
+   }else{
+    await expect(box.getByLabel("SKU",{exact:true})).toHaveValue("X1");
+    await expect(box.getByLabel("币种",{exact:true})).toHaveValue("");
+    await expect(box.getByLabel("价格",{exact:true})).toHaveValue("");
+    await expect(box.getByLabel("库存（未知留空）")).toHaveValue("0");
+   }
    expect(messages).toEqual([{content:prompt,plainReply:"chat-plain-reply-v2",commerceGoalRouteRevision:offer.routeRevision}]);
    expect(saves).toEqual([]);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-   await box.screenshot({path:info.outputPath("native-own-"+width+".png")});
+   await box.screenshot({path:info.outputPath("native-own-"+mode+"-"+width+".png")});
    if(omit){
     await box.getByRole("button",{name:"暂不添加 SKU"}).click();
     await expect(box.getByText("仅保存商品资料，不添加 SKU。")).toBeVisible();
     await expect(box.getByLabel("SKU",{exact:true})).toHaveCount(0);
-    expect(saves).toHaveLength(0);
-   }else{
+   }else if(mode==="edit"){
+    await row(2).getByRole("button",{name:"移除 SKU 2"}).click();
+    await expect(sku(2)).toHaveValue("WM");
+    await box.getByRole("button",{name:"添加 SKU",exact:true}).click();
+    await expect(row(3).getByLabel("Color",{exact:true})).toHaveValue("");
+    await expect(row(3).getByLabel("Size",{exact:true})).toHaveValue("");
+    await row(3).getByLabel("Color",{exact:true}).fill("Green");await row(3).getByLabel("Size",{exact:true}).fill("M");
+    await sku(3).fill("GM");await row(3).getByLabel("币种",{exact:true}).fill("USD");await row(3).getByLabel("价格",{exact:true}).fill("13");
+   }else if(partial){
+    await box.getByRole("button",{name:"添加规格",exact:true}).click();
+    await box.getByLabel("规格名称 1",{exact:true}).fill("Color");
+    await row(1).getByLabel("Color",{exact:true}).fill("Black");await row(2).getByLabel("Color",{exact:true}).fill("White");
+    await row(1).getByLabel("币种",{exact:true}).fill("USD");await row(2).getByLabel("币种",{exact:true}).fill("EUR");
+    await row(1).getByLabel("价格",{exact:true}).fill("10");await row(2).getByLabel("价格",{exact:true}).fill("12");
+   }else if(!multi){
     await box.getByLabel("币种",{exact:true}).fill("USD");await box.getByLabel("价格",{exact:true}).fill("0");
    }
+   expect(saves).toHaveLength(0);
    await confirm.click();
    await expect.poll(()=>saves.length).toBe(1);
+   const payload=saves[0] as {command:{product:{title:string;variants?:{sourceId:string;sku:string;attributes:Record<string,string>;currency:string;price:number;stock?:number}[]}},suggestedRows:{index:number;sourceId:string|null}[]};
+   const variants=payload.command.product.variants??[];
    if(omit){
-    expect(saves[0]).toMatchObject({command:{action:"create_product",product:{title:"Fixture desk tray",images:[]}},images:[],omitSuggestedVariant:true});
-    expect((saves[0] as {command:{product:{variants?:unknown[]}}}).command.product.variants??[]).toEqual([]);
-   }else expect(saves[0]).toMatchObject({command:{action:"create_product",product:{title:"Fixture desk tray",variants:[{sku:"X1",currency:"USD",price:0,stock:0}],images:[]}},images:[]});
+    expect(variants).toEqual([]);expect(payload.suggestedRows).toEqual([{index:0,sourceId:null}]);
+   }else if(mode==="edit"){
+    expect(variants.map(v=>[v.sku,v.attributes,v.currency,v.price,v.stock])).toEqual([
+     ["BM",{Color:"Black",Size:"M"},"USD",10,0],["WM",{Color:"White",Size:"M"},"EUR",12,3],["GM",{Color:"Green",Size:"M"},"USD",13,undefined]]);
+    expect(payload.suggestedRows).toEqual([{index:0,sourceId:variants[0].sourceId},{index:1,sourceId:null},{index:2,sourceId:variants[1].sourceId}]);
+   }else if(multi){
+    expect(variants.map(v=>[v.sku,v.attributes,v.currency,v.price,v.stock])).toEqual([
+     ["BM",{Color:"Black",Size:"M"},"USD",10,0],["BL",{Color:"Black",Size:"L"},"CNY",20,undefined],["WM",{Color:"White",Size:"M"},"EUR",12,3]]);
+    expect(payload.suggestedRows).toEqual(variants.map((v,index)=>({index,sourceId:v.sourceId})));
+   }else if(partial){
+    expect(variants.map(v=>[v.sku,v.attributes,v.currency,v.price,v.stock])).toEqual([
+     ["BM",{Color:"Black"},"USD",10,undefined],["WM",{Color:"White"},"EUR",12,undefined]]);
+    expect(payload.suggestedRows).toEqual(variants.map((v,index)=>({index,sourceId:v.sourceId})));
+   }else{
+    expect(variants).toMatchObject([{sku:"X1",currency:"USD",price:0,stock:0}]);
+    expect(payload.suggestedRows).toEqual([{index:0,sourceId:variants[0].sourceId}]);
+   }
    await page.reload();
    if(unknown){
     await expect(box.getByRole("button",{name:"查看保存状态"})).toBeVisible();
