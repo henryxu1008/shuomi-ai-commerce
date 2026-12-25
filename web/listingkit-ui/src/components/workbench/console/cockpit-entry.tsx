@@ -10,5 +10,5 @@ export function CockpitEntry() {
     return <ConsoleState kind="loading" title="正在读取工作台..." />;
   }
   const scope = context.user && context.permissions.some(permission => /^workbench\.cockpit\.(goals|stores|alerts|advice)\.read$/.test(permission)) ? { userId: context.user.id, organizationId: context.effectiveOrganization.id } : undefined;
-  return <CockpitOverview key={JSON.stringify([scope, context.permissions])} scope={scope} permissions={context.permissions} enabled={context.operationsCockpitAvailable} observationHistoryReadOnly={context.storeObservationsHistoryReadOnly} />;
+  return <CockpitOverview key={JSON.stringify([scope, context.permissions, context.storeObservationsHistoryReadOnly === true])} scope={scope} permissions={context.permissions} enabled={context.operationsCockpitAvailable} observationHistoryReadOnly={context.storeObservationsHistoryReadOnly} />;
 }

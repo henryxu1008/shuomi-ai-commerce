@@ -124,3 +124,20 @@ it("shows the administrator inventory without offering registration or fetching 
  expect(screen.queryByRole("button",{name:"登记并核实"})).not.toBeInTheDocument();
  expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it("does not use a prior full catalog cache to restore registration", async () => {
+  state.context.browserKernelCatalogOnly=true;
+  const client=new QueryClient({defaultOptions:{queries:{staleTime:Infinity}}});
+  clients.push(client);
+  const summary={releaseId:id,version:payload.version,os:payload.os,arch:payload.arch,minClientVersion:payload.minClientVersion,maxClientVersionExclusive:payload.maxClientVersionExclusive,recommended:false};
+  client.setQueryData(["kernel-admin","admin",{os:"windows",arch:"amd64",clientVersion:"1.8.0"},""],{releases:[{...summary,version:"9.9.9"}],nextCursor:""});
+  const fetch=vi.fn().mockResolvedValue(Response.json({catalogOnly:true,releases:[summary],nextCursor:""}));
+  vi.stubGlobal("fetch",fetch);
+  render(<QueryClientProvider client={client}><KernelReleasesPage expectedUserId="admin"/></QueryClientProvider>);
+  expect(screen.queryByRole("link",{name:"登记内核"})).not.toBeInTheDocument();
+  expect(screen.queryByText("9.9.9")).not.toBeInTheDocument();
+  expect(await screen.findByText(/发行目录仅供管理员只读查看/)).toBeVisible();
+  expect(screen.getByText(payload.version)).toBeVisible();
+  expect(screen.queryByRole("link",{name:"登记内核"})).not.toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

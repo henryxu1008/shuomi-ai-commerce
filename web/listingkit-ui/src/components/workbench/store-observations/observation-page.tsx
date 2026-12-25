@@ -99,7 +99,8 @@ export function ObservationPage({ kind }: { kind: ObservationKind }) {
   }
   return (
     <ScopedPage
-      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}`}
+      key={`${org}:${user}:${kind}:${initialStore}:${initialStatus}:${context.storeObservationsHistoryReadOnly === true}`}
+      historyContext={context.storeObservationsHistoryReadOnly === true}
       initialStore={initialStore}
       initialStatus={initialStatus}
       kind={kind}
@@ -114,17 +115,19 @@ function ScopedPage({
   kind,
   scope,
   permissions,
+  historyContext,
 }: {
   initialStore:string;
   initialStatus: string;
   kind: ObservationKind;
   scope: ObservationScope;
   permissions: string[];
+  historyContext: boolean;
 }) {
   const queryClient = useQueryClient();
   const prefix = useMemo(
-    () => ["store-observations", scope.organizationId, scope.userId, kind],
-    [scope.organizationId, scope.userId, kind],
+    () => [historyContext ? "store-observations-history" : "store-observations", scope.organizationId, scope.userId, kind],
+    [scope.organizationId, scope.userId, kind, historyContext],
   );
   const lifetime = useRef(new AbortController());
   const [store, setStore] = useState(initialStore),
@@ -176,9 +179,9 @@ function ScopedPage({
       ),
     retry: false,
   });
-  const historyReadOnly = caps.data?.historyReadOnly === true;
-  const shopifyOrders = kind === "orders" && caps.data?.shopifyOrders === true;
-  const amazonOrders = kind === "orders" && caps.data?.amazonOrders === true;
+  const historyReadOnly = historyContext || caps.data?.historyReadOnly === true;
+  const shopifyOrders = !historyReadOnly && kind === "orders" && caps.data?.shopifyOrders === true;
+  const amazonOrders = !historyReadOnly && kind === "orders" && caps.data?.amazonOrders === true;
   const orderPlatform =
     amazonOrders && platform === "amazon" ? "amazon" :
     shopifyOrders && platform === "shopify" ? "shopify" : "shein";
@@ -256,7 +259,7 @@ function ScopedPage({
       void queryClient.invalidateQueries({ queryKey: [...prefix, "list"] });
     },
     onError: () => {
-      if (!lifetime.current.signal.aborted) void command.refetch();
+      if (!historyReadOnly && !lifetime.current.signal.aborted) void command.refetch();
     },
   });
   const ensure = useMutation({
@@ -275,7 +278,7 @@ function ScopedPage({
     },
     retry: false,
   });
-  const receipt = inaccessibleReceipt(command.error) ? undefined : command.data;
+  const receipt = historyReadOnly || inaccessibleReceipt(command.error) ? undefined : command.data;
   const isActive = receipt?.syncs.some((s) => !terminal(s)) ?? false;
   const canDiscardIntent =
     intent !== null &&
@@ -299,7 +302,7 @@ function ScopedPage({
     queryClient.removeQueries({ queryKey: commandKey, exact: true });
   };
   const begin = () => {
-    if (!caps.data?.canSync || intent && !receipt) return;
+    if (historyReadOnly || !caps.data?.canSync || intent && !receipt) return;
     if (isActive || singleStoreOrder && !store) return;
     if(platform&&!stores.data?.some(s=>s.platform===platform)) return;
     const captured: Intent = {
@@ -324,7 +327,7 @@ function ScopedPage({
   const names = new Map(stores.data?.map((s) => [s.id, s.name]));
   const data = list.data;
   const canStart =
-    caps.data?.canSync === true &&
+    !historyReadOnly && caps.data?.canSync === true &&
     hydrated &&
     !sync.isPending &&
     !isActive &&
@@ -424,7 +427,7 @@ function ScopedPage({
         <Card role="region" aria-labelledby="store-products-sync" className={styles.productSync}>
           <div>
             <h2 id="store-products-sync">{!caps.data || historyReadOnly ? "选择店铺" : "选择店铺与同步商品"}</h2>
-            <p>{caps.data?.canSync ? "页面显示已保存的记录。手动同步时会核对各店的授权和服务状态。" : "页面显示已保存的商品记录。"}</p>
+            <p>{!historyReadOnly && caps.data?.canSync ? "页面显示已保存的记录。手动同步时会核对各店的授权和服务状态。" : "页面显示已保存的商品记录。"}</p>
           </div>
           <div className={styles.productSyncControls}>
             {storePicker}
