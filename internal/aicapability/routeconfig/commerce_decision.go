@@ -156,7 +156,10 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		CredentialVersion: e.CredentialReference, RoutingPolicyVersion: rev, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy,
 		PromptVersion: protocol.Prompt, OutputSchemaVersion: protocol.Schema, UsageMappingVersion: "openai-text-v1",
 		BillingMode: ai.ModelUsageOnly, MaximumPromptTokens: input, MaximumCompletionTokens: output,
-		MaximumInputBytes: int(input), MaximumOutputBytes: 16 << 10, DeadlineBound: 30 * time.Second,
+		MaximumInputBytes: int(input), MaximumOutputBytes: 16 << 10,
+		// The original Run/caller context always wins if shorter; this is the
+		// existing generic transport ceiling, not a new per-round time grant.
+		DeadlineBound: 2 * time.Minute,
 	}
 	if !p.CountedCommerceAction() || p.Validate() != nil {
 		return q, "", ErrNeedsConfiguration

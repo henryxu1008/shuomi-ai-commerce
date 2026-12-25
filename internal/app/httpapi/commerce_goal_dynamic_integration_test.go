@@ -357,6 +357,7 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 				defer wireMu.Unlock()
 				switch r.URL.Path {
 				case "/v1/responses/input_tokens":
+					require.NotContains(t, wire, "stream")
 					counts.Add(1)
 					lastCount = wire
 					w.Header().Set("Content-Type", "application/json")
@@ -372,6 +373,8 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 					}
 					fmt.Fprint(w, `{"object":"response.input_tokens","input_tokens":24}`)
 				case "/v1/responses":
+					require.Equal(t, "true", string(wire["stream"]))
+					require.Equal(t, "text/event-stream", r.Header.Get("Accept"))
 					creates.Add(1)
 					for k, v := range lastCount {
 						require.JSONEq(t, string(v), string(wire[k]))

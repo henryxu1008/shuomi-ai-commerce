@@ -637,7 +637,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	if usageOnly {
 		usageMapping = p.UsageMappingVersion
 	}
-	guardCfg := GuardConfig{commerceSchema: commerceWireSchema(input), registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
+	guardCfg := GuardConfig{countedCommerceStream: countedCommerceStream(p), commerceSchema: commerceWireSchema(input), registeredResponsesReasoning: p.RegisteredResponsesReasoning, operation: input.Operation, decisionFormat: input.DecisionFormat, Logger: logger, Adapter: AdapterKind(p.AdapterKind), Endpoint: route.Endpoint, ModelID: p.ModelID, estimatedSettlement: estimated, directSettlement: direct,
 		ResponseModelID: p.OfficialTariff.Model, ThinkingMode: p.ThinkingMode,
 		approvedResponseWireDigest: route.ApprovedResponseWireDigest,
 		ProviderID:                 p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion, ProductPlanning: p.UsesProductPlanning(), ProjectSellingPoints: p.ProjectSellingPointsOperation(), BillingUsageVersion: usageMapping, UsageOnly: usageOnly,
@@ -891,7 +891,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		}
 		route = live
 	}
-	componentConfig := ComponentConfig{commerceSchema: commerceWireSchema(input), commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision, Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
+	componentConfig := ComponentConfig{countedCommerceStream: guardCfg.countedCommerceStream, commerceSchema: commerceWireSchema(input), commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision, Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
 		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}

@@ -20,12 +20,22 @@ func readOfficialPlainResponsesStream(ctx context.Context, src io.Reader, cfg Gu
 	if ctx.Err() != nil || cfg.MaximumResponseBytes <= 0 {
 		return nil, ErrOutcomeUnknown
 	}
+	state := miniResponsesStream{cfg: cfg, seq: -1}
+	return readResponsesEventStream(ctx, src, plainProviderStreamLimit, plainProviderMaxEventBytes, func(name string, data []byte) ([]byte, bool) {
+		ok := state.consume(ctx, name, data, preview)
+		return state.terminal, ok
+	})
+}
+
+// Shared Responses SSE framing. Only a consumer that validates a correlated
+// terminal response may return it. A truncated stream has no terminal receipt.
+func readResponsesEventStream(ctx context.Context, src io.Reader, totalLimit int64, frameLimit int, consume func(string, []byte) ([]byte, bool)) ([]byte, error) {
 	// SSE repeats content in the lifecycle frames. Bound both total wire bytes
 	// and the response returned to the caller, just as for the old stream reader.
-	input := &io.LimitedReader{R: src, N: plainProviderStreamLimit + 1}
+	input := &io.LimitedReader{R: src, N: totalLimit + 1}
 	lines := bufio.NewScanner(input)
-	lines.Buffer(make([]byte, 4096), plainProviderMaxEventBytes)
-	state := miniResponsesStream{cfg: cfg, seq: -1}
+	lines.Buffer(make([]byte, 4096), frameLimit)
+	var terminal []byte
 	var name string
 	var data []byte
 	var done bool
@@ -51,7 +61,7 @@ func readOfficialPlainResponsesStream(ctx context.Context, src io.Reader, cfg Gu
 				}
 				name = string(val)
 			case "data":
-				if len(data)+len(val)+1 > plainProviderMaxEventBytes {
+				if len(data)+len(val)+1 > frameLimit {
 					return nil, ErrOutcomeUnknown
 				}
 				if data != nil {
@@ -66,21 +76,25 @@ func readOfficialPlainResponsesStream(ctx context.Context, src io.Reader, cfg Gu
 		if data == nil && name == "" {
 			continue
 		}
-		if state.terminal != nil {
+		if terminal != nil {
 			if done || name != "" || !bytes.Equal(data, []byte("[DONE]")) {
 				return nil, ErrOutcomeUnknown
 			}
 			done = true
-		} else if !state.consume(ctx, name, data, preview) {
-			return nil, ErrOutcomeUnknown
+		} else {
+			var ok bool
+			terminal, ok = consume(name, data)
+			if !ok {
+				return nil, ErrOutcomeUnknown
+			}
 		}
 		name = ""
 		data = nil
 	}
-	if ctx.Err() != nil || lines.Err() != nil || input.N <= 0 || name != "" || data != nil || state.terminal == nil {
+	if ctx.Err() != nil || lines.Err() != nil || input.N <= 0 || name != "" || data != nil || terminal == nil {
 		return nil, ErrOutcomeUnknown
 	}
-	return state.terminal, nil
+	return terminal, nil
 }
 
 func miniResponsesStartOK(tier, apiError, incompleteDetails json.RawMessage) bool {

@@ -1,6 +1,7 @@
 package einomodel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,7 +25,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-known-overrun", "adaptive-count-exceeded", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -62,6 +64,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				Operation: ai.OperationCommerceGoalDecision, System: "strict action specification", Prompt: "current user approved synthetic text", Profile: *p, CommerceTaskBudget: &ai.InvocationTaskBudget{Qualification: strings.Repeat("b", 64)}}
 			if strings.HasPrefix(name, "adaptive-") {
 				p.MaximumCompletionTokens = 2048
+				p.DeadlineBound = 2 * time.Minute
 				p.CommerceExecutionVersion = ai.CommerceExecutionCountedStreamV1
 				in.Profile = *p
 				in.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1, TokensRemaining: 9000, ModelCallsRemaining: 2}
@@ -89,13 +92,21 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				live.policy.Profile.OwnedCommerceAction.CredentialRevision++
 			}
 			countCalls, createCalls := 0, 0
+			var callDeadline time.Time
+			var cancelCall context.CancelFunc
 			var counted map[string]json.RawMessage
 			revoked := false
 			ledger := &commerceDirectLedger{test: t, scenario: name}
 			if name == "claim-denied" {
 				ledger.scenario = "task-cap"
 			}
-			const answer = `{"action":{"kind":"interrupt","reason":"need more evidence"}}`
+			answer := `{"action":{"kind":"interrupt","reason":"need more evidence"}}`
+			generationTokens := 12
+			if name == "adaptive-long" {
+				answer = fmt.Sprintf(`{"action":{"kind":"propose","text":%q,"sources":[]}}`, strings.Repeat("Use the current facts to compare reliable options. ", 50))
+				generationTokens = 700
+				require.Greater(t, len(answer), 512)
+			}
 			responseAnswer := answer
 			if name == "oversize-action" || name == "profile-action-limit" {
 				responseAnswer = fmt.Sprintf(`{"action":{"kind":"interrupt","reason":%q}}`, strings.Repeat("x", p.MaximumOutputBytes+1))
@@ -125,6 +136,12 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							return nil, errors.New("lost count acknowledgement")
 						case "invalid-count":
 							body = `{"object":"response.input_tokens","input_tokens":24,"input_tokens":32}`
+						case "adaptive-deadline-count":
+							d, ok := req.Context().Deadline()
+							require.True(t, ok)
+							require.Equal(t, callDeadline, d, "shorter caller deadline wins over the route and Count timeouts")
+							<-req.Context().Done()
+							return nil, req.Context().Err()
 						case "adaptive-count-exceeded":
 							body = fmt.Sprintf(`{"object":"response.input_tokens","input_tokens":%d}`, quote.EffectiveBudget.BillableInputTokens+1)
 						case "over-limit":
@@ -137,13 +154,19 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						createCalls++
 						require.Equal(t, 1, countCalls)
 						require.JSONEq(t, fmt.Sprint(quote.EffectiveBudget.OutputTokens), string(wire["max_output_tokens"]))
+						if in.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 {
+							require.Equal(t, "true", string(wire["stream"]))
+							require.Equal(t, "text/event-stream", req.Header.Get("Accept"))
+						} else {
+							require.NotContains(t, wire, "stream")
+						}
 						for k, v := range counted {
 							require.JSONEq(t, string(v), string(wire[k]), k)
 						}
 						if name == "unknown-create" {
 							return nil, errors.New("lost create acknowledgement")
 						}
-						body = fmt.Sprintf(`{"id":"resp_synthetic","object":"response","status":"completed","model":%q,"service_tier":"default","tools":[],"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":44}}`, snapshot, responseAnswer)
+						body = fmt.Sprintf(`{"id":"resp_synthetic","object":"response","status":"completed","model":%q,"service_tier":"default","tools":[],"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":%d,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":%d}}`, snapshot, responseAnswer, generationTokens, generationTokens+32)
 						if name == "adaptive-known-overrun" {
 							body = strings.Replace(body, `"output_tokens":12,`, fmt.Sprintf(`"output_tokens":%d,`, quote.EffectiveBudget.OutputTokens+1), 1)
 							body = strings.Replace(body, `"total_tokens":44`, fmt.Sprintf(`"total_tokens":%d`, quote.EffectiveBudget.OutputTokens+33), 1)
@@ -191,6 +214,30 @@ func testCountedCommerceAction(t *testing.T, version string) {
 					default:
 						t.Fatalf("unexpected endpoint %s", req.URL.Path)
 					}
+					if req.URL.Path == "/v1/responses" && in.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 && name != "adaptive-stream-nonstream" {
+						var frames bytes.Buffer
+						err := responsewire.WriteMiniPlainFixtureStream(&frames, []byte(body))
+						require.NoError(t, err)
+						stream := frames.String()
+						switch name {
+						case "adaptive-stream-cancel":
+							cancelCall()
+						case "adaptive-stream-truncated":
+							stream = stream[:strings.Index(stream, "event: response.completed")]
+						case "adaptive-stream-wrong-id":
+							pos := strings.Index(stream, "event: response.completed")
+							stream = stream[:pos] + strings.ReplaceAll(stream[pos:], "resp_synthetic", "resp_other")
+						case "adaptive-stream-duplicate-usage":
+							pos := strings.Index(stream, "event: response.completed")
+							stream = stream[:pos] + strings.Replace(stream[pos:], `"input_tokens":32`, `"input_tokens":32,"input_tokens":33`, 1)
+						case "adaptive-stream-tool":
+							stream = strings.Replace(stream, `"type":"message"`, `"type":"function_call"`, 1)
+						case "adaptive-stream-incomplete":
+							pos := strings.Index(stream, "event: response.completed")
+							stream = stream[:pos] + strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(stream[pos:], "response.completed", "response.incomplete"), `"status":"completed"`, `"status":"incomplete"`), `"object":"response"`, `"incomplete_details":{"reason":"max_output_tokens"},"object":"response"`)
+						}
+						return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(stream))}, nil
+					}
 					return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 				})}
 			if name == "metadata-unavailable" {
@@ -198,7 +245,13 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			}
 			validations := 0
 			one := func() (TextOutput, error) {
-				return exec.GenerateWithGates(t.Context(), in, quote, func(s string) error {
+				callCtx := t.Context()
+				if name == "adaptive-deadline-count" || name == "adaptive-stream-cancel" {
+					callCtx, cancelCall = context.WithTimeout(t.Context(), time.Second)
+					defer cancelCall()
+					callDeadline, _ = callCtx.Deadline()
+				}
+				return exec.GenerateWithGates(callCtx, in, quote, func(s string) error {
 					validations++
 					require.Equal(t, answer, s)
 					return nil
@@ -228,10 +281,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
 				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
-			case "unknown-count", "invalid-count", "unknown-create", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
+			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
-				if name == "unknown-create" || strings.Contains(name, "envelope") {
+				if name == "unknown-create" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls)
 				} else {
 					require.Zero(t, createCalls)
@@ -243,10 +296,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, reads, reader.reads+reader.owned, "replay cannot open credential")
 				require.Equal(t, 1, countCalls)
 				require.Zero(t, validations, "unknown wrapper never reaches action validation")
-				if name == "unknown-create" || strings.Contains(name, "envelope") {
+				if name == "unknown-create" || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls, "unknown create is never resent")
 				}
-			case "oversize-action", "profile-action-limit", "envelope-token-overrun", "adaptive-known-overrun":
+			case "oversize-action", "profile-action-limit", "envelope-token-overrun", "adaptive-known-overrun", "adaptive-stream-incomplete":
 				require.ErrorIs(t, err, ErrObservedInvalidSettled)
 				require.Equal(t, 1, countCalls)
 				require.Equal(t, 1, createCalls)
@@ -275,7 +328,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, 1, countCalls)
 				require.Equal(t, 1, createCalls)
 				require.Len(t, ledger.records, 2)
-				require.Equal(t, 44, out.Usage.TotalTokens, "count is not added to actual generation usage")
+				require.Equal(t, generationTokens+32, out.Usage.TotalTokens, "count is not added to actual generation usage")
 				require.Equal(t, ai.ModelUsageOnly, ledger.records[1].BillingMode)
 				require.Empty(t, ledger.records[1].SettlementVersion)
 				require.Equal(t, quote.EffectiveBudget.BillableInputTokens, ledger.records[0].MaximumPromptTokens)
@@ -290,4 +343,34 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			require.False(t, ledger.reserved)
 		})
 	}
+}
+
+// The new transport flag is in the exact SDK Create digest before Count. It is
+// never applied by the transport to a previously approved nonstream wire.
+func TestCountedCommerceStreamFlagIsPartOfFrozenCreate(t *testing.T) {
+	protocol, ok := ai.CommerceProtocolForSchema(ai.CommerceDecisionSchemaV2)
+	require.True(t, ok)
+	cfg := GuardConfig{operation: ai.OperationCommerceGoalDecision, commerceSchema: protocol.Schema, Adapter: AdapterOpenAIResponses,
+		ModelID: "fixture-snapshot", ResponseModelID: "fixture-snapshot", AdapterPolicyVersion: ai.PlatformOpenAITextPolicy, MaximumOutputTokens: 2048, MaximumRequestBytes: 16000, countedCommerceStream: true}
+	params := responsesTextRequest(ComponentConfig{commerceDecision: true, commerceSchema: protocol.Schema, Adapter: cfg.Adapter, ModelID: cfg.ModelID, AdapterPolicyVersion: cfg.AdapterPolicyVersion, MaximumOutputTokens: cfg.MaximumOutputTokens, countedCommerceStream: true}, "synthetic system", "synthetic input")
+	raw, err := params.MarshalJSON()
+	require.NoError(t, err)
+	projected, err := projectCommerceActionCount(raw, cfg)
+	require.NoError(t, err)
+	require.Equal(t, wireSHA(raw), projected.CreateSHA)
+	var count map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(projected.Body, &count))
+	require.Len(t, count, 4)
+	require.NotContains(t, count, "stream")
+	require.Contains(t, string(raw), `"stream":true`)
+	for _, bad := range []string{strings.Replace(string(raw), `"stream":true,`, "", 1), strings.Replace(string(raw), `"stream":true`, `"stream":false`, 1), strings.Replace(string(raw), `"stream":true`, `"stream":null`, 1), strings.Replace(string(raw), `"stream":true`, `"stream":true,"stream":true`, 1)} {
+		require.NotEqual(t, string(raw), bad)
+		require.False(t, validResponsesTextWire([]byte(bad), cfg))
+		_, err = projectCommerceActionCount([]byte(bad), cfg)
+		require.Error(t, err)
+	}
+	cfg.countedCommerceStream = false
+	require.False(t, validResponsesTextWire(raw, cfg))
+	_, err = projectCommerceActionCount(raw, cfg)
+	require.Error(t, err)
 }

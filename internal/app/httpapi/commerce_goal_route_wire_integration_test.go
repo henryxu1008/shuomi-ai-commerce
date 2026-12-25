@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/stretchr/testify/require"
 )
 
@@ -82,7 +83,8 @@ type goalInputWire struct {
 	Instructions      string `json:"instructions"`
 	ServiceTier       string `json:"service_tier"`
 	Store, Background *bool
-	MaxTokens         int `json:"max_output_tokens"`
+	MaxTokens         int   `json:"max_output_tokens"`
+	Stream            *bool `json:"stream"`
 	Text              struct {
 		Format struct {
 			Type   string
@@ -95,6 +97,13 @@ type goalInputWire struct {
 
 func goalWireReply(w http.ResponseWriter, n int, model, action string) {
 	goalWireUsageReply(w, n, model, action, 80, 14)
+}
+func goalWireStreamReply(t *testing.T, w http.ResponseWriter, n int, model, action string) {
+	t.Helper()
+	complete := httptest.NewRecorder()
+	goalWireReply(complete, n, model, action)
+	w.Header().Set("Content-Type", "text/event-stream")
+	require.NoError(t, responsewire.WriteMiniPlainFixtureStream(w, complete.Body.Bytes()))
 }
 func goalWireUsageReply(w http.ResponseWriter, n int, model, action string, input, output int) {
 	encoded, _ := json.Marshal(action)
@@ -121,6 +130,7 @@ func requireGoalEnvelope(t *testing.T, g *goalWire, model string, n int) {
 		require.NotNil(t, v.Background)
 		require.False(t, *v.Background)
 		require.Positive(t, v.MaxTokens)
+		require.Nil(t, v.Stream)
 		require.Empty(t, v.Tools)
 	}
 }
@@ -167,5 +177,9 @@ func chooseFromLocalObservation(t *testing.T, w http.ResponseWriter, n int, body
 		w.WriteHeader(400)
 		return
 	}
-	goalWireReply(w, n, wire.Model, action)
+	if wire.Stream != nil && *wire.Stream {
+		goalWireStreamReply(t, w, n, wire.Model, action)
+	} else {
+		goalWireReply(w, n, wire.Model, action)
+	}
 }

@@ -23,10 +23,11 @@ func projectCommerceActionCount(raw []byte, cfg GuardConfig) (OpenAISolCountWire
 		Background   *bool           `json:"background"`
 		MaxOutput    int             `json:"max_output_tokens"`
 		ServiceTier  string          `json:"service_tier"`
+		Stream       json.RawMessage `json:"stream"`
 	}
 	if !decodeClosedSingleImageJSON(raw, &create) || create.Model != cfg.ModelID ||
 		create.Store == nil || *create.Store || create.Background == nil || *create.Background ||
-		create.MaxOutput != cfg.MaximumOutputTokens || create.ServiceTier != "default" {
+		create.MaxOutput != cfg.MaximumOutputTokens || create.ServiceTier != "default" || !matchesCountedStreamFlag(create.Stream, cfg.countedCommerceStream) {
 		return OpenAISolCountWire{}, ErrInvalid
 	}
 	body, err := json.Marshal(struct {
