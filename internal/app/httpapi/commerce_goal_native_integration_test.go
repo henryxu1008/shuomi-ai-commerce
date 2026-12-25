@@ -915,8 +915,12 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				// A long natural answer is never an own-product preparation or Shopify draft source.
 				ordinary := base + "/own-product-intakes/" + firstReply
 				for _, route := range []struct{ method, path string }{{"GET", ordinary}, {"POST", ordinary}, {"POST", ordinary + "/shopify-preview"}} {
-					code, out := call(route.method, route.path, "admin", "B", "member-B-admin", uuid.NewString(), `{}`)
-					require.Equal(t, 404, code, string(out))
+					key, body := "", ""
+					if route.method == "POST" {
+						key, body = uuid.NewString(), `{}`
+					}
+					code, out := call(route.method, route.path, "admin", "B", "member-B-admin", key, body)
+					require.Equal(t, 404, code, "%s %s: %s", route.method, route.path, string(out))
 				}
 				require.Equal(t, beforeOwn, countOwn())
 				for _, foreign := range [][3]string{{"admin", "A", "member-A-admin"}, {"admin", "B", "wrong-member"}} {
