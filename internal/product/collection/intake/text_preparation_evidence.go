@@ -364,6 +364,20 @@ func compactNativeIdentity(row Row, quote string, group []Row) bool {
 	}) < 0
 }
 
+// A compact quote alone is not enough to assert numbers: the model might
+// omit a negation, range or alternative elsewhere in the same statement.
+// Only a complete independently delimited statement can supply numbers.
+func completeNativeDeclaration(notes, quote string) bool {
+	for _, segment := range strings.FieldsFunc(notes, func(r rune) bool {
+		return r == '\r' || r == '\n' || r == ';' || r == '；'
+	}) {
+		if strings.TrimSpace(segment) == strings.TrimSpace(quote) {
+			return true
+		}
+	}
+	return false
+}
+
 func normalizeNativeTextFacts(c Candidate, in Input) (Candidate, error) {
 	if !in.Valid() || len(c.Rows) > 256 {
 		return Candidate{}, ErrInvalid
@@ -397,10 +411,11 @@ func normalizeNativeTextFacts(c Candidate, in Input) (Candidate, error) {
 		}
 		// Shared quote values need an explicit assignment per variant. Their
 		// source remains visible; the user can fill each row in the same card.
-		if !compact || len(group) > 1 || !nativePriceFact(row, moneySpans) {
+		complete := completeNativeDeclaration(in.Notes, row.Evidence)
+		if !compact || !complete || len(group) > 1 || !nativePriceFact(row, moneySpans) {
 			row.PriceSuggestion = nil
 		}
-		if !compact || len(group) > 1 || !nativeStockFact(row, stockSpans) {
+		if !compact || !complete || len(group) > 1 || !nativeStockFact(row, stockSpans) {
 			row.StockSuggestion = nil
 		}
 		c.Rows[i] = row

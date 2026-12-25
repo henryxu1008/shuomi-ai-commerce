@@ -293,3 +293,47 @@ func TestNativeTextExplicitPluralAxisLabelPreservesNumericGroup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, canonical, encoded)
 }
+
+func TestNativeTextNumericSuggestionsRequireCompleteOriginalStatement(t *testing.T) {
+	for _, trial := range []struct{ notes, quote, evidence string }{
+		{"SKU A USD 10-20", "SKU A USD 10", "USD 10"},
+		{"SKU A USD 10 or USD20", "SKU A USD 10", "USD 10"},
+		{"not USD 10 SKU A", "USD 10 SKU A", "USD 10"},
+		{"SKU A USD 10, or USD 20", "SKU A USD 10", "USD 10"},
+		{"SKU A 1,000 USD", "000 USD", "000 USD"},
+	} {
+		row := textVariant{Attributes: []textAttribute{}, Evidence: trial.quote, SKU: "A",
+			PriceSuggestion: &PriceSuggestion{Amount: new(10.0), Currency: "USD", Evidence: trial.evidence}}
+		// The quote containing only a currency fragment cannot even establish
+		// the SKU; the other cropped statements can retain their SKU.
+		if trial.quote == "000 USD" {
+			_, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), trial.notes)
+			require.Error(t, err)
+			continue
+		}
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), trial.notes)
+		require.NoError(t, err, trial.notes)
+		require.Equal(t, "A", got.Rows[0].SKU)
+		require.Nil(t, got.Rows[0].PriceSuggestion, trial.notes)
+		canonical, err := json.Marshal(got)
+		require.NoError(t, err)
+		_, err = ReadTextPreparation(canonical, trial.notes)
+		require.NoError(t, err)
+	}
+	row := textVariant{Attributes: []textAttribute{}, Evidence: "SKU A USD 10 stock 0", SKU: "A",
+		PriceSuggestion: &PriceSuggestion{Amount: new(10.0), Currency: "USD", Evidence: "USD 10"},
+		StockSuggestion: &StockSuggestion{Quantity: new(int64(0)), Evidence: "stock 0"}}
+	for _, notes := range []string{row.Evidence, "Prepare this product;\t" + row.Evidence + " \nOther text", "Prepare this product\r\n" + row.Evidence + "；", "First;  " + row.Evidence + "  ;Last"} {
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), notes)
+		require.NoError(t, err, notes)
+		require.NotNil(t, got.Rows[0].PriceSuggestion, notes)
+		require.NotNil(t, got.Rows[0].StockSuggestion, notes)
+		require.EqualValues(t, 0, *got.Rows[0].StockSuggestion.Quantity)
+	}
+	for _, notes := range []string{"No final values, " + row.Evidence, row.Evidence + "-5", row.Evidence + " or stock 3"} {
+		got, err := DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), notes)
+		require.NoError(t, err, notes)
+		require.Nil(t, got.Rows[0].PriceSuggestion, notes)
+		require.Nil(t, got.Rows[0].StockSuggestion, notes)
+	}
+}

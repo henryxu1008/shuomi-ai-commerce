@@ -188,7 +188,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote atomic.Bool
+			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
@@ -245,6 +245,9 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					}
 					if ownWideQuote.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM and White L SKU WL price not EUR 20 stock 8","sku":"BM","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}}],"questions":[]}}}`
+					}
+					if ownCroppedQuote.Load() {
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU A USD 10","sku":"A","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":null}],"questions":[]}}}`
 					}
 					goalWireReply(w, int(create.Load()), body.Model, action)
 				default:
@@ -793,7 +796,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				ownPrepare.Store(true)
 				prepared := readView("?prepare=send")
 				require.NotNil(t, prepared.Offer)
-				text := "native test question - add my own Fixture own desk tray SKU X1, 0 in stock."
+				text := "native test question - add my own Fixture own desk tray; SKU X1, 0 in stock"
 				body, _ := json.Marshal(map[string]string{"content": text, "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": prepared.Offer.RouteRevision})
 				code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
 				require.NoError(t, err)
@@ -1094,7 +1097,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NoError(t, f.owner.Where("tenant_id=? AND product_key=? AND publication_id=? AND version=1", "B", unknownDetail.Item.Source.ProductKey, unknownDetail.Item.Source.PublicationID).Take(&snapshot).Error)
 				require.NotContains(t, string(snapshot.SnapshotJSON), `"own_stock_declared":true`)
 				// Three literal combinations, never the fourth Cartesian row.
-				multiNotes := "native test question - add my own Fixture desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3."
+				multiNotes := "native test question - add my own Fixture desk tray; Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3"
 				partialNotes := "native test question - add my own Fixture desk tray SKU BM and SKU WM."
 				newCard := func(notes string, multi, partial bool) (string, []byte) {
 					t.Helper()
@@ -1282,7 +1285,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				// price or inventory declaration. Actual native readback
 				// keeps the row identity, leaves those two fields unknown.
 				ownCrossFacts.Store(true)
-				crossPath, crossView := newCard("native test question - add my own tray. Black M SKU BM USD 10 stock 0; White L SKU WL EUR 20 stock 8.", false, false)
+				crossPath, crossView := newCard("native test question - add my own tray; Black M SKU BM USD 10 stock 0; White L SKU WL EUR 20 stock 8", false, false)
 				ownCrossFacts.Store(false)
 				var crossDraft ownIntakeView
 				require.NoError(t, json.Unmarshal(crossView, &crossDraft))
@@ -1330,8 +1333,17 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.Equal(t, map[string]string{"Color": "", "Size": ""}, wideDraft.Preparation.Rows[0].Attributes)
 				require.Nil(t, wideDraft.Preparation.Rows[0].PriceSuggestion)
 				require.Nil(t, wideDraft.Preparation.Rows[0].StockSuggestion)
+				// A narrow model quote cannot drop the original range suffix.
+				ownCroppedQuote.Store(true)
+				croppedPath, croppedView := newCard("native test question - add my own tray; SKU A USD 10-20", false, false)
+				ownCroppedQuote.Store(false)
+				var croppedDraft ownIntakeView
+				require.NoError(t, json.Unmarshal(croppedView, &croppedDraft))
+				require.Len(t, croppedDraft.Preparation.Rows, 1)
+				require.Equal(t, "A", croppedDraft.Preparation.Rows[0].SKU)
+				require.Nil(t, croppedDraft.Preparation.Rows[0].PriceSuggestion)
 				stableCalls := create.Load()
-				for _, candidatePath := range []string{groupPath, widePath} {
+				for _, candidatePath := range []string{groupPath, widePath, croppedPath} {
 					code, _ := call("GET", candidatePath, "admin", "B", "member-B-admin", "", "")
 					require.Equal(t, 200, code)
 				}
@@ -1393,8 +1405,8 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					}
 					require.Equal(t, stableCount, countOwn())
 				}
-				require.EqualValues(t, 18, count.Load())
-				require.EqualValues(t, 18, create.Load())
+				require.EqualValues(t, 19, count.Load())
+				require.EqualValues(t, 19, create.Load())
 				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
 				require.NoError(t, e)
