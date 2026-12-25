@@ -62,6 +62,8 @@ class IsolatedFixture:
         self.stdin = io.BytesIO()
         self.stdout = io.BytesIO(json.dumps(challenge).encode() + b"\n" + response)
         yield self
+        if self.fault == "lost container exit":
+            raise RuntimeError("container exit unknown")
 
     def wait(self, timeout):
         self.call("exitcode")
@@ -80,7 +82,7 @@ class IsolatedFixture:
 
 class ColdFX(unittest.TestCase):
     def test_one_shot_fails_closed(self):
-        for fault in ("ok", "failed old gate", "foreign", "lost launch", "changed proof", "invalid nonce", "lost reply", "bad exit", "exit unknown", "late work"):
+        for fault in ("ok", "failed old gate", "foreign", "lost launch", "changed proof", "invalid nonce", "lost reply", "bad exit", "lost container exit", "exit unknown", "late work"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as root:
                 host = IsolatedFixture(Path(root), fault)
                 op = IsolatedColdFX(host)
@@ -90,6 +92,11 @@ class ColdFX(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         op.run(host.run_id)
+                if "start" in host.calls:
+                    self.assertEqual(host.calls.count("stop"), 1)
+                    self.assertGreater(host.calls.index("stop"), host.calls.index("start"))
+                    if fault != "ok" and fault != "late work":
+                        self.assertNotIn("full idle", host.calls)
                 path = Path(root) / "cold-fx" / host.run_id / "attempt.json"
                 if fault == "failed old gate":
                     self.assertFalse(path.exists())

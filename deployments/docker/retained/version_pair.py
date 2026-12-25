@@ -367,12 +367,19 @@ class IsolatedColdFX:
             # Private host adapter owns the verified isolated process/container
             # through exit (including timeout). A disconnected docker exec or
             # missing exit receipt must not count as the helper having stopped.
-            with locked.start_isolated_original_helper() as child:
-                def reverify():
-                    locked.check_original_non_fx_prerequisites(expected)
-                    return locked.verify_isolated_original(original_tick_run) == expected
-                self._exchange(child, frame, reverify)
-            locked.require_helper_exited_and_exclusive(original_tick_run, expected)
+            try:
+                with locked.start_isolated_original_helper() as child:
+                    def reverify():
+                        locked.check_original_non_fx_prerequisites(expected)
+                        return locked.verify_isolated_original(original_tick_run) == expected
+                    self._exchange(child, frame, reverify)
+            finally:
+                # Launch is an operation with an unknown outcome if even
+                # __enter__/__exit__ or the CLI acknowledgement fails. Check
+                # the real helper under the same lock, including these cases.
+                # If its identity/exit is unknown, the adapter must keep this
+                # isolated installation quarantined; never arm normal startup.
+                locked.require_helper_exited_and_exclusive(original_tick_run, expected)
             # Full original SQL/Temporal gates after the process exits; never
             # substitute the narrow worker's acknowledgement for idle.
             locked.check_original_full_idle(expected)
