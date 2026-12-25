@@ -43,6 +43,7 @@ type frozenOriginalFX struct {
 	Installation, ConfigSHA256, HelperSHA256 string
 	Address                                  string
 	Task                                     fx.RetainedFXTask
+	QueueEvidence                            *fx.RetainedFXQueueEvidence
 }
 type fxApproval struct{ Installation, Nonce string }
 
@@ -148,7 +149,7 @@ func isolatedEntry(args []string) error {
 		}, CloseDatabase: db.Close,
 	}
 	approved := false
-	e = currentapplication.RetainedFXOwner(ctx, cfg, f.Address, f.Task, deps, func(ctx context.Context) error {
+	e = currentapplication.RetainedFXOwner(ctx, cfg, f.Address, f.Task, f.QueueEvidence, deps, func(ctx context.Context) error {
 		if approved || checkFrozen(f, args[1]) != nil {
 			return errIsolatedFX
 		}

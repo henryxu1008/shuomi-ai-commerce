@@ -81,7 +81,7 @@ func TestRetainedQueueRequiresBothOriginalRunsAndExclusiveAdmission(t *testing.T
 				f.schedule.Schedule.State.Paused = true
 			}
 			task := RetainedFXTask{fixtureNS, fixtureTickID, fixtureTickRun, fixtureCoordRun, pin}
-			err := task.isolatedQueues(context.Background(), queuesFixture{f, failure}, true)
+			err := task.isolatedQueues(context.Background(), queuesFixture{f, failure}, true, nil)
 			if (failure == "") != (err == nil) {
 				t.Fatalf("%v", err)
 			}

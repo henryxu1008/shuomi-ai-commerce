@@ -103,7 +103,7 @@ func RetainedFXFailureStage(err error) string {
 	return retainedFXUnclassified.code()
 }
 
-func (t RetainedFXTask) isolatedQueues(ctx context.Context, c retainedFXReader, before bool) error {
+func (t RetainedFXTask) isolatedQueues(ctx context.Context, c retainedFXReader, before bool, evidence *RetainedFXQueueEvidence) error {
 	schedules, e := c.ListSchedules(ctx, &svc.ListSchedulesRequest{Namespace: t.Namespace, MaximumPageSize: 2})
 	if e != nil || len(schedules.GetNextPageToken()) != 0 || len(schedules.GetSchedules()) != 1 || schedules.GetSchedules()[0].GetScheduleId() != ScheduleID {
 		return ErrControlUnknown
@@ -167,7 +167,16 @@ func (t RetainedFXTask) isolatedQueues(ctx context.Context, c retainedFXReader, 
 				max = 2
 			}
 		}
-		if count := q.GetStats().GetApproximateBacklogCount(); count != max {
+		count := q.GetStats().GetApproximateBacklogCount()
+		if before && kind == enums.TASK_QUEUE_TYPE_WORKFLOW && evidence != nil {
+			// An explicit original expired-task receipt must still match the
+			// live three-row queue. Never silently fall back on stale evidence.
+			if max != 2 || count != 3 || !evidence.matches(ctx, c, t) {
+				return ErrControlUnknown
+			}
+			max = count
+		}
+		if count != max {
 			return ErrControlUnknown
 		}
 		for _, stat := range q.GetStatsByPriorityKey() {
@@ -293,7 +302,7 @@ func (r retainedExecution) run(ctx context.Context) error {
 // ownership in revalidateAndClaim, which may not be a mere poller test. The
 // outer adapter verifies process exit and runs the full original idle check
 // before certifying success. There is deliberately no ordinary startup flag.
-func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.PlatformPricesService, task RetainedFXTask, revalidateAndClaim func(context.Context) error) error {
+func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.PlatformPricesService, task RetainedFXTask, evidence *RetainedFXQueueEvidence, revalidateAndClaim func(context.Context) error) error {
 	if ctx == nil || c == nil || prices == nil || prices.Repository == nil || task.Namespace == "" || task.TickID == "" || task.TickRun == "" || task.CoordinatorRun == "" || revalidateAndClaim == nil {
 		return ErrControlUnknown
 	}
@@ -309,7 +318,7 @@ func RunIsolatedRetainedOwner(ctx context.Context, c client.Client, prices *d.Pl
 	}
 	api := c.WorkflowService()
 	r := retainedExecution{
-		isolated: func(ctx context.Context, before bool) error { return task.isolatedQueues(ctx, api, before) },
+		isolated: func(ctx context.Context, before bool) error { return task.isolatedQueues(ctx, api, before, evidence) },
 		original: func(ctx context.Context) (*RetainedTickObservation, error) {
 			return observeRetainedTick(ctx, api, task.Namespace, task.TickID, task.TickRun, task.CoordinatorRun, task.OriginalDueTimerEvent, func(i Intent) bool {
 				_, err := source.InspectPublication(ctx, source.ServiceOwner{Service: prices}, i.Day, i.Attempt, i.Input)

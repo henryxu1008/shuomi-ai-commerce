@@ -45,7 +45,14 @@ class IsolatedFixture:
             raise RuntimeError("failed original SQL/Temporal/OIDC prerequisite")
 
     def frozen_helper_frame(self, run, proof):
-        return {"Installation": proof, "Task": {"TickRun": run if self.fault != "foreign" else "other"}}
+        frame = {"Installation": proof, "Task": {"TickRun": run if self.fault != "foreign" else "other"}}
+        if self.fault in ("expired proof", "changed queue proof"):
+            frame["QueueEvidence"] = {"Rows": [{"Scheduled": 29}]}
+        return frame
+
+    def read_original_expired_fx_queue(self, run, proof):
+        self.call("queue proof")
+        return {"Rows": [{"Scheduled": 30 if self.fault == "changed queue proof" and self.calls.count("queue proof") == 2 else 29}]}
 
     @contextmanager
     def start_isolated_original_helper(self):
@@ -82,20 +89,24 @@ class IsolatedFixture:
 
 class ColdFX(unittest.TestCase):
     def test_one_shot_fails_closed(self):
-        for fault in ("ok", "failed old gate", "foreign", "lost launch", "changed proof", "invalid nonce", "lost reply", "bad exit", "lost container exit", "exit unknown", "late work"):
+        for fault in ("ok", "failed old gate", "foreign", "lost launch", "changed proof", "invalid nonce", "lost reply", "bad exit", "lost container exit", "exit unknown", "late work", "expired proof", "changed queue proof"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as root:
                 host = IsolatedFixture(Path(root), fault)
                 op = IsolatedColdFX(host)
-                if fault == "ok":
+                if fault in ("ok", "expired proof"):
                     self.assertEqual(op.run(host.run_id)["phase"], "isolated-verified")
-                    self.assertEqual(host.calls, ["proof", "pre", "proof", "start", "pre", "proof", "exitcode", "stop", "full idle"])
+                    if fault == "ok":
+                        self.assertEqual(host.calls, ["proof", "pre", "proof", "start", "pre", "proof", "exitcode", "stop", "full idle"])
+                    else:
+                        self.assertEqual(host.calls.count("queue proof"), 2)
+                        self.assertLess(host.calls.index("queue proof"), host.calls.index("start"))
                 else:
                     with self.assertRaises(RuntimeError):
                         op.run(host.run_id)
                 if "start" in host.calls:
                     self.assertEqual(host.calls.count("stop"), 1)
                     self.assertGreater(host.calls.index("stop"), host.calls.index("start"))
-                    if fault != "ok" and fault != "late work":
+                    if fault not in ("ok", "expired proof", "late work"):
                         self.assertNotIn("full idle", host.calls)
                 path = Path(root) / "cold-fx" / host.run_id / "attempt.json"
                 if fault == "failed old gate":
@@ -103,7 +114,7 @@ class ColdFX(unittest.TestCase):
                     self.assertNotIn("start", host.calls)
                 else:
                     state = json.loads(path.read_text())
-                    self.assertEqual(state["phase"], "isolated-verified" if fault == "ok" else "unknown")
+                    self.assertEqual(state["phase"], "isolated-verified" if fault in ("ok", "expired proof") else "unknown")
                     with self.assertRaises(FileExistsError):
                         op.run(host.run_id)
                     self.assertLessEqual(host.calls.count("start"), 1)
