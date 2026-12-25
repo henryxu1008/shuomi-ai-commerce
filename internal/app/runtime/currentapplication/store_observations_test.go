@@ -3,6 +3,7 @@ package currentapplication
 import (
 	"encoding/json"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"testing"
 )
 
@@ -60,4 +61,36 @@ func TestStoreObservationsPreparationRequiresExplicitProviderFreeMode(t *testing
 	c.StoreCenter.Enabled = true
 	c.Identity.TenantDirectoryToken = ""
 	require.Error(t, c.validateStoreObservations())
+}
+
+func TestObservationHistoryRequiresRetainedStoreAndNoWorker(t *testing.T) {
+	c := storeRuntimeConfig()
+	c.Identity.TenantDirectoryToken = "synthetic-service-token"
+	c.StoreCenter.Shopify = &ShopifyConfig{StartedInstallation: true}
+	c.StoreCenter.OperationsCockpit = true
+	require.NoError(t, json.Unmarshal([]byte(`{"temporalAddress":"","temporalNamespace":"","preparationOnly":false}`), &c.StoreCenter.Observations))
+	require.NoError(t, c.validateStoreObservations())
+	for _, change := range []func(*StoreCenterConfig){
+		func(s *StoreCenterConfig) { s.Shopify = nil },
+		func(s *StoreCenterConfig) { s.OperationsCockpit = false },
+		func(s *StoreCenterConfig) { s.Observations.TemporalAddress = "127.0.0.1:7233" },
+		func(s *StoreCenterConfig) { s.Observations.TemporalNamespace = "default" },
+		func(s *StoreCenterConfig) { s.Observations.PreparationOnly = true },
+		func(s *StoreCenterConfig) {
+			s.Observations = &StoreObservationsConfig{PreparationOnly: true, TemporalAddress: "127.0.0.1:7233", TemporalNamespace: "default"}
+		},
+	} {
+		copy := *c
+		store, observations := *c.StoreCenter, *c.StoreCenter.Observations
+		store.Observations = &observations
+		copy.StoreCenter = &store
+		change(&store)
+		require.Error(t, copy.validateStoreObservations())
+	}
+}
+
+func TestRemovedObservationFlagRemainsUnknown(t *testing.T) {
+	d := json.NewDecoder(strings.NewReader(`{"savedOnly":true}`))
+	d.DisallowUnknownFields()
+	require.Error(t, d.Decode(&StoreObservationsConfig{}))
 }

@@ -365,3 +365,41 @@ func TestAllStoreListBoundsQueuedWindowMetadataWithoutRewritingCheckpoints(t *te
 		})
 	}
 }
+
+func TestSavedListRequiresLocalBindingsAndRechecksBeforeReturning(t *testing.T) {
+	s, r, a, _ := serviceFixture()
+	s.Directory = serviceDirectory{r.sync.StoreID}
+	a.merchant = nil // Open would panic
+	r.sync.Status = "completed"
+	r.sync.Binding.ApplicationID = "current-application"
+	r.heads = []Sync{r.sync}
+	r.latest = []Sync{{StoreID: r.sync.StoreID, Status: "suspended", ErrorCode: "store_unavailable"}}
+	revoked := false
+	s.HistoryBinding = func(ctx context.Context, scope Scope, store string, k Kind, b Binding) (func(context.Context) error, error) {
+		if scope != r.sync.Owner || store != r.sync.StoreID || k != Products || b != r.sync.Binding {
+			return nil, ErrForbidden
+		}
+		return func(context.Context) error {
+			if revoked {
+				return ErrConflict
+			}
+			return nil
+		}, nil
+	}
+	q := Query{Kind: Products, Limit: 20}
+	got, err := s.List(context.Background(), r.sync.Owner, q)
+	require.NoError(t, err)
+	require.Equal(t, r.sync.ID, r.query.Sources[r.sync.StoreID])
+	require.Empty(t, got.Latest)
+	require.Len(t, got.Syncs, 1)
+	r.afterList = func() { revoked = true }
+	got, err = s.List(context.Background(), r.sync.Owner, q)
+	require.ErrorIs(t, err, ErrConflict)
+	require.Empty(t, got)
+	r.afterList = nil
+	r.heads[0].Binding.ApplicationID = "other"
+	got, err = s.List(context.Background(), r.sync.Owner, q)
+	require.NoError(t, err)
+	require.Empty(t, got.Syncs)
+	require.Empty(t, r.query.Sources)
+}

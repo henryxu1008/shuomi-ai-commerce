@@ -10,6 +10,14 @@ The initializer verifies its source/output digests, completed marker and serving
 
 Normal entries: `/workbench/store-products` and `/workbench/store-orders`. Current enterprise read permissions still apply. Their capabilities report `runtimeReady=true`, `providerConfigured=false`, `available=false`, `canSync=false` once the real worker is started. No product/order/statistic/sync command read or write is admitted. Store catalog/Cockpit consumers receive no saved-observation service during preparation, preserving their existing unknown/unavailable projection. Queue `store-observations-current` registers the existing `StoreObservationsV1` workflow; startup/fatal/shutdown readiness remains the existing lifecycle. Real SHEIN, models, payments and user acceptance are NOT_RUN.
 
+
+
+## Retained observation history (read only)
+
+This is not fresh preparation or full execution. An existing observation configuration with both Temporal fields empty and preparation disabled is admitted as history only for the retained Shopify-started installation plus Cockpit, with no official observation execution applications, Shopify lifecycle notifications, or other platform applications. The existing four-table schema and exact SELECT-only ACL must already match, and no observation may be pending or running. No runtime schema initialization, grants, workers, provider calls, synchronization, command/detail/tracking endpoints or saved-amount consumer are enabled.
+
+The original Products and Orders list entries remain available to members with current read permission; supply capabilities are unavailable. Historical entries require current Store membership, authorization and exact local binding evidence, rechecked before response. Missing or changed evidence yields an incomplete/empty projection, not inferred data. Capabilities explicitly report historyReadOnly, runtimeReady=false, providerConfigured=false and canSync=false; the read-only flag never authorizes synchronization. The former savedOnly field remains unknown to the strict loader and may be removed only by an authorized retained-version migration for the verified original read-only shape. Partial/mixed execution configuration fails closed. Neither this contract nor a successful isolated test authorizes a deployment.
+
 ## Non-destructive rollback
 
 Stop the backend/worker first. An old manifest with observations disabled cannot use newly enabled observation grants. Under the same explicit Store owner authority, perform this narrow transaction:

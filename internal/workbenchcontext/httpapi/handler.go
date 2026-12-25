@@ -23,6 +23,8 @@ type Handler struct {
 	workbenchAuthorizer            *authz.ListingKitAuthorizer
 	profileReader                  authidentity.SelfProfileReader
 	storeObservationsReadiness     func() bool
+	observationHistoryOnly         bool
+	browserKernelCatalogOnly       bool
 	operationsCockpitAvailable     bool
 	imageDeliveryTasksAvailable    bool
 	aiWorkbenchAvailable           bool
@@ -69,6 +71,18 @@ func (h *Handler) SetProjectExecutionAvailable(v bool) {
 func (h *Handler) SetOperationsCockpitAvailable(available bool) {
 	if h != nil {
 		h.operationsCockpitAvailable = available
+	}
+}
+
+func (h *Handler) SetBrowserKernelCatalogOnly(catalogOnly bool) {
+	if h != nil {
+		h.browserKernelCatalogOnly = catalogOnly
+	}
+}
+
+func (h *Handler) SetStoreObservationsHistoryReadOnly(history bool) {
+	if h != nil {
+		h.observationHistoryOnly = history
 	}
 }
 
@@ -323,6 +337,15 @@ func (h *Handler) writeContext(c *gin.Context) {
 			}
 		}
 	}
+	kernelCatalogOnly := false
+	if h.browserKernelCatalogOnly {
+		for _, organization := range organizations {
+			if slices.Contains(organization.Permissions, authz.PermissionListingKitPlatformAdm) {
+				kernelCatalogOnly = true
+				break
+			}
+		}
+	}
 	imageTasksAvailable := false
 	if h.imageDeliveryTasksAvailable && effectiveOrganizationID != nil {
 		for _, organization := range organizations {
@@ -336,6 +359,8 @@ func (h *Handler) writeContext(c *gin.Context) {
 	c.JSON(http.StatusOK, contextResponse{
 		OperationsCockpitAvailable:     h.operationsCockpitAvailable && effectiveOrganizationID != nil,
 		StoreObservationsAvailable:     observationsAvailable,
+		ObservationHistoryReadOnly:     observationsAvailable && h.observationHistoryOnly,
+		BrowserKernelCatalogOnly:       kernelCatalogOnly,
 		User:                           userResponse{ID: identity.UserID},
 		HomeOrganizationID:             identity.HomeOrganizationID,
 		EffectiveOrganizationID:        effectiveOrganizationID,
@@ -373,6 +398,8 @@ type contextResponse struct {
 	AIWorkbenchExecutionKind       string                 `json:"aiWorkbenchExecutionKind,omitempty"`
 	AIWorkbenchExecutionReadiness  string                 `json:"aiWorkbenchExecutionReadiness,omitempty"`
 	OperationsCockpitAvailable     bool                   `json:"operationsCockpitAvailable,omitempty"`
+	ObservationHistoryReadOnly     bool                   `json:"storeObservationsHistoryReadOnly,omitempty"`
+	BrowserKernelCatalogOnly       bool                   `json:"browserKernelCatalogOnly,omitempty"`
 	StoreObservationsAvailable     bool                   `json:"storeObservationsAvailable,omitempty"`
 	User                           userResponse           `json:"user"`
 	HomeOrganizationID             string                 `json:"homeOrganizationId"`

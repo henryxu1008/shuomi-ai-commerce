@@ -42,8 +42,35 @@ func Routes(h *Handler) []httproute.Descriptor {
 	}
 	return out
 }
+func InventoryRoute(i *k.Inventory) httproute.Descriptor {
+	return httproute.Descriptor{Method: "GET", Path: ReadBase, Module: Module, AuthPolicy: httproute.AuthPolicyCurrentIdentityWithVerifiedRoles, Permission: authz.PermissionListingKitPlatformAdm, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyNone, RequestTimeout: 15 * time.Second, RejectUnreadRequestBody: true, Handler: httproute.WithRequestBodyReadTimeout(5*time.Second, func(c *gin.Context) {
+		if _, ok := currentIdentity(c); !ok {
+			return
+		}
+		q, err := parseQuery(c, true)
+		if err != nil || !emptyBody(c) {
+			write(c, nil, k.ErrInvalid)
+			return
+		}
+		if i == nil {
+			write(c, nil, k.ErrUnavailable)
+			return
+		}
+		page, err := i.List(c.Request.Context(), q)
+		write(c, struct {
+			k.Page
+			CatalogOnly bool `json:"catalogOnly"`
+		}{page, true}, err)
+	})}
+}
+func ValidateInventoryDescriptor(d httproute.Descriptor) error {
+	return validate(d, []httproute.Descriptor{InventoryRoute(nil)})
+}
 func ValidateDescriptor(d httproute.Descriptor) error {
-	for _, v := range Routes(nil) {
+	return validate(d, Routes(nil))
+}
+func validate(d httproute.Descriptor, allowed []httproute.Descriptor) error {
+	for _, v := range allowed {
 		if v.Method == d.Method && v.Path == d.Path {
 			if d.Module == v.Module && d.AuthPolicy == v.AuthPolicy && d.OrganizationAccessPolicy == v.OrganizationAccessPolicy && d.Permission == v.Permission && d.RequestTimeout == v.RequestTimeout && d.RejectUnreadRequestBody == v.RejectUnreadRequestBody && d.OrganizationTargetResolver == nil && d.Handler != nil {
 				return nil
@@ -124,11 +151,18 @@ func parseQuery(c *gin.Context, list bool) (k.Query, error) {
 	}
 	return q, nil
 }
-func (h *Handler) handle(c *gin.Context, action string) {
+func currentIdentity(c *gin.Context) (authidentity.AuthenticatedIdentity, bool) {
 	c.Header("Cache-Control", "no-store")
 	identity, ok := authidentity.AuthenticatedIdentityFromContext(c.Request.Context())
 	if !ok || !authidentity.IsBoundedIdentifier(identity.UserID) || identity.TokenExpiresAt.IsZero() || !time.Now().Before(identity.TokenExpiresAt) {
 		c.JSON(401, gin.H{"code": "UNAUTHORIZED"})
+		return identity, false
+	}
+	return identity, true
+}
+func (h *Handler) handle(c *gin.Context, action string) {
+	identity, ok := currentIdentity(c)
+	if !ok {
 		return
 	}
 	if h == nil || h.Service == nil {

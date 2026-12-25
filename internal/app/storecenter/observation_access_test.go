@@ -155,3 +155,27 @@ func TestObservationLeaseExpiryIsTemporaryNotMembershipRevocation(t *testing.T) 
 	require.ErrorIs(t, e, o.ErrUnavailable)
 	require.Zero(t, p.calls)
 }
+
+func TestSavedObservationBindingLocalOnlyAndRevocation(t *testing.T) {
+	a, r, p, s := observationHandleFixture(t)
+	s.Sync = false
+	h, err := a.Authorize(context.Background(), s, "store-a", nil)
+	require.NoError(t, err)
+	b := h.Binding()
+	scope := o.Scope{OrganizationID: s.OrganizationID, ActorID: s.ActorID, MemberID: s.MemberID}
+	check, err := a.HistoryBinding(context.Background(), scope, "store-a", o.Products, b)
+	require.NoError(t, err)
+	require.NoError(t, check(context.Background()))
+	require.Equal(t, s, r.subject)
+	_, err = a.HistoryBinding(context.Background(), scope, "store-a", o.SupplyOrders, b)
+	require.ErrorIs(t, err, o.ErrForbidden)
+	r.material.Connection.Version++
+	require.ErrorIs(t, check(context.Background()), o.ErrConflict)
+	r.err = storecenter.ErrNotFound
+	require.ErrorIs(t, check(context.Background()), o.ErrForbidden)
+	r.err = nil
+	r.material.Platform = storecenter.PlatformTemu
+	_, err = a.HistoryBinding(context.Background(), scope, "store-a", o.Products, b)
+	require.ErrorIs(t, err, o.ErrConflict)
+	require.Zero(t, p.calls)
+}

@@ -42,17 +42,24 @@ func verifyRetainedCapabilityContracts(ctx context.Context, q coreSchemaQueryer,
 		if !capability.enabled {
 			continue
 		}
-		var raw string
-		if err := q.QueryRowContext(ctx, retainedCapabilityCatalogQuery, capability.schema).Scan(&raw); err != nil {
-			return errors.New("retained Store capability catalog unavailable")
-		}
-		var got, want any
-		if json.Unmarshal([]byte(raw), &got) != nil || json.Unmarshal(capability.contract, &want) != nil || !reflect.DeepEqual(got, want) {
-			return fmt.Errorf("retained Store capability structure mismatch: %s", capability.schema)
+		if err := verifyRetainedCapabilityStructure(ctx, q, capability.schema, capability.contract); err != nil {
+			return err
 		}
 		if err := verifyNativeCapabilityGrants(ctx, q, capability.schema); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func verifyRetainedCapabilityStructure(ctx context.Context, q coreSchemaQueryer, schema string, contract []byte) error {
+	var raw string
+	if err := q.QueryRowContext(ctx, retainedCapabilityCatalogQuery, schema).Scan(&raw); err != nil {
+		return errors.New("retained Store capability catalog unavailable")
+	}
+	var got, want any
+	if json.Unmarshal([]byte(raw), &got) != nil || json.Unmarshal(contract, &want) != nil || !reflect.DeepEqual(got, want) {
+		return fmt.Errorf("retained Store capability structure mismatch: %s", schema)
 	}
 	return nil
 }

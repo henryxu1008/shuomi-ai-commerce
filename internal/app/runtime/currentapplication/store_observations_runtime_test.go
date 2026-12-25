@@ -170,3 +170,32 @@ func TestStoreObservationProcessServesOnlyAfterWorkerAndPreservesPools(t *testin
 		})
 	}
 }
+
+func TestSavedObservationsSkipTemporalAndKeepShopifyAndCockpit(t *testing.T) {
+	c := storeRuntimeConfig()
+	c.Identity.TenantDirectoryToken = "synthetic-service-token"
+	shopify := syntheticShopifyStoreConfig(t)
+	c.StoreCenter.Shopify = &shopify
+	c.StoreCenter.OperationsCockpit = true
+	c.StoreCenter.Observations = &StoreObservationsConfig{}
+	stop := errors.New("synthetic-construction-stop")
+	open := func(context.Context, DatabaseConfig) (*gorm.DB, error) { return &gorm.DB{}, nil }
+	err := Run(context.Background(), c, logrus.New(), Dependencies{
+		IdentityPreflight: func(context.Context, IdentityConfig) error { return nil },
+		OpenSourceAccount: open, OpenCommercialOwner: func(context.Context, DatabaseConfig) (*gorm.DB, error) { return emptyStorageCommercialOwner(t), nil },
+		OpenStoreCenter: open, CloseDatabase: func(*gorm.DB) error { return nil },
+		DialStoreObservationsWorkflow: func(context.Context, string, string) (client.Client, func() error, error) {
+			panic("saved observations must not dial Temporal")
+		},
+		NewApplicationWithFeatures: func(_ context.Context, _ *gorm.DB, f ApplicationFeatures, _ *coreconfig.Config, _ *logrus.Logger) (*http.Server, error) {
+			require.True(t, f.OfficialStoreApplications.ShopifyStartedInstallationConfigured())
+			require.True(t, f.OperationsCockpit)
+			require.True(t, f.StoreObservationsHistoryOnly)
+			require.False(t, f.StoreObservationsPreparationOnly)
+			require.Nil(t, f.StoreObservationsWorkflow)
+			require.Nil(t, f.StoreObservationsLifecycle)
+			return nil, stop
+		},
+	})
+	require.ErrorIs(t, err, stop)
+}

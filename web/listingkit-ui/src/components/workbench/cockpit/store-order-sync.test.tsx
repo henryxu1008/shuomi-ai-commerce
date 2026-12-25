@@ -14,7 +14,7 @@ it.each(["walmart","tiktokshop","temu","shein"] as const)("%s syncs explicit dat
  const invalidate=vi.spyOn(client,"invalidateQueries");
  let committed=false,reveal=false;
  vi.mocked(observationRequest).mockImplementation(async(path,_scope,_schema,_signal,write)=>{
-  if(path==="orders/capabilities")return {canSync:true};
+  if(path==="orders/capabilities")return {canSync:true,available:true,runtimeReady:true,providerConfigured:true,kind:"orders",site:"shein-us",platformUrl:"https://sellerhub.shein.com/"};
   if(write){committed=true;throw new ObservationError("DEPENDENCY_UNAVAILABLE",0);}
   if(!committed||!reveal)throw new ObservationError("NOT_FOUND",404);
   return {id,input:{kind:"orders",stores:[store],start:"2026-11-01T00:00:00+08:00",end:platform==="shein"?"2026-11-08T23:59:59+08:00":"2026-11-09T00:00:00+08:00"},syncs:[{id,storeId:store,status:"completed",progress:{seen:2}}]};
@@ -43,7 +43,7 @@ it.each(["walmart","tiktokshop","temu","shein"] as const)("%s retires a confirme
  sessionStorage.setItem(storageKey,JSON.stringify({key,input}));
  let obsolete=false;
  vi.mocked(observationRequest).mockImplementation(async(path,_scope,_schema,_signal,write)=>{
-  if(path==="orders/capabilities")return {canSync:true};
+  if(path==="orders/capabilities")return {canSync:true,available:true,runtimeReady:true,providerConfigured:true,kind:"orders",site:"shein-us",platformUrl:"https://sellerhub.shein.com/"};
   if(write)return {id,input,syncs:[{id,storeId:store,status:"pending"}]};
   if(obsolete)throw new ObservationError("NOT_FOUND",404);
   return {id,input,syncs:[{id,storeId:store,status:"completed"}]};
@@ -60,5 +60,22 @@ it.each(["walmart","tiktokshop","temu","shein"] as const)("%s retires a confirme
  await waitFor(()=>expect(vi.mocked(observationRequest).mock.calls.filter(c=>c[4])).toHaveLength(1));
  const write=vi.mocked(observationRequest).mock.calls.find(c=>c[4])![4] as {key:string};
  expect(write.key).not.toBe(key);
+ client.clear();
+});
+
+it("history-only capability never probes or replaces a stored sync command",async()=>{
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const storageKey=JSON.stringify(["shein-order-sync",scope.organizationId,scope.userId,store]);
+ const previous=JSON.stringify({key:id,input:{kind:"orders",stores:[store],start:"2026-11-01T00:00:00+08:00",end:"2026-11-08T23:59:59+08:00"}});
+ sessionStorage.setItem(storageKey,previous);
+ vi.mocked(observationRequest).mockImplementation(async path=>{
+  if(path!=="orders/capabilities")throw new Error("history scope cannot probe commands");
+  return {historyReadOnly:true,available:true,canSync:false,runtimeReady:false,providerConfigured:false,kind:"orders",site:"shein-us",platformUrl:"https://sellerhub.shein.com/"};
+ });
+ render(<QueryClientProvider client={client}><StoreOrderSync platform="shein" scope={scope} storeId={store} startDate="2026-11-01" endDate="2026-11-08" permissions={permissions}/></QueryClientProvider>);
+ expect(await screen.findByText(/仅查看已保存订单/)).toBeVisible();
+ expect(vi.mocked(observationRequest).mock.calls.map(c=>c[0])).toEqual(["orders/capabilities"]);
+ expect(sessionStorage.getItem(storageKey)).toBe(previous);
+ expect(screen.queryByRole("button",{name:/同步/})).not.toBeInTheDocument();
  client.clear();
 });

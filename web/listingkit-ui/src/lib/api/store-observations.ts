@@ -277,6 +277,7 @@ export const observationTracksSchema = z
 export const observationCapabilitiesSchema = z
   .object({
     available: z.boolean(),
+    historyReadOnly: z.literal(true).optional(),
     shopifyOrders: z.boolean().optional(),
     amazonOrders: z.boolean().optional(),
     canSync: z.boolean(),
@@ -287,7 +288,19 @@ export const observationCapabilitiesSchema = z
     platformUrl: z.enum(["https://sellerhub.shein.com/",""]),
   })
   .strict()
-  .refine((v) => (!v.canSync || v.available) && (!v.available || (v.runtimeReady && v.providerConfigured)) && (v.kind==="supply-orders"?v.site==="unknown"&&v.platformUrl==="":v.site!=="unknown"));
+  .refine((v) => {
+    if (v.historyReadOnly) {
+      if (v.runtimeReady || v.canSync || v.providerConfigured || v.amazonOrders !== undefined || v.shopifyOrders !== undefined)
+        return false;
+      if (v.kind === "supply-orders")
+        return !v.available && v.site === "unknown" && v.platformUrl === "";
+      return (v.kind === "products"
+        ? v.site === "store-native" && v.platformUrl === ""
+        : v.site === "shein-us" && v.platformUrl === "https://sellerhub.shein.com/");
+    }
+    return (!v.canSync || v.available) && (!v.available || (v.runtimeReady && v.providerConfigured)) &&
+      (v.kind === "supply-orders" ? v.site === "unknown" && v.platformUrl === "" : v.site !== "unknown");
+  });
 export type ObservationRecord = z.infer<typeof observationRecordSchema>;
 export type ObservationSync = z.infer<typeof observationSyncSchema>;
 export type ObservationPrice = z.infer<typeof observationPriceSchema>;

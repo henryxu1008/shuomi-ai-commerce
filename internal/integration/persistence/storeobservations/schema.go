@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	o "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/observations"
 	"gorm.io/gorm"
 	"regexp"
@@ -86,6 +87,13 @@ func VerifyRuntime(ctx context.Context, db *gorm.DB) error {
 	}
 	return nil
 }
+func NewHistoryRepository(ctx context.Context, db *gorm.DB) (*Repository, error) {
+	if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, db, storecenter.RetainedShopifyObservationHistoryCapabilities()); err != nil {
+		return nil, err
+	}
+	return &Repository{db: db}, nil
+}
+
 func NewRepository(ctx context.Context, db *gorm.DB) (*Repository, error) {
 	if e := VerifyRuntime(ctx, db); e != nil {
 		return nil, e

@@ -17,13 +17,13 @@ const kernelPagePath = "/workbench/account/organization/kernel-releases";
 export function KernelReleasesEntry() {
   const context = useWorkbenchContext();
   if (!context.permissions.includes("listingkit.platform_admin")) return null;
-  return <MaintenanceEntryCard title="浏览器内核" description="查询兼容发行记录，登记固定内核制品。" href={kernelPagePath} action="内核发行管理" />;
+  return <MaintenanceEntryCard title="浏览器内核" description="查询兼容内核发行记录。" href={kernelPagePath} action="内核发行管理" />;
 }
 export function KernelReleasesPage({ expectedUserId, create = false }: { expectedUserId: string; create?: boolean }) {
   const context = useWorkbenchContext();
   const unavailable = context.error || context.blockingError || context.user?.id !== expectedUserId || !context.permissions.includes("listingkit.platform_admin");
   return <ConsolePage title={create ? "登记内核" : "内核发行管理"} description={create ? "登记固定制品，并读回核对本次记录" : "查询指定平台与客户端可使用的发行记录"} breadcrumbs={[{ label: "我的账户", href: "/workbench/account" }, { label: "企业空间", href: "/workbench/account/organization" }, { label: "内核发行管理", ...(create ? { href: kernelPagePath } : {}) }, ...(create ? [{ label: "登记内核" }] : [])]}>
-    {context.isLoading || context.isSwitching ? <ConsoleState kind="loading" title="正在确认维护身份" /> : unavailable ? <ConsoleState kind="error" title="无平台维护权限或登录已失效" /> : create ? <KernelRegistration key={expectedUserId} userId={expectedUserId} /> : <KernelReleaseList key={expectedUserId} userId={expectedUserId} />}
+    {context.isLoading || context.isSwitching ? <ConsoleState kind="loading" title="正在确认维护身份" /> : unavailable ? <ConsoleState kind="error" title="无平台维护权限或登录已失效" /> : create && context.browserKernelCatalogOnly ? <ConsoleState kind="unavailable" title="内核发行目录仅限只读"><Link href={kernelPagePath}>返回发行目录</Link></ConsoleState> : create ? <KernelRegistration key={expectedUserId} userId={expectedUserId} /> : <KernelReleaseList key={expectedUserId} userId={expectedUserId} />}
   </ConsolePage>;
 }
 const initialQuery: KernelQuery = { os: "windows", arch: "amd64", clientVersion: "1.8.0" };
@@ -36,10 +36,11 @@ function KernelReleaseList({ userId }: { userId: string }) {
     <ConsoleToolbar><form className={styles.filters} onSubmit={event => { event.preventDefault(); const parsed = kernelQuery.safeParse(editing); if (!parsed.success) { setError("请填写完整的客户端 SemVer，例如 1.8.0。"); return; } setError(""); setQuery(parsed.data); setCursor(""); if (queryString(parsed.data) === queryString(query) && !cursor) void result.refetch(); }}>
       <PlatformFields os={editing.os} arch={editing.arch} setOS={os => setEditing(v => ({ ...v, os }))} setArch={arch => setEditing(v => ({ ...v, arch }))} />
       <Field label="客户端版本"><input value={editing.clientVersion} onChange={e => setEditing(v => ({ ...v, clientVersion: e.target.value }))} /></Field>
-      <Button type="submit" disabled={result.isFetching}>查询</Button><Button asChild><Link href={kernelPagePath + "/new"} prefetch={false}>登记内核</Link></Button>
+      <Button type="submit" disabled={result.isFetching}>查询</Button>{result.data && !result.data.catalogOnly ? <Button asChild><Link href={kernelPagePath + "/new"} prefetch={false}>登记内核</Link></Button> : null}
     </form></ConsoleToolbar>
     {error ? <p role="alert">{error}</p> : null}
     {result.isPending ? <ConsoleState kind="loading" title="正在读取发行目录" /> : result.isError ? <ConsoleState kind="error" title="目录读取失败">{kernelMessage(result.error)}</ConsoleState> : <Card className={styles.panel}>
+      {result.data.catalogOnly ? <p role="status">发行目录仅供管理员只读查看，未开启制品登记或下载。</p> : null}
       <p>范围：{query.os} / {query.arch} · 客户端 {query.clientVersion}</p>
       {result.data.releases.length ? <div className={styles.table}><table><caption className="sr-only">兼容内核发行记录</caption><thead><tr><th>内核版本</th><th>发行编号</th><th>客户端范围</th><th>推荐</th></tr></thead><tbody>{result.data.releases.map(row => <tr key={row.releaseId}><td>{row.version}</td><td><code>{row.releaseId}</code></td><td>[{row.minClientVersion}, {row.maxClientVersionExclusive || "不限"})</td><td>{row.recommended ? "是" : "否"}</td></tr>)}</tbody></table></div> : <p>本页没有兼容记录。</p>}
       <div className={styles.actions}>{cursor ? <Button variant="outline" onClick={() => setCursor("")}>返回首页</Button> : null}{result.data.nextCursor ? <Button disabled={result.isFetching} onClick={() => setCursor(result.data.nextCursor)}>下一页</Button> : null}</div>

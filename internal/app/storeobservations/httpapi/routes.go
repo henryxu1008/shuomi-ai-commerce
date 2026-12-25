@@ -59,6 +59,10 @@ func Routes(a *app.Application, bind func(context.Context, string) (context.Cont
 					spec.action = "supply-observation"
 				}
 			}
+			// Historic reads never mount the command/detail/track/sync routes.
+			if a != nil && a.HistoryOnly && spec.action != "capabilities" && spec.action != "list" {
+				continue
+			}
 			permission := o.ReadPermission(kind)
 			if spec.sync {
 				permission = o.SyncPermission(kind)
@@ -113,7 +117,7 @@ func Routes(a *app.Application, bind func(context.Context, string) (context.Cont
 					failure(c, e)
 					return
 				}
-				if spec.action != "capabilities" && !a.Available() {
+				if spec.action != "capabilities" && !a.Available() && !(a.HistoryReady() && spec.action == "list") {
 					failure(c, o.ErrUnavailable)
 					return
 				}

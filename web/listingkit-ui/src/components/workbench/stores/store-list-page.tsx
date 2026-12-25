@@ -222,7 +222,7 @@ function ScopedStoreList({scope}:{scope:StoreCenterScope}){
          </details>
        </div>
        {item.platform !== "googlemerchant" && item.platform !== "metacatalog" ? <div>
-         <Button size="sm" variant="outline" disabled={item.platform === "tiktokshop"} onClick={()=>setDialog({kind:"sync",item,initialKind:"products"})}><RefreshCw size={13} />立即同步</Button>
+         {!context.storeObservationsHistoryReadOnly && !readiness.data?.historyReadOnly ? <Button size="sm" variant="outline" disabled={item.platform === "tiktokshop"} onClick={()=>setDialog({kind:"sync",item,initialKind:"products"})}><RefreshCw size={13} />立即同步</Button> : null}
          <Link className={styles.outlineLink} href={`/workbench/store-products?storeId=${item.id}`}>进入店铺<ArrowUpRight size={13} /></Link>
        </div> : null}
      </div>

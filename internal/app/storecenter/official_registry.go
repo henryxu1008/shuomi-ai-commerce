@@ -176,6 +176,11 @@ func (r *OfficialApplicationRegistry) IsolatedShopifyPrivacyReceiver(repo *store
 	return IsolatedShopifyPrivacyReceiver(repo, r.shopify.AppID, r.shopify.OAuth, time.Now)
 }
 
+// RetainedObservationHistoryConfigured cannot accidentally admit an execution provider.
+func (r *OfficialApplicationRegistry) RetainedObservationHistoryConfigured() bool {
+	return r.ShopifyStartedInstallationConfigured() && !r.ShopifyLifecycleConfigured() && r.shopifyTrial == nil && len(r.entries) == 0 && !r.TikTokConfigured() && !r.WalmartConfigured() && !r.GoogleMerchantConfigured()
+}
+
 func (r *OfficialApplicationRegistry) ShopifyStartedInstallationConfigured() bool {
 	return r.ShopifyConfigured() && r.shopify.StartedInstallation
 }

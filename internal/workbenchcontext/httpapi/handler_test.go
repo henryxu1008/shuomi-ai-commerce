@@ -166,8 +166,12 @@ func TestStoreObservationAvailabilityRequiresReadyAndSelectedPermission(t *testi
 	require.NotContains(t, read(), "storeObservationsAvailable")
 	ready = true
 	require.Equal(t, true, read()["storeObservationsAvailable"])
+	require.NotContains(t, read(), "storeObservationsHistoryReadOnly")
+	handler.SetStoreObservationsHistoryReadOnly(true)
+	require.Equal(t, true, read()["storeObservationsHistoryReadOnly"])
 	identity.EffectiveOrganizationID = "org-b"
 	require.NotContains(t, read(), "storeObservationsAvailable", "another enterprise's permission must not advertise the current module")
+	require.NotContains(t, read(), "storeObservationsHistoryReadOnly")
 	identity.EffectiveOrganizationID = "org-a"
 	ready = false
 	require.NotContains(t, read(), "storeObservationsAvailable")
@@ -551,4 +555,22 @@ func serveHandler(t *testing.T, method string, path string, body string, identit
 	request.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(response, request)
 	return response
+}
+
+func TestBrowserInventoryContextOnlyExposesCurrentAdminCapability(t *testing.T) {
+	a, err := authz.NewListingKitAuthorizer([]string{"configured-user"}, []string{})
+	require.NoError(t, err)
+	h := NewHandlerWithWorkbenchAuthorizer(a)
+	h.SetBrowserKernelCatalogOnly(true)
+	identity := authidentity.AuthenticatedIdentity{UserID: "configured-user", HomeOrganizationID: "org-a", EffectiveOrganizationID: "org-a", OrganizationGrants: []authidentity.OrganizationGrant{{OrganizationID: "org-a", OrganizationName: "A", Roles: []string{"member"}}}}
+	read := func() map[string]any {
+		response := serveHandler(t, http.MethodGet, "/api/v1/workbench/context", "", identity, h.GetContext)
+		require.Equal(t, 200, response.Code)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+		return body
+	}
+	require.Equal(t, true, read()["browserKernelCatalogOnly"])
+	identity.UserID = "ordinary-user"
+	require.NotContains(t, read(), "browserKernelCatalogOnly")
 }

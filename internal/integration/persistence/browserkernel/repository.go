@@ -47,9 +47,12 @@ func GrantRuntime(db *gorm.DB, role string) error {
  GRANT UPDATE(recommended,withdrawn_at,withdrawn_by,recommendation_updated_at,recommendation_updated_by) ON browser_kernel.releases TO browser_kernel_runtime`).Error
 }
 
+func VerifyInventory(ctx context.Context, db *gorm.DB) error { return verify(ctx, db, true) }
+
 // VerifySchema reads catalog/ACL facts with the serving identity. It does not
 // repair drift, grant permissions, install a schema, or fall back to memory.
-func VerifySchema(ctx context.Context, db *gorm.DB) error {
+func VerifySchema(ctx context.Context, db *gorm.DB) error { return verify(ctx, db, false) }
+func verify(ctx context.Context, db *gorm.DB, inventory bool) error {
 	if _, e := New(db); e != nil {
 		return e
 	}
@@ -58,11 +61,29 @@ func VerifySchema(ctx context.Context, db *gorm.DB) error {
 		`SELECT current_database()='browser_kernel' AND current_user='browser_kernel_runtime' AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname=current_user`,
 		`SELECT NOT EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user))`,
 		`SELECT NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema') AND nspname NOT LIKE 'pg_toast%' AND (nspowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) OR has_schema_privilege(current_user,oid,'CREATE')))`,
-		`SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('browser_kernel.releases') AND relkind='r' AND NOT relrowsecurity AND NOT relforcerowsecurity) AND has_schema_privilege(current_user,'browser_kernel','USAGE') AND has_table_privilege(current_user,'browser_kernel.releases','SELECT') AND has_table_privilege(current_user,'browser_kernel.releases','INSERT') AND NOT has_table_privilege(current_user,'browser_kernel.releases','UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')`,
+		`SELECT EXISTS(SELECT 1 FROM pg_class WHERE oid=to_regclass('browser_kernel.releases') AND relkind='r' AND NOT relrowsecurity AND NOT relforcerowsecurity) AND has_schema_privilege(current_user,'browser_kernel','USAGE') AND has_table_privilege(current_user,'browser_kernel.releases','SELECT') AND NOT has_table_privilege(current_user,'browser_kernel.releases','UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')`,
 		`SELECT NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','f','S') AND (c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user) OR ((n.nspname<>'browser_kernel' OR c.relname<>'releases') AND (has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')))))`,
 		`SELECT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('browser_kernel.releases') AND contype='p' AND convalidated AND conkey=ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid=to_regclass('browser_kernel.releases') AND attname='release_id')])`,
-		`SELECT NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE attrelid=to_regclass('browser_kernel.releases') AND attnum>0 AND NOT attisdropped AND (has_column_privilege(current_user,a.attrelid,a.attnum,'REFERENCES') OR has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE')<>(a.attname IN ('recommended','withdrawn_at','withdrawn_by','recommendation_updated_at','recommendation_updated_by'))))`,
+
 		`SELECT NOT EXISTS(SELECT 1 FROM (SELECT x.* FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) x WHERE c.oid=to_regclass('browser_kernel.releases') UNION ALL SELECT x.* FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) x WHERE a.attrelid=to_regclass('browser_kernel.releases') UNION ALL SELECT x.* FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) x WHERE n.nspname='browser_kernel') grants WHERE is_grantable AND grantee IN (0,(SELECT oid FROM pg_roles WHERE rolname=current_user)))`,
+	}
+	if inventory {
+		checks = append(checks, `SELECT NOT EXISTS (
+ SELECT 1 FROM pg_auth_members WHERE roleid=current_user::regrole
+ ) AND NOT EXISTS (
+ SELECT 1 FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+ WHERE n.nspname='browser_kernel' AND a.grantee<>n.nspowner
+ AND (a.grantee<>current_user::regrole OR a.privilege_type<>'USAGE')
+ ) AND NOT EXISTS (
+ SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
+ WHERE c.oid=to_regclass('browser_kernel.releases') AND a.grantee<>c.relowner
+ AND (a.grantee<>current_user::regrole OR a.privilege_type<>'SELECT')
+ ) AND NOT EXISTS (
+ SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('browser_kernel.releases') AND attacl IS NOT NULL
+ )`)
+	} else {
+		checks = append(checks, `SELECT has_table_privilege(current_user,'browser_kernel.releases','INSERT')`,
+			`SELECT NOT EXISTS(SELECT 1 FROM pg_attribute a WHERE attrelid=to_regclass('browser_kernel.releases') AND attnum>0 AND NOT attisdropped AND (has_column_privilege(current_user,a.attrelid,a.attnum,'REFERENCES') OR has_column_privilege(current_user,a.attrelid,a.attnum,'UPDATE')<>(a.attname IN ('recommended','withdrawn_at','withdrawn_by','recommendation_updated_at','recommendation_updated_by'))))`)
 	}
 	for _, q := range checks {
 		var valid bool
@@ -102,10 +123,19 @@ func storageError(e error) error {
 	return k.ErrUnavailable
 }
 func (s *Store) Candidates(ctx context.Context, os, arch, after string, limit int) ([]k.Release, error) {
+	return s.candidates(ctx, os, arch, after, limit, false)
+}
+func (s *Store) InventoryCandidates(ctx context.Context, os, arch, after string, limit int) ([]k.Release, error) {
+	return s.candidates(ctx, os, arch, after, limit, true)
+}
+func (s *Store) candidates(ctx context.Context, os, arch, after string, limit int, inventory bool) ([]k.Release, error) {
 	if limit < 1 || limit > 101 {
 		return nil, k.ErrInvalid
 	}
 	q := s.db.WithContext(ctx).Table(table).Where("os=? AND arch=? AND withdrawn_at IS NULL", os, arch)
+	if inventory {
+		q = q.Select("release_id, version, os, arch, min_client_version, max_client_version_exclusive, recommended")
+	}
 	if after != "" {
 		q = q.Where("release_id>?::uuid", after)
 	}

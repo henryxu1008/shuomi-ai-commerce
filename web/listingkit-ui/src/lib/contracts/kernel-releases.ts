@@ -35,7 +35,7 @@ const metadata = { archiveFormat: z.enum(["zip", "tar.gz", "tar.xz"]), size: z.n
 export const kernelPublish = z.strictObject({ version, ...platform, ...range, ...metadata }).refine(validRange, { message: "结束版本必须大于最低版本", path: ["maxClientVersionExclusive"] });
 export const kernelQuery = z.strictObject({ ...platform, clientVersion: kernelClientVersion });
 const kernelSummary = z.strictObject({ releaseId: kernelID, version, ...platform, ...range, recommended: z.boolean() }).refine(validRange);
-export const kernelPage = z.strictObject({ releases: z.array(kernelSummary).max(100), nextCursor: z.union([z.literal(""), kernelID]) });
+export const kernelPage = z.strictObject({ catalogOnly: z.literal(true).optional(), releases: z.array(kernelSummary).max(100), nextCursor: z.union([z.literal(""), kernelID]) });
 export const kernelArtifact = z.strictObject({ ...kernelSummary.shape, ...metadata, downloadOrigins: z.array(z.string().max(256)).min(1).max(8) }).refine(validRange);
 export const kernelResult = z.strictObject({ releaseId: kernelID, state: z.enum(["published", "withdrawn"]) });
 export const kernelIntent = z.strictObject({ key: kernelID, clientVersion: kernelClientVersion, payload: kernelPublish }).refine(p => kernelCompatible(p.clientVersion, p.payload), { message: "读回客户端版本必须在兼容范围内", path: ["clientVersion"] });

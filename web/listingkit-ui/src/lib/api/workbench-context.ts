@@ -43,6 +43,8 @@ const workbenchContextSchema = z
  projectExecutionAvailable:z.boolean().optional(),
  marketResearchAvailable:z.boolean().optional(),
     storeObservationsAvailable: z.boolean().optional(),
+    storeObservationsHistoryReadOnly: z.literal(true).optional(),
+    browserKernelCatalogOnly: z.literal(true).optional(),
     operationsCockpitAvailable: z.boolean().optional(),
     aiWorkbenchPlanningReadiness: z.enum(["AVAILABLE", "NEEDS_CONFIGURATION", "UNAVAILABLE"]).optional(),
     aiWorkbenchStoreRouteReadiness: z.enum(["AVAILABLE", "NEEDS_CONFIGURATION", "UNAVAILABLE"]).optional(),

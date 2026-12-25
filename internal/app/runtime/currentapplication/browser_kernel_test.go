@@ -2,6 +2,7 @@ package currentapplication
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	core "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/sirupsen/logrus"
@@ -9,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"net"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -89,4 +91,19 @@ func TestBrowserKernelRuntimeOptInLifecycle(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBrowserKernelExplicitEmptyOriginsAreInventoryOnly(t *testing.T) {
+	c := runtimeTestConfig()
+	c.BrowserKernel = kernelConfig()
+	c.BrowserKernel.ArtifactOrigins = []string{}
+	require.NoError(t, c.validateBrowserKernel())
+	require.True(t, c.BrowserKernel.InventoryOnly())
+	c.BrowserKernel.ArtifactOrigins = nil
+	require.Error(t, c.validateBrowserKernel())
+	c.BrowserKernel.ArtifactOrigins = []string{"http://unsafe.example"}
+	require.Error(t, c.validateBrowserKernel())
+	d := json.NewDecoder(strings.NewReader(`{"catalogOnly":true}`))
+	d.DisallowUnknownFields()
+	require.Error(t, d.Decode(&BrowserKernelConfig{}), "the removed old flag is not accepted")
 }

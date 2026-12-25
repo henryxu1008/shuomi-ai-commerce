@@ -59,6 +59,64 @@ func observationError(e error) error {
 	}
 	return o.ErrUnavailable
 }
+
+// HistoryBinding admits only the existing local SHEIN projection. Unlike
+// Authorize it never creates an executable merchant or contacts a platform.
+// Re-read current membership, connection and credential before returning rows.
+func (a *OfficialObservationAccess) HistoryBinding(ctx context.Context, scope o.Scope, store string, kind o.Kind, expected o.Binding) (func(context.Context) error, error) {
+	if a == nil || ctx == nil || ctx.Err() != nil {
+		return nil, o.ErrUnavailable
+	}
+	if !scope.Valid() || kind != o.Products && kind != o.Orders || expected.StoreID != store || expected.OrganizationID != scope.OrganizationID || expected.ApplicationID == "" || expected.Site != "shein-us" {
+		return nil, o.ErrForbidden
+	}
+	subject := storecenter.ObservationSubject{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: scope.MemberID, Purpose: storecenter.ObservationPurposeProducts}
+	if kind == o.Orders {
+		subject.Purpose = storecenter.ObservationPurposeOrders
+	}
+	deadline := a.now().Add(10 * time.Second)
+	read := func(ctx context.Context) (string, string, error) {
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		m, err := a.reader.ReadObservation(ctx, subject, store, a.authorization, a.now())
+		if err != nil {
+			return "", "", observationError(err)
+		}
+		if m.Platform != storecenter.PlatformShein {
+			return "", "", o.ErrConflict
+		}
+		entry, err := a.applications.resolve(m.Attempt.AppID, m.Attempt.AppVersion, m.Platform, m.Attempt.IdentityPartition)
+		if err != nil {
+			return "", "", o.ErrConflict
+		}
+		binding, err := a.sheinObservationBinding(subject, store, m, entry)
+		if err != nil {
+			return "", "", err
+		}
+		if binding != expected {
+			return "", "", o.ErrConflict
+		}
+		if ctx.Err() != nil || !a.now().Before(deadline) {
+			return "", "", o.ErrUnavailable
+		}
+		return m.Connection.AttemptID, privateCredentialHash(m), nil
+	}
+	ref, hash, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) error {
+		current, credential, err := read(ctx)
+		if err != nil {
+			return err
+		}
+		if current != ref || credential != hash {
+			return o.ErrConflict
+		}
+		return nil
+	}, nil
+}
+
 func (a *OfficialObservationAccess) Authorize(ctx context.Context, s storecenter.ObservationSubject, store string, expected *MerchantBinding) (*ObservationHandle, error) {
 	if a == nil || ctx == nil || ctx.Err() != nil {
 		return nil, o.ErrUnavailable
@@ -92,22 +150,10 @@ func (a *OfficialObservationAccess) Authorize(ctx context.Context, s storecenter
 	if _, ok := entry.provider.(OfficialObservationProvider); !ok {
 		return nil, o.ErrUnavailable
 	}
-	if s.Purpose == storecenter.ObservationPurposeOrders && entry.mode == storecenter.ApplicationFullyManaged {
-		return nil, o.ErrUnsupported
+	binding, err := a.sheinObservationBinding(s, store, m, entry)
+	if err != nil {
+		return nil, err
 	}
-	if s.Purpose == storecenter.ObservationPurposeSupplyOrders {
-		if _, ok := entry.provider.(OfficialSupplyOrderProvider); !ok || entry.mode != storecenter.ApplicationFullyManaged {
-			return nil, o.ErrUnsupported
-		}
-	}
-	k, e := entry.protection.Open(m.Attempt, m.Attempt.KeyID, m.Attempt.Ciphertext)
-	if e != nil || !validOfficialMaterial(s.OrganizationID, store, m, k, entry, a.now()) {
-		return nil, o.ErrConflict
-	}
-	if s.Purpose == storecenter.ObservationPurposeOrders && entry.mode == storecenter.ApplicationSelfOperated && k.SheinBusinessMode != "" {
-		return nil, o.ErrUnsupported
-	}
-	binding := observationBinding(s, store, m, k, entry.mode)
 	if expected != nil && *expected != binding {
 		return nil, o.ErrConflict
 	}
@@ -235,3 +281,22 @@ func (h *ObservationHandle) Track(ctx context.Context, order, pkg string) ([]o.T
 }
 
 var _ o.Merchant = (*ObservationHandle)(nil)
+
+func (a *OfficialObservationAccess) sheinObservationBinding(s storecenter.ObservationSubject, store string, m storecenter.ProductExecutionMaterial, entry officialApplicationEntry) (MerchantBinding, error) {
+	if s.Purpose == storecenter.ObservationPurposeOrders && entry.mode == storecenter.ApplicationFullyManaged {
+		return MerchantBinding{}, o.ErrUnsupported
+	}
+	if s.Purpose == storecenter.ObservationPurposeSupplyOrders {
+		if _, ok := entry.provider.(OfficialSupplyOrderProvider); !ok || entry.mode != storecenter.ApplicationFullyManaged {
+			return MerchantBinding{}, o.ErrUnsupported
+		}
+	}
+	k, e := entry.protection.Open(m.Attempt, m.Attempt.KeyID, m.Attempt.Ciphertext)
+	if e != nil || !validOfficialMaterial(s.OrganizationID, store, m, k, entry, a.now()) {
+		return MerchantBinding{}, o.ErrConflict
+	}
+	if s.Purpose == storecenter.ObservationPurposeOrders && entry.mode == storecenter.ApplicationSelfOperated && k.SheinBusinessMode != "" {
+		return MerchantBinding{}, o.ErrUnsupported
+	}
+	return observationBinding(s, store, m, k, entry.mode), nil
+}

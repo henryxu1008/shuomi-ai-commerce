@@ -28,6 +28,10 @@
   gap: 8px;
   margin-top: 4px;
 }
+.search input {
+  min-width: 0;
+  flex: 1;
+}
 .search label {
   display: block;
 }
@@ -268,6 +272,7 @@
   }
   .search {
     min-width: 0;
+    flex-basis: 100%;
   }
   .dialog {
     width: calc(100vw - 16px);

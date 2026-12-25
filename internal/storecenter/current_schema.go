@@ -459,6 +459,7 @@ const storeRuntimePermissionQuery = `SELECT current_user,
  AND NOT (
  (n.nspname='public' AND (r.relname,p.privilege_type) IN (('workbench_store_groups','SELECT'),('workbench_store_groups','INSERT'),('workbench_store_groups','UPDATE'),('workbench_store_profiles','SELECT'),('workbench_store_profiles','INSERT'),('workbench_store_profiles','UPDATE'),('workbench_store_metadata_operations','SELECT'),('workbench_store_metadata_operations','INSERT'),('workbench_stores','SELECT'),('workbench_stores','INSERT'),('workbench_stores','UPDATE'),('workbench_store_audit_logs','SELECT'),('workbench_store_audit_logs','INSERT'),('workbench_store_member_grants','SELECT'),('workbench_store_member_grants','INSERT'),('workbench_store_member_grants','UPDATE'),('workbench_store_member_grant_operations','SELECT'),('workbench_store_member_grant_operations','INSERT'),('workbench_store_service_operations','SELECT'),('workbench_store_service_operations','INSERT'),('workbench_store_service_operations','UPDATE'),('workbench_store_connections','SELECT'),('workbench_store_connections','INSERT'),('workbench_store_connections','UPDATE'),('workbench_store_connection_attempts','SELECT'),('workbench_store_connection_attempts','INSERT'),('workbench_store_connection_attempts','UPDATE'),('workbench_store_merchant_bindings','SELECT'),('workbench_store_merchant_bindings','INSERT')))
  OR (n.nspname='public' AND r.relname IN ('workbench_store_browser_operations','workbench_store_browser_reports') AND p.privilege_type IN ('SELECT','INSERT'))
+ OR ($8 AND n.nspname='store_observations' AND r.relname IN ('commands','syncs','records','heads') AND p.privilege_type='SELECT')
  OR ($1 AND n.nspname='store_observations' AND ((r.relname='commands' AND p.privilege_type IN ('SELECT','INSERT')) OR (r.relname IN ('syncs','records','heads') AND p.privilege_type IN ('SELECT','INSERT','UPDATE'))))
  OR ($2 AND n.nspname='operations_cockpit' AND ((r.relname IN ('facts','fact_versions','goal_heads','goal_versions','commands') AND p.privilege_type IN ('SELECT','INSERT')) OR (r.relname IN ('facts','goal_heads') AND p.privilege_type='UPDATE')))
  OR ($3 AND n.nspname='public' AND ((r.relname IN ('workbench_store_tiktok_oauth_grants','workbench_store_tiktok_oauth_attempts','workbench_store_tiktok_shop_bindings','workbench_store_tiktok_oauth_refresh_operations') AND p.privilege_type IN ('SELECT','INSERT','UPDATE')) OR (r.relname='workbench_store_tiktok_authorization_events' AND p.privilege_type IN ('SELECT','INSERT'))))
@@ -473,11 +474,11 @@ const storeRuntimePermissionQuery = `SELECT current_user,
 // The default Store boundary continues to reject every additional privilege.
 type RuntimeCapabilities struct {
 	Observations, OperationsCockpit, TikTokShop, WalmartUS, AmazonAuthorization, Shopify, GoogleMerchant bool
-	ShopifyStartedInstallation, ShopifyLifecycle                                                         bool
+	ShopifyStartedInstallation, ShopifyLifecycle, ObservationHistory                                     bool
 }
 
 func (c RuntimeCapabilities) permissionQueryArgs() []any {
-	return []any{c.Observations, c.OperationsCockpit, c.TikTokShop, c.WalmartUS, c.AmazonAuthorization, c.Shopify, c.ShopifyLifecycle}
+	return []any{c.Observations, c.OperationsCockpit, c.TikTokShop, c.WalmartUS, c.AmazonAuthorization, c.Shopify, c.ShopifyLifecycle, c.ObservationHistory}
 }
 
 func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB) error {
@@ -487,6 +488,9 @@ func VerifyRuntimePermissions(ctx context.Context, db *gorm.DB) error {
 func VerifyRuntimePermissionsForCapabilities(ctx context.Context, db *gorm.DB, capabilities RuntimeCapabilities) error {
 	if db == nil {
 		return errors.New("store runtime pool unavailable")
+	}
+	if capabilities.ObservationHistory && capabilities != RetainedShopifyObservationHistoryCapabilities() {
+		return errors.New("observation history requires retained Shopify installation and cockpit")
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -499,6 +503,15 @@ func VerifyRuntimePermissionsForCapabilities(ctx context.Context, db *gorm.DB, c
 	}
 	if role != "store_center_runtime" || !required || forbidden {
 		return errors.New("store runtime permissions do not match the admitted boundary")
+	}
+	if capabilities.ObservationHistory {
+		granted, err := inspectObservationHistory(ctx, sqlDB)
+		if err != nil {
+			return err
+		}
+		if !granted {
+			return errors.New("observation history SELECT-only grants unavailable")
+		}
 	}
 	installed, err := VerifyBrowserSchemaIfPresent(ctx, sqlDB)
 	if err != nil {
