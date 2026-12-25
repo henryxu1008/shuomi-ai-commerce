@@ -126,6 +126,85 @@ func TestCommerceDecisionQuotesOnlyPublicProjection(t *testing.T) {
 	_, _, _, e = model.prepare(in)
 	require.Error(t, e)
 }
+
+// Counted routes allocate the original Run's residual allowance at Quote and
+// at Decide without mutating the qualified route or treating bytes as a Count.
+func TestCountedCommerceDecisionAdaptsToRemainingRun(t *testing.T) {
+	id := agent.ExecutionIdentity{OrganizationID: "shop-org", ActorID: "actor", MemberID: "member"}
+	binding, err := agent.NewMessageGoalBinding("1715a430-4a84-42a1-8612-a9168ac96311", "255410a2-2b20-4087-aa17-d7212da45701", id.MemberID, "")
+	require.NoError(t, err)
+	now := time.Now()
+	conn := ai.ScopedCommandID("uc-", "connection", id.OrganizationID, id.ActorID, "fixture")
+	model := "fixture-model"
+	version := ai.CommerceDecisionSchemaV2
+	protocol, ok := ai.CommerceProtocolForSchema(version)
+	require.True(t, ok)
+	p := ai.ModelProfile{CommerceExecutionVersion: ai.CommerceExecutionCountedStreamV1, ClientName: ai.ScopedCommandID("um-commerce-", "purpose", id.OrganizationID, conn, model), ConnectionID: conn,
+		ProviderID: "openai", AdapterKind: "openai-responses", ModelID: model, EndpointIdentityDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))),
+		CredentialVersion: "private-version", RoutingPolicyVersion: "route-version", AdapterPolicyVersion: ai.PlatformOpenAITextPolicy,
+		PromptVersion: protocol.Prompt, OutputSchemaVersion: protocol.Schema, UsageMappingVersion: "openai-text-v1", BillingMode: ai.ModelUsageOnly,
+		MaximumPromptTokens: 32000, MaximumCompletionTokens: 4096, MaximumInputBytes: 32000, MaximumOutputBytes: 16384, DeadlineBound: time.Second,
+		OwnedCommerceAction: ai.OwnedCommerceActionEvidence{SchemaVersion: version,
+			Capacity: ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: model, Snapshot: model, ContextTokens: 65536, InputTokens: 32768, OutputTokens: 4096,
+				PriceDocumentSHA: strings.Repeat("a", 64), ModelCardSHA: strings.Repeat("b", 64), SourceSHA: strings.Repeat("c", 64), ObservedAt: now.Unix(), ValidUntil: now.Add(time.Hour).Unix()},
+			ReceiptProof: ai.ScopedCommandID("ability-", "action", id.OrganizationID, conn, model), RegisteredModel: model, ModelVersion: "v1", CredentialRevision: 1, RegistrationRevision: 1,
+			PriceMaxInput: 32000, InputMicros: 100, CachedMicros: 10, OutputMicros: 200}}
+	require.True(t, p.CountedCommerceAction())
+	profile := aiworkbench.CommerceGoalProfile{Model: p, RouteID: p.ClientName, Revision: p.RoutingPolicyVersion, DisclosureRevision: "disclosure-fixture", CredentialOwner: id.OrganizationID,
+		Qualification: strings.Repeat("2", 64), Limits: agent.Limits{Steps: 8, ModelCalls: 3, Tokens: 19000, CostMicros: 100000, Currency: "USD", Runtime: time.Minute}}
+	bound, err := NewCommerceDecisionModel(new(governed.Executor), id, profile, nil)
+	require.NoError(t, err)
+	m := bound.(*commerceDecisionModel)
+	in := agent.ModelInput{AgentRunID: "run", Binding: binding, GoalSummary: "Explain the current user message."}
+	i, q, upper, err := m.prepare(in)
+	require.NoError(t, err)
+	require.Equal(t, p, i.Profile)
+	require.Equal(t, ai.CommerceCountedAllocationV1, i.Budget.AllocationVersion)
+	require.Equal(t, int64(4096), q.EffectiveBudget.OutputTokens)
+	require.Equal(t, int64(19000), i.Budget.TokensRemaining)
+	require.Equal(t, q.MaximumTokens, upper.Tokens)
+	bad := i
+	bad.Budget = ai.TextBudgetRequest{}
+	_, err = ai.QuoteText(bad)
+	require.ErrorIs(t, err, ai.ErrTextEnvelope)
+	bad = i
+	bad.Budget.CostMicrosRemaining = 1
+	_, err = ai.QuoteText(bad)
+	require.ErrorIs(t, err, ai.ErrTextEnvelope)
+	bad = i
+	bad.Profile.CommerceExecutionVersion = "future-unknown"
+	require.Error(t, bad.Profile.Validate())
+	old := i
+	old.Profile.CommerceExecutionVersion = ""
+	_, err = ai.QuoteText(old)
+	require.ErrorIs(t, err, ai.ErrTextEnvelope)
+	old.Budget = ai.TextBudgetRequest{}
+	oldQuote, err := ai.QuoteText(old)
+	require.NoError(t, err)
+	require.Equal(t, p.MaximumPromptTokens+p.MaximumCompletionTokens, oldQuote.MaximumTokens)
+	require.Less(t, q.MaximumTokens, p.MaximumPromptTokens+p.MaximumCompletionTokens)
+	// Later round has just enough allowance for the same input + 500 output.
+	in.UsageBeforeDecision = agent.Usage{Steps: 1, ModelCalls: 1, Tokens: profile.Limits.Tokens - q.EffectiveBudget.WireBytes - 500}
+	second, shrunk, _, err := m.prepare(in)
+	require.NoError(t, err)
+	require.Equal(t, i.Profile, second.Profile)
+	require.Equal(t, 2, second.Budget.ModelCallsRemaining)
+	require.InDelta(t, 500, shrunk.EffectiveBudget.OutputTokens, 2)
+	require.Equal(t, second.Budget.TokensRemaining, shrunk.MaximumTokens)
+	require.NotEqual(t, q.InputHash, shrunk.InputHash)
+	// The original Quote is not accepted after the Run's remaining allowance changes.
+	in.UpperBound = upper
+	in.InvocationID = agent.StepCallID(in.AgentRunID, 2)
+	_, err = m.Decide(t.Context(), in)
+	require.ErrorIs(t, err, agent.ErrUnavailable)
+	in.UsageBeforeDecision.Tokens = profile.Limits.Tokens - 15
+	_, err = m.Quote(t.Context(), in)
+	require.ErrorIs(t, err, ai.ErrTextBudgetInsufficient)
+	in.UsageBeforeDecision = agent.Usage{ModelCalls: profile.Limits.ModelCalls}
+	_, err = m.Quote(t.Context(), in)
+	require.ErrorIs(t, err, ai.ErrTextBudgetInsufficient)
+}
+
 func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {
 	menu := commercetool.ToolRef{ID: "ecommerce.item.read", Version: "v1.0.0"}
 	in := agent.ModelInput{AgentRunID: "run", GoalTools: []agent.GoalTool{{Ref: menu, Description: "read"}}, History: []agent.Observation{{Step: 2, Tool: menu, CallID: "run:step:2", AuditStatus: commercetool.AuditStatusRecorded, Output: json.RawMessage(`{"any":"public shape"}`)}}, GoalObservationRefs: map[string][]string{"run:step:2": {"s1", "next"}}}

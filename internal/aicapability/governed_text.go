@@ -36,6 +36,7 @@ type ModelProfile struct {
 	// Separately attested support for the structured commerce action format.
 	// An ordinary plain-text verification is never promoted to such evidence.
 	OwnedCommerceAction          OwnedCommerceActionEvidence `json:",omitzero"`
+	CommerceExecutionVersion     string                      `json:",omitempty"`
 	CommerceDecisionEvidence     string                      `json:",omitempty"`
 	OwnedTextEvidence            string                      `json:",omitempty"`
 	OwnedTextSnapshot            string                      `json:",omitempty"`
@@ -95,7 +96,7 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
-	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceDecisionEvidence != "" || IsCommerceProtocolClaim(p.OutputSchemaVersion, p.PromptVersion) {
+	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceExecutionVersion != "" || p.CommerceDecisionEvidence != "" || IsCommerceProtocolClaim(p.OutputSchemaVersion, p.PromptVersion) {
 		if !p.CommerceDecisionShape() {
 			return ErrTextProfile
 		}
@@ -330,6 +331,7 @@ func (p ModelProfile) CommerceDecisionShape() bool {
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
 		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
 		p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096 &&
+		(p.CommerceExecutionVersion == "" || p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 && p.CountedCommerceAction()) &&
 		(p.CountedCommerceAction() || p.OutputSchemaVersion == CommerceDecisionSchema && p.OwnedCommerceAction == (OwnedCommerceActionEvidence{}) && validTextDigest(p.CommerceDecisionEvidence) && (p.PlatformOpenAIShape() || p.ownedTextShape()))
 }
 
@@ -338,16 +340,34 @@ func (p ModelProfile) CommerceDecisionShape() bool {
 // ledger accounts the actual round once. The model never supplies these facts.
 func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	p, b := i.Profile, i.CommerceTaskBudget
+	counted := p.CountedCommerceAction()
+	adaptive := p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1
+	var allocation *TextBudgetRequest
+	if i.Budget != (TextBudgetRequest{}) {
+		// Only the existing server-side commerce Run supplies its remaining
+		// token/call allowance; the official capacity is already in Profile.
+		want := TextBudgetRequest{AllocationVersion: CommerceCountedAllocationV1,
+			TokensRemaining: i.Budget.TokensRemaining, ModelCallsRemaining: i.Budget.ModelCallsRemaining}
+		if !counted || !adaptive || i.Budget != want {
+			return TextQuote{}, ErrTextEnvelope
+		}
+		if want.TokensRemaining <= 0 || want.ModelCallsRemaining <= 0 {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+		allocation = &want
+	} else if adaptive {
+		return TextQuote{}, ErrTextEnvelope
+	}
 	if i.Operation != OperationCommerceGoalDecision || !p.CommerceDecisionShape() || p.Validate() != nil || b == nil ||
 		!validTextDigest(b.Qualification) || !validTextFact(i.AgentRunID, 128) || !validTextFact(i.OrganizationID, 128) ||
 		!validTextFact(i.ActorID, 128) || !validTextFact(i.MemberID, 128) || i.BusinessTaskID != "" || i.ModelPurpose != "" ||
-		i.DecisionFormat != "" || i.EstimateApproval != "" || i.TaskBinding != "" || i.Budget != (TextBudgetRequest{}) || i.TaskBudget != (TextTaskBudget{}) ||
+		i.DecisionFormat != "" || i.EstimateApproval != "" || i.TaskBinding != "" || i.TaskBudget != (TextTaskBudget{}) ||
 		i.ChatTextSkill || i.ChatPlainReply || i.DirectImagePlanning || i.ProductPlanning || i.ChatProjectStep || i.ChatGeneralProduct || i.ChatGeneralProductFacts ||
 		i.PlainHistory != nil || i.Image != nil || i.Images != nil || i.ImageContents != nil || i.ImageContent != nil || i.Prompt == "" ||
 		i.System == "" || !utf8.ValidString(i.System) || !utf8.ValidString(i.Prompt) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if p.CountedCommerceAction() && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+	if counted && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
 		return TextQuote{}, ErrTextProfile
 	}
 	protocol, _ := CommerceProtocolForSchema(p.OutputSchemaVersion)
@@ -358,7 +378,8 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		Org, Actor, Member, Run, Profile, System, Input string
 		Format                                          json.RawMessage
 		Grant                                           InvocationTaskBudget
-	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(protocol.Format), *b})
+		Allocation                                      *TextBudgetRequest `json:",omitempty"`
+	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(protocol.Format), *b, allocation})
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -366,12 +387,20 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	if wireBound > int64(p.MaximumInputBytes) || wireBound > p.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
 	}
-	// Use the frozen route's *hard* input/output token ceilings, not a
-	// character-count estimate, to test eligibility for the next round. This
-	// computes a ceiling only; no customer funds are reserved or released.
+	// Preserve historical zero-allocation quotes exactly. For the new
+	// counted round, the complete wire bound is a provisional input allowance,
+	// not a tokenizer result: the official Count must fit the same effective
+	// maximum before the already-frozen Create may be sent.
 	eff := EffectiveTextBudget{ContextInputTokens: p.MaximumPromptTokens, BillableInputTokens: p.MaximumPromptTokens, OutputTokens: p.MaximumCompletionTokens, WireBytes: wireBound}
+	if allocation != nil {
+		eff.ContextInputTokens, eff.BillableInputTokens = wireBound, wireBound
+		eff.OutputTokens = min(p.MaximumCompletionTokens, p.OwnedCommerceAction.Capacity.ContextTokens-wireBound, allocation.TokensRemaining-wireBound)
+		if eff.OutputTokens < 16 {
+			return TextQuote{}, ErrTextBudgetInsufficient
+		}
+	}
 	hash := sha256.Sum256(wire)
-	q := TextQuote{ProfileDigest: pd, InputHash: hex.EncodeToString(hash[:]), BillingMode: p.BillingMode, Currency: p.Currency, MaximumTokens: p.MaximumPromptTokens + p.MaximumCompletionTokens}
+	q := TextQuote{ProfileDigest: pd, InputHash: hex.EncodeToString(hash[:]), BillingMode: p.BillingMode, Currency: p.Currency, MaximumTokens: eff.BillableInputTokens + eff.OutputTokens}
 	if p.BillingMode == ModelPlatformPoints {
 		if !p.PlatformOpenAIText() || b.MaxMicropoints <= 0 || p.OfficialTariff.Rates.CachedInputText > p.OfficialTariff.Rates.InputText {
 			return TextQuote{}, ErrTextEnvelope

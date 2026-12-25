@@ -118,6 +118,7 @@ type EffectiveTextBudget struct {
 
 const (
 	QualifiedTextAllocationV1      = "qualified-text-allocation-v1"
+	CommerceCountedAllocationV1    = "commerce-counted-allocation-v1"
 	WorkbenchSkillEstimateV1       = "workbench-skill-estimate-v1"
 	WorkbenchProjectPlanEstimateV1 = "workbench-project-plan-estimate-v1"
 	MiniTextAllocationV1           = "mini-text-allocation-v1"

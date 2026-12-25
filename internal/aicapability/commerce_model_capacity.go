@@ -24,6 +24,10 @@ type CommerceModelCapacity struct {
 }
 
 const CommerceModelCapacityVersion = "openai-responses-capacity-v1"
+
+// New counted executions bind adaptive allocation and the Responses transport
+// to a single version. Absent preserves the historical frozen profile bytes.
+const CommerceExecutionCountedStreamV1 = "commerce-counted-stream-v1"
 const CommerceModelCapacityLifetime = 24 * time.Hour
 
 func (c CommerceModelCapacity) Valid() bool {

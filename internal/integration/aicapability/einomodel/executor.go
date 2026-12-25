@@ -244,6 +244,7 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	}
 	if input.Budget != (aicapability.TextBudgetRequest{}) && input.Budget.AllocationVersion != aicapability.MiniTextAllocationV1 && !registeredPlain &&
 		!aicapability.MultiImageAllocation(input.Budget.AllocationVersion) &&
+		!(input.Profile.CountedCommerceAction() && input.Budget.AllocationVersion == aicapability.CommerceCountedAllocationV1) &&
 		input.Budget.AllocationVersion != aicapability.ImageAnalysisAllocationV1 &&
 		(route.CredentialOwner != credential.PlatformOwner || route.TextCapacity != input.Budget.Capacity || !route.TextCapacity.CurrentAt(time.Now())) {
 		return QualifiedRoute{}, ErrNotDispatched
@@ -989,7 +990,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 					}
 					current, err = e.admitted(active, input, quote)
 					return err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
-				}, baseTransport, p.MaximumPromptTokens, func() { countAttempted = true })
+				}, baseTransport, quote.EffectiveBudget.BillableInputTokens, func() { countAttempted = true })
 				if reason != "" {
 					// An indeterminate count never sends create or triggers
 					// another count. Leave the original durable claim unknown.

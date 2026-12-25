@@ -137,10 +137,15 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	if !ok {
 		return q, "", ErrNeedsConfiguration
 	}
-	output := min(int64(512), e.Capacity.OutputTokens)
-	input := min(int64(8192), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)
+	// A route is a capacity envelope, not a grant to spend its full maxima
+	// in every round. Use the existing structured-action adapter ceiling and
+	// generic text-profile wire/token bound; actual per-round allocation is
+	// derived from the original task's remaining allowance.
+	output := min(int64(4096), e.Capacity.OutputTokens, e.Capacity.ContextTokens-1)
+	input := min(int64(1<<20), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)
 	endpoint := sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))
 	p := ai.ModelProfile{
+		CommerceExecutionVersion: ai.CommerceExecutionCountedStreamV1,
 		OwnedCommerceAction: ai.OwnedCommerceActionEvidence{
 			SchemaVersion: e.SchemaVersion, Capacity: e.Capacity, ReceiptProof: e.ReceiptProof, RegisteredModel: e.Model, ModelVersion: e.ModelVersion,
 			CredentialRevision: e.CredentialRevision, RegistrationRevision: e.RegistrationRevision,

@@ -23,7 +23,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-known-overrun", "adaptive-count-exceeded", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -60,11 +60,30 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			require.NoError(t, p.Validate())
 			in := ai.TextInputIdentity{OrganizationID: "tenant", ActorID: "actor", MemberID: "member", AgentRunID: "run", InvocationID: "run:step:1",
 				Operation: ai.OperationCommerceGoalDecision, System: "strict action specification", Prompt: "current user approved synthetic text", Profile: *p, CommerceTaskBudget: &ai.InvocationTaskBudget{Qualification: strings.Repeat("b", 64)}}
+			if strings.HasPrefix(name, "adaptive-") {
+				p.MaximumCompletionTokens = 2048
+				p.CommerceExecutionVersion = ai.CommerceExecutionCountedStreamV1
+				in.Profile = *p
+				in.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1, TokensRemaining: 9000, ModelCallsRemaining: 2}
+			}
 			if strings.Contains(name, "envelope") {
 				in.System += strings.Repeat(" Synthetic formatting constraint.", 50)
 			}
 			quote, err := ai.QuoteText(in)
 			require.NoError(t, err)
+			if strings.HasPrefix(name, "adaptive-") {
+				require.Equal(t, quote.EffectiveBudget.WireBytes, quote.EffectiveBudget.BillableInputTokens)
+				require.Greater(t, quote.EffectiveBudget.OutputTokens, int64(512))
+				if name == "adaptive-remaining" || name == "adaptive-known-overrun" {
+					in.Budget.TokensRemaining = quote.EffectiveBudget.WireBytes + 256
+					quote, err = ai.QuoteText(in)
+					require.NoError(t, err)
+					// The changed remaining budget may alter the serialized quote by a few bytes.
+					require.LessOrEqual(t, quote.EffectiveBudget.OutputTokens, int64(260))
+					require.GreaterOrEqual(t, quote.EffectiveBudget.OutputTokens, int64(16))
+					require.Equal(t, in.Budget.TokensRemaining, quote.MaximumTokens)
+				}
+			}
 			require.Zero(t, reader.reads+reader.owned, "quoting is entirely local")
 			if name == "rotated" {
 				live.policy.Profile.OwnedCommerceAction.CredentialRevision++
@@ -106,6 +125,8 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							return nil, errors.New("lost count acknowledgement")
 						case "invalid-count":
 							body = `{"object":"response.input_tokens","input_tokens":24,"input_tokens":32}`
+						case "adaptive-count-exceeded":
+							body = fmt.Sprintf(`{"object":"response.input_tokens","input_tokens":%d}`, quote.EffectiveBudget.BillableInputTokens+1)
 						case "over-limit":
 							body = `{"object":"response.input_tokens","input_tokens":8193}`
 						}
@@ -115,7 +136,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 					case "/v1/responses":
 						createCalls++
 						require.Equal(t, 1, countCalls)
-						require.JSONEq(t, fmt.Sprint(p.MaximumCompletionTokens), string(wire["max_output_tokens"]))
+						require.JSONEq(t, fmt.Sprint(quote.EffectiveBudget.OutputTokens), string(wire["max_output_tokens"]))
 						for k, v := range counted {
 							require.JSONEq(t, string(v), string(wire[k]), k)
 						}
@@ -123,6 +144,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							return nil, errors.New("lost create acknowledgement")
 						}
 						body = fmt.Sprintf(`{"id":"resp_synthetic","object":"response","status":"completed","model":%q,"service_tier":"default","tools":[],"output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":32,"input_tokens_details":{"cached_tokens":0},"output_tokens":12,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":44}}`, snapshot, responseAnswer)
+						if name == "adaptive-known-overrun" {
+							body = strings.Replace(body, `"output_tokens":12,`, fmt.Sprintf(`"output_tokens":%d,`, quote.EffectiveBudget.OutputTokens+1), 1)
+							body = strings.Replace(body, `"total_tokens":44`, fmt.Sprintf(`"total_tokens":%d`, quote.EffectiveBudget.OutputTokens+33), 1)
+						}
 						if strings.Contains(name, "envelope") {
 							// Synthetic complete Responses envelope, not larger model output:
 							// echo the actual request's schema/instructions and include
@@ -196,7 +221,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.False(t, ledger.claimed)
 				require.Zero(t, reader.reads+reader.owned)
 				require.Zero(t, countCalls)
-			case "revoked-after-count", "over-limit":
+			case "revoked-after-count", "over-limit", "adaptive-count-exceeded":
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Equal(t, 1, countCalls)
 				require.Zero(t, createCalls)
@@ -221,14 +246,17 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				if name == "unknown-create" || strings.Contains(name, "envelope") {
 					require.Equal(t, 1, createCalls, "unknown create is never resent")
 				}
-			case "oversize-action", "profile-action-limit", "envelope-token-overrun":
+			case "oversize-action", "profile-action-limit", "envelope-token-overrun", "adaptive-known-overrun":
 				require.ErrorIs(t, err, ErrObservedInvalidSettled)
 				require.Equal(t, 1, countCalls)
 				require.Equal(t, 1, createCalls)
 				require.Zero(t, validations, "oversize output never reaches the action validator")
 				require.Len(t, ledger.records, 2)
 				require.Equal(t, ai.InvocationUsageObservedFailed, ledger.records[1].Outcome)
-				if name == "envelope-token-overrun" {
+				if name == "adaptive-known-overrun" {
+					require.ErrorIs(t, err, ErrCommerceUsageExceeded)
+					require.Equal(t, int(quote.EffectiveBudget.OutputTokens)+33, out.Usage.TotalTokens)
+				} else if name == "envelope-token-overrun" {
 					require.ErrorIs(t, err, ErrCommerceUsageExceeded)
 					require.Equal(t, 545, out.Usage.TotalTokens)
 				} else {
@@ -250,6 +278,8 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, 44, out.Usage.TotalTokens, "count is not added to actual generation usage")
 				require.Equal(t, ai.ModelUsageOnly, ledger.records[1].BillingMode)
 				require.Empty(t, ledger.records[1].SettlementVersion)
+				require.Equal(t, quote.EffectiveBudget.BillableInputTokens, ledger.records[0].MaximumPromptTokens)
+				require.Equal(t, quote.EffectiveBudget.OutputTokens, ledger.records[0].MaximumCompletionTokens)
 				reads := reader.reads + reader.owned
 				_, err = one()
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
