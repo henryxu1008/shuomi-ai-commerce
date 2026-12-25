@@ -61,6 +61,20 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	got, ok := LongPlainText(r)
 	require.True(t, ok)
 	require.Equal(t, text, got)
+	// A local validation consumes a step between two separately settled model calls.
+	second := o
+	second.Step = 3
+	second.CallID = agent.StepCallID("run", 3)
+	second.InvocationID = second.CallID
+	r.State.History = append(r.State.History, second)
+	r.State.Usage.ModelCalls = 2
+	r.State.Usage.Tokens = 10000
+	got, ok = LongPlainText(r)
+	require.True(t, ok)
+	require.Equal(t, text, got)
+	r.State.History = r.State.History[:1]
+	r.State.Usage.ModelCalls = 1
+	r.State.Usage.Tokens = 5000
 	r.State.Usage.Tokens++
 	_, ok = LongPlainText(r)
 	require.False(t, ok)

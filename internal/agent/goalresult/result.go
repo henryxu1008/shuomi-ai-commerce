@@ -155,11 +155,15 @@ func LongPlainText(r agent.Record) (string, bool) {
 		return "", false
 	}
 	var tokens int64
-	for i, o := range r.State.History {
-		if o.Step != i+1 || o.CallID != agent.StepCallID(r.State.RunID, o.Step) || o.ObservedUsage.Tokens > r.State.Usage.Tokens-tokens {
+	previousStep := 0
+	for _, o := range r.State.History {
+		// Local validation consumes a step without a model observation. A known
+		// repair may legitimately leave a gap; identities must still be ordered.
+		if o.Step <= previousStep || o.CallID != agent.StepCallID(r.State.RunID, o.Step) || o.ObservedUsage.Tokens > r.State.Usage.Tokens-tokens {
 			return "", false
 		}
 		tokens += o.ObservedUsage.Tokens
+		previousStep = o.Step
 	}
 	if tokens != r.State.Usage.Tokens || len(r.State.History) != r.State.Usage.ModelCalls || r.State.Usage.CostMicros != 0 {
 		return "", false
