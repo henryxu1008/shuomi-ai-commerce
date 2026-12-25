@@ -58,3 +58,20 @@ python -B tests/acceptance/retained/cold.py --context <local-context> --engine-t
 ~~~
 
 试验外层需要运行内层 Engine 的权限，但不挂载宿主 Docker socket，容器网络关闭。脚本比对内外 Engine 身份，每次写入只允许指定的合成试验目标。用同一事务测试健康失败回退、未确认活动阻断回退，以及新镜像继承入口和数据卷。只重启内层 Engine，核对只有新现役实例恢复，且后端未就绪时前端业务进程不会启动。主机实例不会被启停。
+
+## 原数据迁入新栈：先核离线清单
+
+[restore_plan.py](restore_plan.py) **只生成私有盘点结果，不生成可执行的 Compose 或放行部署**。用受保护目录的既有回执，不读取 Docker，不读卷或备份正文，不会执行初始化、DDL、模型、FX worker 或端口切换。需要 Python 3.10+；核对新镜像时使用 Node 和已有的 [标准镜像选择检查](../verify-release-images.cjs)。命令在所有静态证据一致时也只返回 `executable=false`。
+
+~~~text
+python -B deployments/docker/retained/restore_plan.py PRIVATE_PROFILE.json INDEPENDENT_PROFILE_SHA256 NEW_PRIVATE_SUMMARY.json
+~~~
+
+私有 profile、原始回执和输出都放在仓库外的受限目录（Windows 使用原安装 ACL）。从已核定的独立来源取得 profile 摘要，不要把临时清单自己算出的摘要当成授权。命令只新建结果，不覆盖文件。完整、不含真实账户资料的输入例见 [fixture()](../../../tests/acceptance/retained/test_restore_plan.py)。关键输入：
+
+- 在 profile 指定 `sourceCommit/sourceTree/originalProject/excludedProjects/issuerOrigin/appOrigin`、原 pair 两个槽名 `oldRoleSlots` 和原身份容器 ID。排除在用的其他项目；真实 Engine 的名字占用、宿主转发、证书与已登记回调仍须单独验收。
+- `files` 把各证据键绑定到同目录 **JSON 文件名和原始字节 SHA-256**。必需：`manifest`（原只读备份清单）、`mapping`（原 alias/source/archive、独立目标 project/newVolume）、`pair`（历史 pair-active）、`originalInspects`（原完整受保护 Docker inspect 数组）、`oldConfig/newConfig/migration`。迁移约定绑定旧/新 commit 与配置字节摘要；`remove` 为空或只含此前审过的 `/startupTimeoutSeconds`。其他字段含身份、权限及已有功能保持原样；绝不按新版报错自动删字段。
+- `target` 绑定新版 `commit/tree`、受审服务 `serve`、按该发布**独立**固定的 `approvedImageIDs`、原始消费容器 `originalConsumers`、新 Compose 卷键到原归档 alias 的 `volumeAliases`。验证新栈角色的挂载目的地、读写方式与原消费方一致；所有未挂载的原卷也保留。不要为凑齐镜像填入未经证明的原 support tag/旧 pin。
+- 已获新镜像时一起输入 `baseRender/imageSelection/newRender`（标准入口生成的三份离线私有 render）、`buildReceipt`（标准 `All` 构建回执）、`newImageInspects`（按新栈服务键列出精确 image inspect）。缺这组时只能输出保全清单，不提供候选服务。主机 bind 内容的独立证据并不由镜像标签证明。
+- 可附准确诊断的 `loaderBuild/loaderContainer/loaderResult`。失败直接记为拒绝；成功必须再有绑定同一候选配置、二进制与运行 ID、退出回执、标准输出摘要的 `loaderBinding` 及原始结构化 `loaderModules`，否则仅记“未绑定”。解析通过不等于数据库角色、已装模块、对象存储、当前账户、原任务或业务验收通过。二进制诊断不充当标准镜像。
+- 返回的服务/挂载只是对照表，不含可运行命令、主机端口、私有绑定源或凭据；真实主机排他、独立副本与原安装保全、全套 SQL/Temporal idle、原功能及浏览器验收仍未执行。不会因此省略或改变现有启动门禁。
