@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/google/uuid"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"gorm.io/gorm"
@@ -120,7 +121,7 @@ func (s *Store) FreezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 }
 
 func (s *Store) FreezeOwnIntakeRevision(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64) (OwnIntakeRecord, bool, error) {
-	return s.freezeOwnIntake(ctx, scope, conversation, message, member, next, expected, nil, nil)
+	return s.freezeOwnIntake(ctx, scope, conversation, message, member, next, expected, nil, "", nil)
 }
 
 // Native cards are only the exact v2 completed assistant message. Other TEXT
@@ -149,16 +150,42 @@ func (s *Store) ReadNativeOwnIntake(ctx context.Context, origin aiworkbench.Plan
 	return readOwnIntakeRecord(db, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID)
 }
 
+// nativeOwnConfirmation is the internal, immutable receipt envelope. Its nonce
+// is generated only by the first successful freeze and is never accepted from
+// the HTTP request or exposed by the Chat card. The original client request key
+// remains in the table and is checked independently for exact replay.
+type nativeOwnConfirmation struct {
+	RunID        string `json:"runId"`
+	Nonce        string `json:"nonce"`
+	Confirmation string `json:"confirmation"`
+}
+
+// NativeOwnOperationRecord returns the original confirmation and independent
+// owner operation key; it does not access the Collection or mutate any state.
+func NativeOwnOperationRecord(origin aiworkbench.PlanningCommand, runID string, record OwnIntakeRecord) (OwnIntakeRecord, error) {
+	var frozen nativeOwnConfirmation
+	if json.Unmarshal([]byte(record.Input), &frozen) != nil || !validKey(runID) || frozen.RunID != runID ||
+		!validKey(frozen.Nonce) || len(frozen.Confirmation) < 2 || frozen.Confirmation[0] != '{' || !json.Valid([]byte(frozen.Confirmation)) {
+		return OwnIntakeRecord{}, aiworkbench.ErrUnavailable
+	}
+	nonce, err := uuid.Parse(frozen.Nonce)
+	if err != nil || nonce == uuid.Nil {
+		return OwnIntakeRecord{}, aiworkbench.ErrUnavailable
+	}
+	binding, _ := json.Marshal([]string{"native-own-confirm-v1", origin.Scope.OrganizationID, origin.Scope.ActorID, origin.MemberID, origin.ConversationID, origin.UserMessageID, origin.AssistantMessageID, runID, record.Key})
+	return OwnIntakeRecord{Key: uuid.NewSHA1(nonce, binding).String(), InputHash: record.InputHash, Input: frozen.Confirmation}, nil
+}
+
 // The original immutable run is owned separately. The caller's callback
 // rechecks the exact validated preparation and current member permission under
 // this existing conversation lock, before any frozen confirmation is inserted.
-func (s *Store) FreezeNativeOwnIntake(ctx context.Context, origin aiworkbench.PlanningCommand, next OwnIntakeRecord, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
-	if revalidate == nil {
+func (s *Store) FreezeNativeOwnIntake(ctx context.Context, origin aiworkbench.PlanningCommand, runID string, next OwnIntakeRecord, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
+	if revalidate == nil || !validKey(runID) {
 		return OwnIntakeRecord{}, false, aiworkbench.ErrInvalid
 	}
-	return s.freezeOwnIntake(ctx, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID, next, 0, &origin, revalidate)
+	return s.freezeOwnIntake(ctx, origin.Scope, origin.ConversationID, origin.AssistantMessageID, origin.MemberID, next, 0, &origin, runID, revalidate)
 }
-func (s *Store) freezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64, native *aiworkbench.PlanningCommand, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
+func (s *Store) freezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, conversation, message, member string, next OwnIntakeRecord, expected int64, native *aiworkbench.PlanningCommand, runID string, revalidate func(context.Context) bool) (OwnIntakeRecord, bool, error) {
 	hash, err := hex.DecodeString(next.InputHash)
 	if !validScope(scope) || !validKey(conversation) || !validKey(message) || !validKey(next.Key) ||
 		member == "" || len(member) > 128 || err != nil || len(hash) != 32 ||
@@ -189,7 +216,15 @@ func (s *Store) freezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 			return err
 		}
 		if prior != nil {
-			if *prior != next {
+			same := *prior == next
+			if native != nil {
+				confirmed, err := NativeOwnOperationRecord(*native, runID, *prior)
+				if err != nil {
+					return err
+				}
+				same = prior.Key == next.Key && confirmed.InputHash == next.InputHash && confirmed.Input == next.Input
+			}
+			if !same {
 				return aiworkbench.ErrIdempotencyConflict
 			}
 			result = *prior
@@ -199,6 +234,17 @@ func (s *Store) freezeOwnIntake(ctx context.Context, scope aiworkbench.Scope, co
 			if err := checkDraftFreeze(tx, OwnDraftCard{scope, conversation, message, member}, expected, next.InputHash); err != nil {
 				return err
 			}
+		}
+		if native != nil {
+			nonce, err := uuid.NewRandom()
+			if err != nil {
+				return aiworkbench.ErrUnavailable
+			}
+			raw, err := json.Marshal(nativeOwnConfirmation{RunID: runID, Nonce: nonce.String(), Confirmation: next.Input})
+			if err != nil || len(raw) > MaxOwnIntakeBytes {
+				return aiworkbench.ErrInvalid
+			}
+			next.Input = string(raw)
 		}
 		insert := tx.Exec(`INSERT INTO ai_workbench.message_own_product_intakes
 			(message_id,organization_id,owner_user_id,conversation_id,member_id,request_key,input_hash,input,created_at)

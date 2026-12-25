@@ -34,7 +34,8 @@ export const nativeOwnIntakeBody=z.strictObject({
  !command.product.descriptionFormat&&(command.product.variants?.length??0)<=1&&
  (command.product.variants??[]).every(v=>!!v.sku.trim()&&!(v.images?.length)&&!v.packaging)),
  images:z.array(ownIntakeImage).length(0),
-});
+ omitSuggestedVariant:z.literal(true).optional(),
+}).refine(value=>!value.omitSuggestedVariant||!(value.command.action==="create_product"&&value.command.product.variants?.length));
 export const ownIntakeSaveBody=z.union([ownIntakeBody,nativeOwnIntakeBody]);
 export const ownShopifyPreviewBody = z.strictObject({storeId:id,expected:z.int().positive(),locationHash:stockHash.optional(),product:ownIntakeBody.omit({draftRevision:true})});
 const ownShopifyPreview = z.strictObject({messageId:id,revision:z.int().positive(),storeId:id,storeVersion:z.int().positive(),draft:shopifyUploadConfirmation,

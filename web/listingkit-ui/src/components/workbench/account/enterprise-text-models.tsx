@@ -63,10 +63,10 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
   {matching.map(item=>{
    const terms="测试会请模型回复 OK。";
    const strictControls=<div className={styles.sectionHeader}>
-     <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过当前经营动作协议测试（含商品录入）。":"原经营能力已核实，新增录入能力仍待测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
+     <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"模型可配置，经营任务尚未启用。已通过当前经营动作协议测试（含商品录入）。":"模型可配置，经营任务尚未启用。原经营能力已核实，新增录入能力仍待测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
-      <PlatformTextTest owner="enterprise" ability="commerce-action-v2" scope={scope} member={member} connectionId={connectionId}
+      <PlatformTextTest owner="enterprise" ability="commerce-action-v2" preferPriorCommerceHistory scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
        terms="仅发送固定合成测试，不执行任何业务工具。" onVerified={refresh}/>
      </div>

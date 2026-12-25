@@ -31,12 +31,12 @@ function NativeOwnFields({candidate,disabled,save}:{candidate:IntakeCandidate;di
   e.preventDefault();
   if(disabled)return;
   try{
-   // An existing suggested SKU is never silently dropped if all fields are
-   // blank; selecting a row means that SKU, currency and price are required.
+   // Removing a suggested SKU is an explicit user choice, not a missing-field fallback.
+   // Keeping a row requires the SKU, currency and price.
    const product=prepareOwnProduct({title,brand,description,images:[],mode:row?"multiple":"single",rows:row?[row]:[],attributes:attrs});
    if(row&&!product.variants?.length)throw new Error("请补齐 SKU、币种和价格");
    if(row&&(!row.sku.trim()||!row.currency.trim()||!row.price.trim()))throw new Error("请补齐 SKU、币种和价格");
-   save(nativeOwnIntakeBody.parse({command:{action:"create_product",product},images:[]}));
+   save(nativeOwnIntakeBody.parse({command:{action:"create_product",product},images:[],...(source&&!row?{omitSuggestedVariant:true}:{})}));
    setError("");
   }catch(e){setError(e instanceof Error?e.message:"请检查商品资料")}
  }
@@ -61,7 +61,11 @@ function NativeOwnFields({candidate,disabled,save}:{candidate:IntakeCandidate;di
    </div>
    {source?.priceSuggestion&&<p className="break-words text-xs text-muted-foreground">待核对的价格建议，来自消息：{source.priceSuggestion.evidence}</p>}
    {source?.stockSuggestion&&<p className="break-words text-xs text-muted-foreground">待核对的库存建议，来自消息：{source.stockSuggestion.evidence}</p>}
-  </fieldset>:<Button type="button" variant="outline" size="sm" disabled={disabled} onClick={()=>setRow(newVariantRow())}>添加 SKU</Button>}
+   <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={()=>setRow(undefined)}>暂不添加 SKU</Button>
+  </fieldset>:<div className="space-y-2">
+   {source&&<p className="text-sm text-muted-foreground">仅保存商品资料，不添加 SKU。</p>}
+   <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={()=>setRow(variantDraft(candidate)??newVariantRow())}>添加 SKU</Button>
+  </div>}
   {!!candidate.questions?.length&&<ul className="list-disc break-words pl-5 text-sm text-muted-foreground">{candidate.questions.map((q,i)=><li key={i}>{q}</li>)}</ul>}
   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   <Button type="submit" disabled={disabled}>确认保存</Button>

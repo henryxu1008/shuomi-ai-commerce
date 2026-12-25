@@ -145,13 +145,56 @@ it("keeps the original reply test and shows a separate strict proof for the same
  expect(t.calls).toHaveLength(0);
 });
 
-it("shows a commerce configuration link after the documented capacity proof, not a generic chat-ready action",async()=>{
+it("recovers every pending v1 commerce receipt read-only before offering v2 on the same model",async()=>{
+ const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
+ const target={...t.target,ability:"commerce-action-v1"},oldKey=crypto.randomUUID(),otherKey=crypto.randomUUID();
+ const prefix=["enterprise-commerce-action-v1-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,t.target.model];
+ const oldSlot=JSON.stringify([...prefix,"earlier"]),otherSlot=JSON.stringify([...prefix,t.target.modelVersion]);
+ localStorage.setItem(oldSlot,oldKey);localStorage.setItem(otherSlot,otherKey);
+ const foreignSlot=JSON.stringify([...prefix.slice(0,1),"another-org",...prefix.slice(2),"earlier"]);
+ localStorage.setItem(foreignSlot,crypto.randomUUID());
+ const v2Slot=JSON.stringify(["enterprise-commerce-action-v2-test",...prefix.slice(1),t.target.modelVersion]);
+ const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ const mount=()=>render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
+  disabled={false} canSelect refresh={async()=>true} register={vi.fn()}/></QueryClientProvider>);
+ t.read.mockImplementation(async key=>t.reply({...target,modelVersion:key===oldKey?"earlier":t.target.modelVersion,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
+ let mounted=mount();
+ const oldButton=()=>screen.getByRole("button",{name:"查看原经营动作测试结果"});
+ expect(oldButton()).toBeVisible();expect(t.calls).toHaveLength(0);
+ await t.user.click(oldButton());
+ expect(await screen.findByText(/^原经营动作测试：/)).toBeVisible();
+ expect(t.calls).toHaveLength(1);expect(t.calls[0]).toMatchObject({method:"GET",key:oldKey});
+ expect(t.fetch.mock.calls[0][0]).toContain("ability=commerce-action-v1");
+ expect(localStorage.getItem(oldSlot)).toBe(oldKey);expect(localStorage.getItem(otherSlot)).toBe(otherKey);
+ expect(screen.queryByRole("button",{name:"重新测试经营动作协议"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
+ mounted.unmount();mounted=mount(); // reopening preserves exact old UUID and prior model version.
+ expect(oldButton()).toBeVisible();
+ t.read.mockImplementation(async key=>t.reply({...t.result,ability:target.ability,modelVersion:key===oldKey?"earlier":t.target.modelVersion},key));
+ await t.user.click(oldButton());
+ await waitFor(()=>expect(localStorage.getItem(oldSlot)).toBeNull());
+ expect(oldButton()).toBeVisible();
+ await t.user.click(oldButton());
+ await waitFor(()=>expect(localStorage.getItem(otherSlot)).toBeNull());
+ expect(await screen.findByRole("button",{name:"测试经营动作协议"})).toBeVisible();
+ expect(screen.getByText(/^原经营动作测试：/)).toBeVisible();
+ expect(t.calls.map(c=>[c.method,c.key])).toEqual([["GET",oldKey],["GET",oldKey],["GET",otherKey]]);
+ expect(t.fetch.mock.calls.slice(0,3).every(([url])=>url.includes("ability=commerce-action-v1")&&url.includes("requestKey="))).toBe(true);
+ expect(t.post).toHaveBeenCalledTimes(0);expect(t.quote).toHaveBeenCalledTimes(0);
+ expect(localStorage.getItem(v2Slot)).toBeNull();expect(localStorage.getItem(foreignSlot)).not.toBeNull();
+ mounted.unmount();
+});
+
+it.each([false,true])("shows a commerce configuration link after the documented capacity proof (current protocol %s), not a generic chat-ready action",async(current)=>{
  const t=setup("account","future-capacity-model"),client=new QueryClient();clients.push(client);
  const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
  render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
-  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true}]}}
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true,...(current?{commerceActionCurrent:true as const}:{})}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
  expect(screen.getByText(/模型可配置，经营任务尚未启用/)).toBeVisible();
+ expect(screen.getByText(current?/已通过当前经营动作协议测试/:/新增录入能力仍待测试/)).toBeVisible();
  expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
  expect(screen.queryByRole("link",{name:"业务选用"})).toBeNull();
  expect(t.calls).toHaveLength(0);

@@ -463,7 +463,7 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 		if a.nativeOwnIntake == nil || conv.Archived || c.FrozenScope.Scope.TrialQuoteOnly {
 			return
 		}
-		view, err := a.nativeOwnView(fresh, c, draft)
+		view, err := a.nativeOwnView(fresh, c, run.State.RunID, draft)
 		if err == nil {
 			m.CommerceGoal = &commerceGoalView{Text: "\u81ea\u6709\u5546\u54c1\u8d44\u6599", OwnPreparation: &view}
 		}

@@ -17,8 +17,8 @@ const draft={state:"editing",messageId:assistant.ID,preparation};
 const saved={state:"saved",messageId:assistant.ID,itemId:"03000000-1111-4111-8111-000000000001",title:"Fixture desk tray"};
 const pending={state:"native_pending",messageId:assistant.ID};
 
-for(const {width,unknown} of [{width:1440,unknown:false},{width:390,unknown:false},{width:390,unknown:true}]){
- test("native own preparation "+width+(unknown?" unknown ACK":" confirmed"),async({page,context,baseURL},info)=>{
+for(const {width,unknown,omit} of [{width:1440,unknown:false,omit:false},{width:390,unknown:false,omit:false},{width:390,unknown:true,omit:false},{width:390,unknown:false,omit:true}]){
+ test("native own preparation "+width+(unknown?" unknown ACK":omit?" explicit no SKU":" confirmed"),async({page,context,baseURL},info)=>{
   test.setTimeout(100000);
   const origin=baseURL!,messages:unknown[]=[],saves:unknown[]=[],unexpected:string[]=[];
   let accepted=false,receipt:unknown=draft,reads=0;
@@ -67,10 +67,20 @@ for(const {width,unknown} of [{width:1440,unknown:false},{width:390,unknown:fals
    expect(saves).toEqual([]);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
    await box.screenshot({path:info.outputPath("native-own-"+width+".png")});
-   await box.getByLabel("币种",{exact:true}).fill("USD");await box.getByLabel("价格",{exact:true}).fill("0");
+   if(omit){
+    await box.getByRole("button",{name:"暂不添加 SKU"}).click();
+    await expect(box.getByText("仅保存商品资料，不添加 SKU。")).toBeVisible();
+    await expect(box.getByLabel("SKU",{exact:true})).toHaveCount(0);
+    expect(saves).toHaveLength(0);
+   }else{
+    await box.getByLabel("币种",{exact:true}).fill("USD");await box.getByLabel("价格",{exact:true}).fill("0");
+   }
    await confirm.click();
    await expect.poll(()=>saves.length).toBe(1);
-   expect(saves[0]).toMatchObject({command:{action:"create_product",product:{title:"Fixture desk tray",variants:[{sku:"X1",currency:"USD",price:0,stock:0}],images:[]}},images:[]});
+   if(omit){
+    expect(saves[0]).toMatchObject({command:{action:"create_product",product:{title:"Fixture desk tray",images:[]}},images:[],omitSuggestedVariant:true});
+    expect((saves[0] as {command:{product:{variants?:unknown[]}}}).command.product.variants??[]).toEqual([]);
+   }else expect(saves[0]).toMatchObject({command:{action:"create_product",product:{title:"Fixture desk tray",variants:[{sku:"X1",currency:"USD",price:0,stock:0}],images:[]}},images:[]});
    await page.reload();
    if(unknown){
     await expect(box.getByRole("button",{name:"查看保存状态"})).toBeVisible();
