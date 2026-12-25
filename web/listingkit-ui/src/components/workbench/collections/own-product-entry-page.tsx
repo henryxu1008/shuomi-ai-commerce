@@ -15,6 +15,7 @@ import {Table,TableHeader,TableHead,TableBody,TableRow,TableCell} from "@/compon
 import {ConsolePage,ConsoleState} from "../console/console-page";
 import {ResourceDialog} from "../resources/resource-dialog";
 import {DescriptionEditor} from "../description-editor";
+import {OwnProductIdentityFields} from "./own-product-identity-fields";
 import {OwnProductIntake} from "./own-product-intake";
 import {applyIntakeVariants} from "./own-product-intake-model";
 import type {IntakeCandidate} from "@/lib/contracts/own-product-intake";
@@ -140,8 +141,7 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
     {!edit&&context.permissions.includes("workbench.agent.use")&&context.permissions.includes("local_agent.write")&&context.effectiveMemberId?<OwnProductIntake key={context.effectiveMemberId} scope={scope} member={context.effectiveMemberId} images={images} uploaded={uploaded} disabled={disabled||mediaBlocked} onAdopt={adoptIntake}/>:null}
     <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)]">
      <Card className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">基本资料</h2><p className="mt-1 text-sm text-muted-foreground">所有变体共用商品名称、品牌和描述。</p></div>
-      <label className="grid gap-2 text-sm">商品名称<Input required maxLength={2000} value={title} placeholder="输入商品名称" onChange={e=>setTitle(e.target.value)}/></label>
-      <label className="grid gap-2 text-sm">品牌<Input value={brand} maxLength={2000} placeholder="选填" onChange={e=>setBrand(e.target.value)}/></label>
+      <OwnProductIdentityFields title={title} brand={brand} onTitle={setTitle} onBrand={setBrand} disabled={disabled}/>
       <DescriptionEditor label="商品描述" value={description} format={descriptionFormat} images={[...new Set([...images,...activeRows.flatMap(v=>v.images)])]} disabled={disabled} maxBytes={8192} onChange={(value,format)=>{setDescription(value);setDescriptionFormat(format)}}/>
      </Card>
      <Card role="region" aria-label="商品图片" className="space-y-5 p-6"><div><h2 className="text-lg font-semibold">商品图片</h2><p className="mt-1 text-sm text-muted-foreground">公共图片供所有 SKU 共用，第一张公共图片是商品主图。仅适用于某些 SKU 的图片可取消公共勾选，再到下方为对应 SKU 添加。每个 SKU 的第一张图片是该 SKU 的首图。</p></div>

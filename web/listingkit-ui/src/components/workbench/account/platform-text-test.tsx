@@ -10,7 +10,7 @@ import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {textTestReply,type TextTestResult,type TestAbility} from "@/lib/contracts/platform-text-test";
 import {miniReasons,useStoredTestKey} from "./platform-fixed-mini-test";
 import css from "./platform-provider-detail.module.css";
-const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议"} as const;
+const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议","commerce-action-v2":"经营动作协议"} as const;
 
 const causes:Partial<Record<NonNullable<TextTestResult["reason"]>,string>>={
  ...miniReasons,
@@ -59,7 +59,7 @@ const priceNotice={
 function describe(result:TextTestResult){
  const mediaCauses={
   "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
-  probe_reply_unverified:result.ability==="commerce-action-v1"?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
+  probe_reply_unverified:(result.ability==="commerce-action-v1"||result.ability==="commerce-action-v2")?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
  };
  const cause=result.reason&&({...causes,...(result.ability?mediaCauses:{})})[result.reason];
  if(result.status==="unknown")return (cause??"")+pending;
@@ -92,12 +92,18 @@ function NewTest({after,notice,ability,terms,disabled,start}:{after:string;notic
 type Props={
  owner?:"enterprise"|"platform";ability?:TestAbility;
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;model:string;modelVersion:string;
- disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;onVerified:()=>Promise<boolean>;
+ disabled:boolean;unavailable?:string;terms:string;automaticPriceOnly?:boolean;preferPriorCommerceHistory?:boolean;onVerified:()=>Promise<boolean>;
 };
-export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,onVerified,owner="platform",ability}:Props){
+export function PlatformTextTest({scope,member,connectionId,revision,model,modelVersion,disabled,unavailable,terms,automaticPriceOnly,preferPriorCommerceHistory,onVerified,owner="platform",ability:requestedAbility}:Props){
  const description=useId(),active=useRef<AbortController|null>(null);
  const [busy,setBusy]=useState(false),[message,setMessage]=useState("");
  const [priceMessage,setPriceMessage]=useState("");
+ // Upgrade the one existing test entry without abandoning receipt-only
+ // v1 keys saved before the protocol upgrade (including previous model versions).
+ const priorIdentity=JSON.stringify([owner+"-commerce-action-v1-test",scope.organizationId,scope.userId,member,connectionId,revision,model]);
+ const priorVersion=useStoredTestKey(priorIdentity,id=>preferPriorCommerceHistory?pendingVersion(id):null);
+ const historyOnly=preferPriorCommerceHistory&&priorVersion!==null;
+ const ability=historyOnly?"commerce-action-v1":requestedAbility;
  const target=[owner+"-"+(ability??"text")+"-test",scope.organizationId,scope.userId,member,connectionId,revision,model];
  const identity=JSON.stringify(target);
  const original=useStoredTestKey(identity,pendingVersion);
@@ -111,7 +117,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
  const path=(owner==="enterprise"?"/managed-channels/":"/platform-channels/")+connectionId+"/text-test";
  useLayoutEffect(()=>()=>{active.current?.abort()},[disabled,unavailable,identity,modelVersion]);
  async function test(fresh=false){
-  if(active.current||blocked||disabled||original===""||stored==="")return;
+  if(active.current||blocked||disabled||original===""||stored===""||historyOnly&&(fresh||!stored))return;
   if(fresh&&(unavailable||!retry||Date.parse(retry.after)>Date.now()))return;
   const querying=stored!==null&&!fresh;
   const expectedVersion=querying?(original??modelVersion):modelVersion;
@@ -132,7 +138,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
    return r;
   }
   function unchanged(){
-   return pendingVersion(identity)===original&&localStorage.getItem(slot)===stored&&
+   return (!preferPriorCommerceHistory||historyOnly||pendingVersion(priorIdentity)===null)&&pendingVersion(identity)===original&&localStorage.getItem(slot)===stored&&
     (original===null||stored!==null)&&(requestSlot===slot||localStorage.getItem(requestSlot)===null);
   }
   let attempted=querying;
@@ -151,7 +157,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
      setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter,
       notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
        (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实。"}:null);
-     setMessage(result.newTestAfter?"":describe(result));
+     setMessage(historyOnly?"原经营动作测试："+describe(result):result.newTestAfter?"":describe(result));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
       // keeping a refresh failure out of the POST recovery path.
@@ -163,6 +169,7 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     }
     const recover=async()=>finish(validate(await read({requestKey:key}),key));
     if(querying)return recover();
+    if(historyOnly)return;
     const quote=validate(await read({offerKey:key}));
     if(!quote.offer){
      if(quote.reason==="image-spend-stopped")await finish(quote);
@@ -200,15 +207,15 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
   }
  }
  return <>
-  <Button size="sm" variant="outline" type="button" disabled={!!blocked||disabled||busy||stored===""||original===""}
+  <Button size="sm" variant="outline" type="button" disabled={!!blocked||disabled||busy||stored===""||original===""||historyOnly&&!stored}
    aria-describedby={description} onClick={event=>{if(event.detail<2)void test()}}>
-   <TestTube2 size={15} aria-hidden/>{busy?"处理中…":stored?(ability?"查看"+abilityLabels[ability]+"测试结果":"查看测试结果"):ability?"测试"+abilityLabels[ability]:"测试模型"}
+   <TestTube2 size={15} aria-hidden/>{busy?"处理中…":historyOnly?"查看原经营动作测试结果":stored?(ability?"查看"+abilityLabels[ability]+"测试结果":"查看测试结果"):ability?"测试"+abilityLabels[ability]:"测试模型"}
   </Button>
   <div className={css.modelTestStatus} id={description}>
    <span>{blocked||(stored===""||original===""?"请允许浏览器保存测试编号。":stored?"只查询原测试，不会重复发送。":terms)}</span>
    <span role="status">{message||(busy?"请稍候…":"")}</span>
    {priceMessage&&<span>{priceMessage}</span>}
-   {retry&&<>
+   {retry&&!historyOnly&&<>
     {ability&&unavailable&&<span>{unavailable}</span>}
     <NewTest key={retry.after} after={retry.after} notice={retry.notice} ability={ability} terms={terms}
      disabled={!!unavailable||disabled||busy} start={()=>void test(true)}/>

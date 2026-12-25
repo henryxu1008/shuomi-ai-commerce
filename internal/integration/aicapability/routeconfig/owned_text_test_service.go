@@ -46,7 +46,7 @@ func ownedTestEvidence(t textTestTarget, r testrates.Observation) *ai.OwnedTextT
 			v.Snapshot = t.model
 		}
 	}
-	if t.ability == ai.CommerceActionTestAbility && r.ConfirmedSnapshot == v.Snapshot && r.CommerceLimits != (testrates.OpenAIModelLimits{}) {
+	if ai.IsCommerceActionAbility(t.ability) && r.ConfirmedSnapshot == v.Snapshot && r.CommerceLimits != (testrates.OpenAIModelLimits{}) {
 		// The fetched model card and rate documents are the same ones that
 		// signed the test offer. The original receipt is the durable owner.
 		observed := r.Until.Add(-time.Minute)

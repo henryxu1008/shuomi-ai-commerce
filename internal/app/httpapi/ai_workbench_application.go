@@ -90,6 +90,7 @@ type aiWorkbenchApplication struct {
 	imageRuntime           *fullImageApplication
 	proposals              *chatProposalService
 	ownIntake              *collection.Service
+	nativeOwnIntake        *collection.Service
 	listingReferences      bool
 	messageListings        *messageListingDependencies
 	projectExecution       *projectcenter.Service

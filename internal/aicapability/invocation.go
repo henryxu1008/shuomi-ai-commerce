@@ -231,17 +231,17 @@ func (r InvocationRecord) ValidCommerceGoalBinding() bool {
 		r.BusinessTaskID != "" || r.PlatformVerification != nil ||
 		r.TextEstimate != (TextEstimate{}) || r.ProviderRejectionProof != nil || r.ImageCount != 0 ||
 		!validTextFact(r.RoutingKey, 128) || r.ProviderID != "openai" ||
-		r.PromptVersion != CommerceDecisionPrompt || r.PromptKey != CommerceDecisionSchema ||
+		!CommerceProtocolMatches(r.PromptKey, r.PromptVersion) ||
 		!validTextFact(r.ModelID, 128) || !validTextFact(r.ConfigurationVersion, 128) ||
 		!validTextFact(r.CredentialReference, 256) || !r.ValidPointInvocationCapacity() {
 		return false
 	}
 	switch r.BillingMode {
 	case ModelUsageOnly:
-		return r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && (IsScopedCommandID("um-", r.RoutingKey) || IsScopedCommandID("um-commerce-", r.RoutingKey))
+		return (r.PromptKey == CommerceDecisionSchema || IsScopedCommandID("um-commerce-", r.RoutingKey)) && r.SettlementVersion == "" && r.OfficialTariff == (OfficialModelTariff{}) && r.PolicyVersion == "openai-text-v1" && (IsScopedCommandID("um-", r.RoutingKey) || IsScopedCommandID("um-commerce-", r.RoutingKey))
 	case ModelPlatformPoints:
 		t := r.OfficialTariff
-		return r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
+		return r.PromptKey == CommerceDecisionSchema && r.SettlementVersion == InvocationDirectSettlementV1 && t.MatchesWireModel(r.ModelID) && t.Valid() &&
 			t.Rates.InputText > 0 && t.Rates.OutputText > 0 && t.Rates.CachedInputText <= t.Rates.InputText &&
 			t.Rates == (OfficialModelRates{InputText: t.Rates.InputText, OutputText: t.Rates.OutputText, CachedInputText: t.Rates.CachedInputText}) &&
 			t.UsageVersion == "openai-text-v1" && t.Channel == "openai-direct" && t.Currency == "USD" &&

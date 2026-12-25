@@ -39,6 +39,7 @@ import (
 
 type dynamicGoalTenant struct {
 	org, actor, member, model, project, connection string
+	protocolAbility                                string
 }
 
 // Only the deliberately synthetic project publication in this test permits
@@ -154,6 +155,7 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		body = strings.Replace(body, "| future-openai | $1 | $2 | $0.1 |", strings.TrimSpace(rows), 1)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
+	var invalidUpgrade atomic.Bool
 	probe := platformProbeRoundTrip(func(req *http.Request) (*http.Response, error) {
 		require.Equal(t, "api.openai.com", req.URL.Host)
 		var owner dynamicGoalTenant
@@ -171,11 +173,19 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			var input map[string]json.RawMessage
 			require.NoError(t, json.NewDecoder(req.Body).Decode(&input))
 			require.Equal(t, fmt.Sprintf("%q", owner.model), string(input["model"]))
-			require.JSONEq(t, ai.CommerceDecisionFormat, string(input["text"]))
+			format := ai.CommerceDecisionFormat
+			answer := `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`
+			if owner.protocolAbility == ai.CommerceActionTestAbilityV2 && strings.Contains(string(input["text"]), "commerce_action_v2") {
+				format = ai.CommerceDecisionFormatV2
+				if !invalidUpgrade.Load() {
+					answer = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture bin","description":"","brand":null,"attributes":[],"questions":[],"variants":[{"attributes":[{"name":"Color","value":"Red"}],"evidence":"Red R stock 0","sku":"R","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Blue"}],"evidence":"Blue B","sku":"B","priceSuggestion":null,"stockSuggestion":null}]}}}`
+				}
+			}
+			require.JSONEq(t, format, string(input["text"]))
 			if req.URL.Path == "/v1/responses/input_tokens" {
 				body = `{"object":"response.input_tokens","input_tokens":24}`
 			} else {
-				body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, owner.model+"-2026-01-01", `{"action":{"kind":"tool","tool":{"id":"fixture.read","version":"v1"},"from":{"callId":"fixture-observation","refs":["r1"]}}}`)
+				body = fmt.Sprintf(`{"id":"resp_fixture","object":"response","model":%q,"status":"completed","service_tier":"default","output":[{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":%q}]}],"usage":{"input_tokens":24,"input_tokens_details":{"cached_tokens":2},"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":30}}`, owner.model+"-2026-01-01", answer)
 			}
 		default:
 			t.Fatal("unexpected synthetic verification path")
@@ -197,14 +207,17 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		path := "/" + x.connection
 		request(200, x.org, "POST", path+"/text-directory", "", map[string]any{"expectedMemberId": x.member, "expectedRevision": "1", "ability": ai.CommerceActionTestAbility})
 		request(200, x.org, "POST", path+"/text-drafts", uuid.NewString(), map[string]any{"expectedMemberId": x.member, "expectedCredentialRevision": "1", "expectedRevision": d.NoRevision, "model": x.model})
-		key := uuid.NewString()
-		query := path + "/text-test?ability=" + ai.CommerceActionTestAbility + "&offerKey=" + key + "&model=" + x.model
-		var v struct{ Result q.TextTestView }
-		require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "GET", query, "", nil)), &v))
-		require.NotNil(t, v.Result.Offer, "%+v", v.Result)
-		offer := v.Result
-		require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "POST", path+"/text-test", key, map[string]any{"expectedMemberId": x.member, "ability": ai.CommerceActionTestAbility, "model": x.model, "credentialRevision": "1", "modelVersion": offer.ModelVersion, "offerId": offer.Offer.ID, "quoteToken": offer.Offer.QuoteToken})), &v))
-		require.Equal(t, "verified", v.Result.Status)
+		qualify := func(ability, expected string) {
+			key := uuid.NewString()
+			query := path + "/text-test?ability=" + ability + "&offerKey=" + key + "&model=" + x.model
+			var v struct{ Result q.TextTestView }
+			require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "GET", query, "", nil)), &v))
+			require.NotNil(t, v.Result.Offer, "%+v", v.Result)
+			offer := v.Result
+			require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "POST", path+"/text-test", key, map[string]any{"expectedMemberId": x.member, "ability": ability, "model": x.model, "credentialRevision": "1", "modelVersion": offer.ModelVersion, "offerId": offer.Offer.ID, "quoteToken": offer.Offer.QuoteToken})), &v))
+			require.Equal(t, expected, v.Result.Status)
+		}
+		qualify(ai.CommerceActionTestAbility, "verified")
 		view := pr("GET", purposePath+"/options/"+purpose, x.org, "", "")
 		require.Equal(t, 200, view.Code, view.Body.String())
 		var options struct{ View d.ModelPurposeView }
@@ -228,6 +241,33 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		}{d.ModelPurposeInput{ExpectedRevision: options.View.Revision, Purpose: purpose, Reference: &o.Reference, Quote: o.Quote}, "member-a"})
 		saved := pr("POST", purposePath+"/select", x.org, uuid.NewString(), string(body))
 		require.Equal(t, 200, saved.Code, saved.Body.String())
+		if x.protocolAbility == ai.CommerceActionTestAbilityV2 {
+			old, revision, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
+			require.NoError(t, e)
+			require.True(t, old.Ready)
+			require.NotNil(t, old.CommerceConfiguration)
+			require.Empty(t, old.CommerceConfiguration.SchemaVersion)
+			// A rejected upgraded protocol has its own receipt and cannot
+			// invalidate the historical current v1 selection.
+			invalidUpgrade.Store(true)
+			qualify(ai.CommerceActionTestAbilityV2, "failed")
+			still, currentRevision, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
+			require.NoError(t, e)
+			require.True(t, still.Ready)
+			require.Equal(t, old.Reference, still.Reference)
+			require.Equal(t, revision, currentRevision)
+			require.Equal(t, old.BoundEvidenceVersion, still.BoundEvidenceVersion)
+			invalidUpgrade.Store(false)
+			qualify(ai.CommerceActionTestAbilityV2, "verified")
+			upgraded, after, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
+			require.NoError(t, e)
+			require.True(t, upgraded.Ready)
+			require.NotNil(t, upgraded.CommerceConfiguration)
+			require.Equal(t, old.Reference, upgraded.Reference, "no second model option or reselection")
+			require.NotEqual(t, revision, after, "new exact qualification requires a new route CAS")
+			require.Equal(t, ai.CommerceDecisionSchemaV2, upgraded.CommerceConfiguration.SchemaVersion)
+			require.NotEqual(t, old.BoundEvidenceVersion, upgraded.BoundEvidenceVersion)
+		}
 	}
 	resetDocuments := func() {
 		var e error

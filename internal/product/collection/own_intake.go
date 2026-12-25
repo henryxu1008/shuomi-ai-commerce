@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 type OwnIntakeImage struct {
@@ -73,6 +74,54 @@ func (s *Service) PrepareOwnIntake(ctx context.Context, key string, input Mutati
 			return "", ErrInvalid
 		}
 		delete(required, image.URL)
+	}
+	return hash, nil
+}
+
+// PrepareOwnTextIntake uses the original create digest and authoritative
+// product envelope, restricted to text-only, explicitly edited SKU combinations.
+// It never reads media or writes a business object.
+func (s *Service) PrepareOwnTextIntake(ctx context.Context, key string, input Mutation) (string, error) {
+	scope, err := s.authorize(ctx, PermissionManage)
+	if err != nil {
+		return "", err
+	}
+	hash, err := ownIntakeDigest(scope, key, input)
+	if err != nil {
+		return "", err
+	}
+	p := input.Product
+	if input.BatchID != "" || len(p.Images) != 0 || p.DescriptionFormat != "" {
+		return "", ErrInvalid
+	}
+	// Only the native text confirmation requires complete, uniquely
+	// identified explicit combinations. Do not change legacy owner rules.
+	// Missing combinations are permitted: never expand the axes Cartesianly.
+	var axes map[string]string
+	skus, combinations := map[string]bool{}, map[string]bool{}
+	for _, v := range p.Variants {
+		sku := strings.ToLower(strings.TrimSpace(v.SKU))
+		if sku == "" || skus[sku] || len(v.Images) != 0 || v.Currency == "" || v.Packaging != nil || (len(p.Variants) > 1 && len(v.Attributes) == 0) {
+			return "", ErrInvalid
+		}
+		skus[sku] = true
+		if axes == nil {
+			axes = v.Attributes
+		}
+		if len(v.Attributes) != len(axes) {
+			return "", ErrInvalid
+		}
+		for name, value := range v.Attributes {
+			_, known := axes[name]
+			if !known || strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) || strings.TrimSpace(value) == "" || value != strings.TrimSpace(value) {
+				return "", ErrInvalid
+			}
+		}
+		combination, _ := json.Marshal(v.Attributes)
+		if combinations[string(combination)] {
+			return "", ErrInvalid
+		}
+		combinations[string(combination)] = true
 	}
 	return hash, nil
 }

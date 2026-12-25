@@ -95,7 +95,7 @@ func (p ModelProfile) IsConfirmedChatVerification() bool {
 // deployment file as a second source of customer prices. It cannot authorize
 // execution: Validate still requires the use-time published official tariff.
 func (p ModelProfile) ValidateShape() error {
-	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceDecisionEvidence != "" || p.PromptVersion == CommerceDecisionPrompt || p.OutputSchemaVersion == CommerceDecisionSchema {
+	if p.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || p.CommerceDecisionEvidence != "" || IsCommerceProtocolClaim(p.OutputSchemaVersion, p.PromptVersion) {
 		if !p.CommerceDecisionShape() {
 			return ErrTextProfile
 		}
@@ -326,11 +326,11 @@ const (
 )
 
 func (p ModelProfile) CommerceDecisionShape() bool {
-	return p.PromptVersion == CommerceDecisionPrompt && p.OutputSchemaVersion == CommerceDecisionSchema &&
+	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) &&
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
 		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
 		p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096 &&
-		(p.CountedCommerceAction() || p.OwnedCommerceAction == (OwnedCommerceActionEvidence{}) && validTextDigest(p.CommerceDecisionEvidence) && (p.PlatformOpenAIShape() || p.ownedTextShape()))
+		(p.CountedCommerceAction() || p.OutputSchemaVersion == CommerceDecisionSchema && p.OwnedCommerceAction == (OwnedCommerceActionEvidence{}) && validTextDigest(p.CommerceDecisionEvidence) && (p.PlatformOpenAIShape() || p.ownedTextShape()))
 }
 
 // This is not an allocation of one ordinary Chat grant per round. The owner
@@ -350,6 +350,7 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	if p.CountedCommerceAction() && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
 		return TextQuote{}, ErrTextProfile
 	}
+	protocol, _ := CommerceProtocolForSchema(p.OutputSchemaVersion)
 	pd, _ := p.Digest()
 	// A fixed upper bound includes JSON escaping, the strict response schema,
 	// and SDK framing. Exact outgoing wire is independently bounded at handoff.
@@ -357,7 +358,7 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		Org, Actor, Member, Run, Profile, System, Input string
 		Format                                          json.RawMessage
 		Grant                                           InvocationTaskBudget
-	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(CommerceDecisionFormat), *b})
+	}{i.OrganizationID, i.ActorID, i.MemberID, i.AgentRunID, pd, i.System, i.Prompt, json.RawMessage(protocol.Format), *b})
 	if err != nil {
 		return TextQuote{}, ErrTextEnvelope
 	}
@@ -465,7 +466,7 @@ func (input TextInputIdentity) PlainReplyPurpose() bool {
 // allowance for SDK framing; the transport checks the final serialized wire.
 func QuoteText(input TextInputIdentity) (TextQuote, error) {
 	if input.Operation == OperationCommerceGoalDecision || input.CommerceTaskBudget != nil || input.Profile.OwnedCommerceAction != (OwnedCommerceActionEvidence{}) || input.Profile.CommerceDecisionEvidence != "" ||
-		input.Profile.PromptVersion == CommerceDecisionPrompt || input.Profile.OutputSchemaVersion == CommerceDecisionSchema {
+		IsCommerceProtocolClaim(input.Profile.OutputSchemaVersion, input.Profile.PromptVersion) {
 		return quoteCommerceDecision(input)
 	}
 	if input.PlainHistory != nil && !input.ChatPlainReply || len(input.PlainHistory) > PlainReplyHistoryLimit {

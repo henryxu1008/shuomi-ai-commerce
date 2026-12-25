@@ -221,7 +221,8 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 	}
 	format := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
 	if cfg.commerceDecision {
-		format = aicapability.CommerceDecisionFormat
+		protocol, _ := aicapability.CommerceProtocolForSchema(cfg.commerceSchema)
+		format = protocol.Format
 	}
 	if format != "" {
 		request.SetExtraFields(map[string]any{"text": json.RawMessage(format)})
@@ -246,6 +247,13 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 	return responseWireDigest(wire), nil
 }
 
+func commerceWireSchema(input aicapability.TextInputIdentity) string {
+	if input.Operation == aicapability.OperationCommerceGoalDecision {
+		return input.Profile.OutputSchemaVersion
+	}
+	return ""
+}
+
 func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapability.TextQuote) ([]byte, error) {
 	if input.Profile.OwnedEnterpriseText() && input.Profile.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy {
 		return nil, nil
@@ -262,6 +270,7 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 	profile := input.Profile
 	request := responsesTextRequest(ComponentConfig{
 		commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision,
+		commerceSchema:   commerceWireSchema(input),
 		Adapter:          AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
@@ -362,7 +371,11 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	}
 	expected := responsesTextFormat(cfg.AdapterPolicyVersion, cfg.ProductPlanning, cfg.ProjectSellingPoints)
 	if cfg.operation == aicapability.OperationCommerceGoalDecision {
-		expected = aicapability.CommerceDecisionFormat
+		protocol, ok := aicapability.CommerceProtocolForSchema(cfg.commerceSchema)
+		if !ok {
+			return false
+		}
+		expected = protocol.Format
 	}
 	if expected != "" {
 		var format bytes.Buffer

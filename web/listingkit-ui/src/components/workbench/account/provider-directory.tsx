@@ -75,7 +75,7 @@ const directoryStatus:Record<PlatformTextDirectory["status"],string>={
 type CatalogView=PlatformTextDirectory&{openAI:boolean};
 export function PlatformTextDirectoryPicker({scope,member,connectionId,revision,registered,selected,onChooseModel,disabled,consumeDirectoryRequest,onDirectoryChange,paged,openAI,owner,ability}:{
  owner?:"enterprise"|"platform";
- ability?:"commerce-action-v1";
+ ability?:"commerce-action-v1"|"commerce-action-v2";
  scope:ModelRouteScope;member:string;connectionId:string;revision:string;registered:EnrolledModel[];selected:ReadonlySet<string>;
  disabled:boolean;paged:boolean;openAI:boolean;onChooseModel?:(model:string)=>void;consumeDirectoryRequest?:()=>void;
  onDirectoryChange?:(state:"loading"|"loaded"|"failed")=>void;

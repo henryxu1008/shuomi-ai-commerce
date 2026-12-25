@@ -47,6 +47,7 @@ import {ChatMessageListing, type AppliedListingCopy} from "./chat-message-listin
 import {sendProductNotes,notesError} from "./chat-product-notes";
 import {useChatPhotoHandoff} from "./chat-photo-handoff";
 import type {ReplyTarget} from "./chat-product-reply";
+import {NativeOwnProductPreparation} from "./native-own-product-preparation";
 import {ChatOwnProductIntake,type IntakeProduct,ChatOwnProductStart,ChatProductPhotos,useProductPhotos} from "./chat-own-product-intake";
 import {routeAvailable,type ContentRevision} from "./content-return";
 import {ChatTaskOrigin} from "./chat-task-origin";
@@ -2112,7 +2113,10 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
             </DropdownMenu.Portal>
           </DropdownMenu.Root>}
       </small>{item.kind==="COMMERCE_GOAL_REF" ? historyProjectionFresh&&!detail.isFetching&&!detail.isError&&!newest?.scopeUnavailable&&item.commerceGoal
-        ? <><p>{item.commerceGoal.text}</p>{item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&canReadResearchListingStores&&
+        ? <><p>{item.commerceGoal.text}</p>{item.commerceGoal.ownPreparation&&execution.effectiveMemberId&&<NativeOwnProductPreparation
+          key={JSON.stringify([authorizationKey,id,item.ID])} scope={scope} member={execution.effectiveMemberId} conversation={id} message={item.ID}
+          canSave={canUse&&!current?.Archived&&execution.permissions.includes("workbench.collection.manage")} initial={item.commerceGoal.ownPreparation}/>}
+          {item.commerceGoal.draftSourceMessageId&&messageListingAvailable&&newest?.listingGoalAvailable&&listingManage&&canReadProducts&&canReadResearchListingStores&&
           <Button size="sm" variant="outline" onClick={()=>{
             const source=item.commerceGoal!.draftSourceMessageId!;
             const original=document.querySelector('[data-chat-message-id="'+source+'"]');

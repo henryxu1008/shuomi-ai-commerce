@@ -325,7 +325,7 @@ func (p *TextTests) quote(t textTestTarget, key string, rate testrates.Observati
 }
 
 func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observation, op PlatformOpenAITextProbeOperator, owned bool) (textTestQuote, string) {
-	if t.ability == ai.CommerceActionTestAbility {
+	if ai.IsCommerceActionAbility(t.ability) {
 		return p.commerceActionQuote(t, key, rate, op, owned)
 	}
 	cfg, m := p.cfg, t.meta
@@ -466,7 +466,7 @@ func (s *PlatformChannels) PlatformTextTest(ctx context.Context, op PlatformOpen
 
 func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key, ability string, receipt bool, in *FixedMiniInput, authorize func(context.Context) bool, owned bool) (TextTestView, error) {
 	var v TextTestView
-	strictAction := ability == ai.CommerceActionTestAbility
+	protocol, strictAction := ai.CommerceProtocolForAbility(ability)
 	allowed := func(c context.Context) bool {
 		if strictAction {
 			return owned && s.ownedCommerceTestActor(c, op, authorize)
@@ -500,7 +500,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	}
 	target := func(c context.Context) (textTestTarget, error) {
 		if strictAction {
-			return s.ownedCommerceActionTarget(c, op.Organization, conn, model)
+			t, err := s.ownedCommerceActionTarget(c, op.Organization, conn, model)
+			t.ability = ability
+			return t, err
 		}
 		return s.abilityTarget(c, op.Organization, conn, model, ability, owned)
 	}
@@ -640,7 +642,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		fact.PlatformVerification.Account = ai.OwnedTextTestAccount(op.Organization, t.meta.Provider)
 		e.Owned = ownedTestEvidence(t, rate)
 		if strictAction {
-			fact.PolicyVersion = ai.OwnedCommerceActionTestPolicy
+			fact.PolicyVersion = protocol.TestPolicy
 		}
 	}
 	claimed, err := p.ledger.ClaimTextTest(ctx, fact, current)
@@ -721,7 +723,7 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 		var err error
 		if e.Owned != nil && t.presetImage() && t.meta.Provider == "grsai" {
 			secret, err = p.resolveOwnedGRSaiImage(ctx, t.meta)
-		} else if t.ability == ai.CommerceActionTestAbility {
+		} else if ai.IsCommerceActionAbility(t.ability) {
 			secret, err = p.resolveOwnedCommerceAction(ctx, t.meta)
 		} else if e.Owned != nil {
 			secret, err = p.resolveOwned(ctx, t.meta)

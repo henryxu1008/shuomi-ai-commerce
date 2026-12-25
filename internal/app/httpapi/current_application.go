@@ -1476,6 +1476,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		}
 		modules = append(modules, module)
 		projectChat = module.(aiWorkbenchModule).application
+		if chatConfig.DynamicCommerceGoal != nil && planCollections != nil && workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
+			projectChat.nativeOwnIntake = planCollections
+		}
 		if chatConfig.OwnProductIntakeEnabled && supplied.collectionSourceMedia != nil && planCollections != nil &&
 			workstore.VerifyOwnIntakes(ctx, chatConfig.DB) == nil {
 			projectChat.ownIntake = planCollections

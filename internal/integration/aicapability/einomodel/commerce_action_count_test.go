@@ -17,6 +17,12 @@ import (
 )
 
 func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
+	for _, version := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2} {
+		t.Run(version, func(t *testing.T) { testCountedCommerceAction(t, version) })
+	}
+}
+
+func testCountedCommerceAction(t *testing.T, version string) {
 	for _, name := range []string{"first", "second", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
@@ -30,13 +36,19 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 			p.ClientName = ai.ScopedCommandID("um-commerce-", "purpose", "tenant", p.ConnectionID, model)
 			p.ModelID = snapshot
 			p.OwnedTextEvidence, p.OwnedTextSnapshot, p.OwnedInferenceDigest = "", "", ""
-			p.PromptVersion, p.OutputSchemaVersion = ai.CommerceDecisionPrompt, ai.CommerceDecisionSchema
+			protocol, ok := ai.CommerceProtocolForSchema(version)
+			require.True(t, ok)
+			p.PromptVersion, p.OutputSchemaVersion = protocol.Prompt, protocol.Schema
 			p.MaximumPromptTokens, p.MaximumCompletionTokens, p.MaximumInputBytes = 8192, 64, 8192
 			p.OwnedCommerceAction = ai.OwnedCommerceActionEvidence{
 				Capacity: ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: model, Snapshot: snapshot, ContextTokens: 65536, InputTokens: 32768, OutputTokens: 2048,
 					PriceDocumentSHA: strings.Repeat("a", 64), ModelCardSHA: strings.Repeat("b", 64), SourceSHA: strings.Repeat("c", 64), ObservedAt: now.Unix(), ValidUntil: now.Add(time.Hour).Unix()},
 				ReceiptProof: ai.ScopedCommandID("ability-", "action", "tenant", p.ConnectionID, model), RegisteredModel: model,
 				ModelVersion: "v1", CredentialRevision: 1, RegistrationRevision: 1, PriceMaxInput: 8192, InputMicros: 100, CachedMicros: 10, OutputMicros: 200,
+			}
+			if version == ai.CommerceDecisionSchemaV2 {
+				require.False(t, p.CountedCommerceAction(), "v1 proof cannot authorize v2")
+				p.OwnedCommerceAction.SchemaVersion = version
 			}
 			require.True(t, p.CountedCommerceAction())
 			require.NoError(t, p.Validate())
@@ -65,7 +77,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 					var wire map[string]json.RawMessage
 					require.NoError(t, json.NewDecoder(req.Body).Decode(&wire))
 					require.Equal(t, fmt.Sprintf("%q", snapshot), string(wire["model"]))
-					require.JSONEq(t, ai.CommerceDecisionFormat, string(wire["text"]))
+					require.JSONEq(t, protocol.Format, string(wire["text"]))
 					require.Equal(t, fmt.Sprintf("%q", in.System), string(wire["instructions"]))
 					require.Equal(t, fmt.Sprintf("%q", in.Prompt), string(wire["input"]))
 					body := ""

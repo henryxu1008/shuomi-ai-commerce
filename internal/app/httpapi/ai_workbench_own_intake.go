@@ -67,8 +67,9 @@ type savedScene struct {
 	Version       uint64        `json:"version,string"`
 }
 type ownIntakeView struct {
-	GalleryDeliveryAvailable bool        `json:"galleryDeliveryAvailable,omitempty"`
-	Scene                    *savedScene `json:"scene,omitempty"`
+	Preparation              *intake.Candidate `json:"preparation,omitempty"`
+	GalleryDeliveryAvailable bool              `json:"galleryDeliveryAvailable,omitempty"`
+	Scene                    *savedScene       `json:"scene,omitempty"`
 	source                   collection.Source
 
 	Draft     *proposalView `json:"draft,omitempty"`
@@ -80,7 +81,7 @@ type ownIntakeView struct {
 }
 
 func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) {
-	if a.ownIntake == nil {
+	if a.ownIntake == nil && a.nativeOwnIntake == nil {
 		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
@@ -116,6 +117,16 @@ func (a *aiWorkbenchApplication) ownProductIntake(c *gin.Context, ctx context.Co
 	}
 	if action != "own-intake-read" && conversation.Archived {
 		writeAIWorkbenchError(c, aiworkbench.ErrConversationArchived)
+		return
+	}
+	if a.nativeOwnIntake != nil && message != "" {
+		if origin, notes, ok := a.store.CommerceGoalOrigin(ctx, scope, conversationID, message, identity.EffectiveMemberID); ok {
+			a.serveNativeOwnIntake(c, ctx, origin, notes, conversation, action)
+			return
+		}
+	}
+	if a.ownIntake == nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
 		return
 	}
 	if action == "own-intake-shopify-preview" {
@@ -369,12 +380,16 @@ func (a *aiWorkbenchApplication) executeOwnIntake(ctx context.Context, message s
 }
 
 func (a *aiWorkbenchApplication) projectOwnIntake(ctx context.Context, message string, record *workstore.OwnIntakeRecord) (ownIntakeView, error) {
+	return projectOwnIntakeWithOwner(ctx, a.ownIntake, message, record)
+}
+
+func projectOwnIntakeWithOwner(ctx context.Context, owner *collection.Service, message string, record *workstore.OwnIntakeRecord) (ownIntakeView, error) {
 	view := ownIntakeView{State: "editing", MessageID: message}
 	if record == nil {
 		return view, nil
 	}
 	view.State, view.Key = "pending", record.Key
-	proof, err := a.readOwnIntakeProof(ctx, *record)
+	proof, err := ownIntakeProof(ctx, owner, *record)
 	if errors.Is(err, collection.ErrNotFound) {
 		return view, nil
 	}
@@ -391,11 +406,15 @@ func (a *aiWorkbenchApplication) projectOwnIntake(ctx context.Context, message s
 }
 
 func (a *aiWorkbenchApplication) readOwnIntakeProof(ctx context.Context, record workstore.OwnIntakeRecord) (collection.OwnCreateProof, error) {
+	return ownIntakeProof(ctx, a.ownIntake, record)
+}
+
+func ownIntakeProof(ctx context.Context, owner *collection.Service, record workstore.OwnIntakeRecord) (collection.OwnCreateProof, error) {
 	command, _, err := ownIntakeCommand(record)
 	if err != nil {
 		return collection.OwnCreateProof{}, err
 	}
-	return a.ownIntake.ReadOwnCreateProof(ctx, record.Key, command)
+	return owner.ReadOwnCreateProof(ctx, record.Key, command)
 }
 
 // The key is a locator, not authority. Callers must independently validate the original save and resource.

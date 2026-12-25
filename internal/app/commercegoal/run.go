@@ -8,6 +8,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
+	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	einoruntime "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/agent/eino"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
@@ -23,8 +24,12 @@ func Definition() commercetool.AgentDefinition {
 
 // Request recreates the same frozen request for dispatch and readback. It
 // does not bind a model, read credentials, or begin a run.
-func Request(key string, binding agent.Binding, prompt string, limits agent.Limits) agent.Request {
-	return agent.Request{Key: key, Binding: binding, GoalSummary: prompt, Limits: limits, RuntimeVersion: agent.RuntimeADKV2, PolicyVersion: "commerce-goal-v1", PromptVersion: "commerce-chat-v1"}
+func Request(key string, binding agent.Binding, prompt string, limits agent.Limits, schema ...string) agent.Request {
+	request := agent.Request{Key: key, Binding: binding, GoalSummary: prompt, Limits: limits, RuntimeVersion: agent.RuntimeADKV2, PolicyVersion: "commerce-goal-v1", PromptVersion: "commerce-chat-v1"}
+	if len(schema) == 1 && schema[0] == ai.CommerceDecisionSchemaV2 {
+		request.PromptVersion = "commerce-chat-v2"
+	}
+	return request
 }
 
 // Dependencies are supplied only after the original message admission. Tool
@@ -36,10 +41,11 @@ type Dependencies struct {
 		agent.ObservationToolGateway
 	}
 	// LocalSamples is the native text-only Chat composition, not a data grant.
-	LocalSamples bool
-	Revalidate   func(context.Context, agent.Binding, []agent.Observation) error
-	Authorizer   agent.Authorizer
-	Store        agent.Store
+	LocalSamples         bool
+	AuthorizePreparation func(context.Context) bool
+	Revalidate           func(context.Context, agent.Binding, []agent.Observation) error
+	Authorizer           agent.Authorizer
+	Store                agent.Store
 }
 
 // Start preserves the original claim boundary: even an ambiguous store claim
@@ -70,10 +76,17 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 			FinalIntentTool: compare, FinalMarker: []byte(goalread.LocalInspectIntent), FinalFollowup: goalread.LocalInspectInput,
 		}
 	}
+	validator := goalresult.Validator{LocalRefs: goalread.LocalRefs}
+	if request.PromptVersion == "commerce-chat-v2" && d.AuthorizePreparation != nil {
+		validator.Prepare = func(ctx context.Context, p goalresult.Preparation, notes string) bool {
+			_, ok := ownCandidate(p, notes)
+			return ok && d.AuthorizePreparation(ctx)
+		}
+	}
 	runtime, err := einoruntime.New(einoruntime.Config{
 		Definition: Definition(), Tools: definitions, Model: model, Gateway: d.Gateway, LocalGoalRead: localRead,
 		GoalModelRefs: goalread.ModelRefs, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: d.Revalidate,
-		DomainProposalKind: goalresult.Kind, DomainValidator: goalresult.Validator{LocalRefs: goalread.LocalRefs},
+		DomainProposalKind: goalresult.Kind, DomainValidator: validator,
 		Authorizer: d.Authorizer, Store: d.Store,
 	})
 	if err != nil {

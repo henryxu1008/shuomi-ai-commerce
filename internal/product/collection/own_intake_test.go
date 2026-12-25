@@ -2,6 +2,7 @@ package collection
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/google/uuid"
@@ -53,4 +54,38 @@ func TestPrepareOwnIntakeRequiresExactManagedImagesBeforeAnyWrite(t *testing.T) 
 	_, err = service.PrepareOwnIntake(ctx, key, input, images)
 	require.ErrorIs(t, err, ErrForbidden)
 	require.Empty(t, repo.commands)
+}
+
+func TestPrepareOwnTextIntakeUsesExplicitCombinationAndExistingOwnerLimits(t *testing.T) {
+	ctx := context.Background()
+	key := uuid.NewString()
+	repo := &testStore{}
+	service, e := NewService(repo, &testAuth{scope: Scope{"org", "actor", "member"}}, testSources{})
+	require.NoError(t, e)
+	p := OwnProduct{Title: "Explicit product", Images: []string{}}
+	command := Mutation{Action: "create_product", Product: &p}
+	_, e = service.PrepareOwnTextIntake(ctx, key, command)
+	require.NoError(t, e)
+	for i := range 256 {
+		id := fmt.Sprintf("SKU-%d", i)
+		p.Variants = append(p.Variants, OwnVariant{SourceID: id, SKU: id, Currency: "USD", Price: 1, Attributes: map[string]string{"Size": id}})
+	}
+	digest, e := service.PrepareOwnTextIntake(ctx, key, command)
+	require.NoError(t, e)
+	require.Equal(t, Digest(command), digest)
+	p.Variants = append(p.Variants, OwnVariant{SourceID: "EXTRA", SKU: "EXTRA", Currency: "USD", Price: 1, Attributes: map[string]string{"Size": "EXTRA"}})
+	_, e = service.PrepareOwnTextIntake(ctx, key, command)
+	require.ErrorIs(t, e, ErrInvalid)
+	p.Variants = p.Variants[:2]
+	for _, bad := range []OwnVariant{
+		{SourceID: "SKU-1", SKU: "sku-0", Currency: "USD", Price: 1, Attributes: map[string]string{"Size": "B"}},
+		{SourceID: "SKU-1", SKU: "SKU-1", Currency: "USD", Price: 1, Attributes: map[string]string{"Size": "SKU-0"}},
+		{SourceID: "SKU-1", SKU: "SKU-1", Currency: "USD", Price: 1, Attributes: map[string]string{"Other": "B"}},
+		{SourceID: "SKU-1", SKU: "SKU-1", Currency: "USD", Price: 1, Attributes: map[string]string{"Size": ""}},
+	} {
+		p.Variants[1] = bad
+		_, e = service.PrepareOwnTextIntake(ctx, key, command)
+		require.ErrorIs(t, e, ErrInvalid)
+	}
+	require.Empty(t, repo.commands, "preparation never writes Collection data")
 }
