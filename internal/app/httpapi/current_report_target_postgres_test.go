@@ -128,7 +128,10 @@ func TestReportTargetMountedNativeReaderAndOriginalRecovery(t *testing.T) {
 	require.NoError(t, err)
 	pool, _ := reports.DB()
 	t.Cleanup(func() { _ = pool.Close() })
-	module, err := buildReportCenter(ctx, reports, deps, permissions, nil, core.app)
+	// Match the actual normal full Supply composition, which always installs
+	// this formal guard. It must keep working without admitting LocalTrial.
+	core.app.ValidateDraftRead = formalDraftRead
+	module, err := buildReportCenter(ctx, reports, deps, permissions, nil, &listingModule{app: core.app, formalTargetReports: true})
 	require.NoError(t, err)
 	router := gin.New()
 	currentIdentity := identity
@@ -161,6 +164,34 @@ func TestReportTargetMountedNativeReaderAndOriginalRecovery(t *testing.T) {
 	var first rc.Result
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &first))
 	require.Contains(t, response.Body.String(), "exact historical material")
+	// A valid, already saved controlled-local record in the same authorized
+	// source is still excluded by the original formal Supply read guard.
+	trial := value
+	trial.ID = uuid.NewString()
+	trial.Input.StoreID = uuid.NewString()
+	trial.Merchant.StoreID = trial.Input.StoreID
+	trial.Merchant.Platform = storecenter.PlatformShein
+	trial.Merchant.StoreVersion = 1
+	trial.TargetID = target.TargetIdentity(collection.Scope{OrganizationID: "B", ActorID: "operator"}, trial.Source.ID, trial.Input.StoreID)
+	trial.LocalTrial = &target.LocalTrial{ContractVersion: 1, TrialID: "issue1158-local-draft-v1", SourceID: trial.Source.ID, StoreID: trial.Input.StoreID, FixtureVersion: "issue1158-local-draft-v1", FixtureHash: trial.RulesHash, CompletionDraft: target.CompletionDraftSelection{RecordID: uuid.NewString(), Revision: 1}}
+	trial.Input.LocalTrial = trial.LocalTrial
+	require.True(t, target.ValidPlatformRecord(trial))
+	trialRaw, err := json.Marshal(trial)
+	require.NoError(t, err)
+	require.NoError(t, f.owner.Exec(`INSERT INTO listing_target_records(organization_id,actor_id,member_id,id,target_id,source_id,store_id,site,revision,input_hash,body_hash,body_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, "B", "operator", identity.EffectiveMemberID, trial.ID, trial.TargetID, trial.Source.ID, trial.Input.StoreID, trial.Merchant.Site, trial.Revision, collection.Digest(trial.Input), collection.Digest(trial), string(trialRaw), trial.CreatedAt).Error)
+	// Prove the persisted fixture is native-readable; 403 is due to the
+	// formal read guard, not a corrupt row or a missing source.
+	_, err = core.app.Records.ReadTargetRecord(ctx, collection.Scope{OrganizationID: "B", ActorID: "operator", MemberID: identity.EffectiveMemberID}, trial.ID)
+	require.NoError(t, err)
+	require.Equal(t, 403, request("GET", "/sources/SHEIN_TARGET_RECORD/"+trial.ID, "", "").Code)
+	trialRef := source.Ref
+	trialRef.ID = trial.ID
+	trialBody, err := json.Marshal(map[string]any{"source": trialRef})
+	require.NoError(t, err)
+	require.Equal(t, 403, request("POST", "", uuid.NewString(), string(trialBody)).Code)
+	var savedReportCount int64
+	require.NoError(t, owner.Raw(`SELECT count(*) FROM report_center.saved_reports`).Scan(&savedReportCount).Error)
+	require.EqualValues(t, 1, savedReportCount)
 	policy.sources = false
 	require.Equal(t, 403, request("GET", path, "", "").Code, "report permissions cannot grant the original source")
 	require.Equal(t, 200, request("GET", "/"+first.Report.ID, "", "").Code, "existing snapshots do not re-read the source")

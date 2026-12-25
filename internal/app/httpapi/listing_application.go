@@ -74,6 +74,9 @@ func WithShopifyMediaTrial(assets *gorm.DB, owned listingapp.ShopifyOwnedSourceR
 }
 
 type listingModule struct {
+	// Set only by the completed normal full Supply composition. The report
+	// reader must not infer provenance from a read-guard callback.
+	formalTargetReports    bool
 	executionAuthorization listingapp.OrganizationExecutionAuthorizer
 	app                    *listingapp.Application
 	worker                 listingapp.OperationWorker
@@ -410,7 +413,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		publication := &listingapp.GooglePublication{Authorization: auth, Sources: sources, Assets: assets, Stores: google, Plans: plans, Kernel: kernel}
 		routes = append(routes, listinghttp.GoogleRoutes(publication, binder.Bind)...)
 	}
-	return listingModule{app: app, worker: currentWorker, routes: routes, executionAuthorization: executionAuth}, nil
+	return listingModule{app: app, worker: currentWorker, routes: routes, executionAuthorization: executionAuth, formalTargetReports: true}, nil
 }
 
 func shopifyDraftPreviewRoutes(routes []httproute.Descriptor) []httproute.Descriptor {

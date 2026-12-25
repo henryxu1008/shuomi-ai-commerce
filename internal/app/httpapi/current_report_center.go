@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"errors"
-	listingapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing"
 	reportapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/reportcenter"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
@@ -27,7 +26,7 @@ func validateReportCenterPool(o currentApplicationOptions, source *gorm.DB) erro
 	if o.offlineRecords > 0 && (o.offlineRecords != 1 || o.offlineRecordAssets == nil || o.productCollections != 1 || o.productAcquisitionDB == nil || o.storeCenters != 1 || o.storeCenterDB == nil || o.reportCenters != 1 || o.localTrials > 0 || o.privateDraftTrials > 0 || o.offlineRecordAssets == source || o.offlineRecordAssets == o.productAcquisitionDB || o.offlineRecordAssets == o.storeCenterDB || o.offlineRecordAssets == o.reportCenterDB || o.listing != nil && o.listing.AssetDB != o.offlineRecordAssets || o.sourceMaterials > 0 && o.sourceMaterialDB != o.offlineRecordAssets) {
 		return errors.New("offline SHEIN records require normal independent owners")
 	}
-	if o.sheinTargetReportSources > 0 && (o.sheinTargetReportSources != 1 || o.reportCenters != 1 || o.listing == nil || o.privateDraftTrial != nil) {
+	if o.sheinTargetReportSources > 0 && (o.sheinTargetReportSources != 1 || o.reportCenters != 1 || o.listing == nil || o.listing.shopifyPreviewOnly || o.privateDraftTrial != nil) {
 		return errors.New("SHEIN report sources require one Report owner and normal full Supply")
 	}
 	if o.reportCenters == 0 {
@@ -80,17 +79,21 @@ func (m reportCenterModule) Register(r *modulecontract.Registry) error {
 
 // These are the already mounted current-request readers. Missing owners disable
 // only new capture; reading saved reports never depends on an Agent or model.
-func buildReportCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, product *productAgentApplication, supply *listingapp.Application, offline ...record.Reader) (modulecontract.Module, error) {
+func buildReportCenter(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, policy *authz.ListingKitAuthorizer, product *productAgentApplication, supply *listingModule, offline ...record.Reader) (modulecontract.Module, error) {
 	var reviews reportapp.ReviewReader
 	if product != nil {
 		reviews = product.reviews
 	}
 	var targets reportapp.TargetRecordReader
 	if supply != nil {
-		if supply.SourceMaterialsOnly || supply.Authorization == nil || supply.Sources == nil || supply.Records == nil || supply.ValidateDraftRead != nil {
+		app := supply.app
+		// Full formal Supply deliberately installs formalDraftRead to reject
+		// controlled-local records. Keep that guard on the same native reader;
+		// only the completed normal composition may supply it to reports.
+		if !supply.formalTargetReports || app == nil || app.SourceMaterialsOnly || app.Authorization == nil || app.Sources == nil || app.Records == nil || app.ValidateDraftRead == nil {
 			return nil, errors.New("report capture requires the normal full Supply reader")
 		}
-		targets = supply
+		targets = app
 	}
 	if len(offline) > 1 {
 		return nil, errors.New("duplicate offline source")
