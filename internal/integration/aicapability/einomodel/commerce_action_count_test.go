@@ -25,7 +25,7 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
@@ -77,6 +77,20 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			if strings.HasPrefix(name, "adaptive-") {
 				require.Equal(t, quote.EffectiveBudget.WireBytes, quote.EffectiveBudget.BillableInputTokens)
 				require.Greater(t, quote.EffectiveBudget.OutputTokens, int64(512))
+				if name == "adaptive-small-context" {
+					window := quote.EffectiveBudget.WireBytes + 600
+					p.OwnedCommerceAction.Capacity.ContextTokens = window
+					p.OwnedCommerceAction.Capacity.InputTokens = window
+					p.OwnedCommerceAction.Capacity.OutputTokens = window
+					p.MaximumPromptTokens = window - 16
+					p.MaximumInputBytes = int(p.MaximumPromptTokens)
+					in.Profile = *p
+					require.Greater(t, p.MaximumPromptTokens+p.MaximumCompletionTokens, window)
+					quote, err = ai.QuoteText(in)
+					require.NoError(t, err)
+					require.Equal(t, window, quote.MaximumTokens)
+					require.Equal(t, int64(600), quote.EffectiveBudget.OutputTokens)
+				}
 				if name == "adaptive-remaining" || name == "adaptive-known-overrun" {
 					in.Budget.TokensRemaining = quote.EffectiveBudget.WireBytes + 256
 					quote, err = ai.QuoteText(in)

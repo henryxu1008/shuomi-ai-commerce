@@ -182,6 +182,24 @@ func TestCountedCommerceDecisionAdaptsToRemainingRun(t *testing.T) {
 	oldQuote, err := ai.QuoteText(old)
 	require.NoError(t, err)
 	require.Equal(t, p.MaximumPromptTokens+p.MaximumCompletionTokens, oldQuote.MaximumTokens)
+	// A small context can still execute a small actual round; independent
+	// documented maxima do not fit simultaneously, but the selected pair must.
+	small := i
+	small.Profile.OwnedCommerceAction.Capacity.ContextTokens = q.EffectiveBudget.WireBytes + 600
+	small.Profile.OwnedCommerceAction.Capacity.InputTokens = small.Profile.OwnedCommerceAction.Capacity.ContextTokens
+	small.Profile.OwnedCommerceAction.Capacity.OutputTokens = small.Profile.OwnedCommerceAction.Capacity.ContextTokens
+	small.Profile.MaximumPromptTokens = small.Profile.OwnedCommerceAction.Capacity.ContextTokens - 16
+	small.Profile.MaximumCompletionTokens = min(int64(4096), small.Profile.OwnedCommerceAction.Capacity.ContextTokens-1)
+	small.Profile.MaximumInputBytes = int(small.Profile.MaximumPromptTokens)
+	require.Greater(t, small.Profile.MaximumPromptTokens+small.Profile.MaximumCompletionTokens, small.Profile.OwnedCommerceAction.Capacity.ContextTokens)
+	require.NoError(t, small.Profile.Validate())
+	limited, err := ai.QuoteText(small)
+	require.NoError(t, err)
+	require.Equal(t, small.Profile.OwnedCommerceAction.Capacity.ContextTokens, limited.MaximumTokens)
+	require.Equal(t, int64(600), limited.EffectiveBudget.OutputTokens)
+	small.Profile.CommerceExecutionVersion = ""
+	require.Error(t, small.Profile.Validate(), "the old non-adaptive profile still requires the simultaneous bounds")
+
 	require.Less(t, q.MaximumTokens, p.MaximumPromptTokens+p.MaximumCompletionTokens)
 	// Later round has just enough allowance for the same input + 500 output.
 	in.UsageBeforeDecision = agent.Usage{Steps: 1, ModelCalls: 1, Tokens: profile.Limits.Tokens - q.EffectiveBudget.WireBytes - 500}

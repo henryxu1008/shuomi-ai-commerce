@@ -142,7 +142,10 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	// generic text-profile wire/token bound; actual per-round allocation is
 	// derived from the original task's remaining allowance.
 	output := min(int64(4096), e.Capacity.OutputTokens, e.Capacity.ContextTokens-1)
-	input := min(int64(1<<20), e.Capacity.InputTokens, e.Capacity.ContextTokens-output, e.PriceMaxInput)
+	// The maxima are independent for the adaptive marker: a smaller actual
+	// input leaves more room for output and vice versa. The allocation and
+	// exact Count, not their simultaneous route maxima, must fit the window.
+	input := min(int64(1<<20), e.Capacity.InputTokens, e.Capacity.ContextTokens-16, e.PriceMaxInput)
 	endpoint := sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))
 	p := ai.ModelProfile{
 		CommerceExecutionVersion: ai.CommerceExecutionCountedStreamV1,
