@@ -25,6 +25,7 @@ type Config struct {
 	// GoalModelOutput removes server-only resource proofs from the model's
 	// view; they remain intact in the owning run for resolution and rereads.
 	GoalAuthorizeObservations func(context.Context, agent.Binding, []agent.Observation) error
+	LocalGoalRead             *LocalGoalReadPlan
 	GoalModelRefs             func(agent.Observation) ([]string, error)
 	GoalModelOutput           func(agent.Observation) (json.RawMessage, error)
 	ADKSourceTool             commercetool.ToolRef
@@ -127,6 +128,14 @@ func New(config Config) (*Runtime, error) {
 			skills[version] = skill
 		}
 		config.NativeContentSkills = skills
+	}
+	if config.LocalGoalRead != nil {
+		if !config.LocalGoalRead.valid(config, tools) {
+			return nil, agent.ErrInvalid
+		}
+		plan := *config.LocalGoalRead
+		plan.Marker = append(json.RawMessage(nil), plan.Marker...)
+		config.LocalGoalRead = &plan
 	}
 	config.Definition.AllowedTools = append([]commercetool.ToolRef(nil), config.Definition.AllowedTools...)
 	config.PreReadTools = append([]commercetool.ToolRef(nil), config.PreReadTools...)
