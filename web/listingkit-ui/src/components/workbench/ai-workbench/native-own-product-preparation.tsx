@@ -11,7 +11,7 @@ import type {IntakeCandidate} from "@/lib/contracts/own-product-intake";
 import {OwnProductIdentityFields} from "../collections/own-product-identity-fields";
 import {newVariantRow,prepareOwnProduct,variantCombinationKey,type ProductAttributeRow,type VariantRow} from "../collections/own-product-model";
 
-type Props={scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;initial:OwnPreparationView};
+type Props={scope:AIScope;member:string;conversation:string;message:string;canSave:boolean;initial:OwnPreparationView;onSaved?:()=>void};
 
 type Axis={id:string;name:string};
 type DraftVariant={row:VariantRow;original?:number};
@@ -121,7 +121,7 @@ function NativeOwnFields({candidate,disabled,save}:{candidate:IntakeCandidate;di
  </form>;
 }
 
-export function NativeOwnProductPreparation({scope,member,conversation,message,canSave,initial}:Props){
+export function NativeOwnProductPreparation({scope,member,conversation,message,canSave,initial,onSaved}:Props){
  const path="chat/conversations/"+conversation+"/own-product-intakes/"+message;
  const marker=JSON.stringify(["native-own-save-v1",scope.userId,scope.organizationId,member,conversation,message]);
  const [view,setView]=useState(initial),[busy,setBusy]=useState(false),[uncertain,setUncertain]=useState(true),[error,setError]=useState("");
@@ -154,6 +154,7 @@ export function NativeOwnProductPreparation({scope,member,conversation,message,c
    if(result.messageId!==message)throw new Error("stale result");
    if(result.state==="saved"||result.state==="recheck"){localStorage.removeItem(marker);setUncertain(false)}
    setView(result);
+   if(result.state==="saved")onSaved?.();
   }catch(e){
    if(ctl.signal.aborted)return;
    if(body&&e instanceof AIWorkbenchError&&e.commandAccepted===false){

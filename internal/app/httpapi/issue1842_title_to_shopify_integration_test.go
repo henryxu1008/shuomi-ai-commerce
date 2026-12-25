@@ -117,6 +117,10 @@ func isDescriptionToShopifyFixture(t *testing.T) bool {
 	return strings.HasPrefix(t.Name(), "TestUnifiedSavedProductContentHTTPDescriptionToShopify/") && !strings.HasSuffix(t.Name(), "/structured-model")
 }
 
+func isRetainedOwnListingFixture(t *testing.T) bool {
+	return strings.HasPrefix(t.Name(), "TestRetainedFullCommerceGoalOnOriginalChat/")
+}
+
 func isTitleToShopifyFixture(t *testing.T) bool {
 	return strings.HasPrefix(t.Name(), titleToShopifyTestName+"/") || isDescriptionToShopifyFixture(t)
 }
@@ -215,7 +219,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		PublicationID: "gid://shopify/Publication/77", ChannelID: "gid://shopify/Channel/88"}, Domain: "example.myshopify.com", ClosesAt: time.Now().UTC().Add(time.Hour)}}
 	// The draft-only provider has no channel permissions. The end-to-end
 	// case uses the same isolated Online Store as the manual intake cases.
-	if isDescriptionToShopifyFixture(t) || strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) && !proposalToChannelFixture(t) {
+	if isRetainedOwnListingFixture(t) || isDescriptionToShopifyFixture(t) || strings.Contains(t.Name(), "/first-isolated-draft/") || proposalToDraftFixture(t) && !proposalToChannelFixture(t) {
 		installFirstShopifyDraftSchema(t, ctx, ownerDB)
 		shop.firstDraft = newFirstShopifyDraftFixture(t, ctx, ownerDB, scope, false)
 		if proposalToDraftFixture(t) {
@@ -230,7 +234,7 @@ func newTitleToShopifyFixture(t *testing.T, ctx context.Context, ownerDB *gorm.D
 		require.NoError(t, err)
 	}
 	fixture := newTitleListingApplication(t, ctx, ownerDB, db, collections, snapshots, effective, authority, requestAuthority, shop)
-	if shop.firstDraft != nil && !proposalToDraftFixture(t) && !isDescriptionToShopifyFixture(t) {
+	if shop.firstDraft != nil && !proposalToDraftFixture(t) && !isDescriptionToShopifyFixture(t) && !isRetainedOwnListingFixture(t) {
 		secondScope := collection.Scope{OrganizationID: "A", ActorID: "admin2", MemberID: "member-A-admin2"}
 		secondContext, cancel := context.WithTimeout(context.Background(), time.Minute)
 		t.Cleanup(cancel)
@@ -293,7 +297,7 @@ func newTitleListingApplication(t *testing.T, ctx context.Context, ownerDB, db *
 	var inventory record.ApprovedAssetReader = titleListingAssets{}
 	var approvals *asset.SourceApprovalService
 	selections := listingapp.SourceImageReader{Sources: sources, Products: effective, Authorization: authority}
-	if isChatOwnIntakeFixture(t) || isDescriptionToShopifyFixture(t) {
+	if isChatOwnIntakeFixture(t) || isDescriptionToShopifyFixture(t) || isRetainedOwnListingFixture(t) {
 		require.NoError(t, assetstore.InstallSourceApprovalSchema(ownerDB))
 		inventory, approvals, err = composeSourceApprovals(ownerDB, selections)
 		require.NoError(t, err)

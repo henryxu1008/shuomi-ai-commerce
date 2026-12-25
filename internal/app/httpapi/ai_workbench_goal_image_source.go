@@ -53,8 +53,12 @@ func (a *aiWorkbenchApplication) imageRoot(ctx context.Context, scope aiworkbenc
 	if !ok {
 		return ctx, r, aiworkbench.ErrNotFound
 	}
-	if err = a.requireCurrentResearchListing(ctx, scope, chat, msg, member); err != nil {
+	origin, _, err := a.protectedListingEligibility(ctx, scope, chat, msg, member)
+	if err != nil {
 		return ctx, r, err
+	}
+	if !origin.acceptsItemID(selected.ItemID) {
+		return ctx, r, aiworkbench.ErrNotFound
 	}
 	r = goalImageRoot{chat: chat, message: msg, scope: scope, owner: collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: member}, goal: selected}
 	r.facts, err = a.currentMessageListingItem(ctx, scope, r.owner, selected.ItemID, selected.StoreID)
@@ -62,6 +66,9 @@ func (a *aiWorkbenchApplication) imageRoot(ctx context.Context, scope aiworkbenc
 		return ctx, r, err
 	}
 	item := r.facts.item.Item
+	if !origin.acceptsItem(item) {
+		return ctx, r, aiworkbench.ErrNotFound
+	}
 	rr := a.messageListings.supply.Products.(listingapp.EffectiveProductReader)
 	original, err := rr.Snapshots.GetSnapshot(ctx, catalog.SnapshotIdentity{TenantID: scope.OrganizationID, ProductKey: item.Source.ProductKey}, item.Source.Version)
 	if err != nil || original.PublicationID != item.Source.PublicationID {

@@ -145,25 +145,27 @@ const message = z.preprocess((raw,ctx)=>{
   return raw;
 },z.object({
   commerceGoalUsage:goalUsage.optional(),
-  commerceGoal:z.strictObject({text:commerceGoalText,markdown:z.literal(true).optional(),draftSourceMessageId:id.optional(),ownPreparation:ownIntakeView.optional()}).refine(v=>!(v.draftSourceMessageId&&v.ownPreparation)).optional(),
+  commerceGoal:z.strictObject({text:commerceGoalText,markdown:z.literal(true).optional(),draftSourceMessageId:id.optional(),ownPreparation:ownIntakeView.optional()}).refine(v=>!v.draftSourceMessageId||!v.ownPreparation||v.ownPreparation.state==="saved").optional(),
   revisionHint:revisionHint.optional(),ordinaryReply:z.literal(true).optional(),
   ID: id, ConversationID: id, Sequence: z.number().int().positive(),
   textSkillVersion: z.number().int().positive().optional(),
   imageCount: z.number().int().min(1).max(4).optional(),
   Author: z.enum(["USER", "ASSISTANT"]), Content: z.string(), CreatedAt: timestamp,
-  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE","COMMERCE_GOAL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingResearchSuggested:z.literal(true).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
+  kind:z.enum(["TEXT","STORE_OVERVIEW_REF","AGENT_SKILL_REF","OWN_PRODUCT_INTAKE","COMMERCE_GOAL_REF"]).optional(),turnKey:id.optional(),storeQueryStatus:z.enum(["ALL_NON_DELETED","ACTIVE"]).optional(),currentStoreOverview:storeOverview.optional(),storeOverviewUnavailable:z.boolean().optional(),listingBound:z.boolean().optional(),listingManualAllowed:z.boolean().optional(),listingSuggested:z.boolean().optional(),listingGoalSelected:z.literal(true).optional(),listingResearchSuggested:z.literal(true).optional(),listingSavedOwn:z.strictObject({itemId:id,title:z.string()}).optional(),listingTitle:z.strictObject({itemId:id,taskId:id,proposalId:id}).optional(),listingAdopted:listingAdopted.optional(),
 }).superRefine((m,ctx)=>{
   if(m.commerceGoalUsage&&(m.Author!=="USER"||m.kind!=="TEXT"&&m.kind!==undefined))ctx.addIssue({code:"custom",message:"Misbound goal usage"});
   if(m.kind==="COMMERCE_GOAL_REF"){
     const long=m.Content===commerceLongReplyContent;
     if(m.Author!=="ASSISTANT"||!long&&m.Content!=="此回复引用了经营资料。"||m.commerceGoal?.draftSourceMessageId===m.ID)
       ctx.addIssue({code:"custom",message:"Invalid goal reference"});
+    if(m.commerceGoal?.ownPreparation&&m.commerceGoal.ownPreparation.messageId!==m.ID)ctx.addIssue({code:"custom",message:"Misbound own preparation"});
     if(long){
       if(m.commerceGoal&&(!m.ordinaryReply||!m.commerceGoal.markdown||m.commerceGoal.ownPreparation||m.commerceGoal.draftSourceMessageId||new TextEncoder().encode(m.commerceGoal.text).length<=16*1024)||!m.commerceGoal&&m.ordinaryReply)
         ctx.addIssue({code:"custom",message:"Invalid long ordinary reply reference"});
     }else if(m.ordinaryReply||m.commerceGoal?.markdown)ctx.addIssue({code:"custom",message:"Invalid protected goal rendering"});
   }else if(m.commerceGoal)ctx.addIssue({code:"custom",message:"Unexpected goal projection"});
   if(m.listingResearchSuggested&&(m.Author!=="USER"||m.kind&&m.kind!=="TEXT"||m.listingBound||m.listingManualAllowed||m.listingSuggested||m.imageCount||m.textSkillVersion||m.listingTitle||m.listingAdopted))ctx.addIssue({code:"custom",message:"Invalid research listing origin"});
+  if(m.listingSavedOwn&&(m.Author!=="USER"||m.kind&&m.kind!=="TEXT"||m.listingBound||m.listingManualAllowed||m.listingSuggested||m.listingResearchSuggested||m.imageCount||m.textSkillVersion||m.listingTitle||m.listingAdopted))ctx.addIssue({code:"custom",message:"Invalid saved own listing origin"});
   if(m.listingManualAllowed && (m.Author!=="USER" || m.kind && m.kind!=="TEXT"))ctx.addIssue({code:"custom",message:"Invalid manual listing origin"});
   if(m.listingAdopted && (m.Author!=="USER" || m.kind && m.kind!=="TEXT" || m.listingTitle))
     ctx.addIssue({code:"custom",message:"Invalid adopted listing origin"});
@@ -653,10 +655,12 @@ export const aiResponseSchemas = {
         (!v.commerceGoalNeedsModelRefresh||v.commerceGoalUnavailable===true)&&!(v.commerceGoalOffer&&(v.commerceGoalUnavailable||v.conversation.Archived))&&!(v.commerceGoalOffer?.routeRevision&&v.plainReplyAvailable)&&v.messages.every(m=>!m.commerceGoalUsage||m.ConversationID===v.conversation.ID))
       &&v.messages.every(m=>{
         const origin=m.commerceGoal?.draftSourceMessageId;
-        if(!origin&&!m.listingResearchSuggested)return true;
+        if(!origin&&!m.listingResearchSuggested&&!m.listingSavedOwn)return true;
         if(!v.listingGoalAvailable||!v.messageListingAvailable||v.scopeUnavailable||v.conversation.Archived||v.conversation.businessScope?.kind!=="general"||v.conversation.businessScope.trialQuoteOnly||m.ConversationID!==v.conversation.ID)return false;
         const source=origin?v.messages.find(row=>row.ID===origin):undefined;
-        return !source||source.Author==="USER"&&source.ConversationID===m.ConversationID&&source.Sequence<m.Sequence&&source.listingResearchSuggested===true;
+        const own=m.commerceGoal?.ownPreparation;
+        return !source||source.Author==="USER"&&source.ConversationID===m.ConversationID&&source.Sequence<m.Sequence&&
+          (own?own.state==="saved"&&source.listingSavedOwn?.itemId===own.itemId:source.listingResearchSuggested===true);
       })
       &&v.messages.every(m=>m.kind!=="COMMERCE_GOAL_REF" || (
         m.ConversationID===v.conversation.ID && (!m.commerceGoal || (

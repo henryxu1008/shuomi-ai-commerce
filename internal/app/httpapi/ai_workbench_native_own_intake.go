@@ -81,7 +81,13 @@ func (a *aiWorkbenchApplication) nativeOwnView(ctx context.Context, origin aiwor
 		}
 		record = &operation
 	}
-	view, err := projectOwnIntakeWithOwner(fresh, a.nativeOwnIntake, origin.AssistantMessageID, record)
+	view, err := projectOwnIntakeProof(origin.AssistantMessageID, record, func(r workstore.OwnIntakeRecord) (collection.OwnCreateProof, error) {
+		command, _, e := ownIntakeCommand(r)
+		if e != nil {
+			return collection.OwnCreateProof{}, e
+		}
+		return a.nativeOwnIntake.ReadCurrentOwnCreateProof(fresh, r.Key, command)
+	})
 	if err == nil && record == nil {
 		view.Preparation = &draft
 	}
