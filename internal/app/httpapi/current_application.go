@@ -1331,9 +1331,9 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		modules = append(modules, module)
 	}
 	if supplied.reportCenterDB != nil {
-		var targetReader *listingapp.Application
+		var targetReader *listingModule
 		if supplied.sheinTargetReportSources > 0 && supplyRuntime != nil {
-			targetReader = supplyRuntime.app
+			targetReader = supplyRuntime
 		}
 		module, err := buildReportCenter(ctx, supplied.reportCenterDB, *workbench.authDependencies, authorizer, productRuntime, targetReader, offlineReader)
 		if err != nil {
