@@ -7,12 +7,12 @@ it("provides a normal connection history entry on the directory",()=>{
  page();expect(screen.getByRole("link",{name:"查看对接进度与记录"})).toHaveAttribute("href","/workbench/supply/catalogs/apply?view=progress");
 });
 
-const context=vi.hoisted(()=>({user:{id:"member-a"},effectiveOrganization:{id:"org-a"},isLoading:false,isSwitching:false,error:null,blockingError:null}));
+const context=vi.hoisted(()=>({user:{id:"member-a"},effectiveOrganization:{id:"org-a"},isLoading:false,isSwitching:false,error:null,blockingError:null,permissions:["workbench.supply-market.read"]}));
 const commands=vi.hoisted(()=>({execute:vi.fn(),saved:null as {recordId:string}|null,notice:null as string|null,locked:false,busy:false}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
 vi.mock("./shared",async importOriginal=>({...await importOriginal<typeof import("./shared")>(),useMarketCommands:vi.fn(()=>commands)}));
 afterEach(cleanup);
-beforeEach(()=>{vi.clearAllMocks();context.isLoading=false;context.effectiveOrganization.id="org-a";commands.saved=null;commands.notice=null;commands.locked=false;commands.busy=false;
+beforeEach(()=>{vi.clearAllMocks();context.isLoading=false;context.permissions=["workbench.supply-market.read"];context.effectiveOrganization.id="org-a";commands.saved=null;commands.notice=null;commands.locked=false;commands.busy=false;
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
 });
@@ -108,4 +108,13 @@ it("waits for the existing identity boundary before mounting the application con
   context.isLoading=true; page();
   expect(screen.getByText("正在确认当前身份")).toBeVisible();
   expect(useMarketCommands).not.toHaveBeenCalled();
+});
+
+it.each([undefined,"selection"] as const)("offers the SDS preparation entry only to authorized market readers (%s)",view=>{
+ const rendered=page(view,false,false);
+ expect(screen.getByRole("link",{name:"SDS POD · 待配置"})).toHaveAttribute("href","/workbench/supply/catalogs/sds");
+ context.permissions=[];
+ rendered.rerender(<SupplyCatalogsPage view={view}/>);
+ expect(screen.queryByRole("link",{name:"SDS POD · 待配置"})).not.toBeInTheDocument();
+ expect(useMarketCommands).not.toHaveBeenCalled();
 });

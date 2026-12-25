@@ -6,7 +6,7 @@ import { useWorkbenchContext } from "@/components/providers/workbench-context-pr
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { getWorkbenchStore } from "@/lib/api/workbench-stores";
-import { fulfillmentCapabilities, fulfillmentDetail, fulfillmentRequest, type FulfillmentScope } from "@/lib/api/fulfillment";
+import { fulfillmentCapabilities, fulfillmentNeedsConfiguration, fulfillmentDetail, fulfillmentRequest, type FulfillmentScope } from "@/lib/api/fulfillment";
 import type { OrderBusinessCase } from "@/lib/contracts/order-business-case";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import { ConsolePage, ConsoleState } from "../console/console-page";
@@ -29,8 +29,11 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
     enabled: ready && readable,
     queryFn: ({ signal }) => fulfillmentRequest(scope, "capabilities", fulfillmentCapabilities, signal),
     retry: false,
+    refetchOnMount: "always",
   });
-  const available = ready && readable && !capabilities.isError && capabilities.data?.available === true;
+  const current = ready && readable && capabilities.isSuccess && capabilities.isFetchedAfterMount && !capabilities.isFetching ? capabilities.data : undefined;
+  const available = current?.available === true;
+  const needsSetup = fulfillmentNeedsConfiguration(current);
   const recordsAction = canReadRecords ? (
     <Button asChild variant={available ? "outline" : "default"}>
       <Link href="/workbench/store-orders/records" prefetch={false}>平台订单记录</Link>
@@ -48,7 +51,7 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
   }
 
   return (
-    <ConsolePage layout="overview" title="订单履约" breadcrumbs={findConsoleRoute("/workbench/store-orders")?.trail}>
+    <ConsolePage layout="overview" title={needsSetup ? "履约管理 · 待配置" : "订单履约"} breadcrumbs={findConsoleRoute("/workbench/store-orders")?.trail}>
       {recordsAction ? (
         <Card className={fulfillmentStyles.recordsEntry} role="region" aria-labelledby="available-order-records">
           <div>
@@ -61,10 +64,11 @@ export function OrderHomepage({ businessCase }: { businessCase?: OrderBusinessCa
       {context.isLoading || context.isSwitching ? <ConsoleState kind="loading" title="正在确认当前企业…" />
         : !ready ? <ConsoleState kind="unavailable" title="请先确认当前企业" />
         : !readable ? <ConsoleState kind="unavailable" title="当前成员没有办理订单履约的权限" />
-        : capabilities.isPending ? <ConsoleState kind="loading" title="正在确认订单履约是否可用…" />
+        : capabilities.isPending || capabilities.isFetching ? <ConsoleState kind="loading" title="正在确认订单履约是否可用…" />
         : capabilities.isError ? <ConsoleState kind="error" title="暂时无法确认订单履约是否可用">
             <Button variant="outline" onClick={() => void capabilities.refetch()}>重试</Button>
           </ConsoleState>
+        : needsSetup ? <ConsoleState kind="unavailable" title="履约服务尚未接入"><p>请管理员配置企业独立的 ERPNext HTTPS 站点及 API，并接入具有相应履约权限的正式店铺应用。当前不开放采购、收货、发货及面单操作。</p></ConsoleState>
         : <ConsoleState kind="unavailable" title="当前环境未开放订单履约" />}
     </ConsolePage>
   );

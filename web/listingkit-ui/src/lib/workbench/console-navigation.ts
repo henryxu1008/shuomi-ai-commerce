@@ -69,21 +69,24 @@ const storeCenterEntries = [
 export type StoreCenterEntryId = (typeof storeCenterEntries)[number]["id"];
 
 export function availableStoreCenterEntries({
-  permissions, listingAvailable, storeObservationsAvailable, fulfillmentAvailable,
+  permissions, listingAvailable, storeObservationsAvailable, fulfillmentAvailable, fulfillmentPreparationAvailable,
 }: {
   storeObservationsAvailable?: boolean;
   permissions: readonly string[];
   listingAvailable: boolean;
   fulfillmentAvailable?: boolean;
+  fulfillmentPreparationAvailable?: boolean;
 }) {
   const stores = permissions.includes("workbench.store.read");
   const canObserve = stores && storeObservationsAvailable;
-  const purchase = fulfillmentAvailable && permissions.includes("workbench.fulfillment.read");
+  const canReadFulfillment = permissions.includes("workbench.fulfillment.read");
+  const purchase = fulfillmentAvailable && canReadFulfillment;
+  const preparation = fulfillmentPreparationAvailable && canReadFulfillment;
   const available = {
     stores,
     listing: listingAvailable && permissions.includes("workbench.supply.read"),
     products: canObserve && permissions.includes("workbench.store.products.read"),
-    orders: purchase || (canObserve && permissions.includes("workbench.store.orders.read")),
+    orders: purchase || preparation || (canObserve && permissions.includes("workbench.store.orders.read")),
     purchase,
   };
   return storeCenterEntries.filter(entry => available[entry.id]);

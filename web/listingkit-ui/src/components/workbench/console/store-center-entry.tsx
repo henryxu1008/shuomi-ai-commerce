@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import type { FulfillmentScope } from "@/lib/api/fulfillment";
+import { fulfillmentNeedsConfiguration, type FulfillmentScope } from "@/lib/api/fulfillment";
 import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { availableStoreCenterEntries, type StoreCenterEntryId } from "@/lib/workbench/console-navigation";
 import { useFulfillmentEntryCapability } from "../fulfillment/fulfillment-navigation";
@@ -62,8 +62,10 @@ function FulfillmentStoreCenterContent({ scope, ...access }: StoreCenterContentP
 function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps & {
   fulfillment?: ReturnType<typeof useFulfillmentEntryCapability>;
 }) {
-  const fulfillmentAvailable = fulfillment?.data?.available === true;
-  const entries = availableStoreCenterEntries({ ...access, fulfillmentAvailable });
+  const current = fulfillment?.isSuccess && fulfillment.isFetchedAfterMount && !fulfillment.isFetching ? fulfillment.data : undefined;
+  const fulfillmentAvailable = current?.available === true;
+  const fulfillmentPreparationAvailable = fulfillmentNeedsConfiguration(current);
+  const entries = availableStoreCenterEntries({ ...access, fulfillmentAvailable, fulfillmentPreparationAvailable });
   const canPrepareSheinDraft = access.productCollectionsAvailable && access.permissions.includes("workbench.collection.read");
   const sheinDraftLink = canPrepareSheinDraft && (
     <Button asChild variant="outline"><Link href={sheinDraftPreparationHref} prefetch={false}>SHEIN 草稿准备</Link></Button>
@@ -84,12 +86,13 @@ function StoreCenterContent({ fulfillment, ...access }: StoreCenterContentProps 
             <div className={styles.entries} data-layout="store">
               {entries.map(({ id, label, href }) => {
                 const { accent, description, action } = entryDetails[id];
+                const needsSetup = id === "orders" && fulfillmentPreparationAvailable && !fulfillmentAvailable;
                 return (
                   <Card key={id} className={styles.entry} data-accent={accent}>
-                    <h3>{label}</h3>
-                    <p>{id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
+                    <h3>{needsSetup ? "履约管理 · 待配置" : label}</h3>
+                    <p>{needsSetup ? "查看 ERPNext 与正式店铺应用的接入要求，当前未开启采购或发货。" : id === "orders" && fulfillmentAvailable ? "处理订单需求，跟进采购、装箱和发货准备。" : description}</p>
                     <Button asChild variant="outline">
-                      <Link href={href} prefetch={false}>{action}</Link>
+                      <Link href={href} prefetch={false}>{needsSetup ? "查看履约配置要求" : action}</Link>
                     </Button>
                     {id === "listing" && sheinDraftLink}
                   </Card>

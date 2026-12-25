@@ -6,7 +6,7 @@ import { FulfillmentPage } from "./fulfillment-page";
 import type { FulfillmentInput } from "@/lib/api/fulfillment";
 import { saveFulfillmentIntent } from "@/lib/api/fulfillment-intent";
 import { ConsoleNavigation } from "../console/console-navigation";
-const location = vi.hoisted(() => ({ search: "", hasDemand: false, platformSuccess: false }));
+const location = vi.hoisted(() => ({ search: "", hasDemand: false, platformSuccess: false,readable:true }));
 vi.mock("next/navigation", async () => {
   const { useSyncExternalStore } = await import("react");
   return { useSearchParams: () => new URLSearchParams(useSyncExternalStore(
@@ -19,7 +19,7 @@ vi.mock("@/components/providers/workbench-context-provider", () => ({
     effectiveOrganization: { id: "org" },
     user: { id: "user" },
     permissions: [
-      "workbench.fulfillment.read",
+      ...(location.readable?["workbench.fulfillment.read"]:[]),
       "workbench.fulfillment.stock",
     ],
   }),
@@ -33,7 +33,7 @@ vi.mock("@/lib/api/workbench-stores", () => ({
 const calls: FulfillmentInput[] = [];
 beforeEach(() => {
   location.search = "storeId=store&sourceId=original&kind=platform_supply";
-  location.hasDemand = false; location.platformSuccess = false;
+  location.hasDemand = false; location.platformSuccess = false; location.readable=true;
   window.history.replaceState(null, "", `/workbench/store-orders/fulfill?${location.search}`);
   const replace = window.history.replaceState.bind(window.history);
   // Next's documented native-history integration notifies useSearchParams.
@@ -253,4 +253,40 @@ it("explains the unverified platform shipping capability on a direct link", asyn
   mount();
   expect(await screen.findByText("真实平台发货尚未完成验证。")).toBeVisible();
   expect(calls).toEqual([]);
+});
+
+it("shows the retained configuration requirement even with a deep-linked original order, without reading it",async()=>{
+ const request=vi.fn(async(path:string)=>{expect(path).toBe("/api/workbench/fulfillment/capabilities");return Response.json({available:false,addressConfigured:false,realPlatformValidation:"NOT_RUN"});});
+ vi.stubGlobal("fetch",request);
+ mount();
+ expect(await screen.findByRole("heading",{name:"履约管理 · 待配置"})).toBeVisible();
+ expect(screen.getByText(/ERPNext HTTPS/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"刷新原单与回执"})).not.toBeInTheDocument();
+ expect(screen.queryByLabelText("当前授权店铺")).not.toBeInTheDocument();
+ expect(request).toHaveBeenCalledTimes(1);
+ expect(request.mock.calls[0][0]).toEqual("/api/workbench/fulfillment/capabilities");
+ expect(calls).toEqual([]);
+});
+it("does not request any capability from an unentitled direct route",()=>{
+ location.readable=false;
+ const request=vi.fn();vi.stubGlobal("fetch",request);mount();
+ expect(screen.getByText("当前成员没有办理订单履约的权限")).toBeVisible();
+ expect(request).not.toHaveBeenCalled();
+});
+
+it("requires the current capability GET before a cached full account can read an original order",async()=>{
+ const permissions=["workbench.fulfillment.read","workbench.fulfillment.stock"];
+ const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
+ client.setQueryData(["fulfillment","org","user","capabilities",permissions],{available:true,addressConfigured:true,realPlatformValidation:"NOT_RUN"});
+ let finish!:(result:Response)=>void;
+ const fetch=vi.fn((path:string)=>{expect(path).toBe("/api/workbench/fulfillment/capabilities");return new Promise<Response>(resolve=>{finish=resolve});});
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><FulfillmentPage/></QueryClientProvider>);
+ await waitFor(()=>expect(fetch).toHaveBeenCalledTimes(1));
+ expect(screen.queryByLabelText("当前授权店铺")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"刷新原单与回执"})).not.toBeInTheDocument();
+ finish(Response.json({available:false,addressConfigured:false,realPlatformValidation:"NOT_RUN"}));
+ expect(await screen.findByRole("heading",{name:"履约管理 · 待配置"})).toBeVisible();
+ expect(fetch).toHaveBeenCalledTimes(1);
+ expect(calls).toEqual([]);
 });
