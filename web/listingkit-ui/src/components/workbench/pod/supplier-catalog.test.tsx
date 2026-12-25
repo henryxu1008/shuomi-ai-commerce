@@ -1,4 +1,4 @@
-import {render,screen,cleanup,waitFor} from "@testing-library/react";
+import {render,screen,cleanup,waitFor,act} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
@@ -139,4 +139,59 @@ it("keeps own actions closed if the actual collection capability is off despite 
  expect(screen.queryByRole("link",{name:"录入自有成品资料"})).not.toBeInTheDocument();
  expect(screen.queryByRole("button",{name:"选择已拥有的自有成品"})).not.toBeInTheDocument();
  expect(state.batches).not.toHaveBeenCalled();expect(state.ownDetail).not.toHaveBeenCalled();
+});
+
+const batchB="22222222-2222-4222-8222-222222222222", ownB={...ownItem,id:"99999999-9999-4999-8999-999999999999",batchId:batchB,title:"另一批自有商品"};
+function fixtureTwoOwnBatches(){
+ fixtureOwn();
+ const batchA={id:batchId,name:"我的自有商品",count:1},otherBatch={id:batchB,name:"另一批自有商品",count:1};
+ state.batches.mockImplementation(async(_scope,input)=>input.after?{items:[otherBatch],total:2}:{items:[batchA,otherBatch],total:2,nextCursor:batchB});
+ state.items.mockImplementation(async(_scope,batch)=>({items:batch===batchId?[ownItem]:[ownB,{...ownItem,title:"不属于当前批次的商品"}],total:1}));
+ state.ownDetail.mockImplementation(async(_scope,id)=>{const item=id===ownId?ownItem:ownB;return {item,product:{title:item.title}}});
+}
+const prepareLink=()=>screen.queryByRole("link",{name:"确认自有成品，进入草稿准备"});
+it.each(["clear","switch","next page"])("clears the own preparation choice on batch %s, requiring a new product selection",async(change)=>{
+ state.ctx.permissions=ownPermissions;fixturePrintify();fixtureTwoOwnBatches();
+ mount(<PODSupplierCatalog ownProductsAvailable completionAvailable/>);const user=userEvent.setup();await selectPrintify(user);
+ await user.click(screen.getByRole("button",{name:"选择已拥有的自有成品"}));await user.selectOptions(await screen.findByLabelText("我的数据批次"),batchId);await user.click(await screen.findByRole("button",{name:ownItem.title}));
+ expect(await screen.findByRole("link",{name:"确认自有成品，进入草稿准备"})).toHaveAttribute("href","/workbench/data/mine/own/"+ownId+"/prepare");
+ if(change==="next page")await user.click(screen.getByRole("button",{name:"下一页批次"}));
+ else await user.selectOptions(screen.getByLabelText("我的数据批次"),change==="clear"?"":batchB);
+ expect(prepareLink()).not.toBeInTheDocument();
+ if(change==="next page"||change==="clear"){await screen.findByRole("option",{name:"另一批自有商品（1 项）"});await user.selectOptions(screen.getByLabelText("我的数据批次"),batchB)}
+ const other=await screen.findByRole("button",{name:ownB.title});
+ expect(prepareLink()).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"不属于当前批次的商品"})).not.toBeInTheDocument();
+ await user.click(other);
+ expect(await screen.findByRole("link",{name:"确认自有成品，进入草稿准备"})).toHaveAttribute("href","/workbench/data/mine/own/"+ownB.id+"/prepare");
+ expect(state.ownDetail).toHaveBeenCalledTimes(2);
+});
+it("never revives a previous batch choice from a late own detail response, or after permission revocation",async()=>{
+ state.ctx.permissions=ownPermissions;fixturePrintify();fixtureTwoOwnBatches();
+ let release!: (value:unknown)=>void;
+ state.ownDetail.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}));
+ const view=mount(<PODSupplierCatalog ownProductsAvailable completionAvailable/>),user=userEvent.setup();await selectPrintify(user);
+ await user.click(screen.getByRole("button",{name:"选择已拥有的自有成品"}));await user.selectOptions(await screen.findByLabelText("我的数据批次"),batchId);
+ await user.click(await screen.findByRole("button",{name:ownItem.title}));await waitFor(()=>expect(state.ownDetail).toHaveBeenCalledTimes(1));
+ await user.selectOptions(screen.getByLabelText("我的数据批次"),batchB);
+ await screen.findByRole("button",{name:ownB.title});
+ await act(async()=>{release({item:ownItem,product:{title:ownItem.title}})});
+ expect(screen.queryByText(ownItem.title)).not.toBeInTheDocument();expect(prepareLink()).not.toBeInTheDocument();
+ await user.click(screen.getByRole("button",{name:ownB.title}));
+ expect(await screen.findByRole("link",{name:"确认自有成品，进入草稿准备"})).toHaveAttribute("href","/workbench/data/mine/own/"+ownB.id+"/prepare");
+ state.ctx.permissions=["workbench.supply-market.read"];
+ view.rerender(<PODSupplierCatalog ownProductsAvailable completionAvailable/>);
+ expect(prepareLink()).not.toBeInTheDocument();expect(screen.queryByRole("button",{name:"选择已拥有的自有成品"})).not.toBeInTheDocument();
+ expect(state.ownDetail).toHaveBeenCalledTimes(2);
+});
+
+it("does not restore a previous batch choice when the collection capability is disabled then restored",async()=>{
+ state.ctx.permissions=ownPermissions;fixturePrintify();fixtureOwn();
+ const props={ownProductsAvailable:true,completionAvailable:true},view=mount(<PODSupplierCatalog {...props}/>),user=userEvent.setup();await selectPrintify(user);
+ await user.click(screen.getByRole("button",{name:"选择已拥有的自有成品"}));await user.selectOptions(await screen.findByLabelText("我的数据批次"),batchId);await user.click(await screen.findByRole("button",{name:ownItem.title}));
+ await screen.findByRole("link",{name:"确认自有成品，进入草稿准备"});
+ view.rerender(<PODSupplierCatalog {...props} ownProductsAvailable={false}/>);expect(prepareLink()).not.toBeInTheDocument();
+ view.rerender(<PODSupplierCatalog {...props}/>);expect(prepareLink()).not.toBeInTheDocument();
+ await user.click(screen.getByRole("button",{name:"选择已拥有的自有成品"}));
+ expect(await screen.findByLabelText("我的数据批次")).toHaveValue("");expect(prepareLink()).not.toBeInTheDocument();expect(state.ownDetail).toHaveBeenCalledTimes(1);
 });

@@ -80,6 +80,7 @@ for(const {width,provider} of [{width:1440,provider:"printify"},{width:390,provi
   const variantId=provider==="printify"?"21":"1234567890123456789";
   const variant={id:variantId,name:provider==="printify"?"Black M":"Fixture raw spec",options:provider==="printify"?[{name:"color",value:"Black"},{name:"size",value:"M"}]:[],placements:provider==="printify"?[{code:"",name:"",position:"front",decorationMethod:"dtg",geometry:{width:1200,height:1400,unit:"px"}}]:[],decorationMethods:provider==="printify"?["dtg"]:[],...(provider==="printkk"?{originalPrice:{amount:"7.50",currency:""}}:{})};
   const batch={id:handoffBatch,name:"Fixture own products",kind:"own",revision:2,count:1,supplyTransferSupported:true,createdAt:"2026-12-25T00:00:00Z"};
+  const emptyBatch={...batch,id:"44444444-4444-4444-8444-444444444444",name:"Fixture empty batch",count:0};
   const item={id:handoffItem,batchId:handoffBatch,revision:1,createdAt:batch.createdAt,title:"Fixture independently owned finished product",source:{kind:"own",productKey:"user-owned-fixture",publicationId:handoffItem,version:"1"}};
   const owned={item,product:{title:item.title,description:"Own product only",variants:[{source_id:"own-variant",sku:"OWN-SKU",title:"OWN",price:{currency:"USD",amount:20},stock:0}]}};
   await page.route("**/*",route=>{
@@ -95,8 +96,9 @@ for(const {width,provider} of [{width:1440,provider:"printify"},{width:390,provi
     expectedOwner();const manufacture=url.searchParams.get("manufacturerId")||"";supplierReads.push("detail:"+manufacture);
     return route.fulfill({json:{connection,product:handoffProduct,productId:"6",manufacturerId:manufacture,manufacturers:provider==="printify"?[factory]:[],variants:provider==="printkk"||manufacture==="7"?[variant]:[],variantFilter:manufacture==="7"?"available_subset":"",printGroups:provider==="printkk"?[{whole:true,areas:[{code:"1",name:"Whole",position:"",decorationMethod:""}]}]:[],missing:[]}});
    }
-   if(p==="/api/workbench/collections/batches"){expectedOwner();ownReads.push("batches");return route.fulfill({json:{items:[batch],total:1}})}
+   if(p==="/api/workbench/collections/batches"){expectedOwner();ownReads.push("batches");return route.fulfill({json:{items:[batch,emptyBatch],total:2}})}
    if(p==="/api/workbench/collections/batches/"+handoffBatch+"/items"){expectedOwner();ownReads.push("items");return route.fulfill({json:{items:[item],total:1}})}
+   if(p==="/api/workbench/collections/batches/"+emptyBatch.id+"/items"){expectedOwner();ownReads.push("empty");return route.fulfill({json:{items:[],total:0}})}
    if(p==="/api/workbench/collections/items/"+handoffItem){expectedOwner();ownReads.push("item");return route.fulfill({json:owned})}
    if(p==="/api/workbench/collections/batches/"+handoffBatch){expectedOwner();ownReads.push("batch");return route.fulfill({json:batch})}
    if(p.startsWith("/api/workbench/pod/")||p.startsWith("/api/workbench/collections")||p.startsWith("/api/workbench/stores")||p.startsWith("/api/workbench/supply-chain")){
@@ -120,6 +122,16 @@ for(const {width,provider} of [{width:1440,provider:"printify"},{width:390,provi
   await handoff.getByRole("button",{name:item.title}).click();
   const next=handoff.getByRole("link",{name:"确认自有成品，进入草稿准备"});
   await expect(next).toHaveAttribute("href","/workbench/data/mine/own/"+handoffItem+"/prepare");
+  await handoff.getByLabel("我的数据批次").selectOption(emptyBatch.id);
+  await expect(handoff.getByText("当前页没有可选择的自有商品。")).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await handoff.getByLabel("我的数据批次").selectOption("");
+  await expect(next).toHaveCount(0);
+  await handoff.getByLabel("我的数据批次").selectOption(handoffBatch);
+  await expect(next).toHaveCount(0);
+  await handoff.getByRole("button",{name:item.title}).click();
+  await expect(next).toHaveAttribute("href","/workbench/data/mine/own/"+handoffItem+"/prepare");
+  expect(ownReads.filter(v=>v==="empty")).toHaveLength(1);
   const area=await handoff.boundingBox();expect(area?.x).toBeGreaterThanOrEqual(0);expect((area?.x??0)+(area?.width??width+1)).toBeLessThanOrEqual(width+1);
   await info.attach("catalog-handoff-"+width,{body:await page.screenshot({animations:"disabled"}),contentType:"image/png"});
   await next.click();

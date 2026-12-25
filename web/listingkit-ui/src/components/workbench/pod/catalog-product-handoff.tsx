@@ -52,23 +52,25 @@ export function PODCatalogHandoff({scope,authorizationKey,detail,disabled,ownPro
    {variant.originalPrice?<p>供应商原始价格：{variant.originalPrice.amount}{variant.originalPrice.currency?" "+variant.originalPrice.currency:"（币种未提供）"}，不是采购报价。</p>:<p>供应商原始价格：未提供。</p>}
    <p>库存、运费与完整采购成本：未提供</p>
    <p className="text-muted-foreground">目录参考，不建立供货商品与自有成品的事实关联；此处尚无供应商成品及其批准效果图凭证。</p>
-   {!disabled?<OwnHandoff key={authorizationKey+":"+variant.id} scope={scope} authorizationKey={authorizationKey+":"+variant.id} canRead={ownAllowed} canCreate={canCreate} canPrepare={canPrepare}/>:null}
+   {!disabled?<OwnHandoff key={JSON.stringify([authorizationKey,variant.id,ownAllowed])} scope={scope} authorizationKey={authorizationKey+":"+variant.id} canRead={ownAllowed} canCreate={canCreate} canPrepare={canPrepare}/>:null}
   </div>:<p className="text-sm text-muted-foreground">选定一个实际规格，核对原始资料，再根据你已拥有的定制成品准备自有商品。</p>}
  </section>;
 }
 
 function OwnHandoff({scope,authorizationKey,canRead,canCreate,canPrepare}:{scope:MarketScope;authorizationKey:string;canRead:boolean;canCreate:boolean;canPrepare:boolean}){
- const [open,setOpen]=useState(false),[selected,setSelected]=useState<CollectionItem|null>(null);
+ const [open,setOpen]=useState(false),[batch,setBatch]=useState(""),[selected,setSelected]=useState<CollectionItem|null>(null);
+ function changeBatch(next:string){setBatch(next);setSelected(null)}
+ const eligible=(item:CollectionItem)=>item.batchId===batch&&ownCandidate(item);
  return <div className="space-y-3 border-t pt-3">
   <p>如已拥有实际定制成品，请使用你自己的商品资料、SKU、价格和有权使用的成品图片。目录资料不会自动录入、采购或刊登。</p>
   <div className="flex flex-wrap gap-2">
-   {canRead?<Button variant={open?"outline":"default"} onClick={()=>{setOpen(!open);setSelected(null)}}>{open?"关闭商品选择":"选择已拥有的自有成品"}</Button>:null}
+   {canRead?<Button variant={open?"outline":"default"} onClick={()=>{setOpen(!open);changeBatch("")}}>{open?"关闭商品选择":"选择已拥有的自有成品"}</Button>:null}
    {canCreate?<Button asChild variant="outline"><Link href="/workbench/data/mine/own/new" prefetch={false}>录入自有成品资料</Link></Button>:null}
   </div>
   {!canRead&&!canCreate?<p className="text-muted-foreground">当前实例或成员未开放自有商品准备。</p>:null}
   {canRead&&open?<>
-   <CollectionPicker scope={scope} kind="product" authorizationKey={authorizationKey} isEligible={ownCandidate} emptyMessage="当前页没有可选择的自有商品。" onSelect={item=>setSelected(ownCandidate(item)?item:null)}/>
-   {selected?<CurrentOwn key={JSON.stringify([selected.id,selected.revision,selected.source])} scope={scope} authorizationKey={authorizationKey} selected={selected} canPrepare={canPrepare} onReselect={()=>{setSelected(null);setOpen(false)}}/>:null}
+   <CollectionPicker scope={scope} kind="product" authorizationKey={authorizationKey} isEligible={eligible} onBatchChange={changeBatch} emptyMessage="当前页没有可选择的自有商品。" onSelect={item=>setSelected(eligible(item)?item:null)}/>
+   {selected&&eligible(selected)?<CurrentOwn key={JSON.stringify([selected.id,selected.revision,selected.source])} scope={scope} authorizationKey={authorizationKey} selected={selected} canPrepare={canPrepare} onReselect={()=>{changeBatch("");setOpen(false)}}/>:null}
   </>:null}
  </div>;
 }
