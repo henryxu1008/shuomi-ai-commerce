@@ -500,12 +500,13 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 			ack := run(x, base, uuid.NewString(), map[string]string{"content": savedMarketGoal, "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalApproval": v.Offer.Revision})
 			rec, facts := truth(x, ack.UserMessageID)
 			require.Len(t, facts, 1)
-			require.Equal(t, agent.StopUnauthorized, rec.State.StopReason)
+			require.Equal(t, agent.StopMessageGoalLocalOnly, rec.State.StopReason)
 			require.Equal(t, countBefore+1, counts.Load())
 			require.Equal(t, createsBefore+1, creates.Load())
 			read := call(x, "GET", base, "", nil, 200)
-			require.Contains(t, string(read), "没有授权将这些资料发送给模型")
-			require.NotContains(t, string(read), "private-B-fixture")
+			require.Contains(t, string(read), "未将本地查询结果发送给模型")
+			require.Contains(t, string(read), "private-B-fixture")
+			require.NotContains(t, string(read), "private-A-fixture")
 			// The original one task grant cannot authorize a count twice or
 			// generate after overrun, unknown count or a live grant revocation.
 			for _, mode := range []string{"over-limit", "unknown-count", "revoked-count"} {

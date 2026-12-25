@@ -1,6 +1,14 @@
 package agent
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrMessageGoalLocalOnly is an explicit owner decision: the original goal
+// observations were verified for local use, but must not leave the system.
+// Other authorization, lookup and transport failures must never use it.
+var ErrMessageGoalLocalOnly = errors.New("message goal evidence is local only")
 
 type messageGoalDisclosureKey struct{}
 

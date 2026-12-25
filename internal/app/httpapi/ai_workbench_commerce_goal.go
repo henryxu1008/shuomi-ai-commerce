@@ -328,10 +328,22 @@ func (a *aiWorkbenchApplication) replyCommerceGoal(ctx context.Context, c aiwork
 	// This message contains no source facts or guessed charges: the original
 	// Invocation/Resource owners project prior settled calls, if any. Handle
 	// a qualified first-round quote refusal before generic no-dispatch below.
+	if profile.TextOnly && run.State.StopReason == agent.StopMessageGoalLocalOnly {
+		// Commit only a reference to the local result, never its content into
+		// ordinary message history. Before committing, recheck the precise
+		// local-only disposition and the original audited discovery.
+		if _, ok := localGoalDiscovery(profile, run); !ok {
+			return refusal, governed.ErrOutcomeUnknown
+		}
+		if gateway.revalidate(ctx, b, run.State.History) == agent.ErrMessageGoalLocalOnly {
+			return aiworkbench.PlanTerminal{AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true, Mode: aiworkbench.PlanClarify}, nil
+		}
+		return aiworkbench.PlanTerminal{AssistantText: "本轮未继续发送资料，当前无法核对本地调研结果。", Mode: aiworkbench.PlanClarify}, nil
+	}
 	if profile.TextOnly && run.State.Phase == agent.Stopped && run.State.StopReason == agent.StopUnauthorized && run.State.PendingInvocationID == "" && hasGoalReads(run.State.History) {
-		// A permitted local read is not permission to disclose its content
-		// to the selected provider. Report the stoppage without its facts.
-		return aiworkbench.PlanTerminal{AssistantText: "本次只授权模型处理你输入的文字。已在本地核查资料，但没有授权将这些资料发送给模型，因此未继续分析。你可以在市场调研中核对资料，或提供本次允许模型使用的信息。", Mode: aiworkbench.PlanClarify}, nil
+		// Other authorization stops do not prove a successful local read.
+		// Keep the reply generic rather than promoting a previous observation.
+		return aiworkbench.PlanTerminal{AssistantText: "本次未继续分析，当前无法核对本地资料。可在市场调研中查看你有权访问的资料。", Mode: aiworkbench.PlanClarify}, nil
 	}
 	if profile.Qualified() && commerceTaskLimited(run.State) {
 		if profile.Model.CountedCommerceAction() {
@@ -434,6 +446,16 @@ func (a *aiWorkbenchApplication) projectCommerceGoal(ctx context.Context, scope 
 	run, found, e := a.commerceGoals.store.Lookup(fresh, owner, b, c.UserMessageID)
 	expected := commercegoal.Request(c.UserMessageID, b, originalText, profile.Limits)
 	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected || !hasGoalReads(run.State.History) {
+		return
+	}
+	if run.State.StopReason == agent.StopMessageGoalLocalOnly {
+		// The original committed conversation/run is the sole history owner.
+		// No new tool call, model, ledger operation or listing continuation.
+		if a.commerceGoals.gateway.AuthorizeReadback(fresh, b, run.State.History) == nil {
+			if text, ok := localGoalDiscovery(profile, run); ok {
+				m.CommerceGoal = &commerceGoalView{Text: text}
+			}
+		}
 		return
 	}
 	question, asks := commerceGoalQuestion(profile, run.State)
