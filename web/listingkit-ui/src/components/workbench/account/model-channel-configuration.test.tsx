@@ -2072,7 +2072,7 @@ it("keeps two qualified goal models selectable and explains why the third cannot
  await user.click(third);expect(dialog.getByRole("button",{name:"保存选择"})).toBeDisabled();client.clear();
 });
 
-it("saves a documented commerce-only model with an explicit not-yet-enabled task status",async()=>{
+it("saves the commerce model and distinguishes the selection from execution readiness",async()=>{
  const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
  const first={...a,model:"official-snapshot-a",source:"enterprise",billingMode:"usage_only",configurationOnly:true},second={...b,model:"official-snapshot-b",source:"enterprise",billingMode:"usage_only",configurationOnly:true};
  const missing={...b,reference:{id:"um-commerce-pending",version:"v1"},model:"unverified-capacity",quote:undefined,ready:false,reason:"MODEL_CAPACITY_MISSING"};
@@ -2088,13 +2088,16 @@ it("saves a documented commerce-only model with an explicit not-yet-enabled task
  await user.click(await screen.findByRole("button",{name:"设置经营任务"}));
  const dialog=within(screen.getByRole("dialog"));
  const choice=await dialog.findByRole("radio",{name:/official-snapshot-b/});expect(choice).toBeEnabled();
- expect(dialog.getAllByText(/模型可配置.*经营任务尚未启用/)).toHaveLength(2);
+ expect(dialog.getAllByText("发起任务时会核验模型是否可用")).toHaveLength(2);
  expect(dialog.getByRole("radio",{name:/unverified-capacity/})).toBeDisabled();
  expect(writes).toHaveLength(0);
  await user.click(choice);await user.click(dialog.getByRole("button",{name:"保存选择"}));
  await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
  expect(writes).toEqual([{purpose,expectedRevision:"r1",reference:second.reference,quote:second.quote,expectedMemberId:"member"}]);
- expect(await screen.findByText(/模型可配置.*经营任务尚未启用/)).toBeVisible();
+ const saved=within(screen.getByRole("region",{name:"经营任务"}));
+ expect(await saved.findByText(second.model)).toBeVisible();
+ expect(saved.getByText(/发起任务时会核验模型是否可用/)).toBeVisible();
+ expect(saved.queryByText(/经营任务尚未启用/)).toBeNull();
  client.clear();
 });
 
