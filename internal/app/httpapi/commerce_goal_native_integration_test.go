@@ -119,6 +119,10 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			projects := &pc.Service{Store: projectStore, Authorize: projectAuth.authorize}
 			project, err := projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-native-fixture", Goal: "local evidence only", Kind: "PRODUCT_RESEARCH"}}, nil)
 			require.NoError(t, err)
+			secondProject, err := projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-native-second", Goal: "another local project", Kind: "PRODUCT_RESEARCH"}}, nil)
+			require.NoError(t, err)
+			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "A", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "create", Fields: &pc.Fields{Title: "private-other-tenant", Goal: "not visible", Kind: "PRODUCT_RESEARCH"}}, nil)
+			require.NoError(t, err)
 			owner := newSavedGoalOwner(t, f.owner, project.ID)
 			owners := researchProjects{service: projects, auth: projectAuth}
 			owner.research.Projects = owners
@@ -132,6 +136,8 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 				require.Equal(t, tenants[0].model+"-2026-01-01", body.Model)
 				require.Contains(t, body.Input, "native test question")
 				require.NotContains(t, body.Input, "private-native-fixture")
+				require.NotContains(t, body.Input, "private-native-second")
+				require.NotContains(t, body.Input, "private-other-tenant")
 				switch req.URL.Path {
 				case "/v1/responses/input_tokens":
 					count.Add(1)
@@ -295,7 +301,8 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			localTool.Store(true)
 			body, err = json.Marshal(map[string]string{"content": "native test question - consult local evidence", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": view.Offer.RouteRevision})
 			require.NoError(t, err)
-			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", uuid.NewString(), string(body))
+			localKey := uuid.NewString()
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", localKey, string(body))
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
 			require.NoError(t, json.Unmarshal(raw, &receipt))
@@ -304,9 +311,96 @@ func TestNativeDynamicCommerceGoalOnStorageChat(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 			require.True(t, hasGoalReads(rec.State.History))
-			require.Equal(t, agent.StopUnauthorized, rec.State.StopReason)
+			require.Equal(t, agent.StopReason("message_goal_local_only"), rec.State.StopReason)
 			require.EqualValues(t, 2, count.Load())
 			require.EqualValues(t, 2, create.Load())
+			require.Len(t, rec.State.History, 2)
+			require.Equal(t, goalread.DiscoverRef(), rec.State.History[1].Tool)
+			// The evidence stays on the server. The exact completed Chat receipt
+			// projects it through the original current owner on every GET.
+			var stored string
+			require.NoError(t, chat.DB.Raw("SELECT content FROM ai_workbench.messages WHERE id=?", receipt.AssistantMessageID).Scan(&stored).Error)
+			require.Equal(t, aiworkbench.CommerceGoalContent, stored)
+			origin, _, ok := app.store.CommerceGoalOrigin(ctx, aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}, c.Conversation.ID, receipt.AssistantMessageID, "member-B-admin")
+			require.True(t, ok)
+			profile, ok := aiworkbench.DecodeCommerceGoalProfile(origin.ModelProfile)
+			require.True(t, ok)
+			_, ok = localGoalDiscovery(profile, rec)
+			require.True(t, ok)
+			for _, mutate := range []func(*agent.Record){
+				func(r *agent.Record) { r.State.StopReason = agent.StopUnauthorized },
+				func(r *agent.Record) { r.State.StopReason = agent.StopTool },
+				func(r *agent.Record) { r.State.StopReason = agent.StopModelUnknown },
+				func(r *agent.Record) { r.State.PendingInvocationID = "unknown" },
+				func(r *agent.Record) { r.State.History[0].ObservedUsage = nil },
+				func(r *agent.Record) { r.State.History[1].AuditStatus = "" },
+				func(r *agent.Record) { r.State.History[1].CallID = "another-run:step:2" },
+				func(r *agent.Record) { r.State.History[1].Tool = goalread.SamplesRef() },
+				func(r *agent.Record) { r.State.History[1].Output = nil },
+			} {
+				modified := rec
+				modified.State.History = append([]agent.Observation(nil), rec.State.History...)
+				mutate(&modified)
+				_, ok = localGoalDiscovery(profile, modified)
+				require.False(t, ok, "only an exact current-text dispatch and recorded local discovery are eligible")
+			}
+			knownKeys := keys.reads.Load()
+			auditCount := func() int64 {
+				var n int64
+				require.NoError(t, run.Table("product_agent_tool_calls").Where("run_id = ?", rec.State.RunID).Count(&n).Error)
+				return n
+			}
+			require.EqualValues(t, 1, auditCount())
+			knownReceipt := receipt
+			code, raw, err = acquisitionHTTPRequest(server, "POST", base+"/messages", "admin", "B", localKey, string(body))
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NoError(t, json.Unmarshal(raw, &receipt))
+			require.Equal(t, knownReceipt, receipt)
+			for i := 0; i < 2; i++ {
+				code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+				require.NoError(t, err)
+				require.Equal(t, 200, code, string(raw))
+				require.NoError(t, json.Unmarshal(raw, &readback))
+				require.Len(t, readback.Messages, 4)
+				require.Equal(t, receipt.AssistantMessageID, readback.Messages[3].ID)
+				require.NotNil(t, readback.Messages[3].CommerceGoal)
+				require.Contains(t, readback.Messages[3].CommerceGoal.Text, "private-native-fixture")
+				require.Contains(t, readback.Messages[3].CommerceGoal.Text, "private-native-second")
+				require.Contains(t, readback.Messages[3].CommerceGoal.Text, "尚不能给出选品建议")
+				require.NotContains(t, string(raw), "private-other-tenant")
+				require.NotContains(t, string(raw), "draftSourceMessageId")
+			}
+			require.Equal(t, knownKeys, keys.reads.Load())
+			require.EqualValues(t, 2, count.Load())
+			require.EqualValues(t, 2, create.Load())
+			require.EqualValues(t, 1, auditCount())
+			facts, err = ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", rec.State.RunID)
+			require.NoError(t, err)
+			require.Len(t, facts, 1)
+			// Losing project read permission cannot expose the saved project
+			// labels, even while this person's original Chat remains readable.
+			f.grants.chatOnly.Store(true)
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NotContains(t, string(raw), "private-native-fixture")
+			require.NotContains(t, string(raw), "private-native-second")
+			f.grants.chatOnly.Store(false)
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.Contains(t, string(raw), "private-native-fixture")
+			// Loss of one original project hides the entire local projection.
+			_, err = projectStore.Commit(ctx, pc.Scope{OrganizationID: "B", ActorID: "admin"}, uuid.NewString(), pc.Command{Operation: "archive", ID: secondProject.ID, Expected: secondProject.Revision}, nil)
+			require.NoError(t, err)
+			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
+			require.NoError(t, err)
+			require.Equal(t, 200, code, string(raw))
+			require.NotContains(t, string(raw), "private-native-fixture")
+			require.NotContains(t, string(raw), "private-native-second")
+			require.EqualValues(t, 1, auditCount())
+			require.Equal(t, knownKeys, keys.reads.Load())
 			// Chat-only membership cannot approve another goal, even with a
 			// prior valid offer and surviving current model qualification.
 			f.grants.chatOnly.Store(true)

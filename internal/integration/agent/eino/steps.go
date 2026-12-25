@@ -58,7 +58,11 @@ func (e *execution) currentGoalSources(ctx context.Context, s *flowState) bool {
 	for _, obs := range s.State.History {
 		if obs.Tool != (commercetool.ToolRef{}) {
 			if err := e.runtime.config.GoalAuthorizeObservations(ctx, s.State.Request.Binding, clone(s.State.History)); err != nil {
-				s.stop(agent.StopUnauthorized)
+				if err == agent.ErrMessageGoalLocalOnly && s.State.PendingInvocationID == "" && ctx.Err() == nil {
+					s.stop(agent.StopMessageGoalLocalOnly)
+				} else {
+					s.stop(agent.StopUnauthorized)
+				}
 				return false
 			}
 			break

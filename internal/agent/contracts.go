@@ -39,6 +39,7 @@ const (
 	StopRepairLimit                StopReason = "repair_limit"
 	StopCancelled                  StopReason = "cancelled"
 	StopUnauthorized               StopReason = "unauthorized"
+	StopMessageGoalLocalOnly       StopReason = "message_goal_local_only"
 	StopInvalidOutput              StopReason = "invalid_model_output"
 	StopTool                       StopReason = "tool_error"
 	StopAudit                      StopReason = "audit_unavailable"

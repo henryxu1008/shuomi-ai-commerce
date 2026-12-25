@@ -29,8 +29,13 @@ func (messageOnlyCommerceDisclosure) AdmitsCommerceGoalDestination(ctx context.C
 func (g messageOnlyCommerceDisclosure) AuthorizeCommerceGoalDisclosure(ctx context.Context, id agent.ExecutionIdentity, p CommerceGoalProfile, b agent.Binding, h []agent.Observation) error {
 	if !g.AdmitsCommerceGoalDestination(ctx, id, p) || !p.TextOnly || !b.Valid() ||
 		b.ContextKind != agent.MessageGoalContextKind || b.MessageGoal.MemberID != id.MemberID ||
-		b.MessageGoal.ProjectID != p.ProjectID || hasGoalReads(h) {
+		b.MessageGoal.ProjectID != p.ProjectID {
 		return agent.ErrUnavailable
+	}
+	// The caller checks all original owner observations before this gate.
+	// This is specifically a destination restriction, not a denied local read.
+	if hasGoalReads(h) {
+		return agent.ErrMessageGoalLocalOnly
 	}
 	return nil
 }

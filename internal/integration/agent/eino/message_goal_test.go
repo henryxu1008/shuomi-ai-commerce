@@ -130,6 +130,7 @@ func TestOrdinaryMessageGoalFollowsActualObservationNotAnInputScenario(t *testin
 		{"empty", `[]`, false, false, 1, 2, ""},
 		{"cross-run", `["s1"]`, true, false, 1, 2, agent.StopTool},
 		{"rights-removed-before-next-decision", `["s1"]`, false, true, 1, 1, agent.StopUnauthorized},
+		{"local-evidence-authorized-only", `["s1"]`, false, false, 1, 1, agent.StopMessageGoalLocalOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base, request, fake, _, _ := listingDomainFixture(t)
@@ -152,6 +153,9 @@ func TestOrdinaryMessageGoalFollowsActualObservationNotAnInputScenario(t *testin
 				return json.Marshal(x)
 			}
 			cfg.GoalAuthorizeObservations = func(_ context.Context, _ agent.Binding, h []agent.Observation) error {
+				if tc.stop == agent.StopMessageGoalLocalOnly {
+					return agent.ErrMessageGoalLocalOnly
+				}
 				if tc.revoked {
 					return agent.ErrUnavailable
 				}
