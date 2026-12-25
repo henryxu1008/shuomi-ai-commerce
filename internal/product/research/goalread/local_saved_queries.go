@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -31,7 +32,24 @@ type SavedQuery struct {
 	JobID, BatchID, QueryDigest, WitnessDigest string
 	BatchRevision                              int64
 	Site, Mode, Label, CreatedAt, State        string
+	CategoryNode                               string
 	Limit, Saved, Failed                       int
+}
+
+// CanDisplaySavedQueryLabel preserves the original text within NormalizeQuery
+// limits (200 Unicode characters), but never renders URLs or controls.
+func CanDisplaySavedQueryLabel(label string) bool {
+	return label != "" && utf8.RuneCountInString(label) <= 200 && safe(label, 800) == label
+}
+
+func (q SavedQuery) validCategory() bool {
+	if q.Mode == "category" && q.Label != q.CategoryNode {
+		return false
+	}
+	if q.CategoryNode == "" {
+		return q.Mode == "keyword"
+	}
+	return len(q.CategoryNode) <= 20 && strings.Trim(q.CategoryNode, "0123456789") == ""
 }
 
 func (inventory SavedQueryInventory) valid() bool {
@@ -43,7 +61,7 @@ func (inventory SavedQueryInventory) valid() bool {
 		_, err := time.Parse(time.RFC3339Nano, q.CreatedAt)
 		if !collection.ValidID(q.JobID) || !collection.ValidID(q.BatchID) || q.BatchRevision < 1 ||
 			len(q.QueryDigest) != 64 || len(q.WitnessDigest) != 64 || seen[q.JobID] || q.Site != "us" || err != nil ||
-			(q.Mode != "keyword" && q.Mode != "category") || q.Label == "" || safe(q.Label, 512) != q.Label ||
+			(q.Mode != "keyword" && q.Mode != "category") || !CanDisplaySavedQueryLabel(q.Label) || !q.validCategory() ||
 			(q.State != "SUCCEEDED" && q.State != "PARTIAL" && q.State != "CANCELED") ||
 			q.Limit < 1 || q.Limit > 200 || q.Saved < 1 || q.Failed < 0 || q.Saved > q.Limit || q.Failed > q.Limit-q.Saved {
 			return false
@@ -65,7 +83,11 @@ func describeSavedQueries(o output) (string, error) {
 			mode = "类目"
 		}
 		state := map[string]string{"SUCCEEDED": "已完成", "PARTIAL": "部分完成", "CANCELED": "已取消（仍有已保存原件）"}[q.State]
-		jobs = append(jobs, "Amazon 美国站 · "+mode+" "+q.Label+" · "+q.CreatedAt+" · "+state+" · 原请求上限 "+strconv.Itoa(q.Limit)+" 条，当时保存 "+strconv.Itoa(q.Saved)+" 条，失败 "+strconv.Itoa(q.Failed)+" 条；已核验当前至少一份可读原件")
+		label := q.Label
+		if q.Mode == "keyword" && q.CategoryNode != "" {
+			label += "（类目过滤 " + q.CategoryNode + "）"
+		}
+		jobs = append(jobs, "Amazon 美国站 · "+mode+" "+label+" · "+q.CreatedAt+" · "+state+" · 原请求上限 "+strconv.Itoa(q.Limit)+" 条，当时保存 "+strconv.Itoa(q.Saved)+" 条，失败 "+strconv.Itoa(q.Failed)+" 条；已核验当前至少一份可读原件")
 	}
 	summary := "最近已保存的查询："
 	if len(jobs) == 0 {

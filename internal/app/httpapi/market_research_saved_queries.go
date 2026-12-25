@@ -31,6 +31,14 @@ func (a researchSources) ReadSavedQueries(ctx context.Context, scope collection.
 			out.Incomplete = true
 			break
 		}
+		label := job.Query.Keyword
+		if job.Query.Mode == "category" {
+			label = job.Query.CategoryNode
+		}
+		if !goalread.CanDisplaySavedQueryLabel(label) {
+			out.Incomplete = true
+			continue
+		}
 		batch, e := a.collections.ReadBatch(ctx, job.BatchID)
 		if errors.Is(e, collection.ErrForbidden) {
 			return out, research.ErrForbidden
@@ -88,12 +96,8 @@ func (a researchSources) ReadSavedQueries(ctx context.Context, scope collection.
 			out.Incomplete = true
 			continue
 		}
-		label := job.Query.Keyword
-		if job.Query.Mode == "category" {
-			label = job.Query.CategoryNode
-		}
 		out.Queries = append(out.Queries, goalread.SavedQuery{JobID: job.ID, BatchID: batch.ID, BatchRevision: batch.Revision,
-			QueryDigest: queryDigest, WitnessDigest: witness, Site: job.Query.Site, Mode: job.Query.Mode, Label: label,
+			QueryDigest: queryDigest, WitnessDigest: witness, Site: job.Query.Site, Mode: job.Query.Mode, Label: label, CategoryNode: job.Query.CategoryNode,
 			CreatedAt: job.CreatedAt.UTC().Format(time.RFC3339Nano), State: job.State, Limit: job.Query.Limit, Saved: job.Saved, Failed: job.Failed})
 	}
 	return out, ctx.Err()

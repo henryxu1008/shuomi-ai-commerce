@@ -210,7 +210,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NotContains(t, body.Input, "29.99")
 				require.NotContains(t, body.Input, "24.99")
 				require.NotContains(t, body.Input, project.ID)
-				for _, private := range []string{"private-saved-query-fixture", "private-job-original-fixture", "private-old-member-query", "private-other-org-query"} {
+				for _, private := range []string{"private-saved-query-fixture", "private-job-original-fixture", "private-old-member-query", "private-other-org-query", "fixture.invalid/query", "fixture-tab", strings.Repeat("测", 180)} {
 					require.NotContains(t, body.Input, private)
 					require.NotContains(t, body.Instructions, private)
 				}
@@ -1544,15 +1544,25 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				pc.Command{Operation: "archive", ID: project.ID, Expected: project.Revision}, nil)
 			require.NoError(t, err)
 			now := time.Now().UTC()
-			saved := owner.saveTerminalQuery(t, owner.access.scope, "private-saved-query-fixture",
+			saved := owner.saveTerminalQuery(t, owner.access.scope, "private-saved-query-fixture", "123456789",
 				goalStorageSample("B000923456", "private-job-original-fixture", "1 piece", 99.99, now))
 			other := owner.access.scope
 			other.MemberID = "old-member-B-admin"
-			owner.saveTerminalQuery(t, other, "private-old-member-query",
+			owner.saveTerminalQuery(t, other, "private-old-member-query", "",
 				goalStorageSample("B000923457", "private member original", "1 piece", 19.99, now))
 			other.OrganizationID, other.MemberID = "A", "member-A-admin"
-			owner.saveTerminalQuery(t, other, "private-other-org-query",
+			owner.saveTerminalQuery(t, other, "private-other-org-query", "",
 				goalStorageSample("B000923458", "private org original", "1 piece", 39.99, now))
+			// A valid owner query may not be safe to display. Preserve long
+			// Unicode text exactly, skip unsafe labels without hiding the
+			// other current originals, and mark the list incomplete.
+			longKeyword := strings.Repeat("测", 180)
+			owner.saveTerminalQuery(t, owner.access.scope, longKeyword, "",
+				goalStorageSample("B000923459", "private unicode original", "1 piece", 29.99, now))
+			owner.saveTerminalQuery(t, owner.access.scope, "https://fixture.invalid/query", "",
+				goalStorageSample("B000923460", "private URL original", "1 piece", 29.99, now))
+			owner.saveTerminalQuery(t, owner.access.scope, "fixture-tab\tkeyword", "",
+				goalStorageSample("B000923461", "private tab original", "1 piece", 29.99, now))
 			var beforeJobs int64
 			require.NoError(t, owner.db.Table("data_acquisition_jobs").Count(&beforeJobs).Error)
 			f.grants.chatOnly.Store(false)
@@ -1597,11 +1607,14 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.Equal(t, 200, code, string(raw))
 				if want {
 					require.Contains(t, string(raw), "private-saved-query-fixture")
+					require.Contains(t, string(raw), "类目过滤 123456789")
+					require.Contains(t, string(raw), longKeyword)
+					require.Contains(t, string(raw), "尚未查全")
 					require.Contains(t, string(raw), "不代表与本次关键词匹配")
 				} else {
 					require.NotContains(t, string(raw), "private-saved-query-fixture")
 				}
-				for _, private := range []string{"private-job-original-fixture", "private-old-member-query", "private-other-org-query", "under sink organizer", saved.ID, saved.BatchID} {
+				for _, private := range []string{"private-job-original-fixture", "private-old-member-query", "private-other-org-query", "under sink organizer", "fixture.invalid/query", "fixture-tab", saved.ID, saved.BatchID} {
 					require.NotContains(t, string(raw), private)
 				}
 			}

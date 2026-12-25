@@ -117,12 +117,12 @@ func (f *savedGoalOwner) save(t *testing.T, assessment bool, samples ...dataacqu
 
 // Settle a synthetic original through its existing acquisition owner. No
 // execution worker, provider or model is involved.
-func (f *savedGoalOwner) saveTerminalQuery(t *testing.T, scope collection.Scope, keyword string, sample dataacquisition.Evidence) dataacquisition.Job {
+func (f *savedGoalOwner) saveTerminalQuery(t *testing.T, scope collection.Scope, keyword, category string, sample dataacquisition.Evidence) dataacquisition.Job {
 	t.Helper()
 	ctx := authidentity.WithAuthenticatedIdentity(context.Background(), authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID,
 		EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Hour)})
 	access := &sheinResearchAccess{scope: scope, project: f.access.project}
-	source := publishResearchAmazonFixture(t, ctx, f.db, access, keyword, sample)[sample.ASIN]
+	source := publishResearchAmazonQueryFixture(t, ctx, f.db, access, dataacquisition.Query{Site: "us", Mode: "keyword", Keyword: keyword, CategoryNode: category, Limit: 5, Fields: []string{"attributes", "price", "currency"}}, sample)[sample.ASIN]
 	publisher, err := dataservicesapp.NewProductPublisher(access)
 	require.NoError(t, err)
 	repo, err := jobstore.NewRepository(ctx, f.db, access, publisher, func(*gorm.DB) (dataacquisition.CapturedResultReader, error) {

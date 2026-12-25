@@ -96,3 +96,15 @@ func TestLocalSavedQueryDiscoveryPreservesOriginalProjectContract(t *testing.T) 
 	require.Nil(t, got.Proof.SavedQueries)
 	require.Len(t, got.Rows, 1)
 }
+
+func TestSavedQueryLabelUsesOriginalUnicodeBound(t *testing.T) {
+	require.True(t, CanDisplaySavedQueryLabel(strings.Repeat("测", 200)))
+	require.True(t, CanDisplaySavedQueryLabel(strings.Repeat("𐍈", 200)))
+	require.False(t, CanDisplaySavedQueryLabel(strings.Repeat("𐍈", 201)))
+	require.False(t, CanDisplaySavedQueryLabel(strings.Repeat("a", 201)))
+	require.False(t, CanDisplaySavedQueryLabel("https://fixture.invalid/query"))
+	require.False(t, CanDisplaySavedQueryLabel("fixture\tkeyword"))
+	require.True(t, SavedQuery{Mode: "keyword", Label: "desk", CategoryNode: "123456789"}.validCategory())
+	require.True(t, SavedQuery{Mode: "category", Label: "123456789", CategoryNode: "123456789"}.validCategory())
+	require.False(t, SavedQuery{Mode: "category", Label: "123456789", CategoryNode: "123"}.validCategory())
+}
