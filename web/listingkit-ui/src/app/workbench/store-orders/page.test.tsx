@@ -8,7 +8,7 @@ vi.mock("@/components/workbench/store-observations/observation-page", () => ({
   ObservationPage: () => <p>平台订单同步记录</p>,
 }));
 const state = vi.hoisted(() => ({
-  org: "org", available: true, failure: false,
+  org: "org", available: true, addressConfigured: undefined as boolean|undefined, failure: false,
   permissions: [] as string[], observationsAvailable: true, capabilityFailure: false,
 }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
@@ -37,7 +37,7 @@ beforeEach(() => {
   detail.purchases[0].lines[0].received_qty = 4;
   detail.purchases[0].has_more_receipts = false;
   detail.purchases[0].receipts[0].lines[0].rejected_qty = 0;
-  state.org = "org"; state.available = true; state.failure = false; commands.length = 0;
+  state.org = "org"; state.available = true; state.addressConfigured=undefined; state.failure = false; commands.length = 0;
   state.permissions = ["workbench.fulfillment.read", "workbench.store.read", "workbench.store.orders.read"];
   state.observationsAvailable = true;
   state.capabilityFailure = false;
@@ -45,7 +45,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
     if (!init?.body) {
       if (state.capabilityFailure) return Response.json({ code: "FULFILLMENT_UNAVAILABLE" }, { status: 503 });
-      return Response.json({ available: state.available, addressConfigured: state.available, realPlatformValidation: "NOT_RUN" });
+      return Response.json({ available: state.available, addressConfigured: state.addressConfigured??state.available, realPlatformValidation: "NOT_RUN" });
     }
     const input = JSON.parse(String(init.body)); commands.push(input.action);
     if (state.failure) return Response.json({ code: "FULFILLMENT_FORBIDDEN" }, { status: 403 });
@@ -113,11 +113,28 @@ it("does not put synthetic cases into an unconfigured installation", async () =>
 it("keeps the four business entries disabled until the existing capability is available", async () => {
   state.available = false;
   await mount();
-  expect(await screen.findByText("当前环境未开放订单履约")).toBeVisible();
+  expect(await screen.findByRole("heading",{name:"履约管理 · 待配置",level:1})).toBeVisible();
+  expect(screen.getByText("履约服务尚未接入")).toBeVisible();
+  expect(screen.getByText(/ERPNext HTTPS/)).toBeVisible();
   expect(screen.getByRole("link", { name: "平台订单记录" })).toHaveAttribute("href", "/workbench/store-orders/records");
   expect(screen.queryByRole("link", { name: /查看订单与需求|进入采购与收货|进入装箱与发货|查看交接与物流/ })).not.toBeInTheDocument();
   expect(screen.queryByText("采购备货交仓案例")).not.toBeInTheDocument();
   expect(commands).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith("/api/workbench/fulfillment/capabilities",expect.objectContaining({method:"GET",body:undefined}));
+});
+
+it("keeps the generic unavailable state when the capability cannot establish preparation",async()=>{
+  state.available=false;state.addressConfigured=true;
+  await mount();
+  expect(await screen.findByText("当前环境未开放订单履约")).toBeVisible();
+  expect(screen.queryByRole("heading",{name:"履约管理 · 待配置"})).not.toBeInTheDocument();
+  expect(screen.getByRole("link",{name:"平台订单记录"})).toHaveAttribute("href","/workbench/store-orders/records");
+  expect(screen.queryByRole("link",{name:/查看订单与需求|进入采购与收货|进入装箱与发货|查看交接与物流/})).not.toBeInTheDocument();
+  expect(screen.queryByText("采购备货交仓案例")).not.toBeInTheDocument();
+  expect(commands).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith("/api/workbench/fulfillment/capabilities",expect.objectContaining({method:"GET",body:undefined}));
 });
 
 it("reports a case read failure without substituting fixture quantities", async () => {
