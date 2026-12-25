@@ -92,7 +92,10 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 		Definition: Definition(), Tools: definitions, Model: model, Gateway: d.Gateway, LocalGoalRead: localRead,
 		GoalModelRefs: goalread.ModelRefs, GoalModelOutput: goalread.ModelOutput, GoalAuthorizeObservations: d.Revalidate,
 		DomainProposalKind: goalresult.Kind, DomainValidator: validator,
-		Authorizer: d.Authorizer, Store: d.Store,
+		// This policy already received and settled its bounded result. Failed
+		// local validation must not send the identical input to the provider again.
+		StopOnInvalidCandidate: func(checked agent.Request) bool { return checked.PolicyVersion == goalresult.LongReplyPolicy },
+		Authorizer:             d.Authorizer, Store: d.Store,
 	})
 	if err != nil {
 		return agent.Record{}, false, err

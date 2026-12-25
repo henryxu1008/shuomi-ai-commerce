@@ -57,11 +57,11 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	raw, err := json.Marshal(proposal)
 	require.NoError(t, err)
 	hash := sha256.Sum256(raw)
-	r := agent.Record{State: agent.State{RunID: "run", Request: req, Phase: agent.HumanReviewRequired, Usage: agent.Usage{ModelCalls: 1, Tokens: 5000}, History: []agent.Observation{o}, DomainProposal: &proposal, Validation: &agent.Validation{Valid: true, PolicyVersion: LongReplyPolicy, CandidateHash: hex.EncodeToString(hash[:])}}}
+	r := agent.Record{State: agent.State{RunID: "run", Request: req, Phase: agent.HumanReviewRequired, Usage: agent.Usage{Steps: 2, ModelCalls: 1, Tokens: 5000}, History: []agent.Observation{o}, DomainProposal: &proposal, Validation: &agent.Validation{Valid: true, PolicyVersion: LongReplyPolicy, CandidateHash: hex.EncodeToString(hash[:])}}}
 	got, ok := LongPlainText(r)
 	require.True(t, ok)
 	require.Equal(t, text, got)
-	// A local validation consumes a step between two separately settled model calls.
+	// The new policy never promotes a second model call as an ordinary long reply.
 	second := o
 	second.Step = 3
 	second.CallID = agent.StepCallID("run", 3)
@@ -69,9 +69,9 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	r.State.History = append(r.State.History, second)
 	r.State.Usage.ModelCalls = 2
 	r.State.Usage.Tokens = 10000
-	got, ok = LongPlainText(r)
-	require.True(t, ok)
-	require.Equal(t, text, got)
+	_, ok = LongPlainText(r)
+	require.False(t, ok)
+	require.False(t, validate(req, r.State.History))
 	r.State.History = r.State.History[:1]
 	r.State.Usage.ModelCalls = 1
 	r.State.Usage.Tokens = 5000

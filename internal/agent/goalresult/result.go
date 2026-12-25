@@ -154,31 +154,14 @@ func LongPlainText(r agent.Record) (string, bool) {
 	if !ok || r.State.Request.PolicyVersion != LongReplyPolicy || !settledLongPlain(result, r.State.History) {
 		return "", false
 	}
-	var tokens int64
-	previousStep := 0
-	for _, o := range r.State.History {
-		// Local validation consumes a step without a model observation. A known
-		// repair may legitimately leave a gap; identities must still be ordered.
-		if o.Step <= previousStep || o.CallID != agent.StepCallID(r.State.RunID, o.Step) || o.ObservedUsage.Tokens > r.State.Usage.Tokens-tokens {
-			return "", false
-		}
-		tokens += o.ObservedUsage.Tokens
-		previousStep = o.Step
-	}
-	if tokens != r.State.Usage.Tokens || len(r.State.History) != r.State.Usage.ModelCalls || r.State.Usage.CostMicros != 0 {
+	state := r.State
+	o := state.History[0]
+	if state.Usage.ModelCalls != 1 || state.Usage.Steps != 2 || state.Repairs != 0 || state.RejectedPayload != nil || len(state.Unresolved) != 0 || o.CallID != agent.StepCallID(state.RunID, 1) || state.Usage.Tokens != o.ObservedUsage.Tokens || state.Usage.CostMicros != 0 {
 		return "", false
 	}
 	return result.Text, true
 }
 
 func settledLongPlain(r Result, history []agent.Observation) bool {
-	if len(r.Text) <= InlineReplyBytes || r.Preparation != nil || len(r.Sources) != 0 || r.ListingSuggested || r.RevisionHint != "" || len(history) == 0 {
-		return false
-	}
-	for _, o := range history {
-		if o.Tool != (commercetool.ToolRef{}) || o.NotDispatched || o.InvocationID == "" || o.CallID != o.InvocationID || o.ObservedUsage == nil || !o.ObservedUsage.Known || !o.ObservedUsage.UsageOnly || o.ObservedUsage.CostMicros != 0 || o.ObservedUsage.Tokens <= 0 || o.Step < 1 || o.AuditStatus != "" || o.ObservationInput != nil || o.ProviderToolCallID != "" || len(o.Output) != 0 || o.ObservedUsage.Currency != "" {
-			return false
-		}
-	}
-	return true
+	return len(r.Text) > InlineReplyBytes && r.Preparation == nil && len(r.Sources) == 0 && !r.ListingSuggested && r.RevisionHint == "" && len(history) == 1 && settledPreparationObservation(history[0]) && history[0].ObservedUsage.Currency == ""
 }

@@ -1466,6 +1466,50 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				}
 				require.EqualValues(t, 19, count.Load())
 				require.EqualValues(t, 19, create.Load())
+				// A schema-valid, metered preparation without a current owner fails
+				// only at local domain validation. It must not repair by sending the
+				// same model request again or create a business object.
+				direct := readView("?prepare=send")
+				require.NotNil(t, direct.Offer)
+				invalidBody, _ := json.Marshal(map[string]string{"content": "native test question - add my own Fixture own desk tray; SKU X1, 0 in stock", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": direct.Offer.RouteRevision})
+				invalidKey := uuid.NewString()
+				priorOwner := app.nativeOwnIntake
+				app.nativeOwnIntake = nil
+				ownPrepare.Store(true)
+				code, out = call("POST", base+"/messages", "admin", "B", "member-B-admin", invalidKey, string(invalidBody))
+				app.nativeOwnIntake = priorOwner
+				require.Equal(t, 200, code, string(out))
+				var invalidReceipt goalReceipt
+				require.NoError(t, json.Unmarshal(out, &invalidReceipt))
+				require.Equal(t, string(aiworkbench.PlanningInvalidOutput), invalidReceipt.State, string(out))
+				require.Empty(t, invalidReceipt.AssistantMessageID)
+				invalidRun, found, e := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, invalidReceipt.UserMessageID, invalidReceipt.UserMessageID)
+				require.NoError(t, e)
+				require.True(t, found)
+				require.Equal(t, agent.Stopped, invalidRun.State.Phase)
+				require.Equal(t, agent.StopInvalidOutput, invalidRun.State.StopReason)
+				require.EqualValues(t, 1, invalidRun.State.Usage.ModelCalls)
+				require.Zero(t, invalidRun.State.Repairs)
+				invalidFacts, e := ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", invalidRun.State.RunID)
+				require.NoError(t, e)
+				require.Len(t, invalidFacts, 1)
+				require.True(t, invalidFacts[0].UsageKnown)
+				invalidUsage, e := rt.usage.ReadCommerceGoalUsage(ctx, "B", "admin", "member-B-admin", invalidRun.State.RunID)
+				require.NoError(t, e)
+				require.EqualValues(t, 1, invalidUsage.KnownRounds)
+				readsBefore := keys.reads.Load()
+				for range 2 {
+					code, out = call("POST", base+"/messages", "admin", "B", "member-B-admin", invalidKey, string(invalidBody))
+					require.Equal(t, 200, code, string(out))
+					var replay goalReceipt
+					require.NoError(t, json.Unmarshal(out, &replay))
+					require.Equal(t, invalidReceipt, replay)
+					readView("")
+				}
+				require.EqualValues(t, 20, count.Load())
+				require.EqualValues(t, 20, create.Load())
+				require.Equal(t, readsBefore, keys.reads.Load())
+				require.Equal(t, stableCount, countOwn())
 				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
 				require.NoError(t, e)
