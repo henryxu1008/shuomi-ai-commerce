@@ -56,13 +56,19 @@ func Start(ctx context.Context, request agent.Request, d Dependencies) (agent.Re
 	var localRead *einoruntime.LocalGoalReadPlan
 	if d.LocalSamples {
 		intent, root, description := goalread.LocalSamplesRootRead()
+		compare, compareDescription := goalread.LocalInspectRootRead()
 		definitions = slices.Clone(definitions)
 		for i := range definitions {
 			if definitions[i].Ref == intent {
 				definitions[i].Description = description
+			} else if definitions[i].Ref == compare {
+				definitions[i].Description = compareDescription
 			}
 		}
-		localRead = &einoruntime.LocalGoalReadPlan{IntentTool: intent, RootTool: root, Marker: []byte(goalread.LocalSamplesIntent), Followup: goalread.LocalSamplesInput}
+		localRead = &einoruntime.LocalGoalReadPlan{
+			IntentTool: intent, RootTool: root, Marker: []byte(goalread.LocalSamplesIntent), Followup: goalread.LocalSamplesInput,
+			FinalIntentTool: compare, FinalMarker: []byte(goalread.LocalInspectIntent), FinalFollowup: goalread.LocalInspectInput,
+		}
 	}
 	runtime, err := einoruntime.New(einoruntime.Config{
 		Definition: Definition(), Tools: definitions, Model: model, Gateway: d.Gateway, LocalGoalRead: localRead,

@@ -70,10 +70,14 @@ func (e *execution) runADK(ctx context.Context, resuming bool) error {
 	// the original Usage guard, which owns the business stop reason.
 	maxIterations := min(request.Limits.ModelCalls, request.Limits.Steps) + 1
 	if e.runtime.config.LocalGoalRead != nil && request.Binding.ContextKind == agent.MessageGoalContextKind {
-		// Native local read scheduling may need a second tool turn and its
+		// Native local read scheduling may need another tool turn and its
 		// terminal check even when the model-call budget is already used up.
 		// Usage.Step/Reserve still own the actual tool and model limits.
-		maxIterations = max(maxIterations, min(3, request.Limits.Steps+1))
+		localIterations := 3
+		if e.runtime.config.LocalGoalRead.FinalIntentTool != (commercetool.ToolRef{}) {
+			localIterations = 4
+		}
+		maxIterations = max(maxIterations, min(localIterations, request.Limits.Steps+1))
 	}
 	if driver.nativeTitle() {
 		checkpointFormat, childName, loopName = nativeTitleCheckpointFormat, "native_product_title", "native_product_title_run"

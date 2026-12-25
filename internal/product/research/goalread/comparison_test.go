@@ -2,6 +2,8 @@ package goalread
 
 import (
 	"encoding/json"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
@@ -62,6 +64,31 @@ func TestInspectRequiresDeclaredPackAndSalesUnitForEachQuote(t *testing.T) {
 				require.Contains(t, out.Warnings, tc.status)
 			}
 			require.Equal(t, tc.status == "PRICE_BASIS_INCOMPLETE", out.Incomplete)
+			discover, page, inspection := r.observations[0], r.observations[1], r.observations[2]
+			var err error
+			page.ObservationInput, err = LocalSamplesInput(discover)
+			require.NoError(t, err)
+			inspection.ObservationInput, err = LocalInspectInput(page)
+			require.NoError(t, err)
+			require.NoError(t, r.g.AuthorizeReadback(r.ctx, r.b, r.observations))
+			text, err := DescribeLocalInspection(discover, page, inspection)
+			require.NoError(t, err)
+			require.Contains(t, text, a.Observation.Title)
+			require.Contains(t, text, strconv.FormatFloat(*a.Observation.Price, 'f', -1, 64)+" "+a.Observation.Currency)
+			require.Contains(t, text, strconv.FormatFloat(*b.Observation.Price, 'f', -1, 64)+" "+b.Observation.Currency)
+			require.Contains(t, text, "不据此排名")
+			require.NotContains(t, text, "inspectionDigest")
+			if tc.status == "READY" {
+				require.Contains(t, text, "已知字段上口径一致")
+			} else {
+				require.NotContains(t, text, "已知字段上口径一致")
+			}
+			if tc.status == "PRICE_BASIS_INCOMPLETE" {
+				require.Contains(t, text, "部分报价口径字段不完整")
+			}
+			if slices.Contains(out.Warnings, "COMPARISON_BASIS_DIFFERS") {
+				require.Contains(t, text, "报价比较口径不同")
+			}
 		})
 	}
 }
