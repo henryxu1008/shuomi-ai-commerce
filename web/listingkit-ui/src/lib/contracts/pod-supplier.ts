@@ -5,7 +5,7 @@ const text=(max:number)=>z.string().refine(s=>new TextEncoder().encode(s).length
 const remote=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/);
 const rev=z.string().regex(/^(0|[1-9][0-9]{0,18})$/).refine(s=>/^\d+$/.test(s)&&BigInt(s)<=BigInt("9223372036854775807"));
 const activeRev=rev.refine(s=>s!=="0");
-export const supplierProvider=z.enum(["printify","printkk"]);
+const supplierProvider=z.enum(["printify","printkk"]);
 export type SupplierProvider=z.infer<typeof supplierProvider>;
 const secret=z.string().regex(/^[\x21-\x7e]{1,4096}$/);
 const empty=z.literal("");
