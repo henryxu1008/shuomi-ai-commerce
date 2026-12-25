@@ -16,6 +16,16 @@ import (
 )
 
 const Kind = "message-goal-answer-v1"
+const LongReplyPolicy = "commerce-goal-long-reply-v2"
+const MaxReplyTextBytes = 24 << 10
+const InlineReplyBytes = 16 << 10
+
+func ValidReplyText(policy, text string) bool {
+	if policy != LongReplyPolicy {
+		return agent.ValidMessageGoalText(text)
+	}
+	return len(text) <= MaxReplyTextBytes && utf8.ValidString(text) && !strings.ContainsRune(text, 0) && strings.TrimSpace(text) != ""
+}
 
 // Preparation is a structured, owner-validated suggestion, never an
 // execution command. The composition grants one closed operation target.
@@ -33,17 +43,18 @@ type Result struct {
 type Validator struct {
 	// The source owner enumerates only the actual references disclosed in this
 	// audited observation. An empty page may itself be cited as evidence of scope.
-	LocalRefs func(agent.Observation) ([]string, error)
-	Prepare   func(context.Context, Preparation, string) bool
+	LocalRefs      func(agent.Observation) ([]string, error)
+	DescribeSource func(agent.Observation, string) (string, error)
+	Prepare        func(context.Context, Preparation, string) bool
 }
 
-func decode(p agent.DomainProposal) (Result, bool) {
+func decode(p agent.DomainProposal, policy string) (Result, bool) {
 	var r Result
 	if p.Kind != Kind || len(p.Payload) == 0 || len(p.Payload) > agent.MaxModelOutputBytes || !utf8.Valid(p.Payload) {
 		return r, false
 	}
 	errs, err := strict.UnmarshalStrict(p.Payload, &r)
-	if err != nil || len(errs) > 0 || len(r.Text) > 8<<10 || !utf8.ValidString(r.Text) || (r.Preparation == nil && strings.TrimSpace(r.Text) == "") || strings.ContainsRune(r.Text, 0) || len(r.Sources) > agent.MaxObservationRefs || len(r.RevisionHint) > 64 || r.ListingSuggested && r.RevisionHint != "" {
+	if err != nil || len(errs) > 0 || (r.Preparation == nil && !ValidReplyText(policy, r.Text)) || len(r.Sources) > agent.MaxObservationRefs || len(r.RevisionHint) > 64 || r.ListingSuggested && r.RevisionHint != "" {
 		return Result{}, false
 	}
 	if r.Preparation != nil && (r.Text != "" || len(r.Sources) != 0 || r.ListingSuggested || r.RevisionHint != "" || r.Preparation.Operation.Validate() != nil || len(r.Preparation.Args) == 0 || !json.Valid(r.Preparation.Args)) {
@@ -54,7 +65,7 @@ func decode(p agent.DomainProposal) (Result, bool) {
 
 func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agent.DomainProposal, history []agent.Observation) (agent.Validation, error) {
 	out := agent.Validation{PolicyVersion: req.PolicyVersion}
-	answer, ok := decode(p)
+	answer, ok := decode(p, req.PolicyVersion)
 	if !ok || !req.Binding.Valid() || req.Binding.ContextKind != agent.MessageGoalContextKind || req.Key != req.Binding.ContextID {
 		return out, nil
 	}
@@ -102,6 +113,14 @@ func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agen
 			}
 		}
 	}
+	if req.PolicyVersion == LongReplyPolicy {
+		if _, err := displayResult(answer, history, v.DescribeSource, ""); err != nil {
+			return out, nil
+		}
+		if len(answer.Text) > InlineReplyBytes && len(answer.Sources) == 0 && !settledLongPlain(answer, history) {
+			return out, nil
+		}
+	}
 	out.Valid = true
 	return out, nil
 }
@@ -125,5 +144,24 @@ func FromRecord(r agent.Record) (Result, bool) {
 	if hex.EncodeToString(sum[:]) != s.Validation.CandidateHash {
 		return Result{}, false
 	}
-	return decode(*s.DomainProposal)
+	return decode(*s.DomainProposal, s.Request.PolicyVersion)
+}
+
+// LongPlainText identifies only an original validated, settled natural answer.
+// It is not the source-bearing result or a preparation/listing authority.
+func LongPlainText(r agent.Record) (string, bool) {
+	result, ok := FromRecord(r)
+	if !ok || r.State.Request.PolicyVersion != LongReplyPolicy || !settledLongPlain(result, r.State.History) {
+		return "", false
+	}
+	state := r.State
+	o := state.History[0]
+	if state.Usage.ModelCalls != 1 || state.Usage.Steps != 2 || state.Repairs != 0 || state.RejectedPayload != nil || len(state.Unresolved) != 0 || o.CallID != agent.StepCallID(state.RunID, 1) || state.Usage.Tokens != o.ObservedUsage.Tokens || state.Usage.CostMicros != 0 {
+		return "", false
+	}
+	return result.Text, true
+}
+
+func settledLongPlain(r Result, history []agent.Observation) bool {
+	return len(r.Text) > InlineReplyBytes && r.Preparation == nil && len(r.Sources) == 0 && !r.ListingSuggested && r.RevisionHint == "" && len(history) == 1 && settledPreparationObservation(history[0]) && history[0].ObservedUsage.Currency == ""
 }

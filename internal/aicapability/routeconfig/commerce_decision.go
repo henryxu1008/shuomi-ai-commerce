@@ -138,17 +138,17 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		return q, "", ErrNeedsConfiguration
 	}
 	// A route is a capacity envelope, not a grant to spend its full maxima
-	// in every round. Use the existing structured-action adapter ceiling and
-	// generic text-profile wire/token bound; actual per-round allocation is
+	// in every round. Use the existing generic text-profile wire/token ceiling
+	// independently from the bounded strict action payload; actual per-round allocation is
 	// derived from the original task's remaining allowance.
-	output := min(int64(4096), e.Capacity.OutputTokens, e.Capacity.ContextTokens-1)
+	output := min(int64(65536), e.Capacity.OutputTokens, e.Capacity.ContextTokens-1)
 	// The maxima are independent for the adaptive marker: a smaller actual
 	// input leaves more room for output and vice versa. The allocation and
 	// exact Count, not their simultaneous route maxima, must fit the window.
 	input := min(int64(1<<20), e.Capacity.InputTokens, e.Capacity.ContextTokens-16, e.PriceMaxInput)
 	endpoint := sha256.Sum256([]byte(ai.OfficialOpenAITextEndpoint))
 	p := ai.ModelProfile{
-		CommerceExecutionVersion: ai.CommerceExecutionCountedStreamV1,
+		CommerceExecutionVersion: ai.CommerceExecutionLongReplyV2,
 		OwnedCommerceAction: ai.OwnedCommerceActionEvidence{
 			SchemaVersion: e.SchemaVersion, Capacity: e.Capacity, ReceiptProof: e.ReceiptProof, RegisteredModel: e.Model, ModelVersion: e.ModelVersion,
 			CredentialRevision: e.CredentialRevision, RegistrationRevision: e.RegistrationRevision,
@@ -159,7 +159,7 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		CredentialVersion: e.CredentialReference, RoutingPolicyVersion: rev, AdapterPolicyVersion: ai.PlatformOpenAITextPolicy,
 		PromptVersion: protocol.Prompt, OutputSchemaVersion: protocol.Schema, UsageMappingVersion: "openai-text-v1",
 		BillingMode: ai.ModelUsageOnly, MaximumPromptTokens: input, MaximumCompletionTokens: output,
-		MaximumInputBytes: int(input), MaximumOutputBytes: 16 << 10,
+		MaximumInputBytes: int(input), MaximumOutputBytes: 64 << 10,
 		// The original Run/caller context always wins if shorter; this is the
 		// existing generic transport ceiling, not a new per-round time grant.
 		DeadlineBound: 2 * time.Minute,

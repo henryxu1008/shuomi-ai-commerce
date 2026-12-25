@@ -2,7 +2,10 @@ package goalresult
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -30,4 +33,74 @@ func TestReadDependentAnswerRequiresActualAuditedSource(t *testing.T) {
 	require.False(t, check(`{"text":"Unattributed","sources":[{"callId":"run:step:2"}]}`, []agent.Observation{obs}))
 	require.False(t, check(`{"text":"Test","text":"Not the same"}`, nil))
 	require.False(t, check(`{"text":"Use a source","listingSuggested":true,"sources":[{"callId":"run:step:2","refs":["s1"]}]}`, []agent.Observation{obs}))
+}
+
+func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
+	bind, err := agent.NewMessageGoalBinding("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "member", "")
+	require.NoError(t, err)
+	req := agent.Request{Binding: bind, Key: bind.ContextID, PolicyVersion: LongReplyPolicy}
+	text := strings.Repeat("a", MaxReplyTextBytes)
+	o := agent.Observation{Step: 1, CallID: agent.StepCallID("run", 1), InvocationID: agent.StepCallID("run", 1), ObservedUsage: &agent.ObservedUsage{Known: true, UsageOnly: true, Tokens: 5000}}
+	payload, err := json.Marshal(Result{Text: text})
+	require.NoError(t, err)
+	proposal := agent.DomainProposal{Kind: Kind, Payload: payload}
+	validate := func(req agent.Request, h []agent.Observation) bool {
+		v, e := (Validator{}).ValidateDomain(t.Context(), req, proposal, h)
+		require.NoError(t, e)
+		return v.Valid
+	}
+	require.True(t, validate(req, []agent.Observation{o}))
+	old := req
+	old.PolicyVersion = "commerce-goal-v1"
+	require.False(t, validate(old, []agent.Observation{o}))
+	require.False(t, validate(req, nil))
+	raw, err := json.Marshal(proposal)
+	require.NoError(t, err)
+	hash := sha256.Sum256(raw)
+	r := agent.Record{State: agent.State{RunID: "run", Request: req, Phase: agent.HumanReviewRequired, Usage: agent.Usage{Steps: 2, ModelCalls: 1, Tokens: 5000}, History: []agent.Observation{o}, DomainProposal: &proposal, Validation: &agent.Validation{Valid: true, PolicyVersion: LongReplyPolicy, CandidateHash: hex.EncodeToString(hash[:])}}}
+	got, ok := LongPlainText(r)
+	require.True(t, ok)
+	require.Equal(t, text, got)
+	// The new policy never promotes a second model call as an ordinary long reply.
+	second := o
+	second.Step = 3
+	second.CallID = agent.StepCallID("run", 3)
+	second.InvocationID = second.CallID
+	r.State.History = append(r.State.History, second)
+	r.State.Usage.ModelCalls = 2
+	r.State.Usage.Tokens = 10000
+	_, ok = LongPlainText(r)
+	require.False(t, ok)
+	require.False(t, validate(req, r.State.History))
+	r.State.History = r.State.History[:1]
+	r.State.Usage.ModelCalls = 1
+	r.State.Usage.Tokens = 5000
+	r.State.Usage.Tokens++
+	_, ok = LongPlainText(r)
+	require.False(t, ok)
+	r.State.Usage.Tokens--
+	r.State.History[0].CallID = "other:step:1"
+	r.State.History[0].InvocationID = "other:step:1"
+	_, ok = LongPlainText(r)
+	require.False(t, ok)
+	require.False(t, ValidReplyText(LongReplyPolicy, text+"a"))
+	require.False(t, ValidReplyText(LongReplyPolicy, strings.Repeat("\u4e2d", MaxReplyTextBytes/3+1)))
+}
+
+func TestLongSourceProjectionMustFitWithoutTruncation(t *testing.T) {
+	bind, err := agent.NewMessageGoalBinding("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "member", "")
+	require.NoError(t, err)
+	req := agent.Request{Binding: bind, Key: bind.ContextID, PolicyVersion: LongReplyPolicy}
+	o := agent.Observation{Step: 2, CallID: agent.StepCallID("run", 2), Tool: commercetool.ToolRef{ID: "test.discovery", Version: "v1.0.0"}, Output: json.RawMessage(`{"items":["x"]}`), AuditStatus: commercetool.AuditStatusRecorded}
+	validator := Validator{LocalRefs: func(agent.Observation) ([]string, error) { return []string{"s1"}, nil }, DescribeSource: func(agent.Observation, string) (string, error) { return strings.Repeat("x", 1200), nil }}
+	for _, tc := range []struct {
+		size  int
+		valid bool
+	}{{8193, true}, {MaxReplyTextBytes - 1200, false}} {
+		raw, err := json.Marshal(Result{Text: strings.Repeat("a", tc.size), Sources: []agent.ObservationInput{{CallID: o.CallID, Refs: []string{"s1"}}}})
+		require.NoError(t, err)
+		v, err := validator.ValidateDomain(t.Context(), req, agent.DomainProposal{Kind: Kind, Payload: raw}, []agent.Observation{o})
+		require.NoError(t, err)
+		require.Equal(t, tc.valid, v.Valid)
+	}
 }

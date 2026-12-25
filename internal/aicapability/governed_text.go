@@ -330,8 +330,9 @@ func (p ModelProfile) CommerceDecisionShape() bool {
 	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) &&
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy &&
 		p.AdapterKind == "openai-responses" && p.ProviderID == "openai" && p.UsageMappingVersion == "openai-text-v1" &&
-		p.MaximumCompletionTokens >= 16 && p.MaximumCompletionTokens <= 4096 &&
-		(p.CommerceExecutionVersion == "" || p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 && p.CountedCommerceAction()) &&
+		p.MaximumCompletionTokens >= 16 && (p.MaximumCompletionTokens <= 4096 || p.LongCommerceReplies() && p.MaximumCompletionTokens <= 65536) &&
+		(!p.LongCommerceReplies() || p.MaximumOutputBytes <= 64<<10) &&
+		(p.CommerceExecutionVersion == "" || p.AdaptiveCommerceExecution() && p.CountedCommerceAction()) &&
 		(p.CountedCommerceAction() || p.OutputSchemaVersion == CommerceDecisionSchema && p.OwnedCommerceAction == (OwnedCommerceActionEvidence{}) && validTextDigest(p.CommerceDecisionEvidence) && (p.PlatformOpenAIShape() || p.ownedTextShape()))
 }
 
@@ -341,7 +342,7 @@ func (p ModelProfile) CommerceDecisionShape() bool {
 func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	p, b := i.Profile, i.CommerceTaskBudget
 	counted := p.CountedCommerceAction()
-	adaptive := p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1
+	adaptive := p.AdaptiveCommerceExecution()
 	var allocation *TextBudgetRequest
 	if i.Budget != (TextBudgetRequest{}) {
 		// Only the existing server-side commerce Run supplies its remaining

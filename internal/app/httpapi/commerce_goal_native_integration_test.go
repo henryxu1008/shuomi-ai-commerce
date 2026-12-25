@@ -39,6 +39,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research/goalread"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/selection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/testing/responsewire"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -188,6 +189,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
+			longText := strings.Repeat("## \u957f\u7bc7\u7ecf\u8425\u7b54\u590d\n\n", 850)
 			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts, ownNumericGroup, ownWideQuote, ownCroppedQuote atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
@@ -254,7 +256,18 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					if ownCroppedQuote.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU A USD 10","sku":"A","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":null}],"questions":[]}}}`
 					}
-					goalWireStreamReply(t, w, int(create.Load()), body.Model, action)
+					if version == ai.CommerceDecisionSchemaV2 && create.Load() == 1 {
+						encoded, err := json.Marshal(longText)
+						require.NoError(t, err)
+						action = fmt.Sprintf(`{"action":{"kind":"propose","text":%s,"sources":[]}}`, encoded)
+						require.Greater(t, body.MaxTokens, 4096)
+						complete := httptest.NewRecorder()
+						goalWireUsageReply(complete, int(create.Load()), body.Model, action, 80, 6000)
+						w.Header().Set("Content-Type", "text/event-stream")
+						require.NoError(t, responsewire.WriteMiniPlainFixtureStream(w, complete.Body.Bytes()))
+					} else {
+						goalWireStreamReply(t, w, int(create.Load()), body.Model, action)
+					}
 				default:
 					t.Error("unexpected outbound path")
 					w.WriteHeader(400)
@@ -408,6 +421,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			var receipt goalReceipt
 			require.NoError(t, json.Unmarshal(raw, &receipt))
 			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
+			firstReply := receipt.AssistantMessageID
 			require.EqualValues(t, 1, count.Load())
 			require.EqualValues(t, 1, create.Load())
 			rec, found, err := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
@@ -445,7 +459,36 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			code, raw, err = acquisitionHTTPRequest(server, "GET", base, "admin", "B", "", "")
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
-			require.Contains(t, string(raw), "Hello from the configured model.")
+			if version == ai.CommerceDecisionSchemaV2 {
+				var detailed struct {
+					Messages []struct {
+						ID, Content, Kind string
+						OrdinaryReply     bool
+						CommerceGoal      *commerceGoalView
+					}
+				}
+				require.NoError(t, json.Unmarshal(raw, &detailed))
+				require.Len(t, detailed.Messages, 2)
+				m := detailed.Messages[1]
+				require.Equal(t, receipt.AssistantMessageID, m.ID)
+				require.Equal(t, aiworkbench.CommerceGoalMessageKind, m.Kind)
+				require.Equal(t, aiworkbench.CommerceLongReplyContent, m.Content)
+				require.True(t, m.OrdinaryReply)
+				require.NotNil(t, m.CommerceGoal)
+				require.True(t, m.CommerceGoal.Markdown)
+				require.Equal(t, longText, m.CommerceGoal.Text)
+				require.Nil(t, m.CommerceGoal.OwnPreparation)
+				require.Empty(t, m.CommerceGoal.DraftSourceMessageID)
+				owner := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+				_, _, ok := app.store.CommerceGoalOrigin(ctx, owner, c.Conversation.ID, m.ID, "member-B-admin")
+				require.False(t, ok)
+				_, _, ok = app.store.CommerceLongReplyOrigin(ctx, owner, c.Conversation.ID, m.ID, "member-B-admin")
+				require.True(t, ok)
+				_, _, ok = app.store.CommerceLongReplyOrigin(ctx, owner, c.Conversation.ID, m.ID, "other-member")
+				require.False(t, ok)
+			} else {
+				require.Contains(t, string(raw), "Hello from the configured model.")
+			}
 			require.NotContains(t, string(raw), "private-native-fixture")
 			var readback goalChatRead
 			require.NoError(t, json.Unmarshal(raw, &readback))
@@ -869,6 +912,17 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					require.NotNil(t, read.Messages[len(read.Messages)-1].CommerceGoal.OwnPreparation)
 					require.Equal(t, beforeOwn, countOwn())
 				}
+				// A long natural answer is never an own-product preparation or Shopify draft source.
+				ordinary := base + "/own-product-intakes/" + firstReply
+				for _, route := range []struct{ method, path string }{{"GET", ordinary}, {"POST", ordinary}, {"POST", ordinary + "/shopify-preview"}} {
+					key, body := "", ""
+					if route.method == "POST" {
+						key, body = uuid.NewString(), `{}`
+					}
+					code, out := call(route.method, route.path, "admin", "B", "member-B-admin", key, body)
+					require.Equal(t, 404, code, "%s %s: %s", route.method, route.path, string(out))
+				}
+				require.Equal(t, beforeOwn, countOwn())
 				for _, foreign := range [][3]string{{"admin", "A", "member-A-admin"}, {"admin", "B", "wrong-member"}} {
 					code, _ := call("GET", path, foreign[0], foreign[1], foreign[2], "", "")
 					require.GreaterOrEqual(t, code, 400)
@@ -1412,6 +1466,50 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				}
 				require.EqualValues(t, 19, count.Load())
 				require.EqualValues(t, 19, create.Load())
+				// A schema-valid, metered preparation without a current owner fails
+				// only at local domain validation. It must not repair by sending the
+				// same model request again or create a business object.
+				invalidOffer := readView("?prepare=send")
+				require.NotNil(t, invalidOffer.Offer)
+				invalidBody, _ := json.Marshal(map[string]string{"content": "native test question - add my own Fixture own desk tray; SKU X1, 0 in stock", "plainReply": aiworkbench.PlainReplyVersion, "commerceGoalRouteRevision": invalidOffer.Offer.RouteRevision})
+				invalidKey := uuid.NewString()
+				priorOwner := app.nativeOwnIntake
+				app.nativeOwnIntake = nil
+				ownPrepare.Store(true)
+				code, out = call("POST", base+"/messages", "admin", "B", "member-B-admin", invalidKey, string(invalidBody))
+				app.nativeOwnIntake = priorOwner
+				require.Equal(t, 200, code, string(out))
+				var invalidReceipt goalReceipt
+				require.NoError(t, json.Unmarshal(out, &invalidReceipt))
+				require.Equal(t, string(aiworkbench.PlanningInvalidOutput), invalidReceipt.State, string(out))
+				require.Empty(t, invalidReceipt.AssistantMessageID)
+				invalidRun, found, e := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, invalidReceipt.UserMessageID, invalidReceipt.UserMessageID)
+				require.NoError(t, e)
+				require.True(t, found)
+				require.Equal(t, agent.Stopped, invalidRun.State.Phase)
+				require.Equal(t, agent.StopInvalidOutput, invalidRun.State.StopReason)
+				require.EqualValues(t, 1, invalidRun.State.Usage.ModelCalls)
+				require.Zero(t, invalidRun.State.Repairs)
+				invalidFacts, e := ledger.ReadCommerceGoalInvocations(ctx, "B", "admin", "member-B-admin", invalidRun.State.RunID)
+				require.NoError(t, e)
+				require.Len(t, invalidFacts, 1)
+				require.True(t, invalidFacts[0].UsageKnown)
+				invalidUsage, e := rt.usage.ReadCommerceGoalUsage(ctx, "B", "admin", "member-B-admin", invalidRun.State.RunID)
+				require.NoError(t, e)
+				require.EqualValues(t, 1, invalidUsage.KnownRounds)
+				readsBefore := keys.reads.Load()
+				for range 2 {
+					code, out = call("POST", base+"/messages", "admin", "B", "member-B-admin", invalidKey, string(invalidBody))
+					require.Equal(t, 200, code, string(out))
+					var replay goalReceipt
+					require.NoError(t, json.Unmarshal(out, &replay))
+					require.Equal(t, invalidReceipt, replay)
+					readView("")
+				}
+				require.EqualValues(t, 20, count.Load())
+				require.EqualValues(t, 20, create.Load())
+				require.Equal(t, readsBefore, keys.reads.Load())
+				require.Equal(t, stableCount, countOwn())
 				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
 				require.NoError(t, e)

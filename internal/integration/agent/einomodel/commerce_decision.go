@@ -76,6 +76,9 @@ func (m *commerceDecisionModel) prepare(in agent.ModelInput) (ai.TextInputIdenti
 	fail := func() (ai.TextInputIdentity, ai.TextQuote, agent.Quote, error) {
 		return input, q, upper, agent.ErrInvalid
 	}
+	if m.profile.Model.LongCommerceReplies() != (in.PolicyVersion == goalresult.LongReplyPolicy) {
+		return fail()
+	}
 	b := in.Binding
 	if !b.Valid() || b.ContextKind != agent.MessageGoalContextKind || b.MessageGoal.MemberID != m.identity.MemberID || b.MessageGoal.ProjectID != m.profile.ProjectID ||
 		!agent.ValidID(in.AgentRunID) || !agent.ValidMessageGoalText(in.GoalSummary) || len(in.GoalTools) > 64 || len(in.History) > m.profile.Limits.Steps {
@@ -135,7 +138,7 @@ func (m *commerceDecisionModel) prepare(in agent.ModelInput) (ai.TextInputIdenti
 	}
 	input = ai.TextInputIdentity{OrganizationID: m.identity.OrganizationID, ActorID: m.identity.ActorID, MemberID: m.identity.MemberID, AgentRunID: in.AgentRunID,
 		Profile: m.profile.Model, Operation: ai.OperationCommerceGoalDecision, System: system, Prompt: string(prompt), CommerceTaskBudget: &ai.InvocationTaskBudget{MaxMicropoints: m.profile.MaxMicropoints, Qualification: m.profile.Qualification}}
-	if input.Profile.CommerceExecutionVersion == ai.CommerceExecutionCountedStreamV1 {
+	if input.Profile.AdaptiveCommerceExecution() {
 		used := in.UsageBeforeDecision
 		if used.Steps < 0 || used.ModelCalls < 0 || used.Tokens < 0 || used.CostMicros < 0 || used.Steps >= m.profile.Limits.Steps || used.ModelCalls >= m.profile.Limits.ModelCalls || used.Tokens >= m.profile.Limits.Tokens {
 			return input, q, upper, ai.ErrTextBudgetInsufficient
@@ -172,6 +175,12 @@ func (m *commerceDecisionModel) Decide(ctx context.Context, in agent.ModelInput)
 	out, err := m.exec.GenerateWithGates(ctx, i, q, func(raw string) error {
 		var x error
 		action, x = commerceActionForSchema(raw, in, m.profile.Model.OutputSchemaVersion)
+		if x == nil && m.profile.Model.LongCommerceReplies() {
+			serialized, err := json.Marshal(action)
+			if err != nil || len(serialized) > agent.MaxModelOutputBytes {
+				return governed.ErrInvalid
+			}
+		}
 		return x
 	}, agent.CheckMessageGoalDisclosure, func(ctx context.Context) (func(), error) {
 		if err := agent.CheckMessageGoalDisclosure(ctx); err != nil {
@@ -280,6 +289,9 @@ func commerceActionForSchema(raw string, in agent.ModelInput, version string) (a
 		return zero, governed.ErrInvalid
 	}
 	a := env.Action
+	if in.PolicyVersion == goalresult.LongReplyPolicy && a.Kind != "propose" && len(raw) > 16<<10 {
+		return zero, governed.ErrInvalid
+	}
 	switch a.Kind {
 	case "prepare":
 		if version != ai.CommerceDecisionSchemaV2 || len(in.History) != 0 || a.Operation.ID != intake.ChatCreateOperation || a.Operation.Version != intake.ChatCreateVersion {
@@ -313,7 +325,7 @@ func commerceActionForSchema(raw string, in agent.ModelInput, version string) (a
 		}
 		return agent.Action{Kind: "interrupt", Unresolved: []string{a.Reason}}, nil
 	case "propose":
-		if !agent.ValidMessageGoalText(a.Text) || len(a.Sources) > agent.MaxObservationRefs {
+		if !goalresult.ValidReplyText(in.PolicyVersion, a.Text) || len(a.Sources) > agent.MaxObservationRefs {
 			return zero, governed.ErrInvalid
 		}
 		seen := map[string]bool{}
@@ -330,7 +342,14 @@ func commerceActionForSchema(raw string, in agent.ModelInput, version string) (a
 		if e != nil {
 			return zero, governed.ErrInvalid
 		}
-		return agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: goalresult.Kind, Payload: p}}, nil
+		action := agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: goalresult.Kind, Payload: p}}
+		if in.PolicyVersion == goalresult.LongReplyPolicy {
+			serialized, err := json.Marshal(action)
+			if err != nil || len(serialized) > agent.MaxModelOutputBytes {
+				return zero, governed.ErrInvalid
+			}
+		}
+		return action, nil
 	}
 	return zero, governed.ErrInvalid
 }

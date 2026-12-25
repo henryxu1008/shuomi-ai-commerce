@@ -32,20 +32,34 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 // for this member and a matching original USER command, not merely that the
 // text looks like a reference. This lookup does not open or run an agent.
 func (s *Store) CommerceGoalOrigin(ctx context.Context, owner aiworkbench.Scope, conversation, assistant, member string) (aiworkbench.PlanningCommand, string, bool) {
+	return s.commerceReferenceOrigin(ctx, owner, conversation, assistant, member, aiworkbench.CommerceGoalContent)
+}
+
+// The original research/preparation owner never treats a long natural reply
+// as a source. Only the ordinary Chat readback uses this exact receipt.
+func (s *Store) CommerceLongReplyOrigin(ctx context.Context, owner aiworkbench.Scope, conversation, assistant, member string) (aiworkbench.PlanningCommand, string, bool) {
+	return s.commerceReferenceOrigin(ctx, owner, conversation, assistant, member, aiworkbench.CommerceLongReplyContent)
+}
+
+func (s *Store) commerceReferenceOrigin(ctx context.Context, owner aiworkbench.Scope, conversation, assistant, member, placeholder string) (aiworkbench.PlanningCommand, string, bool) {
 	var pair plainPair
 	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.assistant_message_id=?", assistant).Take(&pair).Error; err != nil {
 		return aiworkbench.PlanningCommand{}, "", false
 	}
-	return pair.commerceGoal(assistant)
+	return pair.commerceReference(assistant, placeholder)
 }
 
 func (pair plainPair) commerceGoal(assistant string) (aiworkbench.PlanningCommand, string, bool) {
+	return pair.commerceReference(assistant, aiworkbench.CommerceGoalContent)
+}
+
+func (pair plainPair) commerceReference(assistant, placeholder string) (aiworkbench.PlanningCommand, string, bool) {
 	c, _, err := pair.verified()
-	if err != nil || c.AssistantMessageID != assistant || pair.ReplyText != aiworkbench.CommerceGoalContent || c.TerminalDigest != digest(aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: aiworkbench.CommerceGoalContent, CommerceGoalRef: true}) {
+	if err != nil || c.AssistantMessageID != assistant || pair.ReplyText != placeholder || c.TerminalDigest != digest(aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: placeholder, CommerceGoalRef: true}) {
 		return aiworkbench.PlanningCommand{}, "", false
 	}
-	_, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
-	return c, pair.UserText, ok
+	profile, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile)
+	return c, pair.UserText, ok && profile.ValidReferenceContent(placeholder)
 }
 
 type PlainHint struct {
@@ -64,8 +78,8 @@ func (p plainPair) verified() (aiworkbench.PlanningCommand, PlainHint, error) {
 	if c.TerminalDigest == digest(terminal) {
 		return c, PlainHint{}, nil
 	}
-	if p.ReplyText == aiworkbench.CommerceGoalContent {
-		if _, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok {
+	if p.ReplyText == aiworkbench.CommerceGoalContent || p.ReplyText == aiworkbench.CommerceLongReplyContent {
+		if profile, ok := aiworkbench.DecodeCommerceGoalProfile(c.ModelProfile); ok && profile.ValidReferenceContent(p.ReplyText) {
 			ref := terminal
 			ref.CommerceGoalRef = true
 			if c.TerminalDigest == digest(ref) {

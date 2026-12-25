@@ -57,7 +57,7 @@ func (a *aiWorkbenchApplication) nativeOwnDraft(ctx context.Context, origin aiwo
 	}
 	owner := agent.Scope{OrganizationID: origin.Scope.OrganizationID, ActorID: origin.Scope.ActorID}
 	run, found, e := a.commerceGoals.store.Lookup(ctx, owner, b, origin.UserMessageID)
-	expected := commercegoal.Request(origin.UserMessageID, b, notes, p.Limits, p.Model.OutputSchemaVersion)
+	expected := commercegoal.Request(origin.UserMessageID, b, notes, p.Limits, p.Model)
 	if e != nil || !found || run.State.Scope != owner || run.State.Request != expected {
 		return intake.Candidate{}, "", false
 	}

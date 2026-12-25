@@ -106,3 +106,19 @@ it.each(["own","acquisition","wrong-source","negative","unverified-claim"])("val
  else if(scenario==="acquisition")expect(await read).not.toHaveProperty("contentFacts");
  else await expect(read).rejects.toThrow();
 });
+
+
+it("accepts only an ordinary bound long reply projection while preserving withheld and old protected references",async()=>{
+ const id="550e8400-e29b-41d4-a716-446655440000",messageId="5892474d-1c8a-47e4-9550-45ed946e8197",stamp="2026-10-03T00:00:00Z";
+ const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"actor"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:2,CreatedAt:stamp,UpdatedAt:stamp,businessScope:{version:"workbench-scope-v1",kind:"general"}};
+ const ref={ID:messageId,ConversationID:id,Sequence:1,Author:"ASSISTANT",CreatedAt:stamp,Content:"\u6b64\u56de\u590d\u5df2\u4fdd\u5b58\u3002",kind:"COMMERCE_GOAL_REF"};
+ const text="q".repeat(20*1024), read=()=>requestAIWorkbench({route:"conversation-read",method:"GET",path:`chat/conversations/${id}`,scope:{userId:"actor",organizationId:"org"}});
+ for(const message of [ref,{...ref,ordinaryReply:true,commerceGoal:{text,markdown:true}}]){
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({conversation,messages:[message],before:"",proposals:[]})));
+  await expect(read()).resolves.toMatchObject({messages:[message]});
+ }
+ for(const message of [{...ref,ordinaryReply:true},{...ref,commerceGoal:{text,markdown:true}},{...ref,ordinaryReply:true,commerceGoal:{text}},{...ref,ordinaryReply:true,commerceGoal:{text:"short",markdown:true}},{...ref,ordinaryReply:true,commerceGoal:{text:"q".repeat(24*1024+1),markdown:true}},{...ref,Content:"\u6b64\u56de\u590d\u5f15\u7528\u4e86\u7ecf\u8425\u8d44\u6599\u3002",ordinaryReply:true,commerceGoal:{text,markdown:true}}]){
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({conversation,messages:[message],before:"",proposals:[]})));
+  await expect(read()).rejects.toBeDefined();
+ }
+});

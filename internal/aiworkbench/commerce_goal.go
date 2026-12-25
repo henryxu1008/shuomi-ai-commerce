@@ -16,6 +16,7 @@ import (
 // route. A one-call plain-text model profile is never interpreted as this grant.
 const CommerceGoalProfileKind = "commerce-goal-chat-v1"
 const CommerceGoalContent = "此回复引用了经营资料。"
+const CommerceLongReplyContent = "此回复已保存。"
 const CommerceGoalMessageKind = "COMMERCE_GOAL_REF"
 
 type CommerceGoalProfile struct {
@@ -52,6 +53,10 @@ func (p CommerceGoalProfile) Valid() bool {
 		return false
 	}
 	return agent.ValidID(p.RouteID) && agent.ValidID(p.Revision) && p.Limits.Valid() && p.Limits.Steps <= 16 && p.Limits.ModelCalls <= 8 && p.Limits.Runtime <= 2*time.Minute
+}
+
+func (p CommerceGoalProfile) ValidReferenceContent(content string) bool {
+	return content == CommerceGoalContent || content == CommerceLongReplyContent && p.Model.LongCommerceReplies()
 }
 
 func (p CommerceGoalProfile) Qualified() bool { return p.Model != (aicapability.ModelProfile{}) }

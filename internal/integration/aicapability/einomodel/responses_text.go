@@ -255,7 +255,7 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 }
 
 func countedCommerceStream(p aicapability.ModelProfile) bool {
-	return p.CountedCommerceAction() && p.CommerceExecutionVersion == aicapability.CommerceExecutionCountedStreamV1
+	return p.CountedCommerceAction() && p.AdaptiveCommerceExecution()
 }
 
 func commerceWireSchema(input aicapability.TextInputIdentity) string {

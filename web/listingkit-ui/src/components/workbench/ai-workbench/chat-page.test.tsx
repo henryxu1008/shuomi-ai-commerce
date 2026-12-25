@@ -5395,3 +5395,22 @@ it.each([true,false])("retained full cold follow-up prepares only on an explicit
  }
  expect(fixture.request.mock.calls.filter(([r])=>r.path?.includes("prepare=send"))).toHaveLength(1);
 });
+
+
+it("renders the complete settled long ordinary reply as safe Markdown and hides it on an unavailable reread", async()=>{
+  const text="## Long reply heading\n\n"+"More ordinary reply text. ".repeat(800)+"\n\n**End of long reply** [unsafe](https://example.invalid) ![remote](https://example.invalid/a.png)";
+  const ref={ID:operationId,ConversationID:conversationId,Sequence:2,Author:"ASSISTANT",Content:"\u6b64\u56de\u590d\u5df2\u4fdd\u5b58\u3002",kind:"COMMERCE_GOAL_REF",CreatedAt:conversation.CreatedAt};
+  let authorized=true;
+  fixture.request.mockImplementation(async ({route})=>{
+    if(route!=="conversation-read")throw Error("unexpected route "+route);
+    return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[authorized?{...ref,ordinaryReply:true,commerceGoal:{text,markdown:true}}:ref],proposals:[],before:""};
+  });
+  render(tree());
+  const heading=await screen.findByRole("heading",{name:"Long reply heading"});expect(heading).toBeVisible();
+  const row=heading.closest("[data-chat-message-id]")!;
+  expect(within(row as HTMLElement).getByText("End of long reply").tagName).toBe("STRONG");
+  expect(within(row as HTMLElement).queryByRole("link")).toBeNull();expect(within(row as HTMLElement).queryByRole("img")).toBeNull();
+  authorized=false;act(()=>{window.dispatchEvent(new Event("blur"));window.dispatchEvent(new Event("focus"))});
+  expect(await screen.findByText("\u5f53\u524d\u65e0\u6cd5\u67e5\u770b\u6b64\u56de\u590d\u5185\u5bb9\u3002")).toBeVisible();
+  expect(screen.queryByText("End of long reply")).toBeNull();expect(fixture.request.mock.calls.some(([req])=>req.method==="POST")).toBe(false);
+});
