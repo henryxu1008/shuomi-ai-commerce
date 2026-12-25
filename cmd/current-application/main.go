@@ -53,7 +53,13 @@ func main() {
 	}
 }
 
+// Non-nil only in the separately built, isolated maintenance artifact.
+var isolatedOriginalFXEntry func([]string) error
+
 func execute() error {
+	if isolatedOriginalFXEntry != nil {
+		return isolatedOriginalFXEntry(os.Args[1:])
+	}
 	if len(os.Args) > 1 && os.Args[1] == "inspect-platform-chat-verification" {
 		return inspectPlatformChatVerification(os.Args[2:], os.Stdout)
 	}

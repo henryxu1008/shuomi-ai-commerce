@@ -58,6 +58,19 @@ python -B tests/acceptance/retained/cold.py --context <local-context> --engine-t
 ~~~
 
 试验外层需要运行内层 Engine 的权限，但不挂载宿主 Docker socket，容器网络关闭。脚本比对内外 Engine 身份，每次写入只允许指定的合成试验目标。用同一事务测试健康失败回退、未确认活动阻断回退，以及新镜像继承入口和数据卷。只重启内层 Engine，核对只有新现役实例恢复，且后端未就绪时前端业务进程不会启动。主机实例不会被启停。
+## 隔离副本：FX 冷启动恢复
+
+这不是普通启动命令。正式镜像保持原有空闲门禁。维护程序与只读前置检查都由原命令带 `shuomi_isolated_fx` 标签单独构建；旧安装必须将已评审改动最小回移至原版源码，记录原版、回移版和两个二进制摘要，不得用新主干程序冒充旧版本。
+
+`version_pair.py` 的 `IsolatedColdFX` 由安装专属适配器调用，仓库不提供直接操作生产的适配器。适配器须全程持有该安装**原有发布锁**，不能以另一个文件锁、队列里没有 poller 或调用者勾选替代。合同如下：
+
+1. `verify_isolated_original` 核实可恢复备份、原安装隔离副本的镜像对/入口/配置、两个 PostgreSQL 身份、卷/库名/角色、原身份签发方、Temporal 地址/命名空间和两个原 Run。排除其他 worker、发布者和任务发起者。Linux 隔离 netns 仅 loopback，原依赖共享该空间；不提供外联、代理、主机套接字、特权或可转发的服务。返回冻结安装证明的 SHA-256。
+2. `check_original_non_fx_prerequisites` 执行已锁定的只读探针 `isolated-fx-prerequisites <原策略> <原应用profile>`。OIDC、SQL、默认 Temporal 等原前置条件均要通过，唯一剩余阻塞是原 FX 任务待领取。程序不会启动服务；实际领取前还要重新核验一次。
+3. `original_receipt_dir` 为该安装固定、持久的回执目录，不可在 UNKNOWN 后另换目录。由 `frozen_helper_frame` 提供原 run/地址/定时事件、配置及二进制摘要；`start_isolated_original_helper` 只启动一次锁定的 `isolated-original-fx <原配置>`，提供二进制 stdin/stdout。握手超时、失联或非零退出时必须停止并核实**真正的子容器/进程**，不能把 CLI 退出算作 worker 已停；不自动重试。
+4. 子程序独立读取真实历史和原发布回执，使用原 worker（2 个工作流、4 个活动）。允许原取汇率请求在物理断网下自然失败；不创建新汇率。必须原 Tick 正常完成、信号抵达同一 Coordinator、回到已知等待状态，无新准备/发布/查单，原价格版本不变。
+5. `require_helper_exited_and_exclusive` 核实 worker 退出后，`check_original_full_idle` 再执行**原入口完整** `-check`。成功仅说明此隔离副本可恢复；不启动应用、不安装镜像、不修改计划，也不据此直接切换生产。
+
+离线单测不等于旧数据恢复成功。副本演练和正式切换需要分别验收。
 
 ## 原数据迁入新栈：先核离线清单
 

@@ -15,6 +15,9 @@ import os
 import re
 import secrets
 import subprocess
+import queue
+import threading
+import time
 
 
 ROLLOUT_LABEL = "io.shuomi.retained.version-switch"
@@ -319,3 +322,107 @@ class PairChange:
                     not active["State"]["Restarting"] and active["State"]["Health"]["Status"] == "healthy",
                     "Restored service changed after the rollback health receipt")
         self._phase(plan,"rolled-back")
+
+
+class IsolatedColdFX:
+    """One locked, one-shot rehearsal on an isolated restore of the original installation.
+
+    The operator-specific adapter (not PairChange) owns the existing release
+    lock and immutable installation/clone receipts. It must exclude other
+    clients and physically deny egress; checking for a missing poller is not a
+    substitute. No production Docker adapter or command line is supplied here.
+    """
+    def __init__(self, adapter):
+        self.adapter = adapter
+
+    def run(self, original_tick_run):
+        # Use a canonical run ID and an installation-owned journal. Callers
+        # cannot change the journal location to retry an UNKNOWN outcome.
+        require(isinstance(original_tick_run, str) and
+                re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", original_tick_run),
+                "An exact original FX tick run is required")
+        with self.adapter.exclusive_original_release() as locked:
+            # Attests the same frozen image pair, helper build from original
+            # source, policy, both PG identities/mounts, original namespace
+            # and sole worker ownership. Does not start any worker.
+            expected = locked.verify_isolated_original(original_tick_run)
+            require(isinstance(expected, str) and re.fullmatch(r"[0-9a-f]{64}", expected),
+                    "Original isolated installation receipt unavailable")
+            locked.check_original_non_fx_prerequisites(expected)
+            root = Path(locked.original_receipt_dir()) / "cold-fx"
+            root.mkdir(exist_ok=True)
+            slot = root / original_tick_run
+            slot.mkdir(exist_ok=False)
+            receipt = slot / "attempt.json"
+            record = {"phase": "unknown", "tickRun": original_tick_run, "installationProof": expected}
+            durable(receipt, record)
+            # Claim already durable on disk. Even a lost helper launch ack
+            # must never cause another worker or an automatic retry.
+            require(locked.verify_isolated_original(original_tick_run) == expected,
+                    "Original installation changed before worker launch")
+            frame = locked.frozen_helper_frame(original_tick_run, expected)
+            require(isinstance(frame, dict) and frame.get("Installation") == expected
+                    and frame.get("Task", {}).get("TickRun") == original_tick_run,
+                    "Original isolated helper frame changed")
+            # Private host adapter owns the verified isolated process/container
+            # through exit (including timeout). A disconnected docker exec or
+            # missing exit receipt must not count as the helper having stopped.
+            try:
+                with locked.start_isolated_original_helper() as child:
+                    def reverify():
+                        locked.check_original_non_fx_prerequisites(expected)
+                        return locked.verify_isolated_original(original_tick_run) == expected
+                    self._exchange(child, frame, reverify)
+            finally:
+                # Launch is an operation with an unknown outcome if even
+                # __enter__/__exit__ or the CLI acknowledgement fails. Check
+                # the real helper under the same lock, including these cases.
+                # If its identity/exit is unknown, the adapter must keep this
+                # isolated installation quarantined; never arm normal startup.
+                locked.require_helper_exited_and_exclusive(original_tick_run, expected)
+            # Full original SQL/Temporal gates after the process exits; never
+            # substitute the narrow worker's acknowledgement for idle.
+            locked.check_original_full_idle(expected)
+            record["phase"] = "isolated-verified"
+            durable(receipt, record)
+            return record
+
+    @staticmethod
+    def _exchange(child, frame, same_original, timeout=90):
+        """Only a private, already-pinned, non-serving child may be supplied.
+        Binary pipes, no shell, no diagnostic output forwarded. Each check runs
+        in the thread holding the original release lock.
+        """
+        lines = queue.Queue(3)
+        def receive():
+            try:
+                for _ in range(3):
+                    line = child.stdout.readline(8193)
+                    lines.put_nowait(line if len(line) <= 8192 else None)
+                    if not line:
+                        return
+            except (OSError, ValueError, queue.Full):
+                pass
+        deadline = time.monotonic() + timeout
+        def take():
+            try:
+                return lines.get(timeout=max(0, deadline - time.monotonic()))
+            except queue.Empty:
+                raise RuntimeError("Original FX helper acknowledgement is unknown") from None
+        def send(value):
+            child.stdin.write(json.dumps(value, ensure_ascii=True).encode("ascii") + b"\n")
+            child.stdin.flush()
+        threading.Thread(target=receive, daemon=True).start()
+        send(frame)
+        line = take()
+        require(line and line.endswith(b"\n"), "Original FX helper sent no challenge")
+        challenge = json.loads(line)
+        require(isinstance(challenge, dict) and set(challenge) == {"Installation", "Nonce"}
+                and challenge["Installation"] == frame["Installation"] and isinstance(challenge["Nonce"], str)
+                and re.fullmatch("[0-9a-f]{64}", challenge["Nonce"]) and same_original(),
+                "Original isolated ownership changed before task claim")
+        send(challenge)
+        child.stdin.close()
+        require(take() == b"tick-delivered-owner-stopped\n" and take() == b""
+                and child.wait(timeout=max(0.001, deadline - time.monotonic())) == 0,
+                "Original FX helper exit is unknown")

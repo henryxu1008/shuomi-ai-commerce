@@ -1182,9 +1182,9 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			if dialErr != nil || fxClient == nil || closeFX == nil {
 				return errors.New("automatic FX Temporal unavailable")
 			}
-			fxWorker = worker.New(fxClient, automaticfxruntime.TaskQueue, worker.Options{})
+			fxWorker, err = automaticfxruntime.NewOwnerWorker(fxClient, priceManager)
 			fxControl = &automaticfxruntime.Control{Client: fxClient, Namespace: fxConfig.TemporalNamespace}
-			if err := automaticfxruntime.RegisterWorker(fxWorker, priceManager, nil); err != nil {
+			if err != nil {
 				return err
 			}
 		}
