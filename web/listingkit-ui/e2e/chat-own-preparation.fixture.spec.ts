@@ -22,17 +22,21 @@ const multiPreparation={title:"Fixture desk tray",rows:[
  {attributes:{Color:"White",Size:"M"},evidence:"White M SKU WM EUR 12 stock 3",sku:"WM",priceSuggestion:{amount:12,currency:"EUR",evidence:"EUR 12"},stockSuggestion:{quantity:3,evidence:"stock 3"}},
 ],questions:[]};
 const partialPreparation={title:"Fixture desk tray",rows:[
- {attributes:{},evidence:"SKU BM",sku:"BM"},{attributes:{},evidence:"SKU WM",sku:"WM"}
+ {attributes:{Color:""},evidence:"SKU BM",sku:"BM"},{attributes:{Color:""},evidence:"SKU WM",sku:"WM"}
 ],questions:["Specify color and prices"]};
+const ambiguousPreparation={title:"Fixture desk tray",rows:[
+ {attributes:{Color:"Black",Size:"M"},evidence:"Black M SKU BM USD 10 stock 0",sku:"BM"},
+ {attributes:{Color:"White",Size:"L"},evidence:"White L SKU WL EUR 20 stock 8",sku:"WL",priceSuggestion:{amount:20,currency:"EUR",evidence:"EUR 20"},stockSuggestion:{quantity:8,evidence:"stock 8"}}
+],questions:[]};
 for(const {width,mode} of [
  {width:1440,mode:"single"},{width:390,mode:"single"},{width:390,mode:"unknown"},{width:390,mode:"omit"},
- {width:1440,mode:"multi"},{width:390,mode:"multi"},{width:390,mode:"edit"},{width:390,mode:"partial"}
+ {width:1440,mode:"multi"},{width:390,mode:"multi"},{width:390,mode:"edit"},{width:390,mode:"partial"},{width:390,mode:"ambiguous"}
 ]){
  test("native own preparation "+width+" "+mode,async({page,context,baseURL},info)=>{
   test.setTimeout(100000);
-  const unknown=mode==="unknown",omit=mode==="omit",multi=mode==="multi"||mode==="edit",partial=mode==="partial";
-  const prompt=multi?"Add my own desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3.":partial?"Add my own desk tray SKU BM and SKU WM.":singlePrompt;
-  const preparation=multi?multiPreparation:partial?partialPreparation:singlePreparation,draft={state:"editing",messageId:assistant.ID,preparation};
+  const unknown=mode==="unknown",omit=mode==="omit",multi=mode==="multi"||mode==="edit",partial=mode==="partial",ambiguous=mode==="ambiguous";
+  const prompt=multi?"Add my own desk tray. Black M SKU BM USD 10 stock 0; Black L SKU BL CNY 20; White M SKU WM EUR 12 stock 3.":partial?"Add my own desk tray SKU BM and SKU WM.":ambiguous?"Add my own desk tray. Black M SKU BM USD 10 stock 0; White L SKU WL EUR 20 stock 8.":singlePrompt;
+  const preparation=multi?multiPreparation:partial?partialPreparation:ambiguous?ambiguousPreparation:singlePreparation,draft={state:"editing",messageId:assistant.ID,preparation};
   const origin=baseURL!,messages:unknown[]=[],saves:unknown[]=[],unexpected:string[]=[];
   let accepted=false,receipt:unknown=draft,reads=0;
   const json=(res:ServerResponse,status:number,body:unknown)=>{res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(body))};
@@ -84,7 +88,17 @@ for(const {width,mode} of [
     await expect(row(4)).toHaveCount(0);
    }else if(partial){
     await expect(sku(1)).toHaveValue("BM");await expect(sku(2)).toHaveValue("WM");
+    await expect(box.getByLabel("规格名称 1",{exact:true})).toHaveValue("Color");
+    await expect(row(1).getByLabel("Color",{exact:true})).toHaveValue("");
     await expect(row(1).getByLabel("币种",{exact:true})).toHaveValue("");
+   }else if(ambiguous){
+    await expect(sku(1)).toHaveValue("BM");await expect(sku(2)).toHaveValue("WL");
+    await expect(row(1).getByLabel("币种",{exact:true})).toHaveValue("");
+    await expect(row(1).getByLabel("价格",{exact:true})).toHaveValue("");
+    await expect(row(1).getByLabel("库存（未知留空）")).toHaveValue("");
+    await expect(row(1).getByText("原文：Black M SKU BM USD 10 stock 0")).toBeVisible();
+    await expect(row(2).getByLabel("价格",{exact:true})).toHaveValue("20");
+    await expect(row(2).getByLabel("库存（未知留空）")).toHaveValue("8");
    }else{
     await expect(box.getByLabel("SKU",{exact:true})).toHaveValue("X1");
     await expect(box.getByLabel("币种",{exact:true})).toHaveValue("");
@@ -108,11 +122,13 @@ for(const {width,mode} of [
     await row(3).getByLabel("Color",{exact:true}).fill("Green");await row(3).getByLabel("Size",{exact:true}).fill("M");
     await sku(3).fill("GM");await row(3).getByLabel("币种",{exact:true}).fill("USD");await row(3).getByLabel("价格",{exact:true}).fill("13");
    }else if(partial){
-    await box.getByRole("button",{name:"添加规格",exact:true}).click();
-    await box.getByLabel("规格名称 1",{exact:true}).fill("Color");
     await row(1).getByLabel("Color",{exact:true}).fill("Black");await row(2).getByLabel("Color",{exact:true}).fill("White");
     await row(1).getByLabel("币种",{exact:true}).fill("USD");await row(2).getByLabel("币种",{exact:true}).fill("EUR");
     await row(1).getByLabel("价格",{exact:true}).fill("10");await row(2).getByLabel("价格",{exact:true}).fill("12");
+   }else if(ambiguous){
+    await row(1).getByLabel("币种",{exact:true}).fill("USD");
+    await row(1).getByLabel("价格",{exact:true}).fill("10");
+    await row(1).getByLabel("库存（未知留空）").fill("0");
    }else if(!multi){
     await box.getByLabel("币种",{exact:true}).fill("USD");await box.getByLabel("价格",{exact:true}).fill("0");
    }
@@ -134,6 +150,10 @@ for(const {width,mode} of [
    }else if(partial){
     expect(variants.map(v=>[v.sku,v.attributes,v.currency,v.price,v.stock])).toEqual([
      ["BM",{Color:"Black"},"USD",10,undefined],["WM",{Color:"White"},"EUR",12,undefined]]);
+    expect(payload.suggestedRows).toEqual(variants.map((v,index)=>({index,sourceId:v.sourceId})));
+   }else if(ambiguous){
+    expect(variants.map(v=>[v.sku,v.attributes,v.currency,v.price,v.stock])).toEqual([
+     ["BM",{Color:"Black",Size:"M"},"USD",10,0],["WL",{Color:"White",Size:"L"},"EUR",20,8]]);
     expect(payload.suggestedRows).toEqual(variants.map((v,index)=>({index,sourceId:v.sourceId})));
    }else{
     expect(variants).toMatchObject([{sku:"X1",currency:"USD",price:0,stock:0}]);

@@ -165,7 +165,7 @@ func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {
 }
 
 func TestVersionedCommercePreparationIsNotTextOrExecution(t *testing.T) {
-	const ready = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU X1","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}}],"questions":["Price and currency?"]}}}`
+	const ready = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU X1, 0 in stock","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}}],"questions":["Price and currency?"]}}}`
 	in := agent.ModelInput{GoalSummary: "Add my own Desk tray SKU X1, 0 in stock."}
 	a, err := commerceActionForSchema(ready, in, ai.CommerceDecisionSchemaV2)
 	require.NoError(t, err)

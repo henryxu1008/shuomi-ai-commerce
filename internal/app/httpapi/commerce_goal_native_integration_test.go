@@ -188,7 +188,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			owner.research.Projects = owners
 
 			var count, create atomic.Int32
-			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU atomic.Bool
+			var localTool, localSample, localCompare, ownPrepare, ownMulti, ownPartial, ownNoSKU, ownCrossFacts atomic.Bool
 			loop := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "Bearer synthetic-dynamic-B", req.Header.Get("Authorization"))
 				var body goalInputWire
@@ -226,16 +226,19 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 						action = fmt.Sprintf(`{"action":{"kind":"tool","tool":{"id":%q,"version":%q},"from":null}}`, ref.ID, ref.Version)
 					}
 					if ownPrepare.Load() {
-						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU X1","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}}],"questions":["Price and currency?"]}}}`
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU X1, 0 in stock","sku":"X1","priceSuggestion":null,"stockSuggestion":{"quantity":0,"evidence":"0 in stock"}}],"questions":["Price and currency?"]}}}`
 					}
 					if ownMulti.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":10,"currency":"USD","evidence":"USD 10"},"stockSuggestion":{"quantity":0,"evidence":"stock 0"}},{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"L"}],"evidence":"Black L SKU BL CNY 20","sku":"BL","priceSuggestion":{"amount":20,"currency":"CNY","evidence":"CNY 20"},"stockSuggestion":null},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"M"}],"evidence":"White M SKU WM EUR 12 stock 3","sku":"WM","priceSuggestion":{"amount":12,"currency":"EUR","evidence":"EUR 12"},"stockSuggestion":{"quantity":3,"evidence":"stock 3"}}],"questions":[]}}}`
 					}
 					if ownPartial.Load() {
-						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[],"evidence":"SKU BM","sku":"BM","priceSuggestion":null,"stockSuggestion":null},{"attributes":[],"evidence":"SKU WM","sku":"WM","priceSuggestion":null,"stockSuggestion":null}],"questions":["Specify color and prices"]}}}`
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":""}],"evidence":"SKU BM","sku":"BM","priceSuggestion":null,"stockSuggestion":null},{"attributes":[{"name":"Color","value":""}],"evidence":"SKU WM","sku":"WM","priceSuggestion":null,"stockSuggestion":null}],"questions":["Specify color and prices"]}}}`
 					}
 					if ownNoSKU.Load() {
 						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[],"questions":[]}}}`
+					}
+					if ownCrossFacts.Load() {
+						action = `{"action":{"kind":"prepare","operation":{"id":"collection.create_own_product","version":"v1.0.0"},"args":{"title":"Fixture own desk tray","description":"","brand":null,"attributes":[],"variants":[{"attributes":[{"name":"Color","value":"Black"},{"name":"Size","value":"M"}],"evidence":"Black M SKU BM USD 10 stock 0","sku":"BM","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}},{"attributes":[{"name":"Color","value":"White"},{"name":"Size","value":"L"}],"evidence":"White L SKU WL EUR 20 stock 8","sku":"WL","priceSuggestion":{"amount":20,"currency":"EUR","evidence":"EUR 20"},"stockSuggestion":{"quantity":8,"evidence":"stock 8"}}],"questions":[]}}}`
 					}
 					goalWireReply(w, int(create.Load()), body.Model, action)
 				default:
@@ -460,6 +463,10 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			require.NoError(t, err)
 			require.Equal(t, 200, code, string(raw))
 			require.NoError(t, json.Unmarshal(raw, &receipt))
+			if receipt.State != string(aiworkbench.PlanningComplete) {
+				diagnostic, found, e := store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
+				t.Logf("native fixture local-read receipt found=%t err=%v phase=%s stop=%s usage=%+v history=%d pending=%s count=%d create=%d", found, e, diagnostic.State.Phase, diagnostic.State.StopReason, diagnostic.State.Usage, len(diagnostic.State.History), diagnostic.State.PendingInvocationID, count.Load(), create.Load())
+			}
 			require.Equal(t, string(aiworkbench.PlanningComplete), receipt.State, string(raw))
 			rec, found, err = store.LookupContext(ctx, agent.Scope{OrganizationID: "B", ActorID: "admin"}, agent.MessageGoalContextKind, receipt.UserMessageID, receipt.UserMessageID)
 			require.NoError(t, err)
@@ -1230,7 +1237,7 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NoError(t, json.Unmarshal(partialView, &partialDraft))
 				require.NotNil(t, partialDraft.Preparation)
 				require.Len(t, partialDraft.Preparation.Rows, 2)
-				require.Empty(t, partialDraft.Preparation.Rows[0].Attributes)
+				require.Equal(t, map[string]string{"Color": ""}, partialDraft.Preparation.Rows[0].Attributes)
 				missing := collection.OwnProduct{Title: "Fixture own desk tray", Images: []string{}, Variants: []collection.OwnVariant{
 					{SourceID: "BM", Title: "Black", SKU: "BM", Currency: "USD", Price: 10},
 					{SourceID: "WM", Title: "White", SKU: "WM", Currency: "EUR", Price: 12},
@@ -1265,6 +1272,33 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 				require.NoError(t, json.Unmarshal(out, &emptySaved))
 				checkProduct(emptySaved, emptyProduct)
 				require.Equal(t, multiCount+4, countOwn())
+				// A wrong row-local association from the model is not a
+				// price or inventory declaration. Actual native readback
+				// keeps the row identity, leaves those two fields unknown.
+				ownCrossFacts.Store(true)
+				crossPath, crossView := newCard("native test question - add my own tray. Black M SKU BM USD 10 stock 0; White L SKU WL EUR 20 stock 8.", false, false)
+				ownCrossFacts.Store(false)
+				var crossDraft ownIntakeView
+				require.NoError(t, json.Unmarshal(crossView, &crossDraft))
+				require.NotNil(t, crossDraft.Preparation)
+				require.Len(t, crossDraft.Preparation.Rows, 2)
+				require.Equal(t, "BM", crossDraft.Preparation.Rows[0].SKU)
+				require.Equal(t, "Black", crossDraft.Preparation.Rows[0].Attributes["Color"])
+				require.Nil(t, crossDraft.Preparation.Rows[0].PriceSuggestion)
+				require.Nil(t, crossDraft.Preparation.Rows[0].StockSuggestion)
+				require.EqualValues(t, 20, *crossDraft.Preparation.Rows[1].PriceSuggestion.Amount)
+				require.EqualValues(t, 8, *crossDraft.Preparation.Rows[1].StockSuggestion.Quantity)
+				require.Equal(t, multiCount+4, countOwn())
+				corrected := collection.OwnProduct{Title: "Fixture own desk tray", Images: []string{}, Variants: []collection.OwnVariant{
+					{SourceID: "BM", Title: "Black M", SKU: "BM", Currency: "USD", Price: 10, Stock: new(0), Attributes: map[string]string{"Color": "Black", "Size": "M"}},
+					{SourceID: "WL", Title: "White L", SKU: "WL", Currency: "EUR", Price: 20, Stock: new(8), Attributes: map[string]string{"Color": "White", "Size": "L"}},
+				}}
+				code, out = call("POST", crossPath, "admin", "B", "member-B-admin", uuid.NewString(), string(nativeBody(collection.Mutation{Action: "create_product", Product: &corrected}, new("BM"), new("WL"))))
+				require.Equal(t, 200, code, string(out))
+				var crossSaved ownIntakeView
+				require.NoError(t, json.Unmarshal(out, &crossSaved))
+				checkProduct(crossSaved, corrected)
+				require.Equal(t, multiCount+5, countOwn())
 				stableCount := countOwn()
 				for _, committed := range []bool{false, true} {
 					direct := readView("?prepare=send")
@@ -1321,8 +1355,8 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 					}
 					require.Equal(t, stableCount, countOwn())
 				}
-				require.EqualValues(t, 15, count.Load())
-				require.EqualValues(t, 15, create.Load())
+				require.EqualValues(t, 16, count.Load())
+				require.EqualValues(t, 16, create.Load())
 				scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
 				current, e := app.store.Get(ctx, scope, c.Conversation.ID)
 				require.NoError(t, e)

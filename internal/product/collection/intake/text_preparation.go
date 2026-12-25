@@ -63,7 +63,8 @@ func DecodeTextPreparation(raw []byte, notes string) (Candidate, error) {
 		}
 		c.Rows = append(c.Rows, row)
 	}
-	if err := c.validate(Input{Notes: notes}, true); err != nil {
+	c, err = normalizeNativeTextFacts(c, Input{Notes: notes})
+	if err != nil {
 		return Candidate{}, err
 	}
 	canonical, err := json.Marshal(c)
@@ -79,9 +80,13 @@ func ReadTextPreparation(raw []byte, notes string) (Candidate, error) {
 	if err != nil {
 		return Candidate{}, ErrInvalid
 	}
-	canonical, err := json.Marshal(c)
+	checked, err := normalizeNativeTextFacts(c, Input{Notes: notes})
+	if err != nil {
+		return Candidate{}, err
+	}
+	canonical, err := json.Marshal(checked)
 	if err != nil || string(canonical) != string(raw) {
 		return Candidate{}, ErrInvalid
 	}
-	return c, nil
+	return checked, nil
 }
