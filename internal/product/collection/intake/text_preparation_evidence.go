@@ -286,7 +286,21 @@ func nativeExplicitSKU(quote, sku string) bool {
 }
 
 func nativeOptionalLabel(label string) string {
-	return `(?:(?i:` + regexp.QuoteMeta(label) + `)[\s:：=]+)?`
+	literal := regexp.QuoteMeta(label)
+	// Permit an ordinary English axis label in singular or plural form,
+	// e.g. Size / sizes. This is still the same known axis, not a list of
+	// alternative meanings or a general language parser. SKU stays exact.
+	if !strings.EqualFold(label, "SKU") && strings.IndexFunc(label, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z')
+	}) < 0 {
+		lower := strings.ToLower(label)
+		if !strings.HasSuffix(lower, "s") {
+			literal += "s?"
+		} else if len(label) > 1 && !strings.HasSuffix(lower, "ss") {
+			literal = regexp.QuoteMeta(label[:len(label)-1]) + "s?"
+		}
+	}
+	return `(?:(?i:` + literal + `)[\s:：=]+)?`
 }
 
 func consumeNativeField(quote, label, literal string) (string, bool) {

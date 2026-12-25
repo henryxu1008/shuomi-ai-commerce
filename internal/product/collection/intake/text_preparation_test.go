@@ -269,3 +269,27 @@ func TestNativeTextRequiresClosedRowEvidenceEvenWhenModelOmitsOtherRows(t *testi
 	_, err = DecodeTextPreparation(textCandidateWire(t, []textVariant{row}), row.Evidence)
 	require.Error(t, err)
 }
+
+func TestNativeTextExplicitPluralAxisLabelPreservesNumericGroup(t *testing.T) {
+	const notes = "Black sizes 10/11 USD 12; White size 12 SKU W12"
+	rows := []textVariant{
+		{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "10"}}, Evidence: "Black sizes 10/11 USD 12", PriceSuggestion: &PriceSuggestion{Amount: new(12.0), Currency: "USD", Evidence: "USD 12"}},
+		{Attributes: []textAttribute{{"Color", "Black"}, {"Size", "11"}}, Evidence: "Black sizes 10/11 USD 12", PriceSuggestion: &PriceSuggestion{Amount: new(12.0), Currency: "USD", Evidence: "USD 12"}},
+		{Attributes: []textAttribute{{"Color", "White"}, {"Size", "12"}}, Evidence: "White size 12 SKU W12", SKU: "W12"},
+	}
+	got, err := DecodeTextPreparation(textCandidateWire(t, rows), notes)
+	require.NoError(t, err)
+	require.Len(t, got.Rows, 3)
+	require.Equal(t, "10", got.Rows[0].Attributes["Size"])
+	require.Equal(t, "11", got.Rows[1].Attributes["Size"])
+	require.Equal(t, "12", got.Rows[2].Attributes["Size"])
+	require.Nil(t, got.Rows[0].PriceSuggestion)
+	require.Nil(t, got.Rows[1].PriceSuggestion)
+	canonical, err := json.Marshal(got)
+	require.NoError(t, err)
+	read, err := ReadTextPreparation(canonical, notes)
+	require.NoError(t, err)
+	encoded, err := json.Marshal(read)
+	require.NoError(t, err)
+	require.Equal(t, canonical, encoded)
+}
