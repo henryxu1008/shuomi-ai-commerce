@@ -1517,7 +1517,7 @@ export async function buildWorkbenchBrowserResponse(
       if(contract==="ai-conversation-read"&&checked&&"messages" in checked&&Array.isArray(checked.messages)&&"conversation" in checked&&
           ("commerceGoalOffer" in checked&&checked.commerceGoalOffer||"commerceGoalUnavailable" in checked&&checked.commerceGoalUnavailable||
             checked.messages.some(message=>message.commerceGoalUsage||message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal))&&
-          JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId)return unavailable();
+          (!checked.conversation || JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId))return unavailable();
       if(contract==="ai-shop-title-receipt"&&(!checked || !("receipt" in checked) ||
           !checked.receipt || !("taskId" in checked.receipt) || checked.receipt.taskId!==expectedStoreId))return unavailable();
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&

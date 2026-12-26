@@ -39,6 +39,7 @@ it("keeps a create receipt check read-only and rejects ambiguous missing receipt
     const check=(body:object,status=200)=>buildWorkbenchBrowserResponse(Response.json(body,{status}),"ai-conversation-create");
     const missing={receiptOnly:true,replay:false,conversation:null};
     expect(await (await check(missing)).json()).toEqual(missing);
+    expect((await buildWorkbenchBrowserResponse(Response.json(missing),"ai-conversation-read")).status).toBe(502);
     expect((await check(missing,404)).ok).toBe(false);
     expect((await check({conversation:null,replay:false})).ok).toBe(false);
     expect((await check({...missing,replay:true})).ok).toBe(false);
