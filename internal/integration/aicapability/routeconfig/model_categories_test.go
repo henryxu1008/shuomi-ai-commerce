@@ -110,6 +110,7 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 		head := reader.heads[d.PublicCapabilityScope("openai")]
 		defer delete(reader.heads, head.Scope)
 		calls := 0
+		removeVision := false
 		warm := *s
 		warm.TextTests = &TextTests{cfg: cfg, secrets: f, rates: testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			calls++
@@ -141,6 +142,9 @@ Standard
 			default:
 				t.Fatalf("unconfirmed model name in request")
 			}
+			if removeVision {
+				body = strings.Replace(body, "text, image", "text", 1)
+			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 		}))}
 		next := capabilityChecks{}
@@ -164,9 +168,19 @@ Standard
 		require.Equal(t, []string{"text", "vision"}, owned[conn].Models[0].Abilities)
 		require.False(t, owned[conn].Models[0].Ready)
 		require.Empty(t, platform[0].VerifiedTextModels)
+		// A prior detail request must not override a newer, complete public card.
+		_, why := warm.TextTests.rates.Resolve(t.Context(), "openai", "shared-model", func(context.Context) bool { return true })
+		require.Empty(t, why)
+		removeVision = true
+		require.NoError(t, warm.refreshCapabilities(t.Context(), capabilityChecks{}))
+		for _, view := range []*PlatformChannels{&warm, &restarted} {
+			updated, e := view.OwnedTextProviders(t.Context(), org, rows)
+			require.NoError(t, e)
+			require.Equal(t, []string{"text"}, updated[conn].Models[0].Abilities)
+		}
 		restarted.TextTests.cfg.Until = time.Now().Add(-time.Minute)
 		require.Empty(t, restarted.publicTargets(t.Context()))
-		require.Equal(t, []ModelAbilities{{Model: input.Model, Abilities: []string{"text", "vision"}}}, restarted.OwnedModelInventory(t.Context(), org, rows, nil)[conn])
+		require.Equal(t, []ModelAbilities{{Model: input.Model, Abilities: []string{"text"}}}, restarted.OwnedModelInventory(t.Context(), org, rows, nil)[conn])
 	})
 	account := f.scopedDirectoryStore[org]
 	for _, state := range []string{"disabled", "no-key", "expired"} {

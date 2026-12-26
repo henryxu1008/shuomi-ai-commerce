@@ -11,9 +11,9 @@ import (
 // ReadPublicAbilities reads anonymous documents into a private scratch book.
 // A partial or failed observation never replaces a verified capability set.
 // No directory, account metadata, quote or readiness flows into this result.
-func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, models []string, allow func(context.Context, string) bool) map[string]DirectoryHint {
+func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, models []string, allow func(context.Context, string) bool) (map[string]DirectoryHint, bool) {
 	if c == nil || c.books[provider] == nil || allow == nil || len(models) == 0 || len(models) > PublicAbilityBatch {
-		return nil
+		return nil, false
 	}
 	scratch := New(c.client.Transport)
 	b := scratch.books[provider]
@@ -26,20 +26,21 @@ func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, mode
 		return false
 	}
 	if !active(ctx) {
-		return nil
+		return nil, false
 	}
+	complete := true
 	var out map[string]DirectoryHint
 	switch provider {
 	case "openai":
 		doc, why := scratch.fetch(ctx, openAIURL, 256<<10, active)
 		if why != "" {
-			return nil
+			return nil, false
 		}
 		out = scratch.openAIPublicAbilities(ctx, doc, models, allow)
 	case "bailian":
 		doc, why := scratch.fetch(ctx, bailianURL, 2<<20, active)
 		if why != "" {
-			return nil
+			return nil, false
 		}
 		b.keepSheet(doc, scratch.now(), sha256.Sum256(doc))
 		out = scratch.LocalAbilities(ctx, provider, models)
@@ -60,15 +61,16 @@ func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, mode
 			}
 		}
 	default:
+		// A single vendor sheet can contain only image or only text rows.
+		// Share the exact bytes, and keep working when either parser has no rows.
+		scratch.documents = make(map[string][]byte)
 		if providerpreset.OfficialTextPriceURL(provider) != "" {
-			if _, why := scratch.loadPublic(ctx, b, provider, active); why != "" {
-				return nil
-			}
+			_, why := scratch.loadPublic(ctx, b, provider, active)
+			complete = why == ""
 		}
 		if ai.PresetImageProvider(provider) {
-			if _, why := scratch.loadImages(ctx, b, provider, active); why != "" {
-				return nil
-			}
+			_, why := scratch.loadImages(ctx, b, provider, active)
+			complete = complete && why == ""
 		}
 		out = scratch.LocalAbilities(ctx, provider, models)
 	}
@@ -77,7 +79,7 @@ func (c *Catalog) ReadPublicAbilities(ctx context.Context, provider string, mode
 			delete(out, id)
 		}
 	}
-	return out
+	return out, complete
 }
 
 const PublicAbilityBatch = 16

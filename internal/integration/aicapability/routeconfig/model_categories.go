@@ -103,15 +103,19 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 // directory. This is also safe for accounts without test access.
 func (s *PlatformChannels) localCategoryHints(ctx context.Context, m cred.Metadata, ids []string) map[string]DirectoryHint {
 	hints := map[string]DirectoryHint{}
+	if s.TextTests != nil {
+		if local := s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids); local != nil {
+			hints = local
+		}
+	}
+	// For a model with a complete published card, stale per-process material
+	// must never add a removed endpoint back into either list.
 	if index, err := d.ReadPublicCapabilities(ctx, s.Reader, m.Provider); err == nil {
 		for _, id := range ids {
 			if h, ok := index.Models[id]; ok {
 				hints[id] = DirectoryHint(h)
 			}
 		}
-	}
-	if s.TextTests != nil && s.TextTests.rates != nil {
-		hints = s.TextTests.rates.LocalAbilitiesWithIndex(ctx, m.Provider, ids, hints)
 	}
 	if s.DirectoryHint != nil && ctx.Err() == nil {
 		for _, id := range ids {

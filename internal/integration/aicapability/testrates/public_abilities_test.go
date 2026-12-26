@@ -38,9 +38,11 @@ func TestReadPublicAbilities(t *testing.T) {
 				ids = append(ids, id)
 			}
 			allow := func(context.Context, string) bool { return true }
-			require.Empty(t, c.ReadPublicAbilities(t.Context(), tc.provider, ids, func(context.Context, string) bool { return false }))
+			denied, _ := c.ReadPublicAbilities(t.Context(), tc.provider, ids, func(context.Context, string) bool { return false })
+			require.Empty(t, denied)
 			require.Empty(t, seen)
-			got := c.ReadPublicAbilities(t.Context(), tc.provider, ids, allow)
+			got, complete := c.ReadPublicAbilities(t.Context(), tc.provider, ids, allow)
+			require.True(t, complete)
 			require.Equal(t, tc.want, got)
 			require.Len(t, seen, len(tc.docs))
 			require.Empty(t, c.LocalAbilities(t.Context(), tc.provider, ids))
@@ -50,4 +52,35 @@ func TestReadPublicAbilities(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPublicImageFactsWithoutTextDirectory(t *testing.T) {
+	const row = `{"cacheCost":0,"closeModel":false,"cost":2600,"costType":0,"errorReturn":true,"inputTokens":0,"maintenance":"","name":"gpt-image-7.4-flare","outputTokens":0,"type":"image","violationReturn":true}`
+
+	body := consoleSample(`7:["$",{"models":[` + row + `]}]`)
+	calls := 0
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		reply := publicReply(body)
+		reply.Header.Set("Content-Type", documentType(r.URL.String()))
+		return reply, nil
+	}))
+	const id = "gpt-image-7.4-flare"
+	facts, _ := c.ReadPublicAbilities(t.Context(), "grsai", []string{id}, func(context.Context, string) bool { return true })
+	require.Equal(t, DirectoryHint{Generation: true, Editing: true}, facts[id])
+	require.Equal(t, 1, calls)
+}
+
+func TestPublicTextWithoutImageDirectory(t *testing.T) {
+	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == routerImageURL {
+			return nil, context.DeadlineExceeded
+		}
+		reply := publicReply(routerIndex)
+		reply.Header.Set("Content-Type", "application/json")
+		return reply, nil
+	}))
+	facts, complete := c.ReadPublicAbilities(t.Context(), "openrouter", []string{routerModel}, func(context.Context, string) bool { return true })
+	require.False(t, complete)
+	require.Equal(t, DirectoryHint{Text: true, Vision: true}, facts[routerModel])
 }

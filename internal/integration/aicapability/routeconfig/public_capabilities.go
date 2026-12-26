@@ -112,12 +112,15 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 		}
 		allow := func(ctx context.Context, id string) bool { return s.publicTargetCurrent(ctx, models[id]) }
 		batch, cancel := context.WithTimeout(ctx, 90*time.Second)
-		facts := s.TextTests.rates.ReadPublicAbilities(batch, provider, ids, allow)
+		facts, complete := s.TextTests.rates.ReadPublicAbilities(batch, provider, ids, allow)
 		cancel()
 		changes := map[string]d.PublicAbilities{}
 		for _, id := range ids {
 			next[capabilityKey{provider, id}] = now.Add(15 * time.Minute)
 			if h, ok := facts[id]; ok && allow(ctx, id) {
+				if !complete {
+					h = h.Merge(DirectoryHint(index.Models[id]))
+				}
 				changes[id] = d.PublicAbilities(h)
 			}
 		}
