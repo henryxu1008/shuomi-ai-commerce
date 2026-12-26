@@ -249,6 +249,12 @@ func (a *aiWorkbenchApplication) publicSearch(c *gin.Context, ctx context.Contex
 				return
 			}
 			out["result"], err = a.search.Repo.Find(initial, original, key, "")
+			// Conversation access can also be masked as NOT_FOUND. Only a
+			// scoped ledger miss followed by reauthorization permits abandonment.
+			if errors.Is(err, websearch.ErrNotFound) {
+				out["result"] = gin.H{"key": key, "missing": true}
+				err = nil
+			}
 		} else {
 			var option websearch.Option
 			_, option, err = a.search.Current(initial, original.Organization)
