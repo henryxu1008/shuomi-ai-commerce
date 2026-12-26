@@ -57,7 +57,7 @@ export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operation
     lockInitialSkill?:boolean;
     initialSkillReady?:boolean;
     onRequestLocation?:(path:string)=>void;
-    onAccessLost?:()=>void;
+    onAccessLost?:(error:ProductAgentError)=>void;
     imageTranslation?:ImageTranslationEntry;
 }) {
     const context = useWorkbenchContext();
@@ -93,7 +93,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     lockInitialSkill?:boolean;
     initialSkillReady?:boolean;
     onRequestLocation?:(path:string)=>void;
-    onAccessLost?:()=>void;
+    onAccessLost?:(error:ProductAgentError)=>void;
     imageTranslation?:ImageTranslationEntry;
 }) {
     const context = useWorkbenchContext();
@@ -265,9 +265,9 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
                 // A denied Skill or Knowledge selection on Start has its own
                 // recovery path. It does not revoke access to the product.
                 if (error instanceof ProductAgentError && error.accessLost &&
-                    !(action==="start" && (error.code==="SKILL_FORBIDDEN" || error.code==="KNOWLEDGE_FORBIDDEN"))) {
+                    (error.contextLost || !(action==="start" && (error.code==="SKILL_FORBIDDEN" || error.code==="KNOWLEDGE_FORBIDDEN")))) {
                     withdrawResult();
-                    onAccessLost?.();
+                    onAccessLost?.(error);
                     return;
                 }
                 if(action==="read" && error instanceof ProductAgentError && error.code==="AGENT_RUN_NOT_FOUND" && !binding.current){
@@ -301,7 +301,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         const fresh = await requestRun("read",key,signal).catch(error => {
             if (active.current && !signal.aborted && latest.current.generation===generation && error instanceof ProductAgentError && error.accessLost) {
                 withdrawResult();
-                onAccessLost?.();
+                onAccessLost?.(error);
             }
             throw error;
         });

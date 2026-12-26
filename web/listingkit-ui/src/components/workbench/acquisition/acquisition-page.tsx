@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { AcquisitionAPIError, acquire1688, readAcquisition, readAcquisitionProduct, verify1688, type AcquisitionContext } from "@/lib/api/product-acquisition";
 import { canonical1688Source, isAcquisitionUUID, type AcquisitionProduct, type AcquisitionResult } from "@/lib/contracts/product-acquisition";
 import { productAgentOperationHref } from "@/lib/contracts/product-agent";
+import { productContextLost } from "@/lib/api/product-agent";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 import {ProductAgentPanel} from "./product-agent-panel";
@@ -52,6 +53,7 @@ function ScopedAcquisitionPage({ operationId,agentEnabled,knowledgeAvailable, sc
   const [pending, setPending] = useState<PendingIntent | null>(initialIntent);
   const [result, setResult] = useState<AcquisitionResult | null>(null);
   const [product, setProduct] = useState<AcquisitionProduct | null>(null);
+  const [contextLost, setContextLost] = useState(false);
   const [error, setError] = useState<string | null>(() => operationId && !isAcquisitionUUID(operationId) ? "INVALID_ACQUISITION" : (initialIntent?.quotaPaused ? "DATA_QUOTA_INSUFFICIENT" : initialIntent ? "OUTCOME_UNKNOWN" : null));
   const [busy, setBusy] = useState(() => Boolean(operationId && isAcquisitionUUID(operationId)));
   const active = useRef(true);
@@ -69,14 +71,24 @@ function ScopedAcquisitionPage({ operationId,agentEnabled,knowledgeAvailable, sc
   );
 
   useEffect(() => {
-    if (!operationId || !isAcquisitionUUID(operationId)) return;
+    if (!operationId || !isAcquisitionUUID(operationId) || contextLost) return;
     const controller = new AbortController();
     let active = true;
-    void readAcquisitionProduct(operationId, scope, controller.signal).then((next) => { if (active) setProduct(next); }).catch((failure: unknown) => { if (active) setError(codeOf(failure)); }).finally(() => { if (active) setBusy(false); });
+    void readAcquisitionProduct(operationId, scope, controller.signal).then((next) => {
+      if (active) setProduct(next);
+    }).catch((failure: unknown) => {
+      if (!active) return;
+      if (failure instanceof AcquisitionAPIError && productContextLost(failure.code, failure.status)) setContextLost(true);
+      else setError(codeOf(failure));
+    }).finally(() => { if (active) setBusy(false); });
     return () => { active = false; controller.abort(); };
-  }, [operationId, scope]);
+  }, [operationId, scope, contextLost]);
 
-  if (operationId) return <ProductDetail operationId={operationId} agentEnabled={agentEnabled} knowledgeAvailable={knowledgeAvailable} product={product} busy={busy} error={error} />;
+  if (operationId && contextLost) return <ConsoleState kind="error" title="登录身份或企业已变化，请确认后重新读取。">
+    <Button variant="outline" onClick={() => { setBusy(true); setError(null); setContextLost(false); }}>重新读取采集商品</Button>
+  </ConsoleState>;
+  if (operationId) return <ProductDetail operationId={operationId} agentEnabled={agentEnabled} knowledgeAvailable={knowledgeAvailable}
+    product={product} busy={busy} error={error} onContextLost={() => { setProduct(null); setContextLost(true); }}/>;
 
   async function submit(verify = false) {
     if (!active.current || inFlight.current || foreignIntent) return;
@@ -142,12 +154,13 @@ function ScopedAcquisitionPage({ operationId,agentEnabled,knowledgeAvailable, sc
   </>;
 }
 
-function ProductDetail({ operationId,agentEnabled,knowledgeAvailable, product, busy, error }: { operationId: string;agentEnabled:boolean;knowledgeAvailable:boolean; product: AcquisitionProduct | null; busy: boolean; error: string | null }) {
+function ProductDetail({ operationId,agentEnabled,knowledgeAvailable, product, busy, error, onContextLost }: { operationId: string;agentEnabled:boolean;knowledgeAvailable:boolean; product: AcquisitionProduct | null; busy: boolean; error: string | null; onContextLost: () => void }) {
   const context = useWorkbenchContext();
   const canUseChat = context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true;
   return <ConsolePage title="采集商品" breadcrumbs={findConsoleRoute(`/workbench/supply/acquisition/operation/${operationId}`)?.trail} actions={<><Button asChild variant="outline"><Link href="/workbench/supply/acquisition">继续采集</Link></Button>{agentEnabled && context.aiWorkbenchAvailable && context.aiWorkbenchPlanningReadiness === "AVAILABLE" && canUseChat && product && !busy && !error ? <Button asChild><Link href={`/workbench/ai/chat/new?operationId=${encodeURIComponent(operationId)}`} prefetch={false}>在硕米 Chat 讨论标题</Link></Button> : null}</>} description="此页按操作回执锁定的 Catalog version 显示，不提供通用商品搜索或编辑。">
     {busy ? <ConsoleState kind="loading" title="正在读取已发布的商品">正在确认操作、授权和精确 Catalog version。</ConsoleState> : error ? <Failure code={error} /> : product ? <CatalogFacts product={product} /> : <ConsoleState kind="unavailable" title="没有可读取的采集商品">该操作尚未产生已发布的 Catalog 快照。</ConsoleState>}
-    {!busy&&!error&&product&&<ProductAgentPanel enabled={agentEnabled} knowledgeAvailable={knowledgeAvailable} operationId={operationId} productKey={product.productKey} catalogVersion={product.catalogVersion}/>}
+    {!busy&&!error&&product&&<ProductAgentPanel enabled={agentEnabled} knowledgeAvailable={knowledgeAvailable} operationId={operationId} productKey={product.productKey} catalogVersion={product.catalogVersion}
+      onAccessLost={failure => { if (failure.contextLost) onContextLost(); }}/>}
     {!busy&&!error&&product&&<ProductImageSetPanel kind="acquisition" contextId={operationId}/>}
   </ConsolePage>;
 }

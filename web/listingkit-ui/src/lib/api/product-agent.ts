@@ -5,11 +5,19 @@ import type {TemplateRef} from "../contracts/agent-configuration";
 import {sameSkill,type SkillSelection} from "../contracts/skill";
 import type { AcquisitionContext } from "./product-acquisition";
 import { readBoundedStrictJSON } from "./strict-json-response";
+// A denied Agent operation alone does not revoke a separately authorized
+// acquisition. A session or organization change invalidates both projections.
+export function productContextLost(code: string, status?: number) {
+    return status === 401 || code === "AUTHENTICATION_REQUIRED" ||
+        code === "IDENTITY_CONTEXT_CHANGED" || code.startsWith("ORGANIZATION_");
+}
 export class ProductAgentError extends Error {
     constructor(public code: string, private status?: number) { super(code); }
+    get contextLost() {
+        return productContextLost(this.code, this.status);
+    }
     get accessLost() {
-        return this.status === 401 || this.status === 403 || this.code === "AUTHENTICATION_REQUIRED" ||
-            this.code === "FORBIDDEN" || this.code === "IDENTITY_CONTEXT_CHANGED" || this.code.startsWith("ORGANIZATION_");
+        return this.contextLost || this.status === 403 || this.code === "FORBIDDEN" || this.code === "PERMISSION_DENIED";
     }
 }
 async function productAgentPayload(response: Response, signal: AbortSignal, fallback: string) {

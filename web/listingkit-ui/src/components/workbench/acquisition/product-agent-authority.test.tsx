@@ -212,14 +212,22 @@ it("keeps the original run binding when rechecking after a downgrade", async () 
   expect(fetch).toHaveBeenCalledTimes(3);
 });
 
-it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition product before showing its panels after %s", async scenario => {
-  const old = Promise.withResolvers<Response>();
-  const product = (title: string) => Response.json({
+function product(title: string) {
+  return Response.json({
     schemaVersion: 1, operationId: item, productKey: "crawler:1688:123", catalogVersion: "1",
     publicationId: "source-run:acquisition:" + item, title,
     sources: [{url: "https://supplier.invalid/offer/123"}], images: [{url: "https://cdn.invalid/123.jpg"}],
     specifications: [{name: "款式", value: "采集规格"}], warnings: [], missingFacts: [],
   });
+}
+function expectProductHidden() {
+  expectHidden();
+  expect(document.body.textContent).not.toMatch(/撤权前采集原文|采集规格|采集商品套图|读取当前结果/);
+  expect(document.body.textContent).not.toContain(item);
+  expect(screen.queryByRole("link", {name: /讨论标题|图片候选|supplier.invalid/})).toBeNull();
+}
+it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition product before showing its panels after %s", async scenario => {
+  const old = Promise.withResolvers<Response>();
   const calls: string[] = [];
   const revoked = permissions.filter(p => p !== "product_sourcing.write");
   if (scenario === "no access") context.permissions = revoked;
@@ -236,13 +244,8 @@ it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition pro
   }));
   const detail = () => <AcquisitionPage operationId={item} agentEnabled/>;
   const view = render(detail());
-  const hidden = () => {
-    expectHidden();
-    expect(document.body.textContent).not.toMatch(/撤权前采集原文|采集规格|采集商品套图|读取当前结果/);
-    expect(screen.queryByRole("link", {name: /讨论标题|图片候选|supplier.invalid/})).toBeNull();
-  };
   if (scenario === "no access") {
-    hidden();
+    expectProductHidden();
     expect(calls).toEqual([]);
   } else {
     if (scenario !== "late") {
@@ -255,7 +258,7 @@ it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition pro
     else context.permissions = revoked;
     changed = true;
     view.rerender(detail());
-    hidden();
+    expectProductHidden();
   }
   changed = true;
   context.permissions = [...permissions];
@@ -268,4 +271,61 @@ it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition pro
   await screen.findByText(/原编号新候选/);
   const expected = scenario === "no access" ? [] : scenario === "late" ? ["GET product"] : ["GET product", "GET " + key];
   expect(calls).toEqual([...expected, "GET product", "GET " + key]);
+});
+
+it.each([
+  [401, "AUTHENTICATION_REQUIRED"], [401, "unreadable"],
+  [409, "IDENTITY_CONTEXT_CHANGED"], [409, "ORGANIZATION_CONTEXT_CHANGED"],
+  [403, "ORGANIZATION_ACCESS_REVOKED"], [403, "FORBIDDEN"], [403, "PERMISSION_DENIED"],
+] as const)("withdraws only the affected projections when a run returns HTTP %i %s before context refresh", async (status, code) => {
+  const agentOnly = code === "FORBIDDEN" || code === "PERMISSION_DENIED";
+  const calls: string[] = [];
+  let denied = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push((init?.method ?? "GET") + " " + url.split("/").pop());
+    if (url.endsWith("/product")) return product(calls.length === 1 ? "撤权前采集原文" : "重新读取的采集商品");
+    if (!url.endsWith("/" + key)) throw Error("Unexpected operation");
+    if (denied) return code === "unreadable" ? new Response("", {status}) : Response.json({code}, {status});
+    const result = await run(false, true, calls.length === 2 ? "旧运行的企业标题" : "原编号新候选").json();
+    return Response.json({...result, productKey: "crawler:1688:123"});
+  }));
+  render(<AcquisitionPage operationId={item} agentEnabled/>);
+  await screen.findByText("撤权前采集原文");
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/旧运行的企业标题/);
+  denied = true;
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByRole("alert");
+  expect(calls).toEqual(["GET product", "GET " + key, "GET " + key]);
+  denied = false;
+  if (agentOnly) {
+    expectHidden();
+    expect(screen.getByText("撤权前采集原文")).toBeVisible();
+  } else {
+    expectProductHidden();
+    fireEvent.click(screen.getByText("重新读取采集商品"));
+    await screen.findByText("重新读取的采集商品");
+  }
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/原编号新候选/);
+  expect(calls.slice(3)).toEqual(agentOnly ? ["GET " + key] : ["GET product", "GET " + key]);
+});
+
+it("keeps a product retry after a second authorization denial without reopening the old panels", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(product("撤权前采集原文"))
+    .mockResolvedValueOnce(Response.json({code: "IDENTITY_CONTEXT_CHANGED"}, {status:409}))
+    .mockResolvedValueOnce(Response.json({code: "AUTHENTICATION_REQUIRED"}, {status:401}))
+    .mockResolvedValueOnce(product("当前登录重新读取的商品"));
+  vi.stubGlobal("fetch", fetch);
+  render(<AcquisitionPage operationId={item} agentEnabled/>);
+  fireEvent.click(await screen.findByText("读取当前结果"));
+  fireEvent.click(await screen.findByText("重新读取采集商品"));
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+  const retry = await screen.findByText("重新读取采集商品");
+  expectProductHidden();
+  fireEvent.click(retry);
+  await screen.findByText("当前登录重新读取的商品");
+  expect(fetch.mock.calls.map(([url, init]) => [init.method, url.split("/").pop()])).toEqual([
+    ["GET", "product"], ["GET", key], ["GET", "product"], ["GET", "product"],
+  ]);
 });
