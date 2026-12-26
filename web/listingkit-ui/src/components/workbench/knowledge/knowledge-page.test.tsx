@@ -1,3 +1,4 @@
+import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -6,12 +7,103 @@ import {webcrypto} from "node:crypto";
 import {WorkbenchContextProvider,useWorkbenchContext} from "@/components/providers/workbench-context-provider";
 import {OrganizationSwitcher} from "@/components/workbench/organization-switcher";
 import {KnowledgePage} from "./knowledge-page";
-beforeEach(()=>{vi.stubGlobal("crypto",webcrypto);});
-afterEach(()=>{cleanup();localStorage.clear();vi.useRealTimers();vi.unstubAllGlobals();});
+beforeEach(()=>{installCreationLocks();vi.stubGlobal("crypto",webcrypto);});
+afterEach(()=>{cleanup();Reflect.deleteProperty(navigator,"locks");localStorage.clear();vi.useRealTimers();vi.unstubAllGlobals();});
 const baseId="4841d296-ef14-4c16-8d25-a7667e534feb",sourceId="d6c33a5b-95dd-4a3c-a420-652ec52b5f08",oldId="f5dd72eb-e639-436e-b057-38c713d12ce9",latestId="b6f6b343-b4d6-4db4-ac21-98585bc527f6";
 const context={user:{id:"reader"},homeOrganizationId:"org-a",effectiveOrganizationId:"org-a",selectionRequired:false,organizations:[{id:"org-a",name:"企业甲",roles:["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"]},{id:"org-b",name:"企业乙",roles:["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"]}]};
 const timestamp="2026-09-28T10:00:00Z";
 const base={id:baseId,name:"品牌指南",state:"ACTIVE",version:1,createdBy:"reader",updatedBy:"reader",createdAt:timestamp,updatedAt:timestamp};
+function creationService() {
+ const keys:string[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(context);
+  if(init?.method==="POST"){
+   const {name}=JSON.parse(String(init.body));
+   keys.push(new Headers(init.headers).get("Idempotency-Key")!);
+   if(keys.length===1)throw Error("receipt lost");
+   return Response.json({knowledgeBase:{...base,name:name.trim()}},{status:201});
+  }
+  return Response.json({items:[],pagination:{page:1,pageSize:20,total:0}});
+ }));
+ return keys;
+}
+async function createBase(name:string){
+ const close=mount();
+ fireEvent.click(await screen.findByRole("button",{name:"创建知识库"}));
+ fireEvent.change(screen.getByLabelText("知识库名称"),{target:{value:name}});
+ fireEvent.click(screen.getByRole("button",{name:"保存"}));
+ return close;
+}
+it("recovers a lost creation across reload and permits a new same-name base after acknowledgement",async()=>{
+ const keys=creationService();
+ const close=await createBase(base.name);
+ await screen.findByRole("button",{name:"重试同一次操作"});
+ close();
+ const saved=JSON.stringify({...localStorage});
+ expect(saved).not.toContain(base.name);
+ const other=await createBase("其他资料");
+ await screen.findByText("操作已保存。");
+ other();
+ const reread=mount();
+ await screen.findByText("当前企业还没有知识库");
+ expect(keys).toHaveLength(2);
+ reread();
+ const recovered=await createBase(base.name);
+ await screen.findByText("操作已保存。");
+ expect(keys[1]).not.toBe(keys[0]);
+ expect(keys[2]).toBe(keys[0]);
+ expect(saved).toContain(keys[0]);
+ expect(JSON.stringify({...localStorage})).not.toContain(keys[0]);
+ recovered();
+ await createBase(base.name);
+ await screen.findByText("操作已保存。");
+ expect(keys[3]).not.toBe(keys[0]);
+});
+it("does not create again when another tab has already settled the displayed retry",async()=>{
+ const keys=creationService();
+ await createBase(base.name);
+ const retry=await screen.findByRole("button",{name:"重试同一次操作"});
+ localStorage.clear();
+ fireEvent.click(retry);
+ await screen.findByText(/原创建记录已变化/);
+ expect(keys).toHaveLength(1);
+});
+it("releases an unsent create if permission is lost while acquiring the lock",async()=>{
+ const waiting=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(_name:string,_options:LockOptions,run:(lock:object)=>unknown)=>{
+  waiting.resolve();
+  await resume.promise;
+  return run({});
+ }}});
+ let allowed=true,writes=0;
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(allowed?context:{...context,organizations:[
+   {...context.organizations[0],roles:["listingkit_operator"],permissions:["workbench.knowledge.read"]},context.organizations[1]]});
+  if(init?.method==="POST"){writes++;return Response.json({knowledgeBase:base});}
+  return Response.json({items:[],pagination:{page:1,pageSize:20,total:0}});
+ }));
+ mount(undefined,true);
+ fireEvent.click(await screen.findByRole("button",{name:"创建知识库"}));
+ fireEvent.change(screen.getByLabelText("知识库名称"),{target:{value:base.name}});
+ fireEvent.click(screen.getByRole("button",{name:"保存"}));
+ await waiting.promise;
+ allowed=false;
+ await userEvent.click(screen.getByRole("button",{name:"更新企业授权"}));
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"保存"})).toBeNull());
+ await act(async()=>resume.resolve());
+ allowed=true;
+ await userEvent.click(screen.getByRole("button",{name:"更新企业授权"}));
+ expect(await screen.findByRole("button",{name:"保存"})).toBeEnabled();
+ expect(writes).toBe(0);
+ expect(Object.keys(localStorage).some(key=>key.startsWith("knowledge-create:"))).toBe(false);
+});
+it("does not create when another tab is submitting the same base",async()=>{
+ const keys=creationService();
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request:async(_name:string,options:LockOptions,run:(lock:null)=>unknown)=>options.ifAvailable&&run(null)}});
+ await createBase(base.name);
+ await screen.findByText(/另一页面正在提交/);
+ expect(keys).toHaveLength(0);
+});
 const old={id:oldId,number:1,filename:"old.txt",contentType:"text/plain",sizeBytes:5,state:"AVAILABLE",createdAt:timestamp,updatedAt:timestamp};
 it("refreshes an externally renamed and disabled base alongside its sources",async()=>{
  vi.useFakeTimers();let current=base;

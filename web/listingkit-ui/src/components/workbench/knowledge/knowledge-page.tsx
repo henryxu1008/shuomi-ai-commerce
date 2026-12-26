@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { baseSchema,basesSchema,sourcesSchema,previewSchema,resultSchema,knowledgeRequest,KnowledgeError,type KnowledgeScope,type KnowledgeSource } from "@/lib/api/knowledge";
 import { notifyKnowledgeDisabled } from "../task-center/knowledge-citations";
+import { CreationBlocked, withCreation, hasCreation } from "../resources/pending-creation";
 import { OriginalFileRemoval } from "./original-file-removal";
 import { UploadRecovery,usePendingUpload,type Upload } from "./upload-recovery";
 import { disableDescription, knowledgeIntent, matchesKnowledgeResult, retrySummary, type Intent, type KnowledgeAction } from "./knowledge-intent";
@@ -73,11 +74,23 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const [editing,setEditing]=useState<"new" | {id:string; version:number} | null>(null);
  const [replacement,setReplacement]=useState<ReplacementTarget|null>(null);
  const {pending,remember,forget}=usePendingUpload(scope,baseId);
+ const createSlot="knowledge-create:"+JSON.stringify([scope.userId,scope.organizationId]);
+ const [retained,setRetained]=useState(false);
+ const creationAccess=useRef<AbortController|null>(null);
  const fileInput=useRef<HTMLInputElement>(null);
  const clearFile=()=>{setFile(null);if(fileInput.current)fileInput.current.value="";};
  const key=["knowledge",scope.userId,scope.organizationId];
  const [authorityError,setAuthorityError]=useState<KnowledgeError|null>(null),[readAttempt,setReadAttempt]=useState(0);
  const readable=canRead && !authorityError && !context.error && !context.blockingError && !context.isLoading && !context.isSwitching;
+ useEffect(()=>{
+  if(!readable||!canManage||baseId)return;
+  const access=new AbortController();
+  creationAccess.current=access;
+  const refresh=()=>setRetained(hasCreation(createSlot));
+  queueMicrotask(refresh);
+  window.addEventListener("storage",refresh);
+  return()=>{access.abort();window.removeEventListener("storage",refresh);};
+ },[readable,canManage,baseId,createSlot]);
  const rolesKey=JSON.stringify([...context.permissions].sort());
  const readKey=useMemo(()=>["knowledge",scope.userId,scope.organizationId,"read",rolesKey,readAttempt],[scope.userId,scope.organizationId,rolesKey,readAttempt]);
  // Authorization changes create fresh read observers and cancel old in-flight
@@ -137,10 +150,33 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const registerSwitchGuard=context.registerOrganizationSwitchGuard;
  useEffect(()=>registerSwitchGuard(()=>!mutation.isPending && !intent),[registerSwitchGuard,mutation.isPending,intent]);
  const busy=mutation.isPending || !!intent;
+ const submit=(command:Intent)=>{
+  if(command.action.kind!=="create"){mutation.mutate(command);return;}
+  // The original POST checks the receipt under the owner's transaction lock
+  // before creating. Never send it on page load or on a storage event.
+  const access=creationAccess.current;
+  if(!access){setMessage("请重新确认当前权限。");if(!command.unconfirmed)setIntent(null);return;}
+  void withCreation(createSlot,command.action.name.trim(),command.key,command.unconfirmed,async marker=>{
+   const original={...command,key:marker.key,unconfirmed:marker.replay,
+    init:{...command.init,headers:{...command.init.headers,"Idempotency-Key":marker.key}}};
+   setIntent(original);
+   try{await mutation.mutateAsync(original);}
+   catch(error){
+    if(!marker.replay&&error instanceof KnowledgeError&&error.status<500&&error.code!=="OUTCOME_UNKNOWN")marker.clear();
+    return; // The mutation owns the error and retry UI.
+   }
+   marker.clear();
+  },access.signal).catch(error=>{
+   if(error instanceof CreationBlocked){
+    setMessage(error.message);
+    if(!command.unconfirmed)setIntent(null);
+   }else setMessage("请检查浏览器存储，并核对原创建结果。");
+  }).finally(()=>setRetained(hasCreation(createSlot)));
+ };
  const run=(action:KnowledgeAction,retry=false)=>{
   if(busy || !readable || !canManage)return;
   const command=knowledgeIntent(action,retry);
-  setIntent(command);setMessage("");mutation.mutate(command);
+  setIntent(command);setMessage("");submit(command);
  };
  const disable=(source?:KnowledgeSource)=>{
   if(!currentBase)return;
@@ -183,7 +219,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
     {intent && !mutation.isPending && <p id={retryId}>{!authorized?"请恢复原企业的知识库读取和管理权限后再核对。":
       checking?"正在核对原操作。":summary??"暂时无法核对原知识库或资料，已暂停重试。请等待状态更新或联系管理员核对。"}</p>}
    </div>
-   {intent && !mutation.isPending && summary?<Button aria-describedby={retryId} onClick={()=>mutation.mutate(intent)}>重试同一次操作</Button>:null}
+   {intent && !mutation.isPending && summary?<Button aria-describedby={retryId} onClick={()=>submit(intent)}>重试同一次操作</Button>:null}
    {intent && readable && !canManage?<Button variant="outline" onClick={()=>void refreshAccess()}>重新确认权限</Button>:null}
  </Card>:null;
  if(!readable){
@@ -204,6 +240,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
    }}>编辑名称</Button>:undefined):undefined;
  const content=<>
  {notice}
+ {!baseId&&canManage&&retained&&!busy&&<p role="status">有创建请求待核实。请用原名称保存，系统会先核对原结果，尚未创建时将继续创建。</p>}
  {editing && canManage?<Card className="knowledge-form"><form onSubmit={e=>{
    e.preventDefault();
    if(!canSave)return;

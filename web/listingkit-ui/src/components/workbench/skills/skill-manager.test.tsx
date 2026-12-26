@@ -1,3 +1,4 @@
+import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from "vitest";
 import {webcrypto} from "node:crypto";
 import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
@@ -6,8 +7,8 @@ import {skillRequest,SkillError} from "@/lib/api/skill";
 import {parseSkillLaunch} from "@/lib/contracts/skill-launch";
 vi.mock("@/lib/api/skill",async original=>({...await original<typeof import("@/lib/api/skill")>(),skillRequest:vi.fn(),skillError:()=>"技能服务不可用"}));
 beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.setAttribute("open","")};HTMLDialogElement.prototype.close=function(){this.removeAttribute("open")}});
-beforeEach(()=>{vi.stubGlobal("crypto",webcrypto)});
-afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear()});
+beforeEach(()=>{installCreationLocks();vi.stubGlobal("crypto",webcrypto)});
+afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 it("imports the saved Python entry and manifest together without executing them",async()=>{
  vi.mocked(skillRequest).mockImplementation(async(_scope,path)=>path.endsWith("/info")?{available:true,canCreate:true,reason:""}:path.endsWith("/validate")?{valid:true,name:"saved-title",description:"Format title",digest:"a".repeat(64),fileCount:3}:{items:[],nextCursor:""});
  render(<SkillManager scope={{userId:"actor"}} home="personal" initialSpace="personal" presentation="page"/>);
