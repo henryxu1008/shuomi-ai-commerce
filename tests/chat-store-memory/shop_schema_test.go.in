@@ -1,0 +1,33 @@
+package httpapi
+
+// Deliberately NOT an installation or migration. Only the private disposable
+// fixture's database owner sees this setup; the application is a restricted role.
+const shopTestSchema = `
+CREATE SCHEMA sm4;
+CREATE TABLE sm4.title_preferences (
+    org text NOT NULL, actor text NOT NULL, member text NOT NULL, store text NOT NULL,
+    purpose text NOT NULL CHECK(purpose='product.content.title'),
+    revision bigint NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+    style text, source_id uuid, source_revision bigint,
+    store_version bigint, connection_version bigint, saved_at timestamptz NOT NULL,
+    PRIMARY KEY(org,actor,member,store,purpose),
+    CHECK((style IS NULL AND source_id IS NULL AND source_revision IS NULL
+          AND store_version IS NULL AND connection_version IS NULL) OR
+          (style IS NOT NULL AND style IN ('concise','plain') AND source_id IS NOT NULL
+          AND source_revision IS NOT NULL AND source_revision>0
+          AND store_version IS NOT NULL AND store_version>0
+          AND connection_version IS NOT NULL AND connection_version>0))
+);
+CREATE TABLE sm4.title_receipts (
+    org text NOT NULL, actor text NOT NULL, member text NOT NULL,
+    op_key uuid NOT NULL, fingerprint text NOT NULL CHECK(fingerprint ~ '^[0-9a-f]{64}$'),
+    action text NOT NULL CHECK(action IN ('save','forget')),
+    revision bigint NOT NULL CHECK(revision>0),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(org,actor,member,op_key)
+);
+GRANT USAGE ON SCHEMA sm4 TO ai_workbench_runtime;
+GRANT SELECT,INSERT ON sm4.title_receipts TO ai_workbench_runtime;
+GRANT SELECT,INSERT ON sm4.title_preferences TO ai_workbench_runtime;
+GRANT UPDATE(revision,style,source_id,source_revision,store_version,connection_version,saved_at)
+    ON sm4.title_preferences TO ai_workbench_runtime;`

@@ -1,0 +1,66 @@
+package aiworkbench
+
+import "encoding/hex"
+
+// A browser can reference an observed preference, never provide a prompt,
+// price, source conversation, tenant, actor or membership.
+type TitleRef struct {
+	Revision uint64 `json:"revision"`
+	Proof    string `json:"proof"`
+}
+
+func (r TitleRef) Valid() bool {
+	if r.Revision == 0 || len(r.Proof) != 64 {
+		return false
+	}
+	raw, err := hex.DecodeString(r.Proof)
+	return err == nil && hex.EncodeToString(raw) == r.Proof
+}
+
+// No source text, URL or conversation id travels with a task or model input.
+type FrozenTitle struct {
+	Ref   TitleRef
+	Style string
+}
+
+const (
+	TitleConcise = "concise"
+	TitlePlain   = "plain"
+)
+
+func ValidTitleStyle(s string) bool { return s == TitleConcise || s == TitlePlain }
+
+func (f FrozenScope) HasTitleStore() bool {
+	if f.Scope.Kind != "general" || f.Scope.TrialQuoteOnly ||
+		f.StoreChoice == nil || f.StoreChoice.Kind != "store" || f.StoreChoice.Store == nil ||
+		f.TitleHistoryDigest != "" || f.DirectCopyHistoryV1 != "" || f.HasOwnFieldHistory() {
+		return false
+	}
+	s := f.StoreChoice.Store
+	return s.Platform == "shopify" && s.StoreID != "" && s.StoreVersion > 0 && s.ConnectionVersion > 0
+}
+
+func (m MessageInput) acceptsTitleRef() bool {
+	if m.TitlePreference == nil {
+		return true
+	}
+	sel, ok := m.WorkScope().DirectSelection()
+	return ok && sel.TitleOnly() && m.TaskSelection.Subject.Kind == "own_product" &&
+		m.PrepareProductContent && m.PlainReply == "" && m.RevisionTaskID == "" &&
+		m.RequestedSellingPointsCount == nil && m.RequestedSellingPointPosition == nil &&
+		m.RecentProductHistory == nil && !m.UseRecentProjectHistory && m.ChatImages == nil &&
+		m.StoreChoice != nil && m.StoreChoice.Kind == "store" && m.TitlePreference.Valid()
+}
+
+// Use only fixed defaults, before the actual requirement. No language override.
+// The same projection is consumed by direct preparation and generation.
+func (t FrozenTitle) defaultHint() string {
+	prefix := "Optional store title preference. Follow the enterprise rules and the current explicit request first. Do not change the requested language. "
+	switch t.Style {
+	case TitleConcise:
+		return prefix + "Prefer concise titles."
+	case TitlePlain:
+		return prefix + "Avoid promotional wording."
+	}
+	return ""
+}

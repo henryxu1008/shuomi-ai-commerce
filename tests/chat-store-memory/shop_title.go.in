@@ -1,0 +1,152 @@
+package httpapi
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	wb "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+)
+
+type shopTitleRequest struct {
+	Action    string               `json:"action"`
+	Choice    *wb.StoreChoiceInput `json:"storeChoice"`
+	Style     string               `json:"style,omitempty"`
+	Confirmed bool                 `json:"confirmed,omitempty"`
+	Expected  *uint64              `json:"expectedRevision,omitempty"`
+}
+
+func (a *aiWorkbenchApplication) shopAccess(ctx context.Context, f wb.FrozenScope) error {
+	if a == nil || !a.shopMemory || a.store == nil || scheduledExecutionContext(ctx) ||
+		f.Validate() != nil || !f.HasTitleStore() {
+		return wb.ErrNotFound
+	}
+	fresh, err := a.scopeIdentity(ctx, f.Owner, authz.PermissionWorkbenchChatUse)
+	if err != nil {
+		return err
+	}
+	fresh, err = a.scopeIdentity(fresh, f.Owner, authz.PermissionWorkbenchChatRead)
+	if err != nil {
+		return err
+	}
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(fresh)
+	if !ok || identity.EffectiveMemberID != f.MemberID {
+		return wb.ErrNotFound
+	}
+	if err = a.store.ConversationMember(fresh, f.Owner, f.ConversationID, f.MemberID); err != nil {
+		return err
+	}
+	return a.scopes.reader.Check(fresh, f, f.MemberID, true)
+}
+
+func (a *aiWorkbenchApplication) selectedShop(ctx context.Context, owner wb.Scope, id string, choice *wb.StoreChoiceInput) (wb.FrozenScope, error) {
+	var empty wb.FrozenScope
+	if a == nil || !a.shopMemory || scheduledExecutionContext(ctx) {
+		return empty, wb.ErrNotFound
+	}
+	if choice == nil || choice.Kind != "store" || !choice.Valid() || !acquisitionHTTPUUID(id) {
+		return empty, wb.ErrInvalid
+	}
+	fresh, err := a.scopeIdentity(ctx, owner, authz.PermissionWorkbenchChatRead)
+	if err != nil {
+		return empty, err
+	}
+	fresh, chat, member, err := a.checkGeneralConversation(fresh, owner, id, authz.PermissionWorkbenchChatUse, false)
+	if err != nil {
+		return empty, err
+	}
+	if chat.BusinessScope.TrialQuoteOnly {
+		return empty, wb.ErrNotFound
+	}
+	f, err := a.scopes.reader.Freeze(fresh, owner, id, member, *chat.BusinessScope)
+	if err != nil {
+		return empty, err
+	}
+	f.StoreChoice, err = a.scopes.reader.FreezeStoreChoice(fresh, owner, choice)
+	if err != nil {
+		return empty, err
+	}
+	return f, a.shopAccess(ctx, f)
+}
+
+func (a *aiWorkbenchApplication) titlePreference(c *gin.Context, ctx context.Context, owner wb.Scope) {
+	var b shopTitleRequest
+	if c.Request.URL.RawQuery != "" || workbenchJSON(c, &b) != nil {
+		writeAIWorkbenchError(c, wb.ErrInvalid)
+		return
+	}
+	f, err := a.selectedShop(ctx, owner, c.Param("conversation_id"), b.Choice)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	if b.Action == "read" {
+		if len(c.Request.Header.Values("Idempotency-Key")) != 0 || b.Expected != nil || b.Confirmed || b.Style != "" {
+			writeAIWorkbenchError(c, wb.ErrInvalid)
+			return
+		}
+		setting, err := a.store.ReadTitle(ctx, f)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		if err = a.shopAccess(ctx, f); err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		workbenchReply(c, http.StatusOK, setting)
+		return
+	}
+	key, err := workbenchKey(c)
+	if err != nil || b.Expected == nil || !b.Confirmed {
+		writeAIWorkbenchError(c, wb.ErrInvalid)
+		return
+	}
+	rev, err := a.store.ChangeTitle(ctx, f, workstore.TitleChange{
+		Key: key, Expected: *b.Expected, Action: b.Action, Style: b.Style, Confirmed: b.Confirmed,
+	}, func(current context.Context) error { return a.shopAccess(current, f) })
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	workbenchReply(c, http.StatusOK, gin.H{"revision": rev})
+}
+
+// Read the active value only after route and store admission. After freezing,
+// subsequent checks compare this exact version; they never silently upgrade it.
+func (a *aiWorkbenchApplication) freezeTitle(ctx context.Context, f *wb.FrozenScope, ref wb.TitleRef) error {
+	if f == nil || !ref.Valid() {
+		return wb.ErrInvalid
+	}
+	if err := a.shopAccess(ctx, *f); err != nil {
+		return err
+	}
+	setting, err := a.store.ReadTitle(ctx, *f)
+	if err != nil {
+		return err
+	}
+	if setting.Ref == nil || *setting.Ref != ref {
+		return wb.ErrProposalStale
+	}
+	if f.TitlePreference != nil && (f.TitlePreference.Ref != ref || f.TitlePreference.Style != setting.Style) {
+		return wb.ErrProposalStale
+	}
+	f.TitlePreference = &wb.FrozenTitle{Ref: ref, Style: setting.Style}
+	return f.Validate()
+}
+
+func (a *aiWorkbenchApplication) titleLease(f wb.FrozenScope) func(context.Context) (func(), error) {
+	return func(ctx context.Context) (func(), error) {
+		if a.onShopLease != nil {
+			a.onShopLease(false)
+		}
+		release, err := a.store.AcquireTitle(ctx, f, func(current context.Context) error { return a.shopAccess(current, f) })
+		if err == nil && a.onShopLease != nil {
+			a.onShopLease(true)
+		}
+		return release, err
+	}
+}

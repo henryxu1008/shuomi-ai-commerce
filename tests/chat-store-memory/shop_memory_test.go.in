@@ -1,0 +1,556 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	workstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/aiworkbench"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	reviewproposal "github.com/henryxu1008/shuomi-ai-commerce/internal/product/review/proposal"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+var shopWire atomic.Value
+
+const (
+	fixtureNorth = "31557179-6028-4f61-a9bb-b46412aaa662"
+	fixtureSouth = "86eef021-312c-4f9e-b6df-c60394f93f00"
+)
+
+func TestUnifiedSavedProductContentHTTPMemorySpike(t *testing.T) {
+	testProductAgentOwners(t, "unified adk own content chat qwen daily dynamic budget")
+}
+
+func exerciseStoreMemory(t *testing.T, ctx context.Context, f *acquisitionHTTPFixture, runtime *gorm.DB, app *aiWorkbenchApplication, server *httptest.Server, selected aiworkbench.TaskSelection, calls, plans *atomic.Int32) {
+	scope := aiworkbench.Scope{OrganizationID: "B", ActorID: "admin"}
+
+	var connection, version atomic.Uint64
+	connection.Store(1)
+	version.Store(1)
+	var disconnected, lostStore atomic.Bool
+	app.scopes.reader.Store = func(ctx context.Context, owner aiworkbench.Scope, id string) (aiworkbench.StoreScopeFacts, error) {
+		if _, e := app.scopeIdentity(ctx, owner, authz.PermissionWorkbenchStoreRead); e != nil || lostStore.Load() || id != fixtureNorth && id != fixtureSouth {
+			return aiworkbench.StoreScopeFacts{}, aiworkbench.ErrNotFound
+		}
+		return aiworkbench.StoreScopeFacts{ID: id, Name: map[string]string{fixtureNorth: "北岸店", fixtureSouth: "南岸店"}[id], Platform: "shopify", Region: "US", Version: version.Load()}, nil
+	}
+	app.scopes.reader.Connection = func(ctx context.Context, owner aiworkbench.Scope, id string) (aiworkbench.StoreConnectionFacts, error) {
+		if _, e := app.scopes.reader.Store(ctx, owner, id); e != nil {
+			return aiworkbench.StoreConnectionFacts{}, e
+		}
+		return aiworkbench.StoreConnectionFacts{Version: connection.Load(), ObservedAt: "2026-11-14T00:00:00Z", Connected: !disconnected.Load()}, nil
+	}
+	request := func(method, path, key, body string, status int) []byte {
+		t.Helper()
+		code, raw, err := acquisitionHTTPRequest(server, method, path, "admin", "B", key, body)
+		require.NoError(t, err)
+		require.Equal(t, status, code, string(raw))
+		return raw
+	}
+	create := func() string {
+		body := workbenchCreateFixtureBody(t, server, "admin", "B", aiworkbench.ScopeSelection{Kind: "general"}, false)
+		var response struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(request("POST", workbenchChatBase, uuid.NewString(), body, 200), &response))
+		require.NotEmpty(t, response.Conversation.ID)
+		return response.Conversation.ID
+	}
+	chat := create()
+	_, confirmation, err := app.scopes.reader.Preview(ctx, scope, aiworkbench.ScopeSelection{Kind: "store", StoreID: fixtureNorth})
+	require.NoError(t, err)
+	choice := &aiworkbench.StoreChoiceInput{Kind: "store", StoreID: fixtureNorth, ScopeConfirmation: confirmation, ConnectionVersion: 1}
+	selected.Parameters = reviewproposal.ContentSelection{Title: true, TargetLanguage: "en-US"}
+	input := workbenchMessageBody{Content: directContentFixtureMessage, TaskSelection: &selected, PrepareProductContent: true, StoreChoice: choice}
+	body, err := json.Marshal(input)
+	require.NoError(t, err)
+	path := workbenchChatBase + "/" + chat
+	key := uuid.NewString()
+	before, planningBefore := calls.Load(), plans.Load()
+	var plan struct {
+		ProposalID string
+		Proposal   workbenchProposalCard
+	}
+	require.NoError(t, json.Unmarshal(request("POST", path+"/messages", key, string(body), 200), &plan))
+	require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
+	command, err := app.store.GetCommand(ctx, scope, key)
+	require.NoError(t, err)
+	require.True(t, command.DirectContentAccepted())
+	require.Equal(t, "general", command.FrozenScope.Scope.Kind)
+	require.Equal(t, fixtureNorth, command.FrozenScope.StoreChoice.Store.StoreID)
+	require.False(t, input.input().PlannedOwnTitle(&command.FrozenScope.Scope))
+	require.Equal(t, before, calls.Load())
+	confirmKey := uuid.NewString()
+	confirmed := request("POST", path+"/proposals/"+plan.ProposalID+"/confirm", confirmKey, "", 200)
+	var reply struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(confirmed, &reply))
+	require.NotEmpty(t, reply.Task.ID)
+	require.Equal(t, before+1, calls.Load())
+	require.Equal(t, planningBefore, plans.Load())
+	var item struct{ Task workbenchTaskView }
+	raw := request("GET", workbenchTaskBase+"/"+reply.Task.ID, "", "", 200)
+	require.NoError(t, json.Unmarshal(raw, &item))
+	require.True(t, item.Task.CanReview, string(raw))
+	require.NotEmpty(t, item.Task.AgentRunID)
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, item.Task.State)
+	require.NotNil(t, item.Task.ChatOrigin)
+	require.False(t, item.Task.ChatOrigin.ResumeOwnTitle)
+	require.Nil(t, item.Task.ChatOrigin.AppliedContent)
+	oldBytes, e := json.Marshal(aiworkbench.MessageInput{PrepareProductContent: true, Content: "legacy"})
+	require.NoError(t, e)
+	require.Equal(t, "ec0984763fc63904d3013ccde34f9940fd47dd2f1fac194c3d6eaeab75ed97b5", fmt.Sprintf("%x", sha256.Sum256(oldBytes)))
+	require.Equal(t, "be21d7b4e8bf4511e7360ab112a76ca0bede6b86330dddb6b746f8b31a79b428", (aiworkbench.FrozenScope{Owner: scope, Scope: aiworkbench.BusinessScope{Kind: "general", Version: aiworkbench.BusinessScopeVersion}, ConversationID: "chat-b", MemberID: "member-B-admin"}).Digest())
+	t.Logf("baseline direct title: store verified, no planner, model substitute=%d, manual review=%s", calls.Load()-before, item.Task.State)
+	ask, _ := json.Marshal(map[string]any{"action": "read", "storeChoice": choice})
+	request("POST", path+"/title-preference", "", string(ask), 404)
+	app.shopMemory = true
+	request("POST", path+"/title-preference", "", string(ask), 503)
+	require.NoError(t, f.owner.Exec(shopTestSchema).Error)
+	full := func(p, key string, raw any, code int) []byte {
+		t.Helper()
+		b, e := json.Marshal(raw)
+		require.NoError(t, e)
+		return request("POST", p, key, string(b), code)
+	}
+	read := func(id string, selectedShop *aiworkbench.StoreChoiceInput) workstore.TitleSetting {
+		t.Helper()
+		var view workstore.TitleSetting
+		data := full(workbenchChatBase+"/"+id+"/title-preference", "", shopTitleRequest{Action: "read", Choice: selectedShop}, 200)
+		require.NoError(t, json.Unmarshal(data, &view))
+		return view
+	}
+	var zero uint64
+	save := shopTitleRequest{Action: "save", Choice: choice, Style: "concise", Expected: &zero, Confirmed: true}
+	saveKey := uuid.NewString()
+	afterBaseline := snapshotOwnedChannelPointLedger(t, f.owner)
+	require.Equal(t, workstore.TitleSetting{}, read(chat, choice))
+	require.JSONEq(t, `{"revision":1}`, string(full(path+"/title-preference", saveKey, save, 200)))
+	saved := read(chat, choice)
+	require.Equal(t, chat, saved.SourceID)
+	require.NotNil(t, saved.Ref)
+	require.Equal(t, "concise", saved.Style)
+	next := create()
+	require.Equal(t, saved, read(next, choice))
+	require.Equal(t, afterBaseline, snapshotOwnedChannelPointLedger(t, f.owner))
+	nextPath := workbenchChatBase + "/" + next
+	input.TitlePreference = saved.Ref
+	var quote atomic.Value
+	app.onTitleQuote = func(request aiworkbench.ProductTaskContext) { quote.Store(request.UserRequirements) }
+	prefKey := uuid.NewString()
+	require.NoError(t, json.Unmarshal(full(nextPath+"/messages", prefKey, input, 200), &plan))
+	require.True(t, plan.Proposal.ExecutionAuthorized, plan.Proposal.ModeUnavailableReason)
+	require.Equal(t, before+1, calls.Load())
+	frozen, e := app.store.GetCommand(ctx, scope, prefKey)
+	require.NoError(t, e)
+	require.True(t, frozen.DirectContentAccepted())
+	require.Equal(t, *saved.Ref, frozen.FrozenScope.TitlePreference.Ref)
+	frozenBytes, _ := json.Marshal(frozen.FrozenScope)
+	require.NotContains(t, string(frozenBytes), chat)
+	var atGate atomic.Int32
+	app.onShopLease = func(acquired bool) {
+		if acquired {
+			atGate.Add(1)
+		}
+	}
+	titleConfirm := uuid.NewString()
+	signed := request("POST", nextPath+"/proposals/"+plan.ProposalID+"/confirm", titleConfirm, "", 200)
+	var second struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(signed, &second))
+	require.Equal(t, aiworkbench.TaskWaitingConfirmation, second.Task.State, string(signed))
+	require.Equal(t, before+2, calls.Load())
+	require.Equal(t, planningBefore, plans.Load())
+	require.Equal(t, int32(1), atGate.Load(), "Original send gate must enforce the preference lease")
+	hint := quote.Load().([]string)
+	require.Len(t, hint, 2)
+	require.Contains(t, hint[0], "Prefer concise titles.")
+	require.Equal(t, directContentFixtureMessage, hint[1])
+	wire := shopWire.Load().(string)
+	require.Contains(t, wire, hint[0])
+	require.Contains(t, wire, hint[1])
+	require.NotContains(t, wire, chat)
+	require.NotContains(t, wire, saved.Ref.Proof)
+	t.Log("A: same-shop Chat B received only the fixed default and original request. Quote and local model captured both, no second planner.")
+
+	// An authorized title does not create a planner, set language, enter
+	// a second request or leak the previous Chat's provenance into the wire.
+	require.NotContains(t, wire, "sourceId")
+	require.Contains(t, wire, "en-US")
+	require.Equal(t, 1, strings.Count(wire, "Prefer concise titles."))
+	require.Equal(t, 1, strings.Count(wire, directContentFixtureMessage))
+	require.Less(t, strings.Index(wire, hint[0]), strings.Index(wire, hint[1]))
+	require.False(t, second.Task.CanResume)
+	prefPath := path + "/title-preference"
+	originalLedger := snapshotOwnedChannelPointLedger(t, f.owner)
+	reqCount := calls.Load()
+	require.JSONEq(t, `{"revision":1}`, string(full(prefPath, saveKey, save, 200)))
+	other := save
+	other.Style = "plain"
+	full(prefPath, saveKey, other, 409)
+	full(prefPath, uuid.NewString(), other, 409)
+	other.Confirmed = false
+	full(prefPath, uuid.NewString(), other, 400)
+	other.Confirmed = true
+	other.Style = "sensitive data"
+	full(prefPath, uuid.NewString(), other, 400)
+	other.Choice = nil
+	full(prefPath, uuid.NewString(), other, 400)
+	request("POST", prefPath, uuid.NewString(), `{"action":"save","action":"forget"}`, 400)
+	request("POST", prefPath, "", `{"action":"read","actor":"admin"}`, 400)
+	require.Equal(t, saved, read(next, choice))
+
+	otherActor := func(actor, org string) (string, *aiworkbench.StoreChoiceInput) {
+		t.Helper()
+		createBody := workbenchCreateFixtureBody(t, server, actor, org, aiworkbench.ScopeSelection{Kind: "general"}, false)
+		code, data, e := acquisitionHTTPRequest(server, "POST", workbenchChatBase, actor, org, uuid.NewString(), createBody)
+		require.NoError(t, e)
+		require.Equal(t, 200, code, string(data))
+		var info struct{ Conversation aiworkbench.Conversation }
+		require.NoError(t, json.Unmarshal(data, &info))
+		selection := workbenchCreateFixtureBody(t, server, actor, org, aiworkbench.ScopeSelection{Kind: "store", StoreID: fixtureNorth}, false)
+		var proof struct{ ScopeConfirmation string }
+		require.NoError(t, json.Unmarshal([]byte(selection), &proof))
+		ch := *choice
+		ch.ScopeConfirmation = proof.ScopeConfirmation
+		return info.Conversation.ID, &ch
+	}
+	app.allowedOrganizationIDs = []string{"A", "B"}
+	app.agent.config.AllowedOrganizationIDs = []string{"A", "B"}
+	for _, who := range []struct{ actor, org string }{{"admin2", "B"}, {"admin", "A"}} {
+		id, chosen := otherActor(who.actor, who.org)
+		raw, e := json.Marshal(shopTitleRequest{Action: "read", Choice: chosen})
+		require.NoError(t, e)
+		code, data, e := acquisitionHTTPRequest(server, "POST", workbenchChatBase+"/"+id+"/title-preference", who.actor, who.org, "", string(raw))
+		require.NoError(t, e)
+		require.Equal(t, 200, code, string(data))
+		require.JSONEq(t, `{"revision":0}`, string(data))
+		code, data, e = acquisitionHTTPRequest(server, "POST", prefPath, who.actor, who.org, "", string(raw))
+		require.NoError(t, e)
+		require.Equal(t, 404, code, string(data))
+	}
+	f.grants.shopRejoined.Store(true)
+	request("POST", prefPath, "", string(ask), 404)
+	newID, newChoice := otherActor("admin", "B")
+	require.Equal(t, workstore.TitleSetting{}, read(newID, newChoice))
+	f.grants.shopRejoined.Store(false)
+	_, southProof, e := app.scopes.reader.Preview(ctx, scope, aiworkbench.ScopeSelection{Kind: "store", StoreID: fixtureSouth})
+	require.NoError(t, e)
+	south := &aiworkbench.StoreChoiceInput{Kind: "store", StoreID: fixtureSouth, ConnectionVersion: 1, ScopeConfirmation: southProof}
+	require.Equal(t, workstore.TitleSetting{}, read(next, south))
+	otherInput := input
+	otherInput.StoreChoice = south
+	full(nextPath+"/messages", uuid.NewString(), otherInput, 409)
+	otherInput.StoreChoice = nil
+	full(nextPath+"/messages", uuid.NewString(), otherInput, 400)
+	otherInput = input
+	otherInput.PrepareProductContent = false
+	full(nextPath+"/messages", uuid.NewString(), otherInput, 400)
+	otherInput = input
+	itemCopy := selected
+	itemCopy.Parameters = reviewproposal.ContentSelection{Description: true, TargetLanguage: "en-US"}
+	otherInput.TaskSelection = &itemCopy
+	full(nextPath+"/messages", uuid.NewString(), otherInput, 400)
+	otherInput = input
+	otherInput.TitlePreference = nil
+	full(nextPath+"/messages", prefKey, otherInput, 409)
+	fakeRef := *saved.Ref
+	fakeRef.Proof = strings.Repeat("f", 64)
+	otherInput = input
+	otherInput.TitlePreference = &fakeRef
+	full(nextPath+"/messages", uuid.NewString(), otherInput, 409)
+	lostStore.Store(true)
+	request("POST", prefPath, "", string(ask), 404)
+	lostStore.Store(false)
+	disconnected.Store(true)
+	request("POST", prefPath, "", string(ask), 409)
+	disconnected.Store(false)
+	f.grants.revoked.Store(true)
+	code, data, err := acquisitionHTTPRequest(server, "POST", prefPath, "admin", "B", "", string(ask))
+	require.NoError(t, err)
+	require.Contains(t, []int{403, 404}, code, string(data))
+	require.NotContains(t, string(data), "concise")
+	f.grants.revoked.Store(false)
+	connection.Store(2)
+	request("POST", prefPath, "", string(ask), 409)
+	rebound := *choice
+	rebound.ConnectionVersion = 2
+	require.Equal(t, workstore.TitleSetting{Revision: 1, NeedsReset: true}, read(next, &rebound))
+	connection.Store(1)
+	version.Store(2)
+	require.Equal(t, workstore.TitleSetting{Revision: 1, NeedsReset: true}, read(next, choice))
+	version.Store(1)
+	require.Equal(t, originalLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+	require.Equal(t, reqCount, calls.Load())
+	require.Equal(t, planningBefore, plans.Load())
+	t.Log("A: two orgs, two users, new membership, two shops, wrong purpose, revoke and reconnect isolated; stale & forged references, extra fields, no confirmation and key reuse rejected without charge.")
+
+	// Reject explicit null rather than quietly treating a broken reference as "skip".
+	request("POST", nextPath+"/messages", uuid.NewString(), string(body[:len(body)-1])+`,"titlePreference":null}`, 400)
+	type response struct {
+		code int
+		raw  []byte
+		err  error
+	}
+	postAsync := func(p, key, b string) <-chan response {
+		out := make(chan response, 1)
+		go func() {
+			code, raw, e := acquisitionHTTPRequest(server, "POST", p, "admin", "B", key, b)
+			out <- response{code, raw, e}
+		}()
+		return out
+	}
+	encoded := func(v any) string { t.Helper(); b, e := json.Marshal(v); require.NoError(t, e); return string(b) }
+	receive := func(ch <-chan response) response {
+		t.Helper()
+		select {
+		case res := <-ch:
+			require.NoError(t, res.err)
+			return res
+		case <-time.After(14 * time.Second):
+			t.Fatal("request stuck")
+			return response{}
+		}
+	}
+	mutation := func(rev uint64, style string) shopTitleRequest {
+		action := "save"
+		if style == "" {
+			action = "forget"
+		}
+		return shopTitleRequest{Action: action, Choice: choice, Style: style, Expected: &rev, Confirmed: true}
+	}
+	update := func(expected uint64, style string) workstore.TitleSetting {
+		t.Helper()
+		full(prefPath, uuid.NewString(), mutation(expected, style), 200)
+		view := read(next, choice)
+		require.Equal(t, expected+1, view.Revision)
+		require.Equal(t, style, view.Style)
+		return view
+	}
+	requireBlockedWrite := func() {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			var blocked bool
+			err := f.owner.Raw(`SELECT EXISTS (SELECT FROM pg_stat_activity WHERE
+                   datname=current_database() AND wait_event_type='Lock' AND
+                   position('UPDATE sm4.title_preferences' in query)>0)`).Scan(&blocked).Error
+			return err == nil && blocked
+		}, 3*time.Second, 20*time.Millisecond, "mutation did not reach the leased row")
+	}
+	// Permission can change during the lock wait. The CAS and its receipt must
+	// both roll back if the writer lost store access before its transaction ends.
+	func() {
+		defer lostStore.Store(false)
+		lock := f.owner.Begin()
+		require.NoError(t, lock.Error)
+		defer lock.Rollback()
+		require.NoError(t, lock.Exec("SELECT revision FROM sm4.title_preferences FOR UPDATE").Error)
+		edit := postAsync(prefPath, uuid.NewString(), encoded(mutation(1, "plain")))
+		requireBlockedWrite()
+		lostStore.Store(true)
+		require.NoError(t, lock.Rollback().Error)
+		result := receive(edit)
+		require.Equal(t, 404, result.code, string(result.raw))
+	}()
+	require.Equal(t, saved, read(next, choice))
+	t.Log("A: store access revoked while the CAS was blocked: 404, original revision unchanged.")
+	cas1 := postAsync(prefPath, uuid.NewString(), encoded(mutation(1, "plain")))
+	cas2 := postAsync(prefPath, uuid.NewString(), encoded(mutation(1, "concise")))
+	require.ElementsMatch(t, []int{200, 409}, []int{receive(cas1).code, receive(cas2).code})
+	require.Equal(t, uint64(2), read(next, choice).Revision)
+	prepared := func() string {
+		t.Helper()
+		id := create()
+		p := workbenchChatBase + "/" + id
+		data := input
+		data.TitlePreference = read(id, choice).Ref
+		require.NotNil(t, data.TitlePreference)
+		var offer struct {
+			ProposalID string
+			Proposal   workbenchProposalCard
+		}
+		require.NoError(t, json.Unmarshal(full(p+"/messages", uuid.NewString(), data, 200), &offer))
+		require.True(t, offer.Proposal.ExecutionAuthorized, offer.Proposal.ModeUnavailableReason)
+		require.NotEmpty(t, offer.ProposalID)
+		return p + "/proposals/" + offer.ProposalID + "/confirm"
+	}
+	preparedBeforeForget := prepared()
+	require.Equal(t, workstore.TitleSetting{Revision: 3}, update(2, ""))
+	stale := receive(postAsync(preparedBeforeForget, uuid.NewString(), ""))
+	require.Contains(t, []int{404, 409}, stale.code, string(stale.raw))
+	require.Equal(t, reqCount, calls.Load())
+	require.JSONEq(t, `{"revision":1}`, string(full(prefPath, saveKey, save, 200)))
+	require.Equal(t, workstore.TitleSetting{Revision: 3}, read(next, choice))
+	var leaked int64
+	require.NoError(t, f.owner.Raw(`SELECT count(*) FROM sm4.title_preferences WHERE
+        style IS NOT NULL OR source_id IS NOT NULL OR source_revision IS NOT NULL
+        OR store_version IS NOT NULL OR connection_version IS NOT NULL`).Scan(&leaked).Error)
+	require.Zero(t, leaked)
+	require.Equal(t, originalLedger, snapshotOwnedChannelPointLedger(t, f.owner))
+	t.Log("A: concurrent edits of revision 1 produced 200/409; forget cleared active value and source; replay returned its original revision without reviving the value; stale quote refused before billing.")
+
+	// Force each order at the existing executor handoff, without fake sleeps.
+	// The waiting transaction must actually be visible in the private test PG.
+	guardedSend := func(permitFirst bool, expected uint64) string {
+		t.Helper()
+		update(expected, "plain")
+		p := prepared()
+		at := make(chan struct{}, 1)
+		proceed := make(chan struct{})
+		var once sync.Once
+		unblock := func() { once.Do(func() { close(proceed) }) }
+		defer unblock()
+		app.onShopLease = func(acquired bool) {
+			if acquired == permitFirst {
+				select {
+				case at <- struct{}{}:
+				default:
+				}
+				<-proceed
+			}
+		}
+		key := uuid.NewString()
+		prior := calls.Load()
+		chargeBefore := snapshotOwnedChannelPointLedger(t, f.owner)
+		confirm := postAsync(p, key, "")
+		select {
+		case <-at:
+		case result := <-confirm:
+			t.Fatalf("gate was skipped: %d %.300s", result.code, result.raw)
+		case <-time.After(8 * time.Second):
+			t.Fatal("gate was not reached")
+		}
+		require.Equal(t, prior, calls.Load())
+		drop := postAsync(prefPath, uuid.NewString(), encoded(mutation(expected+1, "")))
+		if permitFirst {
+			requireBlockedWrite()
+		} else {
+			res := receive(drop)
+			require.Equal(t, 200, res.code, string(res.raw))
+		}
+		unblock()
+		result := receive(confirm)
+		app.onShopLease = nil
+		if permitFirst {
+			res := receive(drop)
+			require.Equal(t, 200, res.code, string(res.raw))
+		}
+		require.Equal(t, workstore.TitleSetting{Revision: expected + 2}, read(next, choice))
+		var outcome struct{ Task workbenchTaskView }
+		if result.code == 200 {
+			require.NoError(t, json.Unmarshal(result.raw, &outcome))
+		}
+		if permitFirst {
+			require.Equal(t, 200, result.code, string(result.raw))
+			require.Equal(t, aiworkbench.TaskWaitingConfirmation, outcome.Task.State)
+			require.Equal(t, prior+1, calls.Load())
+			require.Contains(t, shopWire.Load().(string), "Avoid promotional wording.")
+		} else {
+			require.Equal(t, 200, result.code, string(result.raw))
+			require.Equal(t, aiworkbench.TaskError, outcome.Task.State)
+			require.Equal(t, prior, calls.Load())
+			after := snapshotOwnedChannelPointLedger(t, f.owner)
+			// The existing owner may reserve and release before its send gate.
+			// Compare every balance column; the update time is not money.
+			balances := func(data string) []map[string]json.RawMessage {
+				var rows []map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal([]byte(data), &rows))
+				for _, row := range rows {
+					delete(row, "updated_at")
+				}
+				return rows
+			}
+			for _, name := range []string{"saas_organization_resource_buckets", "saas_member_ai_point_months", "saas_organization_resource_debts"} {
+				require.Equal(t, balances(chargeBefore[name]), balances(after[name]), name)
+			}
+		}
+		guardedCount := calls.Load()
+		ledger := snapshotOwnedChannelPointLedger(t, f.owner)
+		retry := receive(postAsync(p, key, ""))
+		require.Equal(t, 200, retry.code, string(retry.raw))
+		{
+			var restored struct{ Task workbenchTaskView }
+			require.NoError(t, json.Unmarshal(retry.raw, &restored))
+			require.Equal(t, outcome.Task.ID, restored.Task.ID)
+			require.Equal(t, outcome.Task.AgentRunID, restored.Task.AgentRunID)
+		}
+		require.Equal(t, guardedCount, calls.Load())
+		require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner))
+		t.Logf("A: handoff first=%t: confirm %d (%s), repeated %d, invocations=%d; same-key ledger unchanged.", permitFirst, result.code, outcome.Task.State, retry.code, calls.Load()-prior)
+		return outcome.Task.ID
+	}
+	blockedID := guardedSend(false, 3)
+	sentID := guardedSend(true, 5)
+	require.NotEmpty(t, sentID)
+	require.NotEmpty(t, blockedID)
+	require.Equal(t, planningBefore, plans.Load())
+
+	// Lose the substitute response after the original send handoff.
+	// An unreadable result may not be automatically generated a second time.
+	update(7, "concise")
+	// Force an actual interrupt through the same synthetic SDK and run store.
+	pausePath := prepared()
+	pauseStart := calls.Load()
+	shopSyntheticInterrupt.Store(true)
+	pause := receive(postAsync(pausePath, uuid.NewString(), ""))
+	shopSyntheticInterrupt.Store(false)
+	require.Equal(t, 200, pause.code, string(pause.raw))
+	var interrupted struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(pause.raw, &interrupted))
+	require.Equal(t, "PAUSED", string(interrupted.Task.State))
+	require.Equal(t, pauseStart+1, calls.Load())
+
+	cutPath := prepared()
+	cutKey := uuid.NewString()
+	startCount := calls.Load()
+	shopSyntheticDisconnect.Store(true)
+	cut := receive(postAsync(cutPath, cutKey, ""))
+	shopSyntheticDisconnect.Store(false)
+	require.Equal(t, 200, cut.code, string(cut.raw))
+	require.Equal(t, startCount+1, calls.Load())
+	var unknown struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(cut.raw, &unknown))
+	require.NotEmpty(t, unknown.Task.ID)
+	t.Logf("B: original lost response state=%s", unknown.Task.State)
+	postCut := snapshotOwnedChannelPointLedger(t, f.owner)
+	original := receive(postAsync(cutPath, cutKey, ""))
+	require.Equal(t, 200, original.code, string(original.raw))
+	var again struct{ Task workbenchTaskView }
+	require.NoError(t, json.Unmarshal(original.raw, &again))
+	require.Equal(t, unknown.Task.ID, again.Task.ID)
+	require.Equal(t, unknown.Task.AgentRunID, again.Task.AgentRunID)
+	require.Equal(t, postCut, snapshotOwnedChannelPointLedger(t, f.owner))
+	testShopReceipt(t, ctx, f, app, server, next, choice, south, &connection, &version, &lostStore, otherActor, reply.Task.ID, second.Task.ID, blockedID, sentID, unknown.Task.ID, interrupted.Task.ID)
+	require.Equal(t, startCount+1, calls.Load())
+	require.Equal(t, planningBefore, plans.Load())
+
+	// A source that was archived cannot silently revive an old preference.
+	sourceBefore := read(next, choice)
+	meta, err := app.store.Get(ctx, scope, chat)
+	require.NoError(t, err)
+	yes := true
+	meta, err = app.store.SetMetadata(ctx, scope, chat, meta.MetadataRevision, aiworkbench.MetadataChange{Archived: &yes})
+	require.NoError(t, err)
+	require.Equal(t, workstore.TitleSetting{Revision: 8, NeedsReset: true}, read(next, choice))
+	withArchivedSource := input
+	withArchivedSource.TitlePreference = sourceBefore.Ref
+	full(nextPath+"/messages", uuid.NewString(), withArchivedSource, 409)
+	no := false
+	_, err = app.store.SetMetadata(ctx, scope, chat, meta.MetadataRevision, aiworkbench.MetadataChange{Archived: &no})
+	require.NoError(t, err)
+	require.Equal(t, workstore.TitleSetting{Revision: 8, NeedsReset: true}, read(next, choice))
+	full(nextPath+"/title-preference", uuid.NewString(), mutation(8, ""), 200)
+	require.Equal(t, workstore.TitleSetting{Revision: 9}, read(next, choice))
+	t.Log("A: archived source, then unarchived: old binding cannot revive. Forget remains possible from another authorized Chat.")
+
+	exerciseMemoryBrowser(t, app, server, selected, calls, plans, create())
+
+}
