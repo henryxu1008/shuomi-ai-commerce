@@ -1,3 +1,4 @@
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
@@ -34,6 +35,7 @@ it("keeps an unknown official product creation on the original operation and con
  await waitFor(()=>expect(state.push).toHaveBeenCalledWith(`/workbench/supply/official/new?item=${itemId}`));
  expect(state.read).toHaveBeenCalledWith(original,expect.any(AbortSignal));expect(state.mutate).toHaveBeenCalledTimes(1);
 });
+beforeEach(installCreationLocks);
 beforeEach(()=>{state.mutate.mockReset();state.read.mockReset();state.item.mockReset();state.push.mockReset();state.context={user:{id:"actor-a"},effectiveOrganization:{id:"org-a"},permissions:["workbench.collection.read","workbench.collection.manage"],pendingCollectionIntent:null,collectionIntentReady:true,pendingSupplyIntent:null,supplyIntentReady:true,registerOrganizationSwitchGuard:()=>()=>{},setPendingCollectionIntent:(value:CollectionIntent|null)=>{state.context.pendingCollectionIntent=value;return true}}});
 beforeEach(()=>{
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
