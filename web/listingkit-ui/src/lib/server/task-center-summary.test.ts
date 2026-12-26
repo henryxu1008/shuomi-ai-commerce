@@ -12,6 +12,21 @@ const req=(query="scopeKind=all")=>new Request(`https://ui.test/api/workbench/ta
 const entry={agent:{agentId:"product.content.agent",activation:"DISABLED",revision:"1",activationEpoch:"1",defaultTemplate:null,updatedAt:time},name:"Content",description:"",definitionVersion:"1",parameterSchema:"content-config-v1",canUse:false,canConfigure:false,canReadRuns:true,capabilities:[]};
 beforeEach(()=>{mocks.config.mockReset();mocks.review.mockReset();vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json(new URL(url).pathname.endsWith("context")?context():{tasks:[task(1)],next:""})));});
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs()});
+it.each([["product.image.agent","image-config-v1"],["pod.design.agent","pod-artwork-config-v1"]])("does not publish exact totals for unreadable %s runs on later pages",async(agentId,parameterSchema)=>{
+ const source={...entry,agent:{...entry.agent,agentId},parameterSchema};
+ mocks.config.mockImplementation(async(request:Request)=>Response.json(request.url.includes("/market")?{items:[source],nextCursor:""}:
+  request.url.includes("cursor=")?{items:[],nextCursor:"",unavailableCount:1}:{items:[],nextCursor:id(8)}));
+ const out=await (await collectTaskSummary(req(),"token","actor",{tasks:true,native:true,reviews:false})).json();
+ expect(mocks.config).toHaveBeenCalledTimes(3);
+ expect(out).toMatchObject({status:"partial",counts:null,reasons:["unavailable"]});
+});
+it("counts an image failure with a confirmed release as a failure",async()=>{
+ const source={...entry,agent:{...entry.agent,agentId:"product.image.agent"},parameterSchema:"image-config-v1"};
+ const item={runId:id(5),contextKind:"supply",contextId:id(50),status:"failed",targetPlatform:"product",createdAt:time,releaseSummary:{unitVersion:"ai-micropoint-v1",releasedPoints:"1"}};
+ mocks.config.mockImplementation(async(request:Request)=>Response.json(request.url.includes("/market")?{items:[source],nextCursor:""}:{items:[item],nextCursor:"",unavailableCount:0}));
+ const out=await (await collectTaskSummary(req(),"token","actor",{tasks:true,native:true,reviews:false})).json();
+ expect(out).toMatchObject({status:"complete",counts:{ERROR:1,COMPLETED:0}});
+});
 it("aggregates every authorized task page independently from the browser pagination",async()=>{
  vi.mocked(fetch).mockImplementation(async url=>{const u=new URL(String(url));return Response.json(u.pathname.endsWith("context")?context():u.searchParams.has("after")?{tasks:[task(2,"PAUSED")],next:""}:{tasks:[task(1)],next:id(1)})});
  const out=await (await collectTaskSummary(req(),"token","actor",{tasks:true,native:false,reviews:false})).json();

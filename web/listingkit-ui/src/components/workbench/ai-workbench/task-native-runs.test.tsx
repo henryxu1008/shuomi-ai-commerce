@@ -25,6 +25,61 @@ beforeEach(()=>{
  f.tasks.mockReset();f.request.mockReset().mockImplementation(async(_scope,path:string,schema)=>schema.parse(path.startsWith("market")?{items:[entry(),entry("product.image.agent","商品图片")],nextCursor:""}:path.startsWith("product.content")?{items:[content],nextCursor:""}:{items:[image],nextCursor:""}));
 });
 afterEach(()=>{cleanup();client.clear();});
+const imageSource=entry("product.image.agent","商品图片");
+const podSource={...entry("pod.design.agent","原创图案"),parameterSchema:"pod-artwork-config-v1"};
+const unitVersion="ai-micropoint-v1";
+const releasedSlots=[{slotId:"side",attempt:1,points:"1000000"},{slotId:"detail",attempt:2,points:"3"}];
+it.each([
+ {phase:"运行失败",status:"failed",fact:{releaseSummary:{unitVersion,releasedPoints:"500000"}},outcome:"未生成，已释放 0.5 点"},
+ {phase:"运行受阻",status:"blocked",fact:{outputRecoverySummary:{unitVersion,slots:[],settledPoints:"0",releasedSlots}},outcome:"2 张未生成，已释放 1.000003 点"},
+ {phase:"运行失败",status:"failed",fact:{outputRecoverySummary:{unitVersion,slots:[
+  {slotId:"main",attempt:1,points:"1",unavailable:true},{slotId:"back",attempt:1,points:"2000000",unavailable:false},
+ ],settledPoints:"2000001",releasedSlots}},outcome:"已生成 2 张，已结算 2.000001 点，其中 1 张原结果不可用 · 2 张未生成，已释放 1.000003 点"},
+ {phase:"运行受阻",status:"blocked",fact:{},outcome:""},
+])("keeps $phase and shows only confirmed image outcomes in the list and detail ($outcome)",async({phase,status,fact,outcome})=>{
+ f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?{items:[imageSource],nextCursor:""}:{items:[{...image,status,...fact}],nextCursor:""}));
+ render(tree());
+ const button=await screen.findByRole("button",{name:new RegExp("商品图片.*"+phase)});
+ fireEvent.click(button);
+ for(const view of [within(button.closest("tr")!.cells[0]),within(screen.getByRole("dialog",{name:"任务详情"}))]){
+  expect(view.getByText(phase)).toBeVisible();
+  if(outcome)expect(view.getByText(outcome)).toBeVisible();
+  else expect(view.queryByText(/已释放|已结算|已生成|未生成/)).not.toBeInTheDocument();
+  expect(view.queryByText(/退款|全额|已结算 0 点/)).not.toBeInTheDocument();
+ }
+ expect(f.request).toHaveBeenCalledTimes(2);
+ expect(f.request.mock.calls.every(c=>!c[3]?.method||c[3].method==="GET")).toBe(true);
+});
+it("counts unreadable image and POD runs per source across pages without claiming the result is empty",async()=>{
+ const cursor="550e8400-e29b-41d4-a716-446655440099";
+ f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?{items:[imageSource,podSource],nextCursor:""}:
+  path.startsWith("pod.")?{items:[],unavailableCount:3,nextCursor:""}:
+  path.includes("cursor=")?{items:[],unavailableCount:2,nextCursor:""}:{items:[],unavailableCount:2,nextCursor:cursor}));
+ render(tree());
+ fireEvent.click(await screen.findByRole("button",{name:"加载更多商品图片"}));
+ await waitFor(()=>expect(f.request).toHaveBeenCalledTimes(4));
+ expect(await screen.findByText(/商品图片.*4 条.*无法读取/)).toBeVisible();
+ expect(screen.getByText(/原创图案.*3 条.*无法读取/)).toBeVisible();
+ expect(screen.queryByText("当前筛选无任务")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"加载更多商品图片"})).not.toBeInTheDocument();
+});
+it("withdraws unreadable counts with denied pages and re-reads them on retry",async()=>{
+ let denied=true;
+ f.request.mockImplementation(async(_s,path:string,schema)=>{
+  if(path.startsWith("market"))return schema.parse({items:[imageSource],nextCursor:""});
+  if(path.includes("cursor=")&&denied)throw new ConfigurationError("FORBIDDEN",403);
+  return schema.parse({items:[],unavailableCount:denied?2:0,nextCursor:path.includes("cursor=")?"":"second"});
+ });
+ render(tree());
+ expect(await screen.findByText(/商品图片.*2 条.*无法读取/)).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"加载更多商品图片"}));
+ const retry=await screen.findByRole("button",{name:"重试商品图片"});
+ expect(screen.queryByText(/商品图片.*2 条.*无法读取/)).not.toBeInTheDocument();
+ denied=false;fireEvent.click(retry);
+ expect(await screen.findByText("当前筛选无任务")).toBeVisible();
+ expect(screen.queryByText(/商品图片.*2 条.*无法读取/)).not.toBeInTheDocument();
+ expect(f.request).toHaveBeenCalledTimes(5);
+});
 it("reads content and image runs with Chat disabled and canUse false",async()=>{
  render(tree());
  expect(await screen.findByRole("button",{name:/商品内容与本地化.*我的水杯/})).toBeVisible();

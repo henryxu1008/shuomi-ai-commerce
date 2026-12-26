@@ -26,12 +26,13 @@ export function useNativeRuns(scope:ConfigurationScope,authorizationKey:string,e
   const next=pages.at(-1)?.data?.nextCursor??"";
   const cursors=positions[entry.agent.agentId]??[""];
   const repeated=!!next&&cursors.includes(next);
-  return {entry,error,loading,repeated,next:repeated?"":next,items:error||loading?[]:Array.from(new Map(pages.flatMap(p=>p.data?.items??[]).map(r=>[r.key,r])).values()),
+  const unavailableCount=error||loading?0:pages.reduce((count,page)=>count+(page.data?.unavailableCount??0),0);
+  return {entry,error,loading,repeated,unavailableCount,next:repeated?"":next,items:error||loading?[]:Array.from(new Map(pages.flatMap(p=>p.data?.items??[]).map(r=>[r.key,r])).values()),
    // After an access denial, all retained pages must pass the owner again.
    retry:()=>Promise.all(pages.map(p=>p.refetch())),
    more:()=>{if(next&&!repeated&&!loading&&!error)setPaging(old=>({identity,cursors:{...(old.identity===identity?old.cursors:{}),[entry.agent.agentId]:[...cursors,next]}}));},
   };
  });
- return {catalog,sources,items:sources.flatMap(s=>s.items),ready:!enabled||catalog.isSuccess&&!catalog.isFetching&&!catalog.isError&&!catalog.hasNextPage&&sources.every(s=>!s.error&&!s.loading&&!s.repeated),enabled};
+ return {catalog,sources,items:sources.flatMap(s=>s.items),ready:!enabled||catalog.isSuccess&&!catalog.isFetching&&!catalog.isError&&!catalog.hasNextPage&&sources.every(s=>!s.error&&!s.loading&&!s.repeated&&!s.next&&!s.unavailableCount),enabled};
 }
 export type NativeRuns=ReturnType<typeof useNativeRuns>;
