@@ -626,7 +626,7 @@ export const aiResponseSchemas = {
  "skill-authoring-catalog": authoringCatalog,
  "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8), next:z.string().refine(value => value === "" || isAcquisitionUUID(value))}),
  "skill-authoring-start": authoringJob,
- "skill-authoring-recover-generation": authoringJob,
+ "skill-authoring-recover-generation": z.union([authoringJob,z.strictObject({missing:z.literal(true),generationKey:id})]),
  "skill-authoring-validate": z.strictObject({valid: z.literal(true)}),
  "skill-authoring-save": authoringJob,
  "skill-authoring-save-package": authoringJob,

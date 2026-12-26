@@ -168,19 +168,32 @@ func (a *aiWorkbenchApplication) readStartedSkill(ctx context.Context, scope aiw
 	}
 }
 
-func (a *aiWorkbenchApplication) recoverSkillGeneration(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, member string) (wbstore.AuthoringDraft, error) {
+// Only an absent row in this exact scope is a clean miss. Membership checks
+// and recovery of an existing row can also return ErrNotFound.
+func (a *aiWorkbenchApplication) recoverSkillGeneration(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, conversation, member string) (wbstore.AuthoringDraft, bool, error) {
 	key := c.Param("authoring_key")
 	if workbenchEmptyBody(c) != nil || !acquisitionHTTPUUID(key) {
-		return wbstore.AuthoringDraft{}, aiworkbench.ErrInvalid
+		return wbstore.AuthoringDraft{}, false, aiworkbench.ErrInvalid
 	}
 	row, err := a.store.AuthoringDraft(ctx, scope, conversation, key)
+	if errors.Is(err, aiworkbench.ErrNotFound) {
+		_, current, accessErr := a.authoringAccess(ctx, scope, conversation, true)
+		if accessErr != nil {
+			return row, false, accessErr
+		}
+		if current != member {
+			return row, false, aiworkbench.ErrNotFound
+		}
+		return row, true, nil
+	}
 	if err != nil {
-		return row, err
+		return row, false, err
 	}
 	if row.MemberID != member {
-		return row, aiworkbench.ErrNotFound
+		return row, false, aiworkbench.ErrNotFound
 	}
-	return a.readStartedSkill(ctx, scope, row)
+	row, err = a.readStartedSkill(ctx, scope, row)
+	return row, false, err
 }
 
 func (a *aiWorkbenchApplication) freezeSkillPackage(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, row wbstore.AuthoringDraft) (wbstore.AuthoringDraft, error) {
