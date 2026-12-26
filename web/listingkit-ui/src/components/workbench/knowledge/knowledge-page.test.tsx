@@ -189,7 +189,6 @@ it.each(["disabled","read error","different base"])("blocks a new rename after %
 });
 
 it.each(["create","rename"])("keeps a %s pending for a same-name receipt with the wrong version or state",async action=>{
- vi.useFakeTimers();
  const creating=action==="create";
  const receipt={...base,name:"原请求名称",version:creating?1:2};
  const writes:{key:string|null;version:string|null;body:string}[]=[];
@@ -207,22 +206,39 @@ it.each(["create","rename"])("keeps a %s pending for a same-name receipt with th
   return Response.json(creating?{items:[],pagination:{page:1,pageSize:20,total:0}}:base);
  }));
  const unmount=mount(creating?undefined:baseId);
- const flush=()=>act(async()=>{await vi.advanceTimersByTimeAsync(30);});
- const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
- await flush();
- click(creating?"创建知识库":"编辑名称");
+ const start=await screen.findByRole("button",{name:creating?"创建知识库":"编辑名称"});
+ await waitFor(()=>expect(start).toBeEnabled());
+ fireEvent.click(start);
  const input=screen.getByLabelText("知识库名称");
  fireEvent.change(input,{target:{value:receipt.name}});
- click("保存");
+ fireEvent.click(screen.getByRole("button",{name:"保存"}));
  for(let attempt=1;attempt<=3;attempt++){
-  await flush();
-  expect(writes).toHaveLength(attempt);
+  await waitFor(()=>expect(writes).toHaveLength(attempt));
+  const retry=await screen.findByRole("button",{name:"重试同一次操作"});
   expect(screen.queryByText("操作已保存。")).toBeNull();
   expect(input).toBeDisabled();
-  click("重试同一次操作");
+  if(creating&&attempt===3){
+   // Web Crypto runs outside the timer queue. Hold the last digest until
+   // we have proved that the page cannot acknowledge an unsent request.
+   const resume=Promise.withResolvers<void>();
+   const real=webcrypto.subtle.digest.bind(webcrypto.subtle);
+   const digest=vi.spyOn(webcrypto.subtle,"digest").mockImplementationOnce(async(algorithm,data)=>{
+    await resume.promise;
+    return real(algorithm,data);
+   });
+   try{
+    fireEvent.click(retry);
+    await waitFor(()=>expect(digest).toHaveBeenCalledOnce());
+    expect(writes).toHaveLength(3);
+    expect(screen.queryByText("操作已保存。")).toBeNull();
+    expect(input).toBeDisabled();
+   }finally{
+    digest.mockRestore();
+    resume.resolve();
+   }
+  }else fireEvent.click(retry);
  }
- await flush();
- expect(screen.getByText("操作已保存。")).toBeVisible();
+ expect(await screen.findByText("操作已保存。")).toBeVisible();
  expect(writes[0].key).toBeTruthy();
  expect(writes[0].version).toBe(creating?null:'"1"');
  expect(writes).toEqual(Array(4).fill(writes[0]));
