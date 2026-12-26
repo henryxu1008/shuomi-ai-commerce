@@ -35,7 +35,13 @@ export function AcquisitionPage({ operationId,agentEnabled=false,knowledgeAvaila
   if (plansEnabled && !operationId && !sameIntentScope) return <AcquisitionPlansPage key={`${scope.userId}:${scope.organizationId}`} scope={scope} agentKind={agentKind} />;
   // The shell preserves a submitted key through workbench navigation, but an
   // intent is rendered or replayed only after its verified scope is restored.
-  return <ScopedAcquisitionPage key={`${scope.userId}:${scope.organizationId}:${operationId ?? ""}`} operationId={operationId} agentEnabled={agentEnabled} knowledgeAvailable={knowledgeAvailable} scope={scope} initialIntent={sameIntentScope ? submittedIntent : null} foreignIntent={!!submittedIntent && !sameIntentScope} onIntentChange={context.setPendingAcquisitionIntent} agentKind={agentKind} shouldAutoOpen={shouldAutoOpen} />;
+  // The saved product, links and both Agent panels share the live product read.
+  // Withdraw them together without resetting the separate acquisition form.
+  if (operationId && !context.permissions.includes("product_sourcing.write"))
+    return <ConsoleState kind="error" title="当前身份没有采集或读取权限。">请确认当前企业和商品采集权限。</ConsoleState>;
+  const productAuthority = operationId ? [context.effectiveMemberId, [...context.roles].sort()] : null;
+  const scopeKey = JSON.stringify([scope.userId, scope.organizationId, operationId, productAuthority]);
+  return <ScopedAcquisitionPage key={scopeKey} operationId={operationId} agentEnabled={agentEnabled} knowledgeAvailable={knowledgeAvailable} scope={scope} initialIntent={sameIntentScope ? submittedIntent : null} foreignIntent={!!submittedIntent && !sameIntentScope} onIntentChange={context.setPendingAcquisitionIntent} agentKind={agentKind} shouldAutoOpen={shouldAutoOpen} />;
 }
 
 function ScopedAcquisitionPage({ operationId,agentEnabled,knowledgeAvailable, scope, initialIntent, foreignIntent, onIntentChange, agentKind,shouldAutoOpen }: { operationId?: string;agentEnabled:boolean;knowledgeAvailable:boolean; scope: AcquisitionContext; initialIntent: PendingIntent | null; foreignIntent: boolean; onIntentChange: (intent: PendingIntent | null) => boolean; agentKind?: string | null;shouldAutoOpen?:()=>boolean }) {

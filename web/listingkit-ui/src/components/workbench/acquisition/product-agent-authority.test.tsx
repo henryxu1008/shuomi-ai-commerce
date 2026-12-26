@@ -3,13 +3,16 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library
 import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
 import {OwnProductOptimizePage} from "../collections/own-product-optimize-page";
 import {ProductAgentPanel} from "./product-agent-panel";
+import {AcquisitionPage} from "./acquisition-page";
 
 const context = vi.hoisted(() => ({
-  user: {id: "actor"}, effectiveMemberId: "member", effectiveOrganization: {id: "org"},
+  user: {id: "actor"}, effectiveMemberId: "member", effectiveOrganization: {id: "org", capabilities: {"workbench.chat.use": true}},
+  acquisitionIntentReady: true, aiWorkbenchAvailable: true, aiWorkbenchPlanningReadiness: "AVAILABLE",
   roles: ["listingkit_operator"], permissions: [] as string[],
   registerOrganizationSwitchGuard: () => () => {},
 }));
-vi.mock("next/navigation", () => ({useSearchParams: () => params}));
+vi.mock("next/navigation", () => ({useSearchParams: () => params, useRouter: () => ({})}));
+vi.mock("./product-image-set-panel", () => ({ProductImageSetPanel: () => <div>采集商品套图</div>}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({useWorkbenchContext: () => context}));
 vi.mock("../agents/agent-configuration-hooks", () => ({useConfigurationRead: () => ({data: undefined})}));
 
@@ -207,4 +210,62 @@ it("keeps the original run binding when rechecking after a downgrade", async () 
   fireEvent.click(screen.getByText("读取当前结果"));
   await screen.findByText(/原运行新结果/);
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it.each(["revoke", "late", "member", "no access"])("rechecks the acquisition product before showing its panels after %s", async scenario => {
+  const old = Promise.withResolvers<Response>();
+  const product = (title: string) => Response.json({
+    schemaVersion: 1, operationId: item, productKey: "crawler:1688:123", catalogVersion: "1",
+    publicationId: "source-run:acquisition:" + item, title,
+    sources: [{url: "https://supplier.invalid/offer/123"}], images: [{url: "https://cdn.invalid/123.jpg"}],
+    specifications: [{name: "款式", value: "采集规格"}], warnings: [], missingFacts: [],
+  });
+  const calls: string[] = [];
+  const revoked = permissions.filter(p => p !== "product_sourcing.write");
+  if (scenario === "no access") context.permissions = revoked;
+  let changed = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push((init?.method ?? "GET") + " " + url.split("/").pop());
+    if (url.endsWith("/product")) {
+      if (!context.permissions.includes("product_sourcing.write")) return Response.json({code:"FORBIDDEN"}, {status:403});
+      return changed ? product("重新读取的采集商品") : scenario === "late" ? old.promise : product("撤权前采集原文");
+    }
+    if (!url.endsWith("/" + key)) throw Error("Unexpected operation");
+    const result = await run(false, true, changed ? "原编号新候选" : "旧运行的企业标题").json();
+    return Response.json({...result, productKey: "crawler:1688:123"});
+  }));
+  const detail = () => <AcquisitionPage operationId={item} agentEnabled/>;
+  const view = render(detail());
+  const hidden = () => {
+    expectHidden();
+    expect(document.body.textContent).not.toMatch(/撤权前采集原文|采集规格|采集商品套图|读取当前结果/);
+    expect(screen.queryByRole("link", {name: /讨论标题|图片候选|supplier.invalid/})).toBeNull();
+  };
+  if (scenario === "no access") {
+    hidden();
+    expect(calls).toEqual([]);
+  } else {
+    if (scenario !== "late") {
+      await screen.findByText("撤权前采集原文");
+      expect(screen.getByRole("link", {name: /讨论标题/})).toBeVisible();
+      fireEvent.click(screen.getByText("读取当前结果"));
+      await screen.findByText(/旧运行的企业标题/);
+    }
+    if (scenario === "member") context.effectiveMemberId = "other";
+    else context.permissions = revoked;
+    changed = true;
+    view.rerender(detail());
+    hidden();
+  }
+  changed = true;
+  context.permissions = [...permissions];
+  view.rerender(detail());
+  await screen.findByText("重新读取的采集商品");
+  if (scenario === "late") await act(async () => old.resolve(product("撤权前采集原文")));
+  expect(screen.queryByText("撤权前采集原文")).toBeNull();
+  expectHidden();
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/原编号新候选/);
+  const expected = scenario === "no access" ? [] : scenario === "late" ? ["GET product"] : ["GET product", "GET " + key];
+  expect(calls).toEqual([...expected, "GET product", "GET " + key]);
 });
