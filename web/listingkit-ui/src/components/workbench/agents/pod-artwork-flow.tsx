@@ -1,7 +1,7 @@
 "use client";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import Link from "next/link";
-import {useEffect,useRef,useState,useSyncExternalStore} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
 import {useQuery} from "@tanstack/react-query";
 import {Card} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
@@ -97,7 +97,8 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const [template, setTemplate] = useState<TemplateChoice | "archived" | null>(null);
  const flight=useRef(false),active=useRef(true),controller=useRef<AbortController|null>(null);
  const pointer=`pod.artwork.last:${JSON.stringify([scope.userId,scope.organizationId])}`;
- const restored=useSyncExternalStore(listener=>{window.addEventListener("storage",listener);window.addEventListener("resource-pending",listener);return()=>{window.removeEventListener("storage",listener);window.removeEventListener("resource-pending",listener)}},()=>{try{return localStorage.getItem(pointer)??new URLSearchParams(window.location.search).get("artwork_run")??""}catch{return "unreadable"}},()=>"");
+ const readPointer=()=>localStorage.getItem(pointer)??new URLSearchParams(window.location.search).get("artwork_run")??"";
+ const restored=useSyncExternalStore(listener=>{window.addEventListener("storage",listener);window.addEventListener("resource-pending",listener);return()=>{window.removeEventListener("storage",listener);window.removeEventListener("resource-pending",listener)}},()=>{try{return readPointer()}catch{return "unreadable"}},()=>"");
  const original=pending.command;
  const start=original?.kind==="start"?original:null;
  const [verifiedStart,setVerifiedStart]=useState<ArtworkRun>();
@@ -106,7 +107,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const historyRunId=selectedRun??(knowledgeId.safeParse(restored).success?restored:"");
  const verifiedRunId=start&&verifiedStart&&matchesIntent(start,verifiedStart)?verifiedStart.runId:"";
  const runId=original?.kind==="start"?verifiedRunId:original?.runId??historyRunId;
- useEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
+ useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
  const key=["pod-artwork",scope.userId,scope.organizationId];
@@ -124,50 +125,60 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
   window.dispatchEvent(new Event("resource-pending"));
   return false;
  }
- async function send(intent:ArtworkIntent,replay=false){
-  if(flight.current||!active.current||!pending.ready||replay&&(!canRetry||!stillPending(intent)))return;
-  flight.current=true;setBusy(true);setFailure(undefined);const abort=new AbortController();controller.current=abort;
-  try{
-   if(!replay){
-    try{pending.persist(intent)}catch{
-     window.dispatchEvent(new Event("resource-pending"));
-     setFailure(new Error("无法保留这次操作，请检查浏览器存储和其他页面的待核实请求。"));return;
-    }
-   }
-   const result=await writeArtwork(scope,intent,abort.signal);
-   if(!active.current||!stillPending(intent))return;
-   if(!matchesIntent(intent,result))throw new MarketAPIError("OUTCOME_UNKNOWN",502);
-   remember(result);pending.clear(intent);if(result.runId===runId)await run.refetch();
-  }catch(error){
-   if(active.current&&stillPending(intent)){
-    setFailure(error);
-    if(error instanceof MarketAPIError&&error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status)){
-     if(replay)setBlockedKey(intent.key);else pending.clear(intent);
-    }
-   }
-  }finally{flight.current=false;if(active.current)setBusy(false)}
- }
- async function verify(){
-  if(!original||flight.current||!stillPending(original))return;
+ async function send(intent:ArtworkIntent,action:"submit"|"retry"|"verify"="submit"){
+  if(flight.current||!active.current||!pending.ready||action!=="submit"&&!stillPending(intent))return;
   flight.current=true;setBusy(true);setFailure(undefined);
   const abort=new AbortController();controller.current=abort;
   try{
-   const result=original.kind==="start"?await readArtworkByKey(scope,original.body.contextId,original.key,abort.signal):await readArtworkRun(scope,original.runId,abort.signal);
-   if(!active.current||!stillPending(original))return;
-   if(!matchesIntent(original,result)){
-    setBlockedKey(original.key);
-    throw new Error("读取的图案或计划与原操作不一致，已保留原请求。");
-   }
-   setBlockedKey(undefined);
-   if(original.kind==="start")setVerifiedStart(result);
-   remember(result);
-   if(originalObserved(original,result))pending.clear(original);
-   else setFailure("unresolved");
-   if(result.runId===runId)await run.refetch();
-  }catch(error){
-   if(active.current&&stillPending(original)){
-    if(error instanceof MarketAPIError&&[401,403,409,412].includes(error.status))setBlockedKey(original.key);
-    setFailure(error);
+   if(!navigator.locks){setFailure(new Error("当前浏览器无法安全处理图案操作，请检查浏览器设置后再试。"));return}
+   // Both tabs can read an empty localStorage slot before either marker
+   // propagates. Never queue a second submit behind a completed request.
+   await navigator.locks.request(pending.storageKey,{ifAvailable:true},async lock=>{
+    if(!active.current||abort.signal.aborted)return;
+    if(!lock){setFailure(new Error("其他页面正在处理图案操作，请稍后核实原请求。"));return}
+    if(action!=="submit"&&!stillPending(intent))return;
+    if(action!=="verify"&&!canDispatch.current(intent,action==="retry")){
+     setFailure(new Error("图案或权限已变化，请核对当前操作。"));return;
+    }
+    if(action==="submit"){
+     if(pending.read()||readPointer()!==restored){
+      window.dispatchEvent(new Event("resource-pending"));
+      setFailure(new Error("其他页面已更新图案操作，请核实原请求。"));return;
+     }
+     pending.persist(intent);
+    }
+    try{
+     const result=action!=="verify"?await writeArtwork(scope,intent,abort.signal):
+      intent.kind==="start"?await readArtworkByKey(scope,intent.body.contextId,intent.key,abort.signal):await readArtworkRun(scope,intent.runId,abort.signal);
+     if(!active.current||abort.signal.aborted||!stillPending(intent))return;
+     if(!matchesIntent(intent,result)){
+      if(action==="verify")setBlockedKey(intent.key);
+      setFailure(new Error("读取的图案或计划与原操作不一致，已保留原请求。"));return;
+     }
+     if(action==="verify"){
+      setBlockedKey(undefined);
+      if(intent.kind==="start")setVerifiedStart(result);
+     }
+     remember(result);
+     if(action!=="verify"||originalObserved(intent,result))pending.clear(intent);
+     else setFailure("unresolved");
+     if(result.runId===runId)await run.refetch();
+    }catch(error){
+     if(!active.current||abort.signal.aborted||!stillPending(intent))return;
+     setFailure(error instanceof MarketAPIError?error:new Error("暂时无法核实图案操作的结果，请检查浏览器存储后再试。"));
+     if(error instanceof MarketAPIError){
+      if(action==="verify"){
+       if([401,403,409,412].includes(error.status))setBlockedKey(intent.key);
+      }else if(error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status)){
+       if(action==="retry")setBlockedKey(intent.key);else pending.clear(intent);
+      }
+     }
+    }
+   });
+  }catch{
+   if(active.current&&!abort.signal.aborted){
+    window.dispatchEvent(new Event("resource-pending"));
+    setFailure(new Error("暂时无法安全处理图案，请检查浏览器存储和其他页面的待核实请求。"));
    }
   }finally{flight.current=false;if(active.current)setBusy(false)}
  }
@@ -196,7 +207,8 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const unavailable=source==="unavailable"||!!selected&&!savedChoice;
  const writableMode=enabled&&mode.isSuccess&&!mode.isFetching&&mode.data.mode!=="read_only";
  const mayGenerate=writableMode&&models.isSuccess&&!models.isFetching;
- const newAllowed=template!=="archived"&&!locked&&mayGenerate&&!stale&&(defaultAvailable||!!modelChoice);
+ const readyToStart=template!=="archived"&&mayGenerate&&!stale&&(defaultAvailable||!!modelChoice);
+ const newAllowed=!locked&&readyToStart;
  const originalRoute=start?.body.route;
  const originalModel=originalRoute?choices.find(o=>o.route?.BindingID===originalRoute.BindingID&&o.route.RevisionID===originalRoute.RevisionID):undefined;
  // An enterprise preselection applies only to a new design. A replay uses the original route, including an omitted binding.
@@ -205,6 +217,23 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const canRetry=!!original&&blockedKey!==original.key&&(original.kind==="start"
   ?mayGenerate&&mode.data?.revision===original.body.expectedModeRevision&&!archived&&(!runId||!!current?.generationAllowed)&&originalModelAvailable
   :!run.isFetching&&canRetryCommand(original,current,writableMode&&mode.data?.revision===current?.modeRevision));
+ function startInput(contextId:string){
+  return artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId,expectedModeRevision:mode.data?.revision,
+   ...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});
+ }
+ // Lock grants are asynchronous. Recheck the committed view immediately
+ // before writing, including the current model, template and permission.
+ const canDispatch=useRef<(intent:ArtworkIntent,retry:boolean)=>boolean>(()=>false);
+ useLayoutEffect(()=>{
+  canDispatch.current=(intent,retry)=>{
+   if(!pending.ready)return false;
+   if(retry)return canRetry&&JSON.stringify(original)===JSON.stringify(intent);
+   if(original)return false;
+   if(intent.kind!=="start")return canRetryCommand(intent,current,entry.canUse);
+   const input=startInput(intent.body.contextId);
+   return !runId&&readyToStart&&input.success&&JSON.stringify(input.data)===JSON.stringify(intent.body);
+  };
+ });
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
   <h2>AI 生成新图案</h2>
@@ -219,11 +248,11 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    {failure==="unresolved"&&canRetry&&<p>原请求尚未核实，可再次读取或明确重试同一请求。</p>}
    {!busy&&!canRetry&&<p>尚未确认当前权限、配置或图案状态仍适用于原请求。可先核实原操作，暂不能重试。</p>}
    <div className={styles.actions}>
-    <Button disabled={busy} onClick={()=>void verify()}>核实原操作</Button>
-    <Button variant="outline" disabled={busy||!canRetry} onClick={()=>void send(original,true)}>重试同一请求</Button>
+    <Button disabled={busy} onClick={()=>void send(original,"verify")}>核实原操作</Button>
+    <Button variant="outline" disabled={busy||!canRetry} onClick={()=>void send(original,"retry")}>重试同一请求</Button>
    </div>
   </section>}
-  {!original&&!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const body=artworkStartSchema.safeParse({theme,requirements,route:modelChoice?.route,contextId:crypto.randomUUID(),expectedModeRevision:mode.data.revision,...(chosen?{template:{templateId:chosen.templateId,revision:chosen.version}}:{})});if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
+  {!original&&!current&&!runId?<form className={styles.form} onSubmit={e=>{e.preventDefault();if(!mode.data||!newAllowed)return;const body=startInput(crypto.randomUUID());if(!body.success){setFailure(new Error("请填写有效主题与创作要求，并选择原创图案模板。"));return}void send({kind:"start",key:crypto.randomUUID(),body:body.data})}}>
    <label>图案主题<Input required maxLength={512} value={theme} disabled={locked} onChange={e=>setTheme(e.target.value)} placeholder="例如：水彩风格的森林小狐狸"/></label>
    <label>设计要求<textarea value={requirements} maxLength={4096} disabled={locked} onChange={e=>setRequirements(e.target.value)} placeholder="构图、配色、需要避免的元素…"/></label>
    <label>原创图案模板<select value={template === "archived" ? "archived" : template ? templateKey(template) : ""} disabled={locked} onChange={e=>{

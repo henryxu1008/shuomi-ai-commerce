@@ -1,5 +1,5 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
-import {act,render,screen,waitFor,cleanup,fireEvent} from "@testing-library/react";
+import {act,render,screen,waitFor,cleanup,fireEvent,within} from "@testing-library/react";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import type {ArtworkRun} from "@/lib/contracts/pod-artwork";
@@ -12,7 +12,16 @@ const entry:CatalogEntry={agent:{agentId:"pod.design.agent",activation:"ENABLED"
 let current:ArtworkRun;let post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();
 beforeEach(()=>{localStorage.clear();post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();current={runId,requestKey:id,contextId:id,theme:"森林狐狸",requirements:"水彩风格",status:"awaiting_plan_approval",planRevision:1,planDigest:"a".repeat(64),quoteDigest:"b".repeat(64),unitVersion:"ai-micropoint-v1",points:"12000000",settledPoints:"0",candidates:[],resultDigest:"",confirmationActionId:"",generationAdmitted:false,generationAllowed:true,saveAvailable:false,saved:null,mode:"default",modeRevision:"0",template:{templateId:template,revision:"1"},block:null,pendingCommand:null,recoverableEffects:[]};
 vi.stubGlobal("fetch",vi.fn(async(url,init)=>{const path=String(url);if(path.endsWith("/model-options"))return Response.json({defaultAvailable:true,options:[]});if(path.includes("execution-modes"))return Response.json({subject:{kind:"registered_agent",id:"pod.design.agent"},definition:{id:"pod.design.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:true,updatedAt:"2026-10-14T00:00:00Z",updatedBy:""});if(path.includes("recent-runs"))return Response.json({items:[],nextCursor:""});if(init?.method==="POST"){post(path,JSON.parse(init.body),init.headers);if(path.endsWith("start")){const b=JSON.parse(init.body);current.contextId=b.contextId;current.theme=b.theme;current.requirements=b.requirements;current.template=b.template??current.template;current.requestKey=new Headers(init.headers).get("Idempotency-Key")!;current.status="awaiting_final_approval";current.confirmationActionId=new Headers(init.headers).get("Idempotency-Key")!;current.generationAdmitted=true;current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];current.resultDigest="d".repeat(64);current.saveAvailable=true}if(path.endsWith("save")){current.status="completed";current.saveAvailable=false;current.saved={operationId:id,batchId:id,itemId,productKey:"product",publicationId:id,sourceVersion:"1",artifactHash:"c".repeat(64)}}}return Response.json(structuredClone(current))}));});
-afterEach(()=>{cleanup();vi.unstubAllGlobals()});
+beforeEach(()=>{
+ const held=new Set<string>();
+ const request=vi.fn(async(name:string,_options:LockOptions,action:LockGrantedCallback<unknown>)=>{
+  if(held.has(name))return action(null);
+  held.add(name);
+  try{return await action({name} as Lock)}finally{held.delete(name)}
+ });
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{request}});
+});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,"locks")});
 
 it("blocks a new artwork command when model lookup fails",async()=>{
  const base=vi.mocked(fetch).getMockImplementation()!;
@@ -135,12 +144,115 @@ it.each(["unavailable","changed"])("requires an explicit choice for %s defaults"
  await waitFor(()=>expect(submit).toBeEnabled());
  expect(post).not.toHaveBeenCalled();
 });
-function mount(podAvailable=true,value=entry,staleTime=0){const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime}}});render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
+function mount(podAvailable=true,value=entry,staleTime=0){const client=new QueryClient({defaultOptions:{queries:{retry:false,staleTime}}});return render(<QueryClientProvider client={client}><PODArtworkFlow scope={scope} entry={value} templates={[]} nonce={0} podAvailable={podAvailable}/></QueryClientProvider>)}
 
 const pendingKey=`resource.pending:${JSON.stringify([scope.userId,scope.organizationId,"pod-artwork-start-v1"])}`;
 const pointer=`pod.artwork.last:${JSON.stringify([scope.userId,scope.organizationId])}`;
 const start={kind:"start",key:id,body:{contextId:id,theme:"森林狐狸",requirements:"水彩风格",expectedModeRevision:"0"}};
 const originalRoute={BindingID:"generation-11111111-1111-8111-8111-111111111111",RevisionID:"model-revision-v1"};
+
+async function readyArtworkStart(){
+ const view=mount();
+ fireEvent.change(screen.getByLabelText("图案主题"),{target:{value:start.body.theme}});
+ const submit=screen.getByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(submit).toBeEnabled());
+ return {view,submit};
+}
+
+it.each(["busy","unsupported","rejected"])("does not submit or reserve another artwork while the scoped lock is %s",async reason=>{
+ if(reason==="unsupported")Reflect.deleteProperty(navigator,"locks");
+ else if(reason==="busy")vi.mocked(navigator.locks.request).mockImplementationOnce(async(_name,_options,action)=>action(null));
+ else vi.mocked(navigator.locks.request).mockRejectedValueOnce(new Error("unavailable"));
+ const {submit}=await readyArtworkStart();
+ await act(async()=>fireEvent.click(submit));
+ expect(post).not.toHaveBeenCalled();
+ expect(localStorage.getItem(pendingKey)).toBeNull();
+ expect(screen.getByRole("alert")).toBeVisible();
+});
+
+it.each(["森林狐狸","雪山"])("only dispatches the winner when two tabs submit before either marker is visible (%s)",async peerTheme=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation(async(url,init)=>{
+  if(init?.method!=="POST")return base(url,init);
+  post(String(url),JSON.parse(String(init.body)),init.headers);
+  return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+ });
+ let grant!:()=>void;
+ vi.mocked(navigator.locks.request)
+  .mockImplementationOnce(async(_name,_options,action)=>new Promise(resolve=>{grant=()=>resolve(action({} as Lock))}))
+  .mockImplementationOnce(async(_name,_options,action)=>action(null));
+ const first=await readyArtworkStart();
+ const second=within(mount().container);
+ fireEvent.change(second.getByLabelText("图案主题"),{target:{value:peerTheme}});
+ const other=second.getByRole("button",{name:"生成一张图案"});
+ await waitFor(()=>expect(other).toBeEnabled());
+ fireEvent.click(first.submit);
+ fireEvent.click(other);
+ expect(post).not.toHaveBeenCalled();
+ expect(localStorage.getItem(pendingKey)).toBeNull();
+ await act(async()=>grant());
+ expect(post).toHaveBeenCalledOnce();
+ const [url,body,headers]=post.mock.calls[0];
+ expect(url).toMatch(/\/pod-artwork\/start$/);
+ expect(body).toMatchObject({theme:start.body.theme});
+ expect(JSON.parse(localStorage.getItem(pendingKey)!)).toEqual({kind:"start",key:new Headers(headers).get("Idempotency-Key"),body});
+ expect(second.getByRole("region",{name:"待核实的图案操作"})).toHaveTextContent(start.body.theme);
+});
+
+it.each(["retry","verify"])("holds the same scoped lock through the POST and excludes a peer's %s until the receipt is lost",async action=>{
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ const writes:{key:string|null;body:unknown}[]=[];
+ let finish!:(result:Response)=>void;
+ const response=new Promise<Response>(resolve=>{finish=resolve});
+ vi.mocked(fetch).mockImplementation(async(url,init)=>{
+  if(init?.method!=="POST")return base(url,init);
+  writes.push({key:new Headers(init.headers).get("Idempotency-Key"),body:JSON.parse(String(init.body))});
+  return response;
+ });
+ const {submit,view}=await readyArtworkStart();
+ fireEvent.click(submit);
+ await waitFor(()=>expect(writes).toHaveLength(1));
+ const original=localStorage.getItem(pendingKey)!;
+ expect(JSON.parse(original)).toMatchObject(writes[0]);
+ const peer=mount();
+ const retry=within(peer.container).getByRole("button",{name:"重试同一请求"});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ const verify=within(peer.container).getByRole("button",{name:"核实原操作"});
+ await act(async()=>fireEvent.click(action==="retry"?retry:verify));
+ expect(writes).toHaveLength(1);
+ expect(navigator.locks.request).toHaveBeenCalledTimes(2);
+ for(const call of vi.mocked(navigator.locks.request).mock.calls){
+  expect(call.slice(0,2)).toEqual([pendingKey,{ifAvailable:true}]);
+ }
+ expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/by-key/"),expect.anything());
+ expect(localStorage.getItem(pendingKey)).toBe(original);
+ await act(async()=>finish(Response.json({code:"OUTCOME_UNKNOWN"},{status:503})));
+ view.unmount();
+ await waitFor(()=>expect(retry).toBeEnabled());
+ fireEvent.click(retry);
+ await waitFor(()=>expect(writes).toHaveLength(2));
+ expect(writes[1]).toEqual(writes[0]);
+ expect(localStorage.getItem(pendingKey)).toBe(original);
+});
+
+it.each(["closed","replaced","advanced","revoked"])("rechecks a delayed artwork start after the page or pending selection was %s",async reason=>{
+ let grant!:()=>void;
+ vi.mocked(navigator.locks.request).mockImplementationOnce(async(_name,_options,action)=>new Promise(resolve=>{
+  grant=()=>resolve(action({} as Lock));
+ }));
+ const {submit,view}=await readyArtworkStart();
+ fireEvent.click(submit);
+ expect(post).not.toHaveBeenCalled();
+ if(reason==="closed")view.unmount();
+ if(reason==="revoked")view.rerender(<QueryClientProvider client={new QueryClient()}><PODArtworkFlow scope={scope} entry={{...entry,canUse:false}} templates={[]} nonce={0}/></QueryClientProvider>);
+ if(reason==="replaced")localStorage.setItem(pendingKey,JSON.stringify({...start,body:{...start.body,theme:"另一件图案"}}));
+ if(reason==="advanced")localStorage.setItem(pointer,runId);
+ const before=localStorage.getItem(pendingKey);
+ await act(async()=>grant());
+ expect(post).not.toHaveBeenCalled();
+ expect(localStorage.getItem(pendingKey)).toBe(before);
+ expect(localStorage.getItem(pointer)).toBe(reason==="advanced"?runId:null);
+});
 
 it.each(["enterprise","manual","removed","unbound"])("keeps the original %s route after an enterprise default change",async scenario=>{
  const base=vi.mocked(fetch).getMockImplementation()!;

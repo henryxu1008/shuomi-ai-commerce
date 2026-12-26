@@ -85,6 +85,7 @@ const initialPermissions = [...scope.permissions];
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "locks");
   scope.user.id = "actor";
   scope.effectiveMemberId = "member-a";
   scope.effectiveOrganization = { id: "org-a", name: "企业A" };
@@ -483,6 +484,9 @@ function marketEntries() {
 }
 
 function podTemplatePage(archived = false) {
+  Object.defineProperty(navigator, "locks", {configurable:true, value:{
+    request:async (_key:string, _options:LockOptions, callback:LockGrantedCallback<unknown>) => callback({} as Lock),
+  }});
   const agentId = "pod.design.agent";
   const raw = marketEntries().find(m => m.agent.agentId === agentId)!;
   function template(index: number, version = "1") {
