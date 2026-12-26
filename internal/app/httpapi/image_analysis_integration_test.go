@@ -115,9 +115,18 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	require.NotEmpty(t, source.Choices)
 	key := uuid.NewString()
 	intent := imageAnalysisPrepareBody{Version: imageAnalysisSendVersion, Kind: "source", ImageID: source.Choices[0].ID, CatalogVersion: source.CatalogVersion, PublicationID: source.PublicationID, ExpectedModeRevision: "0"}
+	// A second tab can have an older, still valid preparation for exactly
+	// this image. It must not replace the pending confirmation on recovery.
+	olderKey := uuid.NewString()
+	var older imageAnalysisResultDTO
+	require.NoError(t, json.Unmarshal(call("POST", base+"/prepare", olderKey, intent, 200), &older))
+	require.Equal(t, "prepared", older.Status)
 	var prepared imageAnalysisResultDTO
 	require.NoError(t, json.Unmarshal(call("POST", base+"/prepare", key, intent, 200), &prepared))
 	require.Equal(t, "prepared", prepared.Status)
+	require.NotEqual(t, older.RequestKey, prepared.RequestKey)
+	require.Equal(t, older.ContentSHA256, prepared.ContentSHA256)
+	require.Equal(t, older.ModelID, prepared.ModelID)
 	require.Zero(t, calls.Load())
 	before := reads
 	call("GET", base+"/by-key/"+key, "", nil, 200)
@@ -136,21 +145,69 @@ func testImageAnalysisHTTPThroughOwners(t *testing.T, f *acquisitionHTTPFixture,
 	require.NoError(t, json.Unmarshal(call("POST", base+"/by-key/"+key+"/confirm", "", consent, 503), &uncertain))
 	require.Equal(t, "OUTCOME_UNKNOWN", uncertain.Code, "submitted execution cannot become an ordinary rejection when its readback fails")
 	require.EqualValues(t, 1, calls.Load())
+	snapshot, found, err := parent.configuration.FindImageAnalysisPreparation(t.Context(), agent.Scope{OrganizationID: "B", ActorID: "admin"}, key)
+	require.NoError(t, err)
+	require.True(t, found)
+	record, found, err := parent.store.Lookup(t.Context(), snapshot.Scope, snapshot.Request.Binding, key)
+	require.NoError(t, err)
+	require.True(t, found)
+	var invocations []string
+	for _, step := range record.State.History {
+		if step.InvocationID != "" {
+			invocations = append(invocations, step.InvocationID)
+		}
+	}
+	require.Len(t, invocations, 1)
+	settlement, err := parent.points.InspectModelInvocationReservation(t.Context(), "B", invocations[0])
+	require.NoError(t, err)
+	require.Equal(t, "committed", settlement.State)
+	require.NotEmpty(t, settlement.SettlementOperationID)
+	ledger := snapshotOwnedChannelPointLedger(t, f.owner)
+	var previous imageAnalysisResultDTO
+	require.NoError(t, json.Unmarshal(call("GET", base+"/by-key/"+olderKey, "", nil, 200), &previous))
+	require.Equal(t, older, previous)
+	require.True(t, previous.SendAvailable)
+	require.EqualValues(t, 1, calls.Load())
 	var result imageAnalysisResultDTO
 	require.NoError(t, json.Unmarshal(call("GET", base+"/by-key/"+key, "", nil, 200), &result))
 	require.Equal(t, "completed", result.Status)
+	require.Equal(t, record.State.RunID, result.RunID)
 	require.NotNil(t, result.Opinion)
 	require.Equal(t, expectedPoints, result.ActualMicropoints)
 	require.EqualValues(t, 1, calls.Load())
 	before = reads
 	call("POST", base+"/by-key/"+key+"/confirm", "", consent, 200)
+	// Both pages may recover the same original key concurrently. Neither
+	// should produce another run or change the recorded settlement.
+	encoded, err := json.Marshal(consent)
+	require.NoError(t, err)
+	type replay struct {
+		code int
+		body []byte
+		err  error
+	}
+	start, replies := make(chan struct{}), make(chan replay, 2)
+	for range cap(replies) {
+		go func() {
+			<-start
+			code, body, err := acquisitionHTTPRequest(server, "POST", base+"/by-key/"+key+"/confirm", "admin", "B", "", string(encoded))
+			replies <- replay{code, body, err}
+		}()
+	}
+	close(start)
+	for range cap(replies) {
+		response := <-replies
+		require.NoError(t, response.err)
+		require.Equal(t, 200, response.code, string(response.body))
+		var recovered imageAnalysisResultDTO
+		require.NoError(t, json.Unmarshal(response.body, &recovered))
+		require.Equal(t, result, recovered)
+	}
 	require.Equal(t, before, reads)
 	require.EqualValues(t, 1, calls.Load())
+	require.Equal(t, ledger, snapshotOwnedChannelPointLedger(t, f.owner), "no additional point settlement on reads or concurrent replays")
 	// A separately identified approved source uses the actual inventory Tool
 	// and original source provenance, never an untyped URL or generated ID.
-	snapshot, found, err := parent.configuration.FindImageAnalysisPreparation(context.Background(), agent.Scope{OrganizationID: "B", ActorID: "admin"}, key)
-	require.NoError(t, err)
-	require.True(t, found)
 	version, err := strconv.ParseUint(source.CatalogVersion, 10, 64)
 	require.NoError(t, err)
 	repository, err := assetstore.NewRepository(f.owner)

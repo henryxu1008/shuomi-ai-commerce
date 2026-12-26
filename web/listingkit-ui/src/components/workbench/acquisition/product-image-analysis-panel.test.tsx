@@ -1,5 +1,5 @@
 import {createHash,webcrypto} from "node:crypto";
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
 const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"B"},permissions:["workbench.agent.use","local_agent.write"] as string[]|undefined}));
@@ -9,7 +9,21 @@ const id="11111111-1111-4111-8111-111111111111",key="22222222-2222-4222-8222-222
 const imageBytes=Buffer.from("89504e470d0a1a0a", "hex");
 const contentSha256=createHash("sha256").update(imageBytes).digest("hex");
 let fetch:ReturnType<typeof vi.fn>,current:Record<string,unknown>,uncertain:boolean;
+const slot=`product-image-analysis:actor:B:acquisition:${id}`;
+const pending=()=>JSON.parse(localStorage.getItem(slot)!) as {key:string;uncertain:boolean};
+function installLocks(wait?:Promise<void>){
+ const held=new Set<string>();
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{
+  async request(name:string,options:LockOptions,run:(lock:object|null)=>Promise<void>){
+   if(!options.ifAvailable)throw Error("old clicks must not queue");
+   if(held.has(name))return run(null);
+   held.add(name);
+   try{if(wait)await wait;await run({name})}finally{held.delete(name)}
+  }
+ }});
+}
 beforeEach(()=>{
+ installLocks();
  vi.stubGlobal("crypto",webcrypto);
  vi.stubGlobal("URL",class extends URL {
   static createObjectURL(){return "blob:analysis-preview"}
@@ -18,7 +32,118 @@ beforeEach(()=>{
  localStorage.clear();uncertain=false;context.permissions=["workbench.agent.use","local_agent.write"];current={contextKind:"acquisition",contextId:id,requestKey:key,catalogVersion:"1",publicationId:"pub",unitVersion:"ai-micropoint-v1",status:"prepared",stopReason:"",runId:"",kind:"source",imageId:"img",modelId:"enterprise-mini",preparationId:id,configurationDigest:hash,sendAvailable:true,selectionDigest:hash,contentSha256,maximumMicropoints:"1000001",actualMicropoints:"",width:2,height:2};
  fetch=vi.fn(async(input,init)=>{const url=String(input);if(url===base)return Response.json({contextKind:"acquisition",contextId:id,productKey:"p",catalogVersion:"1",publicationId:"pub",ready:true,reason:"",inventoryStatus:"NOT_READY",inventoryDigest:"",choices:[{kind:"source",id:"img",url:"https://images.test/1.png"}]});if(url.endsWith("/runs"))return Response.json({contextKind:"acquisition",contextId:id,items:[],nextCursor:""});if(url.endsWith("/prepare")){current={...current,requestKey:new Headers(init.headers).get("Idempotency-Key")};return Response.json(current)}if(url.endsWith("/confirm")){if(uncertain)throw Error("lost reply");current={...current,status:"completed",runId:id,actualMicropoints:"31",opinion:{observations:[],suggestions:[],unknowns:["仅离线示例"]}};return Response.json(current)}if(url.endsWith("/preview"))return new Response(imageBytes,{headers:{"Content-Type":"image/png"}});if(url.includes("/by-key/"))return Response.json(current);throw Error(url)});vi.stubGlobal("fetch",fetch);
 });
-afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear()});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
+const clicks=(suffix:string)=>fetch.mock.calls.filter(([url])=>String(url).endsWith(suffix));
+const prepare=()=>screen.getByRole("button",{name:"核对所选图片"});
+const verify=()=>screen.getByRole("button",{name:"核实原请求"});
+const send=()=>screen.getByRole("button",{name:"发送所选图片并检查"});
+async function prepareImage(){
+ const page=render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});
+ fireEvent.click(prepare());
+ fireEvent.load(await screen.findByAltText("即将发送给模型的图片"));
+ await waitFor(()=>expect(send()).toBeEnabled());
+ return page;
+}
+
+it.each(["read","confirm","prepare"])("rejects a stale %s even before the other tab's storage event arrives",async action=>{
+ await prepareImage();
+ const original=pending();
+ localStorage.setItem(slot,JSON.stringify({key,uncertain:true}));
+ fireEvent.click(action==="read"?verify():action==="confirm"?send():prepare());
+ await waitFor(()=>expect(screen.getByText(new RegExp(key))).toBeVisible());
+ expect(pending()).toEqual({key,uncertain:true});
+ expect(prepare()).toBeDisabled();
+ expect(clicks("/confirm")).toHaveLength(0);
+ expect(clicks("/prepare")).toHaveLength(1);
+ expect(clicks("/by-key/"+original.key)).toHaveLength(0);
+});
+it("invalidates the old tab's preview and only reads the current key after a storage event",async()=>{
+ await prepareImage();
+ localStorage.setItem(slot,JSON.stringify({key,uncertain:true}));
+ current={...current,requestKey:key,status:"unknown",sendAvailable:false};
+ fireEvent(window,new StorageEvent("storage",{key:slot}));
+ expect(screen.queryByAltText("即将发送给模型的图片")).toBeNull();
+ fireEvent.click(verify());
+ await screen.findByText(/仅查询原结果/);
+ expect(clicks("/by-key/"+key)).toHaveLength(1);
+ expect(clicks("/confirm")).toHaveLength(0);
+ expect(prepare()).toBeDisabled();
+});
+it.each(["read","confirm"])("discards late %s responses after another request has replaced the slot",async action=>{
+ await prepareImage();
+ const result={...current,requestKey:pending().key,status:"completed",runId:id,actualMicropoints:"31",opinion:{observations:[],suggestions:[],unknowns:["过时结果"]}};
+ const delayed=Promise.withResolvers<Response>();
+ fetch.mockImplementationOnce(()=>delayed.promise);
+ fireEvent.click(action==="read"?verify():send());
+ await waitFor(()=>expect(clicks(action==="read"?"/by-key/"+result.requestKey:"/confirm")).toHaveLength(1));
+ localStorage.setItem(slot,JSON.stringify({key,uncertain:true}));
+ await act(async()=>delayed.resolve(Response.json(result)));
+ await waitFor(()=>expect(verify()).toBeEnabled());
+ expect(pending()).toEqual({key,uncertain:true});
+ expect(screen.queryByText("过时结果")).toBeNull();
+ expect(prepare()).toBeDisabled();
+});
+it("only allows the same key after an ambiguous confirm reads back as prepared",async()=>{
+ await prepareImage();
+ const original=pending().key;
+ uncertain=true;fireEvent.click(send());
+ await screen.findByRole("alert");
+ fireEvent.click(verify());
+ await waitFor(()=>expect(send()).toBeEnabled());
+ expect(prepare()).toBeDisabled();
+ expect(clicks("/confirm")).toHaveLength(1);
+ uncertain=false;fireEvent.click(send());
+ await screen.findByText("仅离线示例");
+ expect(clicks("/by-key/"+original+"/confirm")).toHaveLength(2);
+ expect(prepare()).toBeEnabled();
+});
+it("does not revive a stale preview when another tab settles the same key",async()=>{
+ await prepareImage();
+ uncertain=true;fireEvent.click(send());
+ await screen.findByText(/结果尚未确认，请核实/);
+ localStorage.setItem(slot,JSON.stringify({key:pending().key,uncertain:false}));
+ fireEvent(window,new StorageEvent("storage",{key:slot}));
+ expect(screen.queryByRole("button",{name:"发送所选图片并检查"})).toBeNull();
+ expect(screen.queryByText(/结果尚未确认，请核实/)).toBeNull();
+ expect(prepare()).toBeEnabled();
+ expect(clicks("/confirm")).toHaveLength(1);
+});
+it("keeps a reported unknown pinned if a later read only finds preparation",async()=>{
+ await prepareImage();
+ const original=pending().key;
+ fetch.mockResolvedValueOnce(Response.json({...current,status:"unknown",sendAvailable:false,runId:id}));
+ fireEvent.click(send());
+ await screen.findByText(/仅查询原结果/);
+ fireEvent.click(verify());
+ await waitFor(()=>expect(verify()).toBeEnabled());
+ expect(prepare()).toBeDisabled();
+ expect(pending().key).toBe(original);
+ expect(clicks("/confirm")).toHaveLength(1);
+});
+it("does not carry a delayed confirmation across a permission change",async()=>{
+ const view=await prepareImage();
+ const wait=Promise.withResolvers<void>();
+ installLocks(wait.promise);
+ fireEvent.click(send());
+ context.permissions=["workbench.agent.use"];
+ view.rerender(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ await act(async()=>wait.resolve());
+ expect(clicks("/confirm")).toHaveLength(0);
+ expect(pending().uncertain).toBe(false);
+});
+it.each(["busy","unsupported","broken"])("fails closed before a fresh preparation with %s locking or storage",async failure=>{
+ if(failure==="broken")localStorage.setItem(slot,"invalid");
+ else Object.defineProperty(navigator,"locks",{configurable:true,value:failure==="unsupported"?undefined:{
+  request:async(_name:string,_options:LockOptions,run:(lock:null)=>unknown)=>run(null),
+ }});
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});
+ fireEvent.click(prepare());
+ await screen.findByRole("alert");
+ expect(clicks("/prepare")).toHaveLength(0);
+ expect(localStorage.getItem(slot)).toBe(failure==="broken"?"invalid":null);
+});
 it.each([undefined,[]])("does not expose or read the analysis capability without a permission projection %s",permissions=>{
  context.permissions=permissions;render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);expect(screen.queryByLabelText("单图只读检查")).toBeNull();expect(fetch).not.toHaveBeenCalled();
 });
@@ -80,9 +205,29 @@ it.each([[503,"PRODUCT_AGENT_UNAVAILABLE"],[503,"DEPENDENCY_UNAVAILABLE"],[409,"
  fireEvent.click(screen.getByRole("button",{name:"核实原请求"}));await screen.findByText("当前身份无权执行此操作。");expect(screen.getByRole("button",{name:"核对所选图片"})).toBeDisabled();expect(JSON.parse(localStorage.getItem(`product-image-analysis:actor:B:acquisition:${id}`)!).uncertain).toBe(true);
  fireEvent.click(screen.getByRole("button",{name:"核实原请求"}));expect(await screen.findByText("原结果已保存")).toBeVisible();expect(fetch.mock.calls.filter(([,i])=>i?.method==="POST")).toHaveLength(2);
 });
-it("allows a new preparation after a proven initial rejection, never after a rejected history read",async()=>{
+it("allows a new preparation after a proven initial rejection",async()=>{
  const original=fetch.getMockImplementation()! as (input:unknown,init:RequestInit)=>Promise<Response>;fetch.mockImplementation(async(input,init)=>String(input).endsWith("/prepare")?Response.json({code:"CONFIGURATION_CHANGED"},{status:409}):original(input,init));
  render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});fireEvent.click(screen.getByRole("button",{name:"核对所选图片"}));await screen.findByRole("alert");expect(screen.getByRole("button",{name:"核对所选图片"})).not.toBeDisabled();
+});
+
+it.each([200,403])("only reads history without replacing an unrelated unresolved confirmation (%s)",async status=>{
+ const active=JSON.stringify({key,uncertain:true,followUp:"confirm"});
+ localStorage.setItem(slot,active);
+ const original=fetch.getMockImplementation()! as (input:unknown,init:RequestInit)=>Promise<Response>;
+ fetch.mockImplementation(async(input,init)=>{
+  if(String(input).endsWith("/runs"))return Response.json({contextId:id,contextKind:"acquisition",nextCursor:"",items:[
+   {requestKey:id,runId:id,operationId:id,contextKind:"acquisition",productKey:"p",targetPlatform:"product",phase:"stopped",revision:"1",startedAt:"2026-12-10T00:00:00Z"},
+  ]});
+  if(String(input).endsWith("/by-key/"+id))return status===403?Response.json({code:"FORBIDDEN"},{status}):
+   Response.json({...current,requestKey:id,status:"completed",runId:id,actualMicropoints:"31",sendAvailable:false,opinion:{observations:[],suggestions:[],unknowns:["早前的检查"]}});
+  return original(input,init);
+ });
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"查看原检查 · "+id}));
+ await screen.findByText(status===403?"当前身份无权执行此操作。":"早前的检查");
+ expect(localStorage.getItem(slot)).toBe(active);
+ expect(prepare()).toBeDisabled();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
 it("keeps send disabled when the preview bytes differ from the selected image",async()=>{
