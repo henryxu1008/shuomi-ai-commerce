@@ -556,6 +556,59 @@ func (a *aiWorkbenchApplication) changeConversation(c *gin.Context, ctx context.
 	workbenchReply(c, http.StatusOK, gin.H{"conversation": updated})
 }
 
+// A receipt lookup carries the original input only to verify its identity.
+// A missing receipt is distinct from a failed scope or membership check.
+func (a *aiWorkbenchApplication) readMessageReceipt(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
+	id := c.Param("conversation_id")
+	if a.conversationOnly || a.service == nil {
+		writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+		return
+	}
+	key, err := workbenchKey(c)
+	var body workbenchMessageBody
+	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" || workbenchJSON(c, &body) != nil ||
+		(body.TextSkill == nil && !body.UseRecentProjectHistory && body.RecentProductHistory == nil) {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	conversation, err := a.store.Get(ctx, scope, id)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+	if _, visible := a.authorizedConversation(ctx, scope, conversation); !visible || !ok || conversation.BusinessScope == nil || conversation.Archived {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	command, found, err := a.service.ReadMessageReceipt(ctx, scope, id, key, body.input())
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	result := gin.H{"state": nil}
+	if found {
+		if command.MemberID != identity.EffectiveMemberID || command.FrozenScope == nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		if _, err := a.authorizedFrozenScope(ctx, scope, command.ScopeRef(), false); err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		if body.TextSkill == nil && a.productHistoryUnavailable(ctx, scope, id, command.SourceSequence) {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		result["state"] = command.State
+	}
+	if err := a.plan.AuthorizeReceipt(ctx, scope); err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	workbenchReply(c, http.StatusOK, result)
+}
+
 func (a *aiWorkbenchApplication) postMessage(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id := c.Param("conversation_id")
 	if !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" {

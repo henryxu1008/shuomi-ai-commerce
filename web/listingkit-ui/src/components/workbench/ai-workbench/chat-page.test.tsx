@@ -2387,6 +2387,7 @@ it("offers recent project turns after a proven rejection and recovers the exact 
     if (route === "subject-read") return {subject, productKey:"product"};
     if (route === "message" && sent().length <= 2) throw new AIWorkbenchError("PROJECT_RECENT_HISTORY_AVAILABLE", false);
     if (route === "message") return {state:"PLANNER_UNKNOWN"};
+    if (route === "message-receipt") return {state:"READY_TO_DISPATCH"};
     throw new Error(route);
   });
   const view = render(tree());
@@ -2423,8 +2424,11 @@ it("offers recent project turns after a proven rejection and recovers the exact 
   await waitFor(() => expect(recovered).toBeEnabled());
   expect(sent()).toHaveLength(3);
   fireEvent.click(recovered);
-  await waitFor(() => expect(sent()).toHaveLength(4));
-  expect(sent()[3][0]).toMatchObject({key:explicit.key, body:explicit.body});
+  await waitFor(() => expect(fixture.request.mock.calls.some(([r]) => r.route === "message-receipt")).toBe(true));
+  expect(sent()).toHaveLength(3);
+  expect(fixture.request.mock.calls.find(([r])=>r.route==="message-receipt")?.[0]).toMatchObject({key:explicit.key,body:explicit.body});
+  expect(screen.getByText(/原请求选择使用.*项目.*最近完整对话/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
 });
 
 it("sends the authorized short description trial only after explicitly choosing it", async () => {
@@ -3287,6 +3291,7 @@ it("confirms the offered product history without losing the edited requirement o
       throw new AIWorkbenchError("PRODUCT_RECENT_HISTORY_AVAILABLE", false, undefined, undefined, undefined, range);
     }
     if (route === "message") return {state:"PLANNER_UNKNOWN"};
+    if (route === "message-receipt") return {state:"PLANNER_UNKNOWN"};
     throw new Error(route);
   });
   render(tree());
@@ -3311,10 +3316,80 @@ it("confirms the offered product history without losing the edited requirement o
   expect(sent()[1][0].body).toMatchObject({content:"准备商品英文描述。不要声称防漏。", recentProductHistory:range});
   await waitFor(() => expect(recovered).toBeEnabled());
   fireEvent.click(recovered);
-  await waitFor(() => expect(sent()).toHaveLength(3));
-  expect(sent()[2][0]).toMatchObject({key:sent()[1][0].key, body:sent()[1][0].body});
+  await waitFor(() => expect(fixture.request.mock.calls.some(([r]) => r.route === "message-receipt")).toBe(true));
+  expect(sent()).toHaveLength(2);
+  expect(fixture.request.mock.calls.find(([r])=>r.route==="message-receipt")?.[0]).toMatchObject({key:sent()[1][0].key,body:sent()[1][0].body});
+  expect(screen.getByText(/第 3 至 4 条消息/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
 });
 
+it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","denied","changed","recheck","member","replaced"])("checks the exact personal text skill without resending (%s)",async scenario=>{
+  const key=crypto.randomUUID(),owner={userId:"user-a",organizationId:"org-a"};
+  const body={content:"按规则润色",textSkill:{id:operationId,version:3,digest:"c".repeat(64)}};
+  const storage="ai-workbench:pending-message-v2:"+JSON.stringify([owner.userId,owner.organizationId,conversationId]);
+  sessionStorage.setItem(storage,JSON.stringify({key,body,route:"message",owner,conversationId,receiptMember:"member-a"}));
+  let checks = 0;
+  const replacement = JSON.stringify({key:crypto.randomUUID(),body,route:"message",owner,conversationId,receiptMember:"member-a"});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="conversation-read")return {conversation:{...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}},messages:[],proposals:[],before:""};
+    if(route==="message-receipt"){
+      if (scenario==="replaced") {
+        sessionStorage.setItem(storage,replacement);
+        return {state:"COMPLETE"};
+      }
+      if (++checks > 1) throw new AIWorkbenchError("FORBIDDEN",false);
+      if(scenario==="failure"||scenario==="denied")throw new AIWorkbenchError(scenario==="denied"?"FORBIDDEN":"NOT_FOUND");
+      return {state:["missing","changed","recheck","member"].includes(scenario)?null:scenario};
+    }
+    if(route==="message")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+    throw Error(route);
+  });
+  const view=render(tree());
+  const check=await screen.findByRole("button",{name:"核对原消息"});
+  await waitFor(()=>expect(check).toBeEnabled());
+  fireEvent.click(check);
+  const writes=()=>fixture.request.mock.calls.filter(([r])=>r.route==="message");
+  await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="message-receipt")).toBe(true));
+  expect(writes()).toHaveLength(0);
+  expect(fixture.request.mock.calls.find(([r])=>r.route==="message-receipt")?.[0]).toMatchObject({path:`chat/conversations/${conversationId}/messages/receipt`,key,body});
+  if (scenario==="replaced"){
+    await screen.findByText(/原请求记录已变化/);
+    expect(sessionStorage.getItem(storage)).toBe(replacement);
+    return;
+  }
+  if(scenario==="COMPLETE")await waitFor(()=>expect(sessionStorage.getItem(storage)).toBeNull());
+  else {
+    expect(await screen.findByText(/原文字技能.*版本 3/)).toHaveTextContent(operationId);
+    expect(JSON.parse(sessionStorage.getItem(storage)!)).toMatchObject({key,body});
+  }
+  if(scenario==="member"||scenario==="recheck"){
+    await screen.findByRole("button",{name:"重新提交原消息"});
+    if(scenario==="member"){
+      fixture.context.effectiveMemberId="member-b";
+      view.rerender(tree());
+      expect(await screen.findByText(/原消息恢复记录不可读取或身份无法确认/)).toBeVisible();
+      expect(screen.queryByRole("button",{name:"核对原消息"})).toBeNull();
+      expect(screen.queryByDisplayValue(body.content)).toBeNull();
+    }else{
+      fireEvent.click(check);
+      await screen.findByText(/暂时无法核对原消息/);
+    }
+    expect(writes()).toHaveLength(0);
+    expect(JSON.parse(sessionStorage.getItem(storage)!)).toMatchObject({key,body});
+  }
+  if(scenario==="missing"||scenario==="changed"){
+    const retry=await screen.findByRole("button",{name:"重新提交原消息"});
+    if(scenario==="changed")sessionStorage.setItem(storage,replacement);
+    fireEvent.click(retry);
+    if(scenario==="changed"){
+      await screen.findByText(/原请求记录已变化/);
+      expect(writes()).toHaveLength(0);
+    } else {
+      await waitFor(()=>expect(writes()).toHaveLength(1));
+      expect(writes()[0][0]).toMatchObject({key,body});
+    }
+  }else expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
+});
 it("starts product planning once under the authorized budget and shows actual usage", async () => {
   fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
   const subject = {kind:"own_product", id:operationId, catalogVersion:"3", publicationId:"effective-publication"};

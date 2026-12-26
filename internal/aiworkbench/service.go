@@ -41,14 +41,20 @@ type Service struct {
 	Execute ExecutionPort
 }
 
-func (s *Service) Message(ctx context.Context, scope Scope, conversationID, key string, input MessageInput) (PlanningCommand, error) {
+// ReadMessageReceipt stops at the original wire fingerprint. Even a ready
+// command must not go through admission, planning or finalization on a read.
+func (s *Service) ReadMessageReceipt(ctx context.Context, scope Scope, conversationID, key string, input MessageInput) (PlanningCommand, bool, error) {
 	if s == nil || s.Store == nil || s.Plan == nil {
-		return PlanningCommand{}, ErrUnavailable
+		return PlanningCommand{}, false, ErrUnavailable
 	}
 	if err := s.Plan.AuthorizeReceipt(ctx, scope); err != nil {
-		return PlanningCommand{}, err
+		return PlanningCommand{}, false, err
 	}
-	command, replay, err := s.Store.ReplayCommand(ctx, scope, conversationID, key, input)
+	return s.Store.ReplayCommand(ctx, scope, conversationID, key, input)
+}
+
+func (s *Service) Message(ctx context.Context, scope Scope, conversationID, key string, input MessageInput) (PlanningCommand, error) {
+	command, replay, err := s.ReadMessageReceipt(ctx, scope, conversationID, key, input)
 	if err != nil {
 		return PlanningCommand{}, err
 	}

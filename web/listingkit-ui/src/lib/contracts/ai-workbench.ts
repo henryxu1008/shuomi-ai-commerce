@@ -458,7 +458,7 @@ export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-titl
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
-  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
+  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "message-receipt" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-receipt"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
   "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
@@ -578,6 +578,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     }
     if (path.length === 3) return method === "GET" ? "conversation-read" : method === "PATCH" ? "conversation-metadata" : null;
     if (path.length === 4 && path[3] === "messages" && method === "POST") return "message";
+    if (path.length === 5 && path[3] === "messages" && path[4] === "receipt" && method === "POST") return "message-receipt";
     if (path.length === 4 && path[3] === "intent" && method === "POST") return "store-route";
     if (path.length === 4 && path[3] === "store-overview" && method === "POST") return "store-overview";
     if (path.length === 6 && path[3] === "proposals" && isAcquisitionUUID(path[4] ?? "") && path[5] === "confirm" && method === "POST") return "confirm";
@@ -697,6 +698,7 @@ export const aiResponseSchemas = {
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),
     "image-question-attachment": z.never(),
     "plain-reply-read":z.strictObject({plainReply:plainReplyVersion,state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),userMessageId:id,sourceSequence:z.number().int().positive(),assistantMessageId:z.union([id,z.literal("")])}),
+    "message-receipt":z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]).nullable()}),
     message: z.object({ plainReply:plainReplyVersion.optional(), state: z.enum(["READY_TO_DISPATCH", "COMPLETE", "FAILED_BEFORE_DISPATCH", "PLANNER_INVALID_OUTPUT", "PLANNER_UNKNOWN"]),
       userMessageId: id.optional(), sourceSequence: z.number().int().positive().optional(), assistantMessageId: z.string().optional(), proposalId: z.string().optional(), proposal: proposal.optional(),scopeUnavailable:z.boolean().optional(),
       failureFeedback: textFailureFeedback.optional(), estimatedUsage: estimatedUsage.optional() }),

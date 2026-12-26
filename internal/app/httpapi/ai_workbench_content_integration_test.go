@@ -928,6 +928,14 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 
 		a.config.Limits.Tokens = originalTokens
 		messageKey := uuid.NewString()
+		for range 2 {
+			require.JSONEq(t, `{"state":null}`, string(call("POST", messagePath+"/receipt", messageKey, message, 200)))
+		}
+		_, exists, err = app.store.ReplayCommand(actor, owner, created.Conversation.ID, messageKey, messageInput)
+		require.NoError(t, err)
+		require.False(t, exists, "receipt checks must not accept a new skill turn")
+		require.EqualValues(t, baseline+4, calls.Load())
+		require.Equal(t, textLedger, snapshotOwnedChannelPointLedger(t, f.owner))
 		// Simulate other requests taking all remaining owner connections as
 		// the provider returns, for longer than the terminal write deadline.
 		transport := app.plan.text.BaseTransport
@@ -973,6 +981,7 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 			require.Equal(t, "committed", reservation.State)
 		}
 		require.JSONEq(t, string(resultUnderLoad), string(call("POST", messagePath, messageKey, message, 200)))
+		require.JSONEq(t, `{"state":"COMPLETE"}`, string(call("POST", messagePath+"/receipt", messageKey, message, 200)))
 		require.EqualValues(t, baseline+5, calls.Load())
 		ownerPool.SetMaxOpenConns(2)
 		a.config.Limits.Tokens = originalFact.MaximumPromptTokens + 56

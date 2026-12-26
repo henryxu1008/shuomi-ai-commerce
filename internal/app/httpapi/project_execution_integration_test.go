@@ -918,7 +918,15 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			delete(unknownMessage, "recentProductHistory")
 			frozenWindow := readOffer()
 			unknownMessage["recentProductHistory"] = frozenWindow
+			require.JSONEq(t, `{"state":null}`, string(request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 200)))
+			require.Equal(t, beforeUnknown, calls.Load())
+			require.Equal(t, beforeRecentLedger, snapshotOwnedChannelPointLedger(t, owner))
 			request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted)
+			receipt := request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 200)
+			require.Contains(t, string(receipt), "PLANNER_UNKNOWN")
+			unknownMessage["recentProductHistory"] = oldWindow
+			request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 409)
+			unknownMessage["recentProductHistory"] = frozenWindow
 			require.Equal(t, beforeUnknown+1, calls.Load())
 			command, err := chat.store.GetCommand(actor, workbenchScope, unknownKey)
 			require.NoError(t, err)
@@ -1213,6 +1221,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, beforeRecent, calls.Load())
 		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
 		setFrozenStart(staged.WorkScope.HistoryStartSequence)
+		require.Contains(t, string(request("POST", originalMsg+"/receipt", originalMsgKey, 0, body, 200)), "READY_TO_DISPATCH")
+		require.Equal(t, beforeRecent, calls.Load())
+		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
 
 		failedPath := planSelling(originalLink, originalMsgKey, body)
 		frozenHistory, recentPlan, err := chat.store.HistoryForCommand(actor, workbenchScope, originalMsgKey)
@@ -1226,6 +1237,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, recentPlan.InputHash, planned.InputHash)
 		require.True(t, planned.UsageKnown)
 		require.Contains(t, string(request("GET", viewPath, "", 0, nil, 200)), "较早的回复")
+		require.Contains(t, string(request("POST", originalMsg+"/receipt", originalMsgKey, 0, body, 200)), "COMPLETE")
 		delete(body, "useRecentProjectHistory")
 		request("POST", originalMsg, originalMsgKey, 0, body, 409)
 		body["useRecentProjectHistory"] = true
