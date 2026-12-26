@@ -14,7 +14,10 @@ const id = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222";
 const guard = vi.hoisted(() => vi.fn(() => () => {}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
-  useWorkbenchContext: () => ({ registerOrganizationSwitchGuard: guard }),
+  useWorkbenchContext: () => ({
+    effectiveMemberId:"member-a", roles:["operator"], registerOrganizationSwitchGuard:guard,
+    permissions:["workbench.agent.use","local_agent.write","workbench.cockpit.stores.read","workbench.cockpit.advice.read"],
+  }),
 }));
 const scope = { userId: "actor", organizationId: "org" };
 const entry: CatalogEntry = {
@@ -342,6 +345,24 @@ async function loseStart() {
   expect(writes[2].key).toBe(writes[1].key);
   cleanup();
 }
+
+it("withholds a saved diagnosis goal while the pending start is being authorized", async () => {
+  await loseStart();
+  const preparation = localStorage.getItem(preparationKey);
+  const pending = localStorage.getItem(pendingKey);
+  const goal = JSON.parse(preparation!).input.goalSummary;
+  const base = fetch, delayed = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch",vi.fn((url,init)=>String(url).includes("/runs/") ? delayed.promise : base(url,init)));
+  show();
+  await waitFor(()=>expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/runs/"))).toBe(true));
+  await screen.findByRole("button",{name:"核实原请求"});
+  expect(document.body).not.toHaveTextContent(goal);
+  await act(async()=>delayed.resolve(Response.json({code:"PERMISSION_DENIED"},{status:403})));
+  await waitFor(()=>expect(screen.getByRole("button",{name:/重试原/})).toBeDisabled());
+  expect(document.body).not.toHaveTextContent(goal);
+  expect(localStorage.getItem(pendingKey)).toBe(pending);
+  expect(writes).toHaveLength(3);
+});
 
 it("rechecks the exact shop, period, facts and budget after reopening before retrying a lost paid start", async () => {
   await loseStart();

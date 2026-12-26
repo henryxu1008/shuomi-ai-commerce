@@ -15,7 +15,10 @@ const id = "11111111-1111-4111-8111-111111111111",
   other = "22222222-2222-4222-8222-222222222222";
 const guard = vi.hoisted(() => vi.fn(() => () => {}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({
-  useWorkbenchContext: () => ({ registerOrganizationSwitchGuard: guard }),
+  useWorkbenchContext: () => ({
+    effectiveMemberId:"member-a", roles:["operator"], registerOrganizationSwitchGuard:guard,
+    permissions:["workbench.agent.use","local_agent.write","workbench.collection.read"],
+  }),
 }));
 vi.mock("../pod/collection-picker", () => ({
   CollectionPicker: ({ onSelect, isEligible }: { onSelect: (i: unknown) => void; isEligible?: (i: unknown) => boolean }) => (
@@ -363,6 +366,24 @@ async function loseSelectionStart() {
   await waitFor(()=>expect(writes).toHaveLength(3));
   expect(writes[2].key).toBe(writes[1].key);
 }
+
+it("withholds a saved selection goal while the pending start is being authorized", async () => {
+  await loseSelectionStart();
+  cleanup();
+  const pending = localStorage.getItem(pendingKey);
+  const goal = JSON.parse(localStorage.getItem("product.selection.prepared:"+JSON.stringify([scope.userId,scope.organizationId]))!).input.goalSummary;
+  const base = fetch, delayed = Promise.withResolvers<Response>();
+  vi.stubGlobal("fetch",vi.fn((url,init)=>String(url).includes("/runs/") ? delayed.promise : base(url,init)));
+  show();
+  await waitFor(()=>expect(vi.mocked(fetch).mock.calls.some(([url])=>String(url).includes("/runs/"))).toBe(true));
+  await screen.findByRole("button",{name:"核实原请求"});
+  expect(document.body).not.toHaveTextContent(goal);
+  await act(async()=>delayed.resolve(Response.json({code:"PERMISSION_DENIED"},{status:403})));
+  await waitFor(()=>expect(screen.getByRole("button",{name:/重试原/})).toBeDisabled());
+  expect(document.body).not.toHaveTextContent(goal);
+  expect(localStorage.getItem(pendingKey)).toBe(pending);
+  expect(writes).toHaveLength(3);
+});
 
 it("prepares an exact original key and retains it through uncertain paid start", async () => {
   await loseSelectionStart();
