@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Layers3, SquarePen } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -147,19 +147,47 @@ export function ChatSkillTurn({scope,authorizationKey,conversation,turnKey,readO
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const action=useRef<AbortController|null>(null);
  useEffect(()=>()=>action.current?.abort(),[]);
- async function recover(){
-  if(action.current)return;const controller=new AbortController();action.current=controller;setBusy(true);setNotice("");
-  try{if(onRecover)await onRecover();else await requestAIWorkbench({route:"chat-turn-recover",method:"POST",scope,path:path+"/recover",signal:controller.signal});if(!controller.signal.aborted)await result.refetch();}
+ const description=useId();
+ const turn=result.isSuccess?result.data:undefined;
+ const job=turn?.authoring,skill=turn?.skill;
+ const unresolved=turn?.kind==="CREATE_TITLE_SKILL"&&(turn.state==="PROCESSING"||turn.state==="UNKNOWN");
+ const requirement=job?.requirement??turn?.requirement;
+ const canContinue=!readOnly&&turn?.kind==="CREATE_TITLE_SKILL"&&turn.state==="PROCESSING"&&skill&&requirement?.trim()&&
+  (!job||job.state==="READY"&&job.billing==="pending"&&!job.purpose);
+ async function recover(proceed:boolean){
+  if(action.current||result.isFetching||!unresolved||proceed&&!canContinue)return;
+  const controller=new AbortController();action.current=controller;setBusy(true);setNotice("");
+  try{
+   if(proceed){
+    if(onRecover)await onRecover();
+    else await requestAIWorkbench({route:"chat-turn-recover",method:"POST",scope,path:path+"/recover",signal:controller.signal});
+   }else if(!readOnly&&job&&(job.state==="UNKNOWN"||job.state==="READY"&&job.billing!=="pending")){
+    // The original draft owner can reconcile a late settlement without
+    // binding a child or dispatching a model. Never replay the composer here.
+    await requestAIWorkbench({route:"skill-authoring-recover-generation",method:"POST",scope,
+     path:`chat/conversations/${conversation}/skill-authoring/${job.generationKey??job.key}/recover-generation`,signal:controller.signal});
+   }
+   if(!controller.signal.aborted)await result.refetch();
+  }
   catch(error){if(!controller.signal.aborted)setNotice(authoringError(error));}
   finally{action.current=null;if(!controller.signal.aborted)setBusy(false);}
  }
- const job=result.data?.authoring,skill=result.data?.skill;
  return <div>
   {result.isFetching&&!result.data?<p role="status">正在读取技能草稿…</p>:null}
   {result.isError?<p role="status">暂时无法读取原请求。 <Button variant="outline" onClick={()=>void result.refetch()}>重新读取草稿</Button></p>:null}
   {notice&&<p role="status">{notice}</p>}
-  {result.data&&result.data.state!=="COMPLETE"?<p role="status">{result.data.state==="NOT_STARTED"?"本次尚未开始生成，请核对技能后重新提出需求。":result.data.state==="FAILED"?"本次未能生成草稿。":result.data.state==="UNKNOWN"?"生成结果暂时无法确认。":"正在生成技能草稿。"}</p>:null}
-  {!readOnly&&result.data&&["PROCESSING","UNKNOWN"].includes(result.data.state)?<Button variant="outline" disabled={busy} onClick={()=>void recover()}>{busy?"正在核实…":"核实原生成请求"}</Button>:null}
+  {turn&&turn.state!=="COMPLETE"&&!job?<p role="status">{turn.state==="NOT_STARTED"?"本次尚未开始生成，请核对技能后重新提出需求。":turn.state==="FAILED"?"本次未能生成草稿。":"生成结果暂时无法确认。"}</p>:null}
+  {unresolved&&<>
+   <div id={description}>
+    {requirement&&<p className="whitespace-pre-wrap wrap-anywhere">原需求：{requirement}</p>}
+    <p>核实只检查原请求，不会启动生成。</p>
+    {canContinue&&<p>继续时，如果原请求尚未开始且原授权和报价仍有效，将首次调用模型生成标题技能草稿。平台模型可能扣点，企业自有模型只记录用量。已开始的请求只核实原结果。</p>}
+   </div>
+   <div className={styles.draftHistory}>
+    <Button variant="outline" disabled={busy||result.isFetching} onClick={()=>void recover(false)}>核实原生成请求</Button>
+    {canContinue&&<Button variant="outline" aria-describedby={description} disabled={busy||result.isFetching} onClick={()=>void recover(true)}>继续原生成</Button>}
+   </div>
+  </>}
   {job?<ChatSkillAuthoring scope={scope} authorizationKey={authorizationKey} conversation={conversation} initialJob={job} readOnly={readOnly} onRevise={skill?.version===2?draft=>onRevise({skill,revision:{root:job.key,baseRevision:job.revision??job.key,snapshot:draft}}):undefined}/>:null}
  </div>;
 }

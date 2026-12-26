@@ -442,7 +442,12 @@ const authoringCatalog = z.strictObject({
   scripts: z.boolean().optional(),
 });
 
-const chatTurnResult=z.strictObject({state:z.enum(["PROCESSING","COMPLETE","FAILED","UNKNOWN","NOT_STARTED"]),kind:z.enum(["CREATE_TITLE_SKILL","STORE_OVERVIEW","PRODUCT_TASK","CLARIFY"]).optional(),skill:aiChatSkillReference.optional(),authoring:authoringJob.optional()}).refine(value=>value.state!=="COMPLETE" || value.kind!=="CREATE_TITLE_SKILL" || !!value.authoring?.draft);
+const chatTurnResult=z.strictObject({
+ state:z.enum(["PROCESSING","COMPLETE","FAILED","UNKNOWN","NOT_STARTED"]),
+ kind:z.enum(["CREATE_TITLE_SKILL","STORE_OVERVIEW","PRODUCT_TASK","CLARIFY"]).optional(),
+ skill:aiChatSkillReference.optional(),authoring:authoringJob.optional(),requirement:aiTitleMessageBody.shape.content.optional(),
+}).refine(value=>value.state!=="COMPLETE" || value.kind!=="CREATE_TITLE_SKILL" || !!value.authoring?.draft)
+ .refine(value=>value.requirement===undefined || value.kind==="CREATE_TITLE_SKILL" && value.state==="PROCESSING" && !!value.skill && !value.authoring);
 const projectPlanJob=z.strictObject({
  id,requirement:z.string().min(1).max(8192),state:z.enum(["PROCESSING","COMPLETE","NOT_SENT","INPUT_LIMIT","INVALID","UNKNOWN"]),draft:projectPlanDraft.optional(),
 }).refine(value=>(value.state==="COMPLETE")===Boolean(value.draft));

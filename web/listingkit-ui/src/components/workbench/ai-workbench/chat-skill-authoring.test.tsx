@@ -5,7 +5,78 @@ import {ChatSkillAuthoring,ChatSkillTurn,GeneralSkillAuthoring} from "./chat-ski
 import {requestAIWorkbench} from "@/lib/api/ai-workbench";
 import type {AISkillAuthoringJob} from "@/lib/contracts/ai-workbench";
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:vi.fn().mockResolvedValue({valid:true})}));
-afterEach(cleanup);
+afterEach(()=>{
+ cleanup();
+ // A debounced validation may fire in the next editor even when the
+ // preceding recovery fixture replaced and reset its own requests.
+ vi.mocked(requestAIWorkbench).mockReset().mockResolvedValue({valid:true});
+});
+const titleChat="71800231-9982-4f11-8123-45951e48dd04",titleTurn="6ce6627e-b82c-4a3a-8fac-63d9e6bbca58",titleChild="11111111-1111-4111-8111-111111111111";
+const titlePath="chat/conversations/"+titleChat+"/turns/"+titleTurn;
+const titleScope={userId:"user",organizationId:"org"};
+const skill={version:2 as const,digest:"a".repeat(64)};
+const requirement="使用核实过的品牌和型号";
+const titleJob:AISkillAuthoringJob={key:titleChild,generationKey:titleChild,state:"READY",billing:"pending",requirement,draft:null,savePending:false,savedSkillId:null};
+function titleCard(readOnly=false,onRecover?:()=>Promise<void>,client=new QueryClient()){
+ return <QueryClientProvider client={client}><ChatSkillTurn scope={titleScope} authorizationKey="member" conversation={titleChat}
+  turnKey={titleTurn} readOnly={readOnly} onRevise={vi.fn()} onRecover={onRecover}/></QueryClientProvider>;
+}
+
+it.each(["unbound","bound","composer"])("checks the %s title turn without starting a model and explicitly continues only the displayed turn",async scenario=>{
+ const request=vi.mocked(requestAIWorkbench).mockReset();
+ const onRecover=scenario==="composer"?vi.fn(async()=>{}):undefined;
+ const turn={state:"PROCESSING" as const,kind:"CREATE_TITLE_SKILL" as const,skill,...(scenario==="unbound"?{requirement}:{authoring:titleJob})};
+ request.mockResolvedValue(turn);
+ render(titleCard(false,onRecover));
+ fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+ await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+ for(const [args] of request.mock.calls)expect(args).toMatchObject({method:"GET",route:"chat-turn-read",path:titlePath,scope:titleScope});
+ if(onRecover)expect(onRecover).not.toHaveBeenCalled();
+ const resume=screen.getByRole("button",{name:"继续原生成"});
+ await waitFor(()=>expect(resume).toBeEnabled());
+ expect(resume).toHaveAccessibleDescription(/使用核实过的品牌和型号.*首次.*点.*已开始/);
+ await act(async()=>{fireEvent.click(resume);fireEvent.click(resume);});
+ const writes=request.mock.calls.filter(([v])=>v.method==="POST");
+ if(onRecover){
+  expect(onRecover).toHaveBeenCalledOnce();
+  expect(writes).toHaveLength(0);
+ }else{
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toMatchObject({route:"chat-turn-recover",path:titlePath+"/recover",scope:titleScope});
+  expect(writes[0][0]).not.toHaveProperty("body");
+ }
+});
+
+it.each(["UNKNOWN","NOT_STARTED","FAILED","revoked","stale","no-authority","usage_only","committed"])("does not offer to start generation for a %s title request",async reason=>{
+ const request=vi.mocked(requestAIWorkbench).mockReset();
+ const state=reason==="UNKNOWN"||reason==="NOT_STARTED"||reason==="FAILED"?reason:"PROCESSING";
+ const authoring:AISkillAuthoringJob={...titleJob,state:state==="UNKNOWN"||state==="FAILED"?state:"READY",billing:reason==="usage_only"||reason==="committed"?reason:"pending"};
+ const turn={state,kind:"CREATE_TITLE_SKILL",skill,...(reason==="no-authority"||state==="NOT_STARTED"?{}:{authoring})} as const;
+ request.mockResolvedValue(turn);
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const page=render(titleCard(false,undefined,client));
+ await waitFor(()=>expect(client.getQueryState(["chat-turn","user","org","member",titleChat,titleTurn])?.status).toBe("success"));
+ if(reason==="revoked"||reason==="stale"){
+  await screen.findByRole("button",{name:"继续原生成"});
+  if(reason==="revoked")page.rerender(titleCard(true,undefined,client));
+  else{
+   request.mockRejectedValueOnce(new Error("forbidden"));
+   fireEvent.click(screen.getByRole("button",{name:"核实原生成请求"}));
+   await screen.findByRole("button",{name:"重新读取草稿"});
+  }
+ }
+ expect(screen.queryByRole("button",{name:"继续原生成"})).toBeNull();
+ expect(request.mock.calls.filter(([args])=>args.method==="POST")).toHaveLength(0);
+ if(reason==="UNKNOWN"||reason==="usage_only"||reason==="committed"){
+  await act(async()=>fireEvent.click(screen.getByRole("button",{name:"核实原生成请求"})));
+  const writes=request.mock.calls.filter(([args])=>args.method==="POST");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0]).toMatchObject({scope:titleScope,route:"skill-authoring-recover-generation",
+   path:"chat/conversations/"+titleChat+"/skill-authoring/"+titleChild+"/recover-generation"});
+  expect(writes[0][0]).not.toHaveProperty("body");
+ }
+});
+
 it("recovers the ninth general draft by its original key without starting generation", async () => {
   const conversation = "71800231-9982-4f11-8123-45951e48dd04";
   const key = "6ce6627e-b82c-4a3a-8fac-63d9e6bbca58";
@@ -41,6 +112,9 @@ it("preserves an edited draft when an older history read changes revision during
  const tree=(current:AISkillAuthoringJob)=><QueryClientProvider client={client}><ChatSkillAuthoring scope={scope} authorizationKey="member" conversation={key} initialJob={current}/></QueryClientProvider>;
  const view=render(tree(job));
  fireEvent.change(screen.getByLabelText("正文"),{target:{value:"保留我的人工编辑"}});
+ await waitFor(()=>expect(requestAIWorkbench).toHaveBeenCalledWith(expect.objectContaining({
+  route:"skill-authoring-validate",body:expect.objectContaining({instructions:"保留我的人工编辑"}),
+ })));
  view.rerender(tree({...job,revision,generationKey:revision,draft:{...job.draft!,instructions:"新回复"}}));
  await waitFor(()=>expect(screen.getByLabelText("正文")).toHaveValue("保留我的人工编辑"));
  expect(screen.getByRole("button",{name:"保存到我的技能"})).toBeDisabled();

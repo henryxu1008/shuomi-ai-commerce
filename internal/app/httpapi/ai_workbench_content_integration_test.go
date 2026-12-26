@@ -1129,6 +1129,34 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Contains(t, string(explicit.Authoring), "fixture-title")
 		require.Empty(t, manual.Route.InvocationID)
 		require.Equal(t, baselineCalls+5, calls.Load(), "explicit selection uses the sole authorized call")
+		// Interrupt once before binding and again before the first dispatch.
+		// Reading either state must leave the original authorization untouched.
+		interrupted := aiworkbench.ChatTurnInput{Content: "标题只使用核实过的颜色", Skill: automatic.Skill}
+		pendingKey := uuid.NewString()
+		pendingTurn, err := (workbenchChatTurnRoutes{app: app}).Submit(actor, owner, created.Conversation.ID, pendingKey, identity.EffectiveMemberID, interrupted)
+		require.NoError(t, err)
+		require.Equal(t, "PENDING", pendingTurn.ToolState)
+		originalPath := path + "/" + pendingKey
+		var unbound map[string]any
+		require.NoError(t, json.Unmarshal(call("GET", originalPath, "", nil, 200), &unbound))
+		require.Equal(t, interrupted.Content, unbound["requirement"])
+		require.NotContains(t, unbound, "authoring")
+		boundTurn, err := (workbenchChatTurnSkills{app: app}).Bind(actor, pendingTurn)
+		require.NoError(t, err)
+		require.Equal(t, "BOUND", boundTurn.ToolState)
+		var bound aiworkbench.ChatTurnResult
+		require.NoError(t, json.Unmarshal(call("GET", originalPath, "", nil, 200), &bound))
+		require.Equal(t, "PROCESSING", bound.State)
+		require.Contains(t, string(bound.Authoring), boundTurn.ToolKey)
+		require.Equal(t, baselineCalls+5, calls.Load(), "GET cannot start the model")
+		for range 2 {
+			var recovered aiworkbench.ChatTurnResult
+			require.NoError(t, json.Unmarshal(call("POST", originalPath+"/recover", "", nil, 200), &recovered))
+			require.Equal(t, "COMPLETE", recovered.State)
+			require.Contains(t, string(recovered.Authoring), boundTurn.ToolKey)
+			require.Contains(t, string(recovered.Authoring), interrupted.Content)
+			require.Equal(t, baselineCalls+6, calls.Load(), "only the unclaimed original child can run")
+		}
 		if ownedRuntime {
 			require.Zero(t, child.MaximumPoints)
 			require.Equal(t, ledgerBefore, snapshotOwnedChannelPointLedger(t, f.owner))
