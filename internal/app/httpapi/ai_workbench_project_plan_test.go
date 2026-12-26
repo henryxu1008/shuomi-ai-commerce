@@ -24,6 +24,7 @@ func TestProjectPlanHTTPServerUsesBoundedModelWriteDeadline(t *testing.T) {
 		{http.MethodPost, chat + "/messages/check", false},
 		{http.MethodPost, chat + "/messages/", false},
 		{http.MethodPost, workbenchChatBase + "/invalid/messages", false},
+		{http.MethodPost, workbenchChatBase + "/11111111-1111-4111-1111-111111111111/messages", false},
 		{http.MethodPost, base, true},
 		{http.MethodGet, base, false},
 		{http.MethodGet, base + "/22222222-2222-4222-8222-222222222222", false},

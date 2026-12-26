@@ -996,7 +996,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 					current, err = e.admitted(active, input, quote)
 					return err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
 				}, baseTransport, quote.EffectiveBudget.BillableInputTokens, func() { countAttempted = true })
-				if reason == "" && countCtx.Err() != nil {
+				if reason == "" && !dispatchContextActive(countCtx) {
 					reason = "input-count-unknown"
 				}
 				if reason != "" {
