@@ -62,7 +62,14 @@ async function submit(action: "create" | "team-copy" | "copy", actor = scope, co
 it.each(["create", "copy", "team-copy"] as const)("retains the original %s through a denied recheck and navigation without saving text", async action => {
   const { writes } = service([503,"OUTCOME_UNKNOWN"],[403,"SKILL_FORBIDDEN"],[503,"SKILL_UNAVAILABLE"]);
   const first = await submit(action);
-  fireEvent.click(await screen.findByRole("button", { name: "核实原操作" }));
+  const retry = await screen.findByRole("button", { name: "核实原操作" });
+  if (action !== "create") {
+    expect(retry.parentElement).toHaveTextContent("复制");
+    expect(retry.parentElement).toHaveTextContent(action === "copy" ? "本人" : scope.organizationId);
+    expect(retry.parentElement).toHaveTextContent("v1");
+    expect(retry.parentElement).toHaveTextContent(id);
+  }
+  fireEvent.click(retry);
   await screen.findByText(/当前身份无权操作/);
   expect(button("核实原操作")).toBeEnabled();
   first.unmount();
@@ -113,7 +120,10 @@ it("retains the exact key when a recheck requires login, and isolates a change t
   const first = await submit("create");
   fireEvent.click(await screen.findByRole("button", { name: "核实原操作" }));
   await screen.findByText(/重新登录/);
-  expect(button("核实原操作")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "核实原操作" })).toBeNull();
+  fireEvent.click(button("重新读取技能权限"));
+  expect(await screen.findByRole("button", { name: "核实原操作" })).toBeEnabled();
+  expect(writes).toHaveLength(2);
   first.unmount();
   const different = render(<SkillManager scope={scope} home="personal" presentation="page"/>);
   await screen.findByText(/有新建或复制操作待核实/);
