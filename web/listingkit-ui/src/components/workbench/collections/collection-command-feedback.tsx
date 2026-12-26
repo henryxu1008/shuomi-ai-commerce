@@ -18,7 +18,11 @@ function describe(command:CollectionCommand){
   }
 }
 
-export function CollectionCommandFeedback({state,canRetry=true,checkingBlocked=false,matchingProduct=false}:{state:ReturnType<typeof useCollectionCommand>;canRetry?:boolean;checkingBlocked?:boolean;matchingProduct?:boolean}){
+export function CollectionCommandError({error}:{error:string|null}){
+  return error&&error!=="OUTCOME_UNKNOWN"?<p role="alert" className="mb-4 text-sm text-destructive">{collectionFailureText[error]??"暂时无法完成请求，请刷新或核实原操作。"}</p>:null;
+}
+
+export function CollectionCommandFeedback({state,canRetry=true,checkingBlocked=false,matchingProduct=false,showError=true}:{showError?:boolean;state:ReturnType<typeof useCollectionCommand>;canRetry?:boolean;checkingBlocked?:boolean;matchingProduct?:boolean}){
   const {pending,foreign,error}=state;
   const command=pending?.command;
   const product=!matchingProduct&&(command?.action==="create_product"||command?.action==="revise_product")?command:null;
@@ -41,6 +45,6 @@ export function CollectionCommandFeedback({state,canRetry=true,checkingBlocked=f
         </div>
       </>}
     </Card>:null}
-    {error&&error!=="OUTCOME_UNKNOWN"?<p role="alert" className="mb-4 text-sm text-destructive">{collectionFailureText[error]??"暂时无法完成请求，请刷新或核实原操作。"}</p>:null}
+    {showError&&<CollectionCommandError error={error}/>}
   </>;
 }
