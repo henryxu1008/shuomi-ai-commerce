@@ -5,7 +5,7 @@ import {initialListingDraft} from "./draft-fields";
 import {SupplyAPIError} from "@/lib/api/supply-chain";
 const f=vi.hoisted(()=>({record:vi.fn(),rules:vi.fn(),prepare:vi.fn(),start:vi.fn(),read:vi.fn(),resume:vi.fn(),adopt:vi.fn(),adoption:vi.fn(),mode:"default",authority:"ready",params:new URLSearchParams(),guards:[] as Array<()=>boolean>}));
 const id="550e8400-e29b-41d4-a716-446655440000",key="550e8400-e29b-41d4-a716-446655440001";
-const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"org",name:"测试企业"},permissions:["workbench.agent.use","local_agent.write","workbench.supply.read"],isLoading:false,isSwitching:false,error:null,blockingError:null,selectionRequired:false,registerOrganizationSwitchGuard:(check:()=>boolean)=>{f.guards.push(check);return()=>{f.guards=f.guards.filter(v=>v!==check)}}}));
+const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"org",name:"测试企业"},roles:["admin"],permissions:["workbench.agent.use","local_agent.write","workbench.supply.read"],isLoading:false,isSwitching:false,error:null,blockingError:null,selectionRequired:false,registerOrganizationSwitchGuard:(check:()=>boolean)=>{f.guards.push(check);return()=>{f.guards=f.guards.filter(v=>v!==check)}}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
 vi.mock("next/navigation",()=>({useSearchParams:()=>f.params}));
 vi.mock("next/link",()=>({default:({href,children}:React.ComponentProps<"a">)=><a href={href}>{children}</a>}));
@@ -25,6 +25,13 @@ const base={id,targetId:id,revision:1,effectiveVersion:"1",input:{sourceId:id,st
 const ref={Kind:"agent-configuration-v1",ID:key,Digest:"a".repeat(64)},modeRef={Kind:"agent-execution-mode-v1",ID:key,Digest:"b".repeat(64)};
 function run(requestKey=key){return {runId:key,requestKey,recordId:id,phase:"human_review_required",revision:"2",configurationSnapshotRef:ref,modeSnapshotRef:modeRef,executionMode:f.mode,modeRevision:"1",before:base.input,after:{...base.input,draft:{...draft,product:{...draft.product,brand_code:"fixture-brand"}}},proposal:{brandCode:"fixture-brand",evidenceIds:["observed"]},candidateHash:"c".repeat(64),unresolved:["类目待补齐"],canRequestAdoption:f.mode!=="read_only",steps:[],tokens:30,estimatedCostMicros:20,currency:"CNY",usageStatus:"observed"}}
 beforeEach(()=>{
+ localStorage.clear();
+ f.read.mockReset();
+ f.prepare.mockReset();
+ f.start.mockReset();
+ Object.defineProperty(navigator,"locks",{configurable:true,value:{
+  request:async(_name:string,_options:LockOptions,callback:LockGrantedCallback<unknown>)=>callback({} as Lock),
+ }});
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json({items:[],nextCursor:""})));
  f.mode="default";f.authority="ready";f.params=new URLSearchParams();f.guards=[];vi.clearAllMocks();window.history.replaceState(null,"",`/workbench/listing/materials/${id}`);
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
@@ -33,7 +40,7 @@ beforeEach(()=>{
  f.prepare.mockImplementation(async(_scope,_record,input)=>({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null}));
  f.start.mockImplementation(async(_scope,_record,requestKey)=>run(requestKey));f.read.mockResolvedValue(run());
 });
-afterEach(()=>{cleanup();vi.unstubAllGlobals();context.effectiveOrganization.id="org"});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();context.effectiveOrganization.id="org";localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 
 const templatesPath="/api/workbench/agents/listing.materials.agent/templates?lifecycle=ACTIVE&pageSize=100";
 function templateItem(n:number,version="7"){
@@ -109,8 +116,13 @@ it("drops the old cursor and ignores a late page when the organization changes",
  expect(screen.queryByRole("option",{name:"上架模板 2 · v7"})).toBeNull();
  expect(screen.getByLabelText("本次模板")).toHaveDisplayValue("本次不使用模板");
 });
+async function readyStartButton(){
+ const button=await screen.findByRole("button",{name:"准备平台资料"});
+ await waitFor(()=>expect(button).toBeEnabled());
+ return button;
+}
 async function generate(){
- fireEvent.click(await screen.findByRole("button",{name:"准备平台资料"}));
+ fireEvent.click(await readyStartButton());
  await screen.findByRole("heading",{name:"确认准备平台资料"});
  await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"确认生成建议"}))});
 }
@@ -136,6 +148,199 @@ it("keeps a lost start's exact UUID/configuration and blocks enterprise switch u
  const original=f.start.mock.calls[0][2],stored=JSON.parse(new URL(window.location.href).searchParams.get("materials_intent")!);
  expect(stored.key).toBe(original);expect(stored.prepared.configurationSnapshotRef).toEqual(ref);expect(f.guards.some(g=>!g())).toBe(true);
  f.read.mockResolvedValue(run(original));fireEvent.click(screen.getByRole("button",{name:"核对原运行"}));await screen.findByText("建议差异 · 尚未保存");expect(f.start).toHaveBeenCalledTimes(1);expect(f.read.mock.calls[0][2]).toBe(original);await waitFor(()=>expect(f.guards.every(g=>g())).toBe(true));
+});
+function normalEntry(category=false){
+ window.history.replaceState(null,"",`/workbench/listing/materials/${id}${category?"?purpose=category-rules":""}`);
+ f.params=new URLSearchParams(window.location.search);
+ return render(<MaterialsPage recordId={id}/>);
+}
+async function loseStart(category=false){
+ f.start.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ const page=normalEntry(category);
+ if(category){
+  f.prepare.mockImplementation(async(_scope,_record,input)=>({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null,purpose:"category-rules",candidateCategoryId:input.candidateCategoryId}));
+  await screen.findByRole("option",{name:"候选类目"});
+  fireEvent.change(screen.getByLabelText("候选类目"),{target:{value:"123"}});
+  fireEvent.click(screen.getByRole("button",{name:"查询候选类目规则"}));
+  fireEvent.click(await screen.findByRole("button",{name:"确认查询并解释"}));
+ }else await generate();
+ await screen.findByRole("alert");
+ const first=f.start.mock.calls[0];
+ page.unmount();
+ return first;
+}
+it.each([false,true])("recovers the exact lost start from the editor's plain link, candidate query=%s",async category=>{
+ const first=await loseStart(category);
+ f.read.mockResolvedValue(category?queryRun(first[2]):run(first[2]));
+ const page=normalEntry(category);
+ await screen.findByText(category?"先核对该类目的基础填写模板。":"建议差异 · 尚未保存");
+ expect(f.read).toHaveBeenCalledExactlyOnceWith(first[0],id,first[2],expect.anything());
+ expect(f.rules).toHaveBeenCalledTimes(category?1:0);
+ expect(f.prepare).toHaveBeenCalledTimes(1);
+ expect(f.start).toHaveBeenCalledTimes(1);
+ expect(screen.queryByLabelText("本次用途")).toBeNull();
+ expect(new URL(window.location.href).searchParams.get("agent_key")).toBe(first[2]);
+ page.unmount();
+ normalEntry(category);
+ await screen.findByLabelText("本次用途");
+ expect(f.read).toHaveBeenCalledTimes(1);
+});
+it("only retries an unclaimed request explicitly, after verifying the run, with the frozen selection",async()=>{
+ const first=await loseStart(true);
+ f.read.mockRejectedValueOnce(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503)).mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ normalEntry(true);
+ await screen.findByText(/依赖尚未就绪/);
+ expect(screen.queryByRole("button",{name:"重试原确认与请求"})).toBeNull();
+ expect(f.guards.some(g=>!g())).toBe(true);
+ fireEvent.click(screen.getByRole("button",{name:"核对原运行"}));
+ const retry=await screen.findByRole("button",{name:"重试原确认与请求"});
+ expect(screen.getByText(/候选类目.*123/)).toBeVisible();
+ expect(f.start).toHaveBeenCalledTimes(1);
+ f.start.mockResolvedValueOnce(queryRun(first[2]));
+ fireEvent.click(retry);
+ await screen.findByText("先核对该类目的基础填写模板。");
+ expect(f.prepare.mock.calls.at(-1)?.slice(0,3)).toEqual(f.prepare.mock.calls[0].slice(0,3));
+ expect(f.start).toHaveBeenCalledTimes(2);
+ expect(f.start.mock.calls[1].slice(0,4)).toEqual(first.slice(0,4));
+});
+it("retains the command before prepare, even if the original tab closes before the response",async()=>{
+ let finish!:()=>void;
+ f.prepare.mockImplementationOnce((_scope,_record,input)=>new Promise(resolve=>{
+  finish=()=>resolve({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null});
+ }));
+ const page=normalEntry();await generate();
+ const request=f.prepare.mock.calls[0][2];
+ page.unmount();
+ f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ normalEntry();
+ const retry=await screen.findByRole("button",{name:"重试原确认与请求"});
+ await act(async()=>finish());
+ expect(f.read.mock.calls[0][2]).toBe(request.requestKey);
+ expect(f.start).not.toHaveBeenCalled();
+ fireEvent.click(retry);await screen.findByText("建议差异 · 尚未保存");
+ expect(f.prepare.mock.calls[1][2]).toEqual(request);
+ expect(f.start).toHaveBeenCalledOnce();
+ expect(f.start.mock.calls[0][2]).toBe(request.requestKey);
+});
+it.each(["running","unknown_reserved"])("retains %s through a second ordinary entry and keeps scopes isolated",async status=>{
+ const first=await loseStart();
+ context.effectiveOrganization.id="other";
+ const foreign=normalEntry();await screen.findByLabelText("本次用途");foreign.unmount();
+ context.effectiveOrganization.id="org";
+ const otherPurpose=normalEntry(true);await screen.findByLabelText("本次用途");otherPurpose.unmount();
+ expect(f.read).not.toHaveBeenCalled();
+ f.read.mockResolvedValue({...run(first[2]),phase:status==="running"?"running":"stopped",usageStatus:status==="running"?"observed":status,canRequestAdoption:false});
+ for(let i=0;i<2;i++){
+  const page=normalEntry();
+  await screen.findByText(status==="running"?/执行中，先核对/:/用量待核实/);
+  expect(f.read.mock.calls[i][2]).toBe(first[2]);
+  expect(f.guards.some(g=>!g())).toBe(true);
+  page.unmount();
+ }
+ expect(f.start).toHaveBeenCalledTimes(1);
+});
+it.each(["lock","storage","busy"])("does not send a new request when retaining it is unsafe (%s)",async reason=>{
+ if(reason==="lock")Reflect.deleteProperty(navigator,"locks");
+ if(reason==="busy")vi.spyOn(navigator.locks,"request").mockImplementationOnce(async(_key,_opts,action)=>action(null));
+ const storage=reason==="storage"?vi.spyOn(Storage.prototype,"setItem").mockImplementationOnce(()=>{throw new Error("quota")}):undefined;
+ try{
+  normalEntry();await generate();
+  expect(f.prepare).not.toHaveBeenCalled();expect(f.start).not.toHaveBeenCalled();
+  await screen.findByRole("alert");
+ }finally{storage?.mockRestore()}
+});
+it("closes an older confirmation on another tab's storage event and protects a newer command from a late receipt",async()=>{
+ const first=await loseStart();
+ const slot=localStorage.key(0)!;
+ const saved=localStorage.getItem(slot)!;
+ localStorage.removeItem(slot);
+ let resolve!:(v:unknown)=>void;
+ f.read.mockImplementationOnce(()=>new Promise(done=>{resolve=done}));
+ normalEntry();
+ fireEvent.click(await readyStartButton());
+ await screen.findByRole("dialog");
+ function replaceInOtherTab(value:string){
+  localStorage.setItem(slot,value);
+  act(()=>{window.dispatchEvent(new StorageEvent("storage",{key:slot,newValue:value}))});
+ }
+ replaceInOtherTab(saved);
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(f.read.mock.calls[0][2]).toBe(first[2]);
+ const newer=saved.replaceAll(first[2],key);
+ replaceInOtherTab(newer);
+ await act(async()=>resolve(run(first[2])));
+ await screen.findByText("建议差异 · 尚未保存");
+ expect(localStorage.getItem(slot)).toBe(newer);
+ expect(f.start).toHaveBeenCalledTimes(1);
+});
+it("does not start with a stale marker after awaiting preparation",async()=>{
+ let resolve!:()=>void;
+ f.prepare.mockImplementationOnce((_scope,_record,input)=>new Promise(done=>{
+  resolve=()=>done({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null});
+ }));
+ normalEntry();await generate();
+ const slot=localStorage.key(0)!;
+ const newer=localStorage.getItem(slot)!.replaceAll(f.prepare.mock.calls[0][2].requestKey,key);
+ localStorage.setItem(slot,newer);
+ await act(async()=>resolve());
+ await screen.findByRole("alert");
+ expect(f.start).not.toHaveBeenCalled();
+ expect(localStorage.getItem(slot)).toBe(newer);
+});
+it("never reopens a write after login as a read-only member with an unclaimed marker",async()=>{
+ await loseStart();
+ f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ const original=context.permissions;
+ context.permissions=original.filter(p=>p!=="local_agent.write");
+ try{
+  normalEntry();await screen.findByText(/原结果尚未找到/);
+  expect(screen.queryByRole("button",{name:"重试原确认与请求"})).toBeNull();
+  expect(screen.getByRole("button",{name:"核对原运行"})).toBeEnabled();
+  expect(f.start).toHaveBeenCalledOnce();
+ }finally{context.permissions=original}
+});
+it("cancels a deferred first confirmation if another tab already supplied its result",async()=>{
+ let grant!:()=>void;
+ vi.spyOn(navigator.locks,"request").mockImplementationOnce(async(_key,_opts,action)=>new Promise(done=>{
+  grant=()=>done(action({} as Lock));
+ }));
+ normalEntry();await generate();
+ const slot='resource.pending:'+JSON.stringify(["actor","org","listing-materials-start",id,"materials-edit"]);
+ const saved=JSON.stringify({recordId:id,userId:"actor",organizationId:"org",key,prepare:{requestKey:key,expectedModeRevision:"1"}});
+ localStorage.setItem(slot,saved);
+ act(()=>{window.dispatchEvent(new StorageEvent("storage",{key:slot,newValue:saved}))});
+ await screen.findByText("建议差异 · 尚未保存");
+ expect(localStorage.getItem(slot)).toBeNull();
+ await act(async()=>grant());
+ expect(f.prepare).not.toHaveBeenCalled();
+ expect(f.start).not.toHaveBeenCalled();
+});
+it("releases a confirmed pre-claim rejection",async()=>{
+ const first=await loseStart();
+ f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ f.start.mockRejectedValueOnce(new SupplyAPIError("TEMPLATE_ARCHIVED",409));
+ const page=normalEntry();
+ fireEvent.click(await screen.findByRole("button",{name:"重试原确认与请求"}));
+ await screen.findByText(/原模板已归档/);
+ expect(f.start.mock.calls[1][2]).toBe(first[2]);
+ page.unmount();
+ normalEntry();
+ await readyStartButton();
+ expect(f.read).toHaveBeenCalledTimes(1);
+});
+it.each(["configurationSnapshotRef","modeSnapshotRef"] as const)("rejects a read with a different prepared %s and preserves the original command",async field=>{
+ f.start.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ const page=normalEntry();await generate();await screen.findByRole("alert");
+ const original=run(f.start.mock.calls[0][2]);
+ f.read.mockResolvedValueOnce({...original,[field]:{...original[field],Digest:"f".repeat(64)}}).mockResolvedValueOnce(original);
+ fireEvent.click(screen.getByRole("button",{name:"核对原运行"}));
+ await screen.findByRole("alert");
+ expect(screen.queryByText("建议差异 · 尚未保存")).toBeNull();
+ expect(f.guards.some(g=>!g())).toBe(true);
+ page.unmount();normalEntry();
+ await screen.findByText("建议差异 · 尚未保存");
+ expect(f.read.mock.calls.map(a=>a[2])).toEqual([original.requestKey,original.requestKey]);
+ expect(f.start).toHaveBeenCalledOnce();
 });
 it("replays a lost unclaimed Start with its original prepared reference after NOT_FOUND",async()=>{
  f.start.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));

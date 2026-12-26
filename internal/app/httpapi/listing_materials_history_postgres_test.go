@@ -41,6 +41,9 @@ func testMaterialsV1ReadOnlyHTTP(t *testing.T, value string, parent *productAgen
 	mode.Digest = collection.Digest(mode)
 	require.NoError(t, db.Table("agent_configuration.execution_mode_snapshots").Where("id=?", mode.ID).Updates(map[string]any{"definition_version": version, "payload": modeRaw, "digest": mode.Digest}).Error)
 	snapshot.AgentVersion = version
+	// v1–v3 predate the unified ADK executor. A copied v4 runtime marker
+	// would make the historical snapshot internally inconsistent.
+	snapshot.Request.RuntimeVersion = ""
 	snapshot.Request.PolicyVersion, snapshot.Request.PromptVersion = policy, prompt
 	snapshot.ExecutionModelProfile.PromptVersion = snapshot.Request.PromptVersion
 	snapshot.ExecutionModelProfile.OutputSchemaVersion = "listing-materials-action-v1"

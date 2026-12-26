@@ -3,7 +3,7 @@ import {readBoundedStrictJSON} from "./strict-json-response";
 import {SupplyAPIError,type SupplyScope} from "./supply-chain";
 import {collectionID} from "../contracts/product-collection";
 import {materialsRunSchema,materialsAdoptionSchema} from "../contracts/supply-chain";
-import {materialsPrepareSchema,materialsPreparedSchema,materialsStartSchema,materialsResumeSchema,materialsAdoptSchema} from "../contracts/listing-materials";
+import {materialsPrepareSchema,materialsPreparedSchema,materialsStartSchema,materialsResumeSchema,materialsAdoptSchema,matchesMaterialsRefs} from "../contracts/listing-materials";
 
 export type MaterialsPrepared=z.infer<typeof materialsPreparedSchema>;
 export type MaterialsPrepare=z.infer<typeof materialsPrepareSchema>;
@@ -32,7 +32,7 @@ export async function prepareMaterials(scope:SupplyScope,recordId:string,input:M
 export async function startMaterials(scope:SupplyScope,recordId:string,key:string,prepared:MaterialsPrepared,signal:AbortSignal){
  if(prepared.recordId!==recordId||prepared.requestKey!==key)throw new SupplyAPIError("INVALID_REQUEST",400);
  const result=exactRun(await send(scope,recordId,"/runs",materialsRunSchema,signal,materialsStartSchema.parse({configurationSnapshotRef:prepared.configurationSnapshotRef}),key),recordId,key);
- if(JSON.stringify(result.configurationSnapshotRef)!==JSON.stringify(prepared.configurationSnapshotRef)||JSON.stringify(result.modeSnapshotRef)!==JSON.stringify(prepared.modeSnapshotRef))throw new SupplyAPIError("OUTCOME_UNKNOWN",502); if((result.purpose==="category-rules")!==(prepared.purpose==="category-rules")||result.candidateCategoryId!==prepared.candidateCategoryId)throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
+ if(!matchesMaterialsRefs(result,prepared)||(result.purpose==="category-rules")!==(prepared.purpose==="category-rules")||result.candidateCategoryId!==prepared.candidateCategoryId)throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
  return result;
 }
 export async function readMaterials(scope:SupplyScope,recordId:string,key:string,signal:AbortSignal){return exactRun(await send(scope,recordId,`/runs/${collectionID.parse(key)}`,materialsRunSchema,signal),recordId,key)}
