@@ -39,7 +39,7 @@ func TestIssue36TrialRouteAdmission(t *testing.T) {
 		base = append(base, httproute.Descriptor{Method: route.Method, Path: route.Path})
 	}
 	trial := trialRouteDescriptors()
-	require.Len(t, trial, 7)
+	require.Len(t, trial, 9) // Six Review routes (including both receipts) and three Listing routes.
 	all := append(append([]httproute.Descriptor(nil), base...), trial...)
 	validate := func(routes []httproute.Descriptor, enabled bool) error {
 		return validateCurrentApplicationRoutesInternal(routes, false, false, false, false, false, false, false, currentApplicationOptionalRoutes{LocalTrial: enabled})
