@@ -15,17 +15,18 @@ import {categoryLeaves} from "./draft-fields";
 import {CandidateRulesPanel} from "./candidate-rules-panel";
 import {prepareMaterials,startMaterials,readMaterials,resumeMaterials,adoptMaterials,readMaterialsAdoption} from "@/lib/api/listing-materials";
 import type {MaterialsRun,SupplyTarget} from "@/lib/contracts/supply-chain";
-import {matchesMaterialsRefs} from "@/lib/contracts/listing-materials";
+import {matchesMaterialsRefs,materialsResumeSchema} from "@/lib/contracts/listing-materials";
 import {collectionID} from "@/lib/contracts/product-collection";
 import {materialsTemplatesPageSchema,type AgentTemplate} from "@/lib/contracts/agent-configuration";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {useConfigurationRead,configurationError} from "../agents/agent-configuration-hooks";
 import {listingMaterialsAgentId,useListingMaterialsAccess} from "./listing-materials-access";
-import {useMaterialsStart,sameMaterialsStart,readMaterialsIntent,storeMaterialsIntent,readMaterialsMutation,storeMaterialsMutation,type MaterialsIntent,type MaterialsMutation} from "./materials-intent";
+import {useMaterialsPending,sameMaterialsStart,readMaterialsIntent,storeMaterialsIntent,readMaterialsMutation,storeMaterialsMutation,
+ matchesResumeRun,resumeMarker,sameResume,storeResumeLocation,type ResumeMarker,type MaterialsIntent,type MaterialsMutation} from "./materials-intent";
 import styles from "../task-center/title-review.module.css";
 
-const failureText:Record<string,string>={REQUEST_NOT_RETAINED:"暂时无法安全保留本次操作，请检查其他标签页和浏览器存储后再核对。",OUTCOME_UNKNOWN:"结果尚未确认，请保留本次编号并核对原请求。",AGENT_CONFLICT:"原运行或草稿已变化，请核对原编号。",HUMAN_CONFIRMATION_REQUIRED:"当前资料需要本人核对后明确保存。",PERMISSION_DENIED:"当前身份或权限模式不允许此操作。",DEPENDENCY_UNAVAILABLE:"模型配置、店铺规则或依赖尚未就绪。",AGENT_NOT_ENABLED:"当前企业尚未启用平台资料智能体。",TEMPLATE_ARCHIVED:"原模板已归档，新执行或保存被拒绝。",CONFIGURATION_CHANGED:"配置已变化，原请求编号继续保留。",NOT_FOUND:"原结果尚未找到；这不表示可以更换编号重试。",INPUT_TOO_LARGE:"完整资料超过输入上限，本次无法继续。"};
+const failureText:Record<string,string>={FEEDBACK_CHANGED:"补充意见与原请求不一致，请填写原核对意见后重试。",INVALID_FEEDBACK:"请缩短核对意见后再试。",REQUEST_NOT_RETAINED:"暂时无法安全保留本次操作，请检查其他标签页和浏览器存储后再核对。",OUTCOME_UNKNOWN:"结果尚未确认，请保留本次编号并核对原请求。",AGENT_CONFLICT:"原运行或草稿已变化，请核对原编号。",HUMAN_CONFIRMATION_REQUIRED:"当前资料需要本人核对后明确保存。",PERMISSION_DENIED:"当前身份或权限模式不允许此操作。",DEPENDENCY_UNAVAILABLE:"模型配置、店铺规则或依赖尚未就绪。",AGENT_NOT_ENABLED:"当前企业尚未启用平台资料智能体。",TEMPLATE_ARCHIVED:"原模板已归档，新执行或保存被拒绝。",CONFIGURATION_CHANGED:"配置已变化，原请求编号继续保留。",NOT_FOUND:"原结果尚未找到；这不表示可以更换编号重试。",INPUT_TOO_LARGE:"完整资料超过输入上限，本次无法继续。"};
 const phaseText={running:"执行中，先核对原编号",interrupted:"等待继续",human_review_required:"建议已生成，待采用策略核对",stopped:"执行已停止"};
 export function MaterialsPage({recordId}:{recordId:string}){
  const context=useWorkbenchContext();
@@ -40,14 +41,17 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const [base,setBase]=useState<SupplyTarget>(),[loadError,setLoadError]=useState("");
  const [intent,setIntent]=useState<MaterialsIntent|null>(()=>readMaterialsIntent(query.get("materials_intent")));
  const [purpose,setPurpose]=useState<"materials-edit"|"category-rules">(()=>intent?.prepare.candidateCategoryId||query.get("purpose")==="category-rules"?"category-rules":"materials-edit");
- const pending=useMaterialsStart(userId,organizationId,recordId,purpose);
+ const pending=useMaterialsPending(userId,organizationId,recordId,purpose);
+ const [continuation,setContinuation]=useState<ResumeMarker|null>(null);
+ const [recoveredKey,setRecoveredKey]=useState("");
+ const [checkedRevision,setCheckedRevision]=useState("");
  const [missing,setMissing]=useState(false);
  const [candidateCategoryId,setCandidateCategoryId]=useState(intent?.prepare.candidateCategoryId??"");
  const [categoryResult,setCategoryResult]=useState<{base:SupplyTarget;categories:Array<{id:number;type:number;name:string}>;error:string}>();
  const [mutation,setMutation]=useState<MaterialsMutation|null>(()=>readMaterialsMutation(query.get("materials_mutation")));
  const historyKey=collectionID.safeParse(query.get("agent_key")).data??"";
  const historyActor=query.get("agent_actor"),historyOrg=query.get("agent_org");
- const key=intent?.key??historyKey;
+ const key=intent?.key??(historyKey||recoveredKey);
  const brokenIntent=!!query.get("materials_intent")&&!intent;
  const brokenMutation=!!query.get("materials_mutation")&&!mutation;
  const foreign=!!intent&&(intent.userId!==userId||intent.organizationId!==organizationId||intent.recordId!==recordId)||!!mutation&&(mutation.userId!==userId||mutation.organizationId!==organizationId||mutation.recordId!==recordId||mutation.key!==key)||!!historyKey&&(historyActor!==userId||historyOrg!==organizationId);
@@ -55,8 +59,13 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const [busy,setBusy]=useState(!!key&&!foreign),[confirm,setConfirm]=useState(false),[template,setTemplate]=useState<AgentTemplate>(),[feedback,setFeedback]=useState(""),[human,setHuman]=useState(false);
  // Bind a pending operation once. Never follow a different tab's later
  // selection, and never substitute a pending key for explicit history.
- if(!key&&!brokenIntent&&!brokenMutation&&!mutation&&pending.command){
-  setIntent(pending.command);setBusy(true);setConfirm(false);
+ if(!brokenIntent&&!brokenMutation&&pending.command){
+  if("action" in pending.command){
+   if(!continuation&&(!key||key===pending.command.key)){
+    setContinuation(pending.command);setCheckedRevision("");
+    if(!key){setRecoveredKey(pending.command.key);setBusy(true);setConfirm(false)}
+   }
+  }else if(!key&&!mutation){setIntent(pending.command);setBusy(true);setConfirm(false)}
  }
  const submitted=useRef("");
  const active=useRef(true),flight=useRef(false),abort=useRef<AbortController|null>(null),unknown=useRef(!!mutation);
@@ -70,10 +79,16 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const categoryLoading=mayLoadCategories&&categoryResult?.base!==base;
  const selectedCategory=categories.find(v=>String(v.id)===candidateCategoryId);
  const rulesPurpose=result?result.purpose==="category-rules":!!intent?.prepare.candidateCategoryId||purpose==="category-rules";
- const mayRetry=missing&&!!intent&&sameMaterialsStart(intent,pending.command)&&!!base&&config.ready&&!result&&!receipt&&!brokenIntent&&!brokenMutation&&!mutation;
+ const resumeInput=mutation?.action==="resume"?mutation.input:null;
+ const retrying=!!continuation||!!resumeInput;
+ const mayResume=config.ready&&pending.ready&&!brokenIntent&&!brokenMutation&&mutation?.action!=="adopt"&&
+  result?.phase==="interrupted"&&result.canResume===true&&result.usageStatus==="observed"&&
+  (continuation?sameResume(continuation,pending.command):!pending.command)&&
+  (!retrying||checkedRevision===result.revision);
+ const mayRetry=missing&&!continuation&&!!intent&&sameMaterialsStart(intent,pending.command)&&!!base&&config.ready&&!result&&!receipt&&!brokenIntent&&!brokenMutation&&!mutation;
  const mayGenerate=pending.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation&&config.ready&&!!mode.data&&(purpose!=="category-rules"||!!selectedCategory);
  useEffect(()=>{active.current=true;const c=new AbortController();if(!foreign)void readSupplyRecord(scope,recordId,c.signal).then(v=>{if(active.current)setBase(v)}).catch(e=>{if(active.current)setLoadError(e instanceof SupplyAPIError?e.code:"DEPENDENCY_UNAVAILABLE")});return()=>{active.current=false;c.abort();abort.current?.abort()}},[recordId,scope,foreign]);
- useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current&&!unknown.current&&!mutation&&!pending.command),[context,mutation,pending.command]);
+ useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current&&!unknown.current&&!mutation&&!pending.command&&!continuation),[context,mutation,pending.command,continuation]);
  useEffect(()=>{
   if(!mayLoadCategories||!base)return;
   const c=new AbortController();let live=true;
@@ -87,7 +102,7 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
   const current=pending.read();
   if(current&&sameMaterialsStart(original,current))pending.clear(current);
  }
- function observeRun(next:MaterialsRun){
+ function observeRun(next:MaterialsRun,marker=continuation,locked=false){
   if(intent&&((next.purpose==="category-rules")!==!!intent.prepare.candidateCategoryId||
    next.candidateCategoryId!==intent.prepare.candidateCategoryId||
    next.modeRevision!==intent.prepare.expectedModeRevision||
@@ -96,12 +111,68 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
    (intent.prepared&&!matchesMaterialsRefs(next,intent.prepared)))){
    throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
   }
+  const revision=marker?.revision??resumeInput?.revision;
+  if((marker&&!matchesResumeRun(marker,next))||
+   (resumeInput&&(JSON.stringify(resumeInput.configurationSnapshotRef)!==JSON.stringify(next.configurationSnapshotRef)||
+    (marker&&resumeInput.revision!==marker.revision)))||
+   (revision&&BigInt(next.revision)<BigInt(revision))||
+   (next.revision===revision&&next.phase!=="interrupted"&&next.phase!=="running"))throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
+  if(!intent)setPurpose(next.purpose??"materials-edit");
   setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved";
+  if(revision){
+   if(unknown.current)return;
+   if(next.revision===revision){
+    if(next.phase==="interrupted"&&next.canResume&&!locked)setCheckedRevision(revision);
+    return;
+   }
+   // Only an observed later revision on the same frozen run proves that
+   // the original checkpoint can no longer be claimed. Re-read under lock.
+   const finish=()=>{
+    if(!active.current)return;
+    if(marker){
+     const current=pending.read();
+     if(current&&!sameResume(marker,current))throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
+     if(current)pending.clear(marker);
+     setContinuation(null);
+    }
+    if(resumeInput||locked)retainMutation(null);
+    setFeedback("");setCheckedRevision("");
+   };
+   if(locked||!marker)finish();
+   else if(navigator.locks)void navigator.locks.request(pending.storageKey,{mode:"exclusive"},finish)
+    .catch(()=>{if(active.current)setError("REQUEST_NOT_RETAINED")});
+   return;
+  }
   if(intent&&!unknown.current&&navigator.locks){
    void navigator.locks.request(pending.storageKey,{mode:"exclusive"},()=>release(intent))
     .catch(()=>{if(active.current)setError("REQUEST_NOT_RETAINED")});
   }
-  if(next.adoption||mutation?.action==="resume"&&!unknown.current&&BigInt(next.revision)>BigInt(mutation.input.revision))retainMutation(null);
+  if(next.adoption)retainMutation(null);
+ }
+ async function resume(c:AbortController){
+  if(!mayResume||!result||!navigator.locks)throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
+  const input=materialsResumeSchema.safeParse(resumeInput??{configurationSnapshotRef:result.configurationSnapshotRef,revision:result.revision,feedback:feedback.trim()});
+  if(!input.success||!input.data.feedback)throw new SupplyAPIError("INVALID_FEEDBACK",400);
+  const marker=await resumeMarker(userId,organizationId,result,input.data.feedback);
+  if(continuation&&!sameResume(marker,continuation))throw new SupplyAPIError("FEEDBACK_CHANGED",409);
+  await navigator.locks.request(pending.storageKey,{ifAvailable:true},async lock=>{
+   if(c.signal.aborted||!active.current)return;
+   if(!lock||!latest.current.ready||latest.current.key!==key||marker.key!==key||marker.recordId!==recordId||
+    marker.prepared.purpose!==purpose)throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
+   try{
+    const current=pending.read();
+    if(continuation?!sameResume(marker,current):!!current)throw new Error("Pending command changed");
+    if(!continuation){
+     pending.persist(marker);
+     setContinuation(marker);
+     if(!intent)storeResumeLocation(marker);
+     if(!resumeInput)retainMutation({recordId,userId,organizationId,key,action:"resume",input:input.data});
+    }
+   }catch{throw new SupplyAPIError("REQUEST_NOT_RETAINED",409)}
+   setCheckedRevision("");
+   const next=await resumeMaterials(scope,recordId,key,input.data,c.signal);
+   if(active.current&&!c.signal.aborted)observeRun(next,marker,true);
+  });
  }
  async function start(c:AbortController){
   if(!navigator.locks||!pending.ready||(intent?!mayRetry:!mayGenerate))throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
@@ -160,20 +231,16 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
    if(action==="start"){
     setMissing(false);await start(c);
    }else if(action==="read"){
-    setMissing(false);
+    setMissing(false);setCheckedRevision("");
     const next=await readMaterials(scope,recordId,key,c.signal);if(active.current)observeRun(next);
    }else if(action==="resume"){
-    if(!result||result.phase!=="interrupted")throw new SupplyAPIError("AGENT_CONFLICT",409);
-    if(mutation&&mutation.action!=="resume")throw new SupplyAPIError("AGENT_CONFLICT",409);
-    const original=mutation?.action==="resume"?mutation:retainMutation({recordId,userId,organizationId,key,action:"resume",input:{configurationSnapshotRef:result.configurationSnapshotRef,revision:result.revision,feedback:feedback.trim()}})!;
-    if(original.action!=="resume")throw new SupplyAPIError("AGENT_CONFLICT",409);
-    const next=await resumeMaterials(scope,recordId,key,original.input,c.signal);if(active.current){setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved";if(!unknown.current)retainMutation(null)}
+    await resume(c);
    }else{
     let saved:NonNullable<MaterialsRun["adoption"]>;
     if(action==="adoption")saved=await readMaterialsAdoption(scope,recordId,key,c.signal);
     else{if(mutation&&mutation.action!=="adopt")throw new SupplyAPIError("AGENT_CONFLICT",409);if(!mutation&&(!result?.canRequestAdoption||!result.candidateHash||!human))throw new SupplyAPIError("HUMAN_CONFIRMATION_REQUIRED",409);const original=mutation?.action==="adopt"?mutation:retainMutation({recordId,userId,organizationId,key,action:"adopt",input:{configurationSnapshotRef:result!.configurationSnapshotRef,candidateHash:result!.candidateHash!,humanConfirmed:human}})!;if(original.action!=="adopt")throw new SupplyAPIError("AGENT_CONFLICT",409);saved=await adoptMaterials(scope,recordId,key,original.input,c.signal)}
     if(base&&(saved.record.targetId!==base.targetId||saved.record.input.sourceId!==base.input.sourceId||saved.record.input.storeId!==base.input.storeId||saved.record.effectiveVersion!==base.effectiveVersion))throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
-    if(active.current){setReceipt(saved);unknown.current=false;retainMutation(null)}
+    if(active.current){setReceipt(saved);if(!retrying){unknown.current=false;retainMutation(null)}}
    }
   }catch(e){if(active.current){const code=e instanceof SupplyAPIError?e.code:"OUTCOME_UNKNOWN";setError(code);if(action==="read"&&code==="NOT_FOUND"&&e instanceof SupplyAPIError&&e.status===404)setMissing(true);if(code==="OUTCOME_UNKNOWN")unknown.current=true}}
   finally{flight.current=false;if(active.current)setBusy(false)}
@@ -181,6 +248,7 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  useEffect(()=>{
   if(!key||foreign||submitted.current===key)return;
   if(intent&&!historyKey)storeMaterialsIntent(intent);
+  else if(continuation&&!historyKey)storeResumeLocation(continuation);
   const c=new AbortController();flight.current=true;
   void readMaterials(scope,recordId,key,c.signal).then(next=>{if(!c.signal.aborted&&active.current)observeRun(next)}).catch(e=>{if(!c.signal.aborted&&active.current){
    setMissing(e instanceof SupplyAPIError&&e.code==="NOT_FOUND"&&e.status===404);
@@ -211,9 +279,13 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
   {result&&<Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">{rulesPurpose&&result.phase==="human_review_required"?(!result.stopReason&&result.ruleExplanation?"规则解释已生成，待核对":"规则解释未完成，请核对停止原因"):phaseText[result.phase]}</h2><p>{executionModeLabels[result.executionMode]} · 冻结权限版本 {result.modeRevision} · {result.templateSelection?`模板版本 ${result.templateSelection.revision}`:"未使用模板"}</p>{result.stopReason&&<p>停止原因：{result.stopReason}</p>}
    {rulesPurpose?<CandidateRulesPanel result={result}/>:<>{result.proposal&&result.after&&<MaterialDifferences result={result} saved={!!receipt}/>}<ImageAdvicePanel advice={result.imageAdvice}/></>}
    {!!result.unresolved.length&&<section><h3 className="font-semibold">需要补齐或核对</h3><ul className="list-inside list-disc">{result.unresolved.map((v,i)=><li key={i}>{v}</li>)}</ul></section>}
-   {config.ready&&!rulesPurpose&&!receipt&&result.canRequestAdoption&&<><label className="flex items-start gap-2"><input type="checkbox" checked={human} disabled={busy||!!mutation||brokenIntent||brokenMutation} onChange={e=>setHuman(e.target.checked)}/>我已逐项核对建议与缺项，确认保存为本地草稿。</label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="resume"||!human&&!mutation} onClick={()=>void execute("adopt")}>{mutation?.action==="adopt"?"重试原保存请求":"确认保存本地草稿"}</Button></>}
+   {config.ready&&!rulesPurpose&&!receipt&&!retrying&&result.canRequestAdoption&&<><label className="flex items-start gap-2"><input type="checkbox" checked={human} disabled={busy||!!mutation||brokenIntent||brokenMutation} onChange={e=>setHuman(e.target.checked)}/>我已逐项核对建议与缺项，确认保存为本地草稿。</label><Button disabled={busy||brokenIntent||brokenMutation||!human&&!mutation} onClick={()=>void execute("adopt")}>{mutation?.action==="adopt"?"重试原保存请求":"确认保存本地草稿"}</Button></>}
    {result.executionMode==="read_only"&&<p>本次为只读模式，建议可查看，不能保存到平台草稿。</p>}
-   {config.ready&&result.phase==="interrupted"&&result.canResume===true&&<><label className="block">补充核对意见<Textarea value={mutation?.action==="resume"?mutation.input.feedback:feedback} maxLength={512} onChange={e=>setFeedback(e.target.value)} disabled={busy||!!mutation||brokenMutation}/></label><Button disabled={busy||brokenIntent||brokenMutation||mutation?.action==="adopt"||!mutation&&!feedback.trim()} onClick={()=>void execute("resume")}>{mutation?.action==="resume"?"重试原继续请求":"按原编号继续"}</Button></>}
+   {config.ready&&result.phase==="interrupted"&&result.canResume===true&&result.usageStatus==="observed"&&<>
+    {retrying&&<p>{mayResume?(resumeInput?"请核对原意见后重试。":"请重新填写与原请求完全一致的核对意见。"):"请先核对原运行，确认原版本仍在等待继续。"}</p>}
+    <label className="block">补充核对意见<Textarea value={resumeInput?.feedback??feedback} maxLength={512} onChange={e=>setFeedback(e.target.value)} disabled={busy||!!mutation||brokenMutation}/></label>
+    <Button disabled={busy||!mayResume||!resumeInput&&!feedback.trim()} onClick={()=>void execute("resume")}>{retrying?"重试原继续请求":"按原编号继续"}</Button>
+   </>}
    <p className="text-sm text-muted-foreground">
     {result.usageStatus==="observed"
      ? <>已观察 {result.tokens} tokens · 费用估算 {result.estimatedCostMicros/1000000} {result.currency}</>

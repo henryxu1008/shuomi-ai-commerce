@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,12 @@ func TestCandidateRulesHTTPUsesExistingOwnersInFourModes(t *testing.T) {
 
 func TestCandidateRulesPreparedReceiptSurvivesPreclaimDisable(t *testing.T) {
 	testProductAgentOwners(t, "supply materials default candidate-rules preclaim")
+}
+
+func TestMaterialsFeedbackResumeRecoversCommittedRevisionWithoutRedispatch(t *testing.T) {
+	for _, scenario := range []string{"materials-edit", "candidate-rules"} {
+		t.Run(scenario, func(t *testing.T) { testProductAgentOwners(t, "supply materials default "+scenario+" resume-feedback") })
+	}
 }
 
 func TestMaterialsV1HistoryAndCommittedReceiptAreReadOnlyAfterV2Cutover(t *testing.T) {
@@ -152,6 +159,49 @@ func testMaterialsNativeOwners(t *testing.T, value string, parent *productAgentA
 		require.NoError(t, e)
 		require.Equal(t, want, code, string(raw))
 		return raw
+	}
+	if strings.HasSuffix(value, "resume-feedback") {
+		in := materialsPrepareInput{RequestKey: key, ExpectedModeRevision: mode.Revision, GoalSummary: "核对平台资料", Template: &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}}
+		purpose, kind := "materials-edit", "listing-target-record"
+		if strings.Contains(value, "candidate-rules") {
+			purpose, kind = "category-rules", agent.CandidateRulesContextKind
+			in.CandidateCategoryID = "123"
+		}
+		var prepared struct {
+			ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
+		}
+		require.NoError(t, json.Unmarshal(call("POST", path+"/prepare", "", in, 200), &prepared))
+		var paused, recovered materialsRunDTO
+		require.NoError(t, json.Unmarshal(call("POST", path+"/runs", key, materialsStartBody{ConfigurationSnapshotRef: prepared.ConfigurationSnapshotRef}, 200), &paused))
+		require.Equal(t, agent.Interrupted, paused.Phase, paused.StopReason)
+		require.True(t, paused.CanResume)
+		require.Equal(t, purpose, paused.Purpose)
+		require.Equal(t, int32(2), calls.Load())
+		endpoint := path + "/runs/" + key
+		feedback := materialsResumeBody{ConfigurationSnapshotRef: prepared.ConfigurationSnapshotRef, Revision: paused.Revision, Feedback: "仅依据原资料中的已批准事实"}
+		call("POST", endpoint+"/resume", "", feedback, 200) // The client loses this response.
+		require.Equal(t, int32(3), calls.Load())
+		require.NoError(t, json.Unmarshal(call("GET", endpoint, "", nil, 200), &recovered))
+		require.Equal(t, paused.RunID, recovered.RunID)
+		require.Equal(t, paused.RequestKey, recovered.RequestKey)
+		require.Equal(t, paused.ModeSnapshotRef, recovered.ModeSnapshotRef)
+		require.Equal(t, prepared.ConfigurationSnapshotRef, recovered.ConfigurationSnapshotRef)
+		require.Equal(t, paused.CandidateCategoryID, recovered.CandidateCategoryID)
+		require.Equal(t, paused.TemplateSelection, recovered.TemplateSelection)
+		before, err := strconv.ParseUint(paused.Revision, 10, 64)
+		require.NoError(t, err)
+		after, err := strconv.ParseUint(recovered.Revision, 10, 64)
+		require.NoError(t, err)
+		require.Greater(t, after, before)
+		require.Equal(t, agent.HumanReviewRequired, recovered.Phase)
+		require.False(t, recovered.CanResume)
+		stored, found, err := parent.store.LookupContext(ctx, scope, kind, base.Record.ID, key)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, feedback.Feedback, stored.State.UserFeedback)
+		call("POST", endpoint+"/resume", "", feedback, 409)
+		require.Equal(t, int32(3), calls.Load(), "read and obsolete revision cannot redispatch")
+		return
 	}
 	if strings.Contains(value, "candidate-rules") {
 		testCandidateRulesNativeOwners(t, value, a, parent, supply, base, actor, deps, calls, materialsPrepareInput{RequestKey: key, ExpectedModeRevision: mode.Revision, GoalSummary: "解释用户选择的候选类目", Template: &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}, CandidateCategoryID: "123"}, path, call)
