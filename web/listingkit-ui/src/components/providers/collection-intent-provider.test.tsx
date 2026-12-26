@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkbenchContextProvider, useWorkbenchContext } from "./workbench-context-provider";
@@ -39,4 +39,27 @@ it("keeps an unresolved intent when another tab attempts to replace or clear it"
   expect(loadCollectionIntent()).toEqual(intent);
   expect(saveCollectionIntent(null, intent)).toBe(true);
   expect(loadCollectionIntent()).toBeNull();
+});
+
+it("cannot recreate a completed collection request from a stale tab",()=>{
+  expect(saveCollectionIntent(intent,null)).toBe(true);
+  expect(saveCollectionIntent(null,intent)).toBe(true);
+  expect(saveCollectionIntent(intent,intent)).toBe(false);
+  expect(loadCollectionIntent()).toBeNull();
+});
+
+it("updates pending collection commands when another tab finishes or replaces them",async()=>{
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(Response.json({user:{id:"actor-a"},homeOrganizationId:"org-a",effectiveOrganizationId:"org-a",selectionRequired:false,
+    organizations:[{id:"org-a",name:"试用企业",roles:[],permissions:[]}]})));
+  expect(saveCollectionIntent(intent,null)).toBe(true);
+  mount();
+  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent(key));
+  expect(saveCollectionIntent(null,intent)).toBe(true);
+  const replacement={...intent,key:crypto.randomUUID()};
+  expect(saveCollectionIntent(replacement,null)).toBe(true);
+  act(()=>{window.dispatchEvent(new StorageEvent("storage",{key:"listingkit.collection.intent"}))});
+  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent(replacement.key));
+  expect(saveCollectionIntent(null,replacement)).toBe(true);
+  act(()=>{window.dispatchEvent(new StorageEvent("storage",{key:"listingkit.collection.intent"}))});
+  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent("empty"));
 });

@@ -32,6 +32,166 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const currentBatch="550e8400-e29b-41d4-a716-446655440000";
+const originalTarget="11111111-1111-4111-8111-111111111111";
+function pendingArchive(action:"archive_item"|"archive_batch"="archive_item"):CollectionIntent {
+  return {userId:"actor-a",organizationId:"org-a",key:crypto.randomUUID(),command:action==="archive_item"
+    ? {action,itemId:originalTarget,expectedRevision:3} : {action,batchId:originalTarget,expectedRevision:3}};
+}
+const retryOriginal=()=>screen.queryByRole("button",{name:"重试原请求"});
+const checkOriginal=()=>userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+
+it.each(["archive_item","archive_batch"] as const)("requires the exact operation miss before retrying %s from another batch",async action=>{
+  const original=pendingArchive(action);
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  state.items.mockRejectedValue(new CollectionAPIError("NOT_FOUND",404));
+  state.read.mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));
+  state.mutate.mockRejectedValueOnce(new CollectionAPIError("OUTCOME_UNKNOWN",503));
+  render(<CollectionPage initialBatchId={currentBatch}/>);
+  await screen.findByText("未找到当前身份下的记录。");
+  expect(retryOriginal()).toBeNull();
+  expect(state.read).not.toHaveBeenCalled();
+  await checkOriginal();
+  const retry=await screen.findByRole("button",{name:"重试原请求"});
+  expect(state.read).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+  expect(state.mutate).not.toHaveBeenCalled();
+  const feedback=retry.closest('[role="status"]');
+  expect(feedback).toHaveTextContent(action==="archive_item"?"归档商品":"归档批次");
+  expect(feedback).toHaveTextContent(originalTarget);
+  expect(feedback).toHaveTextContent("原版本 3");
+  expect(feedback).toHaveTextContent(/可能.*生效/);
+  expect(feedback).not.toHaveTextContent(currentBatch);
+  await userEvent.click(retry);
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+  expect(state.context.pendingCollectionIntent).toEqual(original);
+  expect(retryOriginal()).toBeNull();
+});
+
+it.each(["replacement","late miss","late success","late refusal"] as const)("keeps a changed pending collection operation separate on %s",async mode=>{
+  const original=pendingArchive(),replacement={...pendingArchive("archive_batch"),key:original.key};
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  const held=Promise.withResolvers<unknown>();
+  if(mode==="late miss"||mode==="late success")state.read.mockReturnValueOnce(held.promise);
+  else state.read.mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));
+  state.mutate.mockReturnValueOnce(held.promise);
+  const view=render(<CollectionPage/>);
+  await checkOriginal();
+  if(mode==="replacement"||mode==="late refusal"){
+    const retry=await screen.findByRole("button",{name:"重试原请求"});
+    if(mode==="late refusal")await userEvent.click(retry);
+  }
+  state.context.pendingCollectionIntent=replacement;
+  view.rerender(<CollectionPage/>);
+  if(mode!=="replacement")await act(async()=>{
+    if(mode==="late success")held.resolve({operationId:original.key,revision:4,itemId:originalTarget,replayed:true});
+    else held.reject(new CollectionAPIError(mode==="late miss"?"NOT_FOUND":"REVISION_CONFLICT",mode==="late miss"?404:409));
+  });
+  expect(state.context.pendingCollectionIntent).toEqual(replacement);
+  expect(screen.queryByText("已保存")).toBeNull();
+  expect(retryOriginal()).toBeNull();
+  expect(state.mutate).toHaveBeenCalledTimes(mode==="late refusal"?1:0);
+});
+
+it.each(["wrong status","wrong target","wrong revision","read only","lost access"] as const)("preserves original archive on %s",async mode=>{
+  const original=pendingArchive();
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=mode==="read only"?["workbench.collection.read"]:["workbench.collection.read","workbench.collection.manage"];
+  if(mode.startsWith("wrong")&&mode!=="wrong status")state.read.mockResolvedValueOnce({
+    operationId:original.key,itemId:mode==="wrong target"?currentBatch:originalTarget,revision:mode==="wrong revision"?8:4,replayed:true});
+  else state.read.mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",mode==="wrong status"?403:404));
+  const view=render(<CollectionPage/>);
+  await checkOriginal();
+  if(mode==="lost access"){
+    state.mutate.mockRejectedValueOnce(new CollectionAPIError("PERMISSION_DENIED",403));
+    await userEvent.click(await screen.findByRole("button",{name:"重试原请求"}));
+    expect(state.mutate).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+  }else expect(state.mutate).not.toHaveBeenCalled();
+  expect(retryOriginal()).toBeNull();
+  expect(state.context.pendingCollectionIntent).toEqual(original);
+  expect(screen.queryByText("已保存")).toBeNull();
+  if(mode==="read only"||mode==="lost access"){
+    state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+    view.rerender(<CollectionPage/>);
+    state.read.mockResolvedValueOnce({operationId:original.key,itemId:originalTarget,revision:4,replayed:true});
+    await checkOriginal();
+    expect(await screen.findByText("已保存")).toBeInTheDocument();
+    expect(state.context.pendingCollectionIntent).toBeNull();
+    expect(state.mutate).toHaveBeenCalledTimes(mode==="lost access"?1:0);
+  }
+});
+
+it.each(["PERMISSION_DENIED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","AUTHENTICATION_REQUIRED"])("revokes a checked archive when inspecting another item returns %s",async code=>{
+  const original=pendingArchive();
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  state.read.mockRejectedValue(new CollectionAPIError("NOT_FOUND",404));
+  state.items.mockResolvedValue({items:[{id:currentBatch,batchId:currentBatch,revision:2,title:"查看的采集商品",source:{kind:"acquisition",productKey:"fixture"},createdAt:"2026-10-10T00:00:00Z"}],total:1});
+  state.readItem.mockRejectedValue(new CollectionAPIError(code,code==="PERMISSION_DENIED"?403:code==="AUTHENTICATION_REQUIRED"?401:409));
+  render(<CollectionPage initialBatchId={currentBatch}/>);
+  await checkOriginal();
+  await screen.findByRole("button",{name:"重试原请求"});
+  await userEvent.click(screen.getByRole("button",{name:"查看"}));
+  const close=screen.queryByRole("button",{name:"关闭弹窗"});
+  if(close)await userEvent.click(close);
+  expect(state.readItem).toHaveBeenCalledOnce();
+  expect(retryOriginal()).toBeNull();
+  expect(document.body.textContent).not.toContain(originalTarget);
+  expect(screen.queryByText("查看的采集商品")).toBeNull();
+  expect(state.context.pendingCollectionIntent).toEqual(original);
+  await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+  await screen.findByRole("button",{name:"核实原操作"});
+  expect(retryOriginal()).toBeNull();
+  await checkOriginal();
+  expect(await screen.findByRole("button",{name:"重试原请求"})).toBeEnabled();
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it("requires a new original-key check after list access is withdrawn and restored",async()=>{
+  const original=pendingArchive();
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  state.read.mockRejectedValue(new CollectionAPIError("NOT_FOUND",404));
+  render(<CollectionPage/>);
+  await checkOriginal();
+  await screen.findByRole("button",{name:"重试原请求"});
+  state.list.mockRejectedValueOnce(new CollectionAPIError("PERMISSION_DENIED",403));
+  await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+  await screen.findByText(/当前权限不足/);
+  expect(retryOriginal()).toBeNull();
+  expect(document.body.textContent).not.toContain(originalTarget);
+  await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+  await screen.findByRole("button",{name:"核实原操作"});
+  expect(retryOriginal()).toBeNull();
+  await checkOriginal();
+  expect(await screen.findByRole("button",{name:"重试原请求"})).toBeEnabled();
+  expect(state.read).toHaveBeenCalledTimes(2);
+  expect(state.context.pendingCollectionIntent).toEqual(original);
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it.each(["move_item","rename_batch"] as const)("shows the original %s destination before an explicit retry",async action=>{
+  const intent:CollectionIntent={...pendingArchive(),command:action==="move_item"
+    ?{action,itemId:originalTarget,targetBatchId:currentBatch,expectedRevision:12}
+    :{action,batchId:originalTarget,name:"已选运营批次",expectedRevision:12}};
+  state.context.pendingCollectionIntent=intent;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  state.read.mockRejectedValue(new CollectionAPIError("NOT_FOUND",404));
+  state.mutate.mockResolvedValue({operationId:intent.key,revision:13,replayed:false,...(action==="move_item"?{itemId:originalTarget,batchId:currentBatch}:{batchId:originalTarget})});
+  render(<CollectionPage/>);
+  await checkOriginal();
+  const retry=await screen.findByRole("button",{name:"重试原请求"});
+  const feedback=retry.closest('[role="status"]');
+  expect(feedback).toHaveTextContent(action==="move_item"?"移动商品":"重命名批次");
+  expect(feedback).toHaveTextContent(originalTarget);
+  expect(feedback).toHaveTextContent("原版本 12");
+  expect(feedback).toHaveTextContent(action==="move_item"?currentBatch:"已选运营批次");
+  await userEvent.click(retry);
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith(intent,expect.any(AbortSignal));
+  expect(state.context.pendingCollectionIntent).toBeNull();
+});
+
 it("shows source amounts with unknown currency and keeps raw price JSON out of product text",async()=>{
  const item="550e8400-e29b-41d4-a716-446655440002";
  state.context.permissions=["workbench.collection.read"];
@@ -294,7 +454,7 @@ it.each([true,false])("loads paged move targets for a deep link or own-product v
  const batch=(id:string,name:string)=>({id,name,kind:"manual",revision:1,count:1,supplyTransferSupported:false,createdAt:"2026-10-10T00:00:00Z"});
  state.items.mockResolvedValue({items:[{id:item,batchId:source,revision:2,title:"saved fixture",source:{kind:"amazon_data",productKey:"fixture"},createdAt:"2026-10-10T00:00:00Z"}],total:1});
  state.list.mockImplementation(async (_scope,query)=>query.after?{items:[batch(target,"目标批次")],total:2}:{items:[batch(source,"原批次")],nextCursor:source,total:2});
- state.mutate.mockResolvedValue({operationId:item,revision:3,replayed:false});
+ state.mutate.mockResolvedValue({operationId:item,itemId:item,batchId:target,revision:3,replayed:false});
  render(<CollectionPage initialBatchId={deep?source:undefined}/>);
  if(!deep)await userEvent.click(screen.getByRole("tab",{name:"自有商品库"}));
  await userEvent.click(await screen.findByRole("button",{name:"移动批次"}));
@@ -304,6 +464,7 @@ it.each([true,false])("loads paged move targets for a deep link or own-product v
  await userEvent.click(screen.getByRole("button",{name:"确认移动"}));
  await waitFor(()=>expect(state.mutate).toHaveBeenCalledOnce());
  expect(state.mutate.mock.calls[0][0]).toMatchObject({userId:"actor-a",organizationId:"org-a",command:{action:"move_item",itemId:item,targetBatchId:target,expectedRevision:2}});
+ expect(state.context.pendingCollectionIntent).toBeNull();
  expect(state.list.mock.calls.some(([scope,query,signal])=>scope.organizationId==="org-a"&&query.after===source&&signal instanceof AbortSignal)).toBe(true);
 });
 
@@ -344,6 +505,7 @@ it.each(["amazon_data", "custom_dataset", "manual"])("hides supply transfer for 
 });
 
 it("keeps an uncertain batch command and verifies the original key without another write", async () => {
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
   state.mutate.mockRejectedValue(new CollectionAPIError("OUTCOME_UNKNOWN", 503));
   render(<CollectionPage />);
   await userEvent.click(screen.getByRole("button", { name: "管理批次" }));
@@ -352,9 +514,10 @@ it("keeps an uncertain batch command and verifies the original key without anoth
   await screen.findByText("结果待核实");
   const intent = state.mutate.mock.calls[0][0] as CollectionIntent;
   expect(intent).toMatchObject({ userId: "actor-a", organizationId: "org-a", command: { action: "create_batch", name: "运营资料" } });
-  state.read.mockResolvedValue({ operationId: "550e8400-e29b-41d4-a716-446655440000", revision: 1, replayed: true });
+  state.read.mockResolvedValue({ operationId: "550e8400-e29b-41d4-a716-446655440000", batchId:currentBatch,revision: 1, replayed: true });
   await userEvent.click(screen.getByRole("button", { name: "核实原操作" }));
   await waitFor(() => expect(state.read).toHaveBeenCalledWith(intent, expect.any(AbortSignal)));
+  expect(state.context.pendingCollectionIntent).toBeNull();
   expect(state.mutate).toHaveBeenCalledOnce();
 });
 
