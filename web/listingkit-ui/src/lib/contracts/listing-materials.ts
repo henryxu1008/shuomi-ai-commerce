@@ -17,6 +17,12 @@ export const materialsResumeSchema=materialsStartSchema.extend({revision:configV
 export const materialsAdoptSchema=materialsStartSchema.extend({candidateHash:hash,humanConfirmed:z.boolean()});
 export const materialsPreparedSchema=z.strictObject({recordId:collectionID,requestKey:collectionID,configurationSnapshotRef:materialsConfigurationRefSchema,modeSnapshotRef:modeSnapshotRefSchema,modeRevision:modeRevisionSchema,templateSelection:templateRefSchema.nullable(),purpose:z.enum(["materials-edit","category-rules"]).optional(),candidateCategoryId:candidateCategoryIdSchema.optional()}).refine(v=>v.purpose==="category-rules"?!!v.candidateCategoryId:!v.candidateCategoryId);
 
+type FrozenMaterialsRefs=Pick<z.infer<typeof materialsPreparedSchema>,"configurationSnapshotRef"|"modeSnapshotRef">;
+export function matchesMaterialsRefs(run:FrozenMaterialsRefs,prepared:FrozenMaterialsRefs){
+ return JSON.stringify(run.configurationSnapshotRef)===JSON.stringify(prepared.configurationSnapshotRef)&&
+  JSON.stringify(run.modeSnapshotRef)===JSON.stringify(prepared.modeSnapshotRef);
+}
+
 // Compose the exact existing Target / official attribute / image contracts.
 // This module does not duplicate their owner schema or import its consumer.
 export function listingMaterialsSchemas<I extends z.ZodType,R extends z.ZodType,A extends z.ZodType,M extends z.ZodType,F extends z.ZodType,T extends z.ZodType>(input:I,receipt:R,attribute:A,image:M,fill:F,template:T){

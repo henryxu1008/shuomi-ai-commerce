@@ -157,7 +157,11 @@ func testMaterialsNativeOwners(t *testing.T, value string, parent *productAgentA
 		testCandidateRulesNativeOwners(t, value, a, parent, supply, base, actor, deps, calls, materialsPrepareInput{RequestKey: key, ExpectedModeRevision: mode.Revision, GoalSummary: "解释用户选择的候选类目", Template: &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}, CandidateCategoryID: "123"}, path, call)
 		return
 	}
-	raw := call("POST", path+"/prepare", "", materialsPrepareInput{RequestKey: key, ExpectedModeRevision: mode.Revision, GoalSummary: "核对品牌资料", Template: &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}}, 200)
+	prepare := materialsPrepareInput{RequestKey: key, ExpectedModeRevision: mode.Revision, GoalSummary: "核对品牌资料", Template: &agentconfig.TemplateRef{TemplateID: template.TemplateID, Revision: "1"}}
+	raw := call("POST", path+"/prepare", "", prepare, 200)
+	if value == "default" {
+		assertMaterialsPreparationRecovery(t, path, prepare, raw, calls, call)
+	}
 	var prepared struct {
 		ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
 	}
@@ -293,4 +297,15 @@ func testMaterialsNativeOwners(t *testing.T, value string, parent *productAgentA
 	raw = call("POST", path+"/runs", key, start, 200)
 	require.Contains(t, string(raw), saved.Record.ID, "old head/config/mode cannot hide committed history")
 	require.Equal(t, int32(2), calls.Load(), "replay/read never invokes model again")
+}
+
+// Re-entering from the editor after losing the prepare receipt must first
+// check for a run. Explicit retry with the retained input recovers the same
+// frozen references even without the original tab's URL.
+func assertMaterialsPreparationRecovery(t *testing.T, path string, input materialsPrepareInput, original []byte, calls *atomic.Int32, call func(string, string, string, any, int) []byte) {
+	t.Helper()
+	call("GET", path+"/runs/"+input.RequestKey, "", nil, 404)
+	replayed := call("POST", path+"/prepare", "", input, 200)
+	require.JSONEq(t, string(original), string(replayed))
+	require.Zero(t, calls.Load())
 }

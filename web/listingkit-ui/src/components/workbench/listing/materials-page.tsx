@@ -15,23 +15,24 @@ import {categoryLeaves} from "./draft-fields";
 import {CandidateRulesPanel} from "./candidate-rules-panel";
 import {prepareMaterials,startMaterials,readMaterials,resumeMaterials,adoptMaterials,readMaterialsAdoption} from "@/lib/api/listing-materials";
 import type {MaterialsRun,SupplyTarget} from "@/lib/contracts/supply-chain";
+import {matchesMaterialsRefs} from "@/lib/contracts/listing-materials";
 import {collectionID} from "@/lib/contracts/product-collection";
 import {materialsTemplatesPageSchema,type AgentTemplate} from "@/lib/contracts/agent-configuration";
 import {executionModeViewSchema} from "@/lib/contracts/execution-mode";
 import {executionModeLabels} from "../agents/execution-mode-settings";
 import {useConfigurationRead,configurationError} from "../agents/agent-configuration-hooks";
 import {listingMaterialsAgentId,useListingMaterialsAccess} from "./listing-materials-access";
-import {readMaterialsIntent,storeMaterialsIntent,readMaterialsMutation,storeMaterialsMutation,type MaterialsIntent,type MaterialsMutation} from "./materials-intent";
+import {useMaterialsStart,sameMaterialsStart,readMaterialsIntent,storeMaterialsIntent,readMaterialsMutation,storeMaterialsMutation,type MaterialsIntent,type MaterialsMutation} from "./materials-intent";
 import styles from "../task-center/title-review.module.css";
 
-const failureText:Record<string,string>={OUTCOME_UNKNOWN:"结果尚未确认，请保留本次编号并核对原请求。",AGENT_CONFLICT:"原运行或草稿已变化，请核对原编号。",HUMAN_CONFIRMATION_REQUIRED:"当前资料需要本人核对后明确保存。",PERMISSION_DENIED:"当前身份或权限模式不允许此操作。",DEPENDENCY_UNAVAILABLE:"模型配置、店铺规则或依赖尚未就绪。",AGENT_NOT_ENABLED:"当前企业尚未启用平台资料智能体。",TEMPLATE_ARCHIVED:"原模板已归档，新执行或保存被拒绝。",CONFIGURATION_CHANGED:"配置已变化，原请求编号继续保留。",NOT_FOUND:"原结果尚未找到；这不表示可以更换编号重试。",INPUT_TOO_LARGE:"完整资料超过输入上限，本次无法继续。"};
+const failureText:Record<string,string>={REQUEST_NOT_RETAINED:"暂时无法安全保留本次操作，请检查其他标签页和浏览器存储后再核对。",OUTCOME_UNKNOWN:"结果尚未确认，请保留本次编号并核对原请求。",AGENT_CONFLICT:"原运行或草稿已变化，请核对原编号。",HUMAN_CONFIRMATION_REQUIRED:"当前资料需要本人核对后明确保存。",PERMISSION_DENIED:"当前身份或权限模式不允许此操作。",DEPENDENCY_UNAVAILABLE:"模型配置、店铺规则或依赖尚未就绪。",AGENT_NOT_ENABLED:"当前企业尚未启用平台资料智能体。",TEMPLATE_ARCHIVED:"原模板已归档，新执行或保存被拒绝。",CONFIGURATION_CHANGED:"配置已变化，原请求编号继续保留。",NOT_FOUND:"原结果尚未找到；这不表示可以更换编号重试。",INPUT_TOO_LARGE:"完整资料超过输入上限，本次无法继续。"};
 const phaseText={running:"执行中，先核对原编号",interrupted:"等待继续",human_review_required:"建议已生成，待采用策略核对",stopped:"执行已停止"};
 export function MaterialsPage({recordId}:{recordId:string}){
  const context=useWorkbenchContext();
  if(context.error||context.blockingError)return <ConsoleState kind="error" title="企业上下文不可用"/>;
  if(context.isLoading||context.isSwitching)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
  if(!context.user||!context.effectiveOrganization||context.selectionRequired)return <ConsoleState kind="unavailable" title="请先选择企业"/>;
- return <MaterialsSession key={`${context.user.id}:${context.effectiveOrganization.id}:${[...context.permissions].sort().join(":")}:${recordId}`} recordId={recordId} userId={context.user.id} organizationId={context.effectiveOrganization.id} organization={context.effectiveOrganization.name}/>;
+ return <MaterialsSession key={`${context.user.id}:${context.effectiveOrganization.id}:${context.effectiveMemberId}:${[...context.roles].sort().join(":")}:${[...context.permissions].sort().join(":")}:${recordId}`} recordId={recordId} userId={context.user.id} organizationId={context.effectiveOrganization.id} organization={context.effectiveOrganization.name}/>;
 }
 function MaterialsSession({recordId,userId,organizationId,organization}:{recordId:string;userId:string;organizationId:string;organization:string}){
  const context=useWorkbenchContext(),query=useSearchParams();
@@ -39,6 +40,8 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const [base,setBase]=useState<SupplyTarget>(),[loadError,setLoadError]=useState("");
  const [intent,setIntent]=useState<MaterialsIntent|null>(()=>readMaterialsIntent(query.get("materials_intent")));
  const [purpose,setPurpose]=useState<"materials-edit"|"category-rules">(()=>intent?.prepare.candidateCategoryId||query.get("purpose")==="category-rules"?"category-rules":"materials-edit");
+ const pending=useMaterialsStart(userId,organizationId,recordId,purpose);
+ const [missing,setMissing]=useState(false);
  const [candidateCategoryId,setCandidateCategoryId]=useState(intent?.prepare.candidateCategoryId??"");
  const [categoryResult,setCategoryResult]=useState<{base:SupplyTarget;categories:Array<{id:number;type:number;name:string}>;error:string}>();
  const [mutation,setMutation]=useState<MaterialsMutation|null>(()=>readMaterialsMutation(query.get("materials_mutation")));
@@ -50,20 +53,27 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  const foreign=!!intent&&(intent.userId!==userId||intent.organizationId!==organizationId||intent.recordId!==recordId)||!!mutation&&(mutation.userId!==userId||mutation.organizationId!==organizationId||mutation.recordId!==recordId||mutation.key!==key)||!!historyKey&&(historyActor!==userId||historyOrg!==organizationId);
  const [result,setResult]=useState<MaterialsRun>(),[receipt,setReceipt]=useState<MaterialsRun["adoption"]>(),[error,setError]=useState("");
  const [busy,setBusy]=useState(!!key&&!foreign),[confirm,setConfirm]=useState(false),[template,setTemplate]=useState<AgentTemplate>(),[feedback,setFeedback]=useState(""),[human,setHuman]=useState(false);
+ // Bind a pending operation once. Never follow a different tab's later
+ // selection, and never substitute a pending key for explicit history.
+ if(!key&&!brokenIntent&&!brokenMutation&&!mutation&&pending.command){
+  setIntent(pending.command);setBusy(true);setConfirm(false);
+ }
+ const submitted=useRef("");
  const active=useRef(true),flight=useRef(false),abort=useRef<AbortController|null>(null),unknown=useRef(!!mutation);
- const config=useListingMaterialsAccess(scope);
- const readyToWrite=useRef(config.ready);
- useLayoutEffect(()=>{readyToWrite.current=config.ready},[config.ready]);
+ const config=useListingMaterialsAccess(scope,context.permissions.includes("local_agent.write")&&context.permissions.includes("workbench.agent.use"));
+ const latest=useRef({ready:config.ready,key});
+ useLayoutEffect(()=>{latest.current={ready:config.ready,key}},[config.ready,key]);
  const mode=useConfigurationRead(scope,`execution-modes/registered_agent/${listingMaterialsAgentId}`,executionModeViewSchema);
- const mayLoadCategories=purpose==="category-rules"&&config.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation;
+ const mayLoadCategories=pending.ready&&purpose==="category-rules"&&config.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation;
  const categories=mayLoadCategories&&categoryResult?.base===base?categoryResult?.categories??[]:[];
  const categoryError=mayLoadCategories&&categoryResult?.base===base?categoryResult?.error??"":"";
  const categoryLoading=mayLoadCategories&&categoryResult?.base!==base;
  const selectedCategory=categories.find(v=>String(v.id)===candidateCategoryId);
  const rulesPurpose=result?result.purpose==="category-rules":!!intent?.prepare.candidateCategoryId||purpose==="category-rules";
- const mayGenerate=!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation&&config.ready&&!!mode.data&&(purpose!=="category-rules"||!!selectedCategory);
+ const mayRetry=missing&&!!intent&&sameMaterialsStart(intent,pending.command)&&!!base&&config.ready&&!result&&!receipt&&!brokenIntent&&!brokenMutation&&!mutation;
+ const mayGenerate=pending.ready&&!!base&&!key&&!foreign&&!brokenIntent&&!brokenMutation&&config.ready&&!!mode.data&&(purpose!=="category-rules"||!!selectedCategory);
  useEffect(()=>{active.current=true;const c=new AbortController();if(!foreign)void readSupplyRecord(scope,recordId,c.signal).then(v=>{if(active.current)setBase(v)}).catch(e=>{if(active.current)setLoadError(e instanceof SupplyAPIError?e.code:"DEPENDENCY_UNAVAILABLE")});return()=>{active.current=false;c.abort();abort.current?.abort()}},[recordId,scope,foreign]);
- useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current&&!unknown.current&&!mutation),[context,mutation]);
+ useEffect(()=>context.registerOrganizationSwitchGuard(()=>!flight.current&&!unknown.current&&!mutation&&!pending.command),[context,mutation,pending.command]);
  useEffect(()=>{
   if(!mayLoadCategories||!base)return;
   const c=new AbortController();let live=true;
@@ -73,29 +83,84 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
  },[mayLoadCategories,base,scope]);
  function retain(next:MaterialsIntent){storeMaterialsIntent(next);setIntent(next);return next}
  function retainMutation(next:MaterialsMutation|null){storeMaterialsMutation(next);setMutation(next);return next}
+ function release(original:MaterialsIntent){
+  const current=pending.read();
+  if(current&&sameMaterialsStart(original,current))pending.clear(current);
+ }
  function observeRun(next:MaterialsRun){
+  if(intent&&((next.purpose==="category-rules")!==!!intent.prepare.candidateCategoryId||
+   next.candidateCategoryId!==intent.prepare.candidateCategoryId||
+   next.modeRevision!==intent.prepare.expectedModeRevision||
+   next.templateSelection?.templateId!==intent.prepare.template?.templateId||
+   next.templateSelection?.revision!==intent.prepare.template?.revision||
+   (intent.prepared&&!matchesMaterialsRefs(next,intent.prepared)))){
+   throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
+  }
   setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved";
+  if(intent&&!unknown.current&&navigator.locks){
+   void navigator.locks.request(pending.storageKey,{mode:"exclusive"},()=>release(intent))
+    .catch(()=>{if(active.current)setError("REQUEST_NOT_RETAINED")});
+  }
   if(next.adoption||mutation?.action==="resume"&&!unknown.current&&BigInt(next.revision)>BigInt(mutation.input.revision))retainMutation(null);
  }
- async function execute(action:"start"|"read"|"resume"|"adopt"|"adoption"){
-  if(rulesPurpose&&(action==="adopt"||action==="adoption"))return;
-  const writes=action==="start"||action==="resume"||action==="adopt";
-  if(flight.current||foreign||!active.current||writes&&(brokenIntent||brokenMutation||!readyToWrite.current))return;
-  flight.current=true;setBusy(true);setError("");setConfirm(false);
-  const c=new AbortController();abort.current=c;
-  try{
-   if(action==="start"){
-    let original=intent;
-    if(!original){if(!mayGenerate||!mode.data)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503);const requestKey=crypto.randomUUID();original=retain({recordId,userId,organizationId,key:requestKey,prepare:{requestKey,expectedModeRevision:mode.data.revision,goalSummary:purpose==="category-rules"?"查询并解释用户选择类目的基础规则":"使用当前标准商品与店铺规则完善本地平台资料",...(purpose==="category-rules"?{candidateCategoryId}:{}),...(template?{template:{templateId:template.templateId,revision:template.version}}:{})}})}
+ async function start(c:AbortController){
+  if(!navigator.locks||!pending.ready||(intent?!mayRetry:!mayGenerate))throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
+  await navigator.locks.request(pending.storageKey,{ifAvailable:true},async lock=>{
+   // A storage event can bind this page to another tab's completed run
+   // before a delayed lock grant, even if its marker has already cleared.
+   if(!active.current||c.signal.aborted||latest.current.key!==key)return;
+   let original=intent;
+   try{
+    if(!lock||!latest.current.ready)throw new Error("Start unavailable");
+    const current=pending.read();
+    if(original){
+     if(!sameMaterialsStart(original,current))throw new Error("Original changed");
+    }else{
+     if(current||!mode.data)throw new Error("Another request is pending");
+     const requestKey=crypto.randomUUID();
+     original={recordId,userId,organizationId,key:requestKey,prepare:{
+      requestKey,expectedModeRevision:mode.data.revision,
+      goalSummary:purpose==="category-rules"?"查询并解释用户选择类目的基础规则":"使用当前标准商品与店铺规则完善本地平台资料",
+      ...(purpose==="category-rules"?{candidateCategoryId}:{}),
+      ...(template?{template:{templateId:template.templateId,revision:template.version}}:{}),
+     }};
+     submitted.current=requestKey;
+     pending.persist(original);
+     retain(original);
+    }
+   }catch{throw new SupplyAPIError("REQUEST_NOT_RETAINED",409)}
+   try{
     if(!original.prepared){
      const prepared=await prepareMaterials(scope,recordId,original.prepare,c.signal);
      if(!active.current||c.signal.aborted)return;
      original=retain({...original,prepared});
     }
-    // Preparation may resolve after the current capability was withdrawn.
-    if(!readyToWrite.current)throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503);
-    const next=await startMaterials(scope,recordId,original.key,original.prepared!,c.signal);if(active.current){setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved"}
+    // Readiness or the original marker may have changed while preparing.
+    if(!latest.current.ready||!sameMaterialsStart(original,pending.read()))throw new SupplyAPIError("REQUEST_NOT_RETAINED",409);
+    const next=await startMaterials(scope,recordId,original.key,original.prepared!,c.signal);
+    if(!active.current||c.signal.aborted)return;
+    setResult(next);setReceipt(next.adoption);unknown.current=next.phase==="running"||next.usageStatus==="unknown_reserved";
+    if(!unknown.current)release(original);
+   }catch(e){
+    // The owner suppresses these specific rejections once a claim is possible.
+    if(e instanceof SupplyAPIError&&e.status===409&&["CONFIGURATION_CHANGED","TEMPLATE_ARCHIVED","AGENT_NOT_ENABLED","AGENT_DEFINITION_UNAVAILABLE"].includes(e.code)){
+     release(original);unknown.current=false;
+    }
+    throw e;
+   }
+  });
+ }
+ async function execute(action:"start"|"read"|"resume"|"adopt"|"adoption"){
+  if(rulesPurpose&&(action==="adopt"||action==="adoption"))return;
+  const writes=action==="start"||action==="resume"||action==="adopt";
+  if(flight.current||foreign||!active.current||writes&&(brokenIntent||brokenMutation||!latest.current.ready))return;
+  flight.current=true;setBusy(true);setError("");setConfirm(false);
+  const c=new AbortController();abort.current=c;
+  try{
+   if(action==="start"){
+    setMissing(false);await start(c);
    }else if(action==="read"){
+    setMissing(false);
     const next=await readMaterials(scope,recordId,key,c.signal);if(active.current)observeRun(next);
    }else if(action==="resume"){
     if(!result||result.phase!=="interrupted")throw new SupplyAPIError("AGENT_CONFLICT",409);
@@ -110,21 +175,33 @@ function MaterialsSession({recordId,userId,organizationId,organization}:{recordI
     if(base&&(saved.record.targetId!==base.targetId||saved.record.input.sourceId!==base.input.sourceId||saved.record.input.storeId!==base.input.storeId||saved.record.effectiveVersion!==base.effectiveVersion))throw new SupplyAPIError("OUTCOME_UNKNOWN",502);
     if(active.current){setReceipt(saved);unknown.current=false;retainMutation(null)}
    }
-  }catch(e){if(active.current){const code=e instanceof SupplyAPIError?e.code:"OUTCOME_UNKNOWN";setError(code);if(code==="OUTCOME_UNKNOWN")unknown.current=true}}
+  }catch(e){if(active.current){const code=e instanceof SupplyAPIError?e.code:"OUTCOME_UNKNOWN";setError(code);if(action==="read"&&code==="NOT_FOUND"&&e instanceof SupplyAPIError&&e.status===404)setMissing(true);if(code==="OUTCOME_UNKNOWN")unknown.current=true}}
   finally{flight.current=false;if(active.current)setBusy(false)}
  }
  useEffect(()=>{
-  if(!key||foreign)return;
+  if(!key||foreign||submitted.current===key)return;
+  if(intent&&!historyKey)storeMaterialsIntent(intent);
   const c=new AbortController();flight.current=true;
-  void readMaterials(scope,recordId,key,c.signal).then(next=>{if(!c.signal.aborted&&active.current)observeRun(next)}).catch(e=>{if(!c.signal.aborted&&active.current)setError(e instanceof SupplyAPIError?e.code:"DEPENDENCY_UNAVAILABLE")}).finally(()=>{if(!c.signal.aborted&&active.current){flight.current=false;setBusy(false)}});
+  void readMaterials(scope,recordId,key,c.signal).then(next=>{if(!c.signal.aborted&&active.current)observeRun(next)}).catch(e=>{if(!c.signal.aborted&&active.current){
+   setMissing(e instanceof SupplyAPIError&&e.code==="NOT_FOUND"&&e.status===404);
+   setError(e instanceof SupplyAPIError?e.code:"DEPENDENCY_UNAVAILABLE");
+  }}).finally(()=>{if(!c.signal.aborted&&active.current){flight.current=false;setBusy(false)}});
   return()=>c.abort();/* restore by reading the original immutable key once per bound session */
  // eslint-disable-next-line react-hooks/exhaustive-deps
- },[]);
+ },[key,foreign]);
  if(foreign)return <ConsoleState kind="unavailable" title="原请求属于另一身份或企业">请返回原身份和企业核对，本次编号不会更换。</ConsoleState>;
  if(brokenIntent&&!key)return <ConsoleState kind="unavailable" title="原确认资料不可读，请保留原编号核对。"/>;
  return <ConsolePage title="平台上架资料" description="使用已保存的标准商品和真实店铺规则完善本地草稿。商品内容由内容智能体负责，平台发布另行授权。" breadcrumbs={[...listingBreadcrumbs,{label:"平台上架资料"}]}>
   <Card className="space-y-4 p-6"><h2 className="text-lg font-semibold">本次资料依据</h2>{base?<><p>当前企业 · {organization} · SHEIN 美国站</p><p>店铺 {base.input.storeId} · 本地草稿 v{base.revision} · 标准商品 v{base.effectiveVersion}</p><p className="break-all text-sm text-muted-foreground">记录 {recordId}</p></>:<p role="status">{loadError?failureText[loadError]??"草稿当前不可读。":"正在读取原草稿…"}</p>}
-   {key?<><p className="break-all">本次编号 {key}</p><div className="flex flex-wrap gap-3"><Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>{!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}{config.ready&&intent&&!result&&!brokenIntent&&!brokenMutation&&!mutation&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}</div></>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading||!config.ready} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}
+   {pending.error&&<p role="alert">{failureText.REQUEST_NOT_RETAINED}</p>}
+   {key?<><p className="break-all">本次编号 {key}</p>
+    {base&&intent&&!result&&<p className="break-all">{intent.prepare.candidateCategoryId?`查询候选类目规则 · 候选类目 ${intent.prepare.candidateCategoryId}`:"准备平台资料"} · 权限版本 {intent.prepare.expectedModeRevision} · {intent.prepare.template?`模板 ${intent.prepare.template.templateId} · v${intent.prepare.template.revision}`:"本次不使用模板"}</p>}
+    <div className="flex flex-wrap gap-3">
+     <Button variant="outline" disabled={busy} onClick={()=>void execute("read")}>核对原运行</Button>
+     {!rulesPurpose&&<Button variant="outline" disabled={busy} onClick={()=>void execute("adoption")}>核对原保存结果</Button>}
+     {mayRetry&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原确认与请求</Button>}
+    </div>
+   </>:<><p>{mode.data?`${executionModeLabels[mode.data.mode]} · 权限版本 ${mode.data.revision}`:"正在读取当前权限模式…"}</p><label className="block space-y-2">本次用途<Select value={purpose} disabled={busy} onChange={e=>setPurpose(e.target.value as "materials-edit"|"category-rules")}><option value="materials-edit">准备平台资料</option><option value="category-rules">查询候选类目规则</option></Select></label>{purpose==="category-rules"&&<section className="space-y-2"><label className="block space-y-2">候选类目<Select value={candidateCategoryId} disabled={busy||categoryLoading||!config.ready} onChange={e=>setCandidateCategoryId(e.target.value)}><option value="">先选择一个候选类目</option>{categories.map(v=><option key={v.id} value={String(v.id)}>{v.name||String(v.id)}</option>)}</Select></label><p className="text-sm text-muted-foreground">只查询基础规则，不改变已保存资料；依赖具体属性取值的关联条件未评价。</p>{categoryLoading&&<p role="status">正在读取类目目录…</p>}{categoryError&&<p role="alert">{categoryError}</p>}</section>}
     <MaterialsTemplatePicker scope={scope} enabled={!!config.data?.canUse} busy={busy} selected={template} onSelect={setTemplate}/>
     <Button disabled={!mayGenerate||busy} onClick={()=>setConfirm(true)}>{purpose==="category-rules"?"查询候选类目规则":"准备平台资料"}</Button></>}
    {key&&!config.ready&&<p role="status">平台资料智能体当前不可用，只能核对原运行和保存结果。</p>}

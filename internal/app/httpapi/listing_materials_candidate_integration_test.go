@@ -21,6 +21,9 @@ func testCandidateRulesNativeOwners(t *testing.T, value string, a *listingMateri
 	t.Helper()
 	scope := agent.Scope{OrganizationID: "B", ActorID: "admin"}
 	prepared := call("POST", path+"/prepare", "", input, 200)
+	if value == "default candidate-rules" {
+		assertMaterialsPreparationRecovery(t, path, input, prepared, calls, call)
+	}
 	var out struct {
 		ConfigurationSnapshotRef agent.ConfigurationSnapshotRef `json:"configurationSnapshotRef"`
 		Purpose                  string                         `json:"purpose"`
