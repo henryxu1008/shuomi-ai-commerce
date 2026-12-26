@@ -18,6 +18,31 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("keeps a proposal confirmation receipt separate from confirming and starting a task",async()=>{
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+  try{
+    const path=["chat","conversations",storeId,"proposals",storeId,"confirm","receipt"];
+    const url="http://localhost/api/workbench/"+path.join("/");
+    const headers={cookie:WORKBENCH_COOKIE_NAME+"=org-b",Origin:"http://localhost","X-Expected-User-ID":"user-1",
+      "X-Expected-Organization-ID":"org-b","X-Expected-Member-ID":"member-a"};
+    const post=(key:string,body?:string)=>buildWorkbenchUpstreamRequest(new Request(url,{
+      method:"POST",headers:{...headers,"Idempotency-Key":key},body}),path,"server-token","user-1");
+    const original=await post(operationKey);
+    expect(original).not.toBeInstanceOf(Response);
+    if(!(original instanceof Response)){
+      expect(new URL(original.url).pathname.endsWith("/"+path.join("/"))).toBe(true);
+      expect(new Headers(original.init.headers).get("Idempotency-Key")).toBe(operationKey);
+      expect(new Headers(original.init.headers).get("X-Expected-Member-ID")).toBe("member-a");
+    }
+    expect(await post("")).toBeInstanceOf(Response);
+    expect(await post(operationKey,"{}")).toBeInstanceOf(Response);
+    const check=(body:object,status=200)=>buildWorkbenchBrowserResponse(Response.json(body,{status}),"ai-confirm-receipt");
+    expect(await (await check({task:null})).json()).toEqual({task:null});
+    expect((await check({task:null},404)).ok).toBe(false);
+    expect((await check({})).ok).toBe(false);
+  }finally{vi.unstubAllEnvs()}
+});
+
 it("keeps a create receipt check read-only and rejects ambiguous missing receipts", async () => {
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
   try {

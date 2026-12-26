@@ -99,9 +99,7 @@ func (s *Service) Message(ctx context.Context, scope Scope, conversationID, key 
 	return updated, err
 }
 
-// Confirm preserves T1 receipt precedence. Every first-create preflight
-// rejection takes the Store's serialized replay-or-fail exit before returning.
-func (s *Service) Confirm(ctx context.Context, scope Scope, conversationID, proposalID, key string) (BusinessTask, bool, error) {
+func (s *Service) lookupConfirmation(ctx context.Context, scope Scope, conversationID, proposalID, key string) (BusinessTask, bool, error) {
 	if s == nil || s.Store == nil || s.Execute == nil {
 		return BusinessTask{}, false, ErrUnavailable
 	}
@@ -117,6 +115,32 @@ func (s *Service) Confirm(ctx context.Context, scope Scope, conversationID, prop
 			return BusinessTask{}, false, err
 		}
 		return current, true, nil
+	}
+	return BusinessTask{}, false, nil
+}
+
+// ReadConfirmationReceipt cannot prepare, confirm or start a task. Serialize
+// an apparent miss with a competing T1 before reporting authoritative absence.
+func (s *Service) ReadConfirmationReceipt(ctx context.Context, scope Scope, conversationID, proposalID, key string) (BusinessTask, bool, error) {
+	if current, found, err := s.lookupConfirmation(ctx, scope, conversationID, proposalID, key); err != nil || found {
+		return current, found, err
+	}
+	missing := errors.New("confirmation receipt absent")
+	current, found, err := s.replayConfirmation(ctx, scope, conversationID, proposalID, key, missing)
+	if !found && err == missing {
+		return BusinessTask{}, false, nil
+	}
+	if !found && err == nil {
+		return BusinessTask{}, false, ErrUnavailable
+	}
+	return current, found, err
+}
+
+// Confirm preserves T1 receipt precedence. Every first-create preflight
+// rejection takes the Store's serialized replay-or-fail exit before returning.
+func (s *Service) Confirm(ctx context.Context, scope Scope, conversationID, proposalID, key string) (BusinessTask, bool, error) {
+	if current, found, err := s.lookupConfirmation(ctx, scope, conversationID, proposalID, key); err != nil || found {
+		return current, found, err
 	}
 	proposal, err := s.Store.GetProposal(ctx, scope, proposalID)
 	if err == nil && proposal.ConversationID != conversationID {

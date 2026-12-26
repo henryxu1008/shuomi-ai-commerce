@@ -473,7 +473,7 @@ export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-titl
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
   "image-question-readiness" | "image-question-submit" | "image-question-receipt" | "image-question-attachment" |
-  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "message-receipt" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
+  "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "message-receipt" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "confirm-receipt" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-receipt"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "task-review-receipt" | "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
   "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
@@ -598,6 +598,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 4 && path[3] === "intent" && method === "POST") return "store-route";
     if (path.length === 4 && path[3] === "store-overview" && method === "POST") return "store-overview";
     if (path.length === 6 && path[3] === "proposals" && isAcquisitionUUID(path[4] ?? "") && path[5] === "confirm" && method === "POST") return "confirm";
+    if (path.length === 7 && path[3] === "proposals" && isAcquisitionUUID(path[4] ?? "") && path[5] === "confirm" && path[6] === "receipt" && method === "POST") return "confirm-receipt";
   }
   if (path[0] === "tasks") {
     if (path.length === 2 && path[1] === "cockpit-metrics" && method === "GET") return "task-cockpit-metrics";
@@ -729,6 +730,7 @@ export const aiResponseSchemas = {
     "store-route":z.object({state:z.enum(["COMPLETE","ROUTING_RESULT_LOST","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT"])}),
     "store-overview":z.object({state:z.literal("COMPLETE"),replay:z.boolean()}),
     confirm: z.object({ task, replay: z.boolean() }),
+    "confirm-receipt": z.strictObject({task:task.nullable()}),
     "task-list": z.object({ tasks: z.array(task), next: z.string(), incomplete:z.boolean().optional() }),
     "task-read": z.object({ task }),
     "task-start": z.object({ task, replay: z.boolean() }),

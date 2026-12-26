@@ -368,7 +368,7 @@ const workbenchRouteAllowlist = [
     ["GET", "skill-authoring-catalog"], ["GET", "skill-authoring-list"],
     ["POST", "skill-authoring-start"], ["POST", "skill-authoring-recover-generation"], ["POST", "skill-authoring-save-package"],
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
-    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"],["POST","message-receipt"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
+    ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"],["POST","message-receipt"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"], ["POST", "confirm-receipt"],
     ["GET", "shop-title-receipts"], ["GET", "shop-title-receipt"],
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-review-receipt"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
@@ -829,7 +829,7 @@ export async function buildWorkbenchUpstreamRequest(
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
         if (action.startsWith("own-intake-") || request.headers.has("X-Expected-Member-ID") &&
-            ["conversation-create","message","chat-turn-submit","store-route"].includes(action)) {
+            ["conversation-create","message","chat-turn-submit","store-route","confirm","confirm-receipt"].includes(action)) {
           const member=request.headers.get("X-Expected-Member-ID")??"";
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
@@ -840,7 +840,7 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "image-question-receipt", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "image-question-receipt", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "confirm-receipt", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -858,7 +858,7 @@ export async function buildWorkbenchUpstreamRequest(
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["confirm", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "task-review-receipt", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
+          if (["confirm", "confirm-receipt", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "task-review-receipt", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
