@@ -19,6 +19,7 @@ beforeEach(() => {
   calls.context = {
     user: { id: "actor-A" },
     effectiveOrganization: { id: "organization-A" },
+    effectiveMemberId: "member-A", roles: ["listingkit_operator"], permissions: ["product_sourcing.write"],
     pendingAcquisitionIntent: null,
     acquisitionIntentReady: true,
     setPendingAcquisitionIntent: (intent: AcquisitionOperation | null) => {

@@ -37,6 +37,18 @@ async function lostStart(own=false){
   return first;
 }
 
+it.each(["SKILL_FORBIDDEN","KNOWLEDGE_FORBIDDEN"])("keeps the specific pre-start rejection for %s",async code=>{
+  fixture.request.mockRejectedValueOnce(new ProductAgentError(code,403));
+  const onAccessLost=vi.fn();
+  render(<ProductAgentPanel {...props} ownSource={{catalogVersion:"1",publicationId:"original"}} onAccessLost={onAccessLost}/>);
+  fireEvent.click(screen.getByText("生成内容建议"));
+  fireEvent.click(screen.getByText("确认生成"));
+  await screen.findByRole("alert");
+  expect(onAccessLost).not.toHaveBeenCalled();
+  expect(screen.getByText(code==="SKILL_FORBIDDEN"?"重新确认配置":"生成内容建议")).toBeEnabled();
+  expect(fixture.request).toHaveBeenCalledOnce();
+});
+
 it.each([true,false])("ordinary reopen after a lost start is read-only until exact missing receipt, own=%s",async own=>{
   const first=await lostStart(own);
   render(<ProductAgentPanel {...props} ownSource={own?{catalogVersion:"1",publicationId:"original"}:undefined}/>);
