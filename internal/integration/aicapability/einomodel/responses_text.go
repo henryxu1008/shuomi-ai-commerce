@@ -423,15 +423,35 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		request.Background != nil && !*request.Background
 }
 
-func responseCachedInput(raw json.RawMessage, platform bool) (*int64, bool) {
+// responsesUsageRejection is a closed, non-billing diagnostic vocabulary.
+// It contains no raw provider values or decoder error strings.
+type responsesUsageRejection string
+
+const (
+	responsesUsageMissing                 responsesUsageRejection = "usage_missing"
+	responsesUsageSchemaInvalid           responsesUsageRejection = "usage_schema_invalid"
+	responsesUsageCacheDetailsInvalid     responsesUsageRejection = "cache_details_invalid"
+	responsesUsageCacheWriteUnpriced      responsesUsageRejection = "cache_write_unpriced"
+	responsesUsageEnvelopeInvalid         responsesUsageRejection = "response_envelope_invalid"
+	responsesUsageIdentityInvalid         responsesUsageRejection = "response_identity_invalid"
+	responsesUsageScopeInvalid            responsesUsageRejection = "response_scope_invalid"
+	responsesUsageTierInvalid             responsesUsageRejection = "service_tier_invalid"
+	responsesUsageIncompleteInvalid       responsesUsageRejection = "incomplete_reason_invalid"
+	responsesUsageOutputKindInvalid       responsesUsageRejection = "output_kind_invalid"
+	responsesUsagePlatformCountersInvalid responsesUsageRejection = "platform_counters_invalid"
+	responsesUsageCountersInvalid         responsesUsageRejection = "token_counters_invalid"
+	responsesUsageTotalMismatch           responsesUsageRejection = "token_total_mismatch"
+)
+
+func responseCachedInput(raw json.RawMessage, platform bool) (*int64, responsesUsageRejection) {
 	if !platform {
 		var reads struct {
 			Cached *int64 `json:"cached_tokens"`
 		}
 		if !decodeOfficialUsage(raw, &reads) {
-			return nil, false
+			return nil, responsesUsageCacheDetailsInvalid
 		}
-		return reads.Cached, true
+		return reads.Cached, ""
 	}
 
 	// The platform tariff prices reads only. Some Responses receipts also
@@ -442,14 +462,21 @@ func responseCachedInput(raw json.RawMessage, platform bool) (*int64, bool) {
 		Retention json.RawMessage `json:"cache_write_tokens_details"`
 	}
 	if !decodeClosedSingleImageJSON(raw, &details) {
-		return nil, false
+		return nil, responsesUsageCacheDetailsInvalid
 	}
 	if details.Writes == nil {
-		return details.Cached, details.Retention == nil
+		if details.Retention != nil {
+			return nil, responsesUsageCacheDetailsInvalid
+		}
+		return details.Cached, ""
 	}
 	zero := []byte("0")
 	if !bytes.Equal(details.Writes, zero) {
-		return nil, false
+		var writes *int64
+		if json.Unmarshal(details.Writes, &writes) == nil && writes != nil && *writes > 0 {
+			return nil, responsesUsageCacheWriteUnpriced
+		}
+		return nil, responsesUsageCacheDetailsInvalid
 	}
 	if details.Retention != nil {
 		var ttl struct {
@@ -457,13 +484,20 @@ func responseCachedInput(raw json.RawMessage, platform bool) (*int64, bool) {
 			TwelveHours   json.RawMessage `json:"ttl_12h_tokens"`
 		}
 		if !decodeClosedSingleImageJSON(details.Retention, &ttl) || !bytes.Equal(ttl.ThirtyMinutes, zero) || !bytes.Equal(ttl.TwelveHours, zero) {
-			return nil, false
+			return nil, responsesUsageCacheDetailsInvalid
 		}
 	}
-	return details.Cached, true
+	return details.Cached, ""
 }
 
 func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, string) {
+	usage, id, _ := observeResponsesTextUsageWithReason(raw, cfg)
+	return usage, id
+}
+
+// observeResponsesTextUsageWithReason preserves the billing observer's
+// fail-closed policy. Its additional result is a local diagnostic only.
+func observeResponsesTextUsageWithReason(raw []byte, cfg GuardConfig) (ObservedUsage, string, responsesUsageRejection) {
 	var response struct {
 		ID                 string          `json:"id"`
 		Model              string          `json:"model"`
@@ -487,43 +521,49 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 			Reasoning *int64 `json:"reasoning_tokens"`
 		} `json:"output_tokens_details"`
 	}
-	if !decodeOfficialUsage(raw, &response) || !matchesResponseModel(response.Model, cfg) || response.ID == "" {
-		return ObservedUsage{}, ""
+	if !decodeOfficialUsage(raw, &response) {
+		return ObservedUsage{}, "", responsesUsageEnvelopeInvalid
+	}
+	if !matchesResponseModel(response.Model, cfg) || response.ID == "" {
+		return ObservedUsage{}, "", responsesUsageIdentityInvalid
 	}
 	// An additional billing dimension has no price on the platform text
 	// tariff. Preserve the existing observation contract for all other routes.
 	platform := cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy
 	if platform && !decodeClosedSingleImageJSON(response.Usage, &u) ||
 		!platform && response.Usage != nil && !decodeOfficialUsage(response.Usage, &u) {
-		return ObservedUsage{}, ""
+		if len(response.Usage) == 0 {
+			return ObservedUsage{}, "", responsesUsageMissing
+		}
+		return ObservedUsage{}, "", responsesUsageSchemaInvalid
 	}
 	var cached *int64
 	if u != nil && u.InputDetails != nil {
-		var ok bool
-		cached, ok = responseCachedInput(u.InputDetails, platform)
-		if !ok {
-			return ObservedUsage{}, ""
+		var rejection responsesUsageRejection
+		cached, rejection = responseCachedInput(u.InputDetails, platform)
+		if rejection != "" {
+			return ObservedUsage{}, "", rejection
 		}
 	}
 	nativeContent := cfg.nativeBailianContentDigest != nil
 	if nativeContent && !agent.ValidID(response.ID) {
-		return ObservedUsage{}, ""
+		return ObservedUsage{}, "", responsesUsageIdentityInvalid
 	}
 	if response.Status != "completed" && response.Status != "incomplete" ||
 		response.Background || response.PreviousResponseID != "" || !nativeContent && len(response.Tools) != 0 {
-		return ObservedUsage{}, response.ID
+		return ObservedUsage{}, response.ID, responsesUsageScopeInvalid
 	}
 	if standardResponsesAdapter(cfg.Adapter) {
 		var serviceTier string
 		if json.Unmarshal(response.ServiceTier, &serviceTier) != nil || serviceTier != "default" {
-			return ObservedUsage{}, response.ID
+			return ObservedUsage{}, response.ID, responsesUsageTierInvalid
 		}
 		if response.Status == "incomplete" {
 			var details struct {
 				Reason string `json:"reason"`
 			}
 			if !decodeOfficialUsage(response.IncompleteDetails, &details) || details.Reason != "max_output_tokens" {
-				return ObservedUsage{}, response.ID
+				return ObservedUsage{}, response.ID, responsesUsageIncompleteInvalid
 			}
 		}
 	}
@@ -534,14 +574,22 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 				// but is not an executed hosted tool or extra billing dimension.
 				// Preserve trusted token usage so the failed round still settles.
 				if cfg.operation != aicapability.OperationCommerceGoalDecision || item.Type != "function_call" {
-					return ObservedUsage{}, response.ID
+					return ObservedUsage{}, response.ID, responsesUsageOutputKindInvalid
 				}
 			}
 		}
 	}
-	if platform && (!fixedMiniResponseEnvelope(raw) || u == nil || u.Input == nil || *u.Input <= 0 ||
-		!observedCounter(cached, *u.Input) || !cfg.platformProbeMetering && !cfg.ownedText && *cached > 0 && !cfg.platformCachedPrice) {
-		return ObservedUsage{}, response.ID
+	if platform {
+		if !fixedMiniResponseEnvelope(raw) {
+			return ObservedUsage{}, response.ID, responsesUsageEnvelopeInvalid
+		}
+		if u == nil {
+			return ObservedUsage{}, response.ID, responsesUsageMissing
+		}
+		if u.Input == nil || *u.Input <= 0 || !observedCounter(cached, *u.Input) ||
+			!cfg.platformProbeMetering && !cfg.ownedText && *cached > 0 && !cfg.platformCachedPrice {
+			return ObservedUsage{}, response.ID, responsesUsagePlatformCountersInvalid
+		}
 	}
 	outputLimit, totalLimit := int64(cfg.MaximumOutputTokens), int64(2<<30)
 	if cfg.estimatedSettlement || cfg.platformProbeMetering || nativeContent || cfg.operation == aicapability.OperationCommerceGoalDecision {
@@ -549,11 +597,17 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		// execution anomaly. Preserve it for settlement and circuit breaking.
 		outputLimit, totalLimit = 1<<30, 1<<31-1
 	}
-	if u == nil || !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, outputLimit) ||
-		!observedCounter(u.Total, totalLimit) || *u.Input+*u.Output != *u.Total ||
+	if u == nil {
+		return ObservedUsage{}, response.ID, responsesUsageMissing
+	}
+	if !observedCounter(u.Input, 1<<30) || !observedCounter(u.Output, outputLimit) ||
+		!observedCounter(u.Total, totalLimit) ||
 		u.Details != nil && u.Details.Reasoning != nil && !observedCounter(u.Details.Reasoning, *u.Output) ||
 		nativeContent && cached != nil && !observedCounter(cached, *u.Input) {
-		return ObservedUsage{}, response.ID
+		return ObservedUsage{}, response.ID, responsesUsageCountersInvalid
+	}
+	if *u.Input+*u.Output != *u.Total {
+		return ObservedUsage{}, response.ID, responsesUsageTotalMismatch
 	}
 	billable := &aicapability.BillableModelUsage{MappingVersion: aicapability.ReferenceTextTotalsV1, Complete: true, InputText: *u.Input, OutputText: *u.Output}
 	if platform && !cfg.platformProbeMetering {
@@ -561,5 +615,5 @@ func observeResponsesTextUsage(raw []byte, cfg GuardConfig) (ObservedUsage, stri
 		billable.CachedInputText = *cached
 	}
 	return ObservedUsage{PromptTokens: int(*u.Input), CompletionTokens: int(*u.Output), TotalTokens: int(*u.Total), Known: true,
-		BillableUsage: billable}, response.ID
+		BillableUsage: billable}, response.ID, ""
 }
