@@ -1,3 +1,4 @@
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -9,12 +10,14 @@ const time = "2026-10-12T00:00:00Z";
 const body = "保留这段个人技能内容，仅用于测试";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 beforeEach(() => {
+  installCreationLocks();
   vi.stubGlobal("crypto", webcrypto);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.open = true } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.open = false } });
 });
 afterEach(() => {
   cleanup();
+  Reflect.deleteProperty(navigator, 'locks');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   sessionStorage.clear();
@@ -63,18 +66,20 @@ it.each(["create", "copy", "team-copy"] as const)("retains the original %s throu
   await screen.findByText(/当前身份无权操作/);
   expect(button("核实原操作")).toBeEnabled();
   first.unmount();
+  sessionStorage.clear(); // An independently opened tab has no opener's session.
   const second = await submit(action);
   await screen.findByRole("button", { name: "核实原操作" });
   second.unmount();
   expect(writes).toHaveLength(3);
-  expect(sessionStorage.length).toBeGreaterThan(0);
-  const retained = JSON.stringify(sessionStorage);
+  expect(sessionStorage.length).toBe(0);
+  expect(localStorage.length).toBeGreaterThan(0);
+  const retained = JSON.stringify(localStorage);
   for (const sensitive of [body, "product-title-organize", "SKILL.md", id]) expect(retained).not.toContain(sensitive);
-  expect(localStorage.length).toBe(0);
+  sessionStorage.clear();
   const last = await submit(action);
   await screen.findByText(/操作已保存/);
   expect(writes).toEqual(Array(4).fill(writes[0]));
-  expect(sessionStorage.length).toBe(0);
+  expect(localStorage.length).toBe(0);
   last.unmount();
   await submit(action);
   await screen.findByText(/操作已保存/);
@@ -85,6 +90,7 @@ it.each(["create", "team-copy"] as const)("preserves a matching %s marker throug
   const first = await submit(action);
   await screen.findByRole("button", { name: "核实原操作" });
   first.unmount();
+  sessionStorage.clear();
   const reopened = render(<SkillManager scope={scope} home="personal" presentation="page"/>);
   await screen.findByRole("button", { name: "新建技能" });
   expect(writes).toHaveLength(1);
@@ -121,6 +127,14 @@ it("retains the exact key when a recheck requires login, and isolates a change t
   await submit("create");
   await screen.findByText(/操作已保存/);
   expect(writes[3]).toEqual(writes[0]);
+});
+
+it("does not dispatch a copy without cross-tab exclusion", async () => {
+  const { writes } = service();
+  Reflect.deleteProperty(navigator, "locks");
+  await submit("copy");
+  await screen.findByText(/无法.*保存.*请求编号/);
+  expect(writes).toHaveLength(0);
 });
 
 it("does not write when the browser cannot retain a creation key", async () => {

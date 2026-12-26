@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	store "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/knowledge"
 	k "github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
@@ -41,6 +42,10 @@ func TestCurrentKnowledgePostgresLiveAuthorizationAndRestart(t *testing.T) {
 	cfg := &config.Config{Workbench: config.WorkbenchConfig{Enabled: true}, ListingKit: config.ListingKitConfig{Zitadel: config.ListingKitZitadelConfig{IssuerURL: f.provider.URL, ClientID: "fixture-client", ClientSecret: "fixture-secret", ProjectID: "project", AuthorizationAPIURL: f.provider.URL}}}
 	auth, err := buildWorkbenchContextModule(cfg, logrus.New(), defaultWorkbenchContextFactories())
 	require.NoError(t, err)
+	authorization := *auth.authDependencies
+	authorization.authorizer, err = authz.NewListingKitAuthorizer(cfg.ListingKit.PlatformAdminUsers, cfg.ListingKit.PlatformAdminRoles)
+	require.NoError(t, err)
+	authorization.authorizer.SetRolePolicyReader(&officialRolePolicy{enabled: true})
 	construct := func() *httptest.Server {
 		repo, e := store.NewRepository(ctx, db)
 		require.NoError(t, e)
@@ -50,7 +55,7 @@ func TestCurrentKnowledgePostgresLiveAuthorizationAndRestart(t *testing.T) {
 		require.NoError(t, e)
 		reg := modulecontract.NewRegistry()
 		require.NoError(t, knowledgehttp.NewModule(handler).Register(reg))
-		httpServer := buildCurrentApplicationHTTPServer(reg.Routes(), *auth.authDependencies)
+		httpServer := buildCurrentApplicationHTTPServer(reg.Routes(), authorization)
 		return httptest.NewServer(httpServer.Handler)
 	}
 	server := construct()
@@ -89,10 +94,13 @@ func TestCurrentKnowledgePostgresLiveAuthorizationAndRestart(t *testing.T) {
 	require.Equal(t, 403, status)
 	f.role.Store("listingkit_operator")
 	status, _ = request("GET", root, "B", "", "")
-	require.Equal(t, 200, status)
+	require.Equal(t, 403, status, "the retired operator role grants no organization access")
 	status, _ = request("POST", root, "B", `{"name":"Brand"}`, uuid.NewString())
 	require.Equal(t, 403, status)
-	f.role.Store("listingkit_admin")
+	// Current enterprise roles grant knowledge access through the module policy.
+	f.role.Store(authz.EnterpriseRoleKey("B", 1))
+	status, _ = request("GET", root, "B", "", "")
+	require.Equal(t, 200, status)
 	key := uuid.NewString()
 	status, result := request("POST", root, "B", `{"name":"Brand"}`, key)
 	require.Equal(t, 201, status, result)
@@ -100,10 +108,19 @@ func TestCurrentKnowledgePostgresLiveAuthorizationAndRestart(t *testing.T) {
 	status, replay := request("POST", root, "B", `{"name":"Brand"}`, key)
 	require.Equal(t, 201, status)
 	require.Equal(t, id, replay["knowledgeBase"].(map[string]any)["id"])
+	f.role.Store("listingkit_admin")
 	status, _ = request("GET", root+"/"+id, "C", "", "")
 	require.Equal(t, 404, status)
 	server.Close()
 	server = construct()
+	f.role.Store(authz.EnterpriseRoleKey("B", 1))
+	f.revoked.Store(true)
+	status, _ = request("POST", root, "B", `{"name":"Brand"}`, key)
+	require.Equal(t, 403, status, "a known creation key cannot bypass revoked access")
+	f.revoked.Store(false)
+	status, replay = request("POST", root, "B", `{"name":"Brand"}`, key)
+	require.Equal(t, 201, status, replay)
+	require.Equal(t, id, replay["knowledgeBase"].(map[string]any)["id"])
 	status, out := request("GET", root+"/"+id, "B", "", "")
 	require.Equal(t, 200, status)
 	require.Equal(t, "Brand", out["name"])

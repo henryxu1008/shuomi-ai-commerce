@@ -1,3 +1,4 @@
+import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {afterEach, beforeAll, beforeEach, expect, it, vi} from "vitest";
 import {cleanup, fireEvent, render, screen, waitFor, within} from "@testing-library/react";
 import {skillRequest,SkillError} from "@/lib/api/skill";
@@ -20,13 +21,14 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  installCreationLocks();
   Object.assign(context, {user: {id: "alice"}, effectiveOrganization: null, permissions: [], selectionRequired: true, isLoading: false, isSwitching: false, error: null, blockingError: null});
   vi.mocked(skillRequest).mockImplementation(async (_scope, path) => path.endsWith("/info")
     ? {available: true, canInstallOfficial: false, canCreate: !path.startsWith("official"), reason: ""}
     : path.endsWith("/admission") ? {policy: {allowPersonal: false, revision: "0"}, canConfigure: false}
     : {items: [], nextCursor: ""});
 });
-afterEach(() => {cleanup(); vi.clearAllMocks()});
+afterEach(() => {cleanup(); vi.clearAllMocks(); localStorage.clear(); Reflect.deleteProperty(navigator,"locks")});
 
 it("omits the official template subtitle", () => {
   render(<SkillLibraryPage expectedUserId="alice" category="official"/>);

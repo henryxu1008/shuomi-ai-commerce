@@ -8,7 +8,8 @@ import {skillRequest,skillError,SkillError,type SkillScope} from "@/lib/api/skil
 import * as s from "@/lib/contracts/skill";
 import {skillLaunchHref} from "@/lib/contracts/skill-launch";
 import {ResourceDialog} from "../resources/resource-dialog";
-import {hasPendingCreate, retainCreate, type SkillIntent as Intent} from "./pending-create";
+import {CreationBlocked} from "../resources/pending-creation";
+import {hasPendingCreate, withSkillCreate, type SkillIntent as Intent} from "./pending-create";
 import styles from "./skills.module.css";
 const example="---\nname: product-title-normalization\ndescription: Normalize and translate product titles using saved product facts.\n---\n# Product title normalization\nUse only saved product facts. Keep supported brand, model, material and measurements.\nTranslate to the selected language and remove repeated promotional words.\nDo not invent brands, certifications, sales, profit or missing specifications.\nWhen required facts are missing, return unresolved questions instead of a usable title.\nReturn the original required structured candidate; change only the selected title.\n";
 type Share=z.infer<typeof s.skillShareSchema>;
@@ -64,6 +65,11 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
      }if(space==="organization"){const p=await skillRequest(scope,"organization/admission",s.skillAdmissionSchema,{signal:c.signal});if(!c.signal.aborted&&active.current)setPolicy(p)}}
   catch(e){if(!c.signal.aborted&&active.current){setInfo(null);setItems([]);setNext("");setPolicy(null);setFailure(skillError(e))}}finally{if(!c.signal.aborted&&active.current)setBusy(false)}
  },[scope,space,presentation,initialSkillId]);
+ useEffect(()=>{
+  const refresh=()=>setRetainedCreate(hasPendingCreate(scope,space));
+  window.addEventListener("storage",refresh);
+  return()=>window.removeEventListener("storage",refresh);
+ },[scope,space]);
  useEffect(()=>{let cancelled=false;queueMicrotask(()=>{if(open&&!cancelled)void readPage()});return()=>{cancelled=true;request.current?.abort()}},[open,readPage]);
  async function readVersion(v:s.SkillVersion){
   request.current?.abort();const c=new AbortController();request.current=c;setBusy(true);setFailure("");setMessage("");setEditing(false);setPreview(null);setConsent(false);
@@ -75,30 +81,30 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
   if(busy||pending&&intent!==pending)return;
   const c=new AbortController();
   request.current?.abort();request.current=c;setBusy(true);setFailure("");setMessage("");setPreview(null);
-  let marker:Awaited<ReturnType<typeof retainCreate>>;
   try{
-   try{marker=await retainCreate(scope,intent,!!pending,c.signal)}
-   catch{
-    if(!c.signal.aborted)setFailure("无法核实或保存原请求编号，尚未提交。请检查浏览器存储后再试。");
-    return;
-   }
-   if(c.signal.aborted)return;
-   const command=marker?{...intent,key:marker.key}:intent;
-   setPending(command);
-   await skillRequest(scope,command.path,schema,{method:command.method,headers:{"Content-Type":"application/json","Idempotency-Key":command.key,...(command.revision!==undefined?{"If-Match":`"${command.revision}"`}:{})},body:JSON.stringify(command.payload),signal:c.signal});
-   if(c.signal.aborted||!active.current)return;
-   marker?.clear();
-   setPending(null);setMessage("操作已保存，请读取当前版本。");await readPage();
-  }catch(e){
-   if(c.signal.aborted||!active.current)return;
-   setFailure(skillError(e));
-   // Permission checks can fail before the owner looks up a previous share receipt.
-   if(pending&&intent.path.includes("/shares")&&e instanceof SkillError&&
-    ["AUTHENTICATION_REQUIRED","FORBIDDEN","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","SKILL_FORBIDDEN","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(e.code))return;
-   if(!marker?.replay&&e instanceof SkillError&&!e.unknown){
-    try{marker?.clear()}catch{setFailure("暂时无法核对原请求编号，请检查浏览器存储后再试。");return}
-    setPending(null);
-   }
+   await withSkillCreate(scope,intent,!!pending,async marker=>{
+    if(c.signal.aborted||!active.current)return;
+    try{
+     const command=marker?{...intent,key:marker.key}:intent;
+     setPending(command);
+     await skillRequest(scope,command.path,schema,{method:command.method,headers:{"Content-Type":"application/json","Idempotency-Key":command.key,...(command.revision!==undefined?{"If-Match":`"${command.revision}"`}:{})},body:JSON.stringify(command.payload),signal:c.signal});
+     if(c.signal.aborted||!active.current)return;
+     marker?.clear();
+     setPending(null);setMessage("操作已保存，请读取当前版本。");await readPage();
+    }catch(e){
+     if(c.signal.aborted||!active.current)return;
+     setFailure(skillError(e));
+     // Permission checks can fail before the owner looks up a previous share receipt.
+     if(pending&&intent.path.includes("/shares")&&e instanceof SkillError&&
+      ["AUTHENTICATION_REQUIRED","FORBIDDEN","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","SKILL_FORBIDDEN","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(e.code))return;
+     if(!marker?.replay&&e instanceof SkillError&&!e.unknown){
+      try{marker?.clear()}catch{setFailure("暂时无法核对原请求编号，请检查浏览器存储后再试。");return}
+      setPending(null);
+     }
+    }
+   },c.signal);
+  }catch(error){
+   if(!c.signal.aborted&&active.current)setFailure(error instanceof CreationBlocked?error.message:skillError(error));
   }finally{if(active.current&&request.current===c)setBusy(false)}
  }
  const command=(path:string,payload:unknown,revision?:number|string,method:"POST"|"PUT"="POST",schema:z.ZodType=s.skillReceiptSchema,summary?:string)=>void mutate({path,payload,summary,key:crypto.randomUUID(),revision:revision===undefined?undefined:String(revision),method},schema);
@@ -155,7 +161,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  }
  const reviewUnavailable=pending?.path.startsWith("organization/shares/")&&!canReview;
  const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}
-  {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在本标签页用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
+  {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在此浏览器用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
   {pending&&!busy&&<div className={styles.notice}>{pending.summary&&<p>{pending.summary}</p>}<p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p>{reviewUnavailable&&<p>当前无法确认审批权限。请恢复权限后再核实。</p>}<Button disabled={reviewUnavailable} ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
  const content=<>
   {presentation==="page"?<header className={styles.pageToolbar}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?(maintenance?"官方模板列表":"模板目录"):home==="personal"?"个人技能列表":"团队技能列表"}</h2></div><div className={styles.toolbarActions}>{refreshAction}{createAction}{sharesAction}</div></header>:<>
