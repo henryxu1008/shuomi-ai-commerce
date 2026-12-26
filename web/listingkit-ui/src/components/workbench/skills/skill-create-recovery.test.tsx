@@ -62,7 +62,14 @@ async function submit(action: "create" | "team-copy" | "copy", actor = scope, co
 it.each(["create", "copy", "team-copy"] as const)("retains the original %s through a denied recheck and navigation without saving text", async action => {
   const { writes } = service([503,"OUTCOME_UNKNOWN"],[403,"SKILL_FORBIDDEN"],[503,"SKILL_UNAVAILABLE"]);
   const first = await submit(action);
-  fireEvent.click(await screen.findByRole("button", { name: "核实原操作" }));
+  const retry = await screen.findByRole("button", { name: "核实原操作" });
+  if (action !== "create") {
+    expect(retry.parentElement).toHaveTextContent("复制");
+    expect(retry.parentElement).toHaveTextContent(action === "copy" ? "本人" : scope.organizationId);
+    expect(retry.parentElement).toHaveTextContent("v1");
+    expect(retry.parentElement).toHaveTextContent(id);
+  }
+  fireEvent.click(retry);
   await screen.findByText(/当前身份无权操作/);
   expect(button("核实原操作")).toBeEnabled();
   first.unmount();

@@ -1,7 +1,7 @@
 import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {afterEach,beforeAll,beforeEach,expect,it,vi} from "vitest";
 import {webcrypto} from "node:crypto";
-import {cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {SkillManagerTrigger,SkillManager} from "./skill-manager";
 import {skillRequest,SkillError} from "@/lib/api/skill";
 import {parseSkillLaunch} from "@/lib/contracts/skill-launch";
@@ -9,6 +9,125 @@ vi.mock("@/lib/api/skill",async original=>({...await original<typeof import("@/l
 beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.setAttribute("open","")};HTMLDialogElement.prototype.close=function(){this.removeAttribute("open")}});
 beforeEach(()=>{installCreationLocks();vi.stubGlobal("crypto",webcrypto)});
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
+const originalId="11111111-1111-4111-8111-111111111111";
+function lostSkillWrites(state="ENABLED"){
+ const version={skill:{id:originalId,owner:{kind:"USER",id:"member"},headVersion:9,revision:12},version:7,state,
+  package:{name:"original",displayName:"甲技能",description:"原说明",target:"product-title",digest:"a".repeat(64),files:[{path:"SKILL.md",text:"原正文"}]}};
+ const item={version,canUse:true,canCopy:true,canExport:true,canEdit:true,canPublish:true};
+ const writes:{path:string;key:string|null;revision:string|null;body:unknown}[]=[];
+ vi.mocked(skillRequest).mockImplementation(async(_scope,path,_schema,init)=>{
+  if(init?.method==="POST"||init?.method==="PUT"){
+   const headers=new Headers(init.headers);
+   writes.push({path,key:headers.get("Idempotency-Key"),revision:headers.get("If-Match"),body:JSON.parse(String(init.body))});
+   throw new SkillError("OUTCOME_UNKNOWN",true);
+  }
+  return path.endsWith("/info")?{available:true,canCreate:true,reason:""}:
+   path.endsWith("/admission")?{policy:{allowPersonal:false,revision:"17"},canConfigure:true}:
+   path.endsWith("/versions")?{items:[version]}:path.includes("/versions/")?item:{items:[item],nextCursor:""};
+ });
+ return writes;
+}
+const actor={userId:"member",organizationId:"team-a"};
+const skillButton=(name:string|RegExp)=>screen.getByRole("button",{name});
+async function expectOriginalRetry(writes:ReturnType<typeof lostSkillWrites>){
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(writes).toHaveLength(2));
+ expect(writes[1]).toEqual(writes[0]);
+ expect(writes[0].key).toBeTruthy();
+}
+
+it.each([
+ ["ENABLED","撤销该版本","revoke","撤销"],["ENABLED","停用该版本","disable","停用"],
+ ["DISABLED","启用该版本","enable","启用"],["DRAFT","发布该版本","publish","发布"],
+])("identifies %s %s after closing the original detail and only resends that version",async(state,label,action,verb)=>{
+ const writes=lostSkillWrites(state);
+ render(<SkillManager scope={actor} home="personal" presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:label}));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(within(screen.getByRole("dialog")).getByRole("button",{name:"关闭"}));
+ const retry=skillButton("核实原操作");
+ expect(retry.parentElement).toHaveTextContent(verb);
+ expect(retry.parentElement).toHaveTextContent("甲技能");
+ expect(retry.parentElement).toHaveTextContent("v7");
+ expect(retry.parentElement).toHaveTextContent(originalId);
+ expect(writes[0]).toMatchObject({path:"personal/"+originalId+"/versions/7/"+action,revision:'"12"',body:{}});
+ await expectOriginalRetry(writes);
+});
+
+it("shows the original enterprise policy change and revision while recovering",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManager scope={actor} home="organization" canConfigure presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:"允许个人技能"}));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("允许个人技能");
+ expect(retry.parentElement).toHaveTextContent("team-a");
+ expect(retry.parentElement).toHaveTextContent("17");
+ await expectOriginalRetry(writes);
+ expect(writes[0]).toMatchObject({path:"organization/admission",revision:'"17"',body:{allowPersonal:true}});
+});
+
+it.each([false,true])("does not save A while importing B or change its frozen retry, reference=%s",async reference=>{
+ const writes=lostSkillWrites();
+ const held=Promise.withResolvers<string>();
+ render(<SkillManager scope={actor} home="personal" presentation="page"/>);
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"ORIGINAL_A"}});
+ const input=screen.getByLabelText(reference?"添加参考文本或模板":"导入 SKILL.md / 文本包");
+ const submit=skillButton("保存技能版本");
+ fireEvent.change(input,{target:{files:[{name:reference?"sample.md":"SKILL.md",size:8,text:()=>held.promise}]}});
+ fireEvent.submit(submit.closest("form")!);
+ await act(async()=>held.resolve("OTHER_B"));
+ await waitFor(()=>expect(submit).toBeEnabled());
+ expect(writes).toHaveLength(0);
+ expect(screen.getByDisplayValue("OTHER_B")).toBeVisible();
+ fireEvent.click(submit);
+ await screen.findByRole("button",{name:"核实原操作"});
+ expect(input).toBeDisabled();
+ expect(screen.getByDisplayValue("OTHER_B")).toBeDisabled();
+ expect(JSON.stringify(writes[0].body)).toContain("OTHER_B");
+ expect(JSON.stringify(writes[0].body).includes("ORIGINAL_A")).toBe(reference);
+ await expectOriginalRetry(writes);
+});
+
+it("keeps the exact source, editable package and rights for a pending new version after reopening",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="personal"/>);
+ fireEvent.click(skillButton("我的技能"));
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ fireEvent.click(await screen.findByRole("button",{name:"保存为新版本"}));
+ fireEvent.change(screen.getByLabelText("文件内容"),{target:{value:"NEW_VERSION_BODY"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("我的技能"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent(/新版本.*甲技能.*v7/);
+ expect(retry.parentElement).toHaveTextContent("NEW_VERSION_BODY");
+ expect(retry.parentElement).toHaveTextContent("不允许复制");
+ await expectOriginalRetry(writes);
+ expect(writes[0]).toMatchObject({path:"personal/"+originalId+"/versions",revision:'"12"',body:{files:[{path:"SKILL.md",text:"NEW_VERSION_BODY"}],allowCopy:false,allowExport:false}});
+});
+
+it("discards a slow import across close and reopen, including during an unknown save",async()=>{
+ const writes=lostSkillWrites();
+ const held=Promise.withResolvers<string>();
+ render(<SkillManagerTrigger scope={actor} space="personal"/>);
+ fireEvent.click(skillButton("我的技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("导入 SKILL.md / 文本包"),{target:{files:[{name:"SKILL.md",size:8,text:()=>held.promise}]}});
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("我的技能"));
+ await waitFor(()=>expect(skillButton("新建技能")).toBeEnabled());
+ fireEvent.click(skillButton("新建技能"));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"NEW_SESSION"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ await act(async()=>held.resolve("OLD_IMPORT"));
+ expect(screen.queryByDisplayValue("OLD_IMPORT")).toBeNull();
+ expect(screen.getByDisplayValue("NEW_SESSION")).toBeDisabled();
+ await expectOriginalRetry(writes);
+ expect(JSON.stringify(writes[0].body)).toContain("NEW_SESSION");
+});
+
 it("imports the saved Python entry and manifest together without executing them",async()=>{
  vi.mocked(skillRequest).mockImplementation(async(_scope,path)=>path.endsWith("/info")?{available:true,canCreate:true,reason:""}:path.endsWith("/validate")?{valid:true,name:"saved-title",description:"Format title",digest:"a".repeat(64),fileCount:3}:{items:[],nextCursor:""});
  render(<SkillManager scope={{userId:"actor"}} home="personal" initialSpace="personal" presentation="page"/>);
