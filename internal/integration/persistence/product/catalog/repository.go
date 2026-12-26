@@ -220,14 +220,7 @@ func (r *repository) GetSnapshot(ctx context.Context, identity productcatalog.Sn
 	var record SnapshotVersionRecord
 	query := r.db.WithContext(ctx).
 		Where("tenant_id = ? AND product_key = ? AND version = ?", identity.TenantID, identity.ProductKey, version)
-	if r.maxEncodedSnapshotBytes > 0 {
-		sizeExpression := boundedSnapshotSizeExpression(query.Dialector.Name())
-		projection := fmt.Sprintf(
-			"tenant_id, product_key, version, publication_id, payload_hash, %s AS snapshot_bytes, CASE WHEN %s <= ? THEN snapshot_json ELSE NULL END AS snapshot_json",
-			sizeExpression, sizeExpression,
-		)
-		query = query.Select(projection, r.maxEncodedSnapshotBytes)
-	}
+	query = r.selectSnapshot(query)
 	err := query.Take(&record).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return productcatalog.PublishedSnapshot{}, productcatalog.ErrSnapshotNotReady
@@ -236,6 +229,61 @@ func (r *repository) GetSnapshot(ctx context.Context, identity productcatalog.Sn
 		return productcatalog.PublishedSnapshot{}, mapRepositoryError("load snapshot version", err)
 	}
 	return publishedFromRecord(record, r.maxEncodedSnapshotBytes)
+}
+
+func (r *repository) selectSnapshot(query *gorm.DB) *gorm.DB {
+	if r.maxEncodedSnapshotBytes > 0 {
+		sizeExpression := boundedSnapshotSizeExpression(query.Dialector.Name())
+		projection := fmt.Sprintf(
+			"tenant_id, product_key, version, publication_id, payload_hash, %s AS snapshot_bytes, CASE WHEN %s <= ? THEN snapshot_json ELSE NULL END AS snapshot_json",
+			sizeExpression, sizeExpression,
+		)
+		query = query.Select(projection, r.maxEncodedSnapshotBytes)
+	}
+	return query
+}
+
+// Stream the requested page so that large images and variants from different
+// products are never retained together. Share size and integrity checks with GetSnapshot.
+func (r *boundedSnapshotReader) VisitSnapshots(ctx context.Context, tenant string, refs []productcatalog.SnapshotVersion, visit func(productcatalog.PublishedSnapshot) error) error {
+	if len(refs) == 0 || len(refs) > 100 || visit == nil {
+		return productcatalog.ErrInvalidSnapshot
+	}
+	pairs := make([][]any, 0, len(refs))
+	for _, ref := range refs {
+		identity := productcatalog.SnapshotIdentity{TenantID: tenant, ProductKey: ref.ProductKey}
+		if err := productcatalog.ValidateSnapshotIdentity(identity); err != nil {
+			return err
+		}
+		if ref.Version == 0 || ref.Version > 1<<63-1 {
+			return productcatalog.ErrSnapshotNotReady
+		}
+		pairs = append(pairs, []any{ref.ProductKey, ref.Version})
+	}
+	db := r.delegate.db.WithContext(ctx).Model(&SnapshotVersionRecord{}).
+		Where("tenant_id = ? AND (product_key, version) IN ?", tenant, pairs)
+	rows, err := r.delegate.selectSnapshot(db).Rows()
+	if err != nil {
+		return mapRepositoryError("read snapshot page", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row SnapshotVersionRecord
+		if err := db.ScanRows(rows, &row); err != nil {
+			return mapRepositoryError("scan snapshot page", err)
+		}
+		snapshot, err := publishedFromRecord(row, r.delegate.maxEncodedSnapshotBytes)
+		if err != nil {
+			continue
+		}
+		if err := visit(snapshot); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return mapRepositoryError("read snapshot page", err)
+	}
+	return ctx.Err()
 }
 
 func boundedSnapshotSizeExpression(dialect string) string {

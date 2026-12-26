@@ -65,7 +65,9 @@ export const listSupplyOperations=async(scope:SupplyScope,preparation:string,sto
 };
 export const listSupplyStages=async(scope:SupplyScope,id:string,storeId:string,stage:c.Stage,q:Query={},signal?:AbortSignal)=>{
  const value=await send(`${base}/${collectionID.parse(id)}/stages${query(q)}&storeId=${collectionID.parse(storeId)}&stage=${c.stageSchema.parse(stage)}`,scope,c.stagePageSchema,signal);
- if(stage!=="all"&&value.items.some(i=>i.stage!==stage&&!(stage==="waiting"&&i.stage==="ready")))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;
+ if(value.items.some(i=>i.summary&&i.summary.source.preparationId!==id))throw new SupplyAPIError("REVISION_CONFLICT",409);
+ if(stage!=="all"&&value.items.some(i=>i.stage!==stage&&!(stage==="waiting"&&i.stage==="ready")))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);
+ return value;
 };
 export const listSupplySources=(scope:SupplyScope,id:string,q:Query={},signal?:AbortSignal)=>send(`${base}/${collectionID.parse(id)}/sources${query(q)}`,scope,c.sourcePageSchema,signal);
 export const readSupplySource=async(scope:SupplyScope,id:string,signal?:AbortSignal)=>{
