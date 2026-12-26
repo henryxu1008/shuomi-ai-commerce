@@ -2272,6 +2272,9 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 	rejectedCreate := call("POST", workbenchChatBase, uuid.NewString(), createPayload, 404)
 	require.JSONEq(t, `{"code":"NOT_FOUND","conversationAccepted":false}`, string(rejectedCreate))
 	call("GET", workbenchTaskBase+"/"+confirmed.Task.ID, "", nil, 404)
+	reviewKey := uuid.NewString()
+	receiptPath := workbenchTaskBase + "/" + confirmed.Task.ID + "/review-receipt"
+	call("POST", receiptPath, reviewKey, nil, 404)
 	rawHidden := call("GET", workbenchChatBase+"/"+created.Conversation.ID, "", nil, 200)
 	require.NotContains(t, string(rawHidden), "Fixture project")
 	require.NotContains(t, string(rawHidden), "请确认内容方案")
@@ -2291,16 +2294,28 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		require.Equal(t, selection, read.Task.PolicyAdoption.Execution.ContentSelection)
 		return
 	}
-	raw := call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", uuid.NewString(), nil, 200)
+	missing := call("POST", receiptPath, reviewKey, nil, 200)
+	require.JSONEq(t, `{"taskId":"`+confirmed.Task.ID+`","missing":true}`, string(missing))
+	raw := call("POST", workbenchTaskBase+"/"+confirmed.Task.ID+"/review", reviewKey, nil, 200)
 	var reviewed struct{ Task workbenchTaskView }
 	require.NoError(t, json.Unmarshal(raw, &reviewed))
 	require.NotEmpty(t, reviewed.Task.ReviewID, string(raw))
+	var receipt struct {
+		Task   workbenchTaskView
+		Replay bool
+	}
+	require.NoError(t, json.Unmarshal(call("POST", receiptPath, reviewKey, nil, 200), &receipt))
+	require.True(t, receipt.Replay)
+	require.Equal(t, reviewed.Task.ReviewID, receipt.Task.ReviewID)
+	call("POST", receiptPath, uuid.NewString(), nil, 503)
+	require.EqualValues(t, expectedContentCalls, calls.Load())
 	view := titleCall(t, server, "GET", titleBasePath+"/"+reviewed.Task.ReviewID, "admin", "B", "", "", 200)
 	sources := reportapp.Sources{Reviews: a.reviews, Policy: auth}
 	_, denied := sources.Read(actor, rc.Scope{OrganizationID: "B", ActorID: "admin"}, "TITLE_REVIEW", reviewed.Task.ReviewID)
 	require.ErrorIs(t, denied, rc.ErrNotFound)
 	projectRevoked.Store(true)
 	call("GET", titleBasePath+"/"+reviewed.Task.ReviewID, "", nil, 404)
+	call("POST", receiptPath, reviewKey, nil, 404)
 	projectRevoked.Store(false)
 	require.Len(t, view.Content.After, len(selection.Fields()))
 	accepted := titleDecision(t, server, view, "accept", "admin", "", 200)

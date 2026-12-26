@@ -371,7 +371,7 @@ const workbenchRouteAllowlist = [
     ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
     ["GET", "shop-title-receipts"], ["GET", "shop-title-receipt"],
     ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
-    ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
+    ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-review-receipt"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
     ["POST","schedule-quote"],["POST","schedule-receipt"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
   ] as const).map(([method, name]) => routeDefinition(method, `ai-${name}`, `ai-${name}`,
@@ -847,12 +847,17 @@ export async function buildWorkbenchUpstreamRequest(
             if (!key) return protocolError(400, "INVALID_REQUEST", "Idempotency-Key is invalid");
             headers.set("Idempotency-Key", key);
           }
+          if (action === "task-review-receipt") {
+            const key = readCanonicalUUIDHeader(request.headers, "Idempotency-Key");
+            if (!key) return protocolError(400, "INVALID_REQUEST", "Original review key is required");
+            headers.set("Idempotency-Key", key);
+          }
           if (action === "conversation-metadata") {
             const revision = request.headers.get("If-Match") ?? "";
             if (!/^[1-9][0-9]*$/.test(revision)) return protocolError(400, "INVALID_REQUEST", "If-Match is invalid");
             headers.set("If-Match", revision);
           }
-          if (["confirm", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
+          if (["confirm", "own-intake-open", "own-intake-continue", "message-listing-continue", "message-listing-recovery-preview", "chat-turn-recover", "task-start", "task-review", "task-review-receipt", "skill-authoring-recover-generation", "skill-authoring-save-recover"].includes(action)) {
             if (!(await requestHasNoBody(request))) return protocolError(400, "INVALID_REQUEST", "Body is not allowed");
           } else {
             if (request.headers.get("content-type") !== "application/json" || request.headers.has("content-encoding"))
@@ -1297,7 +1302,7 @@ export async function buildWorkbenchUpstreamRequest(
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
       (supplyContract && route.requestContract!=="supply-prepare-walmart-copy-review" && supplyMutates(route.requestContract.slice(7) as SupplyRoute)) ||
       route.requestContract === "collection-command" || route.requestContract === "collection-media-upload" || route.requestContract === "collection-save-adopted-shein-draft" ||
-      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-task-restore-copy-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
+      (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-task-review-receipt" && route.requestContract!=="ai-task-restore-copy-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
       (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read")) ||

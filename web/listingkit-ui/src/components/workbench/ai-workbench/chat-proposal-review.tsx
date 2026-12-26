@@ -150,15 +150,15 @@ function InlineSubmission({scope, task, locked, setLocked, onSubmitted, onClose}
   scope:AIScope; task:AIWorkbenchTask; locked:boolean; setLocked:(value:boolean)=>void;
   onSubmitted:(reviewId:string)=>void; onClose:()=>void;
 }) {
-  const {act, restored, pending, uncertain, error} = useTaskAction(scope,task.id,locked);
+  const {act, canRetryReview, retryReview, restored, pending, uncertain, error} = useTaskAction(scope,task.id,locked);
   const [invalid, setInvalid] = useState(false);
   const recovering = uncertain?.action === "review";
   useEffect(()=>{
     setLocked(pending || recovering);
     return ()=>setLocked(false);
   },[pending,recovering,setLocked]);
-  async function submit(){
-    const response=await act("review",uncertain?.attempt);
+  async function submit(retry = false){
+    const response=await (retry ? retryReview() : act("review",uncertain?.attempt));
     if(!response)return;
     const updated=response.task;
     if(!updated?.reviewId || updated.id!==task.id || updated.proposalId!==task.proposalId ||
@@ -172,11 +172,14 @@ function InlineSubmission({scope, task, locked, setLocked, onSubmitted, onClose}
     <Button type="button" variant="ghost" disabled={pending||recovering} onClick={onClose}>收起商品建议</Button>
     {task.taskSelection && <p>{contentSelectionLabel(task.taskSelection.parameters)}</p>}
     {invalid || uncertain && !recovering ? <p role="status">请返回原任务核实操作结果。</p> : <>
-      <p role="status">{recovering?"送审结果待核实，请核实原操作。":pending?"正在提交审核…":"文案已生成，提交审核后可在这里核对原文与建议。"}</p>
+      <p role="status">{canRetryReview ? "暂未查到送审记录。可继续核实，或用原请求重新送审。" :
+        recovering?"送审结果待核实，核实不会重新送审。":pending?"正在提交审核…":"文案已生成，提交审核后可在这里核对原文与建议。"}</p>
       {error && <p role="alert">{error}</p>}
       <Button type="button" disabled={!restored||pending||locked} onClick={()=>void submit()}>
         {recovering?"核实原操作结果":"提交建议供人工审核"}
       </Button>
+      {canRetryReview && task.canReview && !task.reviewId &&
+        <Button type="button" disabled={pending||locked} onClick={()=>void submit(true)}>重试原送审</Button>}
     </>}
   </section>;
 }

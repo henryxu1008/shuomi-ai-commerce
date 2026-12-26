@@ -85,6 +85,28 @@ describe("AI Workbench BFF boundary", () => {
       expect(await send({...lookup,...fields})).toBeInstanceOf(Response);
   });
 
+  it("looks up review receipts with the original key and no write or payload", async () => {
+    const parts = ["tasks", id, "review-receipt"];
+    const send = (key: string, body?: string) => buildWorkbenchUpstreamRequest(
+      new Request("http://localhost/api/workbench/" + parts.join("/"), {
+        method: "POST", headers: { ...scope, Origin: "http://localhost", "Idempotency-Key": key }, body,
+      }), parts, "server-token", "user-a");
+    const read = await send(id);
+    expect(read).not.toBeInstanceOf(Response);
+    if (!(read instanceof Response)) {
+      expect(read.sourceMutation).toBe(false);
+      expect(read.url).toContain(parts.join("/"));
+      expect(new Headers(read.init.headers).get("Idempotency-Key")).toBe(id);
+    }
+    expect(await send("")).toBeInstanceOf(Response);
+    expect(await send(id, "{}")).toBeInstanceOf(Response);
+    const missing = { taskId: id, missing: true };
+    const response = await buildWorkbenchBrowserResponse(Response.json(missing), "ai-task-review-receipt");
+    expect(await response.json()).toEqual(missing);
+    const mixed = await buildWorkbenchBrowserResponse(Response.json({...missing, replay:true}), "ai-task-review-receipt");
+    expect(mixed.status).not.toBe(200);
+  });
+
   it("forwards the exact copy restoration intent and never forwards proposed copy",async()=>{
     const parts=["tasks",id,"restore-copy"];
     const send=(body:object,key=id)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+parts.join("/"),{

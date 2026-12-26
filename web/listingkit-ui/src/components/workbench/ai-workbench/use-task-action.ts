@@ -40,6 +40,7 @@ function savedResumeFeedback(scope: AIScope, taskId: string): string {
 export function useTaskAction(scope: AIScope, taskId: string, interactionLocked: boolean, onAccessLost?: (error: AIWorkbenchError) => void) {
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState<UncertainCommand>();
+  const [missingReview, setMissingReview] = useState<string>();
   const [restored, setRestored] = useState(false);
   const [feedback, setFeedback] = useState(() => savedResumeFeedback(scope, taskId));
   const [error, setError] = useState("");
@@ -53,8 +54,10 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     return () => { active = false; };
   }, [userId, organizationId, taskId]);
   const feedbackTooLarge = new TextEncoder().encode(feedback).byteLength > 8 * 1024;
-  async function act(action: TaskAction, original?: PendingTaskAction, agentRevision?: string, refresh?: () => Promise<unknown>) {
+  async function act(action: TaskAction, original?: PendingTaskAction, agentRevision?: string, refresh?: () => Promise<unknown>, retryReview = false) {
     if (!restored || pending || abort.current || interactionLocked || !original && uncertain) return;
+    if (retryReview && (action !== "review" || !original || missingReview !== original.key)) return;
+    setMissingReview(undefined);
     setPending(true); setError("");
     if (!original && action === "resume" && feedbackTooLarge) {
       setError("反馈不能超过 8 KiB UTF-8 字节"); setPending(false); return;
@@ -87,8 +90,18 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     const controller = new AbortController(); abort.current = controller;
     let confirmed = false;
     try {
-      const result = await requestAIWorkbench({ route: `task-${action}`, method: "POST", path: `tasks/${taskId}/${action}`, scope,
-        key: attempt.key, signal: controller.signal, ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
+      const request = { method: "POST" as const, scope, key: attempt.key, signal: controller.signal };
+      const result = action === "review" && verifying && !retryReview
+        ? await requestAIWorkbench({ ...request, route: "task-review-receipt", path: `tasks/${taskId}/review-receipt` })
+        : await requestAIWorkbench({ ...request, route: `task-${action}`, path: `tasks/${taskId}/${action}`,
+            ...(action === "resume" ? { body: { revision, feedback: currentFeedback } } : {}) });
+      if ("missing" in result) {
+        if (result.taskId !== taskId || sessionStorage.getItem(storageKey) !== encoded) {
+          throw new AIWorkbenchError("TASK_OUTCOME_UNKNOWN");
+        }
+        if (!controller.signal.aborted) setMissingReview(attempt.key);
+        return;
+      }
       if (result.task.id !== taskId) throw new AIWorkbenchError("TASK_OUTCOME_UNKNOWN");
       clearAttempt();
       if (!controller.signal.aborted) {
@@ -120,5 +133,9 @@ export function useTaskAction(scope: AIScope, taskId: string, interactionLocked:
     }
   }
 
-  return { act, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback };
+  const canRetryReview = uncertain?.action === "review" && missingReview === uncertain.attempt.key;
+  function retryReview(refresh?: () => Promise<unknown>) {
+    if (canRetryReview) return act("review", uncertain.attempt, undefined, refresh, true);
+  }
+  return { act, canRetryReview, retryReview, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback };
 }

@@ -20,7 +20,7 @@ import { useTaskAction } from "./use-task-action";
 
 export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference, onLocked, onChanged, embedded = false, interactionLocked = false }: { scope: AIScope; authorizationKey: string; taskId: string; onChanged?:()=>void; onReviewReference?: (id?: string) => void; onLocked?: (locked: boolean) => void; embedded?: boolean; interactionLocked?: boolean }) {
   const [accessFailure, setAccessFailure] = useState<AIWorkbenchError>();
-  const { act: dispatch, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback } = useTaskAction(scope, taskId, interactionLocked, setAccessFailure);
+  const { act: dispatch, canRetryReview, retryReview, restored, pending, uncertain, error, feedback, feedbackTooLarge, setFeedback } = useTaskAction(scope, taskId, interactionLocked, setAccessFailure);
   useEffect(() => { onLocked?.(!restored || pending || !!uncertain); }, [restored, pending, uncertain, onLocked]);
   const task = useQuery({ queryKey: ["ai-task", scope.userId, scope.organizationId, authorizationKey, taskId],
     queryFn: ({ signal }) => requestAIWorkbench({ route: "task-read", method: "GET", path: `tasks/${taskId}`, scope, signal }),
@@ -92,12 +92,18 @@ export function TaskDetail({ scope, authorizationKey, taskId, onReviewReference,
       </section> : null}
       {uncertain ? <ConsoleState kind="error" title="操作结果待核实">
         {error && <p>{error}</p>}
-        <p>核实会重新提交「{item.title}」的原{uncertain.action === "resume" ? "继续执行" : uncertain.action === "review" ? "送审" : "启动"}请求。若上次未生效，本次可能生效。</p>
+        {uncertain.action === "review"
+          ? <p>{canRetryReview ? "暂未查到送审记录。" : ""}核实只查询「{item.title}」的送审结果，不会重新送审。</p>
+          : <p>核实会重新提交「{item.title}」的原{uncertain.action === "resume" ? "继续执行" : "启动"}请求。若上次未生效，本次可能生效。</p>}
         {uncertain.action === "resume" && <>
           <p>原版本 {uncertain.attempt.revision}，当前版本 {item.agentRevision || "暂不可用"}。仍按原版本提交以下反馈。</p>
           <p className="my-2 whitespace-pre-wrap wrap-anywhere">{uncertain.attempt.feedback}</p>
         </>}
         <Button variant="outline" disabled={pending || interactionLocked} onClick={() => void act(uncertain.action, uncertain.attempt)}>核实原操作结果</Button>
+        {canRetryReview && item.canReview && !item.reviewId && !item.historyUnavailable &&
+          <Button disabled={pending || interactionLocked} onClick={async () => {
+            if (await retryReview(task.refetch)) onChanged?.();
+          }}>重试原送审</Button>}
       </ConsoleState> : error && <ConsoleState kind="error" title="操作未完成">{error}</ConsoleState>}
       {(item.canStart || item.canReconcile || item.canResume || item.canReview && !item.reviewId || item.reviewId && !onReviewReference) ? <section className={styles.progress} aria-label="下一步"><h3>下一步</h3>
     <div className={styles.actions}>

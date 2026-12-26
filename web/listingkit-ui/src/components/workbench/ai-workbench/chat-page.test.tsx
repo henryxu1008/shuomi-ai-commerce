@@ -3984,7 +3984,7 @@ it.each([
   else expect(body).not.toHaveProperty("prepareProductContent");
 });
 
-it.each(["submit","unknown","reopen unknown","forbidden after unknown","read only","already reviewed","ambiguous","mismatch","unrelated review"])("keeps one whole copy on its original reply (%s)",async scenario=>{
+it.each(["submit","unknown","reopen unknown","missing unknown","pending unknown","forbidden after unknown","read only","already reviewed","ambiguous","mismatch","unrelated review"])("keeps one whole copy on its original reply (%s)",async scenario=>{
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   if(scenario==="read only")fixture.context.permissions=fixture.context.permissions.filter(p=>p!=="workbench.agent.use");
   const template=contentProposalFixture();
@@ -3998,10 +3998,14 @@ it.each(["submit","unknown","reopen unknown","forbidden after unknown","read onl
   let sent=false;
   const keys:string[]=[];
   const submitted={...task,canReview:false,reviewId:proposal.proposal_id,reviewState:"pending"};
+  const writes:string[]=[];
   fixture.request.mockImplementation(async({route,key})=>{
-    if(route==="task-review"){
+    if(route==="task-review"||route==="task-review-receipt"){
       keys.push(key);
+      if(route==="task-review")writes.push(key);
       if(scenario.endsWith("unknown")&&keys.length===1)throw new Error("lost");
+      if(scenario==="missing unknown"&&keys.length===2)return {missing:true,taskId:task.id};
+      if(scenario==="pending unknown"&&keys.length===2)throw new AIWorkbenchError("TASK_OUTCOME_UNKNOWN");
       if(scenario==="forbidden after unknown"&&keys.length===2)throw new AIWorkbenchError("FORBIDDEN");
       sent=true;
       return {task:submitted,replay:keys.length>1};
@@ -4045,10 +4049,18 @@ it.each(["submit","unknown","reopen unknown","forbidden after unknown","read onl
       fireEvent.click(retry);
       await waitFor(()=>expect(keys).toHaveLength(2));
       expect(keys[1]).toBe(keys[0]);
-      if(scenario==="forbidden after unknown"){
-        await screen.findByText(/当前身份没有.*权限/);
+      expect(writes).toEqual([keys[0]]);
+      if(scenario==="missing unknown"){
+        fireEvent.click(await screen.findByRole("button",{name:"重试原送审"}));
+        await waitFor(()=>expect(writes).toEqual([keys[0],keys[0]]));
+      }
+      if(scenario==="forbidden after unknown"||scenario==="pending unknown"){
+        if(scenario==="forbidden after unknown")await screen.findByText(/当前身份没有.*权限/);
+        await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作结果"})).toBeEnabled());
+        expect(screen.queryByRole("button",{name:"重试原送审"})).toBeNull();
         fireEvent.click(screen.getByRole("button",{name:"核实原操作结果"}));
         await waitFor(()=>expect(keys).toEqual(Array(3).fill(keys[0])));
+        expect(writes).toEqual([keys[0]]);
       }
     }
     if(scenario==="unrelated review"){
