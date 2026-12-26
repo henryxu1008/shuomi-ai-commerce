@@ -43,7 +43,7 @@ import { SkillManagerTrigger } from "../skills/skill-manager";
 import { ImageAgentPage } from "./image-agent-page";
 import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead as useRead } from "./agent-configuration-hooks";
 import { PrivateAgentCards } from "./private-agent-page";
-import { accessChanged, archiveTemplate, clearDefault, matchesTemplateAction, originalTemplateAction, setDefault, type ActionTarget } from "./template-pending-action";
+import { accessChanged, archiveTemplate, clearDefault, matchesTemplateAction, originalTemplateAction, setDefault, useTemplateRecoveryAccess, type ActionTarget } from "./template-pending-action";
 import { ContentSelectionFields } from "./content-selection-fields";
 import { contentSelectionSchema, contentSelectionLabel, type ContentSelection } from "@/lib/contracts/content-selection";
 
@@ -216,9 +216,10 @@ function ScopedPage({
     nonce,
     !!chosen && !!history && configVersion.safeParse(history).success,
   );
+  const recoveryAccess = useTemplateRecoveryAccess(nonce, templates.error, defaultTemplate.error, old.error);
   async function send(original: Intent, action: "operation" | "template" | "retry-template" | "retry-disable" = "operation") {
     if (flight.current || !active.current) return;
-    if (original.target && (!detail?.canConfigure || detail.agent.agentId !== agentId || (intent && original !== intent))) return;
+    if (original.target && (!detail?.canConfigure || detail.agent.agentId !== agentId || (intent && (original !== intent || !recoveryAccess)))) return;
     const template = action === "template" || action === "retry-template" || original.marker !== undefined;
     const retryDisable = action === "retry-disable";
     if (action === "retry-template" && (original !== missingReceipt || !original.marker ||
@@ -375,7 +376,7 @@ function ScopedPage({
     <div role="alert" className={styles.notice}>
       {failure != null && configurationError(failure)}
       {disableStorageError && <p>原停用请求无法读取，请保留浏览器数据并核对。</p>}
-      {intent ? detail?.canConfigure && detail.agent.agentId === agentId ? <>
+      {intent ? detail?.canConfigure && detail.agent.agentId === agentId && (!intent.target || recoveryAccess) ? <>
         <p id={recoveryId} className="break-words">
           {intent.target ? originalTemplateAction(intent.target, intent.revision) : `启用「${detail.name}」。`}
           将重新提交原请求，若此前未生效，本次可能生效。

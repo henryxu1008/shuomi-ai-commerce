@@ -19,7 +19,7 @@ function setup(image:boolean, clearing=false) {
   const agentId=image?"product.image.agent":"product.title.agent";
   const parameterSchema=image?"image-config-v1":"title-config-v1";
   const now="2026-10-17T01:20:00Z";
-  const status={canConfigure:true,changed:false,denied:false,receipt:undefined as unknown};
+  const status={canConfigure:true,changed:false,denied:false,denyPage:false,receipt:undefined as unknown};
   const writes:{key:string|null;match:string|null;path:string;body:string;method:string}[]=[];
   function template(second=false,version="3") {
     return {agentId,templateId:second?secondId:firstId,name:second?"第二页模板乙":version==="2"?"历史模板甲":"首页模板甲",
@@ -36,6 +36,7 @@ function setup(image:boolean, clearing=false) {
     }
     if(path.includes("/templates?")){
       const next=path.includes("cursor=next");
+      if(next&&status.denyPage)return Response.json({code:"FORBIDDEN"},{status:403});
       return Response.json({items:[template(next)],nextCursor:next?"":"next"});
     }
     if(path.includes("/revisions/"))return Response.json(template(path.includes(secondId),path.split("/").at(-1)));
@@ -137,6 +138,26 @@ it.each([false,true])("blocks a retry on loss of current configuration permissio
   fireEvent.click(await screen.findByRole("button",{name:retry}));
   await waitFor(()=>expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual(writes[0]);
+});
+
+it.each([false,true])("revokes recovery on a denied page read until current access is refreshed (image=%s)",async image=>{
+  const {page,writes,retry,button,status,refresh}=setup(image);
+  page();
+  fireEvent.click(await screen.findByRole("button",{name:"归档"}));
+  await screen.findByRole("button",{name:retry});
+  status.denyPage=true;
+  fireEvent.click(button(image?"下一页":"下一页模板"));
+  await screen.findByText(/当前身份没有操作权限/);
+  expect(screen.queryByRole("button",{name:retry})).toBeNull();
+  expect(document.body.textContent).not.toContain(firstId);
+  status.denyPage=false;
+  fireEvent.click(button(image?"返回第一页":"回到模板首页"));
+  await screen.findByText(/首页模板甲/);
+  expect(screen.queryByRole("button",{name:retry})).toBeNull();
+  expect(writes).toHaveLength(1);
+  refresh();
+  fireEvent.click(await screen.findByRole("button",{name:retry}));
+  await waitFor(()=>expect(writes).toEqual([writes[0],writes[0]]));
 });
 
 it.each([false,true])("rests on a read-only configuration refresh after a denied retry (image=%s)",async image=>{

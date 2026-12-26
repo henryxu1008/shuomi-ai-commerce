@@ -21,7 +21,7 @@ import { AgentCapabilityPanel } from "./agent-capability-panel";
 import styles from "./agents.module.css";
 import {RecentImageSets} from "./recent-image-sets";
 import {genericImagePresets} from "@/lib/image-template-presets";
-import { accessChanged, actionTargetSchema, archiveTemplate, clearDefault, matchesTemplateAction, originalTemplateAction, setDefault } from "./template-pending-action";
+import { accessChanged, actionTargetSchema, archiveTemplate, clearDefault, matchesTemplateAction, originalTemplateAction, setDefault, useTemplateRecoveryAccess } from "./template-pending-action";
 
 const agentId = "product.image.agent";
 const activationNames = { ENABLED: "已启用", DISABLED: "已停用", NOT_ENABLED: "尚未启用" };
@@ -105,11 +105,13 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const defaultRef = entry?.agent.defaultTemplate;
   const defaultTemplate = useConfigurationRead(scope, defaultRef ? `${agentId}/templates/${defaultRef.templateId}/revisions/${defaultRef.revision}` : "", imageTemplateSchema, nonce, !!defaultRef);
   const historic = useConfigurationRead(scope, chosen && configVersion.safeParse(history).success ? `${agentId}/templates/${chosen.templateId}/revisions/${history}` : "", imageTemplateSchema, nonce, !!chosen && configVersion.safeParse(history).success);
+  const recoveryAccess = useTemplateRecoveryAccess(nonce, templates.error, defaultTemplate.error, historic.error);
   const locked = busy || !!intent || !pending.ready;
 
   async function send(command: Intent, action: "submit" | "verify" | "retry-template" = "submit") {
     if (flight.current || !active.current || !pending.ready || !entry?.canConfigure || entry.agent.agentId !== agentId) return;
     const verification = action !== "submit";
+    if (verification && command.target && !recoveryAccess) return;
     const lookup = action === "verify" && isTemplateSave(command);
     if (action === "retry-template" && (command !== missingReceipt || !isTemplateSave(command))) return;
     setMissingReceipt(null);
@@ -197,7 +199,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const disableOpen = disable && entry && pending.ready && (!intent || intent.operation === "disable");
   const operationStatus = intent ? (
     <ConsoleState kind="error" title={failure ? configurationError(failure) : "原操作尚未核实，请沿用原请求编号。"}>
-      {entry?.canConfigure && entry.agent.agentId === agentId ? <>
+      {entry?.canConfigure && entry.agent.agentId === agentId && (!intent.target || recoveryAccess) ? <>
         <p id={recoveryId} className="break-words">待核实的操作为{pendingAction(intent)}{!intent.target && "。"}
           {isTemplateSave(intent) ? "核实只查询回执，不会保存模板。" : "核实会重新提交原请求，若此前未保存，本次可能生效。"}
         </p>

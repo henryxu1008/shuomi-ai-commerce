@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { z } from "zod";
 import { templateRefSchema, titleTemplateSchema, type configReceiptSchema, type TemplateRef } from "@/lib/contracts/agent-configuration";
 import { ConfigurationError } from "@/lib/api/agent-configuration";
@@ -62,4 +63,13 @@ export function matchesTemplateAction(
 export function accessChanged(error:unknown) {
   return error instanceof ConfigurationError && ([401,403].includes(error.status) ||
     ["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(error.code));
+}
+
+// Changing a cursor or version clears its read error. Only a fresh detail
+// read can restore configuration authority after a subordinate read was denied.
+export function useTemplateRecoveryAccess(nonce: number, ...readErrors: unknown[]) {
+  const [deniedAt, setDeniedAt] = useState<number>();
+  const denied = readErrors.some(accessChanged);
+  if (denied && deniedAt !== nonce) setDeniedAt(nonce);
+  return !denied && deniedAt !== nonce;
 }
