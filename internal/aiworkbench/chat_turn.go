@@ -113,10 +113,11 @@ type ChatTurnCommand struct {
 }
 
 type ChatTurnResult struct {
-	State     string              `json:"state"`
-	Kind      string              `json:"kind,omitempty"`
-	Skill     *ChatSkillReference `json:"skill,omitempty"`
-	Authoring json.RawMessage     `json:"authoring,omitempty"`
+	State       string              `json:"state"`
+	Kind        string              `json:"kind,omitempty"`
+	Skill       *ChatSkillReference `json:"skill,omitempty"`
+	Requirement string              `json:"requirement,omitempty"`
+	Authoring   json.RawMessage     `json:"authoring,omitempty"`
 }
 
 // The view is the original author's authorized projection, not a second copy
@@ -212,6 +213,12 @@ func (s ChatTurnService) result(ctx context.Context, command ChatTurnCommand, ex
 	switch command.ToolState {
 	case "PENDING":
 		result.State = "PROCESSING"
+		// No child exists yet. Show the user's original message, never the
+		// revision snapshot or the creator's instructions. Once bound the
+		// authorized draft view owns the requirement.
+		if result.Skill != nil && command.Envelope.Authoring != nil {
+			result.Requirement = command.Envelope.Input.Content
+		}
 		return result, nil
 	case "NOT_STARTED":
 		result.State = "NOT_STARTED"

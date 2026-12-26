@@ -98,6 +98,39 @@ func TestChatTurnReadNeverBindsOrDispatchesAndUncertainRoutesNeverCreate(t *test
 	require.Zero(t, skills.binds)
 }
 
+func TestChatTurnReadProjectsOnlyTheFrozenRequirementOfAPendingCreator(t *testing.T) {
+	requirement := "保留核实后的型号"
+	envelope := ChatTurnEnvelope{
+		Creator:   &ChatSkillReference{Version: 2, Digest: "official"},
+		Authoring: &ChatTurnAuthoringBinding{ProfileDigest: "frozen"},
+		Input:     ChatTurnInput{Content: requirement, Revision: &ChatTurnRevision{Snapshot: json.RawMessage(`{"instructions":"private"}`)}},
+	}
+	routes := &turnRoutesStub{command: ChatTurnCommand{Route: StoreRouteCommand{State: "COMPLETE", Result: "CREATE_TITLE_SKILL"}, ToolState: "PENDING", Envelope: envelope}}
+	skills := &turnSkillStub{}
+	service := ChatTurnService{Routes: routes, Skills: skills}
+	read := func() map[string]any {
+		t.Helper()
+		result, err := service.Read(context.Background(), Scope{}, "conversation", "message", "member")
+		require.NoError(t, err)
+		wire, err := json.Marshal(result)
+		require.NoError(t, err)
+		require.NotContains(t, string(wire), "private")
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal(wire, &fields))
+		return fields
+	}
+	require.Equal(t, requirement, read()["requirement"])
+	routes.command.Envelope.Authoring = nil
+	require.NotContains(t, read(), "requirement")
+	routes.command.Envelope = envelope
+	routes.command.ToolState = "NOT_STARTED"
+	require.NotContains(t, read(), "requirement")
+	routes.command.Route.Result = "CLARIFY"
+	require.NotContains(t, read(), "requirement")
+	require.Zero(t, skills.binds)
+	require.Zero(t, skills.runs)
+}
+
 func TestChatTurnDoesNotClaimACompleteDraftWithoutItsProjection(t *testing.T) {
 	routes := &turnRoutesStub{command: ChatTurnCommand{Route: StoreRouteCommand{State: "COMPLETE", Result: "CREATE_TITLE_SKILL"}, ToolState: "BOUND", ToolKey: "original-child"}}
 	skills := &turnSkillStub{result: ChatTurnSkillResult{State: "COMPLETE"}}
