@@ -87,7 +87,7 @@ it("shows and replays the original two-period renewal even after the store expir
   await userEvent.clear(periods);
   await userEvent.type(periods, "2");
   await userEvent.click(screen.getByRole("button", { name: "确认续费服务" }));
-  await screen.findByText(/续费结果未确认/);
+  await screen.findByText(/服务办理结果未确认/);
   const original = state.renew.mock.calls[0];
   first.unmount();
   render(tree(false, true, { ...store, version: 3, serviceStatus: "expired" }));
@@ -95,7 +95,7 @@ it("shows and replays the original two-period renewal even after the store expir
   const dialog = within(screen.getByRole("dialog", { name: "续费服务" }));
   expect(dialog.getByRole("textbox")).toHaveValue("2");
   expect(dialog.getByRole("textbox")).toBeDisabled();
-  const verify = dialog.getByRole("button", { name: "核验原操作" });
+  const verify = dialog.getByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ });
   expect(verify).toHaveAccessibleDescription(/测试店铺.*续费服务.*2 期.*可能继续提交/);
   expect(state.renew).toHaveBeenCalledOnce();
   await userEvent.click(verify);
@@ -124,8 +124,8 @@ it("member renewals retry only the original key, version and captured user", asy
   await userEvent.click(
     within(dialog).getByRole("button", { name: "确认续费服务" }),
   );
-  await screen.findByText(/续费结果未确认/);
-  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  await screen.findByText(/服务办理结果未确认/);
+  await userEvent.click(screen.getByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ }));
   expect(state.renew).toHaveBeenCalledTimes(2);
   expect(state.renew.mock.calls[1]).toEqual(state.renew.mock.calls[0]);
   expect(state.renew.mock.calls[0]).toEqual([
@@ -152,13 +152,13 @@ it("clears a recovered Shopify operation when authorization was rejected before 
   await userEvent.click(screen.getByRole("button", { name: "续费服务" }));
   await screen.findByText("可用 2 期");
   await userEvent.click(screen.getByRole("button", { name: "确认续费服务" }));
-  await userEvent.click(await screen.findByRole("button", { name: "核验原操作" }));
-  const retry = await screen.findByRole("button", { name: "核验原操作" });
+  await userEvent.click(await screen.findByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ }));
+  const retry = await screen.findByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ });
   expect(state.renew.mock.calls[1]).toEqual(state.renew.mock.calls[0]);
   await userEvent.click(retry);
   await screen.findByText("原操作未扣减期数。请核对 Shopify 店铺与连接后重新确认。");
   expect(state.renew.mock.calls[2]).toEqual(state.renew.mock.calls[0]);
-  expect(screen.queryByRole("button", { name: "核验原操作" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "确认续费服务" }));
   expect(state.renew.mock.calls[3][3]).not.toEqual(state.renew.mock.calls[0][3]);
 });
@@ -171,12 +171,12 @@ it("lets a disconnected Shopify store check a saved activation without starting 
   await userEvent.click(screen.getByRole("button", { name: "开通服务" }));
   await screen.findByText("可用 2 期");
   await userEvent.click(screen.getByRole("button", { name: "确认开通服务" }));
-  await screen.findByText(/续费结果未确认/);
+  await screen.findByText(/服务办理结果未确认/);
   first.unmount();
 
   render(tree(false, false, pending));
   await userEvent.click(screen.getByRole("button", { name: "开通服务" }));
-  await userEvent.click(await screen.findByRole("button", { name: "核验原操作" }));
+  await userEvent.click(await screen.findByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ }));
   await screen.findByText("原操作未扣减期数。请核对 Shopify 店铺与连接后重新确认。");
   expect(state.activate.mock.calls[1]).toEqual(state.activate.mock.calls[0]);
   expect(screen.getByRole("button", { name: "确认开通服务" })).toBeDisabled();
@@ -241,7 +241,7 @@ it("reads period balances without changing or replaying an UNKNOWN renewal", asy
   await userEvent.click(screen.getByRole("button", { name: "续费服务" }));
   await screen.findByText("可用 2 期");
   await userEvent.click(screen.getByRole("button", { name: "确认续费服务" }));
-  await screen.findByText(/续费结果未确认/);
+  await screen.findByText(/服务办理结果未确认/);
   const original = state.renew.mock.calls[0];
   const saved = { ...sessionStorage };
   first.unmount();
@@ -253,8 +253,8 @@ it("reads period balances without changing or replaying an UNKNOWN renewal", asy
   await screen.findByText("可用 2 期");
   expect(state.renew).toHaveBeenCalledOnce();
   expect({ ...sessionStorage }).toEqual(saved);
-  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
-  await screen.findByText(/续费结果未确认/);
+  await userEvent.click(screen.getByRole("button", { name: /^按原请求(开通|续费|恢复)服务$/ }));
+  await screen.findByText(/服务办理结果未确认/);
   expect(state.renew.mock.calls[1]).toEqual(original);
 });
 

@@ -237,7 +237,11 @@ it("restores the original command after an unknown result without making another
   ).toContain(key);
   view.unmount();
   render(tree());
-  await user.click(await screen.findByRole("button", { name: "恢复原订单" }));
+  const resume = await screen.findByRole("button", { name: "按原报价继续购买" });
+  expect(resume).toHaveAccessibleDescription(/可能.*扣款/);
+  expect(screen.queryByRole("button", { name: "查询原订单" })).toBeNull();
+  await user.click(resume);
+  expect(api.readOrder).not.toHaveBeenCalled();
   expect(await screen.findByText(/资源已到账/)).toBeVisible();
   expect(api.order.mock.calls[1][3]).toBe(key);
   expect(api.quote).toHaveBeenCalledTimes(1);
@@ -281,6 +285,11 @@ it("keeps the original order while readback is unavailable and fails closed on i
   expect(
     sessionStorage.getItem('resource-purchase.pending:["actor","org-B"]'),
   ).toContain("order-1");
+  expect(screen.queryByRole("button", { name: "按原报价继续购买" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "查询原订单" }));
+  await waitFor(() => expect(api.readOrder).toHaveBeenCalledTimes(1));
+  expect(api.readOrder.mock.calls[0].slice(0,3)).toEqual(["actor","org-B","order-1"]);
+  expect(api.order).toHaveBeenCalledTimes(1);
   view.unmount();
   sessionStorage.setItem('resource-purchase.pending:["actor","org-B"]', "{bad");
   render(tree());

@@ -1,7 +1,7 @@
 "use client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -77,8 +77,8 @@ const failures: Record<string, string> = {
   NOT_FOUND: "原报价或订单不存在，请联系支持核对。",
   IDEMPOTENCY_CONFLICT: "原订单身份冲突，请联系支持核对。",
   RECONCILIATION_REQUIRED: "正在核对原订单，请勿重新购买。",
-  DEADLINE_EXCEEDED: "请求超时，结果尚未确认。请恢复原订单，勿重新购买。",
-  DEPENDENCY_UNAVAILABLE: "服务暂不可用，结果尚未确认。请恢复原订单。",
+  DEADLINE_EXCEEDED: "请求超时，结果尚未确认。请核对原订单，勿重新购买。",
+  DEPENDENCY_UNAVAILABLE: "服务暂不可用，结果尚未确认。请核对原订单。",
 };
 const noEffectErrors = new Set([
   "QUOTE_EXPIRED",
@@ -140,6 +140,7 @@ function ScopedPurchase({
   const [balances, setBalances] = useState<CommercialResources | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const purchaseNotice = useId();
   const [confirmation, setConfirmation] = useState<"确认购买" | "确认领取" | null>(null);
   const active = useRef<AbortController | null>(null);
   const locked = useRef(false);
@@ -485,11 +486,13 @@ function ScopedPurchase({
               ? ` · 订单编号：${pending.value.orderId}`
               : ""}
           </p>
+          {!pending.value.orderId && <p id={purchaseNotice}>尚未取得订单号。继续购买可能按原报价创建订单。付费资源会从企业钱包扣款。</p>}
           <Button
+            aria-describedby={pending.value.orderId ? undefined : purchaseNotice}
             disabled={busy || (!pending.value.orderId && !canPurchase)}
             onClick={() => void resume()}
           >
-            {pending.value.orderId ? "查询原订单" : "恢复原订单"}
+            {pending.value.orderId ? "查询原订单" : "按原报价继续购买"}
           </Button>
         </Card>
       ) : null}

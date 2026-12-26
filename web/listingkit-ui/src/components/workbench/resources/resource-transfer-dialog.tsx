@@ -186,8 +186,8 @@ export function TransferDialog({
         // does not establish that the original transfer never committed.
         setMessage(
           error instanceof MemberResourceError && error.code === "QUOTE_EXPIRED"
-            ? "原报价已失效或暂时无法读取，分配结果仍待核实。请稍后核验原操作。"
-            : "操作结果未确认，请核验原操作，期间不能创建新的分配或回收。",
+            ? "原报价已失效或暂时无法读取，分配结果仍待核实。请稍后按原请求继续。"
+            : "操作结果未确认。请核对原操作，期间不能创建新的分配或回收。",
         );
       } else {
         try {
@@ -387,9 +387,9 @@ export function TransferDialog({
             {original.resourceType === "data_row" ? "数据额度" : "续费期数"}{" "}
             {original.quantity} {original.resourceType === "data_row" ? "条" : "期"}
           </h3>
-          <p>核验会沿用原请求。若此前未完成，可能继续提交这次{allocating ? "分配" : "回收"}。</p>
+          <p>将沿用原请求。若此前未完成，可能继续提交这次{allocating ? "分配" : "回收"}。</p>
           {canDefer ? (
-            <p>原操作待核实。关闭弹窗后，请在本标签页重新打开该成员的资源操作继续核验。</p>
+            <p>原操作待核实。关闭弹窗后，请在本标签页重新打开该成员的资源操作继续处理。</p>
           ) : null}
         </section>
       ) : (
@@ -411,11 +411,11 @@ export function TransferDialog({
           disabled={locked}
           onClick={onClose}
         >
-          {canDefer ? "稍后核验" : "取消"}
+          {canDefer ? "稍后处理" : "取消"}
         </Button>
         {operation?.unknown ? (
           <Button aria-describedby={verificationId} onClick={() => void write(operation.command)}>
-            核验原操作
+            {allocating ? "按原请求继续分配" : "按原请求继续回收"}
           </Button>
         ) : (
           <Button
