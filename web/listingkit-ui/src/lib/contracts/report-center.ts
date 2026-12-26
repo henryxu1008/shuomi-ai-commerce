@@ -46,10 +46,26 @@ export function reportEndpoint(url: URL, method: string) {
 }
 export const sourceHref = (ref: ReportSource["ref"]) => ref.kind === "STORE_DAILY_REPORT" ? `/workbench/ai/tasks?view=schedules` : ref.kind === "TITLE_REVIEW" ? `/workbench/ai/tasks/pending/other?proposal_id=${ref.id}` : ref.kind === "SHEIN_TARGET_RECORD" ? `/workbench/listing/ready?record=${ref.id}` : `/workbench/shein-records/${ref.id}/diagnostic`;
 export const targetReportHref = (id: string) => `/workbench/ai/reports?sourceKind=SHEIN_TARGET_RECORD&sourceId=${reportID.parse(id)}`;
-export function reportTargetQuery(query: Record<string, string | string[] | undefined>): string | null | undefined {
-  if (query.sourceKind === undefined && query.sourceId === undefined) return undefined;
-  if (query.sourceKind !== "SHEIN_TARGET_RECORD" || !reportID.safeParse(query.sourceId).success || Object.keys(query).some(key => !["sourceKind", "sourceId"].includes(key))) return null;
-  return query.sourceId as string;
+export type ReportEntry =
+  | {kind:"TITLE_REVIEW"; id:string; version:string}
+  | {kind:"SHEIN_TARGET_RECORD"|"SHEIN_RECORD"; id:string};
+
+export function reportSourceQuery(query:Record<string,string|string[]|undefined>):ReportEntry|null|undefined{
+ const {sourceKind:kind,sourceId:id,version}=query;
+ if(kind===undefined&&id===undefined&&version===undefined)return undefined;
+ if(typeof id!=="string"||!reportID.safeParse(id).success)return null;
+ const keys=Object.keys(query);
+ if(kind==="TITLE_REVIEW"){
+  if(typeof version!=="string"||keys.length!==3||!sourceRef.safeParse({kind,id,version}).success)return null;
+  return {kind,id,version};
+ }
+ if((kind==="SHEIN_RECORD"||kind==="SHEIN_TARGET_RECORD")&&keys.length===2)return {kind,id};
+ return null;
+}
+
+export function titleReportHref(id:string,revision:string,state:string){
+ const query=new URLSearchParams({sourceKind:"TITLE_REVIEW",sourceId:id,version:revision+":"+state});
+ return "/workbench/ai/reports?"+query.toString();
 }
 export function reviewLocator(value: string, origin: string): string | null {
   const input = value.trim();
@@ -63,10 +79,4 @@ export function reviewLocator(value: string, origin: string): string | null {
 }
 export function reportText(report: Report) {
   return [report.title, "历史只读报告；不代表当前批准、执行或平台发布许可。", `来源：${report.ref.kind} / ${report.ref.id} / ${report.ref.version}`, `保存时间：${report.capturedAt}`, ...report.content.sections.flatMap(s => ["", s.title, ...s.fields.map(f => `${f.label}：${f.value}`)])].join("\n") + "\n";
-}
-
-export function reportOfflineQuery(query:Record<string,string|string[]|undefined>):string|null|undefined{
- if(query.sourceKind!=="SHEIN_RECORD")return undefined;
- if(!reportID.safeParse(query.sourceId).success||Object.keys(query).some(key=>!["sourceKind","sourceId"].includes(key)))return null;
- return query.sourceId as string;
 }
