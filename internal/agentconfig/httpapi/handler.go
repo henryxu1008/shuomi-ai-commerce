@@ -57,7 +57,10 @@ func (m routeModule) Register(r *modulecontract.Registry) error {
 
 type spec struct{ method, path, operation string }
 
-var specs = []spec{{"GET", "/market", "market"}, {"GET", "/mine", "mine"}, {"GET", "/:agent_id", "detail"}, {"POST", "/:agent_id/enable", "enable"}, {"POST", "/:agent_id/disable", "disable"}, {"PUT", "/:agent_id/default-template", "default"}, {"GET", "/:agent_id/templates", "templates"}, {"POST", "/:agent_id/templates", "create-template"}, {"GET", "/:agent_id/templates/:template_id", "template"}, {"GET", "/:agent_id/templates/:template_id/revisions/:version", "template-version"}, {"PUT", "/:agent_id/templates/:template_id", "update-template"}, {"POST", "/:agent_id/templates/:template_id/archive", "archive-template"}, {"GET", "/:agent_id/recent-runs", "recent"}}
+var specs = []spec{{"GET", "/market", "market"}, {"GET", "/mine", "mine"}, {"GET", "/:agent_id", "detail"}, {"POST", "/:agent_id/enable", "enable"}, {"POST", "/:agent_id/disable", "disable"}, {"PUT", "/:agent_id/default-template", "default"}, {"GET", "/:agent_id/templates", "templates"}, {"POST", "/:agent_id/templates", "create-template"}, {"GET", "/:agent_id/templates/:template_id", "template"}, {"GET", "/:agent_id/templates/:template_id/revisions/:version", "template-version"}, {"PUT", "/:agent_id/templates/:template_id", "update-template"}, {"POST", "/:agent_id/templates/:template_id/archive", "archive-template"}, {"GET", "/:agent_id/recent-runs", "recent"},
+	{"POST", "/:agent_id/templates/receipt", "create-template-receipt"},
+	{"POST", "/:agent_id/templates/:template_id/receipt", "update-template-receipt"},
+}
 
 func Routes(h *Handler) []httproute.Descriptor {
 	out := modeRoutes(h)
@@ -419,9 +422,22 @@ func (h *Handler) serve(c *gin.Context, s spec) {
 			Failure(c, agentconfig.ErrInvalid)
 			return
 		}
+		lookup := s.operation == "create-template-receipt" || s.operation == "update-template-receipt"
+		if lookup {
+			s.operation = strings.TrimSuffix(s.operation, "-receipt")
+		}
 		cmd, e := command(c, scope, s)
 		if e != nil {
 			Failure(c, e)
+			return
+		}
+		if lookup {
+			receipt, e := h.Repository.ReadTemplateReceipt(ctx, cmd)
+			if e != nil {
+				Failure(c, e)
+				return
+			}
+			reply(c, gin.H{"requestKey": cmd.Key, "receipt": receipt}, "")
 			return
 		}
 		eligibility := func(ctx context.Context) error {

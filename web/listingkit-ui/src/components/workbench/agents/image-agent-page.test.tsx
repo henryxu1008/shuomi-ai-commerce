@@ -71,6 +71,15 @@ it("keeps image readiness and unsupported platform capabilities honest in the sh
   expect(fetch.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
 });
 
+function templateLookup(request: RequestInit, operation = "create-template") {
+  return Response.json({
+    requestKey: new Headers(request.headers).get("Idempotency-Key"),
+    receipt: { commandId: crypto.randomUUID(), operation, agentId: id, templateId: template.templateId,
+      ...(operation === "update-template" ? { beforeRevision: "1" } : {}),
+      revision: "2", version: "2", noop: false, committedAt: detail.agent.updatedAt },
+  });
+}
+
 it("restores an aborted template request only in its original scope and preserves it through a temporary denial",async()=>{
   let attempts=0;
   const fetch=vi.fn(async(url:unknown,init?:RequestInit)=>{
@@ -78,7 +87,7 @@ it("restores an aborted template request only in its original scope and preserve
       attempts++;
       if(attempts===1)return new Promise<Response>((_,reject)=>init.signal?.addEventListener("abort",()=>reject(new Error("lost response")),{once:true}));
       if(attempts===2)return Response.json({code:"FORBIDDEN"},{status:403});
-      return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:"create-template",agentId:id,templateId:"45a227bb-b572-4138-8e2a-5f1a0be98617",revision:"1",version:"1",noop:false,committedAt:"2026-10-09T00:00:00Z"});
+      return templateLookup(init);
     }
     return Response.json(String(url).includes("/templates")?{items:[],nextCursor:""}:detail);
   });
@@ -106,6 +115,7 @@ it("restores an aborted template request only in its original scope and preserve
   await screen.findByText("操作已保存，正在读取当前企业配置。");
   const saves=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
   expect(saves).toHaveLength(3);
+  expect(saves.map(([path])=>String(path).endsWith("/receipt"))).toEqual([false,true,true]);
   for(const [,init] of saves){
     expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(new Headers(saves[0][1]?.headers).get("Idempotency-Key"));
     expect(new Headers(init?.headers).get("X-Expected-Organization-ID")).toBe("org-a");
@@ -157,6 +167,47 @@ const template = imageTemplateSchema.parse({
 const imagePage = () => <ImageAgentPage scope={{userId:"actor",organizationId:"org-a"}} organization="企业A"/>;
 const canSwitch = () => [...configurationContext.guards].every(guard=>guard());
 
+it.each(["新建图片模板","编辑"])("checks the original image parameters after remount and requires explicit retry for %s",async action=>{
+  const requests: {path:string; body: BodyInit | null | undefined; key:string | null; revision:string | null}[]=[];
+  const editing=action==="编辑";
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+    if(init?.method==="PUT"||init?.method==="POST"){
+      const headers=new Headers(init.headers);
+      const key=headers.get("Idempotency-Key");
+      requests.push({path:url,body:init.body,key,revision:headers.get("If-Match")});
+      if(requests.length===1)throw new Error("response lost");
+      if(url.endsWith("/receipt"))return Response.json({requestKey:key,receipt:null});
+      return Response.json({commandId:crypto.randomUUID(),operation:editing?"update-template":"create-template",
+        agentId:id,templateId:template.templateId,...(editing?{beforeRevision:"1"}:{}),revision:"2",version:"2",noop:false,committedAt:detail.agent.updatedAt});
+    }
+    return Response.json(url.includes("/templates?")?{items:[template],nextCursor:""}:detail);
+  }));
+  const first=render(imagePage());
+  fireEvent.click(await screen.findByRole("button",{name:action}));
+  fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"原图片配置"}});
+  fireEvent.click(screen.getByRole("button",{name:"保存图片模板"}));
+  await screen.findByText(/操作结果尚未确认/);
+  first.unmount();
+  render(imagePage());
+  const verify=await screen.findByRole("button",{name:"核实原操作"});
+  expect(requests).toHaveLength(1);
+  expect(screen.queryByRole("button",{name:"确认重试原保存"})).toBeNull();
+  fireEvent.click(verify);
+  const retry=await screen.findByRole("button",{name:"确认重试原保存"});
+  expect(requests).toEqual([requests[0],{...requests[0],path:requests[0].path+"/receipt"}]);
+  const original=within(screen.getByRole("region",{name:"原图片模板配置"}));
+  expect(original.getByText(/原图片配置/)).toBeVisible();
+  expect(original.getByText(/白色.*en/)).toBeVisible();
+  expect(original.getByText("商品识别主图")).toBeVisible();
+  expect(original.getByText("细节特写")).toBeVisible();
+  if(editing)expect(original.getByText(/基于版本 1/)).toBeVisible();
+  fireEvent.click(retry);
+  await screen.findByText(/操作已保存/);
+  expect(requests).toHaveLength(3);
+  expect(requests[2]).toEqual(requests[0]);
+  expect(localStorage.length).toBe(0);
+});
+
 it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision conflict on %s only after checking the original image command",async(action)=>{
   const writes:{key:string|null;version:string|null;method:string;path:string;body:BodyInit|null|undefined}[]=[];
   const responses=[
@@ -167,7 +218,8 @@ it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision co
     if(init?.method==="PUT" || init?.method==="POST"){
       const h=new Headers(init.headers);
       writes.push({key:h.get("Idempotency-Key"),version:h.get("If-Match"),method:init.method,path:url,body:init.body});
-      const [status,code]=responses[writes.length-1]??responses[0];
+      if(action==="编辑" && writes.length===5)return Response.json({requestKey:h.get("Idempotency-Key"),receipt:null});
+      const [status,code]=responses[writes.length===6?4:writes.length-1]??responses[0];
       return Response.json({code},{status});
     }
     const current=writes.length?{...template,revision:"2",version:"2"}:template;
@@ -188,8 +240,12 @@ it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision co
     expect(canSwitch()).toBe(false);
     fireEvent.click(retry);
   }
+  if(action==="编辑")fireEvent.click(await screen.findByRole("button",{name:"确认重试原保存"}));
   await screen.findByText(/配置已被更新/);
-  expect(writes).toEqual(Array(responses.length).fill(writes[0]));
+  if(action==="编辑") {
+    const check={...writes[0],method:"POST",path:writes[0].path+"/receipt"};
+    expect(writes).toEqual([writes[0],check,check,check,check,writes[0]]);
+  }else expect(writes).toEqual(Array(responses.length).fill(writes[0]));
   expect(writes[0].version).toBe('"1"');
   expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
   expect(localStorage.length).toBe(0);
@@ -208,7 +264,7 @@ it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision co
   expect(screen.getByRole("button",{name:"保存图片模板"})).toBeEnabled();
   expect(screen.queryByRole("button",{name:"核实原操作"})).not.toBeInTheDocument();
   expect(canSwitch()).toBe(true);
-  expect(writes).toHaveLength(responses.length);
+  expect(writes).toHaveLength(responses.length+(action==="编辑"?1:0));
 });
 
 it.each(["receipt","conflict"])("keeps the original disable request reachable in the modal through denial until %s",async(result)=>{
@@ -259,11 +315,14 @@ it.each(["create", "same-template", "settings"])("retains an independent image d
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.open = true } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.open = false } });
   const writes: { key: string | null; body: BodyInit | null | undefined }[] = [];
+  const paths:string[]=[];
   const editing = scenario === "same-template";
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST" || init?.method === "PUT") {
+      paths.push(url);
       writes.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: init.body });
       if (writes.length === 1) throw Error("reply lost");
+      if (url.endsWith("/receipt")) return templateLookup(init, editing ? "update-template" : "create-template");
       return Response.json({ commandId: crypto.randomUUID(), operation: editing ? "update-template" : "create-template",
         templateId: template.templateId, agentId: id, revision: "2", version: "2", noop: false, committedAt: detail.agent.updatedAt });
     }
@@ -299,10 +358,11 @@ it.each(["create", "same-template", "settings"])("retains an independent image d
   const save = screen.getByRole("button", { name: "保存图片模板" });
   expect(save).toBeDisabled();
   const retry = screen.getByRole("button", { name: "核实原操作" });
-  expect(retry).toHaveAccessibleDescription(/另一页的请求.*重新提交/);
+  expect(retry).toHaveAccessibleDescription(/另一页的请求.*只查询回执/);
   fireEvent.click(retry);
   await screen.findByText(/操作已保存/);
   expect(writes).toEqual([writes[0], writes[0]]);
+  expect(paths).toEqual([paths[0],paths[0]+"/receipt"]);
   expect(screen.getByLabelText("模板名称")).toHaveValue("此页未提交的输入");
   if (editing) {
     expect(save).toBeDisabled();
@@ -322,7 +382,7 @@ it("keeps the original full template save frozen when its receipt is unknown",as
   const fetch=vi.fn(async(url:unknown,init?:RequestInit)=>{
     if(init?.method==="POST"){
       if(++attempts===1)throw new Error("lost response");
-      return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:"create-template",agentId:id,templateId:"45a227bb-b572-4138-8e2a-5f1a0be98617",revision:"1",version:"1",noop:false,committedAt:"2026-10-09T00:00:00Z"});
+      return templateLookup(init);
     }
     return Response.json(String(url).includes("/templates")?{items:[],nextCursor:""}:detail);
   });
@@ -337,6 +397,7 @@ it("keeps the original full template save frozen when its receipt is unknown",as
   fireEvent.click(verify);
   await waitFor(()=>expect(attempts).toBe(2));
   const saves=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
+  expect(saves[1][0]).toBe(saves[0][0]+"/receipt");
   expect(new Headers(saves[0][1]?.headers).get("Idempotency-Key")).toBe(new Headers(saves[1][1]?.headers).get("Idempotency-Key"));
   expect(saves[0][1]?.body).toBe(saves[1][1]?.body);
   const payload=JSON.parse(String(saves[0][1]?.body));

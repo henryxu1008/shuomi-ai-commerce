@@ -83,9 +83,11 @@ type book struct {
 	commerceRefresh map[string]commerceDocumentRefresh
 }
 type Catalog struct {
-	client *http.Client
-	books  map[string]*book
-	now    func() time.Time
+	// Only non-nil on a private, single-call public capability reader.
+	documents map[string][]byte
+	client    *http.Client
+	books     map[string]*book
+	now       func() time.Time
 }
 
 func New(transport http.RoundTripper) *Catalog {
@@ -129,6 +131,9 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	if !allow(ctx) {
 		return nil, "account-changed"
 	}
+	if data := c.documents[url]; len(data) > 0 && int64(len(data)) <= limit {
+		return data, ""
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, "price-unavailable"
@@ -147,6 +152,9 @@ func (c *Catalog) fetch(ctx context.Context, url string, limit int64, allow func
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(data) == 0 || int64(len(data)) > limit || !utf8.Valid(data) {
 		return nil, "price-unavailable"
+	}
+	if c.documents != nil {
+		c.documents[url] = data
 	}
 	return data, ""
 }

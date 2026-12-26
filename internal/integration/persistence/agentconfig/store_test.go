@@ -53,6 +53,52 @@ func fixture(t *testing.T) (*gorm.DB, *Store, *runstore.Store) {
 func command(scope agent.Scope, operation string, revision uint64) agentconfig.Command {
 	return agentconfig.Command{Scope: scope, Key: uuid.NewString(), AgentID: "product.title.agent", Operation: operation, Expected: revision}
 }
+func TestTemplateReceiptLookupDoesNotClaimOrMutate(t *testing.T) {
+	db, store, _ := fixture(t)
+	ctx := context.Background()
+	scope := agent.Scope{OrganizationID: "org", ActorID: "owner"}
+	enable := command(scope, "enable", 0)
+	enable.Absent = true
+	_, err := store.Execute(ctx, enable)
+	require.NoError(t, err)
+	create := command(scope, "create-template", 0)
+	create.Input = agentconfig.TemplateInput{Name: "  Original  ", TargetPlatform: "shein", DefaultKnowledgeBaseID: uuid.NewString()}
+	update := command(scope, "update-template", 1)
+	update.Input = agentconfig.TemplateInput{Name: "Second", TargetPlatform: "temu"}
+	for _, c := range []*agentconfig.Command{&create, &update} {
+		receipt, err := store.ReadTemplateReceipt(ctx, *c)
+		require.NoError(t, err)
+		require.Nil(t, receipt)
+		var count int64
+		require.NoError(t, db.Model(&commandRow{}).Where("idempotency_key=?", c.Key).Count(&count).Error)
+		require.Zero(t, count)
+		require.NoError(t, db.Model(&revisionRow{}).Count(&count).Error)
+		require.Equal(t, int64(c.Expected), count)
+		result, err := store.Execute(ctx, *c)
+		require.NoError(t, err)
+		update.TemplateID = result.TemplateID
+		receipt, err = store.ReadTemplateReceipt(ctx, *c)
+		require.NoError(t, err)
+		require.NotNil(t, receipt)
+		require.Equal(t, result.CommandID, receipt.CommandID)
+		require.Equal(t, result.Version, receipt.Version)
+		changed := *c
+		changed.Input.Name = "Different"
+		_, err = store.ReadTemplateReceipt(ctx, changed)
+		require.ErrorIs(t, err, agentconfig.ErrConflict)
+		for _, other := range []agent.Scope{{OrganizationID: "org", ActorID: "another"}, {OrganizationID: "other-org", ActorID: "owner"}} {
+			changed = *c
+			changed.Scope = other
+			receipt, err = store.ReadTemplateReceipt(ctx, changed)
+			require.NoError(t, err)
+			require.Nil(t, receipt)
+		}
+	}
+	original, err := store.ReadTemplateReceipt(ctx, create)
+	require.NoError(t, err)
+	require.Equal(t, "1", original.Version)
+}
+
 func TestConfigurationReceiptsAndExactDefault(t *testing.T) {
 	_, s, _ := fixture(t)
 	ctx := context.Background()

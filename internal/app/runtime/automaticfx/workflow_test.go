@@ -57,6 +57,7 @@ func TestCoordinatorDoesNotConsumeNewTicksWhileUnknown(t *testing.T) {
 	env.RegisterActivityWithOptions(func(context.Context, Intent) (bool, error) { return false, nil }, activity.RegisterOptions{Name: InspectActivity})
 	intent := Intent{Day: "2026-11-12", Input: d.PlatformPricesInput{ExpectedRevision: "fixture"}, Publish: true}
 	env.OnActivity(InspectActivity, mock.Anything, intent).Return(false, nil)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow(sourceRecoverySignal, env.Now().Add(-time.Hour)) }, time.Second)
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow(TickSignal, struct{}{}) }, time.Second)
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow(TickSignal, struct{}{}) }, time.Minute)
 	env.RegisterDelayedCallback(func() { env.CancelWorkflow() }, 6*time.Minute)

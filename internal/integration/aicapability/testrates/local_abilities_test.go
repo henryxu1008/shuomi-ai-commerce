@@ -144,12 +144,13 @@ func TestLocalVisionFollowsPublicSpecificationNotLastQuote(t *testing.T) {
 	require.Equal(t, DirectoryHint{Text: true}, c.LocalAbilities(t.Context(), "bailian", []string{model})[model])
 }
 
+const verifiedPictures = "\nPrices per 1M tokens unless noted.\n\n<a id=\"image-generation\"></a>\n\nImages\n\nSpeed\n\nStandard\n\n### Grouped Pricing Table data\n\n" +
+	"| Model | Modality | Input | Output | Cached input |\n|---|---|---|---|---|\n| some-picture | Image | $8.00 | $30.00 | $2.00 |\n| some-picture | Text | $5.00 | - | $1.25 |\n"
+
 func TestLocalAbilitiesRetainVerifiedImageSnapshotButNotGuessedDates(t *testing.T) {
-	const pictures = "\nPrices per 1M tokens unless noted.\n\n<a id=\"image-generation\"></a>\n\nImages\n\nSpeed\n\nStandard\n\n### Grouped Pricing Table data\n\n" +
-		"| Model | Modality | Input | Output | Cached input |\n|---|---|---|---|---|\n| some-picture | Image | $8.00 | $30.00 | $2.00 |\n| some-picture | Text | $5.00 | - | $1.25 |\n"
 	const id = "some-picture-2026-01-01"
 	now := time.Now()
-	sheet := "# Multimodal\n" + pictures
+	sheet := "# Multimodal\n" + verifiedPictures
 	detail := imageDetailFixture
 	c := New(publicTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() == openAIURL {

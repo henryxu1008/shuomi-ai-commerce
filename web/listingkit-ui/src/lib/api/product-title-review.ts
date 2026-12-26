@@ -109,6 +109,11 @@ const titleDecisionSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("edit"), expected_revision: version, title }),
 ]);
 export const productTitleDecisionSchema=z.union([titleDecisionSchema,z.strictObject({action:z.literal("edit"),expected_revision:version,content:editedContentValuesSchema})]).refine(v=>bytes(JSON.stringify(v))<=32768);
+const operationReceipt = z.strictObject({ proposal_id: productTitleIDSchema, found: z.boolean() });
+export function parseProductReviewReceipt(value: unknown, id: string) {
+  const parsed = operationReceipt.safeParse(value);
+  return parsed.success && parsed.data.proposal_id === id ? parsed.data : null;
+}
 export const productTitleApplySchema = z.strictObject({ expected_revision: version });
 export type ProductTitleProposalListItem = z.infer<typeof item>|z.infer<typeof typedCollectionItem>;
 export type ProductTitleProposalList = Omit<z.infer<typeof proposalCollection>, "items"> & { items: ProductTitleProposalListItem[] };
@@ -122,7 +127,7 @@ export function parseProductTitleProposal(value: unknown): ProductTitleProposal 
 const domain = z.strictObject({ error: z.enum(["invalid_request", "permission_denied", "not_found", "stale_product_version", "operation_conflict", "input_too_large", "deadline_exceeded", "unavailable"]) });
 const domainStatuses = { invalid_request: 400, permission_denied: 403, not_found: 404, stale_product_version: 409, operation_conflict: 409, input_too_large: 413, deadline_exceeded: 504, unavailable: 503 };
 const statuses: Record<string, readonly number[]> = {
-  INVALID_REQUEST: [400, 405], AUTHENTICATION_REQUIRED: [401], ORGANIZATION_SELECTION_REQUIRED: [409], ORGANIZATION_CONTEXT_CHANGED: [409],
+  IDENTITY_CONTEXT_CHANGED: [409], INVALID_REQUEST: [400, 405], AUTHENTICATION_REQUIRED: [401], ORGANIZATION_SELECTION_REQUIRED: [409], ORGANIZATION_CONTEXT_CHANGED: [409],
   ORGANIZATION_ACCESS_DENIED: [403], ORGANIZATION_ACCESS_REVOKED: [403], ORGANIZATION_SUSPENDED: [403], PERMISSION_DENIED: [403],
   DEPENDENCY_UNAVAILABLE: [502, 503], INVALID_UPSTREAM_RESPONSE: [502], DEADLINE_EXCEEDED: [504], RESULT_UNVERIFIED: [502, 504], INPUT_TOO_LARGE: [413],
 };

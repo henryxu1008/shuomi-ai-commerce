@@ -2,7 +2,9 @@ package routeconfiguration
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,91 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 	require.Equal(t, []string{"generation"}, owned[conn].Models[0].Abilities)
 	require.False(t, owned[conn].Models[0].Ready)
 	require.Empty(t, s.OwnedModelInventory(t.Context(), org, rows, owned))
+	t.Run("durable public facts without scoped hints or quotes", func(t *testing.T) {
+		s.DirectoryHint = nil
+		idx, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")
+		require.NoError(t, err)
+		targets := s.publicTargets(t.Context())
+		require.Contains(t, targets["openai"], "shared-model")
+		require.Contains(t, targets["openai"], "image-only")
+		require.NoError(t, idx.Update(t.Context(), writer, map[string]d.PublicAbilities{
+			"image-only": {Generation: true}, "unregistered": {Text: true},
+		}))
+		head := reader.heads[d.PublicCapabilityScope("openai")]
+		defer delete(reader.heads, head.Scope)
+		calls := 0
+		removeVision := false
+		warm := *s
+		warm.TextTests = &TextTests{cfg: cfg, secrets: f, rates: testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+			calls++
+			require.Empty(t, r.Header.Get("Authorization"))
+			require.Equal(t, "GET", r.Method)
+			var body string
+			switch r.URL.Path {
+			case "/api/docs/pricing.md":
+				body = `# Pricing
+
+    Prices per 1M tokens.
+
+Standard
+
+### Standard pricing data
+
+| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| other | $2 | $10 | $0.10 | $2.5 | $5 | $4 | $15 | $0.2 | $5 | $10 |
+
+| Model | Input | Output | Cached input |
+| --- | --- | --- | --- |
+| shared-model | $0.75 | $4.50 | $0.075 |
+`
+			case "/api/docs/models/shared-model.md":
+				body = "Model ID: `shared-model`\n\n## Model details\n\n- Default snapshot: `shared-model-2026-01-01`\n- Input modalities: text, image\n- Output modalities: text\n\n" +
+					"## Pricing\n\n### Text tokens\n\n| Metric | Price | Unit |\n| --- | ---: | --- |\n| Input | $0.75 | 1M tokens |\n| Cached input | $0.075 | 1M tokens |\n| Output | $4.5 | 1M tokens |\n\n" +
+					"## Endpoints\n\n| Endpoint | Route | Support |\n| --- | --- | --- |\n| Responses | `v1/responses` | Supported |\n"
+			default:
+				t.Fatalf("unconfirmed model name in request")
+			}
+			if removeVision {
+				body = strings.Replace(body, "text, image", "text", 1)
+			}
+			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}))}
+		next := capabilityChecks{}
+		require.NoError(t, warm.refreshCapabilities(t.Context(), next))
+		require.NoError(t, warm.refreshCapabilities(t.Context(), next))
+		require.Equal(t, 2, calls)
+		saved, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")
+		require.NoError(t, err)
+		require.Equal(t, d.PublicAbilities{Text: true, Vision: true}, saved.Models["shared-model"])
+		require.NotContains(t, saved.Models, "opaque")
+		restarted := *s
+		restarted.TextTests = &TextTests{cfg: cfg, secrets: f, rates: testrates.New(unifiedDirectoryRoundTrip(func(*http.Request) (*http.Response, error) {
+			t.Fatal("cold lists must be local")
+			return nil, nil
+		}))}
+		platform, err := restarted.List(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, []ModelAbilities{{Model: "image-only", Abilities: []string{"generation"}}, {Model: "shared-model", Abilities: []string{"text", "vision", "editing"}}}, platform[0].ModelAbilities)
+		owned, err := restarted.OwnedTextProviders(t.Context(), org, rows)
+		require.NoError(t, err)
+		require.Equal(t, []string{"text", "vision"}, owned[conn].Models[0].Abilities)
+		require.False(t, owned[conn].Models[0].Ready)
+		require.Empty(t, platform[0].VerifiedTextModels)
+		// A prior detail request must not override a newer, complete public card.
+		_, why := warm.TextTests.rates.Resolve(t.Context(), "openai", "shared-model", func(context.Context) bool { return true })
+		require.Empty(t, why)
+		removeVision = true
+		require.NoError(t, warm.refreshCapabilities(t.Context(), capabilityChecks{}))
+		for _, view := range []*PlatformChannels{&warm, &restarted} {
+			updated, e := view.OwnedTextProviders(t.Context(), org, rows)
+			require.NoError(t, e)
+			require.Equal(t, []string{"text"}, updated[conn].Models[0].Abilities)
+		}
+		restarted.TextTests.cfg.Until = time.Now().Add(-time.Minute)
+		require.Empty(t, restarted.publicTargets(t.Context()))
+		require.Equal(t, []ModelAbilities{{Model: input.Model, Abilities: []string{"text"}}}, restarted.OwnedModelInventory(t.Context(), org, rows, nil)[conn])
+	})
 	account := f.scopedDirectoryStore[org]
 	for _, state := range []string{"disabled", "no-key", "expired"} {
 		t.Run(state, func(t *testing.T) {

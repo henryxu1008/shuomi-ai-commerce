@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { configurationRequest, ConfigurationError, type ConfigurationScope } from "@/lib/api/agent-configuration";
+import { configurationRequest, readTemplateReceipt, ConfigurationError, type ConfigurationScope } from "@/lib/api/agent-configuration";
 import { catalogEntrySchema, configReceiptSchema, configVersion } from "@/lib/contracts/agent-configuration";
 import { imageTemplateSchema, imageTemplatesPageSchema, imageSetTemplateSchema, imageTemplateInputSchema, carouselTasks, detailTasks, type ImageAgentTemplate, type ImageSetTemplate } from "@/lib/contracts/image-set-configuration";
 import { knowledgeId } from "@/lib/api/knowledge";
@@ -48,6 +48,28 @@ function pendingAction(command: Intent) {
     case "update-template": return `更新图片模板“${imageTemplateInputSchema.parse(command.payload).name}”`;
   }
 }
+function isTemplateSave(intent: Intent) {
+  return intent.operation === "create-template" || intent.operation === "update-template";
+}
+
+function OriginalImageTemplate({command}: {command: Intent}) {
+  const { name, targetPlatform, image } = imageTemplateInputSchema.parse(command.payload);
+  return <section aria-label="原图片模板配置" className="break-words">
+    <h3>{command.method === "PUT" ? "更新" : "新建"}图片模板「{name}」</h3>
+    {command.method === "PUT" && <p>模板编号 {command.templateId} · 基于版本 {command.revision}</p>}
+    <p>{targetPlatform === "product" ? "通用商品素材" : targetPlatform.toUpperCase()} ·
+      {image.mode === "standard" ? "标准任务" : "自定义任务"} · {image.shareOriginals ? "共用原始素材" : "分别选择原始素材"}</p>
+    <p className="whitespace-pre-wrap">背景 {image.background} · 语言 {image.language}</p>
+    {(["carousel", "detail"] as const).map(group => <div key={group}>
+      <h4>{group === "carousel" ? "主图任务" : "详情图任务"} · {image[group].length} 张</h4>
+      <ol>{image[group].map(task => <li key={task.id} className="whitespace-pre-wrap">
+        {[...carouselTasks, ...detailTasks].find(item => item.purpose === task.purpose)?.label ?? "自定义任务"}
+        {task.brief && <p>{task.brief}</p>}
+      </li>)}</ol>
+    </div>)}
+  </section>;
+}
+
 function initialDraft(): Draft {
   return { name: "", targetPlatform: "product", image: { schema: "image-config-v1", mode: "standard", shareOriginals: true, background: "白色", language: "en", carousel: [{ id: "main-identity", purpose: "product_identity" }], detail: [{ id: "detail-closeup", purpose: "detail_closeup" }] } };
 }
@@ -56,6 +78,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const context = useWorkbenchContext();
   const pending = useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["agent-configuration",agentId],intentSchema,{storage:"local",maxLength:128*1024});
   const intent = pending.command;
+  const [missingReceipt, setMissingReceipt] = useState<Intent | null>(null);
   const recoveryId = useId();
   const [nonce, setNonce] = useState(0), [after, setAfter] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null), [configure, setConfigure] = useState(false), [disable, setDisable] = useState(false);
@@ -77,8 +100,12 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const historic = useConfigurationRead(scope, chosen && configVersion.safeParse(history).success ? `${agentId}/templates/${chosen.templateId}/revisions/${history}` : "", imageTemplateSchema, nonce, !!chosen && configVersion.safeParse(history).success);
   const locked = busy || !!intent || !pending.ready;
 
-  async function send(command: Intent, verification = false) {
+  async function send(command: Intent, action: "submit" | "verify" | "retry-template" = "submit") {
     if (flight.current || !active.current || !pending.ready || !entry?.canConfigure) return;
+    const verification = action !== "submit";
+    const lookup = action === "verify" && isTemplateSave(command);
+    if (action === "retry-template" && (command !== missingReceipt || !isTemplateSave(command))) return;
+    setMissingReceipt(null);
     flight.current = true;
     setBusy(true); setFailure(null); setMessage("");
     const controller = new AbortController(); abort.current = controller;
@@ -92,7 +119,21 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
           return;
         }
       } else pending.persist(command);
-      await configurationRequest(scope, command.path, configReceiptSchema.refine(receipt => receipt.agentId === agentId && receipt.operation === command.operation && (!command.templateId || receipt.templateId === command.templateId)), { method: command.method, headers, body: JSON.stringify(command.payload), signal: controller.signal });
+      const request = { headers, body: JSON.stringify(command.payload), signal: controller.signal };
+      if (lookup) {
+        const receipt = await readTemplateReceipt(scope, command.path, request);
+        if (!active.current) return;
+        if (!receipt) {
+          if (JSON.stringify(pending.read()) === JSON.stringify(command)) setMissingReceipt(command);
+          else setMessage("原请求已变化，请刷新配置后重新核对。");
+          return;
+        }
+      } else {
+        await configurationRequest(scope, command.path, configReceiptSchema.refine(receipt =>
+          receipt.agentId === agentId && receipt.operation === command.operation &&
+          (!command.templateId || receipt.templateId === command.templateId)
+        ), { ...request, method: command.method });
+      }
       if (!active.current) return;
       pending.clear(command);
       // A receipt belongs to one save, not every editor sharing this Agent's pending slot.
@@ -110,7 +151,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     } catch (error) {
       if (!active.current) return;
       setFailure(error);
-      const stale = command.operation !== "create-template" && isConfigurationRevisionMismatch(error);
+      const stale = !lookup && command.operation !== "create-template" && isConfigurationRevisionMismatch(error);
       if (stale || (!verification && error instanceof ConfigurationError && error.code !== "OUTCOME_UNKNOWN" && [400,403,404,409,412,422].includes(error.status))) {
         try { pending.clear(command); } catch (storageError) { setFailure(storageError); return; }
         if (stale) {
@@ -149,13 +190,21 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
   const operationStatus = intent ? (
     <ConsoleState kind="error" title={failure ? configurationError(failure) : "原操作尚未核实，请沿用原请求编号。"}>
       {entry?.canConfigure ? <>
-        <p id={recoveryId} className="break-words">待核实的操作：{pendingAction(intent)}。核实会重新提交原请求，若此前未保存，本次可能生效。</p>
-        <Button aria-describedby={recoveryId} disabled={busy} onClick={() => void send(intent, true)}>核实原操作</Button>
+        <p id={recoveryId} className="break-words">待核实的操作为{pendingAction(intent)}。
+          {isTemplateSave(intent) ? "核实只查询回执，不会保存模板。" : "核实会重新提交原请求，若此前未保存，本次可能生效。"}
+        </p>
+        <Button aria-describedby={recoveryId} disabled={busy} onClick={() => void send(intent, "verify")}>核实原操作</Button>
+        {missingReceipt === intent && isTemplateSave(intent) && <>
+          <p>暂未查到原保存回执。原请求可能仍在处理，请核对以下原配置。</p>
+          <OriginalImageTemplate command={intent}/>
+          <p>如原请求尚未生效，将按原请求编号保存以上图片模板。</p>
+          <Button disabled={busy} onClick={() => void send(intent, "retry-template")}>确认重试原保存</Button>
+        </>}
       </> : <p>原请求已保留，请确认当前企业的配置权限后刷新。</p>}
     </ConsoleState>
   ) : failure ? <ConsoleState kind="error" title={configurationError(failure)} /> : null;
 
-  return <ConsolePage title="商品图片智能体" description={`当前企业：${organization} · 整套主图与详情图配置`} breadcrumbs={[{ label: "我的智能体", href: "/workbench/agents/mine" }, { label: "商品图片智能体" }]} actions={<Button variant="outline" disabled={busy} onClick={() => setNonce(value => value + 1)}>刷新配置</Button>}>
+  return <ConsolePage title="商品图片智能体" description={`当前企业：${organization} · 整套主图与详情图配置`} breadcrumbs={[{ label: "我的智能体", href: "/workbench/agents/mine" }, { label: "商品图片智能体" }]} actions={<Button variant="outline" disabled={busy} onClick={() => { setMissingReceipt(null); setNonce(value => value + 1); }}>刷新配置</Button>}>
     {message && <p role="status">{message}</p>}
     {!disableOpen && operationStatus}
     {pending.error && <ConsoleState kind="unavailable" title="无法读取原操作记录，请恢复浏览器存储后重试。" />}

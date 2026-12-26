@@ -22,7 +22,7 @@ type categoryModel struct {
 	text   bool
 }
 
-func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v PlatformChannelView) []ModelAbilities {
+func platformCategoryModels(v PlatformChannelView) []categoryModel {
 	c := v.Connection
 	if c.OrganizationID != cred.PlatformOwner || c.Registration == nil {
 		return nil
@@ -70,6 +70,14 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 	if draft := v.ModelDraft; draft != nil && draft.Saved != nil {
 		add(draft.Saved.Model, draft.Saved.Version, "model-draft", false)
 	}
+	return models
+}
+func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v PlatformChannelView) []ModelAbilities {
+	models := platformCategoryModels(v)
+	if len(models) == 0 {
+		return nil
+	}
+	c, m := v.Connection, models[0].target.meta
 	var categories map[string][]string
 	// Test eligibility can expire, but the same registered account still
 	// has a public catalog and previously published model capabilities.
@@ -91,12 +99,23 @@ func (s *PlatformChannels) platformModelAbilities(ctx context.Context, v Platfor
 	return out
 }
 
-// Use only process-local public material and the member's existing scoped
+// Use only locally available public material and the member's existing scoped
 // directory. This is also safe for accounts without test access.
 func (s *PlatformChannels) localCategoryHints(ctx context.Context, m cred.Metadata, ids []string) map[string]DirectoryHint {
 	hints := map[string]DirectoryHint{}
 	if s.TextTests != nil {
-		hints = s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids)
+		if local := s.TextTests.rates.LocalAbilities(ctx, m.Provider, ids); local != nil {
+			hints = local
+		}
+	}
+	// For a model with a complete published card, stale per-process material
+	// must never add a removed endpoint back into either list.
+	if index, err := d.ReadPublicCapabilities(ctx, s.Reader, m.Provider); err == nil {
+		for _, id := range ids {
+			if h, ok := index.Models[id]; ok {
+				hints[id] = DirectoryHint(h)
+			}
+		}
 	}
 	if s.DirectoryHint != nil && ctx.Err() == nil {
 		for _, id := range ids {

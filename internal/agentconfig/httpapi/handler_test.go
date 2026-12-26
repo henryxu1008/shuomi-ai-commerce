@@ -23,8 +23,9 @@ func (catalogFixture) ReadCatalog(context.Context) ([]agentconfig.CatalogEntry, 
 
 type repoFixture struct {
 	agentconfig.Repository
-	calls   int
-	command agentconfig.Command
+	calls, lookups int
+	command        agentconfig.Command
+	stored         *agentconfig.Receipt
 }
 
 func (r *repoFixture) ReadAgent(context.Context, agent.Scope, string) (agentconfig.OrganizationAgent, error) {
@@ -40,6 +41,52 @@ func (r *repoFixture) Execute(ctx context.Context, c agentconfig.Command, checks
 	}
 	return agentconfig.Receipt{CommandID: uuid.NewString(), AgentID: c.AgentID, Operation: c.Operation, Revision: "2"}, nil
 }
+func (r *repoFixture) ReadTemplateReceipt(_ context.Context, command agentconfig.Command) (*agentconfig.Receipt, error) {
+	r.lookups++
+	r.command = command
+	return r.stored, nil
+}
+
+func TestTemplateReceiptChecksNeverCallExecute(t *testing.T) {
+	for _, operation := range []string{"create-template", "update-template"} {
+		t.Run(operation, func(t *testing.T) {
+			repo := &repoFixture{}
+			router := harness(repo, map[string]bool{authz.PermissionWorkbenchAgentConfigure: true})
+			key, base, template := uuid.NewString(), uuid.NewString(), uuid.NewString()
+			headers := map[string]string{"Idempotency-Key": key}
+			path := "/product.title.agent/templates/"
+			body := `{"name":"Demo","targetPlatform":"shein","defaultKnowledgeBaseId":"` + base + `"}`
+			if operation == "update-template" {
+				path += template + "/"
+				require.Equal(t, 428, call(router, "POST", path+"receipt", body, headers).Code)
+				headers["If-Match"] = `"7"`
+			}
+			path += "receipt"
+			denied := harness(repo, map[string]bool{authz.PermissionWorkbenchAgentRead: true})
+			require.Equal(t, 403, call(denied, "POST", path, body, headers).Code)
+			require.Zero(t, repo.lookups)
+			w := call(router, "POST", path, body, headers)
+			require.Equal(t, 200, w.Code)
+			require.JSONEq(t, `{"requestKey":"`+key+`","receipt":null}`, w.Body.String())
+			require.Equal(t, agent.Scope{OrganizationID: "B", ActorID: "actor"}, repo.command.Scope)
+			require.Equal(t, operation, repo.command.Operation)
+			require.Equal(t, key, repo.command.Key)
+			require.Equal(t, base, repo.command.Input.DefaultKnowledgeBaseID)
+			if operation == "update-template" {
+				require.Equal(t, template, repo.command.TemplateID)
+				require.Equal(t, uint64(7), repo.command.Expected)
+			}
+			repo.stored = &agentconfig.Receipt{CommandID: uuid.NewString(), Operation: operation, TemplateID: template}
+			w = call(router, "POST", path, body, headers)
+			require.Equal(t, 200, w.Code)
+			require.Contains(t, w.Body.String(), repo.stored.CommandID)
+			require.NotContains(t, w.Body.String(), base)
+			require.Equal(t, 2, repo.lookups)
+			require.Zero(t, repo.calls)
+		})
+	}
+}
+
 func harness(r *repoFixture, permissions map[string]bool) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()

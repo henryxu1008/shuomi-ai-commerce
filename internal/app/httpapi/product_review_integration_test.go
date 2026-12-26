@@ -63,6 +63,41 @@ func TestProductReviewHTTPCommittedResponseLost(t *testing.T) {
 	require.Equal(t, uint64(2), current.Version)
 }
 
+func TestProductReviewHTTPReceiptNeverMakesFirstDecisionOrPublishes(t *testing.T) {
+	f := newTitleFixture(t)
+	s := f.server(t)
+	v := titleCreate(t, f, "create")
+	path := titleBasePath + "/" + v.ID
+	const accept = `{"action":"accept","expected_revision":1}`
+	const apply = `{"expected_revision":2}`
+	check := func(action, key, body string, found bool) {
+		t.Helper()
+		code, raw, err := titleRequest(s, "POST", path+action+"/receipt", "admin", "B", key, body)
+		require.NoError(t, err)
+		require.Equal(t, 200, code, string(raw))
+		require.JSONEq(t, fmt.Sprintf(`{"proposal_id":%q,"found":%t}`, v.ID, found), string(raw))
+	}
+	check("/decisions", "accept", accept, false)
+	check("/decisions", "accept", accept, false)
+	require.Equal(t, "pending", titleCall(t, s, "GET", path, "admin", "B", "", "", 200).State)
+	titleCall(t, s, "POST", path+"/decisions/receipt", "operator", "B", "accept", accept, 403)
+	v = titleCall(t, s, "POST", path+"/decisions", "admin", "B", "accept", accept, 200)
+	check("/decisions", "accept", accept, true)
+	check("/decisions", "another", accept, false)
+	titleCall(t, s, "POST", path+"/decisions/receipt", "admin", "B", "accept", `{"action":"reject","expected_revision":1}`, 409)
+	check("/apply", "publish", apply, false)
+	current, err := f.reader.GetCurrentSnapshot(context.Background(), f.base.Identity)
+	require.NoError(t, err)
+	require.Equal(t, uint64(1), current.Version)
+	require.Equal(t, "accepted", titleCall(t, s, "GET", path, "admin", "B", "", "", 200).State)
+	titleApply(t, s, v, "publish", 200)
+	check("/apply", "publish", apply, true)
+	check("/decisions", "accept", accept, true)
+	current, err = f.reader.GetCurrentSnapshot(context.Background(), f.base.Identity)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), current.Version)
+}
+
 func TestProductReviewHTTPBodyDeadline(t *testing.T) {
 	f := newTitleFixture(t)
 	server := f.server(t)
@@ -304,7 +339,7 @@ func (f *titleFixture) application(t *testing.T, verifier titleVerifier) *http.S
 	return app
 }
 
-// Fixtures compose the existing candidate owner and four current HTTP routes.
+// Fixtures compose the existing candidate owner and current Review HTTP routes.
 // There is no generator, seed endpoint, production factory or global registry.
 func candidateReviewFixtureApplication(db *gorm.DB, verifier zitadelruntime.Verifier, resolver *workbenchcontext.Resolver, auth *authz.ListingKitAuthorizer) (*http.Server, *review.Service, error) {
 	if verifier == nil {

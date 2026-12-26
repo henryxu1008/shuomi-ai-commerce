@@ -6,7 +6,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
-import { applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
+import { contentValueLabels, needsDescriptionRewrite, ValueDisplay } from "./content-review-presentation";
+import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
 import type { ContentValue, ProductContentProposal, ProductTitleProposal } from "@/lib/api/product-title-review";
@@ -14,9 +15,34 @@ import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
 
 const queryPolicy = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, refetchInterval: false } as const;
 const errorCode = (error: unknown) => error instanceof ProductTitleReviewError ? error.code : "DEPENDENCY_UNAVAILABLE";
-const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
+const denied = (error: unknown) => error instanceof ProductTitleReviewError && (error.code === "IDENTITY_CONTEXT_CHANGED" || error.status === 401 || error.status === 403 || error.code.startsWith("ORGANIZATION_"));
 
-type Intent = { kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> };
+type Intent = { product: ProductTitleProposal["input"]; originalState: ProductTitleProposal["state"] } & ({ kind: "decision"; request: Omit<Parameters<typeof decideProductTitleProposal>[0], "signal"> } | { kind: "apply"; request: Omit<Parameters<typeof applyProductTitleProposal>[0], "signal"> });
+
+function canRetry(intent: Intent, proposal: ProductTitleProposal, permissions: string[], userId: string) {
+  if (intent.request.input.expected_revision !== proposal.revision || intent.originalState !== proposal.state ||
+      intent.product.product_key !== proposal.input.product_key || intent.product.base_version !== proposal.input.base_version) return false;
+  const content = proposal.policy === "product-content-review-v1";
+  if (proposal.execution_mode?.mode === "read_only" ||
+      (!proposal.execution_mode && (content ? !proposal.restored_from : proposal.execution))) return false;
+  const admin = permissions.includes("listingkit.admin.write");
+  const action = intent.kind === "apply" ? "apply" : intent.request.input.action;
+  if (action === "edit") return admin || (permissions.includes("local_agent.write") && proposal.owner === userId);
+  return admin && (action === "reject" || !content || !needsDescriptionRewrite(proposal));
+}
+
+function OriginalReviewAction({intent}: {intent: Intent}) {
+  const input = intent.kind === "decision" ? intent.request.input : undefined;
+  const label = input ? {accept:"接受提案",reject:"拒绝提案",edit:"保存编辑"}[input.action] : "应用到标准商品";
+  return <div className="my-2 space-y-1 break-words">
+    <p>原操作为{label}，提案修订 {intent.request.input.expected_revision}。</p>
+    <p>原商品 {intent.product.product_key}，版本 {intent.product.base_version}。</p>
+    {input?.action === "edit" && ("title" in input ? <p>原编辑标题为 {input.title}</p> :
+      input.content.map(item=><div key={item.field}><strong>{contentValueLabels[item.field]}</strong><ValueDisplay {...item}/></div>))}
+    {!input && <p>重新提交将尝试把该修订应用到标准商品，可能生成新的商品版本。</p>}
+  </div>;
+}
+
 type AppliedOwnTitle = { itemId: string; version: string; title: string };
 type AppliedOwnDescription = { itemId: string; version: string; description: string; reviewId: string; publicationId: string };
 export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
@@ -41,16 +67,19 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   const [accessError, setAccessError] = useState<unknown>();
   const [writeError, setWriteError] = useState<unknown>();
   const [pending, setPending] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
-  const operation = useRef<Intent | undefined>(undefined);
+  const [advanced, setAdvanced] = useState(false);
+  const [operation, setOperation] = useState<Intent>();
+  const uncertain = !!operation;
+  const [check, setCheck] = useState<"checking" | "failed" | {missingIn: string}>();
+
   const writing = useRef(false);
   const mounted = useRef(false);
   const abort = useRef<AbortController | undefined>(undefined);
   const latestScope = useRef(scope);
   useLayoutEffect(() => { latestScope.current = scope; }, [scope]);
   const queryKey = ["workbench", scope, "title-proposal", proposalId, read];
-  const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, queryFn: ({ signal }) => fetchProductTitleProposal({ organizationId, proposalId, signal }) });
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); operation.current = undefined; }; }, []);
+  const query = useQuery({ ...queryPolicy, queryKey, enabled:!suspended, queryFn: ({ signal }) => fetchProductTitleProposal({ userId, organizationId, proposalId, signal }) });
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; abort.current?.abort(); }; }, []);
   useEffect(() => { if (query.isError && denied(query.error)) onDenied(query.error); }, [query.isError, query.error, onDenied]);
   const data = query.data && (!acceptsProposal || acceptsProposal(query.data)) ? query.data : undefined;
   const draftKey=data?.policy==="product-content-review-v1"&&data.restored_from?
@@ -61,53 +90,105 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
   }:undefined;
   function reread() {
     if (writing.current) return;
-    setAccessError(undefined);
+    setAccessError(undefined); setCheck(undefined);
     if (!uncertain) setWriteError(undefined);
     setRead((old) => old + 1);
   }
+  const sameTarget = operation && operation.request.userId === userId && operation.request.organizationId === organizationId &&
+    operation.request.proposalId === proposalId;
+  const visible = sameTarget && data && !query.isError && !query.isFetching && !recoveryOnly && !interactionLocked;
+  const missing = typeof check === "object" && check.missingIn === scope;
+  const retry = visible && missing && canRetry(operation, data, permissions, userId);
+
+  async function verify() {
+    if (!operation || !sameTarget || writing.current || interactionLocked || query.isFetching) return;
+    writing.current = true;
+    setCheck("checking");
+    const controller = new AbortController();
+    abort.current = controller;
+    try {
+      const receipt = await readProductReviewReceipt({...operation.request, signal:controller.signal});
+      if (!mounted.current || latestScope.current !== scope) return;
+      // A receipt describes a past revision. Only a fresh authorized detail
+      // can update the editor or the downstream Chat / listing actions.
+      const current = await query.refetch({throwOnError:true});
+      if (!mounted.current || latestScope.current !== scope || controller.signal.aborted) return;
+      if (!current.data || (acceptsProposal && !acceptsProposal(current.data))) {
+        setCheck("failed");
+        return;
+      }
+      if (!receipt.found && current.data.revision === operation.request.input.expected_revision) {
+        setCheck({missingIn:scope});
+        return;
+      }
+      // A newer revision also closes this intent. The original expected
+      // revision can no longer be applied, regardless of who advanced it.
+      setAdvanced(!receipt.found);
+      setOperation(undefined); setDraft(undefined); setWriteError(undefined); setCheck(undefined);
+      onLocked(false); onChanged(current.data);
+    } catch (error) {
+      if (!mounted.current || latestScope.current !== scope) return;
+      setCheck("failed");
+      if (denied(error)) { setAccessError(error); onDenied(error); }
+    } finally {
+      writing.current = false;
+      if (mounted.current) setCheck(previous => previous === "checking" ? "failed" : previous);
+    }
+  }
   async function submit(intent: Intent) {
-    if (writing.current || interactionLocked) return;
-    writing.current = true; operation.current = intent; setPending(true); onLocked(true); setWriteError(undefined);
+    if (writing.current || interactionLocked || (operation && (operation !== intent || !retry))) return;
+    writing.current = true; setAdvanced(false); setCheck(undefined); setPending(true); onLocked(true); setWriteError(undefined);
     const controller = new AbortController(); abort.current = controller;
     try {
       const next = intent.kind === "decision" ? await decideProductTitleProposal({ ...intent.request, signal: controller.signal }) : await applyProductTitleProposal({ ...intent.request, signal: controller.signal });
       if (!mounted.current) return;
-      operation.current = undefined; setDraft(undefined); setUncertain(false); onLocked(false);
-      // A newer scope may have read the previous revision while this write was in flight.
-      if (uncertain || latestScope.current !== scope) setRead((old) => old + 1);
-      else queryClient.setQueryData(queryKey, next);
-      onChanged(next);
+      // A same-key retry can return an earlier committed revision.
+      const current = uncertain && latestScope.current === scope ? (await query.refetch({throwOnError:true})).data : next;
+      if (!mounted.current) return;
+      setOperation(undefined); setDraft(undefined); onLocked(false);
+      if (latestScope.current !== scope) { setRead((old) => old + 1); return; }
+      if (!uncertain) queryClient.setQueryData(queryKey, next);
+      if (current && (!acceptsProposal || acceptsProposal(current))) onChanged(current);
     } catch (error) {
       if (!mounted.current) return;
       if (denied(error)) {
         if (!uncertain && error instanceof ProductTitleReviewError && error.status === 403 && ["permission_denied", "PERMISSION_DENIED"].includes(error.code)) {
-          operation.current = undefined;
-          setUncertain(false);onLocked(false);setWriteError(error);void query.refetch();return;
+          onLocked(false);setWriteError(error);void query.refetch();return;
         }
-        if (!uncertain) operation.current = undefined;
         setAccessError(error);
         onLocked(uncertain);
         onDenied(error); return;
       }
-      const unknown = uncertain || !(error instanceof ProductTitleReviewError) || error.outcome === "unknown";
-      setUncertain(unknown); setWriteError(error); onLocked(unknown);
-      if (!unknown) operation.current = undefined;
+      const rejectedConflict = error instanceof ProductTitleReviewError && error.outcome === "rejected" &&
+        (error.code === "stale_product_version" || error.code === "operation_conflict");
+      const unknown = (uncertain && !rejectedConflict) || !(error instanceof ProductTitleReviewError) || error.outcome === "unknown";
+      setOperation(unknown ? intent : undefined); setWriteError(error); onLocked(unknown);
     } finally { if (mounted.current) { writing.current = false; setPending(false); } }
   }
   function decide(action: "accept" | "edit" | "reject", title?: string, content?: ContentValue[]) {
     if (!data || interactionLocked || uncertain || writing.current || query.isFetching) return;
-    void submit({ kind: "decision", request: { organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: action === "edit" ? data.policy === "product-content-review-v1" ? {action,expected_revision:data.revision,content:content??[]} : { action, expected_revision: data.revision, title: title ?? "" } : { action, expected_revision: data.revision } } });
+    void submit({ product: data.input, originalState: data.state, kind: "decision", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: action === "edit" ? data.policy === "product-content-review-v1" ? {action,expected_revision:data.revision,content:content??[]} : { action, expected_revision: data.revision, title: title ?? "" } : { action, expected_revision: data.revision } } });
   }
   function apply() {
     if (!data || interactionLocked || data.state !== "accepted" || uncertain || writing.current || query.isFetching) return;
-    void submit({ kind: "apply", request: { organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: { expected_revision: data.revision } } });
+    void submit({ product: data.input, originalState: data.state, kind: "apply", request: { userId, organizationId, proposalId, idempotencyKey: crypto.randomUUID(), input: { expected_revision: data.revision } } });
   }
   const conflict = writeError && ["stale_product_version", "operation_conflict"].includes(errorCode(writeError)) && !uncertain;
   const authorityError = accessError || (query.isError && denied(query.error) ? query.error : undefined);
   if(suspended)return null;
   if (authorityError) return <ReviewError error={authorityError} recover={reread} />;
   return <>
-    {uncertain ? <ConsoleState kind="error" title="结果待核实"><p>请求可能已经提交。重新读取未看到回执也不能证明没有提交。只能显式核实本次操作。</p><Button variant="outline" disabled={pending || query.isFetching || interactionLocked} onClick={() => { if (operation.current) void submit(operation.current); }}>核实本次操作</Button></ConsoleState> : null}
+    {advanced && !recoveryOnly && <p role="status">提案修订已变化，原操作没有匹配的回执。请核对当前内容。</p>}
+    {operation && <ConsoleState kind="error" title="结果待核实">
+      <p>核实只查询原回执，不会重新提交。</p>
+      {visible && <OriginalReviewAction intent={operation} />}
+      {check === "failed" && <p>暂时无法核实，请稍后再查。</p>}
+      {missing && <p>暂未查到原回执，原请求仍可能在处理中。{!retry && "当前无法确认原修订或权限，已暂停重提。"}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={!sameTarget || pending || check === "checking" || query.isFetching || interactionLocked} onClick={verify}>核实本次操作</Button>
+        {retry && <Button disabled={pending} onClick={()=>void submit(operation)}>重新提交原操作</Button>}
+      </div>
+    </ConsoleState>}
     {pending ? <p role="status" className="my-4 text-sm">正在提交；停止等待不撤销服务器事实。<Button variant="outline" onClick={() => abort.current?.abort()}>停止等待</Button></p> : null}
     {!recoveryOnly && <>
     <Button variant="outline" className="mt-3" disabled={pending || query.isFetching} onClick={reread}>重新读取当前状态</Button>
@@ -176,6 +257,7 @@ export function ReviewError({ error, recover, content }: { error: unknown; recov
   const [recovering, setRecovering] = useState(false);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const messages: Record<string, string> = {
+    IDENTITY_CONTEXT_CHANGED: "登录身份已变化，请重新核对当前账号",
     PERMISSION_DENIED: content?"当前身份没有商品文案审核权限":"当前身份没有标题审核权限", permission_denied: content?"当前身份没有商品文案审核权限":"当前身份没有标题审核权限",
     AUTHENTICATION_REQUIRED: "登录状态已失效", ORGANIZATION_ACCESS_REVOKED: "当前企业访问已撤销", ORGANIZATION_ACCESS_DENIED: "当前企业访问被拒绝",
     ORGANIZATION_SUSPENDED: "当前企业已暂停访问", ORGANIZATION_CONTEXT_CHANGED: "企业上下文已变化", ORGANIZATION_SELECTION_REQUIRED: "请重新选择企业",

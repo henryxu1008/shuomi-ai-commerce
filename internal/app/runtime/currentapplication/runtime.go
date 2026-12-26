@@ -1557,6 +1557,8 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 			return errors.New("start automatic FX worker failed")
 		}
 		defer fxWorker.Stop()
+		stopRecovery := fxControl.StartSourceRecovery(ctx)
+		defer stopRecovery()
 	}
 	if cfg.POD != nil {
 		if podWorker == nil {
@@ -1611,6 +1613,15 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 	}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- server.Serve(listener) }()
+	if platformChannels != nil && platformChannels.TextTests != nil {
+		catalogCtx, stopCatalog := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			platformChannels.MaintainPublicCapabilities(catalogCtx, func() { logger.Warn("Public model capability refresh incomplete") })
+		}()
+		defer func() { stopCatalog(); <-done }()
+	}
 	if platformChannels != nil && platformChannels.TextTests != nil && cfg.ModelRoutePricing.TextTests != nil && cfg.ModelRoutePricing.TextTests.EnterpriseRates {
 		pricingCtx, stopPricing := context.WithCancel(ctx)
 		done := make(chan struct{})

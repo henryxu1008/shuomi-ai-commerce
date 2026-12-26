@@ -21,6 +21,7 @@ import { ConsolePage, ConsoleState } from "../console/console-page";
 import { useResourcePending } from "../resources/resource-pending";
 import {
   configurationRequest,
+  readTemplateReceipt,
   ConfigurationError,
   type ConfigurationScope,
 } from "@/lib/api/agent-configuration";
@@ -91,7 +92,7 @@ export function AgentPage({
     ctx.roles, ctx.permissions);
   return (
     id === "product.image.agent" ? <ImageAgentPage
-      key={`${ctx.user.id}:${ctx.effectiveOrganization.id}:${[...ctx.permissions].sort().join(":")}`}
+      key={authority}
       scope={{userId:ctx.user.id,organizationId:ctx.effectiveOrganization.id}}
       organization={ctx.effectiveOrganization.name}
     /> :
@@ -153,6 +154,8 @@ function ScopedPage({
   const [disable, setDisable] = useState<CatalogEntry | null>(null),
     [editor, setEditor] = useState<AgentTemplate | "new" | null>(null),
     [templateDenied, setTemplateDenied] = useState(false),
+    [editorClosed, setEditorClosed] = useState(false),
+    [missingReceipt, setMissingReceipt] = useState<Intent | null>(null),
     [chosen, setChosen] = useState<AgentTemplate | null>(null),
     [history, setHistory] = useState("");
   const active = useRef(true),
@@ -211,14 +214,19 @@ function ScopedPage({
     nonce,
     !!chosen && !!history && configVersion.safeParse(history).success,
   );
-  async function send(original: Intent, template = original.marker !== undefined, retryDisable = false) {
+  async function send(original: Intent, action: "operation" | "template" | "retry-template" | "retry-disable" = "operation") {
     if (flight.current || !active.current) return;
+    const template = action === "template" || action === "retry-template" || original.marker !== undefined;
+    const retryDisable = action === "retry-disable";
+    if (action === "retry-template" && (original !== missingReceipt || !original.marker ||
+        !editor || editorClosed || templateDenied || !detail?.canConfigure)) return;
     const disabling = original.path === `${agentId}/disable`;
     const stop = disabling && original.revision ? { key: original.key, revision: original.revision } : null;
     if (disabling && (!stop || !id || !detail?.canConfigure || !pendingDisable.ready)) return;
     flight.current = true;
     setBusy(true);
     setFailure(null);
+    setMissingReceipt(null);
     const controller = new AbortController();
     abort.current = controller;
     let command = original;
@@ -245,13 +253,23 @@ function ScopedPage({
       });
       if (command.absent) headers.set("If-None-Match", "*");
       else if (command.revision) headers.set("If-Match", `"${command.revision}"`);
-      dispatched = true;
-      const receipt = await configurationRequest(scope, command.path, configReceiptSchema, {
-        method: command.method,
-        headers,
-        body: JSON.stringify(command.payload),
-        signal: controller.signal,
-      });
+      const request = { headers, body: JSON.stringify(command.payload), signal: controller.signal };
+      let receipt: z.infer<typeof configReceiptSchema>;
+      // A refresh may recover a pending key from the matching form. Even then
+      // the first action is only a lookup, never the original mutation.
+      if (template && verifying && action !== "retry-template") {
+        const result = await readTemplateReceipt(scope, command.path, request);
+        if (!active.current) return;
+        if (!result) {
+          setMissingReceipt(command);
+          setMessage("");
+          return;
+        }
+        receipt = result;
+      } else {
+        dispatched = true;
+        receipt = await configurationRequest(scope, command.path, configReceiptSchema, { ...request, method: command.method });
+      }
       if (!active.current) return;
       if (template && (receipt.agentId !== agentId || !receipt.templateId || !receipt.version ||
           (command.method === "POST" ? receipt.operation !== "create-template" :
@@ -265,6 +283,7 @@ function ScopedPage({
       } else forgetTemplateSave(command);
       setIntent(null);
       setEditor(null);
+      setEditorClosed(false);
       setDisable(null);
       setChosen(null);
       setHistory("");
@@ -279,6 +298,7 @@ function ScopedPage({
           ["IDENTITY_CONTEXT_CHANGED", "ORGANIZATION_CONTEXT_CHANGED"].includes(error.code)) {
         clearTemplateReceipts();
         setEditor(null);
+        setEditorClosed(false);
         setIntent(null);
       } else if (template) {
         if (error instanceof ConfigurationError && [401, 403].includes(error.status)) setTemplateDenied(true);
@@ -320,19 +340,22 @@ function ScopedPage({
       absent,
       method,
       key: crypto.randomUUID(),
-    }, template);
+    }, template ? "template" : "operation");
   }
   const mutationDisabled = busy || !!intent || !!retained;
   const disableStorageError = !!id && pendingDisable.error;
-  const templateFailure = failure != null && (editor || intent?.marker !== undefined) ? (
+  const templateFailure = (failure != null || missingReceipt) && (editor || intent?.marker !== undefined) ? (
     <div role="alert" className={styles.notice}>
-      <span>{configurationError(failure)}</span>
+      {failure != null && <span>{configurationError(failure)}</span>}
       {intent && <>
-        {failure instanceof ConfigurationError && failure.code !== "TEMPLATE_SESSION_UNVERIFIED" &&
-          <span>{intent.marker
-            ? "刷新后，只有在本次登录中对同一版本手动保存相同内容，才会沿用原请求编号。"
-            : "请在本页核实原保存操作。刷新后无法找回本次请求编号。"}</span>}
+        {missingReceipt && <p>暂未查到原保存回执。原请求可能仍在处理。核实只查询回执，不会保存模板。</p>}
+        {templateDenied && <p>无法确认当前授权。请恢复权限后刷新并重新核对原配置。</p>}
+        {intent.marker
+          ? <p>本次登录内，刷新后手动保存同一版本的相同内容，会先核实原请求。</p>
+          : <p>本次登录暂时无法核对，仅可在本页查询原回执。刷新后无法找回本次请求编号。</p>}
         <Button type="button" disabled={busy} onClick={() => void send(intent)}>核实原保存操作</Button>
+        {editorClosed && !templateDenied && detail?.canConfigure &&
+          <Button type="button" disabled={busy} onClick={() => setEditorClosed(false)}>查看原配置</Button>}
       </>}
     </div>
   ) : null;
@@ -348,7 +371,7 @@ function ScopedPage({
         <p>待核实的停用请求基于配置版本 {retained.revision}。将重新提交同一次请求，若此前未生效，本次可能停用智能体。</p>
         <Button disabled={busy} onClick={() => void send({
           ...retained, method: "POST", path: `${agentId}/disable`, payload: {},
-        }, false, true)}>重试同一次操作</Button>
+        }, "retry-disable")}>重试同一次操作</Button>
       </> : <p>当前身份没有配置权限，原停用请求已保留。请恢复权限后刷新。</p>)}
       {!disable && <Button variant="outline" disabled={busy} onClick={() => {
         setNonce(n => n + 1);
@@ -399,7 +422,7 @@ function ScopedPage({
       </Button>}
     >
 
-      {!editor && templateFailure}
+      {(!editor || editorClosed) && templateFailure}
       {!disable && operationFailure}
       {message && <p role="status">{message}</p>}
       {mode === "mine" && !id && collectionsAvailable &&
@@ -770,7 +793,15 @@ function ScopedPage({
           saving={busy}
           feedback={templateFailure}
           denied={templateDenied}
-          onCancel={() => { if (!busy) { setEditor(null); if (!intent) setFailure(null); } }}
+          closed={editorClosed}
+          missingReceipt={missingReceipt}
+          onRetry={missingReceipt?.marker && detail?.canConfigure && !templateDenied
+            ? () => void send(missingReceipt, "retry-template") : undefined}
+          onCancel={() => {
+            if (busy) return;
+            if (intent) setEditorClosed(true);
+            else { setEditor(null); setFailure(null); }
+          }}
           onSave={(payload) =>
             mutate(
               editor === "new"
@@ -841,6 +872,9 @@ function TemplateEditor({
   saving,
   feedback,
   denied,
+  closed,
+  missingReceipt,
+  onRetry,
   onSave,
   onCancel,
 }: {
@@ -851,6 +885,9 @@ function TemplateEditor({
   saving: boolean;
   feedback: React.ReactNode;
   denied: boolean;
+  closed: boolean;
+  missingReceipt: Intent | null;
+  onRetry?: () => void;
   onSave: (v: unknown) => void;
   onCancel: () => void;
 }) {
@@ -865,39 +902,62 @@ function TemplateEditor({
         ? "unresolved"
         : (template?.defaultKnowledgeBaseId ?? ""),
     ),
-    [bases, setBases] = useState<z.infer<typeof basesSchema>["items"]>([]),
-    [knowledgeError, setKnowledgeError] = useState(""),
     [basePage, setBasePage] = useState(1),
-    [baseTotal, setBaseTotal] = useState(0);
+    [knowledge, setKnowledge] = useState<{
+      page: number; check: Intent | null; items: z.infer<typeof basesSchema>["items"]; total: number; error?: string;
+    } | null>(null);
+  const current = !denied && knowledge?.page === basePage && knowledge.check === missingReceipt ? knowledge : null;
+  const bases = current?.items ?? [];
+  const baseTotal = current?.total ?? 0;
+  const baseVisible = !base || bases.some((b) => b.id === base);
   const [selection, setSelection] = useState<ContentSelection>(template?.agentId === "product.content.agent" ? template.content.selection : { targetLanguage: "", title: true, description: true, sellingPoints: true, seoKeywords: true });
   const [artStyle,setArtStyle]=useState(template?.agentId==="pod.design.agent"?template.artwork.style:""),[artConstraints,setArtConstraints]=useState(template?.agentId==="pod.design.agent"?template.artwork.constraints:"");
   const validSelection = !content || contentSelectionSchema.safeParse(selection).success;
   useEffect(() => {
     const e = dialog.current;
     e?.showModal();
+    return () => e?.close();
+  }, [closed]);
+  const { userId, organizationId } = scope;
+  useEffect(() => {
+    if (closed || materials || artwork || denied) return;
     const controller = new AbortController();
-    if(materials||artwork||denied) return ()=>{e?.close();controller.abort()};
     knowledgeRequest(
-      scope,
+      { userId, organizationId },
       `knowledge-bases?pageSize=100&page=${basePage}`,
       basesSchema,
       { signal: controller.signal },
     )
       .then((result) => {
         if (!controller.signal.aborted) {
-          setBases(result.items.filter((b) => b.state === "ACTIVE"));
-          setBaseTotal(result.pagination.total);
+          setKnowledge({ page: basePage, check: missingReceipt, items: result.items.filter((b) => b.state === "ACTIVE"), total: result.pagination.total });
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted)
-          setKnowledgeError("企业知识当前不可用；仍可明确保存为不引用知识。");
+        if (!controller.signal.aborted) setKnowledge({
+          page: basePage, check: missingReceipt, items: [], total: 0, error: "企业知识当前不可用。",
+        });
       });
-    return () => {
-      e?.close();
-      controller.abort();
-    };
-  }, [scope, basePage,materials,artwork,denied]);
+    return () => controller.abort();
+  }, [userId, organizationId, basePage, materials, artwork, denied, closed, missingReceipt]);
+  if (closed) return null;
+  function closeEditor() {
+    if (saving) return;
+    setKnowledge(null);
+    onCancel();
+  }
+  const payload = {
+    name: name.trim(),
+    targetPlatform: platform,
+    ...(!materials && !artwork ? { defaultKnowledgeBaseId: base || null } : {}),
+    ...(artwork ? { artwork: { schema: "pod-artwork-config-v1", style: artStyle, constraints: artConstraints } } : {}),
+    ...(content ? { content: { schema: "content-config-v1", selection } } : {}),
+  };
+  const canSave = !busy && !denied && baseVisible && !!name.trim() && validSelection;
+  const retryMatches = missingReceipt && baseVisible && validSelection &&
+    JSON.stringify(payload) === JSON.stringify(missingReceipt.payload) &&
+    (template ? missingReceipt.method === "PUT" && missingReceipt.path === `${agentId}/templates/${template.templateId}` &&
+      missingReceipt.revision === template.revision : missingReceipt.method === "POST" && missingReceipt.path === `${agentId}/templates`);
   return (
     <dialog
       ref={dialog}
@@ -905,7 +965,7 @@ function TemplateEditor({
       aria-labelledby="template-editor-title"
       onCancel={(e) => {
         e.preventDefault();
-        onCancel();
+        closeEditor();
       }}
     >
       <h2 id="template-editor-title">
@@ -915,14 +975,7 @@ function TemplateEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!busy && !denied && base !== "unresolved" && validSelection)
-            onSave({
-              name: name.trim(),
-              targetPlatform: platform,
-              ...(!materials&&!artwork?{defaultKnowledgeBaseId:base||null}:{}),
-              ...(artwork?{artwork:{schema:"pod-artwork-config-v1",style:artStyle,constraints:artConstraints}}:{}),
-              ...(content ? { content: { schema: "content-config-v1", selection } } : {}),
-            });
+          if (canSave) onSave(payload);
         }}
       >
         <label>
@@ -960,12 +1013,11 @@ function TemplateEditor({
               </option>
             )}
             <option value="">不引用企业知识</option>
-            {template?.defaultKnowledgeBaseId &&
-              !bases.some((b) => b.id === template.defaultKnowledgeBaseId) && (
-                <option value={template.defaultKnowledgeBaseId}>
-                  原默认知识选择（保存时重新确认）
-                </option>
-              )}
+            {!baseVisible && base !== "unresolved" && (
+              <option value={base}>
+                {current ? "原知识库当前不可见" : "正在核对原知识库"}
+              </option>
+            )}
             {bases.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
@@ -981,7 +1033,6 @@ function TemplateEditor({
               disabled={busy || basePage === 1}
               onClick={() => {
                 setBase("unresolved");
-                setBases([]);
                 setBasePage((n) => n - 1);
               }}
             >
@@ -994,7 +1045,6 @@ function TemplateEditor({
               disabled={busy || basePage * 100 >= baseTotal}
               onClick={() => {
                 setBase("unresolved");
-                setBases([]);
                 setBasePage((n) => n + 1);
               }}
             >
@@ -1002,23 +1052,30 @@ function TemplateEditor({
             </Button>
           </nav>
         )}
-        {knowledgeError && <p role="status">{knowledgeError}</p>}
+        {current?.error && <p role="status">{current.error}{!busy && "仍可明确保存为不引用知识。"}</p>}
         <p className={styles.notice}>
           保存新版本不会移动企业默认版本；“设为默认”需单独确认。
         </p>
         {feedback}
+        {onRetry && retryMatches && (
+          <div className={styles.notice}>
+            <p>{template ? `将基于「${template.name}」v${template.version} 保存新版本。` : "将新建模板。"}
+              请核对以上配置，如原请求尚未生效，将按原请求编号保存。</p>
+            <Button type="button" disabled={saving} onClick={onRetry}>确认重试原保存</Button>
+          </div>
+        )}
         <div className={styles.actions}>
           <Button
             type="button"
             variant="outline"
             disabled={saving}
-            onClick={onCancel}
+            onClick={closeEditor}
           >
             {busy && !saving ? "关闭" : "取消"}
           </Button>
           <Button
             type="submit"
-            disabled={busy || denied || base === "unresolved" || !name.trim() || !validSelection}
+            disabled={!canSave}
           >
             保存模板
           </Button>

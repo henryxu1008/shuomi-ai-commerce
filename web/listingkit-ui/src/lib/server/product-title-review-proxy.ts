@@ -1,4 +1,4 @@
-import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema } from "@/lib/api/product-title-review";
+import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductReviewReceipt, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema } from "@/lib/api/product-title-review";
 import { readProductReviewJSON } from "@/lib/api/product-title-review-json";
 import { InvalidStrictJSONResponseError } from "@/lib/api/strict-json-response";
 import { configuredProductReviewOrigin, hasTrustedReviewWriteOrigin, reviewSelectedOrganization } from "./product-title-review-request";
@@ -37,7 +37,7 @@ export async function proxyProductTitleReview(request: Request, accessToken: str
   if (!org || org !== request.headers.get("X-Expected-Organization-ID")) return reject(request, 409, "ORGANIZATION_CONTEXT_CHANGED");
   const incoming = new URL(request.url);
   const collection = incoming.pathname === base;
-  const match = incoming.pathname.match(/^\/api\/product\/text-proposals\/([^/]+)(?:\/(decisions|apply))?$/);
+  const match = incoming.pathname.match(/^\/api\/product\/text-proposals\/([^/]+)(?:\/(decisions|apply)(\/receipt)?)?$/);
   const id = match?.[1]; const action = match?.[2];
   if (!collection && (!match || !productTitleIDSchema.safeParse(id).success)) return reject(request);
   if (write ? collection || !action : !!action) return reject(request, 405);
@@ -79,6 +79,10 @@ export async function proxyProductTitleReview(request: Request, accessToken: str
     const upstream = await fetch(url, { method: request.method, headers, ...(body !== undefined ? { body } : {}), cache: "no-store", redirect: "manual", signal: request.signal });
     const payload = await readProductReviewJSON(upstream, PRODUCT_REVIEW_RESPONSE_BYTES, request.signal);
     if (upstream.status === 200) {
+      if (match?.[3] && id) {
+        const receipt = parseProductReviewReceipt(payload, id);
+        return receipt ? productReviewJSON(receipt) : invalidResponse();
+      }
       const result = collection ? parseProductTitleProposalList(payload) : parseProductTitleProposal(payload);
       if (!result || (!collection && (!("proposal_id" in result) || result.proposal_id !== id))) return invalidResponse();
       if ("execution" in result && result.execution && result.execution.scope.OrganizationID !== org) return invalidResponse();
