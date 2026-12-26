@@ -2,6 +2,10 @@
 
 import {useCallback,useMemo,useRef,useState} from "react";
 import Image from "next/image";
+import Link from "next/link";
+import {listingStageHref} from "@/lib/workbench/listing-navigation";
+import {collectionID} from "@/lib/contracts/product-collection";
+import {requiresDraftPurpose} from "@/lib/api/supply-chain";
 import {useRouter} from "next/navigation";
 import {Plus,Trash2,ArrowLeft} from "lucide-react";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
@@ -31,6 +35,28 @@ import {MarketBoundary} from "../supply-market/shared";
 import {packagingFields} from "./own-product-packaging";
 
 const library="/workbench/data/mine?view=own";
+function PendingSupplyNotice({scope}:{scope:CollectionScope}){
+ const {pendingSupplyIntent:pending, permissions}=useWorkbenchContext();
+ if(!pending)return null;
+ if(pending.userId!==scope.userId||pending.organizationId!==scope.organizationId)
+  return <p role="status">已有供应链操作待确认。请切回原账号和企业处理后再保存。</p>;
+ if(!permissions.includes("workbench.supply.read"))
+  return <p role="status">有一项供应链操作待确认，请恢复刊登查看权限后处理。</p>;
+ // Navigate in this tab so the owner keeps its original session-scoped receipt and recovery rules.
+ const input=pending.command as {sourceId?:string;preparationId?:string;storeId?:string;planId?:string;batchId?:string};
+ const source=collectionID.safeParse(pending.draftSourceId??input.sourceId);
+ const batch=collectionID.safeParse(input.batchId);
+ const toCollection=pending.route==="transfer"&&batch.success&&permissions.includes("workbench.collection.read");
+ let href=toCollection?`/workbench/data/mine?batchId=${batch.data}`:listingStageHref("waiting",{preparation:input.preparationId,store:input.storeId,plan:input.planId});
+ if(source.success && pending.route==="save-completion-draft")href=`/workbench/listing/missing/${source.data}`;
+ if(source.success && (pending.draftKind==="local"||requiresDraftPurpose(pending)))
+  href=`/workbench/listing/missing/${source.data}/shein${pending.draftKind==="local"?"?draftKind=local":""}`;
+ return <div className="flex flex-wrap items-center gap-3 text-sm" role="status">
+  <p>有一项供应链操作待确认，处理后再返回保存商品。</p>
+  <Button variant="outline" asChild><Link prefetch={false} href={href}>前往{toCollection?"我的数据":"商品刊登"}处理原操作</Link></Button>
+ </div>;
+}
+
 export function OwnProductEntryPage({continuation}:{continuation?:"official"}){
  const context=useWorkbenchContext();
  const userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
@@ -135,7 +161,7 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
    {restoredRequestEnded?<p role="status" className="text-sm text-muted-foreground">原请求已结束。重新读取最新资料后才能继续编辑。</p>:null}
    {(restoredRequestEnded||edit&&commands.error==="REVISION_CONFLICT")?<Button type="button" variant="outline" onClick={()=>setConfirmation("reload")}>重新读取最新资料</Button>:null}
    {edit?<Card className="space-y-2 border-border bg-muted/40 p-4"><p className="text-sm font-medium">基于资料版本 {frozenRevision?.expectedSourceVersion??edit.detail.item.source.version}</p><p className="text-sm text-muted-foreground">保存会追加新版本，已有草稿继续使用它们选定的资料。{frozen?"正在显示待核实请求的原始内容。":""}</p></Card>:null}
-   {context.pendingSupplyIntent?<p className="text-sm text-muted-foreground">有待核实的供应链操作，请先返回“商品刊登”处理后再保存商品。</p>:null}
+   <PendingSupplyNotice scope={scope}/>
    {!context.permissions.includes("workbench.collection.manage")?<p role="alert" className="text-sm text-destructive">当前没有添加自有商品的权限。</p>:null}
    <fieldset disabled={disabled} className="min-w-0 space-y-6 disabled:opacity-70">
     {!edit&&context.permissions.includes("workbench.agent.use")&&context.permissions.includes("local_agent.write")&&context.effectiveMemberId?<OwnProductIntake key={context.effectiveMemberId} scope={scope} member={context.effectiveMemberId} images={images} uploaded={uploaded} disabled={disabled||mediaBlocked} onAdopt={adoptIntake}/>:null}

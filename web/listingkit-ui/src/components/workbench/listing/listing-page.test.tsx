@@ -87,6 +87,47 @@ it.each([["missing","待补全"],["uploaded","已上传"]] as const)("keeps plat
   ...(stage==="missing"?{mode:"platform"}:{}),
  });
 });
+it.each(["same","changed","missing"])("rechecks the original selection when the first store is chosen (%s)",async scenario=>{
+ const detail = (version:string)=>({source:{id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version}},product:{title:"选中的商品"},images:[]});
+ state.sources.mockResolvedValue({items:[{id:source}],total:1});
+ state.stages.mockResolvedValue({items:scenario==="missing"?[]:[{sourceId:source,stage:"waiting"}],total:scenario==="missing"?0:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.detail.mockResolvedValueOnce(detail("1")).mockResolvedValue(detail(scenario==="changed"?"2":"1"));
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue({sourceId:source,storeId:store});
+ render(<ListingPage initialPreparation={prep}/>);
+ await userEvent.click(await screen.findByLabelText("选择 选中的商品"));
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),store);
+ await waitFor(()=>expect(state.stages).toHaveBeenCalled());
+ if(scenario==="same"){
+   expect(await screen.findByLabelText("选择 选中的商品")).toBeChecked();
+   expect(screen.getByText("已应用当前店铺的标准适配规则")).toBeVisible();
+   await userEvent.click(screen.getByRole("button",{name:"查看规则"}));
+   expect(screen.getByRole("dialog",{name:"标准适配规则"})).toBeVisible();
+   await userEvent.keyboard("{Escape}");
+   expect(state.write).not.toHaveBeenCalled();
+   await userEvent.click(screen.getByRole("button",{name:"预览所选 1 件"}));
+   await waitFor(()=>expect(state.write).toHaveBeenCalledOnce());
+   expect(state.write.mock.calls[0][0]).toMatchObject({route:"create-upload-plan",command:{sourceIds:[source],storeId:store,rule:"standard",expectedRevision:1}});
+ }else{
+   expect(await screen.findByText(/本页无法核对.*选中的商品/)).toBeVisible();
+   expect(screen.queryByRole("button",{name:"预览所选 1 件"})).toBeNull();
+   expect(state.write).not.toHaveBeenCalled();
+ }
+});
+
+it("requires a fresh choice when switching from one selected store to another",async()=>{
+ const other="44444444-4444-4444-8444-444444444444";
+ state.stores.mockResolvedValue({items:[store,other].map(id=>({id,name:id,platform:"shein",recordStatus:"active"})),pagination:{page:1,pageSize:100,total:2}});
+ state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting"}],total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.detail.mockResolvedValue({source:{id:source,source:{kind:"own",productKey:"product",version:"1"}},product:{title:"原店商品"},images:[]});
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue(undefined);
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await userEvent.click(await screen.findByLabelText("选择 原店商品"));
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),other);
+ expect(await screen.findByLabelText("选择 原店商品")).not.toBeChecked();
+ expect(screen.getByText(/目标店铺已更换/)).toBeInTheDocument();
+ expect(state.write).not.toHaveBeenCalled();
+});
+
 it("opens existing unbound drafts from the listing tabs before a store is selected",async()=>{
  render(<ListingPage initialPreparation={prep} initialStage="waiting" completionAvailable/>);
  await screen.findByText("完整批次 205 件");
@@ -378,7 +419,7 @@ it("retains confirmed UNKNOWN readback across progress refresh while other items
 
 it("shows four configuration steps before a batch is selected",async()=>{
  render(<ListingPage initialStage="waiting"/>);
- for(const name of ["1. 选择商品","2. 选择目标店铺","3. 配置规则与智能体","4. 确认提交"]){
+ for(const name of ["1. 选择商品","2. 选择目标店铺","3. 适配规则与智能体","4. 确认提交"]){
   expect(screen.getByRole("heading",{name})).toBeInTheDocument();
  }
  expect(screen.getByRole("button",{name:"选择商品"})).toBeEnabled();
@@ -395,7 +436,7 @@ it("shows four configuration steps in product/store/rules/confirmation order",as
  await screen.findByText("完整批次");
  const titles=screen.getAllByRole("heading",{level:2}).map(v=>v.textContent);
  expect(titles).toContain("2. 选择目标店铺");
- expect(titles).toContain("3. 配置规则与智能体");
+ expect(titles).toContain("3. 适配规则与智能体");
  expect(titles).toContain("4. 确认提交");
  expect(screen.queryByRole("tab",{name:/已适配/})).not.toBeInTheDocument();
 });
