@@ -62,6 +62,7 @@ var (
 
 type ComponentConfig struct {
 	commerceDecision      bool
+	explicitNoCache       bool
 	countedCommerceStream bool
 	commerceSchema        string
 	ProductPlanning       bool
@@ -79,7 +80,7 @@ type ComponentConfig struct {
 // NewComponent always constructs an unbound model instance. Neither callers
 // nor model output may supply Eino model.Option or a tool schema.
 func NewComponent(ctx context.Context, cfg ComponentConfig, guard *GuardedClient) (model.BaseChatModel, error) {
-	if ctx == nil || guard == nil || guard.Client == nil || cfg.commerceDecision != (guard.cfg.operation == aicapability.OperationCommerceGoalDecision) || cfg.commerceSchema != guard.cfg.commerceSchema || cfg.countedCommerceStream != guard.cfg.countedCommerceStream || cfg.APIKey == "" || cfg.ModelID == "" ||
+	if ctx == nil || guard == nil || guard.Client == nil || cfg.commerceDecision != (guard.cfg.operation == aicapability.OperationCommerceGoalDecision) || cfg.commerceSchema != guard.cfg.commerceSchema || cfg.explicitNoCache != guard.cfg.explicitNoCache || cfg.explicitNoCache && !guard.cfg.longCommerceRoute() || cfg.countedCommerceStream != guard.cfg.countedCommerceStream || cfg.APIKey == "" || cfg.ModelID == "" ||
 		cfg.MaximumOutputTokens < 1 || cfg.MaximumOutputTokens > 65536 ||
 		!ValidAdapterEndpoint(cfg.Adapter, cfg.Endpoint) || cfg.Adapter != guard.cfg.Adapter ||
 		cfg.ProviderID != guard.cfg.ProviderID || cfg.ProductPlanning != guard.cfg.ProductPlanning || cfg.ProjectSellingPoints != guard.cfg.ProjectSellingPoints || cfg.AdapterPolicyVersion != guard.cfg.AdapterPolicyVersion ||
@@ -202,6 +203,7 @@ type GuardConfig struct {
 	operation                    aicapability.Operation
 	decisionFormat               string
 	commerceSchema               string
+	explicitNoCache              bool
 	countedCommerceStream        bool
 	longCommerceReply            bool
 	plainMessages                []aicapability.PlainReplyMessage

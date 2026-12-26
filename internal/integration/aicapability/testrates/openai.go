@@ -87,8 +87,18 @@ func (r *priceScope) openAIRow(md openAIDoc, model string) (Price, bool) {
 			p = Price{Provider: "openai", Model: slug, Input: input, Output: output, Cached: cached}
 			if i == 1 {
 				r.maxInput = untieredInputLimit
-			} else if md.standardShortTier(unit, row) {
-				r.maxInput = 272_000
+			} else {
+				for _, col := range []string{"Short context 30m write", "Short context 12h write", "Long context 30m write", "Long context 12h write"} {
+					if row[col] != "-" {
+						r.cacheWriteRequired = true
+					}
+				}
+				if md.standardShortTier(unit, row) {
+					r.maxInput = 272_000
+					r.shortWrite, _ = dollars(row["Short context 30m write"])
+					twelve, _ := dollars(row["Short context 12h write"])
+					r.cacheWritePair = r.shortWrite > 0 && twelve > 0
+				}
 			}
 		}
 		n = n.NextSibling()
@@ -148,6 +158,7 @@ func (r *priceScope) verifyOpenAI(p Price, detail []byte, model string) (Price, 
 	if explicit {
 		r.confirmedSnapshot = snapshot
 		r.commerceLimits = md.commerceModelLimits(p.Model, snapshot)
+		r.explicitCacheEligible = r.cacheWritePair && r.commerceLimits != (OpenAIModelLimits{}) && md.explicitCacheGeneration(p.Model)
 	}
 	r.modalities.abilities.Text = true
 	_, r.modalities.abilities.Vision = md.textModel(p.Model, true)
@@ -441,6 +452,12 @@ func (md openAIDoc) sameRates(p Price, scope *priceScope) bool {
 		default:
 			return false
 		}
+	}
+	if write, ok := seen["Cache writes"]; ok {
+		scope.cacheWriteRequired = true
+		scope.cacheWritePair = scope.cacheWritePair && write == scope.shortWrite
+	} else {
+		scope.cacheWritePair = false
 	}
 	return p.Input > 0 && p.Output > 0 && seen["Input"] == p.Input && seen["Output"] == p.Output && seen["Cached input"] == p.Cached && !extraTable(n.NextSibling())
 }

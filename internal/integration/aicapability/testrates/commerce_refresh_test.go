@@ -71,7 +71,8 @@ func TestConfiguredCommerceDocumentsRefreshIsBoundedAndShared(t *testing.T) {
 	receiptAt := now.Add(30 * time.Second)
 	cap := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: f.PublicModel, Snapshot: f.ConfirmedSnapshot, ContextTokens: f.CommerceLimits.Context, InputTokens: f.CommerceLimits.Input, OutputTokens: f.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(f.Document[:]), ModelCardSHA: hex.EncodeToString(f.Detail[:]), SourceSHA: strings.Repeat("a", 64), ObservedAt: receiptAt.Unix(), ValidUntil: receiptAt.Add(ai.CommerceModelCapacityLifetime).Unix()}
 	current := func() bool {
-		return c.CommerceExecutionDocumentsCurrent(model, cap, f.EnterpriseMaxInput, f.Input, f.Output, f.Cached, now)
+		_, ok := c.CommerceExecutionDocumentsCurrent(model, cap, f.EnterpriseMaxInput, f.Input, f.Output, f.Cached, now)
+		return ok
 	}
 	now = receiptAt
 	require.True(t, current())

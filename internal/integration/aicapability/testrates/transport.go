@@ -176,7 +176,7 @@ func documentRequestAllowed(r *http.Request) bool {
 		return false
 	}
 	switch u.String() {
-	case openAIURL, bailianURL, bailianVisionURL:
+	case openAIURL, openAICacheGuideURL, bailianURL, bailianVisionURL:
 		return true
 	}
 	stem, ok := strings.CutPrefix(u.Path, "/api/docs/models/")
