@@ -8,6 +8,11 @@ import { KnowledgeError, knowledgeRequest, originalFileSchema, type KnowledgeSco
 
 type Intent = { key: string; file: OriginalFile };
 
+function sameOriginal(a: OriginalFileSummary, b: OriginalFileSummary) {
+  return a.sourceId === b.sourceId && a.sourceVersion === b.sourceVersion &&
+    a.revisionId === b.revisionId && a.revisionNumber === b.revisionNumber && a.bytes === b.bytes;
+}
+
 function Facts({ file, confirm = false, status }: { file: OriginalFile; confirm?: boolean; status?: string }) {
   return <dl className="knowledge-original-facts">
     <div><dt>资料编号</dt><dd>{file.sourceId}</dd></div>
@@ -49,7 +54,7 @@ function Confirmation({ file, close, submit }: { file: OriginalFile; close: () =
 
 const copy = {
   ready: ["原文件管理", "符合条件的原文件可由当前企业的知识库管理员永久删除。", "按资料编号、版本和大小核对原文件。已停用资料的正文仍不可查看。"],
-  pending: ["删除待核实", "原文件删除结果待核实。确认前，这份文件仍计入企业已用容量。", "继续核实会接着处理这一次操作。"],
+  pending: ["删除待核实", "原文件删除结果待核实。确认前，这份文件仍计入企业已用容量。", "继续核实会先查原文件。只有已登记的删除操作才会接着处理。"],
   capacity: ["容量待确认", "原文件已确认删除，容量释放结果尚未确认。容量请以「资源与额度」的实际读数为准。", "继续核实只查询或接续原容量释放。"],
   released: ["已释放", "", "该资料保持停用，操作记录可核对。"],
 };
@@ -58,7 +63,7 @@ const copy = {
 // response was in flight. Never replace a newer persisted stage with an older one.
 const progress = { FENCED: 1, DELETE_DISPATCHED: 2, OBJECT_ABSENCE_PROVEN: 3, RELEASED: 4 };
 
-export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary, selected, select, refresh }: {
+type RemovalProps = {
   summary?: OriginalFileSummary;
   selected?: boolean;
   select?: () => void;
@@ -66,20 +71,32 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
   scope: KnowledgeScope;
   sourceId: string;
   onAuthorityError: (error: unknown) => void;
-}) {
+};
+
+export function OriginalFileRemoval(props: RemovalProps) {
+  const { scope, sourceId } = props;
+  return <RemovalSession key={JSON.stringify([scope.userId,scope.organizationId,sourceId])} {...props} />;
+}
+
+function RemovalSession({ scope, sourceId, onAuthorityError, summary, selected, select, refresh }: RemovalProps) {
   const client = useQueryClient();
   const path = "knowledge-sources/" + sourceId + "/original-file";
   const queryKey = ["knowledge-original-file", scope.userId, scope.organizationId, sourceId];
   const request = useRef<AbortController | null>(null);
   const [confirmation, setConfirmation] = useState<OriginalFile | null>(null);
   const [intent, setIntent] = useState<Intent | null>(null);
+  const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [readingAgain, setReadingAgain] = useState(false);
   const [notice, setNotice] = useState("");
   const title = useId();
   useEffect(() => () => request.current?.abort(), []);
 
-  const read = (signal: AbortSignal) => knowledgeRequest(scope, path, originalFileSchema, { signal });
+  const read = async (signal: AbortSignal) => {
+    const result = await knowledgeRequest(scope, path, originalFileSchema, { signal });
+    if (result.sourceId !== sourceId) throw new KnowledgeError("INVALID_UPSTREAM_RESPONSE");
+    return result;
+  };
   const current = useQuery({
     queryKey,
     enabled: !summary || (!!selected && !summary.operationId),
@@ -93,7 +110,7 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
   const file = summary?.state && (!direct?.state || progress[summary.state] >= progress[direct.state])
     ? { ...summary, canDelete: false } : direct;
 
-  async function advance(confirmed: Intent | null, reconcile: boolean) {
+  async function advance(action: { kind: "delete"; confirmed: Intent } | { kind: "verify"; original: OriginalFile }) {
     if (request.current) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -101,21 +118,44 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
     select?.();
     setBusy(true);
     setNotice("");
-    if (!reconcile) setIntent(confirmed);
+    setMissing(false);
+    if (action.kind === "delete") setIntent(action.confirmed);
     try {
       await client.cancelQueries({ queryKey, exact: true });
       signal.throwIfAborted();
-      const target = reconcile ? await read(signal) : confirmed?.file;
-      let result = target;
-      if (target?.operationId && target.state !== "RELEASED") {
-        result = await knowledgeRequest(scope, path + "/" + target.operationId + "/continue", originalFileSchema,
-          { method: "POST", headers: { "Idempotency-Key": target.operationId }, signal });
-      } else if (confirmed && target?.canDelete && target.revisionId === confirmed.file.revisionId &&
-          target.sourceVersion === confirmed.file.sourceVersion) {
+      let result: OriginalFile;
+      if (action.kind === "delete") {
+        // This is the only path allowed to create a deletion. It requires
+        // the destructive confirmation dialog, including on a same-key retry.
+        const { key, file: target } = action.confirmed;
         result = await knowledgeRequest(scope, path + "/" + target.revisionId + "/delete", originalFileSchema,
-          { method: "POST", headers: { "Idempotency-Key": confirmed.key, "If-Match": '"' + target.sourceVersion + '"' }, signal });
-      } else if (!target?.operationId) {
-        setNotice("原文件状态已变化，请重新核对。");
+          { method: "POST", headers: { "Idempotency-Key": key, "If-Match": '"' + target.sourceVersion + '"' }, signal });
+        if (!sameOriginal(result, target) || !result.operationId) throw new KnowledgeError("OUTCOME_UNKNOWN");
+      } else {
+        const target = await read(signal);
+        signal.throwIfAborted();
+        const original = action.original;
+        if (!sameOriginal(target, original) || (original.operationId && original.operationId !== target.operationId) ||
+            (original.state && (!target.state || progress[target.state] < progress[original.state]))) {
+          setNotice("原文件或操作单已变化，已暂停处理。请刷新原文件状态。");
+          return;
+        }
+        if (!target.operationId) {
+          client.setQueryData(queryKey, target);
+          setMissing(!!intent && target.canDelete);
+          setNotice(target.canDelete ? "暂未查到删除操作，原请求仍可能在处理中。重新提交需要再次确认永久删除。" :
+            "原文件当前无法删除，请稍后核实。");
+          return;
+        }
+        // Preserve the persisted operation even if its continuation fails.
+        client.setQueryData(queryKey, target);
+        result = target.state === "RELEASED" ? target :
+          await knowledgeRequest(scope, path + "/" + target.operationId + "/continue", originalFileSchema,
+            { method: "POST", headers: { "Idempotency-Key": target.operationId }, signal });
+        if (!sameOriginal(result, target) || result.operationId !== target.operationId ||
+            (target.state && (!result.state || progress[result.state] < progress[target.state]))) {
+          throw new KnowledgeError("OUTCOME_UNKNOWN");
+        }
       }
       if (signal.aborted) return;
       client.setQueryData(queryKey, result);
@@ -123,7 +163,7 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
     } catch (error) {
       if (signal.aborted) return;
       onAuthorityError(error);
-      if (error instanceof KnowledgeError && error.status < 500 && error.code !== "OUTCOME_UNKNOWN" && !reconcile) {
+      if (error instanceof KnowledgeError && error.status < 500 && error.code !== "OUTCOME_UNKNOWN" && action.kind === "delete" && !intent) {
         setIntent(null);
         setNotice("原文件状态或权限已变化，请重新核对。");
         void client.invalidateQueries({ queryKey, exact: true });
@@ -168,6 +208,9 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
   const state = file.state === "RELEASED" ? "released" : file.state === "OBJECT_ABSENCE_PROVEN" ? "capacity"
     : intent || file.operationId ? "pending" : "ready";
   const [label, description, note] = copy[state];
+  const eligible = !busy && !current.isError && !current.isFetching && file.canDelete && !file.operationId &&
+    (!summary || sameOriginal(file, summary));
+  const retry = eligible && missing && intent && sameOriginal(file, intent.file);
   return <section className="knowledge-original-panel" data-state={state} aria-labelledby={title}>
     <div aria-live="polite">
       {file.operationId && <p className="knowledge-original-operation">操作单号 {file.operationId}</p>}
@@ -180,13 +223,14 @@ export function OriginalFileRemoval({ scope, sourceId, onAuthorityError, summary
       {state === "released"
         ? <Button asChild variant="outline"><Link href="/workbench/account/organization/resources" prefetch={false}>查看资源与额度</Link></Button>
         : state === "ready"
-          ? <Button variant="outline" disabled={busy || current.isError || current.isFetching} className="knowledge-original-delete" onClick={() => setConfirmation(file)}>永久删除原文件</Button>
-          : <Button variant="outline" disabled={busy} onClick={() => void advance(intent, true)}>{busy ? "正在核实…" : "继续核实"}</Button>}
+          ? <Button variant="outline" disabled={!eligible} className="knowledge-original-delete" onClick={() => setConfirmation(file)}>永久删除原文件</Button>
+          : <Button variant="outline" disabled={busy} onClick={() => void advance({ kind: "verify", original: file })}>{busy ? "正在核实…" : "继续核实"}</Button>}
+      {retry && <Button variant="destructive" onClick={() => setConfirmation(intent.file)}>重新确认永久删除</Button>}
     </div>
     {notice && <p role="status" className="knowledge-reason">{notice}</p>}
-    {confirmation && state === "ready" && <Confirmation file={confirmation} close={() => setConfirmation(null)} submit={() => {
+    {confirmation && eligible && sameOriginal(confirmation,file) && (state === "ready" || retry) && <Confirmation file={confirmation} close={() => setConfirmation(null)} submit={() => {
       setConfirmation(null);
-      void advance({ key: crypto.randomUUID(), file: confirmation }, false);
+      void advance({ kind: "delete", confirmed: intent ?? { key: crypto.randomUUID(), file: confirmation } });
     }} />}
   </section>;
 }
