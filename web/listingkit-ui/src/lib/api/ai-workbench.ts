@@ -93,7 +93,7 @@ async function decodeAIWorkbenchResponse<R extends AIWorkbenchRoute>(
 // promote a preview to conversation history; the caller reopens the same
 // command/conversation via the existing read-only GET path.
 export async function requestPlainReplyStream(input:{
-  scope:AIScope;conversationId:string;key:string;
+  scope:AIScope;conversationId:string;key:string;expectedMember?:string;
   body:{content:string;plainReply:"chat-plain-reply-v2"};
   signal:AbortSignal;onPreview:(text:string)=>void;
 }):Promise<ReturnType<typeof aiResponseSchemas.message.parse>> {
@@ -104,6 +104,7 @@ export async function requestPlainReplyStream(input:{
     response=await fetch("/api/workbench/"+path,{
       method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",signal,
       headers:{Accept:plainReplyEventStream,"Content-Type":"application/json","Idempotency-Key":key,
+        ...(input.expectedMember&&{"X-Expected-Member-ID":input.expectedMember}),
         "X-Expected-User-ID":scope.userId,"X-Expected-Organization-ID":scope.organizationId},
       body:JSON.stringify(body),
     });

@@ -13,7 +13,7 @@ import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequest
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
-import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, aiChatImageCheck, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, aiChatImageCheck, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateRequest, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {originalSelectionRejected,goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
 import {listingGoalSelection,messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
@@ -828,7 +828,8 @@ export async function buildWorkbenchUpstreamRequest(
         query = selected.size ? `?${selected.toString()}` : "";
       } else {
         if (!hasExactNoQuery(request)) return protocolError(400, "INVALID_REQUEST", "Query is not allowed");
-        if (action.startsWith("own-intake-")) {
+        if (action.startsWith("own-intake-") || request.headers.has("X-Expected-Member-ID") &&
+            ["conversation-create","message","chat-turn-submit","store-route"].includes(action)) {
           const member=request.headers.get("X-Expected-Member-ID")??"";
           if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(member))return protocolError(400,"INVALID_REQUEST","Expected member is invalid");
           headers.set("X-Expected-Member-ID",member);
@@ -887,7 +888,7 @@ export async function buildWorkbenchUpstreamRequest(
               : action === "skill-authoring-validate" ? aiAuthoringValidation
 
               : action === "schedule-receipt" ? aiScheduleReceiptInput
-              : action==="schedule-quote"||action==="schedule-create"?aiScheduleInput:action==="schedule-edit"?aiScheduleEdit:action.startsWith("schedule-")?aiScheduleControl:action === "conversation-create" ? aiCreateBody : action === "message" || action === "message-receipt" ? aiMessageBody : action === "store-route" ? aiStoreRouteBody : action === "store-overview" ? aiStoreOverviewBody : action === "conversation-metadata" ? aiMetadataBody : aiResumeBody;
+              : action==="schedule-quote"||action==="schedule-create"?aiScheduleInput:action==="schedule-edit"?aiScheduleEdit:action.startsWith("schedule-")?aiScheduleControl:action === "conversation-create" ? aiCreateRequest : action === "message" || action === "message-receipt" ? aiMessageBody : action === "store-route" ? aiStoreRouteBody : action === "store-overview" ? aiStoreOverviewBody : action === "conversation-metadata" ? aiMetadataBody : aiResumeBody;
             const valid = schema.safeParse(parsed?.payload);
             if (!parsed || !valid.success) return protocolError(400, "INVALID_REQUEST", "Request body is invalid");
             if (action==="message-receipt" && (!valid.data || !("textSkill" in valid.data || "recentProductHistory" in valid.data || "useRecentProjectHistory" in valid.data)))
@@ -1516,7 +1517,7 @@ export async function buildWorkbenchBrowserResponse(
       if(contract==="ai-conversation-read"&&checked&&"messages" in checked&&Array.isArray(checked.messages)&&"conversation" in checked&&
           ("commerceGoalOffer" in checked&&checked.commerceGoalOffer||"commerceGoalUnavailable" in checked&&checked.commerceGoalUnavailable||
             checked.messages.some(message=>message.commerceGoalUsage||message.kind==="COMMERCE_GOAL_REF"&&message.commerceGoal))&&
-          JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId)return unavailable();
+          (!checked.conversation || JSON.stringify([checked.conversation.ID,checked.conversation.Scope.OrganizationID,checked.conversation.Scope.ActorID])!==expectedStoreId))return unavailable();
       if(contract==="ai-shop-title-receipt"&&(!checked || !("receipt" in checked) ||
           !checked.receipt || !("taskId" in checked.receipt) || checked.receipt.taskId!==expectedStoreId))return unavailable();
       if((contract==="ai-chat-gallery-status"||contract==="ai-chat-gallery-confirm"||contract==="ai-chat-gallery-storyboard-confirm"||contract==="ai-chat-gallery-recover")&&

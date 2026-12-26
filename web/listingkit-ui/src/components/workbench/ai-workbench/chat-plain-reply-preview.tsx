@@ -108,7 +108,7 @@ export function usePlainReplyPreview(identity:string|null,detailId?:string) {
     setPreview(current=>current?.owner.controller===controller?undefined:current);
   }
 
-  async function send(scope:AIScope, conversationId:string, key:string, content:string, controller:AbortController) {
+  async function send(scope:AIScope, conversationId:string, key:string, content:string, controller:AbortController, expectedMember?:string) {
     const {signal}=controller;
     signal.throwIfAborted();
     if (!identity || actualIdentity.current!==identity || active.current) throw new DOMException("Chat preview is no longer available","AbortError");
@@ -120,7 +120,7 @@ export function usePlainReplyPreview(identity:string|null,detailId?:string) {
     };
     signal.addEventListener("abort",()=>finish(controller),{once:true});
     try {
-      const observed=await requestPlainReplyStream({scope,conversationId,key,body:{content,plainReply:"chat-plain-reply-v2"},signal,
+      const observed=await requestPlainReplyStream({scope,conversationId,key,expectedMember,body:{content,plainReply:"chat-plain-reply-v2"},signal,
         onPreview:delta=>{
           if (!owns()||!delta) return;
           setPreview(current=>{

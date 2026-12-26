@@ -282,7 +282,10 @@ const task = z.object({
  if(subject.kind!==binding.ContextKind||subject.id!==binding.ContextID||subject.catalogVersion!==binding.CatalogVersion||subject.publicationId!==binding.PublicationID||!sameContentSelection(parameters,proof.execution.ContentSelection))context.addIssue({code:"custom",message:"Policy proof must match frozen content intent"});}
 });
 const scopedCreateBody = z.strictObject({ favorite: z.boolean().optional(), scopeSelection:workScopeSelection,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/) });
-export const aiCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
+const titleCreateBody = z.strictObject({favorite:z.boolean().optional()});
+export const aiCreateBody = z.union([scopedCreateBody,titleCreateBody]);
+const receiptCheck = {receiptOnly:z.literal(true)};
+export const aiCreateRequest = z.union([aiCreateBody,scopedCreateBody.extend(receiptCheck),titleCreateBody.extend(receiptCheck)]);
 export const aiStoreChoice = z.discriminatedUnion("kind",[z.strictObject({kind:z.literal("none")}),z.strictObject({kind:z.literal("store"),storeId:id,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/),connectionVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})]);
 const aiTitleMessageBody = z.strictObject({
   content: z.string().min(1).refine(v => new TextEncoder().encode(v).length <= 8192), operationId: id,
@@ -645,7 +648,10 @@ export const aiResponseSchemas = {
    contentFacts:z.strictObject({titlePresent:z.boolean(),descriptionPresent:z.boolean(),sellingPointCount:z.number().int().nonnegative().safe()}).optional(),
  }).refine(read=>read.subject.kind==="own_product" || read.contentFacts===undefined && read.gapWorkState===undefined),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
-    "conversation-create": z.object({ conversation, replay: z.boolean() }),
+    "conversation-create": z.union([
+      z.object({conversation,replay:z.boolean()}),
+      z.strictObject({receiptOnly:z.literal(true),conversation:z.null(),replay:z.literal(false)}),
+    ]),
     "shop-title-receipts": z.strictObject({
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),

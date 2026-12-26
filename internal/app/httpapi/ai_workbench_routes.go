@@ -715,6 +715,16 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					writeAIWorkbenchError(c, err)
 					return
 				}
+				switch spec.action {
+				case "create", "message", "store-route", "chat-turn-submit":
+					if expected := c.Request.Header.Values("X-Expected-Member-ID"); len(expected) != 0 {
+						identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+						if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != identity.EffectiveMemberID {
+							writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+							return
+						}
+					}
+				}
 				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" && spec.action != "confirm" {
 					quoteOnly, err := a.independentQuoteConversation(ctx, scope, conversation)
 					if err != nil {
