@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
-const steps = ["选择商品", "选择目标店铺", "配置规则与智能体", "确认提交"];
+const steps = ["选择商品", "选择目标店铺", "适配规则与智能体", "确认提交"];
 
 // The enabled and preparation-only routes share the same page composition.
 // Typography, controls and theme treatment come from the existing UI primitives.

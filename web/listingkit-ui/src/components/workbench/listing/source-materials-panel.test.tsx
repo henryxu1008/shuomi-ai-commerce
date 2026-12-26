@@ -30,6 +30,31 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+it.each([false,true])("preserves an unfinished choice and its role on diagnostic refresh (approved=%s)", async saved => {
+  state.inventory.mockResolvedValue(assets(saved));
+  render(<Harness />);
+  if (saved) await userEvent.click(await screen.findByRole("button", {name:"重新选择图片"}));
+  await userEvent.click(await screen.findByRole("checkbox", {name:"使用来源图 2"}));
+  await userEvent.selectOptions(screen.getByRole("combobox", {name:"来源图 2 用途"}), "main");
+  await userEvent.click(screen.getByRole("button", {name:"重新读取资料诊断"}));
+  expect(await screen.findByRole("checkbox", {name:"使用来源图 2"})).toBeChecked();
+  expect(screen.getByRole("combobox", {name:"来源图 2 用途"})).toHaveValue("main");
+  expect(state.inputs).toHaveBeenCalledTimes(2);
+  expect(state.write).not.toHaveBeenCalled();
+});
+
+it("discards old choices when the approved set changed during refresh", async () => {
+  render(<Harness />);
+  await userEvent.click(await screen.findByRole("checkbox", {name:"使用来源图 2"}));
+  state.inventory.mockResolvedValue(assets(true));
+  await userEvent.click(screen.getByRole("button", {name:"重新读取资料诊断"}));
+  expect(await screen.findByText(/来源或已批准素材已变化/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", {name:"重新选择图片"}));
+  expect(screen.getByRole("checkbox", {name:"使用来源图 1"})).toBeChecked();
+  expect(screen.getByRole("checkbox", {name:"使用来源图 2"})).not.toBeChecked();
+  expect(state.write).not.toHaveBeenCalled();
+});
+
 it("requires an explicit full image selection and keeps source warnings after confirmation", async () => {
   state.write.mockImplementation(async (intent: SupplyIntent) => { state.inventory.mockResolvedValue(assets(true)); state.inputs.mockResolvedValue(inputs(true)); return { action_id: intent.key, asset_ids: ["saved"] }; });
   render(<Harness />);
@@ -63,7 +88,7 @@ it("retains the original key and selection across close/reopen and only verifies
   expect(screen.getByRole("checkbox", { name: "使用来源图 1" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "使用来源图 1" })).toBeDisabled();
   expect(screen.queryByText("图片已确认，资料仍待处理")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "核实原确认" }));
+  await userEvent.click(screen.getByRole("button", { name: "按原请求确认图片" }));
   await waitFor(() => expect(state.verify).toHaveBeenCalledOnce());
   expect(state.verify.mock.calls[0][0]).toEqual(original);
   expect(state.write).toHaveBeenCalledOnce();

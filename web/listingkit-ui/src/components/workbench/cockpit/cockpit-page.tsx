@@ -251,7 +251,7 @@ function LinkedCockpit({ mode, scope, capabilities, commands }: {
  const search = useSearchParams()?.toString() ?? "";
  const linked = new URLSearchParams(search);
  return mode === "stores"
-  ? <Matrix key={search} scope={scope} capabilities={capabilities} commands={commands} linked={linked} />
+  ? <Matrix key={JSON.stringify([search,capabilities.stores.map(store=>store.id)])} scope={scope} capabilities={capabilities} commands={commands} linked={linked} />
   : <Rules key={search} mode={mode} scope={scope} capabilities={capabilities} linked={linked} />;
 }
 function useCockpitGoal(scope: CockpitScope, today: string, enabled = true) {
@@ -462,7 +462,9 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
  (compare ? selected : linkedStores).forEach(id => query.append("storeId", id));
  const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString()], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
  function changePeriod(p: Period) { setPeriod(p); setPage(1); setCompare(false); setSelected([]); }
- function filter(action:()=>void) { action();setPage(1);setCompare(false);setSelected([]);setLinkedStores([]);setStoreId(""); }
+ function restartList() { setPage(1); setCompare(false); setLinkedStores([]); setStoreId(""); }
+ function filter(action:()=>void) { action(); restartList(); setSelected([]); }
+ function removeSelection(id:string) { setCompare(false); setSelected(current => current.filter(value => value !== id)); }
  const { data } = matrix;
  const states = data?.states;
  const completeStores = states ? states.loss + states.break_even + states.recorded_complete : 0;
@@ -478,7 +480,7 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
   </div>}
   <section className={styles.matrixWorkspace} aria-label="店铺经营表现">
    <PeriodToolbar today={capabilities.today} period={period} setPeriod={changePeriod} searchControl={
-    <label className={styles.search}>搜索店铺<Input value={search} onChange={e => filter(() => setSearch(e.target.value))} maxLength={100} placeholder="搜索店铺名称" /></label>
+    <label className={styles.search}>搜索店铺<Input value={search} onChange={e => {setSearch(e.target.value); restartList();}} maxLength={100} placeholder="搜索店铺名称" /></label>
    }>
     <label>平台<select value={platform} onChange={e => filter(() => setPlatform(e.target.value))}>
      <option value="">全部平台</option>
@@ -531,6 +533,10 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
     <div className={styles.pagination}><span>共 {data.total} 家 · 第 {page} 页</span><Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>上一页</Button><Button variant="outline" disabled={page * 50 >= data.total} onClick={() => setPage(page + 1)}>下一页</Button></div>
     <div className={styles.selection}>
      <span>已选 {selected.length} 家店铺，支持 2–5 家对比。</span>
+     {selected.map(id => {
+      const name = capabilities.stores.find(store => store.id === id)?.name;
+      return <Button key={id} size="sm" variant="outline" onClick={() => removeSelection(id)} aria-label={`移除${name ?? "所选店铺"}`}>{name ?? "所选店铺"} ×</Button>;
+     })}
      <Button variant="outline" onClick={() => { setSelected([]); setCompare(false); }}>取消选择</Button>
      <Button disabled={selected.length < 2 || selected.length > 5} onClick={() => { setCompare(true); setSearch(""); setState(""); setPage(1); }}>开始对比</Button>
     </div>

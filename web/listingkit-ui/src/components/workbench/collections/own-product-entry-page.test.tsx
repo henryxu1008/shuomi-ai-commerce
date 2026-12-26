@@ -255,6 +255,35 @@ it("blocks new uploads at 40 public images without replacing the existing recove
  });
  expect(state.allowUpload).toBe(false);expect(screen.getAllByAltText(/商品图片 \d/)).toHaveLength(40);
 });
+it("links an unresolved upload to the original listing scope without sending it or disclosing a foreign target",async()=>{
+ const store="22222222-2222-4222-8222-222222222222";
+ const pending={userId:"actor-a",organizationId:"org-a",route:"create-upload-plan",key:itemId,command:{preparationId:itemId,storeId:store,rule:"standard"}};
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.supply.read"],pendingSupplyIntent:pending};
+ const view=render(<OwnProductEntryPage/>);
+ expect(screen.getByRole("link",{name:"前往商品刊登处理原操作"})).toHaveAttribute("href",`/workbench/listing/waiting?preparation=${itemId}&store=${store}`);
+ expect(screen.getByRole("button",{name:"保存商品"})).toBeDisabled();
+ state.context={...state.context,permissions:["workbench.collection.manage"]};view.rerender(<OwnProductEntryPage/>);
+ expect(screen.queryByRole("link",{name:/处理原操作/})).toBeNull();
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.supply.read"],user:{id:"another"}};view.rerender(<OwnProductEntryPage/>);
+ expect(screen.queryByRole("link",{name:/处理原操作/})).toBeNull();
+ expect(view.container.innerHTML).not.toContain(store);
+ expect(state.mutate).not.toHaveBeenCalled();
+ expect(state.read).not.toHaveBeenCalled();
+ expect(state.context.pendingSupplyIntent).toBe(pending);
+});
+
+it.each([
+ ["transfer",{batchId:itemId},null,`/workbench/data/mine?batchId=${itemId}`],
+ ["save-completion-draft",{sourceId:itemId},null,`/workbench/listing/missing/${itemId}`],
+ ["save-target",{sourceId:itemId,localTrial:true},"local",`/workbench/listing/missing/${itemId}/shein?draftKind=local`],
+ ["save-target",{sourceId:itemId,localTrial:true},null,`/workbench/listing/missing/${itemId}/shein`],
+])("routes retained %s to the matching owner without auto-selecting an unknown draft purpose", (route,command,draftKind,href)=>{
+ state.context={...state.context,permissions:["workbench.collection.manage","workbench.collection.read","workbench.supply.read"],
+  pendingSupplyIntent:{userId:"actor-a",organizationId:"org-a",route,key:itemId,command,...draftKind?{draftKind}:{}}};
+ render(<OwnProductEntryPage/>);
+ expect(screen.getByRole("link",{name:/处理原操作/})).toHaveAttribute("href",href);
+ expect(state.mutate).not.toHaveBeenCalled();
+});
 it("blocks save for a pending supply command but still allows scoped read-only recovery after write permission revocation",async()=>{
  const pending={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"create_product" as const,product:{title:"已发请求",description:"",images:[]}}};
  state.context={...state.context,permissions:["workbench.collection.read"],pendingCollectionIntent:pending,pendingSupplyIntent:{key:itemId}};
