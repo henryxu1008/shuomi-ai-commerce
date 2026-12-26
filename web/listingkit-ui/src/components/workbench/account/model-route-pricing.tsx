@@ -8,7 +8,7 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {z} from "zod";
 import {automaticFXStatus} from "@/lib/contracts/model-route-pricing";
 import {useProviderWorkspaceRoute,type ProviderWorkspaceRoute} from "./provider-workspace-route";
-import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
+import {providerWorkspaceHref,providerModelHint} from "@/lib/contracts/provider-workspace-navigation";
 import {ProviderOverviewDirectory} from "./provider-overview-directory";
 import { SearchServiceSettings, useSearchSettingsAvailable, useSearchSettingsPending } from "./search-service-settings";
 import {PlatformServiceWorkspace} from "./platform-service-types";
@@ -214,7 +214,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
   return run;
  }
 
+ const searchParams=useSearchParams();
  const dedicatedPurposes=enterpriseSection==="purposes"&&configure&&area==="enterprise"&&!destination.category;
+ const originModel=dedicatedPurposes?providerModelHint(searchParams,scope.organizationId):undefined;
  function openSettings(next:ModelDestination, fromOverview?:ModelServiceCategory) {
   if(fromOverview)overviewCategory.current=fromOverview;
   setDestination(next);
@@ -351,7 +353,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {area==="enterprise"&&(!enterpriseSection||enterpriseSection==="text")&&registeredChat}
    {dedicatedPurposes&&(published.isError?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
-    <EnterpriseModelPurposes scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||published.isFetching} presentation="workspace"
+    <EnterpriseModelPurposes key={JSON.stringify(originModel)} originModel={originModel} scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||published.isFetching} presentation="workspace"
      choicesAvailable={!!published.data.modelPurposesEnabled} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}
      pictures={published.data.imagePurposeChoiceEnabled}/>)}
    {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} imageDefaults={imageDefaults}
