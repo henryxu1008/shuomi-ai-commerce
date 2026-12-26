@@ -1,15 +1,19 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { AgentPage } from "./agent-page";
+import { webcrypto } from "node:crypto";
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => ({ user: { id: "actor" }, effectiveOrganization: { id: "org-a", name: "企业A" }, roles: [], permissions: [], isLoading: false, isSwitching: false }) }));
 vi.mock("next/link", () => ({ default: ({ children, ...props }: React.ComponentProps<"a">) => <a {...props}>{children}</a> }));
 vi.mock("./execution-mode-settings", () => ({ ExecutionModeSettings: ({ subject }: { subject: { id: string } }) => <p>模式归属：{subject.id}</p> }));
 const agentId = "product.content.agent";
 const entry = { agent: { agentId, activation: "ENABLED", revision: "1", activationEpoch: "1", defaultTemplate: null, updatedAt: "2026-10-12T00:00:00Z" }, name: "商品内容完善与本地化智能体", description: "标题、描述、卖点和SEO建议", definitionVersion: "v1.0.0", parameterSchema: "content-config-v1", canConfigure: true, canUse: false, canReadRuns: false, capabilities: [{ id: "text.generate", support: "REQUIRED", readiness: "NEEDS_CONFIGURATION", reason: "内容模型尚未配置", observedAt: "2026-10-12T00:00:00Z" }] };
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); Reflect.deleteProperty(navigator,"locks"); });
 
 it("reads the content detail and saves explicit locale and fields to its own template endpoint", async () => {
+  installCreationLocks();
+  vi.stubGlobal("crypto",webcrypto);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
   const fetch = vi.fn(async (url: unknown, init?: RequestInit) => {

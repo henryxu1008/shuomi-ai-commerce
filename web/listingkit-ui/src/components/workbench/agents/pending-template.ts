@@ -9,7 +9,7 @@ import { pendingPayloadDigest } from "../resources/pending-payload";
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const markers = z.strictObject({ authority: digest, scope: digest, keys: z.record(digest, knowledgeId) });
 type Markers = z.infer<typeof markers>;
-type TemplateMarker = { scope: string; digest: string };
+type TemplateMarker = { scope: string | null; digest: string; sharedSlot?: string };
 export type TemplateSave = {
   path: string;
   method: "POST" | "PUT";
@@ -23,6 +23,46 @@ export type TemplateSave = {
 function read(): Markers | null {
   const raw = sessionStorage.getItem(templateReceiptSlot);
   return raw === null ? null : markers.parse(JSON.parse(raw));
+}
+
+// Acquire before asynchronous session and fingerprint checks. A queued click
+// could wake up after a successful creation had already removed its marker.
+export async function withTemplateLock(slot: string, signal: AbortSignal, run: () => Promise<void>) {
+  if (!navigator.locks) throw new ConfigurationError("TEMPLATE_LOCK_UNAVAILABLE");
+  await navigator.locks.request(slot, { ifAvailable: true }, async lock => {
+    if (!lock) throw new ConfigurationError("TEMPLATE_BUSY");
+    signal.throwIfAborted();
+    await run();
+  });
+}
+
+const creationKeys = z.record(z.string().regex(/^(?:[0-9a-f]{64}|lookup)$/), knowledgeId);
+function readCreations(slot: string) {
+  const raw = localStorage.getItem(slot);
+  return raw === null ? {} as Record<string,string> : creationKeys.parse(JSON.parse(raw));
+}
+
+// A create has no revision CAS. One exact input shares only a digest and
+// opaque keys. An unknown login generation is a lookup hint, never a retry.
+async function prepareCreation(
+  command: TemplateSave, authority: string, scope: string | null, signal: AbortSignal,
+): Promise<TemplateSave> {
+  const fingerprint = await pendingPayloadDigest(JSON.stringify([authority, command.path, command.method, command.payload]));
+  signal.throwIfAborted();
+  const sharedSlot = `${templateReceiptSlot}:${fingerprint}`;
+  const keys = readCreations(sharedSlot);
+  if (!scope && !keys.lookup && Object.keys(keys).length) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
+  const digest = keys.lookup || !scope ? "lookup" : scope;
+  const previous = keys[digest];
+  if (command.marker && (command.marker.sharedSlot !== sharedSlot || command.marker.digest !== digest || previous !== command.key)) {
+    throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
+  }
+  if (!previous) {
+    const encoded = JSON.stringify({ ...keys, [digest]: command.key });
+    localStorage.setItem(sharedSlot, encoded);
+    if (localStorage.getItem(sharedSlot) !== encoded) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
+  }
+  return { ...command, key: previous ?? command.key, marker: { scope: digest === "lookup" ? null : scope, digest, sharedSlot } };
 }
 
 async function sessionScope(userId: string, authority: string, signal: AbortSignal) {
@@ -46,11 +86,12 @@ export async function prepareTemplateSave(
 ): Promise<TemplateSave> {
   const scope = await sessionScope(userId, authority, signal);
   signal.throwIfAborted();
-  if (command.marker && scope && command.marker.scope !== scope) {
+  if (command.marker?.scope && scope && command.marker.scope !== scope) {
     clearTemplateReceipts();
     throw new ConfigurationError("IDENTITY_CONTEXT_CHANGED", 409);
   }
   if (command.marker === null) return command;
+  if (command.method === "POST") return prepareCreation(command, authority, scope, signal);
   if (!scope) {
     if (command.marker || read()) throw new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED");
     return {...command, marker: null};
@@ -76,6 +117,15 @@ export async function prepareTemplateSave(
 export function forgetTemplateSave(command: TemplateSave) {
   if (!command.marker) return;
   try {
+    const { sharedSlot, digest } = command.marker;
+    if (sharedSlot) {
+      const current = readCreations(sharedSlot);
+      if (current[digest] !== command.key) return;
+      delete current[digest];
+      if (Object.keys(current).length) localStorage.setItem(sharedSlot, JSON.stringify(current));
+      else localStorage.removeItem(sharedSlot);
+      return;
+    }
     const stored = read();
     if (stored?.scope !== command.marker.scope || stored.keys[command.marker.digest] !== command.key) return;
     delete stored.keys[command.marker.digest];
