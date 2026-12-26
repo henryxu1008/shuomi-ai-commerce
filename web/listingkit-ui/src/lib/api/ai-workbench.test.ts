@@ -75,11 +75,12 @@ it.each([false,undefined] as const)("keeps early non-acceptance proof on the one
  const fetcher=vi.fn().mockResolvedValue(Response.json({code:"PLAIN_REPLY_UNAVAILABLE",messageAccepted},{status:409}));
  vi.stubGlobal("fetch",fetcher);
  const onPreview=vi.fn();
- await expect(requestPlainReplyStream({scope:{userId:"actor",organizationId:"org"},conversationId:"id",key:"original",
+ await expect(requestPlainReplyStream({scope:{userId:"actor",organizationId:"org"},conversationId:"id",key:"original",expectedMember:"member-a",
    signal:new AbortController().signal,body:{content:"hello",plainReply:"chat-plain-reply-v2"},onPreview}))
   .rejects.toMatchObject({code:"PLAIN_REPLY_UNAVAILABLE",messageAccepted});
  expect(fetcher).toHaveBeenCalledOnce();
  expect(new Headers(fetcher.mock.calls[0][1].headers).get("Idempotency-Key")).toBe("original");
+ expect(new Headers(fetcher.mock.calls[0][1].headers).get("X-Expected-Member-ID")).toBe("member-a");
  expect(onPreview).not.toHaveBeenCalled();
 });
 

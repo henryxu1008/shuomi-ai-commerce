@@ -62,12 +62,21 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 	}
 	var body struct {
 		Favorite          bool                        `json:"favorite"`
+		ReceiptOnly       json.RawMessage             `json:"receiptOnly"`
 		ScopeSelection    *aiworkbench.ScopeSelection `json:"scopeSelection"`
 		ScopeConfirmation string                      `json:"scopeConfirmation"`
 	}
 	if err = workbenchJSON(c, &body); err != nil {
 		writeAIWorkbenchError(c, err)
 		return
+	}
+	receiptOnly := body.ReceiptOnly != nil
+	if receiptOnly && string(body.ReceiptOnly) != "true" {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	missing := func() {
+		workbenchReply(c, http.StatusOK, gin.H{"receiptOnly": true, "conversation": nil, "replay": false})
 	}
 	if a.agent != nil && !a.agent.workbenchKind(aiworkbench.ContentTaskKind) {
 		// The existing title-only Workbench has its own registered inputs.
@@ -76,7 +85,22 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 			writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
 			return
 		}
-		conversation, replay, err := a.store.Create(ctx, scope, key, aiworkbench.CreateInput{Favorite: body.Favorite})
+		input := aiworkbench.CreateInput{Favorite: body.Favorite}
+		if receiptOnly {
+			original, found, err := a.store.ReplayCreate(ctx, scope, key, input)
+			switch {
+			case err != nil:
+				writeAIWorkbenchError(c, err)
+			case !found:
+				missing()
+			case original.Archived:
+				writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			default:
+				workbenchReply(c, http.StatusOK, gin.H{"conversation": original, "replay": true})
+			}
+			return
+		}
+		conversation, replay, err := a.store.Create(ctx, scope, key, input)
 		if err != nil {
 			writeAIWorkbenchError(c, err)
 			return
@@ -95,7 +119,11 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 			writeAIWorkbenchError(c, err)
 			return
 		}
-		original, _ = a.authorizedConversation(ctx, scope, original)
+		original, readable := a.authorizedConversation(ctx, scope, original)
+		if receiptOnly && (!readable || original.Archived) {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
 		workbenchReply(c, http.StatusOK, gin.H{"conversation": original, "replay": true})
 		return
 	}
@@ -107,6 +135,16 @@ func (a *aiWorkbenchApplication) createConversation(c *gin.Context, ctx context.
 		if quote := a.independentContentQuote(); quote != nil && key == quote.CreateKey {
 			preflight = aiworkbench.ErrProposalStale
 		}
+	}
+	// A missing receipt is actionable only while the original selection and
+	// its current authorization still match. Never claim the key on a read.
+	if receiptOnly {
+		if preflight != nil {
+			writeAIWorkbenchError(c, preflight)
+		} else {
+			missing()
+		}
+		return
 	}
 	conversation, replay, err := a.store.CreateScoped(ctx, scope, key, input, &view.Scope, preflight)
 	if err != nil {
