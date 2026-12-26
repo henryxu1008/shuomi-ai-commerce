@@ -108,6 +108,27 @@ it("keeps the exact source, editable package and rights for a pending new versio
  expect(writes[0]).toMatchObject({path:"personal/"+originalId+"/versions",revision:'"12"',body:{files:[{path:"SKILL.md",text:"NEW_VERSION_BODY"}],allowCopy:false,allowExport:false}});
 });
 
+it("hides the pending save when the team cannot be read on reopen and allows the original after access returns",async()=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"UNCONFIRMED_TEAM_INPUT"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ await screen.findByRole("button",{name:"核实原操作"});
+ fireEvent.click(skillButton("关闭"));
+ vi.mocked(skillRequest).mockRejectedValueOnce(new SkillError("SKILL_FORBIDDEN"));
+ await act(async()=>fireEvent.click(skillButton("团队技能")));
+ await screen.findByRole("alert");
+ expect(document.body.textContent).not.toContain("UNCONFIRMED_TEAM_INPUT");
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(writes).toHaveLength(1);
+ fireEvent.click(skillButton("关闭"));fireEvent.click(skillButton("团队技能"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ expect(retry.parentElement).toHaveTextContent("UNCONFIRMED_TEAM_INPUT");
+ await expectOriginalRetry(writes);
+});
+
 it("discards a slow import across close and reopen, including during an unknown save",async()=>{
  const writes=lostSkillWrites();
  const held=Promise.withResolvers<string>();

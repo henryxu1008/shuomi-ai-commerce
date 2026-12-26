@@ -193,7 +193,11 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  }
  async function exportPackage(v:s.SkillVersion){setBusy(true);try{const p=await skillRequest(scope,`${space}/${v.skill.id}/versions/${v.version}/export`,s.skillPackageSchema);if(!active.current)return;const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=`${p.name}-v${v.version}.json`;a.click();URL.revokeObjectURL(url)}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
  const disabled=busy||!!pending;
- function closeManager(){fileRead.current?.abort();setPreview(null);setShares([]);onClose?.()}
+ function closeManager(){
+  fileRead.current?.abort();setPreview(null);setShares([]);
+  // A reopened dialog must re-read access before displaying a retained command.
+  setInfo(null);setItems([]);setPolicy(null);setSelected(null);setEditing(false);onClose?.();
+ }
  const showDetail=!!selected&&!editing;
  useEffect(()=>{if(detailWasOpen.current&&!showDetail){if(closeDetailRequested.current){(pending?recoveryRef.current:skillTrigger.current)?.focus();closeDetailRequested.current=false;}else if(editing)editorTitleRef.current?.focus();else headingRef.current?.focus();}detailWasOpen.current=showDetail;},[showDetail,busy,editing,pending]);
  useEffect(()=>{if(versionReadFailed.current&&!busy&&failure){errorRef.current?.focus();versionReadFailed.current=false;}},[busy,failure]);
@@ -215,12 +219,14 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  const savedInput=open&&pending&&!busy?s.skillInputSchema.safeParse(pending.payload):null;
  const operationStatus=<>{busy&&<p role="status">正在读取或保存技能…</p>}{failure&&<p ref={errorRef} tabIndex={-1} role="alert">{failure}</p>}{message&&<p role="status">{message}</p>}
   {!pending&&retainedCreate&&<p role="status">有新建或复制操作待核实。请在此浏览器用原内容和权限保存，或复制同一版本到原技能库，以沿用原请求编号。</p>}
-  {pending&&!busy&&<div className={styles.notice}><p>{pending.summary}</p>
+  {open&&pending&&!busy&&(!info?.available||savedInput?.success&&!info.canCreate
+   ? <div className={styles.notice}><p>原操作已保留。请恢复技能访问权限后再核实。</p><Button onClick={()=>void readPage()}>重新读取技能权限</Button></div>
+   : <div className={styles.notice}><p>{pending.summary}</p>
    {savedInput?.success&&<details><summary>查看原提交内容和权限</summary>
     <p>{savedInput.data.allowCopy?"允许复制":"不允许复制"} · {savedInput.data.allowExport?"允许导出":"不允许导出"}</p>
     {savedInput.data.files.map(file=><section key={file.path}><h4>{file.path}</h4><pre>{file.text}</pre></section>)}
    </details>}
-   <p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p>{reviewUnavailable&&<p>当前无法确认审批权限。请恢复权限后再核实。</p>}<Button disabled={reviewUnavailable} ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>}</>;
+   <p>操作结果尚未确认。核实会重新提交原请求，若此前未保存，本次可能生效。</p>{reviewUnavailable&&<p>当前无法确认审批权限。请恢复权限后再核实。</p>}<Button disabled={reviewUnavailable} ref={recoveryRef} onClick={()=>void mutate(pending,pending.path.includes("shares")?s.skillShareSchema:pending.path.endsWith("admission")?s.skillAdmissionSchema:s.skillReceiptSchema)}>核实原操作</Button></div>)}</>;
  const content=<>
   {presentation==="page"?<header className={styles.pageToolbar}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?(maintenance?"官方模板列表":"模板目录"):home==="personal"?"个人技能列表":"团队技能列表"}</h2></div><div className={styles.toolbarActions}>{refreshAction}{createAction}{sharesAction}</div></header>:<>
    <header className={styles.actions}><div><h2 ref={headingRef} tabIndex={-1} id={`${id}-title`}>{space==="official"?"官方模板":home==="personal"?"我的技能":"团队技能"}</h2><p>保存可复用的方法；执行使用现有智能体的权限、预算与审核。</p></div><Button variant="outline" onClick={closeManager}>关闭</Button></header>
