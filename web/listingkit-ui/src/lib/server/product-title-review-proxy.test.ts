@@ -40,6 +40,19 @@ it.each(["decisions", "apply"])("client retains actual %s BFF capacity failure a
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
+it.each(["decisions", "apply"])("forwards %s verification only to the receipt path and fails closed on malformed absence", async action => {
+  const path = `${base}/${id}/${action}/receipt`;
+  const body = JSON.stringify({expected_revision:"9007199254740993", ...(action==="decisions"?{action:"accept"}:{})});
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({proposal_id:id,found:false})).mockResolvedValueOnce(Response.json({proposal_id:id,found:"false"}));
+  vi.stubGlobal("fetch",fetcher);
+  const response = await call(request(path,body));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({proposal_id:id,found:false});
+  expect(fetcher.mock.calls[0][0].pathname).toBe(path);
+  expect(fetcher.mock.calls[0][1].body).toContain('"expected_revision":9007199254740993');
+  expect((await call(request(path,body))).status).toBe(502);
+});
+
 it("forwards exact numeric revision token and only trusted headers once", async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(titleProposalFixture())); vi.stubGlobal("fetch", fetcher);
   expect((await call(request(undefined, undefined, { Authorization: "Bearer forged", "X-Requested-Organization-ID": "A", "X-User-Roles": "admin" }))).status).toBe(200);

@@ -9,7 +9,7 @@ import styles from "./title-review.module.css";
 
 export const contentValueLabels = { title: "标题", description: "描述", selling_points: "卖点", seo_keywords: "SEO关键词" } as const;
 function listField(field: ContentValue["field"]) { return field === "selling_points" || field === "seo_keywords"; }
-function ValueDisplay({ field, value }: ContentValue) {
+export function ValueDisplay({ field, value }: ContentValue) {
   let list: string[] | undefined;
   if (listField(field)) {
     try {

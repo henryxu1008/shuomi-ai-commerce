@@ -339,6 +339,19 @@ func (s *Service) findAgentReview(ctx context.Context, scope Scope, runID string
 	}
 	return record, true, nil
 }
+
+// ReadDecisionReceipt and ReadApplyReceipt perform only the authorized,
+// serialized lookup. A miss is a point-in-time observation, not cancellation.
+func (s *Service) ReadDecisionReceipt(ctx context.Context, key, id string, in DecisionInput) (bool, error) {
+	v, err := s.change(ctx, key, id, "decision", in, in.Action != "edit", in.Action != "reject", nil)
+	return v.ID == id && err == nil, err
+}
+
+func (s *Service) ReadApplyReceipt(ctx context.Context, key, id string, in ApplyInput) (bool, error) {
+	v, err := s.change(ctx, key, id, "apply", in, true, true, nil)
+	return v.ID == id && err == nil, err
+}
+
 func (s *Service) Decide(ctx context.Context, key, id string, in DecisionInput) (View, error) {
 	return s.change(ctx, key, id, "decision", in, in.Action != "edit", in.Action != "reject", func(ctx context.Context, tx Tx, r *Record, a Scope) error {
 		if err := r.Decide(a.Actor, in); err != nil {
@@ -420,7 +433,19 @@ func (s *Service) change(ctx context.Context, key, id, kind string, input any, a
 		if e != nil {
 			return View{}, e
 		}
+		if v.ID != id {
+			return View{}, ErrUnavailable
+		}
 		return v, nil
+	}
+	if mutate == nil {
+		// Never enter the write transaction on a receipt miss. Check current
+		// visibility before reporting absence, including restored Chat copy.
+		current, err := s.store.Read(ctx, a, id)
+		if err != nil {
+			return View{}, err
+		}
+		return View{}, s.authorizeCopy(ctx, current.Execution, current.Restoration)
 	}
 	var gated *ExecutionProvenance
 	if s.executionGate != nil {
