@@ -146,23 +146,24 @@ export function ResearchCostPreview({ calculate,onEdit,onUnavailable,onSave,draf
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
   const current = useRef<AbortController | null>(null);
-  useEffect(() => () => current.current?.abort(), []);
-
-  function clearPreview() {
-    current.current?.abort();
-    current.current = null;
+  const [previousDraft, setPreviousDraft] = useState(draft);
+  // A parent can replace saved assumptions without firing a field change.
+  if (draft !== previousDraft) {
+    setPreviousDraft(draft);
     setChecking(false);
     setResult(undefined);
     setMessage("");
   }
+  useEffect(() => () => {
+    current.current?.abort();
+    current.current = null;
+  }, [draft]);
 
   function edit<K extends keyof CostDraft>(field: K, value: CostDraft[K]) {
-    clearPreview();
     onEdit({ ...draft, [field]: value });
   }
 
   function changeCurrency(purchaseCurrency: CostDraft["purchaseCurrency"]) {
-    clearPreview();
     const clearProcurement = (outcome: CostOutcome): CostOutcome => ({
       ...outcome, costs: { ...outcome.costs, procurement: { kind: "value", value: "" } },
     });

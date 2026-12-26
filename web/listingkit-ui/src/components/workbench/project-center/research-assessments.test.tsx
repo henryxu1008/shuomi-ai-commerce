@@ -37,6 +37,36 @@ it("previews on the server, saves through the original command owner and finds t
  fireEvent.click(screen.getByRole("button",{name:"放弃编辑并使用原记录"}));
  await waitFor(()=>expect(choose).toHaveBeenLastCalledWith(ref));
 });
+it.each(["本次不引用经营评估","重新读取评估"])("invalidates completed and in-flight previews when %s replaces the draft",async label=>{
+ let finish!:(value:unknown)=>void;
+ const original={...saved,detail:{...saved.detail!,input:{...blankCostDraft(),price:"37"}}};
+ const pending=new Promise(resolve=>{finish=resolve});
+ let calls=0;
+ mocks.request.mockImplementation(async(_s,_p,_schema,_signal,options)=>options?.assessment?.preview?
+  (++calls===1?{result:saved.detail!.result}:pending):options?.assessment?.id?original:{items:[original]});
+ const save=vi.fn();
+ render(<ResearchAssessments scope={scope} projectId={id} candidate={candidate} disabled={false} canWrite onSave={save} onChoose={vi.fn()}/>);
+ await screen.findByText(savedId);
+ for(const complete of [true,false]){
+  fireEvent.click(screen.getByRole("button",{name:"查看并使用此记录中的条件"}));
+  await screen.findByRole("button",{name:"本次不引用经营评估"});
+  fireEvent.click(screen.getByRole("button",{name:"填写经营假设"}));
+  expect(screen.getByLabelText("假设售价（USD/件）")).toHaveValue("37");
+  fireEvent.click(screen.getByRole("button",{name:"查看参考试算"}));
+  if(complete)await waitFor(()=>expect(screen.getByRole("button",{name:"保存本次评估"})).toBeEnabled());
+  const signal=mocks.request.mock.calls.filter(call=>call[4]?.assessment?.preview).at(-1)![3] as AbortSignal;
+  fireEvent.click(screen.getByRole("button",{name:label}));
+  expect(screen.getByLabelText("假设售价（USD/件）")).toHaveValue("");
+  if(!complete){
+   expect(signal.aborted).toBe(true);
+   finish({result:saved.detail!.result});
+  }
+  await waitFor(()=>expect(screen.getByRole("button",{name:"查看参考试算"})).toBeEnabled());
+  expect(screen.getByRole("button",{name:"保存本次评估"})).toBeDisabled();
+  expect(screen.queryByText("资料仍有缺项")).toBeNull();
+ }
+ expect(save).not.toHaveBeenCalled();
+});
 it("clears protected results when the exact saved record becomes unreadable",async()=>{
  mocks.request.mockImplementation(async(_s,_p,_schema,_signal,options)=>options?.assessment?.id?{...saved,applicability:"DETAIL_UNAVAILABLE",detail:undefined}:{items:[saved]});
  const choose=vi.fn();render(<ResearchAssessments scope={scope} projectId={id} candidate={candidate} disabled={false} canWrite onSave={vi.fn()} onChoose={choose}/>);

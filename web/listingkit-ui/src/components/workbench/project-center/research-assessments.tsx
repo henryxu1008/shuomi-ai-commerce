@@ -62,7 +62,8 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
   return()=>controller.abort();
  },[scope,projectId,candidate.id,candidate.revision,candidate.supplierReview,opened,supplierBefore]);
  const source=edits??selected?.detail;
- const draft=source?.input??blankCostDraft();
+ const [emptyDraft]=useState(blankCostDraft);
+ const draft=source?.input??emptyDraft;
  const supplier=source?.supplierReview,quantity=source?.supplierQuantity;
  const mismatch=!!supplier&&(!quantity||draft.quantity!==String(quantity));
  function edited(next:AssessmentDraft){setEdits(next);setSelected(undefined);onChoose(undefined);setDiscard(undefined)}
@@ -113,7 +114,7 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
     {quantity&&<Button type="button" disabled={disabled||busy} onClick={()=>editCost({...draft,quantity:String(quantity)})}>使用核对数量 {quantity} 件</Button>}
     <Button type="button" variant="outline" disabled={disabled||busy} onClick={()=>chooseSupplier("")}>保留手填数量，不引用货源</Button>
    </div>}
-   <ResearchCostPreview key={JSON.stringify([candidate.revision,supplier?.requestKey,supplier?.candidateRevision])}
+   <ResearchCostPreview key={JSON.stringify([contextKey,candidate.revision,supplier?.requestKey,supplier?.candidateRevision])}
     disabled={disabled||busy} blocked={mismatch} draft={draft} onEdit={editCost} onUnavailable={clearEvidence}
     calculate={async(cost,signal)=>(await researchRequest(scope,projectId,assessmentPreview,signal,{assessment:{candidate:candidate.id,preview:command(cost)}})).result}
     onSave={async cost=>{setBusy(true);try{const receipt=await onSave(command(cost));if(receipt){setMessage("已保存评估："+(receipt.assessmentRef?.assessmentId??receipt.key));setOpened(false);setBefore(undefined);setRefresh(v=>v+1)}}finally{setBusy(false)}}}/>
