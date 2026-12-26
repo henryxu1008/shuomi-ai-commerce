@@ -23,6 +23,7 @@ import (
 	led "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	pc "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench/projectcenter"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	q "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	points "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/orgresource"
@@ -495,7 +496,10 @@ func TestDynamicOwnedCommerceActionChat(t *testing.T) {
 				rec, facts := truth(x, ack.UserMessageID)
 				require.Len(t, facts, 2, "stopped: %s, steps=%d, keys=%d, count/create=%d/%d", rec.State.StopReason, len(rec.State.History), keys.reads.Load()-startKeys, counts.Load(), creates.Load())
 				require.Equal(t, "COMPLETE", ack.State, "stopped: %s", rec.State.StopReason)
+				identity := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: x.org, UserID: x.actor, EffectiveMemberID: x.member}
+				purposes := app.invocationPurposes(ctx, identity, facts)
 				for _, fact := range facts {
+					require.Equal(t, "commerce_goal", purposes[fact.InvocationID])
 					require.Equal(t, ai.ModelUsageOnly, fact.BillingMode)
 					require.Equal(t, 94, fact.TotalTokens)
 					require.Empty(t, fact.SettlementVersion)

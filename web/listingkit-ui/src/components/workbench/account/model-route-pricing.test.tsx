@@ -34,6 +34,37 @@ it("shows three published enterprise defaults above the purpose list with actual
 });
 
 
+it.each(["SELECTED", "UNAVAILABLE"])("shows one Chat model across the overview and settings when the shared route is %s",async route=>{
+ Object.assign(state.context,{aiWorkbenchCommerceRouteState:route});
+ const fetch=fixture(true),original=fetch.getMockImplementation()!;
+ const planning={...models(true)[0],source:"enterprise",billingMode:"usage_only",plainChatReady:true};
+ const conversation={...planning,plainChatReady:undefined,model:"shared-chat",configurationOnly:true};
+ fetch.mockImplementation(async(url,init)=>{
+  if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,registeredChatEnabled:true,preview:{ready:true,models:models(true)}});
+  if(url.endsWith("/enterprise/model-purposes"))return Response.json({organizationId:"org-a",view:{revision:"current",rows:[
+   {purpose:"aiworkbench_chat_plan",category:"text",specified:false,current:planning},
+   {purpose:"commerce.goal.decision",category:"text",specified:true,current:conversation},
+  ],options:[]}});
+  if(url.endsWith("/enterprise/registered-chat"))return Response.json({organizationId:"org-a",view:{revision:"NONE",channels:[],models:[]}});
+  return original(url,init);
+ });
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ const page=(section?:"purposes")=><QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection={section}/></QueryClientProvider>;
+ const {rerender}=render(page());
+ const row=await screen.findByRole("row",{name:/普通聊天与经营任务/});
+ await waitFor(()=>expect(row).toHaveTextContent(route==="SELECTED"?"shared-chat":"待确认"));
+ expect(row).not.toHaveTextContent(planning.model);
+ expect(within(row).getByRole("link")).toHaveAttribute("href",expect.stringContaining("?view=purposes#chat"));
+ rerender(page("purposes"));
+ const chat=await screen.findByRole("region",{name:/普通聊天与经营任务/});
+ expect(chat).toHaveAttribute("id","chat");
+ expect(chat).toHaveTextContent("shared-chat");
+ expect(screen.getByRole("region",{name:"任务规划"})).toHaveTextContent(planning.model);
+ expect(screen.queryByRole("button",{name:"选择普通聊天模型"})).toBeNull();
+ expect(screen.queryByText(/普通聊天与任务规划/)).toBeNull();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
 function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
  const fetch=fixture(true),original=fetch.getMockImplementation()!;
  const own={...models(true)[0],source:"enterprise",billingMode:"usage_only"};
@@ -381,7 +412,7 @@ function fixture(ready=false,publish?:(init:RequestInit)=>Promise<Response>){
  vi.stubGlobal("fetch",fetch);
  return fetch;
 }
-afterEach(()=>{cleanup();for(const client of clients)client.clear();clients.length=0;sessionStorage.clear();vi.unstubAllGlobals();state.context.permissions=["workbench.agent.configure"];state.context.effectiveOrganization={id:"org-a",name:"企业甲"};state.context.aiWorkbenchAvailable=true;state.context.aiWorkbenchPlanningReadiness="NEEDS_CONFIGURATION";state.context.error=null;state.context.retry.mockReset();state.context.retry.mockResolvedValue({})});
+afterEach(()=>{Reflect.deleteProperty(state.context,"aiWorkbenchCommerceRouteState");cleanup();for(const client of clients)client.clear();clients.length=0;sessionStorage.clear();vi.unstubAllGlobals();state.context.permissions=["workbench.agent.configure"];state.context.effectiveOrganization={id:"org-a",name:"企业甲"};state.context.aiWorkbenchAvailable=true;state.context.aiWorkbenchPlanningReadiness="NEEDS_CONFIGURATION";state.context.error=null;state.context.retry.mockReset();state.context.retry.mockResolvedValue({})});
 it("keeps platform prices out of the enterprise page even for a dual-role account", async () => {
  state.context.permissions = ["workbench.agent.configure", "listingkit.platform_admin", "listingkit.admin.write"];
  const fetch=fixture();

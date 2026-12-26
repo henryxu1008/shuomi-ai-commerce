@@ -38,6 +38,31 @@ it("labels owned model timestamps as UTC and uses the same time format as deduct
   expect(owned.getByRole("columnheader",{name:"时间（UTC）"})).toBeVisible();
   expect(within(row).getByText("2026-11-18 08:06:35")).toHaveAttribute("datetime",timestamp);
 });
+it("shows the original Chat purpose per owned invocation without guessing from the selected model", async () => {
+  const call = { started_at: "2026-11-18T08:06:35Z", purpose: "aiworkbench_chat_plan", model: "same-model" };
+  readOwnedModelUsage.mockResolvedValueOnce({
+    organization_id: "org-B", next_cursor: null,
+    items: [
+      { ...call, invocation_id: "1", usage_purpose: "chat_reply", status: "observed", input_tokens: 0, output_tokens: 0 },
+      { ...call, invocation_id: "2", usage_purpose: "chat_planning", status: "not_sent" },
+      { ...call, invocation_id: "3", purpose: "commerce.goal.decision", usage_purpose: "commerce_goal", status: "unknown" },
+      { ...call, invocation_id: "4", status: "unknown" },
+      { ...call, invocation_id: "5", purpose: "commerce.goal.decision", usage_purpose: "chat_reply", status: "observed", input_tokens: 14, output_tokens: 7 },
+      { ...call, invocation_id: "6", purpose: "commerce.goal.decision", status: "unknown" },
+    ],
+  });
+  const user = userEvent.setup();
+  render(tree("usage"));
+  const owned = within(await screen.findByRole("region", { name: "企业自有渠道用量" }));
+  await user.click(owned.getByRole("button", { name: "查看自有渠道用量" }));
+  const rows = within(await owned.findByRole("table")).getAllByRole("row");
+  expect(rows[1]).toHaveTextContent("普通聊天same-model输入 0 · 输出 0 Token");
+  expect(rows[2]).toHaveTextContent("聊天规划same-model未发送");
+  expect(rows[3]).toHaveTextContent("经营任务same-model用量待核实");
+  expect(within(rows[4]).getByRole("cell", { name: "聊天" })).toBeVisible();
+  expect(rows[5]).toHaveTextContent("普通聊天same-model输入 14 · 输出 7 Token");
+  expect(within(rows[6]).getByRole("cell", { name: "聊天" })).toBeVisible();
+});
 it("applies usage categories and dates, tracks previous pages, and preserves filters on refresh", async () => {
   state.events.mockImplementation(async (_user, org, filters) => ({
     organization_id: org,

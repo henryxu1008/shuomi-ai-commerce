@@ -27,7 +27,7 @@ import {ChannelCredentialsManager} from "./channel-credentials";
 import { MaintenanceEntryCard } from "./maintenance-entry-card";
 import type {PlatformImageService} from "./platform-image-settings-entries";
 import {platformChannelList} from "@/lib/contracts/platform-model-channels";
-import {EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseRegisteredChat,EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
+import {EnterpriseConversation,EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseRegisteredChat,EnterpriseTextChoice,PlatformChannelConfiguration,type PlatformTextPriceTarget} from "./model-channel-configuration";
 import { ModelServicesOverview } from "./model-services-overview";
 
 import {CategoryIcon, defaultModelEditorId, defaultsInfo, ModelName, PurposeShortcut, StatePill} from "./model-workspace";
@@ -251,7 +251,10 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
     <ConsoleState kind="error" title="当前账号没有管理搜索账号的权限"/>}
  </div>;
  const member=context.effectiveMemberId??"";
- const allowChatSelection=configure&&published.data?.registeredChatEnabled===true;
+ const route=context.aiWorkbenchCommerceRouteState;
+ const sharedConversation=route==="SELECTED"||route==="UNAVAILABLE";
+ const registeredChatEnabled=configure&&published.data?.registeredChatEnabled===true;
+ const allowChatSelection=registeredChatEnabled&&!sharedConversation;
  const imageDefaults=configure&&published.data?.imageDefaultsEnabled===true;
  const imageSettings=imageDefaults&&<EnterpriseModelPurposes scope={scope} member={member} presentation="images" imageDefaults
    choicesAvailable={!!published.data?.modelPurposesEnabled} disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>;
@@ -263,7 +266,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
   {configure&&<ModelServicesOverview imageDefaults={imageDefaults} workspace={{scope,member,
     textChoice:textChoiceEnabled&&<EnterpriseTextChoice inline workspace scope={scope} member={member}
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>,
-    plainChat:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
+    plainChat:sharedConversation?<EnterpriseConversation scope={scope} disabled={blocked||route==="UNAVAILABLE"||published.isError||published.isFetching}/>:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
      disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
     more:!blocked&&!published.isError&&!published.isFetching&&<PurposeShortcut scope={scope}
      text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled} plainChat={allowChatSelection}/>,
@@ -349,10 +352,10 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {dedicatedPurposes&&(published.isError?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
     <EnterpriseModelPurposes scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||published.isFetching} presentation="workspace"
-     choicesAvailable={!!published.data.modelPurposesEnabled} plainChat={allowChatSelection} onSaved={()=>refresh(true)}
+     choicesAvailable={!!published.data.modelPurposesEnabled} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}
      pictures={published.data.imagePurposeChoiceEnabled}/>)}
    {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} imageDefaults={imageDefaults}
-     member={member} disabled={blocked} plainChat={allowChatSelection} onSaved={()=>refresh(true)}/>}
+     member={member} disabled={blocked} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&!enterpriseSection&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
      member={member} disabled={blocked} onSaved={()=>refresh(true)}/>}
    {!workspace && !dedicatedPurposes && !providerRoute && area !== "credentials" && area !== "search" && <details className={styles.help}>

@@ -2354,6 +2354,11 @@ func testChatContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, m pro
 		var observed []aicapability.Operation
 		var noSend int
 		for _, item := range usage.Items {
+			if item.Purpose == aicapability.OperationAIWorkbenchChatPlan && item.Status == "observed" {
+				require.Equal(t, "chat_planning", item.UsagePurpose)
+			} else if item.Purpose != aicapability.OperationAIWorkbenchChatPlan {
+				require.Empty(t, item.UsagePurpose)
+			}
 			switch item.Status {
 			case "observed":
 				observed = append(observed, item.Purpose)

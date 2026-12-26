@@ -2,6 +2,8 @@
 
 **现行合同**：平台渠道按原规则结算 AI 点数；企业自有渠道由企业直接承担厂商费用，硕米仅记录可信用量。[#1434](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1434) 已合并，[#1432](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1432) 首版按已接线企业文本用途完成验收及关闭。原隔离 PostgreSQL、模拟厂商和指定 35444 试用证据按各自范围复用，不推断真实付费、当前现场或其他用途已验证。当前资格及选择沿[企业共享模型配置](../../enterprise-shared-model-configuration.md)，平台预留、结算、UNKNOWN 沿[原资源账本](../../unified-base-prepaid-resources.md)；自有调用不生成点数账务，也不绕过当前授权、用途资格和独立技术限制。原设计准入与当时暂停合并/部署记录见[固定历史](https://github.com/henryxu1008/shuomi-ai-commerce/blob/10f475bf5f3c170b1f6442dfe48da9dc10a63f05/docs/architecture/domains/ai/enterprise-owned-model-usage.md#L3)。以下保留原规则及设计时点。
 
+[#2397](agent-authorized-budget-execution.md) 的普通聊天、聊天规划与经营任务复用平台用量的只读分类。自有渠道保留原调用操作，可以附带已核实的展示用途。不返回提示内容、凭据或其他企业的记录，不改变供应商用量和企业直付。
+
 ## 产品规则
 
 | 渠道 | 厂商费用 | 硕米在业务调用时的处理 |

@@ -84,3 +84,21 @@ it("distinguishes measured zero, unsent and unknown owned-channel usage", () => 
   expect(parseOwnedModelUsage({ organization_id: "org-B", items, next_cursor: null })?.items).toEqual(items);
   expect(parseOwnedModelUsage({ organization_id: "org-B", items: [{ ...items[2], input_tokens: 0 }], next_cursor: null })).toBeNull();
 });
+
+it.each([
+  ["aiworkbench_chat_plan", "chat_reply"],
+  ["aiworkbench_chat_plan", "chat_planning"],
+  ["commerce.goal.decision", "chat_reply"],
+  ["commerce.goal.decision", "commerce_goal"],
+])("accepts the same verified purpose for points and %s (%s) without replacing the operation", (operation, purpose) => {
+  const page = { organization_id: "org-B", next_cursor: null };
+  const event = { ...row, purpose };
+  expect(parseResourceEvents({ ...page, items: [event] })?.items[0]).toEqual(event);
+  const owned = {
+    invocation_id: "original", started_at: row.occurred_at, purpose: operation, usage_purpose: purpose,
+    model: "same-model", status: "unknown",
+  };
+  expect(parseOwnedModelUsage({ ...page, items: [owned] })?.items[0]).toEqual(owned);
+  expect(parseOwnedModelUsage({ ...page, items: [{ ...owned, usage_purpose: "unexpected" }] })).toBeNull();
+  expect(parseOwnedModelUsage({ ...page, items: [{ ...owned, purpose: "product_agent_decision" }] })).toBeNull();
+});
