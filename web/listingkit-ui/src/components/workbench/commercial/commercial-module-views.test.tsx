@@ -262,6 +262,8 @@ it("shows only actual deductions in the list and keeps exact movements and balan
       { ...pointEvent, event_id: "event-reserved", reason: "model_point_reserve", consumed_delta: "0.000000", purpose: "own_product_intake" },
       { ...pointEvent, event_id: "event-released", reason: "model_point_released", consumed_delta: "0" },
       { ...pointEvent, event_id: "event-adjusted", reason: "adjustment", consumed_delta: "-0.000001" },
+      { ...pointEvent, event_id: "event-reply", purpose: "chat_reply" },
+      { ...pointEvent, event_id: "event-goal", purpose: "commerce_goal" },
     ],
     next_cursor: null,
   });
@@ -286,6 +288,8 @@ it("shows only actual deductions in the list and keeps exact movements and balan
   expect(rows[1]).not.toHaveTextContent("预留 +0.000001 点");
   expect(within(rows[3]).getByRole("cell", { name: "2,500 条" })).toBeVisible();
   expect(within(rows[4]).getByText("模型调用预留 · 自有商品录入")).toBeVisible();
+  expect(within(rows[7]).getByText("使用 · 普通聊天")).toBeVisible();
+  expect(within(rows[8]).getByText("使用 · 经营任务")).toBeVisible();
   expect(within(rows[2]).queryByText(/聊天规划|自有商品录入/)).not.toBeInTheDocument();
   for (const row of [rows[2], rows[4], rows[5], rows[6]]) {
     expect(within(row).getByRole("cell", { name: "—" })).toBeVisible();
@@ -375,6 +379,10 @@ it.each([
   { resource: "ai_point", source: "model_invocation_v1", label: "关联任务", object: null },
   { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
     purpose: "chat_planning", displayedPurpose: "聊天规划" },
+  { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
+    purpose: "chat_reply", displayedPurpose: "普通聊天" },
+  { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
+    purpose: "commerce_goal", displayedPurpose: "经营任务" },
   { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,
     purpose: "own_product_intake", displayedPurpose: "自有商品录入" },
   { resource: "ai_point", source: "model_invocation_v1", label: "用途", object: null,

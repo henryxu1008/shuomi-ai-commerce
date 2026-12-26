@@ -439,6 +439,10 @@ func testNativeDynamicCommerceGoalOnStorageChat(t *testing.T, version string) {
 			require.Len(t, facts, 1)
 			require.True(t, facts[0].UsageKnown)
 			require.Equal(t, ai.ModelUsageOnly, facts[0].BillingMode)
+			identity := authidentity.AuthenticatedIdentity{EffectiveOrganizationID: "B", UserID: "admin", EffectiveMemberID: "member-B-admin"}
+			require.Equal(t, "chat_reply", app.invocationPurposes(ctx, identity, facts)[facts[0].InvocationID])
+			identity.EffectiveMemberID = "other-member"
+			require.Empty(t, app.invocationPurposes(ctx, identity, facts))
 			usage, err := rt.usage.ReadCommerceGoalUsage(ctx, "B", "admin", "member-B-admin", rec.State.RunID)
 			require.NoError(t, err)
 			require.EqualValues(t, 1, usage.KnownRounds)

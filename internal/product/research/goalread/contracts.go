@@ -149,6 +149,18 @@ func parse(obs agent.Observation) (output, error) {
 	}
 	return o, nil
 }
+
+// RecordedRead checks an existing audit result for usage classification only.
+// It never authorizes disclosure of the saved rows or a new read.
+func RecordedRead(scope agent.Scope, binding agent.Binding, obs agent.Observation) bool {
+	s := collection.Scope{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: binding.MessageGoal.MemberID}
+	if !binding.Valid() || binding.ContextKind != agent.MessageGoalContextKind || s.Validate() != nil || obs.ObservedUsage != nil {
+		return false
+	}
+	o, err := parse(obs)
+	return err == nil && o.Proof.Goal == start(binding, s).Proof.Goal
+}
+
 func LocalRefs(obs agent.Observation) ([]string, error) {
 	o, e := parse(obs)
 	if e != nil {

@@ -35,6 +35,7 @@ import {
   CommercialOverviewView,
   UsageDetailsView,
   UsageEventTime,
+  usagePurposes,
 } from "./commercial-module-views";
 import {
   OrderDetailView,
@@ -742,7 +743,8 @@ function ResourceUsageRequest({
 }
 
 const ownedUsagePurposes: Record<string, string> = {
-  aiworkbench_chat_plan: "聊天规划",
+  aiworkbench_chat_plan: "聊天",
+  "commerce.goal.decision": "聊天",
   aiworkbench_chat_image_question: "图片提问",
   aiworkbench_chat_intent: "需求识别",
   aiworkbench_skill_authoring: "创建技能",
@@ -783,7 +785,7 @@ function OwnedModelUsage({ userId, organizationId }: { userId: string; organizat
               <thead><tr><th scope="col">时间（UTC）</th><th>用途</th><th>型号</th><th>用量</th></tr></thead>
               <tbody>{page.items.map(item => <tr key={item.invocation_id}>
                 <td><UsageEventTime timestamp={item.started_at} showFractionalSeconds={false} /></td>
-                <td>{ownedUsagePurposes[item.purpose] ?? "企业文本任务"}</td>
+                <td>{item.usage_purpose ? usagePurposes[item.usage_purpose] : ownedUsagePurposes[item.purpose] ?? "企业文本任务"}</td>
                 <td>{item.model}</td>
                 <td>{item.status === "observed" ? `输入 ${item.input_tokens} · 输出 ${item.output_tokens} Token`
                   : item.status === "not_sent" ? "未发送" : "用量待核实"}</td>

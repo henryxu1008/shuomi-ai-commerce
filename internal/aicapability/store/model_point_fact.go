@@ -178,6 +178,7 @@ func (r *GormInvocationRecorder) ReadModelPurposeInvocations(ctx context.Context
 	}
 	operations := []aicapability.Operation{
 		aicapability.OperationAIWorkbenchChatPlan,
+		aicapability.OperationCommerceGoalDecision,
 		aicapability.OperationAIWorkbenchChatIntent,
 		aicapability.OperationOwnProductIntake,
 		aicapability.OperationAIWorkbenchSkillAuthoring,

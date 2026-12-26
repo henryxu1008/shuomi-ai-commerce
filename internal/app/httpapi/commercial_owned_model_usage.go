@@ -24,6 +24,7 @@ type ownedModelUsageItem struct {
 	InvocationID string                 `json:"invocation_id"`
 	StartedAt    time.Time              `json:"started_at"`
 	Purpose      aicapability.Operation `json:"purpose"`
+	UsagePurpose string                 `json:"usage_purpose,omitempty"`
 	Model        string                 `json:"model"`
 	Status       string                 `json:"status"`
 	InputTokens  *int                   `json:"input_tokens,omitempty"`
@@ -107,7 +108,9 @@ func (a *aiWorkbenchApplication) ownedModelUsage(c *gin.Context, org, cursor str
 	if err != nil {
 		return ownedModelUsagePage{}, err
 	}
-	page := ownedModelUsagePage{OrganizationID: org, Items: make([]ownedModelUsageItem, 0, min(len(facts), ownedUsagePageSize))}
+	count := min(len(facts), ownedUsagePageSize)
+	page := ownedModelUsagePage{OrganizationID: org, Items: make([]ownedModelUsageItem, 0, count)}
+	purposes := a.invocationPurposes(ctx, i, facts[:count])
 	for idx, fact := range facts {
 		if !usageInvocationOwnedBy(fact, i) || fact.BillingMode != aicapability.ModelUsageOnly {
 			return ownedModelUsagePage{}, errors.New("owned model usage scope differs")
@@ -119,6 +122,9 @@ func (a *aiWorkbenchApplication) ownedModelUsage(c *gin.Context, org, cursor str
 			break
 		}
 		item := ownedModelUsageItem{InvocationID: fact.InvocationID, StartedAt: fact.StartedAt.UTC(), Purpose: fact.Operation, Model: fact.ModelID, Status: "unknown"}
+		if fact.Operation == aicapability.OperationAIWorkbenchChatPlan || fact.Operation == aicapability.OperationCommerceGoalDecision {
+			item.UsagePurpose = purposes[fact.InvocationID]
+		}
 		if fact.UsageKnown {
 			item.Status, item.InputTokens, item.OutputTokens = "observed", &fact.PromptTokens, &fact.CompletionTokens
 		} else if fact.NotSent() {

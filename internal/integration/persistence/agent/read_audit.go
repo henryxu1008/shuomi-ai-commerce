@@ -97,6 +97,40 @@ func (s *Store) LookupRunID(ctx context.Context, scope agent.Scope, runID string
 
 func (toolAuditRow) TableName() string { return "product_agent_tool_calls" }
 
+// VisitMessageGoalRuns reads one bounded usage page. Decode one retained
+// envelope at a time, and leave unverifiable rows without a projection.
+func (s *Store) VisitMessageGoalRuns(ctx context.Context, scope agent.Scope, member string, ids []string, visit func(agent.Record)) error {
+	if s == nil || s.db == nil || ctx == nil || visit == nil || len(ids) == 0 || len(ids) > 50 ||
+		!agent.ValidID(scope.OrganizationID) || !agent.ValidID(scope.ActorID) || !agent.ValidID(member) {
+		return agent.ErrInvalid
+	}
+	for _, id := range ids {
+		if !agent.ValidID(id) {
+			return agent.ErrInvalid
+		}
+	}
+	db := s.db.WithContext(ctx)
+	rows, err := db.Model(&runRow{}).
+		Where("org = ? AND actor = ? AND context_kind = ? AND request_key = context_id AND run_id IN ? AND length(payload) <= ?",
+			scope.OrganizationID, scope.ActorID, agent.MessageGoalContextKind, ids, agent.MaxStateBytes).
+		Limit(len(ids)).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var row runRow
+		if err := db.ScanRows(rows, &row); err != nil {
+			return err
+		}
+		r, err := decode(row)
+		if err == nil && r.State.Request.Binding.MessageGoal.MemberID == member {
+			visit(r)
+		}
+	}
+	return rows.Err()
+}
+
 // RecordToolCall persists the existing safe audit envelope with this run owner.
 // It contains hashes/correlation, never tool arguments or raw source/model text.
 func (s *Store) RecordToolCall(ctx context.Context, audit commercetool.AuditRecord) error {

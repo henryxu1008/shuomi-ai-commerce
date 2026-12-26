@@ -260,7 +260,7 @@ func TestUsageInvocationPurposeUsesRecordedOperation(t *testing.T) {
 		taskID    string
 		purpose   string
 	}{
-		{operation: aicapability.OperationAIWorkbenchChatPlan, purpose: "chat_planning"},
+		{operation: aicapability.OperationAIWorkbenchChatPlan}, // No frozen protocol to identify the type of Chat call.
 		{operation: aicapability.OperationOwnProductIntake, purpose: "own_product_intake"},
 		{operation: aicapability.OperationOwnProductIntake, taskID: "bound-task"},
 		{operation: aicapability.OperationProductContentDecision},
@@ -269,4 +269,62 @@ func TestUsageInvocationPurposeUsesRecordedOperation(t *testing.T) {
 		fact := aicapability.InvocationRecord{Operation: entry.operation, BusinessTaskID: entry.taskID}
 		require.Equal(t, entry.purpose, usageInvocationPurpose(fact), "operation %s, task %s", entry.operation, entry.taskID)
 	}
+}
+
+func TestUsageInvocationPurposeDistinguishesFrozenChatCalls(t *testing.T) {
+	for _, tc := range []struct{ schema, prompt, want string }{
+		{"chat-plain-text-v1", "chat-plain-reply-v1", "chat_reply"},
+		{"chat-plain-answer-v2", "chat-plain-reply-v2", "chat_reply"},
+		{"chat-plain-answer-v2", "chat-plain-roles-v3", "chat_reply"},
+		{"chat-plain-answer-v2", "chat-plain-roles-v4", "chat_reply"},
+		{"chat-plain-answer-v4", "chat-plain-roles-v6", "chat_reply"},
+		{"chat-plain-answer-v4", "chat-plain-roles-v7", "chat_reply"},
+		{"chat-plain-answer-v4", "chat-plain-text-roles-v1", "chat_reply"},
+		{"registered-plain-text-v1", "registered-plain-roles-v1", "chat_reply"},
+		{"registered-plain-text-v1", "registered-plain-roles-v2", "chat_reply"},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-chat-plan-v1", "chat_planning"},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-chat-plan-v2", "chat_planning"},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-chat-plan-v3", "chat_planning"},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-chat-plan-v4", "chat_planning"},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-bailian-content-plan-v1", "chat_planning"},
+		{"ai-workbench-short-description-decision-v1", "ai-workbench-short-description-plan-v1", "chat_planning"},
+		{aicapability.ProductPlanningSchemaVersion, aicapability.ProductPlanningPromptVersion, "chat_planning"},
+		{aicapability.ProjectSellingPointsPlanSchemaVersion, aicapability.ProjectSellingPointsBriefPlanPromptVersion, "chat_planning"},
+		{"chat-plain-answer-v4", "chat-plain-roles-v3", ""},
+		{"chat-plain-answer-v4", "", ""},
+		{"", "chat-plain-roles-v7", ""},
+		{"registered-plain-text-v1", "chat-plain-roles-v7", ""},
+		{"ai-workbench-plan-decision-v1", "chat-plain-roles-v7", ""},
+		{"ai-workbench-plan-decision-v1", "ai-workbench-chat-plan-v999", ""},
+		{aicapability.CommerceDecisionSchemaV2, aicapability.CommerceDecisionPromptV2, ""},
+	} {
+		t.Run(tc.schema+"/"+tc.prompt, func(t *testing.T) {
+			f := aicapability.InvocationRecord{Operation: aicapability.OperationAIWorkbenchChatPlan,
+				PromptKey: tc.schema, PromptVersion: tc.prompt, ModelID: "same-model"}
+			require.Equal(t, tc.want, usageInvocationPurpose(f))
+			f.BusinessTaskID = "task"
+			require.Empty(t, usageInvocationPurpose(f))
+			f.BusinessTaskID, f.Operation = "", aicapability.OperationProductAgentDecision
+			require.Empty(t, usageInvocationPurpose(f))
+		})
+	}
+}
+
+func TestUsageInvocationPurposeCommerceGoalRequiresRunEvidence(t *testing.T) {
+	f := aicapability.InvocationRecord{Operation: aicapability.OperationCommerceGoalDecision,
+		Capability: aicapability.CapabilityAIWorkbenchChatPlanning, AgentRunID: "run", BillingMode: aicapability.ModelUsageOnly,
+		ProviderID: "openai", ModelID: "same-model", CredentialReference: "reference", ConfigurationVersion: "version",
+		MaximumPromptTokens: 100, MaximumCompletionTokens: 50, PolicyVersion: "openai-text-v1",
+		RoutingKey: aicapability.ScopedCommandID("um-commerce-", "test", "org", "actor", "route")}
+	for _, schema := range []string{aicapability.CommerceDecisionSchema, aicapability.CommerceDecisionSchemaV2} {
+		protocol, ok := aicapability.CommerceProtocolForSchema(schema)
+		require.True(t, ok)
+		f.PromptKey, f.PromptVersion = schema, protocol.Prompt
+		require.True(t, f.ValidCommerceGoalBinding())
+		require.Empty(t, usageInvocationPurpose(f), "a valid Harness route alone is not evidence of a business task")
+	}
+	f.BusinessTaskID = "task"
+	require.Empty(t, usageInvocationPurpose(f))
+	f.BusinessTaskID, f.AgentRunID = "", ""
+	require.Empty(t, usageInvocationPurpose(f))
 }

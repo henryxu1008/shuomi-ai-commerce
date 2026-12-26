@@ -25,7 +25,8 @@ const text = z
   .min(1)
   .max(512)
   .refine((v) => !/[\u0000-\u001f\u007f-\u009f]/.test(v));
-const modelPurpose = z.enum(["chat_intent", "chat_planning", "chat_images", "own_product_intake", "skill_authoring", "project_planning"]);
+const chatPurpose = z.enum(["chat_reply", "chat_planning", "commerce_goal"]);
+const modelPurpose = z.enum([...chatPurpose.options, "chat_intent", "chat_images", "own_product_intake", "skill_authoring", "project_planning"]);
 const event = z
   .object({
     event_id: id,
@@ -109,10 +110,14 @@ const ownedModelUsage = z.strictObject({
   organization_id: id,
   items: z.array(z.strictObject({
     invocation_id: id, started_at: timestamp, purpose: text, model: text,
+    usage_purpose: chatPurpose.optional(),
     status: z.enum(["observed", "not_sent", "unknown"]),
     input_tokens: z.number().int().nonnegative().max(1048576).optional(),
     output_tokens: z.number().int().nonnegative().max(65536).optional(),
-  }).refine(item => item.status === "observed"
+  }).refine(item => !item.usage_purpose ||
+    (item.purpose === "commerce.goal.decision" && item.usage_purpose !== "chat_planning") ||
+    (item.purpose === "aiworkbench_chat_plan" && item.usage_purpose !== "commerce_goal"))
+    .refine(item => item.status === "observed"
     ? item.input_tokens !== undefined && item.output_tokens !== undefined
     : item.input_tokens === undefined && item.output_tokens === undefined)).max(30),
   next_cursor: z.string().regex(/^[A-Za-z0-9_-]{1,240}$/).nullable(),

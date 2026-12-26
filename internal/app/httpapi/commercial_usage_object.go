@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"unicode"
@@ -12,8 +13,10 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/commercegoal"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aiworkbench/einoplanner"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 )
@@ -145,7 +148,7 @@ func (a *aiWorkbenchApplication) usageModelDetails(c *gin.Context, org, invocati
 	if err != nil || fact.InvocationID != invocationID || !usageInvocationOwnedBy(fact, identity) {
 		return nil, ""
 	}
-	if purpose := usageInvocationPurpose(fact); purpose != "" {
+	if purpose := a.invocationPurposes(ctx, identity, []aicapability.InvocationRecord{fact})[invocationID]; purpose != "" {
 		return nil, purpose
 	}
 	scope := aiworkbench.Scope{OrganizationID: org, ActorID: identity.UserID}
@@ -173,14 +176,42 @@ func (a *aiWorkbenchApplication) usageModelPurposes(c *gin.Context, org string, 
 	if err != nil {
 		return nil
 	}
+	return a.invocationPurposes(ctx, identity, facts)
+}
+
+// Both usage pages and the event detail resolve the same frozen facts. Several
+// invocations on the page may share a run, so read each original run only once.
+func (a *aiWorkbenchApplication) invocationPurposes(ctx context.Context, identity authidentity.AuthenticatedIdentity, facts []aicapability.InvocationRecord) map[string]string {
 	purposes := make(map[string]string, len(facts))
+	byRun := make(map[string][]aicapability.InvocationRecord)
+	var ids []string
 	for _, fact := range facts {
 		if !usageInvocationOwnedBy(fact, identity) {
 			continue
 		}
 		if purpose := usageInvocationPurpose(fact); purpose != "" {
 			purposes[fact.InvocationID] = purpose
+		} else if fact.Operation == aicapability.OperationCommerceGoalDecision && fact.ValidCommerceGoalBinding() && agent.ValidID(fact.AgentRunID) {
+			if len(byRun[fact.AgentRunID]) == 0 {
+				ids = append(ids, fact.AgentRunID)
+			}
+			byRun[fact.AgentRunID] = append(byRun[fact.AgentRunID], fact)
 		}
+	}
+	if len(ids) == 0 || a.commerceGoals == nil || a.commerceGoals.store == nil {
+		return purposes
+	}
+	scope := agent.Scope{OrganizationID: identity.EffectiveOrganizationID, ActorID: identity.UserID}
+	verified := make(map[string]string)
+	err := a.commerceGoals.store.VisitMessageGoalRuns(ctx, scope, identity.EffectiveMemberID, ids, func(run agent.Record) {
+		for _, fact := range byRun[run.State.RunID] {
+			if purpose := commercegoal.UsagePurpose(run, fact); purpose != "" {
+				verified[fact.InvocationID] = purpose
+			}
+		}
+	})
+	if err == nil {
+		maps.Copy(purposes, verified)
 	}
 	return purposes
 }
@@ -229,7 +260,7 @@ func usageInvocationPurpose(fact aicapability.InvocationRecord) string {
 	case aicapability.OperationAIWorkbenchChatIntent:
 		return "chat_intent"
 	case aicapability.OperationAIWorkbenchChatPlan:
-		return "chat_planning"
+		return chatInvocationPurpose(fact.PromptKey, fact.PromptVersion)
 	case aicapability.OperationAIWorkbenchChatImages:
 		return "chat_images"
 	case aicapability.OperationAIWorkbenchSkillAuthoring:
@@ -241,6 +272,34 @@ func usageInvocationPurpose(fact aicapability.InvocationRecord) string {
 	default:
 		return ""
 	}
+}
+
+// Ordinary replies and planning share an operation. Only exact frozen protocol
+// pairs, including retired read-only versions, identify which call was made.
+func chatInvocationPurpose(schema, prompt string) string {
+	const plan = "ai-workbench-plan-decision-v1"
+	switch [2]string{schema, prompt} {
+	case [2]string{aicapability.PlainReplyOutput, aicapability.PlainReplyPrompt},
+		[2]string{aicapability.PlainReplyOutput, aicapability.PlainTextReplyPrompt},
+		[2]string{aicapability.RegisteredPlainChatOutput, aicapability.RegisteredPlainChatPrompt},
+		[2]string{"registered-plain-text-v1", "registered-plain-roles-v1"},
+		[2]string{"chat-plain-answer-v4", "chat-plain-roles-v6"},
+		[2]string{"chat-plain-answer-v2", "chat-plain-roles-v4"},
+		[2]string{"chat-plain-answer-v2", "chat-plain-roles-v3"},
+		[2]string{"chat-plain-answer-v2", "chat-plain-reply-v2"},
+		[2]string{"chat-plain-text-v1", "chat-plain-reply-v1"}:
+		return "chat_reply"
+	case [2]string{plan, "ai-workbench-chat-plan-v1"},
+		[2]string{plan, einoplanner.ContentPromptVersion},
+		[2]string{plan, einoplanner.ScopedContentPromptVersion},
+		[2]string{plan, einoplanner.ProductContextPromptVersion},
+		[2]string{plan, einoplanner.BailianProductContextPromptVersion},
+		[2]string{einoplanner.ShortDescriptionSchemaVersion, einoplanner.ShortDescriptionPromptVersion},
+		[2]string{aicapability.ProductPlanningSchemaVersion, aicapability.ProductPlanningPromptVersion},
+		[2]string{aicapability.ProjectSellingPointsPlanSchemaVersion, aicapability.ProjectSellingPointsBriefPlanPromptVersion}:
+		return "chat_planning"
+	}
+	return ""
 }
 
 func (a *aiWorkbenchApplication) usageTaskObject(ctx context.Context, scope aiworkbench.Scope, fact aicapability.InvocationRecord) *commercialUsageObject {
