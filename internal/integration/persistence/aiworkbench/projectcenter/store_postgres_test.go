@@ -69,6 +69,32 @@ func TestPrivateProjectTransactions(t *testing.T) {
 		require.Equal(t, out[0].ID, out[i].ID)
 	}
 	id := out[0].ID
+	fresh := 0
+	for _, r := range out {
+		if !r.Replayed {
+			fresh++
+		}
+	}
+	require.Equal(t, 1, fresh)
+	t.Run("lost receipt across identity changes", func(t *testing.T) {
+		// Simulate a different request handler after the original commit.
+		reopened, err := New(runtimeDB)
+		require.NoError(t, err)
+		for _, other := range []pc.Scope{
+			{OrganizationID: scope.OrganizationID, ActorID: "other-actor"},
+			{OrganizationID: "other-org", ActorID: scope.ActorID},
+		} {
+			result, err := reopened.Commit(ctx, other, key, command, nil)
+			require.NoError(t, err)
+			require.False(t, result.Replayed)
+			require.NotEqual(t, id, result.ID)
+		}
+		recovered, err := reopened.Commit(ctx, scope, key, command, nil)
+		require.NoError(t, err)
+		require.True(t, recovered.Replayed)
+		require.Equal(t, id, recovered.ID)
+		require.Equal(t, uint64(1), recovered.Revision)
+	})
 	project, refs, e := store.Get(ctx, scope, id)
 	require.NoError(t, e)
 	require.Empty(t, refs)

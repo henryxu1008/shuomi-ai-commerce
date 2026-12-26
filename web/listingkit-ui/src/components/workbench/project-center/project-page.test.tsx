@@ -1,3 +1,5 @@
+import { webcrypto } from "node:crypto";
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {ProjectPage} from "./project-page";
@@ -7,7 +9,7 @@ import RecentProjectList from "@/app/workbench/ai/projects/recent/page";
 import ArchivedProjectList from "@/app/workbench/ai/projects/archived/page";
 import ProjectDetail from "@/app/workbench/ai/projects/[projectId]/page";
 import {ProjectError} from "@/lib/api/project-center";
-const f=vi.hoisted(()=>({request:vi.fn(),research:vi.fn(),overview:vi.fn(),push:vi.fn(),context:{user:{id:"user-a"},effectiveOrganization:{id:"org-a"} as {id:string;capabilities?:{"workbench.chat.use":boolean}},aiWorkbenchAvailable:false,aiWorkbenchExecutionKind:undefined as "product.content.localize"|"product.title.optimize"|undefined,permissions:["workbench.project.read","workbench.project.manage"],projectCenterAvailable:true,isLoading:false,isSwitching:false,selectionRequired:false,error:null,blockingError:null,registerOrganizationSwitchGuard:()=>()=>{}}}));
+const f=vi.hoisted(()=>({request:vi.fn(),research:vi.fn(),overview:vi.fn(),push:vi.fn(),context:{retry:vi.fn(),user:{id:"user-a"},effectiveOrganization:{id:"org-a"} as {id:string;capabilities?:{"workbench.chat.use":boolean}},aiWorkbenchAvailable:false,aiWorkbenchExecutionKind:undefined as "product.content.localize"|"product.title.optimize"|undefined,permissions:["workbench.project.read","workbench.project.manage"],projectCenterAvailable:true,isLoading:false,isSwitching:false,selectionRequired:false,error:null,blockingError:null,registerOrganizationSwitchGuard:()=>()=>{}}}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
 vi.mock("@/lib/api/project-center",async original=>({...await original<typeof import("@/lib/api/project-center")>(),projectRequest:f.request,projectOverviewRequest:f.overview}));
 vi.mock("next/navigation",()=>({useRouter:()=>({push:f.push})}));
@@ -17,8 +19,175 @@ const id="550e8400-e29b-41d4-a716-446655440000";
 const storageKey='project-center:intent:["user-a","org-a"]';
 const p={id,title:"原企业项目",goal:"长期目标",kind:"OTHER",dueDate:"",revision:1,archived:false,createdAt:"2026-10-09T00:00:00Z",updatedAt:"2026-10-09T00:00:00Z",storeScope:false,references:[],taskTotal:0,taskCompleted:0,taskPending:0,taskSummaryAvailable:true};
 const metrics={activeProjects:35,todayUpdatedProjects:4,storeProjects:20,generalProjects:15,waitingTasks:2,timeZone:"Asia/Singapore",today:"2026-10-11",stores:[{id:"store-a",name:"授权一号店"}],storesAvailable:true};
-beforeEach(()=>{f.context.user={id:"user-a"};f.context.effectiveOrganization={id:"org-a",capabilities:undefined};f.context.aiWorkbenchAvailable=false;f.context.aiWorkbenchExecutionKind=undefined;f.context.isSwitching=false;f.context.projectCenterAvailable=true;f.context.permissions=["workbench.project.read","workbench.project.manage"];f.overview.mockReset();f.overview.mockResolvedValue(metrics);f.request.mockReset();f.research.mockReset().mockResolvedValue({items:[],incomplete:false});f.push.mockReset();sessionStorage.clear();f.request.mockResolvedValue({projects:[],next:""});HTMLDialogElement.prototype.showModal=vi.fn();HTMLDialogElement.prototype.close=vi.fn();});
-afterEach(()=>{cleanup();sessionStorage.clear();});
+beforeEach(()=>{vi.stubGlobal("crypto",webcrypto);installCreationLocks();localStorage.clear();f.context.user={id:"user-a"};f.context.effectiveOrganization={id:"org-a",capabilities:undefined};f.context.aiWorkbenchAvailable=false;f.context.aiWorkbenchExecutionKind=undefined;f.context.isSwitching=false;f.context.projectCenterAvailable=true;f.context.permissions=["workbench.project.read","workbench.project.manage"];f.overview.mockReset();f.overview.mockResolvedValue(metrics);f.request.mockReset();f.research.mockReset().mockResolvedValue({items:[],incomplete:false});f.push.mockReset();sessionStorage.clear();f.request.mockResolvedValue({projects:[],next:""});HTMLDialogElement.prototype.showModal=vi.fn();HTMLDialogElement.prototype.close=vi.fn();});
+afterEach(()=>{cleanup();sessionStorage.clear();localStorage.clear();Reflect.deleteProperty(navigator,"locks");vi.unstubAllGlobals();});
+async function createProject(container:HTMLElement=document.body,goal="原项目目标"){
+ const ui=within(container);
+ const add=await ui.findByRole("button",{name:"＋ 新建项目"});
+ await waitFor(()=>expect(add).toBeEnabled());
+ fireEvent.click(add);
+ const title=ui.getByLabelText("项目名称");
+ fireEvent.change(title,{target:{value:"原项目名称"}});
+ fireEvent.change(ui.getByLabelText("项目目标"),{target:{value:goal}});
+ fireEvent.submit(title.closest("form")!);
+}
+const creates=()=>f.request.mock.calls.filter(c=>c[4]?.path==="").map(c=>c[4]);
+const retryCreate=()=>screen.findByRole("button",{name:"重试原操作"});
+const created={id,revision:1,replayed:false};
+
+it.each(["OUTCOME_UNKNOWN","DEPENDENCY_UNAVAILABLE","wrong revision"])("reuses only the original unacknowledged create across tabs after %s",async failure=>{
+ f.request.mockImplementation(async(_scope,_path,_schema,_signal,intent)=>{
+  if(!intent)return {projects:[],next:""};
+  if(creates().length===1){
+   if(failure==="wrong revision")return {...created,revision:2};
+   throw new ProjectError(failure);
+  }
+  return {...created,replayed:intent.key===creates()[0].key};
+ });
+ const first=render(<ProjectPage/>);
+ await createProject();await retryCreate();
+ const original=creates()[0];
+ const saved=sessionStorage.getItem(storageKey)!;
+ const shared=JSON.stringify(localStorage);
+ expect(shared).not.toMatch(/原项目目标|原项目名称/);
+ first.unmount();sessionStorage.clear();
+ const second=render(<ProjectPage/>);
+ await createProject(document.body,"另一目标");await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(1));
+ expect(creates()[1].key).not.toBe(original.key);
+ await createProject();await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(2));
+ expect(creates()[2]).toEqual(original);
+ expect(shared).toContain(original.key);
+ expect(localStorage.length).toBe(0);
+ second.unmount();sessionStorage.setItem(storageKey,saved);
+ render(<ProjectPage/>);
+ // A restored tab with a complete original request can only replay that exact key.
+ fireEvent.click(await retryCreate());
+ await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(3));
+ expect(creates()[3]).toEqual(original);
+ await createProject();await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(4));
+ expect(creates()[4].key).not.toEqual(original.key);
+});
+
+it.each(["FORBIDDEN","NOT_FOUND"])("preserves another tab's unconfirmed creation on %s",async code=>{
+ f.request.mockImplementation(async(_scope,_path,_schema,_signal,intent)=>{
+  if(!intent)return {projects:[],next:""};
+  if(creates().length===1)throw new ProjectError("OUTCOME_UNKNOWN");
+  if(creates().length===2)throw new ProjectError(code);
+  return {...created,replayed:true};
+ });
+ for(let tab=0;tab<3;tab++){
+  const view=render(<ProjectPage/>);
+  await createProject();
+  if(tab<2)await retryCreate();else await waitFor(()=>expect(f.push).toHaveBeenCalledOnce());
+  view.unmount();sessionStorage.clear();
+ }
+ expect(creates()).toEqual([creates()[0],creates()[0],creates()[0]]);
+ expect(localStorage.length).toBe(0);
+});
+
+it("does not let an old tab submit or erase a later unacknowledged creation",async()=>{
+ f.request.mockImplementation(async(_scope,_path,_schema,_signal,intent)=>{
+  if(!intent)return {projects:[],next:""};
+  if(creates().length===2)return {...created,replayed:true};
+  throw new ProjectError("OUTCOME_UNKNOWN");
+ });
+ const view=render(<ProjectPage/>);
+ await createProject();await retryCreate();
+ const saved=sessionStorage.getItem(storageKey)!;
+ view.unmount();sessionStorage.clear();
+ const other=render(<ProjectPage/>);
+ await createProject();await waitFor(()=>expect(f.push).toHaveBeenCalledOnce());
+ await createProject();await retryCreate();
+ const newer=creates()[2].key;
+ expect(newer).not.toBe(creates()[0].key);
+ other.unmount();sessionStorage.setItem(storageKey,saved);
+ render(<ProjectPage/>);
+ fireEvent.click(await retryCreate());
+ await screen.findByText(/原创建记录已变化/);
+ expect(creates()).toHaveLength(3);
+ expect(JSON.stringify(localStorage)).toContain(newer);
+ expect(sessionStorage.getItem(storageKey)).toBeNull();
+});
+
+it("does not queue simultaneous submissions behind the successful owner",async()=>{
+ const held=Promise.withResolvers<typeof created>();
+ f.request.mockImplementation(async(_scope,_path,_schema,_signal,intent)=>intent?held.promise:{projects:[],next:""});
+ const a=render(<ProjectPage/>), b=render(<ProjectPage/>);
+ await createProject(a.container);await waitFor(()=>expect(creates()).toHaveLength(1));
+ await createProject(b.container);
+ await within(b.container).findByText(/另一页面正在提交/);
+ await act(async()=>held.resolve(created));
+ await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(1));
+ expect(creates()).toHaveLength(1);
+ expect(localStorage.length).toBe(0);
+});
+
+it("retains the original request on A → B → A, ignores late success and blocks read-only replay",async()=>{
+ const held=Promise.withResolvers<typeof created>();
+ f.request.mockImplementation(async(_scope,_path,_schema,_signal,intent)=>intent?(creates().length===1?held.promise:created):{projects:[],next:""});
+ const view=render(<ProjectPage/>);
+ await createProject();await waitFor(()=>expect(creates()).toHaveLength(1));
+ f.context.user={id:"user-b"};view.rerender(<ProjectPage/>);
+ await createProject();await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(1));
+ expect(creates()[1].key).not.toBe(creates()[0].key);
+ f.context.user={id:"user-a"};f.context.permissions=["workbench.project.read"];view.rerender(<ProjectPage/>);
+ await act(async()=>held.resolve(created));
+ await screen.findByText(/恢复项目管理权限/);
+ expect(screen.queryByText(/原项目目标/)).toBeNull();
+ expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
+ expect(f.push).toHaveBeenCalledTimes(1);
+ f.context.permissions.push("workbench.project.manage");view.rerender(<ProjectPage/>);
+ const retry=await retryCreate();
+ expect(screen.getByText(/原项目名称/)).toBeVisible();
+ expect(screen.getByText(/原项目目标/)).toBeVisible();
+ fireEvent.click(retry);await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(2));
+ expect(creates()[2]).toEqual(creates()[0]);
+});
+
+it("requires durable cross-tab recovery before sending a creation",async()=>{
+ render(<ProjectPage/>);
+ const original=Storage.prototype.setItem;
+ const write=vi.spyOn(Storage.prototype,"setItem").mockImplementation(function(this: Storage,key,value){
+  if(this===localStorage)throw Error("quota");
+  original.call(this,key,value);
+ });
+ try{
+  await createProject(document.body,"");
+  await screen.findByText(/请填写项目名称/);
+  const input=screen.getByLabelText("项目目标");
+  fireEvent.change(input,{target:{value:"已修正的目标"}});
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByText(/检查浏览器存储/);
+  expect(creates()).toHaveLength(0);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
+ }finally{write.mockRestore();}
+});
+
+it.each(["copy","template"])("recovers %s creation with the original project and revision across tabs",async action=>{
+ const path=action==="copy"?"/"+id+"/copy":"/templates";
+ const writes=()=>f.request.mock.calls.filter(c=>c[4]?.path===path);
+ f.request.mockImplementation(async(_scope,url)=>{
+  if(url===path)throw new ProjectError("OUTCOME_UNKNOWN");
+  return url.endsWith("visit")?created:{...p,execution:{status:"STOPPED",historical:false,steps:[],completed:0}};
+ });
+ for(let tab=0;tab<2;tab++){
+  const view=render(<ProjectPage projectId={id}/>);
+  const submit=await screen.findByRole("button",{name:action==="copy"?"复制项目":"保存为模板"});
+  await waitFor(()=>expect(submit).toBeEnabled());
+  if(action==="template")fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"测试名称"}});
+  fireEvent.click(submit);
+  await screen.findByRole("button",{name:/重新提交.*请求/});
+  if(action==="template"){
+   expect(screen.getByLabelText("模板名称")).toBeDisabled();
+   expect(screen.getByText(/原模板名称.*测试名称/)).toBeVisible();
+  }
+  view.unmount();sessionStorage.clear();
+ }
+ expect(writes()).toHaveLength(2);
+ expect(writes()[1][4]).toEqual(writes()[0][4]);
+});
+
+
 it("links the current authorized project to a content chat",async()=>{
  f.context.aiWorkbenchAvailable=true;f.context.aiWorkbenchExecutionKind="product.content.localize";f.context.effectiveOrganization.capabilities={"workbench.chat.use":true};
  f.request.mockImplementation(async(_scope,path)=>path.endsWith("visit")?{id,revision:1,replayed:false}:p);
