@@ -193,7 +193,7 @@ func TestPlatformSellingPointsVerificationReadsOriginalReference(t *testing.T) {
 	request := func(method, path string, versions ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, modelRouteBase+"/platform-channels/"+connection+"/"+path, nil)
 		if method == http.MethodPost {
-			body := `{"expectedMemberId":"member","credentialRevision":"1","verificationReference":"ai.models.platform-bailian-verification.` + strings.Repeat("a", 64) + `"}`
+			body := `{"expectedMemberId":"member","credentialRevision":"1","intent":{"action":"start"},"verificationReference":"ai.models.platform-bailian-verification.` + strings.Repeat("a", 64) + `"}`
 			req = httptest.NewRequest(method, req.URL.String(), strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Idempotency-Key", "verification-request")

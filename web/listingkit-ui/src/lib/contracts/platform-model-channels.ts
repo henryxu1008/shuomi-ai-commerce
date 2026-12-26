@@ -298,7 +298,7 @@ export function matchesPlatformAccountName(input:z.infer<typeof platformAccountN
 const platformCredentialReceipt = z.strictObject({...receipt,result:credentialReceipt.shape.receipt.refine(r=>r.organizationId===platformOwner)});
 const bailianUsage = z.strictObject({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),referenceCostMicros:z.number().int().nonnegative()});
 const bailianVerification = z.strictObject({connectionId:uc,status:z.enum(["not-started","checking","verified","not-verified","unconfirmed"]),
- continuation:z.enum(["normal","capped"]).optional(),recoveryAvailable:z.literal(true).optional(),
+ continuation:z.enum(["normal","capped"]).optional(),recoveryAvailable:z.literal(true).optional(),verificationRevision:routeFact.optional(),
  normal:bailianUsage.optional(),capped:bailianUsage.optional(),checkedAt:z.iso.datetime({offset:true}).optional()});
 export const currentBailianVerification = z.strictObject({...context,result:bailianVerification});
 export const bailianVerificationReceipt = z.strictObject({...receipt,result:bailianVerification});
@@ -313,7 +313,13 @@ const bailianProductPlanningVerification = bailianVerification.omit({capped:true
 }).refine(result=>!result.evidence||result.status==="verified");
 export const currentBailianProductPlanningVerification = z.strictObject({...context,result:bailianProductPlanningVerification});
 export const bailianProductPlanningVerificationReceipt = z.strictObject({...receipt,result:bailianProductPlanningVerification});
-const bailianVerificationInput = z.strictObject({expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/)});
+const bailianVerificationInput = z.strictObject({
+ expectedMemberId:routeFact,credentialRevision:z.string().regex(/^[1-9][0-9]{0,18}$/),
+ intent:z.union([
+  z.strictObject({action:z.literal("start")}),
+  z.strictObject({action:z.enum(["recover","continue-normal","continue-capped"]),revision:routeFact}),
+ ]),
+});
 export const sellingPointsVerificationReference = z.string().regex(/^ai\.models\.platform-bailian-verification\.[a-f0-9]{64}$/);
 export const sellingPointsVerificationVersionHeader = "X-Project-Selling-Points-Verification-Version";
 const sellingPointsQuote = z.strictObject({priceId:routeFact,priceVersion:routeFact,maximumOutputTokens:z.union([z.literal(64),z.literal(96)]),

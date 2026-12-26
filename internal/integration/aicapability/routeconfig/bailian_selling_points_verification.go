@@ -137,12 +137,12 @@ func (s *PlatformChannels) BailianSellingPointsVerification(ctx context.Context,
 	return s.sellingPointsVerificationView(ctx, connection, mode, scope, &target, generationV2)
 }
 
-func (s *PlatformChannels) VerifyBailianSellingPoints(ctx context.Context, connection, actor, mode, reference string, credentialRevision int64, generationV2 bool, authorize func(context.Context) bool) (BailianVerificationView, error) {
+func (s *PlatformChannels) VerifyBailianSellingPoints(ctx context.Context, connection, actor, mode, reference string, credentialRevision int64, generationV2 bool, intent BailianVerificationIntent, authorize func(context.Context) bool) (BailianVerificationView, error) {
 	operation, _ := d.BailianSellingPointsProbe(mode)
 	if _, ok := d.BailianVerificationReferenceScope(reference); operation == "" || !ok {
 		return BailianVerificationView{}, d.ErrInvalid
 	}
-	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, reference, generationV2, authorize, nil)
+	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, reference, generationV2, intent, authorize, nil)
 }
 
 func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, connection, mode string, scope d.Scope, target *bailianVerificationTarget, generationV2 bool) (BailianVerificationView, error) {
@@ -162,6 +162,7 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 		view = bailianVerificationView(revision)
 		if s.SharedBailianVerification != nil && sharedBailianSlot(record) != 0 && record.SharedAttempt.Pending != nil {
 			view.RecoveryAvailable = true
+			view.VerificationRevision = revision.ID
 		}
 	}
 	view.VerificationReference = scope.Capability
@@ -197,6 +198,7 @@ func (s *PlatformChannels) sellingPointsVerificationView(ctx context.Context, co
 		record != nil && sharedBailianSlot(record) == 1 && record.SharedAttempt.Pending == nil &&
 		sharedBailianTargetMatches(record, *target) {
 		view.Continuation = "normal"
+		view.VerificationRevision = revision.ID
 		view.Status = "checking"
 	}
 	if verifiedSellingPointsRevision(revision, *target, mode, operation, version) {

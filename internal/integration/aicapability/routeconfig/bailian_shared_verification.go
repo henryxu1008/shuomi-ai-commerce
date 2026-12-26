@@ -69,7 +69,7 @@ func sharedBailianTargetMatches(record *d.BailianVerification, target bailianVer
 }
 
 func (s *PlatformChannels) verifySharedBailian(ctx context.Context, connection, actor string, credentialRevision int64,
-	mode, reference string, generationV2 bool, authorize func(context.Context) bool,
+	mode, reference string, generationV2 bool, intent BailianVerificationIntent, authorize func(context.Context) bool,
 ) (BailianVerificationView, error) {
 	member, _ := ctx.Value(bailianVerificationMemberKey{}).(bailianVerificationMember)
 	shared := s.SharedBailianVerification
@@ -103,25 +103,38 @@ func (s *PlatformChannels) verifySharedBailian(ctx context.Context, connection, 
 	if err != nil && !errors.Is(err, d.ErrNotFound) {
 		return BailianVerificationView{}, err
 	}
+	if head.ID == "" && intent.Action != "start" {
+		return BailianVerificationView{}, d.ErrConflict
+	}
 	if head.ID != "" {
 		fact := head.Payload.BailianVerification
-		if fact == nil || fact.ConnectionID != connection || fact.Mode != mode ||
+		if head.Scope != scope || fact == nil || fact.ConnectionID != connection || fact.Mode != mode ||
 			fact.ProbeVersion == d.BailianSellingPointsContentFollowUpVersion && !generationV2 ||
 			operation != "" && scope != d.BailianSellingPointsVerificationScope(connection, fact.CredentialReference,
 				fact.ProbeVersion, fact.SchemaSHA256, fact.PriceID, fact.PriceVersion) {
 			return BailianVerificationView{}, d.ErrConflict
 		}
-		if sharedBailianSlot(fact) == 0 {
+		slot := sharedBailianSlot(fact)
+		// A delayed first click must never continue a peer's attempt. A stale
+		// confirmation can read the current result, even if the same slot was
+		// reopened, but cannot claim or recover a different revision.
+		if slot == 0 || head.ID != intent.Revision {
 			return read()
 		}
-		if fact.SharedAttempt.Pending != nil {
+		if intent.Action == "recover" {
+			if fact.SharedAttempt.Pending == nil {
+				return read()
+			}
 			lease := fact.SharedAttempt.Pending
-			if lease.ClaimRevision != head.ID || lease.Slot != sharedBailianSlot(fact) {
+			if lease.ClaimRevision != head.ID || lease.Slot != slot {
 				return BailianVerificationView{}, d.ErrConflict
 			}
 			if err := s.recoverSharedBailian(ctx, head, actor); err != nil {
 				return BailianVerificationView{}, err
 			}
+			return read()
+		}
+		if fact.SharedAttempt.Pending != nil || intent.Action != "continue-"+sharedBailianContinuation(slot) {
 			return read()
 		}
 	}
