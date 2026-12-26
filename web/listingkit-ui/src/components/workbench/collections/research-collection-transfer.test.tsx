@@ -387,3 +387,79 @@ it("keeps W1 and saved Amazon queries usable while the pagination fixture fails"
   fireEvent.change(select,{target:{value:id(88)}});
   expect(store.getSnapshot()?.job.id).toBe(id(88));
 });
+
+it.each([
+  ["timeout","暂时无法核对原资料"],
+  ["role","当前身份或权限已变化"],
+  ["context","当前身份或权限已变化"],
+  ["evidence","样本或依据已变化"],
+  ["job","样本或依据已变化"],
+] as const)("stops the exact handoff and explains a %s failure without keeping the requirements",async(reason,message)=>{
+  const token=approved();
+  if(reason==="timeout")f.project.mockRejectedValue(new DOMException("timed out","TimeoutError"));
+  if(reason==="role")f.inspect.mockRejectedValue(Object.assign(new Error("internal debug"),{status:403}));
+  if(reason==="context")f.authority.mockResolvedValue({user:context.user,organizations:[],selectionRequired:true});
+  if(reason==="evidence")f.inspect.mockResolvedValue({...inspection,candidates:[{...rows[0],ref:{...rows[0].ref,CatalogVersion:"4"}},rows[1]]});
+  if(reason==="job")f.job.mockResolvedValue(nextJob);
+  const renderTarget=vi.fn(()=><p>不应看到旧要求</p>);
+  render(<ResearchSelectionGate scope={scope} projectId={projectId} archived={false} token={token}>{renderTarget}</ResearchSelectionGate>);
+  const notice=await screen.findByRole("alert");
+  expect(notice).toHaveTextContent(message);
+  expect(notice).not.toHaveTextContent(/debug|水槽下收纳|最小 40 cm/);
+  expect(screen.getByRole("link",{name:"回市场调研重新确认"})).toHaveAttribute("href","/workbench/data/research/"+projectId);
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(store.getSnapshot()?.transfer).toBeUndefined();
+  expect(renderTarget).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("does not reset the new handoff on a late failure under an old token",async()=>{
+  const token=approved();
+  let fail!:(e:unknown)=>void;
+  f.job.mockImplementation(()=>new Promise((_,reject)=>{fail=reject}));
+  render(<ResearchSelectionGate scope={scope} projectId={projectId} archived={false} token={token}>{()=>null}</ResearchSelectionGate>);
+  await waitFor(()=>expect(f.job).toHaveBeenCalled());
+  await act(async()=>{store.start(scopeKey,projectId,nextJob);fail(new Error("timeout"))});
+  expect(store.getSnapshot()?.job.id).toEqual(nextJob.id);
+  expect(screen.getByRole("alert")).toHaveTextContent("交接已失效");
+});
+it("keeps the transfer unwritten when its collection cannot be rechecked",async()=>{
+  const token=approved();
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  const button=await confirmButton();
+  f.batch.mockRejectedValueOnce(new DOMException("timeout","TimeoutError"));
+  fireEvent.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法核对原资料");
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("checks the batch and original once on display and once more on confirm",async()=>{
+  const token=approved();
+  f.send.mockResolvedValue(completed);
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  const button=await confirmButton();
+  expect(f.item).toHaveBeenCalledTimes(1);
+  expect(f.batch).toHaveBeenCalledTimes(1);
+  fireEvent.click(button);
+  await waitFor(()=>expect(f.send).toHaveBeenCalledTimes(1));
+  expect(f.item).toHaveBeenCalledTimes(2);
+  expect(f.batch).toHaveBeenCalledTimes(2);
+  expect(f.inspect).toHaveBeenCalledTimes(1);
+  expect(f.authority).toHaveBeenCalledTimes(1);
+});
+it.each(["first","id","revision","publication","version","archived","batch","batch-id"] as const)("invalidates a fixed transfer on a %s mismatch without falling back to an ordinary transfer",async stage=>{
+  const token=approved();
+  if(stage==="first")f.item.mockRejectedValueOnce(Object.assign(new Error("forbidden"),{status:403}));
+  render(<ResearchCollectionTransfer scope={scope} token={token} supplyAvailable/>);
+  if(stage!=="first"){
+    const button=await confirmButton();
+    if(stage==="batch"||stage==="batch-id")f.batch.mockResolvedValue({...currentBatch,...(stage==="batch"?{revision:5}:{id:id(44)})});
+    else f.item.mockResolvedValue({item:{...originalItem,
+      ...(stage==="id"?{id:B}:stage==="revision"?{revision:88}:stage==="archived"?{archivedAt:"2026-11-06T12:00:00Z"}:
+        {source:{...originalItem.source,...(stage==="publication"?{publicationId:B}:{version:"4"})}})},product:{title:"不得采用的原件"}});
+    fireEvent.click(button);
+  }
+  expect(await screen.findByRole("alert")).toHaveTextContent(stage==="first"?"当前身份或权限已变化":"样本或依据已变化");
+  expect(store.getSnapshot()?.confirmed).toBeUndefined();
+  expect(screen.queryByText(/不得采用的原件|清除预填|整批转入/)).toBeNull();
+  expect(f.send).not.toHaveBeenCalled();
+});

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {ResearchError} from "@/lib/api/market-research";
 import {
-  blankCostBasis, blankCostDraft, costFields,
+  blankCostBasis, costFields,
   type CostBasis, type CostDraft, type CostField, type CostOutcome, type CostResult, type CostValue,
 } from "@/lib/workbench/research-cost-preview";
 
@@ -133,14 +133,15 @@ export function PreviewResult({ result }: { result: CostResult }) {
   </section>;
 }
 
-export function ResearchCostPreview({ calculate,onEdit,onSave,initialDraft,disabled=false }: {
+export function ResearchCostPreview({ calculate,onEdit,onUnavailable,onSave,draft,blocked=false,disabled=false }: {
   calculate: (draft:CostDraft,signal: AbortSignal) => Promise<CostResult>;
-  onEdit?:()=>void;
+  onEdit:(draft:CostDraft)=>void;
+  onUnavailable:(message:string)=>void;
   onSave?:(draft:CostDraft)=>Promise<void>;
-  initialDraft?:CostDraft;
+  draft:CostDraft;
+  blocked?:boolean;
   disabled?:boolean;
 }) {
-  const [draft, setDraft] = useState(initialDraft??blankCostDraft);
   const [result, setResult] = useState<CostResult>();
   const [message, setMessage] = useState("");
   const [checking, setChecking] = useState(false);
@@ -156,26 +157,24 @@ export function ResearchCostPreview({ calculate,onEdit,onSave,initialDraft,disab
   }
 
   function edit<K extends keyof CostDraft>(field: K, value: CostDraft[K]) {
-    onEdit?.();
     clearPreview();
-    setDraft(previous => ({ ...previous, [field]: value }));
+    onEdit({ ...draft, [field]: value });
   }
 
   function changeCurrency(purchaseCurrency: CostDraft["purchaseCurrency"]) {
-    onEdit?.();
     clearPreview();
     const clearProcurement = (outcome: CostOutcome): CostOutcome => ({
       ...outcome, costs: { ...outcome.costs, procurement: { kind: "value", value: "" } },
     });
-    setDraft(previous => ({
-      ...previous, purchaseCurrency, exchangeRate: "", exchangeBasis: blankCostBasis(),
-      completed: clearProcurement(previous.completed), refunded: clearProcurement(previous.refunded),
-    }));
+    onEdit({
+      ...draft, purchaseCurrency, exchangeRate: "", exchangeBasis: blankCostBasis(),
+      completed: clearProcurement(draft.completed), refunded: clearProcurement(draft.refunded),
+    });
   }
 
   async function preview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (current.current) return;
+    if (current.current || blocked || disabled) return;
     const request = new AbortController();
     current.current = request;
     setResult(undefined);
@@ -193,8 +192,7 @@ export function ResearchCostPreview({ calculate,onEdit,onSave,initialDraft,disab
       }
       const transient=error instanceof ResearchError&&(["DEPENDENCY_UNAVAILABLE","DEADLINE_EXCEEDED"].includes(error.code)||error.code==="INVALID_UPSTREAM_RESPONSE"&&!!error.status&&error.status>=500);
       if(error instanceof ResearchError&&!transient||error instanceof Error&&["REVISION_CONFLICT","FORBIDDEN","NOT_FOUND","PROJECT_ARCHIVED"].includes(error.message)){
-        setDraft(blankCostDraft());
-        setMessage("原商品资料已变化或暂不可读，请刷新商品资料后重新填写。");
+        onUnavailable("原商品资料已变化或暂不可读，请刷新商品资料后重新填写。");
       }else setMessage("暂时无法核对原商品资料。已保留输入，请重新查看试算。");
     } finally {
       if (current.current === request) {
@@ -254,8 +252,8 @@ export function ResearchCostPreview({ calculate,onEdit,onSave,initialDraft,disab
       {draft.refundRate && !refundIsZero && <OutcomeFields label="全额退款" value={draft.refunded} purchaseCurrency={draft.purchaseCurrency}
         onChange={value => edit("refunded", value)} />}
     </>}
-    <div className="flex flex-wrap gap-2"><Button type="submit" variant="secondary" disabled={checking}>{checking ? "正在核对商品资料…" : "查看参考试算"}</Button>
-    {onSave&&<Button type="button" disabled={checking||!result} onClick={async()=>{setChecking(true);try{await onSave(draft)}finally{setChecking(false)}}}>保存本次评估</Button>}</div>
+    <div className="flex flex-wrap gap-2"><Button type="submit" variant="secondary" disabled={checking||blocked}>{checking ? "正在核对商品资料…" : "查看参考试算"}</Button>
+    {onSave&&<Button type="button" disabled={checking||blocked||!result} onClick={async()=>{setChecking(true);try{await onSave(draft)}finally{setChecking(false)}}}>保存本次评估</Button>}</div>
     </fieldset>
     {message && <p role="alert">{message}</p>}
     {result && <PreviewResult result={result} />}
