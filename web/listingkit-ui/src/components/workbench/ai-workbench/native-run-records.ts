@@ -3,6 +3,7 @@ export {nativeRunDestination} from "@/lib/agent-run-destination";
 import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
 import {recentRunsSchema,type CatalogEntry} from "@/lib/contracts/agent-configuration";
 import {imageSetRecentSchema} from "@/lib/contracts/product-image-set";
+import {formatMicropoints,sumMicropoints} from "@/lib/contracts/ai-points";
 import {artworkRecentSchema} from "@/lib/contracts/pod-artwork";
 import {selectionRecentSchema} from "@/lib/contracts/product-selection";
 import {diagnosisRecentSchema} from "@/lib/contracts/shop-diagnosis";
@@ -11,10 +12,10 @@ export function canDiscoverNativeRuns(permissions:readonly string[]){
  return permissions.includes("workbench.agent.use") && (permissions.includes("workbench.agent.read")||permissions.includes("workbench.agent.configure"));
 }
 export type NativeRunRecord={
- key:string;runId:string;agentId:string;title:string;caption:string;summary:string;label:string;state?:string;
+ key:string;runId:string;agentId:string;title:string;caption:string;summary:string;outcome?:string;label:string;state?:string;
  contextKind:string;contextId:string;requestKey?:string;productKey?:string;targetPlatform:string;at:string;
 };
-export type NativeRunPage={items:NativeRunRecord[];nextCursor:string};
+export type NativeRunPage={items:NativeRunRecord[];nextCursor:string;unavailableCount?:number};
 const contexts:Record<string,string>={own_product:"自有商品",acquisition:"源商品",collection:"商品集合",supply:"供应链商品","pod-artwork-v1":"POD 图案","product-selection-v1":"选品范围","shop-operations-diagnosis-v1":"经营诊断范围","listing-target-record":"上架资料"};
 const platforms:Record<string,string>={product:"通用商品",business:"业务范围",sds:"SDS"};
 
@@ -33,9 +34,25 @@ const imagePhases:Record<string,{label:string;state?:string}>={
  awaiting_final_approval:{label:"待审核结果",state:"WAITING_CONFIRMATION"},completed:{label:"图片运行已完成",state:"COMPLETED"},
  blocked:{label:"运行受阻",state:"ERROR"},failed:{label:"运行失败",state:"ERROR"},cancelled:{label:"已取消"},
 };
+// Recovery receipts can cover only some slots. Keep them separate from the workflow phase.
+function imageOutcome(run:ImageRun){
+ if("releaseSummary" in run&&run.releaseSummary)return `未生成，已释放 ${formatMicropoints(run.releaseSummary.releasedPoints)} 点`;
+ if(!("outputRecoverySummary" in run)||!run.outputRecoverySummary)return;
+ const {slots,settledPoints,releasedSlots=[]}=run.outputRecoverySummary;
+ const parts:string[]=[];
+ if(slots.length){
+  const unavailable=slots.filter(slot=>slot.unavailable).length;
+  parts.push(`已生成 ${slots.length} 张，已结算 ${formatMicropoints(settledPoints)} 点`+(unavailable?`，其中 ${unavailable} 张原结果不可用`:""));
+ }
+ if(releasedSlots.length){
+  const released=sumMicropoints(releasedSlots.map(slot=>slot.points));
+  parts.push(`${releasedSlots.length} 张未生成，已释放 ${formatMicropoints(released)} 点`);
+ }
+ return parts.join(" · ");
+}
 function imageRecord(entry:CatalogEntry,run:ImageRun):NativeRunRecord{
  const phase=imagePhases[run.status]??{label:"状态未知"};
- return {key:`${entry.agent.agentId}:${run.runId}`,runId:run.runId,agentId:entry.agent.agentId,title:entry.name,caption:contexts[run.contextKind]??"原业务上下文",summary:phase.label,...phase,contextKind:run.contextKind,contextId:run.contextId,targetPlatform:run.targetPlatform,at:run.createdAt};
+ return {key:`${entry.agent.agentId}:${run.runId}`,runId:run.runId,agentId:entry.agent.agentId,title:entry.name,caption:contexts[run.contextKind]??"原业务上下文",summary:phase.label,outcome:imageOutcome(run),...phase,contextKind:run.contextKind,contextId:run.contextId,targetPlatform:run.targetPlatform,at:run.createdAt};
 }
 export async function readNativeRunPage(scope:ConfigurationScope,entry:CatalogEntry,cursor:string,signal:AbortSignal,read:typeof configurationRequest=configurationRequest):Promise<NativeRunPage>{
  const path=`${entry.agent.agentId}/recent-runs?pageSize=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`;

@@ -56,7 +56,14 @@ export async function collectTaskSummary(request:Request,token:string,userId:str
   if(enabled.native&&unscoped){
    const entries=await walk(async cursor=>{const page=await config(null,`market?pageSize=100${cursor?`&cursor=${encodeURIComponent(cursor)}`:""}`,catalogPageSchema);return {items:page.items,next:page.nextCursor}});
    const readable=Array.from(new Map(entries.filter(e=>e.canReadRuns&&e.parameterSchema!=="market-research-config-v1").map(e=>[e.agent.agentId,e])).values());
-   for(let i=0;i<readable.length;i+=4){const batch=await Promise.all(readable.slice(i,i+4).map(entry=>walk(async cursor=>{const page=await readNativeRunPage({userId,organizationId:org},entry,cursor,request.signal,config);return {items:page.items,next:page.nextCursor}})));runs.push(...batch.flat())}
+   for(let i=0;i<readable.length;i+=4){
+    const batch=await Promise.all(readable.slice(i,i+4).map(entry=>walk(async cursor=>{
+     const page=await readNativeRunPage({userId,organizationId:org},entry,cursor,request.signal,config);
+     if(page.unavailableCount)throw Error("native task coverage incomplete");
+     return {items:page.items,next:page.nextCursor};
+    })));
+    runs.push(...batch.flat());
+   }
   }
   const summary=summarizeTaskRecords(tasks,reviews.filter(review=>reviewInScope(review,kind)),runs);
   if(signature(before)!==signature(await context()))return failed("changed");

@@ -34,6 +34,7 @@ type Row = Selection & {
   title: string;
   caption: string;
   summary: string;
+  outcome?: string;
   projectName?: string;
   storeName?: string;
   createdAt?: string;
@@ -129,7 +130,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     action:taskPrimaryAction(item, {available:productReviewAvailable && !accessError,writable:canWriteReview}),
   }));
   // Correlation only removes a proposal when its task is actually in this visible page.
-  const matchesSearch = (row: Row) => `${row.title} ${row.caption} ${row.summary}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
+  const matchesSearch = (row: Row) => `${row.title} ${row.caption} ${row.summary} ${row.outcome??""}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const visibleTaskRows = taskRows.filter(matchesSearch);
   const linked = new Set(page.filter(item => visibleTaskRows.some(row => row.id === item.id)).map(item => item.reviewId).filter(Boolean));
   const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => reviewInScope(item,filterKind) && !linked.has(item.proposal_id)).map(item => ({
@@ -138,7 +139,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     state:"WAITING_CONFIRMATION",available:true,action:reviewPrimaryAction(item.state,canWriteReview),
   }));
   const linkedRuns=new Set(page.map(taskRunKey).filter(Boolean));
-  const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,label:item.label,state:item.state,available:true,action:"查看运行记录"}));
+  const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,outcome:item.outcome,label:item.label,state:item.state,available:true,action:"查看运行记录"}));
   const rows = [...visibleTaskRows, ...(projectView ? [] : [...reviewRows.filter(matchesSearch), ...nativeRows.filter(matchesSearch)])];
   rows.sort((a,b) => Number(b.state === "WAITING_CONFIRMATION") - Number(a.state === "WAITING_CONFIRMATION"));
   const searching = filterReady && !incomplete && tasksAvailable && projectView !== "waiting" && (mode !== "all" || pausedOnly || projectView === "stopped") && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
@@ -258,7 +259,8 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
             <thead><tr>{["任务名称","关联项目","关联范围","创建时间","执行状态","操作"].map(label=><th scope="col" key={label}>{label}</th>)}</tr></thead>
             <tbody>{rows.map(row=><tr key={row.kind+row.id}>
               <td><strong>{row.title}</strong><small className={records.muted}>{rowKindLabel[row.kind]}</small>
-                {row.summary && <small className={records.muted}>{row.summary}</small>}</td>
+                {row.summary && <small className={records.muted}>{row.summary}</small>}
+                {row.outcome && <small className={records.muted}>{row.outcome}</small>}</td>
               <td>{row.projectName ?? "—"}</td>
               <td>{row.storeName ?? (row.projectName ? "项目" : row.caption)}</td>
               <td>{row.createdAt?<time dateTime={row.createdAt}>{dateAndTime.format(new Date(row.createdAt))}</time>:"—"}</td>
