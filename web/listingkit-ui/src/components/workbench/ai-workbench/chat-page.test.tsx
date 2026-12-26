@@ -3167,14 +3167,20 @@ it.each([
   fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
   const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
   const requirement = "先整理美国市场杯子选品阶段";
+  const read = Promise.withResolvers<void>();
+  const generate = Promise.withResolvers<void>();
   stageProjectPlanGeneration({ userId: "user-a", organizationId: "org-a" }, "member-a", conversationId, operationId, requirement);
   fixture.request.mockImplementation(async ({ route }) => {
     switch (route) {
       case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
       case "project-plan-list": return { plans: [], next: "" };
       case "project-plan-readiness": return { available: true };
-      case "project-plan-read": throw new AIWorkbenchError("NOT_FOUND");
-      case "project-plan-generate": return { id: operationId, requirement, state: terminalState };
+      case "project-plan-read":
+        await read.promise;
+        throw new AIWorkbenchError("NOT_FOUND");
+      case "project-plan-generate":
+        await generate.promise;
+        return { id: operationId, requirement, state: terminalState };
       default: throw new Error("unexpected request " + route);
     }
   });
@@ -3183,18 +3189,66 @@ it.each([
   await waitFor(() => expect(retry).toBeEnabled());
   expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveValue(requirement);
   expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "核对原生成请求" }));
+  const check = screen.getByRole("button", { name: "核对原生成请求" });
+  fireEvent.click(check);
+  expect(check).toBeDisabled();
+  expect(retry).toBeDisabled();
+  expect(screen.getByText("正在核对原生成请求…")).toHaveAttribute("role", "status");
+  expect(screen.queryByText("正在生成项目计划…")).toBeNull();
+  fireEvent.click(retry);
+  await act(async () => read.resolve());
   await screen.findByText("还没有找到这次生成记录。可以用原需求重试。");
   expect(fixture.request).toHaveBeenCalledWith(expect.objectContaining({
     route: "project-plan-read", method: "GET", path: `chat/conversations/${conversationId}/project-plans/${operationId}`,
   }));
   expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
   fireEvent.click(retry);
+  expect(check).toBeDisabled();
+  expect(retry).toBeDisabled();
+  expect(screen.getByText("正在生成项目计划…")).toHaveAttribute("role", "status");
+  expect(screen.queryByText("正在核对原生成请求…")).toBeNull();
+  fireEvent.click(check);
+  expect(fixture.request.mock.calls.filter(([call]) => call.route === "project-plan-read")).toHaveLength(1);
+  await act(async () => generate.resolve());
   await screen.findByText(message);
   expect(screen.getByRole("textbox", { name: "项目需求" })).toBeEnabled();
   expect(fixture.request.mock.calls.filter(([call]) => call.method === "POST").map(([call]) => call)).toEqual([
     expect.objectContaining({ route: "project-plan-generate", key: operationId, body: { requirement } }),
   ]);
+});
+
+it("drops a late project plan check after losing management rights and preserves read-only recovery", async () => {
+  fixture.context.aiWorkbenchExecutionKind = "product.content.localize";
+  fixture.context.projectCenterAvailable = true;
+  fixture.context.permissions = [...fixture.context.permissions, "workbench.project.read", "workbench.project.manage"];
+  const fixed = { ...conversation, businessScope: { version: "workbench-scope-v1", kind: "general" } };
+  const requirement = "安排商品资料核对阶段";
+  const read = Promise.withResolvers<void>();
+  stageProjectPlanGeneration({ userId: "user-a", organizationId: "org-a" }, "member-a", conversationId, operationId, requirement);
+  fixture.request.mockImplementation(async ({ route }) => {
+    switch (route) {
+      case "conversation-read": return { conversation: fixed, messages: [], proposals: [], before: "" };
+      case "project-plan-list": return { plans: [], next: "" };
+      case "project-plan-readiness": return { available: true };
+      case "project-plan-read":
+        await read.promise;
+        return { id: operationId, requirement, state: "NOT_SENT" };
+      default: throw new Error("unexpected request " + route);
+    }
+  });
+  const page = render(tree());
+  fireEvent.click(await screen.findByRole("button", { name: "核对原生成请求" }));
+  const check = fixture.request.mock.calls.find(([call]) => call.route === "project-plan-read")![0];
+  fixture.context.permissions = fixture.context.permissions.filter(value => value !== "workbench.project.manage");
+  page.rerender(tree());
+  expect(check.signal.aborted).toBe(true);
+  await act(async () => read.resolve());
+  expect(await screen.findByRole("button", { name: "核对原生成请求" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "重试原生成请求" })).toBeNull();
+  expect(screen.queryByText("正在核对原生成请求…")).toBeNull();
+  expect(screen.queryByText("这次需求未发送，可以修改后重新生成。")).toBeNull();
+  expect(screen.getByRole("textbox", { name: "项目需求" })).toHaveValue(requirement);
+  expect(fixture.request.mock.calls.every(([call]) => call.method !== "POST")).toBe(true);
 });
 
 it("uses only the approved Qwen request after a click and recovers it after withdrawal", async () => {
