@@ -2429,6 +2429,13 @@ it("offers recent project turns after a proven rejection and recovers the exact 
   expect(fixture.request.mock.calls.find(([r])=>r.route==="message-receipt")?.[0]).toMatchObject({key:explicit.key,body:explicit.body});
   expect(screen.getByText(/原请求选择使用.*项目.*最近完整对话/)).toBeVisible();
   expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
+  const resume = await screen.findByRole("button", {name:"继续处理原消息"});
+  expect(screen.getByText(/继续处理可能首次调用模型并产生费用/)).toBeVisible();
+  expect(sent()).toHaveLength(3);
+  fireEvent.click(resume);
+  await waitFor(() => expect(sent()).toHaveLength(4));
+  expect(sent()[3][0]).toMatchObject({key:explicit.key,body:explicit.body});
+  await waitFor(()=>expect(screen.queryByRole("button",{name:"继续处理原消息"})).toBeNull());
 });
 
 it("sends the authorized short description trial only after explicitly choosing it", async () => {
@@ -3321,9 +3328,10 @@ it("confirms the offered product history without losing the edited requirement o
   expect(fixture.request.mock.calls.find(([r])=>r.route==="message-receipt")?.[0]).toMatchObject({key:sent()[1][0].key,body:sent()[1][0].body});
   expect(screen.getByText(/第 3 至 4 条消息/)).toBeVisible();
   expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
+  expect(screen.queryByRole("button",{name:"继续处理原消息"})).toBeNull();
 });
 
-it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","denied","changed","recheck","member","replaced"])("checks the exact personal text skill without resending (%s)",async scenario=>{
+it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","denied","changed","recheck","member","replaced","ready-denied","ready-changed"])("checks the exact personal text skill without resending (%s)",async scenario=>{
   const key=crypto.randomUUID(),owner={userId:"user-a",organizationId:"org-a"};
   const body={content:"按规则润色",textSkill:{id:operationId,version:3,digest:"c".repeat(64)}};
   const storage="ai-workbench:pending-message-v2:"+JSON.stringify([owner.userId,owner.organizationId,conversationId]);
@@ -3338,6 +3346,7 @@ it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","d
         return {state:"COMPLETE"};
       }
       if (++checks > 1) throw new AIWorkbenchError("FORBIDDEN",false);
+      if (scenario.startsWith("ready-")) return {state:"READY_TO_DISPATCH"};
       if(scenario==="failure"||scenario==="denied")throw new AIWorkbenchError(scenario==="denied"?"FORBIDDEN":"NOT_FOUND");
       return {state:["missing","changed","recheck","member"].includes(scenario)?null:scenario};
     }
@@ -3347,6 +3356,7 @@ it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","d
   const view=render(tree());
   const check=await screen.findByRole("button",{name:"核对原消息"});
   await waitFor(()=>expect(check).toBeEnabled());
+  expect(screen.queryByRole("button",{name:"继续处理原消息"})).toBeNull();
   fireEvent.click(check);
   const writes=()=>fixture.request.mock.calls.filter(([r])=>r.route==="message");
   await waitFor(()=>expect(fixture.request.mock.calls.some(([r])=>r.route==="message-receipt")).toBe(true));
@@ -3377,6 +3387,27 @@ it.each(["missing","READY_TO_DISPATCH","PLANNER_UNKNOWN","COMPLETE","failure","d
     expect(writes()).toHaveLength(0);
     expect(JSON.parse(sessionStorage.getItem(storage)!)).toMatchObject({key,body});
   }
+  if(scenario==="READY_TO_DISPATCH"||scenario.startsWith("ready-")){
+    const resume=await screen.findByRole("button",{name:"继续处理原消息"});
+    expect(screen.getByText(/继续处理可能首次调用模型并产生费用/)).toBeVisible();
+    expect(screen.queryByRole("button",{name:"重新提交原消息"})).toBeNull();
+    expect(writes()).toHaveLength(0);
+    if(scenario==="ready-denied"){
+      fireEvent.click(check);
+      await screen.findByText(/暂时无法核对原消息/);
+      expect(writes()).toHaveLength(0);
+    }else if(scenario==="ready-changed"){
+      sessionStorage.setItem(storage,replacement);
+      fireEvent.click(resume);
+      await screen.findByText(/原请求记录已变化/);
+      expect(writes()).toHaveLength(0);
+    }else{
+      fireEvent.click(resume);
+      await waitFor(()=>expect(writes()).toHaveLength(1));
+      expect(writes()[0][0]).toMatchObject({key,body});
+    }
+  }
+  expect(screen.queryByRole("button",{name:"继续处理原消息"})).toBeNull();
   if(scenario==="missing"||scenario==="changed"){
     const retry=await screen.findByRole("button",{name:"重新提交原消息"});
     if(scenario==="changed")sessionStorage.setItem(storage,replacement);

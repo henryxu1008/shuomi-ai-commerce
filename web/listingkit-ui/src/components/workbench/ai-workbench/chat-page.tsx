@@ -1399,11 +1399,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const pendingPlain = Boolean(pendingMessage && "plainReply" in pendingMessage.body);
   const [plainReceiptMissing, setPlainReceiptMissing] = useState<string>();
   const awaitingReceipt = pendingMessage && requiresMessageReceipt(pendingMessage.body);
-  const [messageReceiptMissing, setMessageReceiptMissing] = useState<PendingMessage>();
+  const [checkedMessage, setCheckedMessage] = useState<{request: PendingMessage; action: "retry" | "continue"}>();
   const canCheckMessage = canUse && !!execution.effectiveMemberId && !execution.isSwitching && !execution.error &&
     !newest?.scopeUnavailable && !current?.Archived && !detail.isError && !messageRecoveryError &&
     (!pendingMessage?.receiptMember || pendingMessage.receiptMember === execution.effectiveMemberId);
-  const canRetryMessage = awaitingReceipt && canCheckMessage && !detail.isFetching && messageReceiptMissing === pendingMessage;
+  const canRetryMessage = awaitingReceipt && canCheckMessage && !detail.isFetching && checkedMessage?.request === pendingMessage;
+  const continueMessage = canRetryMessage && checkedMessage?.action === "continue";
   const plainAvailable = canUse && !retainedCommercePreferred && newest?.plainReplyAvailable === true && current?.businessScope?.kind === "general" &&
     !current.Archived && !current.businessScope.trialQuoteOnly && !verificationConfirmationOnly;
   const goalOffer=canUse&&!current?.Archived&&!verificationConfirmationOnly?newest?.commerceGoalOffer:undefined;
@@ -1643,7 +1644,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     setRecentHistoryAvailable(false);
     setProductHistoryPreview(undefined);
     setPending(true); setError("");
-    setMessageReceiptMissing(undefined);
+    setCheckedMessage(undefined);
     const verifyRecord = () => {
       if (!requiresMessageReceipt(saved.body)) return true;
       try {
@@ -1661,8 +1662,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
         setPendingMessage(saved);
       }
     } catch { setPending(false);setDraftSaveError("无法保存消息恢复记录，请检查浏览器存储后重试。");return; }
-    // A missing receipt does not prove the first request never arrived.
-    // Only a separate explicit retry may submit the same key and body.
+    // Neither a missing receipt nor a ready command proves the model has
+    // not run. Only an explicit action can submit the original key and body.
     const readOriginalPlain = pendingPlain && !retryOriginalMessage;
     const readReceipt = awaitingReceipt && !retryOriginalMessage;
     if (pendingPlain) setPlainReceiptMissing(undefined);
@@ -1676,10 +1677,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
           ? await replyPreview.send(scope,id,saved.key,saved.body.content,controller)
         : useChatTurn ? await requestAIWorkbench({route:"chat-turn-submit",method:"POST",path:`chat/conversations/${id}/turns`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : intentRoute ? await requestAIWorkbench({route:"store-route",method:"POST",path:`chat/conversations/${id}/intent`,scope,key:saved.key,signal:controller.signal,body:saved.body}) : await requestAIWorkbench({ route: "message", method: "POST", path: `chat/conversations/${id}/messages`, scope, key: saved.key, signal: controller.signal, body: saved.body });
       if (controller.signal.aborted || !verifyRecord()) return;
-      if ("receiptOnly" in result && result.state === null && originalMessage) {
-        setMessageReceiptMissing(originalMessage);
-        setError("暂未查到原消息回执。原请求仍可能被受理，重新提交可能调用模型并产生费用。");
-        return;
+      if ("receiptOnly" in result && originalMessage) {
+        if (result.state === null) {
+          setCheckedMessage({request: originalMessage, action: "retry"});
+          setError("暂未查到原消息回执。原请求仍可能被受理，重新提交可能调用模型并产生费用。");
+          return;
+        }
+        if (result.state === "READY_TO_DISPATCH") setCheckedMessage({request: originalMessage, action: "continue"});
       }
       if ("scopeUnavailable" in result && result.scopeUnavailable) { setError("工作范围暂不可读。请核对当前权限。"); await detail.refetch(); return; }
       if(plain && (!("plainReply" in result) || !("plainReply" in saved.body) || result.plainReply!==saved.body.plainReply || !result.userMessageId ||
@@ -2102,11 +2106,12 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const plannedIntake=!scopedRevision&&plannedContentAvailable&&intakeCopy&&
     !showDirectContentAction&&!pendingMessage&&!productHistoryOffer&&!offerRecentHistory&&!skillAuthoringSelected&&!usingTextSkill;
   const messageReceiptSummary = awaitingReceipt && pendingMessage &&
-    <p style={{overflowWrap:"anywhere"}}>{messageReceiptScope(pendingMessage.body)}核对只查看原消息状态，不会重新发送。</p>;
+    <p style={{overflowWrap:"anywhere"}}>{messageReceiptScope(pendingMessage.body)}核对只查看原消息状态，不会重新发送。
+      {continueMessage && "原消息已受理，结果尚未确认。继续处理可能首次调用模型并产生费用。"}</p>;
   const simpleSend=!plannedIntake&&docked&&!pending&&!pendingMessage&&!conversationImages.pending&&!productHistoryOffer&&!offerRecentHistory;
   const baseMessageSend=<Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={messageSendDisabled || requiresPlanning} onClick={() => void send(false, offerRecentHistory, productHistoryOffer)}>{pending ? "处理中…" : pendingPlain || pendingRecentHistory ? "核对原消息" : pendingMessage ? "重试同一消息" : productHistoryOffer ? "确认使用这段对话" : offerRecentHistory ? "用最近对话继续" : projectTask ? "生成方案" : plannedIntake ? "生成文案方案" : simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>;
   const retryOriginalMessage=(canRetryOriginalPlain || canRetryMessage)&&<Button type="button" variant="outline" disabled={messageSendDisabled}
-          onClick={() => void send(false, false, undefined, false, true)}>重新提交原消息</Button>;
+          onClick={() => void send(false, false, undefined, false, true)}>{continueMessage ? "继续处理原消息" : "重新提交原消息"}</Button>;
   const scopeKind=current?.businessScope?.kind;
   const ordinaryView=(plainAvailable||goalOffer||goalUnavailable||(generalCompose||retainedCommercePreferred)&&current?.businessScope?.kind==="general"||pendingPlain||retainedOrdinaryDraft)&&!projectTask&&!subject&&!operationId&&!usingTextSkill;
   const scopedContextLabel=scopeKind==="project"?"项目工作范围":scopeKind==="store"?"店铺工作范围":null;
