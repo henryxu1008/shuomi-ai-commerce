@@ -1581,6 +1581,22 @@ it("warns about reload and keeps an in-page check when the authentication time i
   expect(lookups).toEqual([writes[0]]);
 });
 
+it("finishes clearing a definitively rejected create before the next page can enter",async()=>{
+  const {state,writes,page,submit}=templateSaveFixture();
+  state.status=403;
+  const released:string[]=[];
+  Object.defineProperty(navigator,"locks",{configurable:true,value:{
+    async request(name:string, _options:LockOptions, run:(lock:{name:string})=>Promise<void>){
+      try {await run({name});} finally {released.push(JSON.stringify(localStorage));}
+    },
+  }});
+  render(page());
+  await submit();
+  await waitFor(()=>expect(released).toHaveLength(1));
+  expect(writes).toHaveLength(1);
+  expect(released[0]).not.toContain(writes[0].key);
+});
+
 it("unlocks a rejected first template save and does not retain its key",async()=>{
   const {state,writes,page,submit}=templateSaveFixture();
   state.status=412;

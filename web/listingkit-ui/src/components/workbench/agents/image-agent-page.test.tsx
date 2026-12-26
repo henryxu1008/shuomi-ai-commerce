@@ -126,22 +126,27 @@ it("restores an aborted template request only in its original scope and preserve
   await waitFor(()=>expect([...configurationContext.guards].every(guard=>guard())).toBe(true));
 });
 
-it("excludes the second image creation when both tabs would observe the same empty slot", async()=>{
+it.each([
+  ["新建图片模板","新建图片模板"],["新建图片模板","编辑"],["编辑","新建图片模板"],
+  ["归档","新建图片模板"],["设为默认 v1","新建图片模板"],
+])("protects the shared image slot when %s races %s", async(firstAction,secondAction)=>{
   const writes:string[]=[];
   vi.stubGlobal("fetch",vi.fn(async(url:unknown,init?:RequestInit)=>{
-    if(init?.method==="POST"){
+    if(init?.method==="POST"||init?.method==="PUT"){
       writes.push(new Headers(init.headers).get("Idempotency-Key")!);
       throw Error("lost response");
     }
-    return Response.json(String(url).includes("/templates")?{items:[],nextCursor:""}:detail);
+    return Response.json(String(url).includes("/templates")?{items:[template],nextCursor:""}:detail);
   }));
-  async function draft(){
+  async function draft(action:string){
     const page=within(render(imagePage()).container);
-    fireEvent.click(await page.findByRole("button",{name:"新建图片模板"}));
+    const button=await page.findByRole("button",{name:action});
+    if(action!=="新建图片模板" && action!=="编辑")return button;
+    fireEvent.click(button);
     fireEvent.change(page.getByLabelText("模板名称"),{target:{value:"原图展示"}});
     return page.getByRole("button",{name:"保存图片模板"});
   }
-  const first=await draft(),second=await draft();
+  const first=await draft(firstAction),second=await draft(secondAction);
   const read=Storage.prototype.getItem;
   let competing=true;
   vi.spyOn(Storage.prototype,"getItem").mockImplementation(function(this:Storage,key){

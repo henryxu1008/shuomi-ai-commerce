@@ -290,10 +290,7 @@ function ScopedPage({
       setMessage("操作已保存，正在读取当前状态。");
       setNonce((n) => n + 1);
     };
-    try {
-      if (template && original.method === "POST") await withTemplateLock(`${templateReceiptSlot}:${original.path}`, controller.signal, perform);
-      else await perform();
-    } catch (error) {
+    const onFailure = (error: unknown) => {
       if (!active.current) return;
       setFailure(template && !dispatched && !(error instanceof ConfigurationError)
         ? new ConfigurationError("TEMPLATE_SESSION_UNVERIFIED") : error);
@@ -323,6 +320,14 @@ function ScopedPage({
       } else if (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN") {
         setIntent(null);
       }
+    };
+    try {
+      if (template && original.method === "POST") {
+        // Release the slot only after a definitive rejection has removed its key.
+        await withTemplateLock(`${templateReceiptSlot}:${original.path}`, controller.signal, () => perform().catch(onFailure));
+      } else await perform();
+    } catch (error) {
+      onFailure(error);
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);

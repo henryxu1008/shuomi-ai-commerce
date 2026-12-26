@@ -150,10 +150,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
       setDisable(false); setChosen(null);
       setMessage("操作已保存，正在读取当前企业配置。"); setNonce(value => value + 1);
     };
-    try {
-      if (command.operation === "create-template") await withTemplateLock(pending.storageKey, controller.signal, perform);
-      else await perform();
-    } catch (error) {
+    const onFailure = (error: unknown) => {
       if (!active.current) return;
       setFailure(error);
       const stale = !lookup && command.operation !== "create-template" && isConfigurationRevisionMismatch(error);
@@ -168,6 +165,13 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
           setNonce(value => value + 1);
         }
       }
+    };
+    // Every configuration writer shares this slot, including error cleanup.
+    // An unrelated save must not overwrite an in-flight creation receipt.
+    try {
+      await withTemplateLock(pending.storageKey, controller.signal, () => perform().catch(onFailure));
+    } catch (error) {
+      if (active.current) setFailure(error);
     } finally {
       flight.current = false;
       if (active.current) setBusy(false);
