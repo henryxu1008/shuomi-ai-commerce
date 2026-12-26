@@ -1,11 +1,13 @@
 import {beforeEach,afterEach,describe,it,expect,vi} from "vitest";
 import {act,render,screen,waitFor,cleanup,fireEvent,within} from "@testing-library/react";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
+import {QueryProvider} from "@/components/providers/query-provider";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import type {ArtworkRun} from "@/lib/contracts/pod-artwork";
 import type {CatalogEntry} from "@/lib/contracts/agent-configuration";
 const guard=vi.hoisted(()=>vi.fn(()=>()=>{}));
-vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({registerOrganizationSwitchGuard:guard})}));
+const authority=vi.hoisted(()=>({effectiveMemberId:"member-a",roles:["listingkit_operator"],permissions:[] as string[]}));
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({...authority,registerOrganizationSwitchGuard:guard})}));
 const id="00000000-0000-4000-8000-000000000001",template="00000000-0000-4000-8000-000000000002",runId="00000000-0000-4000-8000-000000000003",itemId="00000000-0000-4000-8000-000000000004";
 const scope={userId:"actor",organizationId:"org"};
 const entry:CatalogEntry={agent:{agentId:"pod.design.agent",activation:"ENABLED",revision:"1",activationEpoch:"1",defaultTemplate:{templateId:template,revision:"1"},updatedAt:"2026-10-14T00:00:00Z"},name:"POD设计智能体",description:"原创图案",definitionVersion:"v1.0.0",parameterSchema:"pod-artwork-config-v1",canConfigure:true,canUse:true,canReadRuns:true,capabilities:[]};
@@ -13,6 +15,8 @@ let current:ArtworkRun;let post=vi.fn<(path:string,body:unknown,headers?:Headers
 beforeEach(()=>{localStorage.clear();post=vi.fn<(path:string,body:unknown,headers?:HeadersInit)=>void>();current={runId,requestKey:id,contextId:id,theme:"森林狐狸",requirements:"水彩风格",status:"awaiting_plan_approval",planRevision:1,planDigest:"a".repeat(64),quoteDigest:"b".repeat(64),unitVersion:"ai-micropoint-v1",points:"12000000",settledPoints:"0",candidates:[],resultDigest:"",confirmationActionId:"",generationAdmitted:false,generationAllowed:true,saveAvailable:false,saved:null,mode:"default",modeRevision:"0",template:{templateId:template,revision:"1"},block:null,pendingCommand:null,recoverableEffects:[]};
 vi.stubGlobal("fetch",vi.fn(async(url,init)=>{const path=String(url);if(path.endsWith("/model-options"))return Response.json({defaultAvailable:true,options:[]});if(path.includes("execution-modes"))return Response.json({subject:{kind:"registered_agent",id:"pod.design.agent"},definition:{id:"pod.design.agent",version:"v1.0.0"},mode:"default",revision:"0",policyVersion:"agent-execution-policy-v1",canConfigure:true,updatedAt:"2026-10-14T00:00:00Z",updatedBy:""});if(path.includes("recent-runs"))return Response.json({items:[],nextCursor:""});if(init?.method==="POST"){post(path,JSON.parse(init.body),init.headers);if(path.endsWith("start")){const b=JSON.parse(init.body);current.contextId=b.contextId;current.theme=b.theme;current.requirements=b.requirements;current.template=b.template??current.template;current.requestKey=new Headers(init.headers).get("Idempotency-Key")!;current.status="awaiting_final_approval";current.confirmationActionId=new Headers(init.headers).get("Idempotency-Key")!;current.generationAdmitted=true;current.candidates=[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}];current.resultDigest="d".repeat(64);current.saveAvailable=true}if(path.endsWith("save")){current.status="completed";current.saveAvailable=false;current.saved={operationId:id,batchId:id,itemId,productKey:"product",publicationId:id,sourceVersion:"1",artifactHash:"c".repeat(64)}}}return Response.json(structuredClone(current))}));});
 beforeEach(()=>{
+ authority.effectiveMemberId="member-a";
+ authority.permissions=["workbench.agent.use","listingkit.image_agent.read","listingkit.image_agent.write"];
  const held=new Set<string>();
  const request=vi.fn(async(name:string,_options:LockOptions,action:LockGrantedCallback<unknown>)=>{
   if(held.has(name))return action(null);
@@ -431,6 +435,106 @@ it.each(["resume","save","recover","cancel"])("never targets another run or a ch
  fireEvent.click(screen.getByRole("button",{name:"核实原操作"}));
  await waitFor(()=>expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled());
  expect(localStorage.getItem(pendingKey)).toBe(JSON.stringify(original));
+ expect(post).not.toHaveBeenCalled();
+});
+
+function artworkPage(value=entry){
+ // AgentPage remounts the detail on an authority change. The actual QueryProvider survives.
+ return <QueryProvider><PODArtworkFlow key={JSON.stringify(authority)} scope={scope} entry={value} templates={[]} nonce={0}/></QueryProvider>;
+}
+
+function retainedCandidate(){
+ localStorage.setItem(pointer,runId);
+ Object.assign(current,{status:"awaiting_final_approval",generationAdmitted:true,saveAvailable:true,resultDigest:"d".repeat(64),
+  candidates:[{assetId:"artwork-asset",url:"https://cdn.example/artwork.png",width:1024,height:1024,hash:"c".repeat(64)}]});
+}
+
+it.each(["read","member"])("withdraws artwork, stops reads and retains the pointer on loss of %s",async lost=>{
+ retainedCandidate();
+ const view=render(artworkPage());
+ await screen.findByRole("img",{name:current.theme});
+ if(lost==="read")authority.permissions=[];
+ else authority.effectiveMemberId="";
+ vi.mocked(fetch).mockClear();
+ view.rerender(artworkPage({...entry,canUse:false,canReadRuns:false}));
+ expect(screen.queryByRole("img")).toBeNull();
+ expect(screen.queryByText(current.theme)).toBeNull();
+ expect(screen.queryByText(current.requirements)).toBeNull();
+ expect(screen.queryByText(new RegExp(runId))).toBeNull();
+ expect(localStorage.getItem(pointer)).toBe(runId);
+ expect(fetch).not.toHaveBeenCalled();
+});
+
+it("requires fresh artwork after a member change, even when both members can read",async()=>{
+ retainedCandidate();
+ const view=render(artworkPage());
+ await screen.findByRole("img",{name:current.theme});
+ const delayed=Promise.withResolvers<Response>(),base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith(runId)?delayed.promise:base(url,init));
+ authority.effectiveMemberId="member-b";
+ view.rerender(artworkPage());
+ expect(screen.queryByRole("img")).toBeNull();
+ expect(screen.queryByText(current.requirements)).toBeNull();
+ expect(screen.queryByRole("button",{name:"确认并保存作品"})).toBeNull();
+ await act(async()=>delayed.resolve(Response.json({code:"FORBIDDEN"},{status:403})));
+ await screen.findByText(/没有.*权限/);
+ expect(screen.queryByText(current.theme)).toBeNull();
+ expect(screen.queryByRole("img")).toBeNull();
+ expect(localStorage.getItem(pointer)).toBe(runId);
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("rechecks the pointer for a read-only member without requiring access to the history list",async()=>{
+ retainedCandidate();
+ const view=render(artworkPage());
+ await screen.findByRole("img",{name:current.theme});
+ authority.permissions=["listingkit.image_agent.read"];
+ current.requirements="新核实的设计要求";
+ view.rerender(artworkPage({...entry,canReadRuns:false,canUse:false}));
+ await screen.findByText(current.requirements);
+ expect(screen.getByRole("img",{name:current.theme})).toBeVisible();
+ expect(screen.queryByText("图案运行历史")).toBeNull();
+ expect(screen.getByRole("button",{name:"确认并保存作品"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"取消原运行"})).toBeDisabled();
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("keeps a pending request private and aborts its read on revocation without losing the original key",async()=>{
+ const raw=JSON.stringify(start);
+ localStorage.setItem(pendingKey,raw);
+ const delayed=Promise.withResolvers<Response>(),base=vi.mocked(fetch).getMockImplementation()!;
+ let signal:AbortSignal|null|undefined;
+ vi.mocked(fetch).mockImplementation((url,init)=>{
+  if(!String(url).includes("/by-key/"))return base(url,init);
+  signal=init?.signal;
+  return delayed.promise;
+ });
+ const view=render(artworkPage());
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await waitFor(()=>expect(signal?.aborted).toBe(false));
+ authority.permissions=[];
+ view.rerender(artworkPage({...entry,canUse:false,canReadRuns:false}));
+ expect(signal?.aborted).toBe(true);
+ await act(async()=>delayed.resolve(Response.json(current)));
+ expect(screen.queryByText(start.body.requirements)).toBeNull();
+ expect(screen.queryByRole("button",{name:"核实原操作"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"重试同一请求"})).toBeNull();
+ expect(localStorage.getItem(pendingKey)).toBe(raw);
+ expect(localStorage.getItem(pointer)).toBeNull();
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("does not expose a pending start after the original read is forbidden by the owner",async()=>{
+ const raw=JSON.stringify(start);
+ localStorage.setItem(pendingKey,raw);
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes("/by-key/")?Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403})):base(url,init));
+ render(artworkPage());
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByText(/没有.*权限/);
+ expect(screen.queryByText(start.body.requirements)).toBeNull();
+ expect(screen.queryByRole("button",{name:"重试同一请求"})).toBeNull();
+ expect(localStorage.getItem(pendingKey)).toBe(raw);
  expect(post).not.toHaveBeenCalled();
 });
 

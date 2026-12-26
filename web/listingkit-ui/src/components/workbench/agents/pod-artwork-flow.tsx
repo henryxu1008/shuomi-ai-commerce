@@ -19,6 +19,7 @@ import {useResourcePending} from "../resources/resource-pending";
 import {ResourceDialog} from "../resources/resource-dialog";
 import {configurationError} from "./agent-configuration-hooks";
 import {executionModeLabels} from "./execution-mode-settings";
+import {templateAuthority} from "./template-receipt-scope";
 import styles from "./pod-artwork-flow.module.css";
 const statusNames:Record<ArtworkRun["status"],string>={planning:"准备中",awaiting_plan_approval:"尚未开始生成",executing:"正在生成",evaluating:"正在核对图案",repairing:"正在恢复原结果",awaiting_final_approval:"待确认保存作品",blocked:"原操作待处理",completed:"作品已保存",failed:"生成未完成",cancelled:"已取消"};
 type TemplateChoice = Pick<AgentTemplate, "templateId" | "version" | "name">;
@@ -90,7 +91,27 @@ function ArtworkIntentDetails({intent,templates,model}:{intent:ArtworkIntent;tem
  </>;
 }
 
-export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:{scope:ConfigurationScope;entry:CatalogEntry;templates:AgentTemplate[];nonce:number;podAvailable?:boolean}){
+type ArtworkProps={scope:ConfigurationScope;entry:CatalogEntry;templates:AgentTemplate[];nonce:number;podAvailable?:boolean};
+
+function ArtworkReadUnavailable(){
+ return <Card className={styles.panel}><h2>AI 生成新图案</h2>
+  <p role="status">当前身份没有图案读取权限或登录状态已变化。请重新确认身份和权限后刷新页面。</p>
+ </Card>;
+}
+
+function denied(error:unknown){
+ return error instanceof MarketAPIError&&(error.status===401||error.status===403);
+}
+
+export function PODArtworkFlow(props:ArtworkProps){
+ const {effectiveMemberId,roles,permissions}=useWorkbenchContext();
+ // Direct reads use the image owner's grant. History discovery also requires canReadRuns.
+ if(!effectiveMemberId||!permissions.includes("listingkit.image_agent.read"))return <ArtworkReadUnavailable/>;
+ const authority=templateAuthority(props.scope.userId,props.scope.organizationId,effectiveMemberId,roles,permissions);
+ return <ScopedArtworkFlow key={authority} {...props} authority={authority} canWrite={permissions.includes("listingkit.image_agent.write")}/>;
+}
+
+function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,authority,canWrite}:ArtworkProps&{authority:string;canWrite:boolean}){
  const context=useWorkbenchContext();
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["pod-artwork-start-v1"],artworkIntentSchema,{storage:"local",maxLength:16384});
  const [theme,setTheme]=useState(""),[requirements,setRequirements]=useState(""),[selectedRun,setRunId]=useState<string|null>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[preview,setPreview]=useState(false),[after,setAfter]=useState("");
@@ -110,11 +131,18 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
- const key=["pod-artwork",scope.userId,scope.organizationId];
- const mode=useQuery({queryKey:[...key,"mode",nonce],queryFn:({signal})=>configurationRequest(scope,"execution-modes/registered_agent/pod.design.agent",executionModeViewSchema,{signal}),enabled:entry.agent.activation!=="NOT_ENABLED"});
- const run=useQuery({queryKey:[...key,"run",runId],queryFn:({signal})=>readArtworkRun(scope,runId,signal),enabled:!!runId,refetchInterval:q=>q.state.data&&(["executing","evaluating","repairing"].includes(q.state.data.status)||!!q.state.data.pendingCommand)?3000:false,refetchIntervalInBackground:false});
- const recent=useQuery({queryKey:[...key,"recent",after,nonce,run.data?.status],queryFn:({signal})=>configurationRequest(scope,`pod.design.agent/recent-runs?pageSize=20${after?"&cursor="+after:""}`,artworkRecentSchema,{signal}),enabled:entry.canReadRuns});
- const readable=run.isSuccess?run.data:run.isPending&&start?verifiedStart:undefined;
+ const key=["pod-artwork",authority];
+ const [verificationDenied,setVerificationDenied]=useState(false);
+ const run=useQuery({
+  queryKey:[...key,"run",runId],queryFn:({signal})=>readArtworkRun(scope,runId,signal),
+  enabled:q=>!!runId&&!verificationDenied&&!denied(q.state.error),retry:false,staleTime:0,gcTime:0,
+  refetchInterval:q=>q.state.data&&(["executing","evaluating","repairing"].includes(q.state.data.status)||!!q.state.data.pendingCommand)?3000:false,
+  refetchIntervalInBackground:false,
+ });
+ const readDenied=verificationDenied||denied(run.error);
+ const mode=useQuery({queryKey:[...key,"mode",nonce],queryFn:({signal})=>configurationRequest(scope,"execution-modes/registered_agent/pod.design.agent",executionModeViewSchema,{signal}),enabled:!readDenied&&entry.agent.activation!=="NOT_ENABLED"});
+ const recent=useQuery({queryKey:[...key,"recent",after,nonce,run.data?.status],queryFn:({signal})=>configurationRequest(scope,`pod.design.agent/recent-runs?pageSize=20${after?"&cursor="+after:""}`,artworkRecentSchema,{signal}),enabled:!readDenied&&entry.canReadRuns,staleTime:0,gcTime:0});
+ const readable=run.isSuccess&&run.isFetchedAfterMount?run.data:run.isPending&&start?verifiedStart:undefined;
  const current=readable&&readable.runId===runId&&(!start||matchesIntent(start,readable))?readable:undefined;
  const locked=busy||!!original||!pending.ready||pending.error;
  function remember(r:ArtworkRun){localStorage.setItem(pointer,r.runId);if(localStorage.getItem(pointer)!==r.runId)throw new Error("无法保留原运行编号");setRunId(r.runId)}
@@ -168,6 +196,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
      setFailure(error instanceof MarketAPIError?error:new Error("暂时无法核实图案操作的结果，请检查浏览器存储后再试。"));
      if(error instanceof MarketAPIError){
       if(action==="verify"){
+       if(denied(error))setVerificationDenied(true);
        if([401,403,409,412].includes(error.status))setBlockedKey(intent.key);
       }else if(error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status)){
        if(action==="retry")setBlockedKey(intent.key);else pending.clear(intent);
@@ -192,7 +221,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    .map(({templateId, version, name}) => ({templateId, version, name}));
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
  const [manualRoute,setManualRoute]=useState<string | null>(null);
- const enabled=entry.agent.activation==="ENABLED"&&entry.canUse;
+ const enabled=!readDenied&&canWrite&&entry.agent.activation==="ENABLED"&&entry.canUse;
  const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
   enabled:enabled&&(!runId||!!start),staleTime:0,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
@@ -214,7 +243,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  // An enterprise preselection applies only to a new design. A replay uses the original route, including an omitted binding.
  const originalModelAvailable=originalRoute?!!originalModel:defaultAvailable;
  const archived=templates.some(t=>t.templateId===start?.body.template?.templateId&&t.lifecycle==="ARCHIVED");
- const canRetry=!!original&&blockedKey!==original.key&&(original.kind==="start"
+ const canRetry=canWrite&&!!original&&blockedKey!==original.key&&(original.kind==="start"
   ?mayGenerate&&mode.data?.revision===original.body.expectedModeRevision&&!archived&&(!runId||!!current?.generationAllowed)&&originalModelAvailable
   :!run.isFetching&&canRetryCommand(original,current,writableMode&&mode.data?.revision===current?.modeRevision));
  function startInput(contextId:string){
@@ -226,7 +255,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
  const canDispatch=useRef<(intent:ArtworkIntent,retry:boolean)=>boolean>(()=>false);
  useLayoutEffect(()=>{
   canDispatch.current=(intent,retry)=>{
-   if(!pending.ready)return false;
+   if(!pending.ready||!canWrite||readDenied)return false;
    if(retry)return canRetry&&JSON.stringify(original)===JSON.stringify(intent);
    if(original)return false;
    if(intent.kind!=="start")return canRetryCommand(intent,current,entry.canUse);
@@ -234,6 +263,7 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    return !runId&&readyToStart&&input.success&&JSON.stringify(input.data)===JSON.stringify(intent.body);
   };
  });
+ if(readDenied)return <ArtworkReadUnavailable/>;
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
   <h2>AI 生成新图案</h2>
@@ -289,11 +319,11 @@ export function PODArtworkFlow({scope,entry,templates,nonce,podAvailable=false}:
    <div className={styles.heading}><div><h3>{current.theme}</h3><p role="status">{statusNames[current.status]}</p><p>{executionModeLabels[current.mode]}</p></div><Button variant="outline" disabled={busy} onClick={()=>{void run.refetch();void mode.refetch()}}>核实当前状态</Button></div>
    <p>{current.requirements}</p>
    {current.generationAdmitted&&current.unitVersion!==providerImageUsageUnit?<details><summary>查看原运行用量记录</summary><p>已结算 {formatMicropoints(current.settledPoints)} 点</p></details>:null}
-   {candidate?<div className={styles.result}><div className={styles.preview}><button aria-label="放大查看生成图案" onClick={()=>setPreview(true)}><img src={candidate.url} alt={current.theme}/></button><p>{candidate.width} × {candidate.height} · 原生成图案</p></div><div className={styles.controls}><h3>确认作品</h3><p>检查实际图案与使用权。保存后仍需明确批准为印花图案。</p>{current.saveAvailable?<Button disabled={locked||!entry.canUse} onClick={()=>void send({kind:"save",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,resultDigest:current.resultDigest}})}>确认并保存作品</Button>:null}{current.saved?<><p role="status">作品已保存到我的数据。</p>{podAvailable?<Link href={`/workbench/supply/catalogs/sds/design?artwork=${current.saved.itemId}`} prefetch={false}>选择模板，进入布局与效果图 →</Link>:<p>SDS 模板与效果图暂不可用；已生成作品保留，配置就绪后可继续。</p>}<Link href="/workbench/data/mine" prefetch={false}>查看我的数据</Link></>:null}</div></div>:null}
+   {candidate?<div className={styles.result}><div className={styles.preview}><button aria-label="放大查看生成图案" onClick={()=>setPreview(true)}><img src={candidate.url} alt={current.theme}/></button><p>{candidate.width} × {candidate.height} · 原生成图案</p></div><div className={styles.controls}><h3>确认作品</h3><p>检查实际图案与使用权。保存后仍需明确批准为印花图案。</p>{current.saveAvailable?<Button disabled={locked||!canWrite||!entry.canUse} onClick={()=>void send({kind:"save",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,resultDigest:current.resultDigest}})}>确认并保存作品</Button>:null}{current.saved?<><p role="status">作品已保存到我的数据。</p>{podAvailable?<Link href={`/workbench/supply/catalogs/sds/design?artwork=${current.saved.itemId}`} prefetch={false}>选择模板，进入布局与效果图 →</Link>:<p>SDS 模板与效果图暂不可用；已生成作品保留，配置就绪后可继续。</p>}<Link href="/workbench/data/mine" prefetch={false}>查看我的数据</Link></>:null}</div></div>:null}
    {!current.generationAllowed&&!current.saved?<p>只读模式或当前授权、配置已变化；新生成和保存操作不可执行，原结果保留。</p>:null}
-   {current.recoverableEffects?.map(effect=>typeof effect.SlotID==="string"&&effect.SlotID==="artwork"&&typeof effect.Attempt==="number"?<Button key={effect.Attempt} variant="outline" disabled={locked} onClick={()=>void send({kind:"recover",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,slotId:"artwork",attempt:effect.Attempt as number}})}>恢复原图案结果（不重新生成）</Button>:null)}
-   {current.pendingCommand?.Kind==="approve_results"&&current.pendingCommand.PlanRevision===current.planRevision?<Button disabled={locked} variant="outline" onClick={()=>void send({kind:"resume",key:current.pendingCommand!.ActionID,runId:current.runId,body:{planRevision:current.planRevision}})}>继续核实原保存操作</Button>:null}
-   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setManualRoute(null);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
+   {current.recoverableEffects?.map(effect=>typeof effect.SlotID==="string"&&effect.SlotID==="artwork"&&typeof effect.Attempt==="number"?<Button key={effect.Attempt} variant="outline" disabled={locked||!canWrite} onClick={()=>void send({kind:"recover",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision,slotId:"artwork",attempt:effect.Attempt as number}})}>恢复原图案结果（不重新生成）</Button>:null)}
+   {current.pendingCommand?.Kind==="approve_results"&&current.pendingCommand.PlanRevision===current.planRevision?<Button disabled={locked||!canWrite} variant="outline" onClick={()=>void send({kind:"resume",key:current.pendingCommand!.ActionID,runId:current.runId,body:{planRevision:current.planRevision}})}>继续核实原保存操作</Button>:null}
+   {!["completed","failed","cancelled"].includes(current.status)?<Button variant="outline" disabled={locked||!canWrite} onClick={()=>void send({kind:"cancel",key:crypto.randomUUID(),runId:current.runId,body:{planRevision:current.planRevision}})}>取消原运行</Button>:<Button variant="outline" disabled={locked} onClick={()=>{localStorage.removeItem(pointer);setManualRoute(null);setRunId("");setFailure(undefined)}}>创作另一个图案</Button>}
    <p className={styles.reference}>原运行编号：{current.runId} · 请求编号：{current.requestKey}</p>
   </>:null}
   {entry.canReadRuns?<section><h3>图案运行历史</h3>{recent.error?<p role="alert">{configurationError(recent.error)}</p>:recent.data?.items.length?<ul>{recent.data.items.map(r=><li key={r.runId}><Button variant="ghost" disabled={locked} onClick={()=>{localStorage.setItem(pointer,r.runId);setRunId(r.runId)}}>{statusNames[r.status]} · {new Date(r.createdAt).toLocaleString("zh-CN")} · {r.runId}</Button></li>)}</ul>:recent.data?.unavailableCount?null:<p>暂无当前企业及本人的图案运行。</p>}{recent.data?.unavailableCount?<p role="status">本页有 {recent.data.unavailableCount} 个原任务无法读取，记录已保留。</p>:null}{recent.data?.nextCursor?<Button variant="outline" onClick={()=>setAfter(recent.data!.nextCursor)}>下一页历史</Button>:null}{after?<Button variant="outline" onClick={()=>setAfter("")}>返回第一页</Button>:null}</section>:null}
