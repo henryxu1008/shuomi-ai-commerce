@@ -13,11 +13,17 @@ import (
 )
 
 func TestProjectPlanHTTPServerUsesBoundedModelWriteDeadline(t *testing.T) {
-	const base = workbenchChatBase + "/11111111-1111-4111-8111-111111111111/project-plans"
+	const chat = workbenchChatBase + "/11111111-1111-4111-8111-111111111111"
+	const base = chat + "/project-plans"
 	for _, tc := range []struct {
 		method, path string
 		extended     bool
 	}{
+		{http.MethodPost, chat + "/messages", true},
+		{http.MethodGet, chat + "/messages", false},
+		{http.MethodPost, chat + "/messages/check", false},
+		{http.MethodPost, chat + "/messages/", false},
+		{http.MethodPost, workbenchChatBase + "/invalid/messages", false},
 		{http.MethodPost, base, true},
 		{http.MethodGet, base, false},
 		{http.MethodGet, base + "/22222222-2222-4222-8222-222222222222", false},

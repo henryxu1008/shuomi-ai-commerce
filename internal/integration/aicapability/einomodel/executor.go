@@ -978,7 +978,9 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				// destination. Counting itself discloses the whole input: it
 				// must pass the owner checks, never happen during Quote, and
 				// never become actual billable generation usage.
-				_, reason := countBoundedInput(ctx, countWire, route.APIKey, func(active context.Context) bool {
+				countCtx, cancelCount := context.WithTimeout(ctx, 30*time.Second)
+				defer cancelCount()
+				_, reason := sendInputCount(countCtx, countWire, route.APIKey, func(active context.Context) bool {
 					if beforeReserve(active) != nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
 						return false
 					}
@@ -994,7 +996,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 					current, err = e.admitted(active, input, quote)
 					return err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
 				}, baseTransport, quote.EffectiveBudget.BillableInputTokens, func() { countAttempted = true })
+				if reason == "" && countCtx.Err() != nil {
+					reason = "input-count-unknown"
+				}
 				if reason != "" {
+					diagnostic.emit(countCtx, "input_count", reason)
 					// An indeterminate count never sends create or triggers
 					// another count. Leave the original durable claim unknown.
 					countUnknown = countAttempted && (reason == "input-count-unknown" || reason == "input-count-failed")

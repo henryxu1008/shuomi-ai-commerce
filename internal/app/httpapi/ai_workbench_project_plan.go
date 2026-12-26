@@ -382,10 +382,10 @@ func viewProjectPlan(row wbstore.ProjectPlanDraft) (projectPlanView, error) {
 	return view, nil
 }
 
-func isProjectPlanGenerationHTTPPath(path string) bool {
+func isChatGenerationHTTPPath(path string) bool {
 	suffix, hasBase := strings.CutPrefix(path, workbenchChatBase+"/")
 	conversation, action, hasAction := strings.Cut(suffix, "/")
-	return hasBase && hasAction && action == "project-plans" && pc.ValidID(conversation)
+	return hasBase && hasAction && (action == "project-plans" || action == "messages") && pc.ValidID(conversation)
 }
 
 func (a *aiWorkbenchApplication) serveProjectPlans(c *gin.Context, ctx context.Context, scope aiworkbench.Scope, action string) error {
