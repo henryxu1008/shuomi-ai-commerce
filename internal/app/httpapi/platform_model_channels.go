@@ -691,9 +691,10 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 		}
 	} else {
 		var input struct {
-			ExpectedMemberID      string `json:"expectedMemberId"`
-			CredentialRevision    string `json:"credentialRevision"`
-			VerificationReference string `json:"verificationReference,omitempty"`
+			ExpectedMemberID      string                              `json:"expectedMemberId"`
+			CredentialRevision    string                              `json:"credentialRevision"`
+			VerificationReference string                              `json:"verificationReference,omitempty"`
+			Intent                qualified.BailianVerificationIntent `json:"intent"`
 		}
 		if modelRouteDecode(c, &input) != nil || !credential.ValidID(input.ExpectedMemberID) ||
 			(sellerMode != "") != (input.VerificationReference != "") {
@@ -719,11 +720,11 @@ func (m modelRoutePricingModule) serveBailianVerification(c *gin.Context, id aut
 		}
 		ctx = qualified.WithBailianVerificationMember(ctx, id.EffectiveOrganizationID, id.EffectiveMemberID)
 		if sellerMode != "" {
-			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, generationV2, authorize)
+			result, err = service.VerifyBailianSellingPoints(ctx, connection, id.UserID, sellerMode, input.VerificationReference, revision, generationV2, input.Intent, authorize)
 		} else if productPlanning {
-			result, err = service.VerifyBailianProductPlanning(ctx, connection, id.UserID, revision, authorize)
+			result, err = service.VerifyBailianProductPlanning(ctx, connection, id.UserID, revision, input.Intent, authorize)
 		} else {
-			result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, shortTask, authorize)
+			result, err = service.VerifyBailian(ctx, connection, id.UserID, revision, shortTask, input.Intent, authorize)
 		}
 	}
 	if err != nil {

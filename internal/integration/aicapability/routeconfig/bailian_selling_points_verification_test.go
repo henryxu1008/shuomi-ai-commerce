@@ -31,12 +31,12 @@ func TestBailianSellingPointsRequireTwoCurrentReceipts(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "not-started", offer.Status)
 		require.NotNil(t, offer.Quote)
-		value, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, allow, probe)
+		value, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, BailianVerificationIntent{Action: "start"}, allow, probe)
 		require.NoError(t, err)
 		require.Equal(t, "verified", value.Status)
 		require.NotNil(t, value.Evidence)
 		require.Equal(t, offer.VerificationReference, value.VerificationReference)
-		replayed, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, allow, probe)
+		replayed, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, BailianVerificationIntent{Action: "start"}, allow, probe)
 		require.NoError(t, err)
 		require.Equal(t, value, replayed)
 		return value
@@ -84,7 +84,7 @@ func TestBailianSellingPointsRequireTwoCurrentReceipts(t *testing.T) {
 	require.Equal(t, "verified", history.Status)
 	require.Nil(t, history.Quote)
 	_, err = service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision,
-		d.BailianSellingPointsPlanVerificationMode, retired.Scope.Capability, false, allow, probe)
+		d.BailianSellingPointsPlanVerificationMode, retired.Scope.Capability, false, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.ErrorIs(t, err, d.ErrConflict)
 	require.Equal(t, 2, calls)
 	row.ProjectSellingPointsVerification.PlanningRevision = plan.Evidence.Revision
@@ -110,7 +110,7 @@ func TestBailianSellingPointsStaleConfirmationNeverRedispatches(t *testing.T) {
 		return governed.BailianVerificationObservation{Sent: true, RequestID: "synthetic-original"}
 	}
 	allow := func(context.Context) bool { return true }
-	pending, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, allow, probe)
+	pending, err := service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.NoError(t, err)
 	require.Equal(t, "unconfirmed", pending.Status)
 	prices := repo.heads[d.PlatformPricesScope()]
@@ -127,7 +127,7 @@ func TestBailianSellingPointsStaleConfirmationNeverRedispatches(t *testing.T) {
 	newOffer, err := service.BailianSellingPointsVerification(ctx, connection, mode, "", false)
 	require.NoError(t, err)
 	require.NotEqual(t, offer.VerificationReference, newOffer.VerificationReference)
-	_, err = service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, allow, probe)
+	_, err = service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, offer.VerificationReference, false, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.ErrorIs(t, err, d.ErrConflict)
 	original, err := service.BailianSellingPointsVerification(ctx, connection, mode, offer.VerificationReference, false)
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestBailianSellingPointsFollowUpPreservesOriginalAndSupportsPinnedEvidence(
 		return view
 	}
 	verify := func(mode, reference string, generationV2 bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
-		return service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, reference, generationV2, allow, probe)
+		return service.verifyBailianModeAtReference(ctx, connection, "admin", repo.meta.Revision, mode, reference, generationV2, BailianVerificationIntent{Action: "start"}, allow, probe)
 	}
 	planOffer := read(planMode, "", false)
 	usage := governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 42, OutputTokens: 15, RequestID: "synthetic"}
@@ -259,7 +259,7 @@ func TestBailianSellingPointsFollowUpRequiresDurablePendingOriginal(t *testing.T
 			require.Equal(t, scope.Capability, view.VerificationReference)
 			require.Nil(t, view.PreviousAttempt)
 			followUp := sellerVerificationVersionScope(target, operation, d.BailianSellingPointsContentFollowUpVersion)
-			_, err = service.VerifyBailianSellingPoints(ctx, connection, "admin", mode, followUp.Capability, repo.meta.Revision, true,
+			_, err = service.VerifyBailianSellingPoints(ctx, connection, "admin", mode, followUp.Capability, repo.meta.Revision, true, BailianVerificationIntent{Action: "start"},
 				func(context.Context) bool { return true })
 			require.ErrorIs(t, err, d.ErrConflict)
 			require.NotContains(t, repo.heads, followUp)
@@ -278,7 +278,7 @@ func TestBailianSellingPointsFollowUpRechecksBeforeDispatchAndReadsLostAcknowled
 			allowed := true
 			authorize := func(context.Context) bool { return allowed }
 			run := func(reference string, probe bailianVerificationProbe) (BailianVerificationView, error) {
-				return service.verifyBailianModeAtReference(ctx, connection, "admin", 1, mode, reference, true, authorize, probe)
+				return service.verifyBailianModeAtReference(ctx, connection, "admin", 1, mode, reference, true, BailianVerificationIntent{Action: "start"}, authorize, probe)
 			}
 			first, err := service.BailianSellingPointsVerification(ctx, connection, mode, "", false)
 			require.NoError(t, err)

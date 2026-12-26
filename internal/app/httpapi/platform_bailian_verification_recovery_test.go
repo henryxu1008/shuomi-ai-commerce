@@ -104,7 +104,7 @@ func TestPlatformVerificationHTTPRecoveryForAllFiveModes(t *testing.T) {
 			SharedAttempt: &d.BailianSharedAttempt{StartID: "original-start", Pending: &d.BailianPendingProbe{Slot: 1, Organization: org, Actor: "original-admin", Member: "original-grant",
 				ClaimRevision: "original-pending", WireHash: strings.Repeat("a", 64)}}}
 		path, query := modelRouteBase+"/platform-channels/"+connection+"/"+tt.endpoint, ""
-		body := `{"expectedMemberId":"new-grant","credentialRevision":"1"}`
+		body := `{"expectedMemberId":"new-grant","credentialRevision":"1","intent":{"action":"recover","revision":"original-pending"}}`
 		if op, version := d.BailianSellingPointsProbe(tt.mode); op != "" {
 			record.ProbeVersion, record.SchemaSHA256 = version, strings.Repeat("b", 64)
 			tt.scope = d.BailianSellingPointsVerificationScope(connection, meta.Reference, version, record.SchemaSHA256, record.PriceID, record.PriceVersion)
@@ -117,6 +117,7 @@ func TestPlatformVerificationHTTPRecoveryForAllFiveModes(t *testing.T) {
 		router.ServeHTTP(reply, httptest.NewRequest(http.MethodGet, path+query, nil))
 		require.Equal(t, http.StatusOK, reply.Code, reply.Body.String())
 		require.Contains(t, reply.Body.String(), `"recoveryAvailable":true`)
+		require.Contains(t, reply.Body.String(), `"verificationRevision":"original-pending"`)
 		require.Equal(t, before, ledger.reads)
 		post := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		post.Header.Set("Authorization", "Bearer fixture")
@@ -259,7 +260,7 @@ func TestPlatformVerificationLegacySellingPointsUnknownBlocksV2WithoutHidingItsO
 		return reply
 	}
 	endpoint := "bailian-selling-points-content-verification"
-	body := `{"expectedMemberId":"grant","credentialRevision":"1","verificationReference":"` + v2Scope.Capability + `"}`
+	body := `{"expectedMemberId":"grant","credentialRevision":"1","intent":{"action":"start"},"verificationReference":"` + v2Scope.Capability + `"}`
 	result := request(http.MethodPost, endpoint, "", body)
 	require.Zero(t, store.writes, "a legacy UNKNOWN must stop the shared v2 attempt before start")
 	require.Zero(t, ledger.claims)
@@ -271,7 +272,7 @@ func TestPlatformVerificationLegacySellingPointsUnknownBlocksV2WithoutHidingItsO
 	require.Contains(t, result.Body.String(), v1Scope.Capability)
 	require.NotContains(t, result.Body.String(), v2Scope.Capability)
 
-	result = request(http.MethodPost, "bailian-verification", "", `{"expectedMemberId":"grant","credentialRevision":"1"}`)
+	result = request(http.MethodPost, "bailian-verification", "", `{"expectedMemberId":"grant","credentialRevision":"1","intent":{"action":"start"}}`)
 	require.Equal(t, http.StatusServiceUnavailable, result.Code, result.Body.String())
 	require.Zero(t, store.writes)
 	v2 := unknown

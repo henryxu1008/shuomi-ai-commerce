@@ -17,7 +17,25 @@ import (
 
 const bailianVerificationCostLimitMicros = 50_000
 
+// BailianVerificationIntent binds a confirmation to one action on the revision
+// displayed by the original verification owner. It is not a dispatch grant.
+type BailianVerificationIntent struct {
+	Action   string `json:"action"`
+	Revision string `json:"revision,omitempty"`
+}
+
+func (i BailianVerificationIntent) valid() bool {
+	switch i.Action {
+	case "start":
+		return i.Revision == ""
+	case "recover", "continue-normal", "continue-capped":
+		return credential.ValidID(i.Revision)
+	}
+	return false
+}
+
 type BailianVerificationView struct {
+	VerificationRevision  string                                 `json:"verificationRevision,omitempty"`
 	ConnectionID          string                                 `json:"connectionId"`
 	Mode                  string                                 `json:"mode,omitempty"`
 	Status                string                                 `json:"status"`
@@ -246,9 +264,11 @@ func (s *PlatformChannels) currentBailianVerificationView(ctx context.Context, m
 		if slot := sharedBailianSlot(record); slot != 0 {
 			if record.SharedAttempt.Pending != nil {
 				view.RecoveryAvailable = true
+				view.VerificationRevision = rev.ID
 			} else if target, err := s.bailianProbeTarget(ctx, meta.ConnectionID, record.Mode); err == nil &&
 				sharedBailianTargetMatches(record, target) {
 				view.Continuation = sharedBailianContinuation(slot)
+				view.VerificationRevision = rev.ID
 				view.Status = "checking"
 			}
 		}
@@ -281,16 +301,16 @@ func bailianVerificationView(rev d.Revision) BailianVerificationView {
 		Normal: usage(record.Normal), Capped: usage(record.Capped)}
 }
 
-func (s *PlatformChannels) VerifyBailian(ctx context.Context, connection, actor string, credentialRevision int64, shortTask bool, authorize func(context.Context) bool) (BailianVerificationView, error) {
+func (s *PlatformChannels) VerifyBailian(ctx context.Context, connection, actor string, credentialRevision int64, shortTask bool, intent BailianVerificationIntent, authorize func(context.Context) bool) (BailianVerificationView, error) {
 	probe := governed.VerifyBailianResponse
 	if shortTask {
 		probe = governed.VerifyBailianShortTaskResponse
 	}
-	return s.verifyBailian(ctx, connection, actor, credentialRevision, shortTask, authorize, probe)
+	return s.verifyBailian(ctx, connection, actor, credentialRevision, shortTask, intent, authorize, probe)
 }
 
-func (s *PlatformChannels) VerifyBailianProductPlanning(ctx context.Context, connection, actor string, credentialRevision int64, authorize func(context.Context) bool) (BailianVerificationView, error) {
-	return s.verifyBailianProductPlanning(ctx, connection, actor, credentialRevision, authorize,
+func (s *PlatformChannels) VerifyBailianProductPlanning(ctx context.Context, connection, actor string, credentialRevision int64, intent BailianVerificationIntent, authorize func(context.Context) bool) (BailianVerificationView, error) {
+	return s.verifyBailianProductPlanning(ctx, connection, actor, credentialRevision, intent, authorize,
 		func(active context.Context, endpoint, key string, _ bool, gate func(context.Context) error) governed.BailianVerificationObservation {
 			return governed.VerifyBailianProductPlanningResponse(active, endpoint, key, gate)
 		})
@@ -298,28 +318,34 @@ func (s *PlatformChannels) VerifyBailianProductPlanning(ctx context.Context, con
 
 type bailianVerificationProbe func(context.Context, string, string, bool, func(context.Context) error) governed.BailianVerificationObservation
 
-func (s *PlatformChannels) verifyBailian(ctx context.Context, connection, actor string, credentialRevision int64, shortTask bool, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+func (s *PlatformChannels) verifyBailian(ctx context.Context, connection, actor string, credentialRevision int64, shortTask bool, intent BailianVerificationIntent, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
 	mode := ""
 	if shortTask {
 		mode = d.BailianShortTaskVerificationMode
 	}
-	return s.verifyBailianMode(ctx, connection, actor, credentialRevision, mode, authorize, probe)
+	return s.verifyBailianMode(ctx, connection, actor, credentialRevision, mode, intent, authorize, probe)
 }
 
-func (s *PlatformChannels) verifyBailianProductPlanning(ctx context.Context, connection, actor string, credentialRevision int64, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
-	return s.verifyBailianMode(ctx, connection, actor, credentialRevision, d.BailianProductPlanningVerificationMode, authorize, probe)
+func (s *PlatformChannels) verifyBailianProductPlanning(ctx context.Context, connection, actor string, credentialRevision int64, intent BailianVerificationIntent, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+	return s.verifyBailianMode(ctx, connection, actor, credentialRevision, d.BailianProductPlanningVerificationMode, intent, authorize, probe)
 }
 
-func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, actor string, credentialRevision int64, mode string, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
-	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, "", false, authorize, probe)
+func (s *PlatformChannels) verifyBailianMode(ctx context.Context, connection, actor string, credentialRevision int64, mode string, intent BailianVerificationIntent, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+	return s.verifyBailianModeAtReference(ctx, connection, actor, credentialRevision, mode, "", false, intent, authorize, probe)
 }
 
-func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, generationV2 bool, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
+func (s *PlatformChannels) verifyBailianModeAtReference(ctx context.Context, connection, actor string, credentialRevision int64, mode, reference string, generationV2 bool, intent BailianVerificationIntent, authorize func(context.Context) bool, probe bailianVerificationProbe) (BailianVerificationView, error) {
 	if authorize == nil || !authorize(ctx) {
 		return BailianVerificationView{}, ErrModelQueryForbidden
 	}
+	if !intent.valid() {
+		return BailianVerificationView{}, d.ErrInvalid
+	}
 	if s.SharedBailianVerification != nil {
-		return s.verifySharedBailian(ctx, connection, actor, credentialRevision, mode, reference, generationV2, authorize)
+		return s.verifySharedBailian(ctx, connection, actor, credentialRevision, mode, reference, generationV2, intent, authorize)
+	}
+	if intent.Action != "start" {
+		return BailianVerificationView{}, d.ErrConflict
 	}
 	if mode == d.BailianProductPlanningVerificationMode {
 		meta, err := s.bailianVerificationMetadata(ctx, connection)

@@ -24,6 +24,38 @@ const b={...a,reference:{...ref,id:"pm-official-b"},channelName:"渠道乙",quot
 
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();});
 
+it.each([["标准调用","bailian-verification",""],["短任务模式","bailian-short-task-verification","short-task"]])(
+ "binds %s recovery to the displayed receipt and invalidates a changed confirmation",async(label,endpoint,mode)=>{
+ const client=prepare(),user=userEvent.setup();
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",path="/platform-channels/"+connectionId+"/"+endpoint;
+ const result={connectionId,status:"checking",...(mode?{mode}:{}),recoveryAvailable:true,verificationRevision:"pending-normal"};
+ const reply={organizationId:scope.organizationId,result};
+ const sent:unknown[]=[];
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(!url.endsWith(path))return Response.json({code:"NOT_FOUND"},{status:404});
+  if(init.method==="POST"){
+   sent.push(JSON.parse(String(init.body)));
+   throw Error("lost");
+  }
+  return Response.json(reply);
+ }));
+ render(<QueryClientProvider client={client}><BailianVerification scope={scope} member="member" connectionId={connectionId} revision="1" canStart shortTaskAvailable/></QueryClientProvider>);
+ const section=within(screen.getByRole("region",{name:label}));
+ await user.click(await section.findByRole("button",{name:"恢复原核验回执"}));
+ const cacheKey=["model-services",scope,path,"1"];
+ act(()=>{client.setQueryData(cacheKey,{...reply,result:{...result,recoveryAvailable:undefined,continuation:"capped",verificationRevision:"after-normal"}});});
+ await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
+ expect(sent).toHaveLength(0);
+ act(()=>{client.setQueryData(cacheKey,reply);});
+ await user.click(await section.findByRole("button",{name:"恢复原核验回执"}));
+ await user.click(screen.getByRole("button",{name:"确认恢复回执"}));
+ await waitFor(()=>expect(sent).toEqual([{expectedMemberId:"member",credentialRevision:"1",intent:{action:"recover",revision:"pending-normal"}}]));
+ await section.findByText("请重新读取本次验证结果。");
+ expect(section.getByRole("button",{name:"恢复原核验回执"})).toBeDisabled();
+ client.clear();
+});
+
+
 it("starts Bailian verification explicitly and rereads the original result after an uncertain response",async()=>{
  const client=prepare(),user=userEvent.setup();
  const organizationId="platform-model-channel-owner",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
@@ -47,7 +79,7 @@ it("starts Bailian verification explicitly and rereads the original result after
    const started=init.method==="POST";
    if(started){
     planningSubmitted=true;
-    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"}});
    }
    const result={connectionId,mode:"product-planning",status:planningSubmitted?"verified":"not-started",
     ...(planningSubmitted?{evidence:{revision:"planning-revision",probeVersion:"qwen4-max-responses-product-planning-probe-v1",schemaSha256:"a".repeat(64)}}:{})};
@@ -62,7 +94,7 @@ it("starts Bailian verification explicitly and rereads the original result after
   if(url.endsWith("/bailian-verification")){
    if(init.method==="POST"){
     submitted=true;
-    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+    expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"}});
     return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
    }
    const result=submitted?{connectionId,status:"unconfirmed",normal:{inputTokens:50,outputTokens:20,referenceCostMicros:1100}}:{connectionId,status:"not-started"};
@@ -159,7 +191,7 @@ it("confirms each selling-point format separately and only reads after an uncert
  reloadedClient.clear();
  const sent=fetch.mock.calls.filter(([,init])=>init?.method==="POST");
  expect(sent).toHaveLength(1);
- expect(JSON.parse(sent[0][1]?.body as string)).toEqual({expectedMemberId:"member",credentialRevision:"1",verificationReference:prior});
+ expect(JSON.parse(sent[0][1]?.body as string)).toEqual({expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"},verificationReference:prior});
  client.clear();
 });
 
@@ -205,7 +237,7 @@ it("reads the same-price original and confirms the follow-up generation quote se
  expect(sends()).toHaveLength(0);
  await user.click(dialog.getByRole("button",{name:"开始验证"}));
  await waitFor(()=>expect(sends()).toHaveLength(1));
- expect(JSON.parse(String(sends()[0][1]?.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",verificationReference:followUp});
+ expect(JSON.parse(String(sends()[0][1]?.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"},verificationReference:followUp});
  client.clear();
 });
 
@@ -746,11 +778,11 @@ it("continues the original capped probe after the payer is busy and requires a f
   if(!url.endsWith("/bailian-verification"))return Response.json({code:"NOT_FOUND"},{status:404});
   const submitted=init.method==="POST";
   if(submitted) {
-   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1"});
+   expect(JSON.parse(String(init.body))).toEqual({expectedMemberId:"member",credentialRevision:"1",intent:submissions?{action:"continue-capped",revision:"normal-finished"}:{action:"start"}});
    submissions++;
   }
   const result=submissions===0?{connectionId,status:"not-started"}:
-   submissions===1?{connectionId,status:"checking",continuation:"capped",normal}:
+   submissions===1?{connectionId,status:"checking",continuation:"capped",verificationRevision:"normal-finished",normal}:
     {connectionId,status:"verified",normal,capped};
   return Response.json({organizationId:scope.organizationId,result,
    ...(submitted?{actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key")}:{})});

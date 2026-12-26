@@ -343,11 +343,29 @@ it("only proxies a confirmed and exact OpenAI platform text verification; reads 
 });
 
 
+it("requires an explicit verification action and a matching revision shape before forwarding",async()=>{
+ const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const path="/platform-channels/"+connectionId+"/bailian-verification";
+ const input={expectedMemberId:"member",credentialRevision:"1"};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const send=(intent?:object)=>proxyModelRoutePricing(request({...input,intent},{},path),"token","maintainer");
+ for(const intent of [undefined,{action:"start",revision:"stale"},{action:"recover"},{action:"continue-capped"},{action:"other",revision:"pending"}]){
+  expect((await send(intent)).status).toBe(400);
+ }
+ expect(fetch).not.toHaveBeenCalled();
+ const result={connectionId,status:"checking",verificationRevision:"after-normal",continuation:"capped"};
+ const receipt={organizationId:"org-a",actorId:"maintainer",requestKey:"original",result};
+ fetch.mockResolvedValueOnce(Response.json(receipt));
+ const intent={action:"recover",revision:"pending"};
+ expect((await send(intent)).status).toBe(200);
+ expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({...input,intent});
+});
+
 it.each([["short-task","bailian-short-task-verification"],["product-planning","bailian-product-planning-verification"]])(
  "keeps tentative or mismatched %s verification from being confirmed",async(mode,operation)=>{
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
  const path="/platform-channels/"+connectionId+"/"+operation;
- const input={expectedMemberId:"member",credentialRevision:"1"};
+ const input={expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"}};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const prefetch=await proxyModelRoutePricing(request(input,{purpose:"prefetch"},path),"token","maintainer");
  expect(prefetch.status).toBe(403);
@@ -371,7 +389,7 @@ it("binds project selling-point verification to the confirmed stage and price re
  const path="/platform-channels/"+connectionId+"/bailian-selling-points-plan-verification";
  const mode="project-selling-points-plan",verificationReference="ai.models.platform-bailian-verification."+"a".repeat(64);
  const query="?verificationReference="+verificationReference;
- const identity={expectedMemberId:"member",credentialRevision:"1"};
+ const identity={expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"}};
  const input={...identity,verificationReference};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const proxy=(req:Request)=>proxyModelRoutePricing(req,"token","maintainer");
@@ -543,7 +561,7 @@ it("negotiates the follow-up generation quote only for opted-in content requests
  expect(older.status).toBe(200);
  expect((await older.json()).result.quote.verificationVersion).toBeUndefined();
 
- const body={expectedMemberId:"member",credentialRevision:"1",verificationReference};
+ const body={expectedMemberId:"member",credentialRevision:"1",intent:{action:"start"},verificationReference};
  const result={...followUp,status:"verified",evidence:{revision:"receipt-v2",
   probeVersion:"qwen4-max-responses-project-selling-points-content-v2",schemaSha256:"1".repeat(64)}};
  fetch.mockResolvedValueOnce(Response.json({organizationId:"org-a",actorId:"maintainer",requestKey:"original",result}));

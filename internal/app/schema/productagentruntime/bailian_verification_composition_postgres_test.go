@@ -178,7 +178,7 @@ func testBailianVerificationResumesCapped(t *testing.T, output int, status strin
 	}
 	auth := func(context.Context) bool { return true }
 	member := qualified.WithBailianVerificationMember(ctx, "platform", "first-admin-grant")
-	got, err := service.VerifyBailian(member, connection, "first-admin", 1, false, auth)
+	got, err := service.VerifyBailian(member, connection, "first-admin", 1, false, qualified.BailianVerificationIntent{Action: "start"}, auth)
 	require.NoError(t, err)
 	require.Equal(t, "capped", got.Continuation)
 	require.EqualValues(t, 1, sends.Load())
@@ -212,15 +212,17 @@ func testBailianVerificationResumesCapped(t *testing.T, output int, status strin
 	replicaDispatch := *service.SharedBailianVerification
 	replicaDispatch.Ledger = replica
 	replicaService.SharedBailianVerification = &replicaDispatch
+	resume := qualified.BailianVerificationIntent{Action: "continue-capped", Revision: view.VerificationRevision}
+	require.Equal(t, blocked.ID, resume.Revision)
 	release, results := make(chan struct{}), make(chan error, 2)
 	go func() {
 		<-release
-		_, err := service.VerifyBailian(member, connection, "first-admin", 1, false, auth)
+		_, err := service.VerifyBailian(member, connection, "first-admin", 1, false, resume, auth)
 		results <- err
 	}()
 	go func() {
 		<-release
-		_, err := replicaService.VerifyBailian(second, connection, "second-admin", 1, false, auth)
+		_, err := replicaService.VerifyBailian(second, connection, "second-admin", 1, false, resume, auth)
 		results <- err
 	}()
 	close(release)
@@ -270,7 +272,7 @@ func testBailianVerificationResumesCapped(t *testing.T, output int, status strin
 		require.ErrorIs(t, err, aicapability.ErrSharedPlatformSendStopped)
 		require.False(t, claimed)
 	}
-	_, err = service.VerifyBailian(second, connection, "second-admin", 1, false, auth)
+	_, err = service.VerifyBailian(second, connection, "second-admin", 1, false, resume, auth)
 	require.NoError(t, err)
 	require.EqualValues(t, 2, sends.Load())
 }

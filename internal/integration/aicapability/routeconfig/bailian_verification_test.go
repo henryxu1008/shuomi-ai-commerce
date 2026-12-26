@@ -213,10 +213,10 @@ func TestBailianVerificationRetainsUsageWhenAuthorityIsWithdrawnBeforeSecondSend
 		allowed = false
 		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 20}
 	}
-	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.ErrorIs(t, err, ErrModelQueryForbidden)
 	allowed = true
-	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, "not-verified", result.Status)
 	require.Equal(t, &BailianVerificationUsage{InputTokens: 50, OutputTokens: 20, ReferenceCostMicros: 1100}, result.Normal)
@@ -233,9 +233,9 @@ func TestBailianVerificationLosingClaimAcknowledgementSendsNothing(t *testing.T)
 		t.Fatal("cannot send without an acknowledged new claim")
 		return governed.BailianVerificationObservation{}
 	}
-	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
-	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, "checking", result.Status)
 }
@@ -252,9 +252,9 @@ func TestBailianVerificationStoresKnownUsageBeforeSecondSend(t *testing.T) {
 		count++
 		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 20}
 	}
-	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	_, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
-	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, authorize, probe)
+	result, err := service.verifyBailian(ctx, repo.meta.ConnectionID, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, "checking", result.Status)
 	require.Equal(t, &BailianVerificationUsage{InputTokens: 50, OutputTokens: 20, ReferenceCostMicros: 1100}, result.Normal)
@@ -274,7 +274,7 @@ func TestBailianShortTaskVerificationStoresAndReplaysItsOwnReceipt(t *testing.T)
 		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 50, OutputTokens: 32}
 	}
 
-	standard, err := service.verifyBailian(ctx, connection, "admin", 1, false, authorize, probe)
+	standard, err := service.verifyBailian(ctx, connection, "admin", 1, false, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Empty(t, standard.Mode)
 	short, err := service.BailianVerification(ctx, connection, true)
@@ -282,11 +282,11 @@ func TestBailianShortTaskVerificationStoresAndReplaysItsOwnReceipt(t *testing.T)
 	require.Equal(t, "not-started", short.Status)
 	require.Equal(t, d.BailianShortTaskVerificationMode, short.Mode)
 
-	short, err = service.verifyBailian(ctx, connection, "admin", 1, true, authorize, probe)
+	short, err = service.verifyBailian(ctx, connection, "admin", 1, true, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, "verified", short.Status)
 	require.Equal(t, d.BailianShortTaskVerificationMode, short.Mode)
-	replayed, err := service.verifyBailian(ctx, connection, "admin", 1, true, authorize, probe)
+	replayed, err := service.verifyBailian(ctx, connection, "admin", 1, true, BailianVerificationIntent{Action: "start"}, authorize, probe)
 	require.NoError(t, err)
 	require.Equal(t, short, replayed)
 	require.Equal(t, []bool{false, true, false, true}, sent)
@@ -320,12 +320,12 @@ func TestBailianProductPlanningVerificationReplaysAndHidesStaleReleaseEvidence(t
 		calls++
 		return governed.BailianVerificationObservation{Sent: true, Passed: true, UsageKnown: true, InputTokens: 84, OutputTokens: 13, RequestID: "fixture"}
 	}
-	_, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	_, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	require.Zero(t, calls)
 
 	publishShortVerificationFixture(t, service, repo)
-	got, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	got, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.NoError(t, err)
 	require.Equal(t, "verified", got.Status)
 	require.Nil(t, got.Capped)
@@ -333,7 +333,7 @@ func TestBailianProductPlanningVerificationReplaysAndHidesStaleReleaseEvidence(t
 	require.Equal(t, repo.heads[scope].ID, got.Evidence.Revision)
 	require.Equal(t, repo.heads[scope].Payload.BailianVerification.SchemaSHA256, got.Evidence.SchemaSHA256)
 	require.NotEqual(t, "prior-short-proof", got.Evidence.Revision)
-	replayed, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, allow, probe)
+	replayed, err := service.verifyBailianProductPlanning(ctx, connection, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, allow, probe)
 	require.NoError(t, err)
 	require.Equal(t, got, replayed)
 	require.Equal(t, 1, calls)
@@ -368,13 +368,13 @@ func TestBailianProductPlanningDoesNotResendAfterUncertainty(t *testing.T) {
 				sends++
 				return tc.observed
 			}
-			_, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, allow, probe)
+			_, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, allow, probe)
 			if tc.lostAcknowledgement != "" {
 				require.ErrorIs(t, err, d.ErrOutcomeUnknown)
 			} else {
 				require.NoError(t, err)
 			}
-			replayed, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, allow, probe)
+			replayed, err := service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, allow, probe)
 			require.NoError(t, err)
 			require.Equal(t, tc.status, replayed.Status)
 			require.Equal(t, tc.wantSends, sends)
@@ -403,9 +403,9 @@ func TestBailianProductPlanningRejectsAuthorizationAndBudgetBeforeClaiming(t *te
 		t.Fatal("a denied or over-budget attempt must not reach the provider")
 		return governed.BailianVerificationObservation{}
 	}
-	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, nil, probe)
+	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, nil, probe)
 	require.ErrorIs(t, err, ErrModelQueryForbidden)
-	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, func(context.Context) bool { return true }, probe)
+	_, err = service.verifyBailianProductPlanning(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, BailianVerificationIntent{Action: "start"}, func(context.Context) bool { return true }, probe)
 	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	require.NotContains(t, repo.heads, d.BailianProductPlanningVerificationScope(repo.meta.ConnectionID, repo.meta.Reference))
 }

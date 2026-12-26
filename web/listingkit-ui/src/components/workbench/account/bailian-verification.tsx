@@ -54,7 +54,6 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const versionHeaders=generation?{[sellingPointsVerificationVersionHeader]:"2"}:undefined;
  const path = `/platform-channels/${connectionId}/${config.operation}`;
  const [attemptReference,setAttemptReference] = useState("");
- const [confirmedReference,setConfirmedReference] = useState("");
  const referenceKey = ["model-verification",scope.organizationId,scope.userId,path].join(":");
  useEffect(()=>{
   if(!selling)return;
@@ -74,7 +73,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const query = useQuery({queryKey:queryKey(attemptReference),
   queryFn:({signal})=>modelRouteRequest<VerificationRead>(scope,readPath,config.current,{signal,headers:versionHeaders}),
   retry:false,refetchOnWindowFocus:false,gcTime:0});
- const [confirming,setConfirming] = useState(false);
+ const [confirmation,setConfirmation] = useState<string>();
  const [sending,setSending] = useState(false);
  const [message,setMessage] = useState("");
  const [mustRead,setMustRead] = useState(false);
@@ -89,30 +88,37 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  const reference=result&&"verificationReference" in result?result.verificationReference:"";
  const continuation=result?.continuation;
  const recovering=result?.recoveryAvailable===true;
- const canSubmit=result?.status==="not-started" || !!continuation || recovering;
+ const intent = recovering || continuation
+  ? {action:recovering?"recover":"continue-"+continuation,revision:result?.verificationRevision}
+  : {action:"start"};
+ const canSubmit = intent.action==="start" ? result?.status==="not-started" :
+  !!intent.revision && !(recovering&&continuation) && (result?.status==="checking" || recovering&&result?.status==="unconfirmed");
+ const confirmationKey=JSON.stringify([scope.userId,scope.organizationId,member,path,revision,reference,intent,quote]);
+ if(confirmation && confirmation!==confirmationKey)setConfirmation(undefined);
  const ready=canSubmit && !query.isError && !query.isFetching && canStart && !mustRead && !!member &&
   (!selling || !!reference && (recovering || !!quote && (!!continuation || !attemptReference)));
  const actionLabel=recovering?"恢复原核验回执":continuation?"继续核验":followUp?"另做一次生成核验":config.start;
 
- async function start(authorizedReference:string) {
-  if (!ready || active.current || selling&&authorizedReference!==reference) return;
+ async function start(authorized:string) {
+  if (!ready || active.current || authorized!==confirmationKey) return;
   const controller = new AbortController();
   active.current = controller;
   setSending(true);
-  setConfirming(false);
+  setConfirmation(undefined);
   setMessage("");
   try {
    if(selling){
-    setAttemptReference(authorizedReference);
-    try {sessionStorage.setItem(referenceKey,authorizedReference)} catch {}
+    setAttemptReference(reference);
+    try {sessionStorage.setItem(referenceKey,reference)} catch {}
    }
    const request = {method:"POST",signal:controller.signal,
     headers:{"Content-Type":"application/json","Idempotency-Key":crypto.randomUUID(),...versionHeaders},
-    body:JSON.stringify({expectedMemberId:member,credentialRevision:revision,
-      ...(selling?{verificationReference:authorizedReference}:{})})} as const;
+    body:JSON.stringify({expectedMemberId:member,credentialRevision:revision,intent,
+      ...(selling?{verificationReference:reference}:{})})} as const;
    const response=await modelRouteRequest<VerificationReceipt>(scope,path,config.receipt,request);
+   if(controller.signal.aborted)return;
    if(selling){
-    client.setQueryData(queryKey(authorizedReference),{organizationId:scope.organizationId,result:response.result});
+    client.setQueryData(queryKey(reference),{organizationId:scope.organizationId,result:response.result});
    }else if (!controller.signal.aborted && (await query.refetch()).isError) setMustRead(true);
   } catch(error) {
    if (controller.signal.aborted) return;
@@ -154,7 +160,7 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
  // Older backends do not expose the format checks.
  if (productPlanning&&!result || selling&&!attemptReference&&!result&&query.error instanceof ModelRouteError&&query.error.status===404) return null;
  return <section className={styles.stack} aria-label={config.label}>
-  {sending && <p role="status">正在验证调用…</p>}
+  {sending && <p role="status">{recovering?"正在读取原核验回执…":"正在验证调用…"}</p>}
   {result && result.status!=="not-started" && <p role="status">{result.status==="verified" ? config.verified : continuation ? "可以继续本次核验。" : resultMessages[result.status]}</p>}
   {result?.checkedAt && <p>记录时间 <time dateTime={result.checkedAt}>{checkTime.format(new Date(result.checkedAt))}</time></p>}
   {result?.normal && <p>{productPlanning||selling ? "格式测试" : "普通回复"} · 输入 {result.normal.inputTokens} Token · 输出 {result.normal.outputTokens} Token</p>}
@@ -176,15 +182,15 @@ function VerificationMode({scope,member,connectionId,revision,canStart,mode}:Pro
    <Button variant="outline" disabled={query.isFetching||sending} onClick={()=>void reread()}>{config.reread}</Button>}
   {previous&&<Button variant="outline" disabled={query.isFetching||sending} onClick={()=>readPrevious(previous.verificationReference)}>查看前次核验</Button>}
   {selling&&attemptReference&&(!quote||generation&&!followUp)&&<Button variant="outline" disabled={query.isFetching||sending} onClick={readCurrent}>读取当前价目的核验</Button>}
-  {canSubmit && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{if(followUp||continuation||recovering){setConfirmedReference(reference);setConfirming(true)}else void start(reference)}}>{actionLabel}</Button>}
-  {confirming && <AccountDialog title={config.dialog} onClose={()=>setConfirming(false)}>
+  {canSubmit && canStart && <Button variant="outline" disabled={!ready||sending} onClick={()=>{if(followUp||continuation||recovering)setConfirmation(confirmationKey);else void start(confirmationKey)}}>{actionLabel}</Button>}
+  {confirmation===confirmationKey && <AccountDialog title={config.dialog} onClose={()=>setConfirmation(undefined)}>
    {followUp&&!continuation&&!recovering&&<p>前次结果待核实，这次会另发一条测试。</p>}
    {!recovering&&<p>测试型号 qwen4-max。仅发送固定的合成内容，不包含企业商品或对话。核验通过后仍需单独开放。</p>}
    {continuation==="capped"&&<p>普通回复已核对，本次只发送一条输出上限测试。</p>}
    <p>{recovering?"将读取已保存的原核验结果，无需再次发送测试。":selling&&quote?"将用此渠道向百炼发送一条合成测试。":continuation==="capped"?null:productPlanning?"将用此渠道向百炼发送一条测试，核对商品规划的回复格式和用量。":"将用此渠道向百炼发送最多两条短测试。"}</p>
    <div className={styles.actions}>
-    <Button variant="outline" onClick={()=>setConfirming(false)}>取消</Button>
-    <Button disabled={!ready||selling&&confirmedReference!==reference} onClick={()=>void start(confirmedReference)}>{recovering?"确认恢复回执":continuation?"确认继续核验":"开始验证"}</Button>
+    <Button variant="outline" onClick={()=>setConfirmation(undefined)}>取消</Button>
+    <Button disabled={!ready} onClick={()=>void start(confirmationKey)}>{recovering?"确认恢复回执":continuation?"确认继续核验":"开始验证"}</Button>
    </div>
   </AccountDialog>}
  </section>;

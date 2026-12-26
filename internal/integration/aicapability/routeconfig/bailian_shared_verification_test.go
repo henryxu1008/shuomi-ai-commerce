@@ -109,7 +109,7 @@ func TestSharedBailianBusyReopensOnlyTheOriginalUnclaimedSlot(t *testing.T) {
 			ledger.busySlot = slot
 			ctx := WithBailianVerificationMember(t.Context(), "platform", "original-member")
 			auth := func(context.Context) bool { return true }
-			view, err := service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, auth)
+			view, err := service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "start"}, auth)
 			require.NoError(t, err)
 			require.Equal(t, sharedBailianContinuation(slot), view.Continuation)
 			require.Equal(t, slot-1, sends)
@@ -124,7 +124,20 @@ func TestSharedBailianBusyReopensOnlyTheOriginalUnclaimedSlot(t *testing.T) {
 			require.Len(t, ledger.claims, slot)
 
 			ledger.busySlot = 0
-			view, err = service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, auth)
+			// A racing original request or a different action may not claim
+			// this slot after the original request reported payer busy.
+			for _, intent := range []BailianVerificationIntent{
+				{Action: "start"},
+				{Action: "recover", Revision: view.VerificationRevision},
+				{Action: "continue-" + sharedBailianContinuation(3-slot), Revision: view.VerificationRevision},
+				{Action: "continue-" + view.Continuation, Revision: "old-revision"},
+			} {
+				_, err = service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, intent, auth)
+				require.NoError(t, err)
+				require.Equal(t, slot-1, sends)
+				require.Len(t, ledger.claims, slot)
+			}
+			view, err = service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "continue-" + view.Continuation, Revision: view.VerificationRevision}, auth)
 			require.NoError(t, err)
 			require.Equal(t, "verified", view.Status)
 			require.Equal(t, 2, sends)
@@ -137,6 +150,40 @@ func TestSharedBailianBusyReopensOnlyTheOriginalUnclaimedSlot(t *testing.T) {
 	}
 }
 
+func TestSharedBailianLostStartNeverLetsAnotherStartClaimTheFirstSlot(t *testing.T) {
+	service, repo := newBailianVerificationFixture(t)
+	ctx := WithBailianVerificationMember(t.Context(), "platform", "member")
+	sends := 0
+	ledger := attachSharedBailianTestLedger(t, service, sharedBailianTransport(func(req *http.Request) (*http.Response, error) {
+		sends++
+		return sharedBailianTestResponse(t, req, "SHUOMI-OK")
+	}))
+	click := func(intent BailianVerificationIntent) (BailianVerificationView, error) {
+		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, intent, func(context.Context) bool { return true })
+	}
+	for _, intent := range []BailianVerificationIntent{{}, {Action: "recover"}, {Action: "start", Revision: "other"}, {Action: "continue-normal"}} {
+		_, err := click(intent)
+		require.ErrorIs(t, err, d.ErrInvalid)
+	}
+	_, err := click(BailianVerificationIntent{Action: "recover", Revision: "unrelated"})
+	require.ErrorIs(t, err, d.ErrConflict)
+	// Pause at the durable boundary between the start and the first claim.
+	repo.lostAcknowledgement = "start"
+	_, err = click(BailianVerificationIntent{Action: "start"})
+	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
+	repo.lostAcknowledgement = ""
+	view, err := click(BailianVerificationIntent{Action: "start"})
+	require.NoError(t, err)
+	require.Equal(t, "normal", view.Continuation)
+	require.Zero(t, sends)
+	require.Empty(t, ledger.claims)
+	got, err := click(BailianVerificationIntent{Action: "continue-normal", Revision: view.VerificationRevision})
+	require.NoError(t, err)
+	require.Equal(t, "verified", got.Status)
+	require.Equal(t, 2, sends)
+	require.Len(t, ledger.claims, 2)
+}
+
 func TestSharedBailianClaimAckUnknownAndMissingInvocationNeverReopen(t *testing.T) {
 	service, repo := newBailianVerificationFixture(t)
 	ledger := attachSharedBailianTestLedger(t, service, sharedBailianTransport(func(req *http.Request) (*http.Response, error) {
@@ -146,13 +193,17 @@ func TestSharedBailianClaimAckUnknownAndMissingInvocationNeverReopen(t *testing.
 	ledger.loseClaim = true
 	ctx := WithBailianVerificationMember(t.Context(), "platform", "original-member")
 	start := func() (BailianVerificationView, error) {
-		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, func(context.Context) bool { return true })
+		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "start"}, func(context.Context) bool { return true })
 	}
 	_, err := start()
 	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
 	require.Empty(t, ledger.facts)
 	ledger.loseClaim = false
 	view, err := start()
+	require.NoError(t, err)
+	require.True(t, view.RecoveryAvailable)
+	view, err = service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false,
+		BailianVerificationIntent{Action: "recover", Revision: view.VerificationRevision}, func(context.Context) bool { return true })
 	require.NoError(t, err)
 	require.True(t, view.RecoveryAvailable)
 	require.Empty(t, view.Continuation)
@@ -208,7 +259,7 @@ func TestSharedBailianRecoversFrozenSamplesInAllFiveModes(t *testing.T) {
 				reference = view.VerificationReference
 			}
 			service.Writer = sharedBailianLostFinish{Repository: repo, key: "finish"}
-			_, err := service.verifyBailianModeAtReference(ctx, meta.ConnectionID, "admin", meta.Revision, tt.mode, reference, false, auth, nil)
+			_, err := service.verifyBailianModeAtReference(ctx, meta.ConnectionID, "admin", meta.Revision, tt.mode, reference, false, BailianVerificationIntent{Action: "start"}, auth, nil)
 			require.ErrorIs(t, err, d.ErrOutcomeUnknown)
 			expectedSends := 1
 			if tt.mode == "" || tt.mode == d.BailianShortTaskVerificationMode {
@@ -219,7 +270,17 @@ func TestSharedBailianRecoversFrozenSamplesInAllFiveModes(t *testing.T) {
 			service.Writer = repo
 			delete(repo.heads, d.PlatformPricesScope())
 			recovery := WithBailianVerificationMember(t.Context(), "platform", "second-admin-member")
-			view, err := service.verifyBailianModeAtReference(recovery, meta.ConnectionID, "second-admin", meta.Revision, tt.mode, reference, false, auth, nil)
+			var pending BailianVerificationView
+			if reference != "" {
+				pending, err = service.BailianSellingPointsVerification(recovery, meta.ConnectionID, tt.mode, reference, false)
+			} else {
+				pending, err = service.readBailianVerification(recovery, meta, tt.mode)
+			}
+			require.NoError(t, err)
+			require.True(t, pending.RecoveryAvailable)
+			require.NotEmpty(t, pending.VerificationRevision)
+			intent := BailianVerificationIntent{Action: "recover", Revision: pending.VerificationRevision}
+			view, err := service.verifyBailianModeAtReference(recovery, meta.ConnectionID, "second-admin", meta.Revision, tt.mode, reference, false, intent, auth, nil)
 			require.NoError(t, err)
 			require.Equal(t, "verified", view.Status)
 			require.Equal(t, 890, int(view.Normal.ReferenceCostMicros))
@@ -230,34 +291,64 @@ func TestSharedBailianRecoversFrozenSamplesInAllFiveModes(t *testing.T) {
 }
 
 func TestSharedBailianNormalReceiptRecoveryDoesNotSendCapped(t *testing.T) {
-	service, repo := newBailianVerificationFixture(t)
-	sends := 0
-	ledger := attachSharedBailianTestLedger(t, service, sharedBailianTransport(func(req *http.Request) (*http.Response, error) {
-		sends++
-		return sharedBailianTestResponse(t, req, "SHUOMI-OK")
-	}))
-	ctx := WithBailianVerificationMember(t.Context(), "platform", "member")
-	auth := func(context.Context) bool { return true }
-	start := func() (BailianVerificationView, error) {
-		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, auth)
+	for _, short := range []bool{false, true} {
+		t.Run(map[bool]string{false: "standard", true: "short"}[short], func(t *testing.T) {
+			service, repo := newBailianVerificationFixture(t)
+			sends := 0
+			ledger := attachSharedBailianTestLedger(t, service, sharedBailianTransport(func(req *http.Request) (*http.Response, error) {
+				sends++
+				return sharedBailianTestResponse(t, req, "SHUOMI-OK")
+			}))
+			ctx := WithBailianVerificationMember(t.Context(), "platform", "member")
+			click := func(intent BailianVerificationIntent) (BailianVerificationView, error) {
+				return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, short, intent, func(context.Context) bool { return true })
+			}
+			service.Writer = sharedBailianLostFinish{Repository: repo, key: "normal"}
+			_, err := click(BailianVerificationIntent{Action: "start"})
+			require.ErrorIs(t, err, d.ErrOutcomeUnknown)
+			require.Equal(t, 1, sends)
+			require.Len(t, ledger.claims, 1)
+			service.Writer = repo
+			var tabs [2]BailianVerificationIntent
+			for index := range tabs {
+				current, err := service.BailianVerification(ctx, repo.meta.ConnectionID, short)
+				require.NoError(t, err)
+				require.True(t, current.RecoveryAvailable)
+				require.Empty(t, current.Continuation)
+				tabs[index] = BailianVerificationIntent{Action: "recover", Revision: current.VerificationRevision}
+			}
+			var next BailianVerificationView
+			for _, intent := range tabs {
+				next, err = click(intent)
+				require.NoError(t, err)
+				require.Equal(t, "capped", next.Continuation)
+				require.Equal(t, 1, sends, "receipt recovery cannot claim the second slot")
+				require.Len(t, ledger.claims, 1)
+				require.EqualValues(t, 890, next.Normal.ReferenceCostMicros)
+			}
+			for _, intent := range []BailianVerificationIntent{
+				{Action: "start"}, {Action: "recover", Revision: next.VerificationRevision},
+				{Action: "continue-normal", Revision: next.VerificationRevision},
+				{Action: "continue-capped", Revision: tabs[1].Revision},
+			} {
+				_, err = click(intent)
+				require.NoError(t, err)
+				require.Equal(t, 1, sends)
+				require.Len(t, ledger.claims, 1)
+			}
+			resume := BailianVerificationIntent{Action: "continue-capped", Revision: next.VerificationRevision}
+			for range 2 {
+				got, err := click(resume)
+				require.NoError(t, err)
+				require.Equal(t, "verified", got.Status)
+				require.Equal(t, 2, sends)
+				require.Len(t, ledger.claims, 2)
+				require.Len(t, ledger.facts, 2)
+				require.EqualValues(t, 890, got.Normal.ReferenceCostMicros)
+				require.EqualValues(t, 1730, got.Capped.ReferenceCostMicros)
+			}
+		})
 	}
-	service.Writer = sharedBailianLostFinish{Repository: repo, key: "normal"}
-	_, err := start()
-	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
-	require.Equal(t, 1, sends)
-	require.Len(t, ledger.claims, 1)
-
-	service.Writer = repo
-	got, err := start()
-	require.NoError(t, err)
-	require.Equal(t, "capped", got.Continuation)
-	require.Equal(t, 1, sends, "receipt recovery cannot claim the second slot")
-	require.Len(t, ledger.claims, 1)
-
-	got, err = start()
-	require.NoError(t, err)
-	require.Equal(t, "verified", got.Status)
-	require.Equal(t, 2, sends)
 }
 
 func TestSharedBailianRetainsTrustedZeroOutputWithoutSafeRequestDigest(t *testing.T) {
@@ -267,7 +358,7 @@ func TestSharedBailianRetainsTrustedZeroOutputWithoutSafeRequestDigest(t *testin
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	}))
 	ctx := WithBailianVerificationMember(t.Context(), "platform", "member")
-	got, err := service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, func(context.Context) bool { return true })
+	got, err := service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "start"}, func(context.Context) bool { return true })
 	require.NoError(t, err)
 	require.Equal(t, "not-verified", got.Status)
 	require.EqualValues(t, 0, got.Normal.OutputTokens)
@@ -294,7 +385,7 @@ func TestSharedBailianBusyReopenAcknowledgementLossDoesNotRetryInTheSameRequest(
 	ctx := WithBailianVerificationMember(t.Context(), "platform", "member")
 	auth := func(context.Context) bool { return true }
 	start := func() (BailianVerificationView, error) {
-		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, auth)
+		return service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "start"}, auth)
 	}
 	_, err := start()
 	require.ErrorIs(t, err, d.ErrOutcomeUnknown)
@@ -307,7 +398,7 @@ func TestSharedBailianBusyReopenAcknowledgementLossDoesNotRetryInTheSameRequest(
 
 	ledger.busySlot = 0
 	repo.lostAcknowledgement = ""
-	view, err = start()
+	view, err = service.VerifyBailian(ctx, repo.meta.ConnectionID, "admin", repo.meta.Revision, false, BailianVerificationIntent{Action: "continue-normal", Revision: view.VerificationRevision}, auth)
 	require.NoError(t, err)
 	require.Equal(t, "verified", view.Status)
 	require.Equal(t, 2, sends)

@@ -164,7 +164,7 @@ func TestPlatformTextSetupIsPersistentlyStorageOnly(t *testing.T) {
 			options, e := f.service.TextChoices(ctx, "org-a")
 			require.NoError(t, e)
 			require.Empty(t, options.Options)
-			_, e = f.platform.VerifyBailian(ctx, conn.ConnectionID, f.actor.UserID, meta.Revision, false, func(context.Context) bool { return true })
+			_, e = f.platform.VerifyBailian(ctx, conn.ConnectionID, f.actor.UserID, meta.Revision, false, qualified.BailianVerificationIntent{Action: "start"}, func(context.Context) bool { return true })
 			require.ErrorIs(t, e, d.ErrNotFound, "active legacy test must not request a setup credential")
 			_, e = f.platform.PublishProductImagePlanningDefault(ctx, f.actor.UserID, uuid.NewString(), qualified.PlatformProductImagePublishInput{
 				ExpectedRevision: d.NoRevision, Default: d.PlatformProductImageDefault{Enabled: true, ConnectionID: conn.ConnectionID, PriceID: "existing", DeadlineSeconds: 15},
