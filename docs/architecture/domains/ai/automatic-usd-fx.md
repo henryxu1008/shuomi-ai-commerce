@@ -2,6 +2,12 @@
 
 > Classification and chronology (2026-11-20): This contract belongs with AI platform pricing because PlatformPricesService owns the reference quote and its revisions; it is not a Commercial settlement or exchange service. [Issue #1249](https://github.com/henryxu1008/shuomi-ai-commerce/issues/1249) remains open. [PR #1250](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1250) is the historical daily baseline; [PR #1251](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1251) implemented the superseding weekly rule and [PR #1252](https://github.com/henryxu1008/shuomi-ai-commerce/pull/1252) implemented guarded initialization. Its isolated start test did not include the price ledger. The dated observation below is not a current quote; these design and engineering records do not establish provider rights, actual deployment, price publication, or authorization to run anything.
 
+## #2372 已启用的周更在取数失败后恢复（IMPLEMENTATION_READY）
+
+用户要求修复美元周汇率更新。原已启用任务在取数阶段失败后可能在无有效周价时等待下次每周调度。现允许正常联网应用在启动后和每 15 分钟检查原计划与协调器，仅向已经明确报告 SOURCE_UNAVAILABLE 至少 15 分钟的原运行发送携带本次失败时间的恢复信号。该信号只请求重取原 CFETS 数据。沿用原有周更、168 小时有效期及发布合同，无新的管理入口、价格来源或账本。
+
+Control 核实既有计划、运行身份和状态。协调器只在等待、原失败时间匹配、无待核实发布、无停止或人工冲突、已达冷却时间时接受，按原流程核验来源、时间、价格版本、冻结和发布幂等。重复与迟到信号不能重播已提交命令。信号结果不明时重新读状态，禁止重建任务、修改原定时计划或延长已过期汇率。首次安装、未启用、隔离恢复工具、停用、权限失效、冲突、未能核对与 UNKNOWN 沿用原约束。隔离恢复期间不启动联网恢复。验证旧工作流历史回放、原失败跨重启补取、重复信号、STOP、UNKNOWN 和新周价正常到期。仅替代取数明确失败后必须等待下次每周调度的部分。
+
 ## 2026-11-12 初始化状态判断增量（IMPLEMENTATION_READY，待实现验证）
 
 用户要求补齐管理员启用入口并部署。当前状态 API 将首次安装与初始化中断均返回 UNKNOWN，不能用浏览器记录区分；原实例已存在独立导航候选，部署须保留。隔离 Temporal 1.31.2 实测同一个 conflict token 的两次 UpdateSchedule 均可能返回成功；改为唯一认领 ID 回查及固定 coordinator 新建两道门槛，独立复核确认可进入实现。下文与本节冲突的旧初始化路径以本节为准。
