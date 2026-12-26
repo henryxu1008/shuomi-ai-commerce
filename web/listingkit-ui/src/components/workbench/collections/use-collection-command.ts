@@ -30,6 +30,7 @@ export function useCollectionCommand(scope:CollectionScope,onSaved:(receipt:Rece
   const context=useWorkbenchContext(),pending=context.pendingCollectionIntent;
   const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
   const [accessDenied,setAccessDenied]=useState(false);
+  const [submitted,setSubmitted]=useState<CollectionIntent>();
   const canManage=!readDenied&&context.permissions.includes("workbench.collection.manage");
   const canRead=!readDenied&&context.permissions.includes("workbench.collection.read");
   const member=context.effectiveMemberId;
@@ -59,6 +60,7 @@ export function useCollectionCommand(scope:CollectionScope,onSaved:(receipt:Rece
     const intent=original??{...scope,key:crypto.randomUUID(),command:parsed.data};
     setMissing(undefined);
     if(!context.setPendingCollectionIntent(intent,original??null)){setError("INTENT_STORAGE_UNAVAILABLE");return}
+    if(!original)setSubmitted(intent);
     const controller=new AbortController();
     flight.current={controller,intent,authority};
     setBusy(true);setError(null);
@@ -89,5 +91,5 @@ export function useCollectionCommand(scope:CollectionScope,onSaved:(receipt:Rece
       if(flight.current?.controller===controller){flight.current=null;setBusy(false)}
     }
   }
-  return {run,pending,busy,error,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
+  return {run,pending,submitted,busy,error,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
 }

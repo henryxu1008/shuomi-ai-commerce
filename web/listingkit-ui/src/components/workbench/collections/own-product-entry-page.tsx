@@ -35,7 +35,7 @@ export function OwnProductEntryPage({continuation}:{continuation?:"official"}){
  const context=useWorkbenchContext();
  const userId=context.user?.id,organizationId=context.effectiveOrganization?.id;
  const scope=useMemo(()=>userId&&organizationId?{userId,organizationId}:null,[userId,organizationId]);
- if(context.isLoading||context.isSwitching)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
+ if(context.isLoading||context.isSwitching||!context.collectionIntentReady)return <ConsoleState kind="loading" title="正在确认当前企业"/>;
  if(!scope||context.selectionRequired||context.error||context.blockingError)return <ConsoleState kind="error" title="请先确认登录身份与当前企业"/>;
  if(!context.permissions.includes("workbench.collection.manage"))return <OwnProductRecovery key={`${scope.userId}:${scope.organizationId}`} scope={scope} continuation={continuation}/>;
  return <OwnProductForm key={`${scope.userId}:${scope.organizationId}`} scope={scope} continuation={continuation}/>;
@@ -50,7 +50,9 @@ export function OwnProductRecovery({scope,continuation}:{scope:CollectionScope;c
 
 export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;continuation?:"official";edit?:{detail:CollectionDetail;initial:OwnProductFormState}}){
  const context=useWorkbenchContext(),router=useRouter();
- const [frozen]=useState(()=>{const pending=context.pendingCollectionIntent;if(!pending||pending.userId!==scope.userId||pending.organizationId!==scope.organizationId)return null;if(!edit&&pending.command.action==="create_product")return pending.command;if(edit&&pending.command.action==="revise_product"&&pending.command.itemId===edit.detail.item.id)return pending.command;return null});
+ const [original]=useState(()=>context.pendingCollectionIntent);
+ const frozen=original&&original.userId===scope.userId&&original.organizationId===scope.organizationId&&
+   ((!edit&&original.command.action==="create_product")||(edit&&original.command.action==="revise_product"&&original.command.itemId===edit.detail.item.id))?original.command:null;
  const frozenRevision=frozen?.action==="revise_product"?frozen:null;
  const [initial]=useState<OwnProductFormState|undefined>(()=>(frozen?formFromOwnProduct(frozen.product):edit?.initial));
  const [title,setTitle]=useState(initial?.title??""),[brand,setBrand]=useState(initial?.brand??""),[description,setDescription]=useState(initial?.description??"");
@@ -70,9 +72,12 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
  const [confirmation,setConfirmation]=useState<"leave"|"reload"|null>(null);
  const keepEditingRef=useRef<HTMLButtonElement>(null);
  const commands=useCollectionCommand(scope,(receipt,intent)=>{
+  if(separateRequest)return;
   if(intent.command.action==="create_product"&&receipt.itemId)router.push(continuation==="official"?`/workbench/supply/official/new?item=${receipt.itemId}`:`${library}&saved=${receipt.itemId}`);
   if(intent.command.action==="revise_product"&&receipt.itemId===intent.command.itemId)router.push(`/workbench/data/mine/own/${intent.command.itemId}`);
  },!!context.pendingSupplyIntent||!context.supplyIntentReady);
+ // A storage event can replace the command while this form still owns a local draft.
+ const separateRequest:boolean=!!commands.pending&&!commands.foreign&&commands.pending!==commands.submitted&&!(frozen&&commands.pending===original);
  const restoredRequestEnded=!!frozen&&!commands.pending;
  const disabled=commands.locked||restoredRequestEnded;
  const stale=mode==="multiple"&&!!rows.length&&generated!==specificationSignature(specs);
@@ -117,6 +122,7 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
  function leave(){if((edit||continuation==="official")&&!commands.pending&&originalForm.current!==formIdentity){setConfirmation("leave");return}returnToDetail()}
  const pageTitle=edit?"编辑自有商品":continuation==="official"?"添加自营商品 · 商品资料":"添加自有商品";
  if(commands.accessDenied)return <ConsolePage title={pageTitle} description="当前访问资格已变化，请重新确认后读取商品。"><CollectionCommandFeedback state={commands} canRetry={false}/><Button variant="outline" onClick={()=>window.location.reload()}>重新读取最新资料</Button></ConsolePage>;
+ if(separateRequest)return <ConsolePage title={pageTitle} description="以下请求与当前表单不同。表单内容已暂时隐藏，原请求处理后可回到此页查看。"><CollectionCommandFeedback state={commands}/></ConsolePage>;
  const editor=<>
   <form className="space-y-6" onSubmit={async event=>{
    event.preventDefault();
@@ -131,7 +137,7 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
     void commands.run(parsed.data);
    }catch(failure){setError((failure as Error).message)}
   }}>
-   <CollectionCommandFeedback state={commands}/>
+   <CollectionCommandFeedback state={commands} matchingProduct/>
    {restoredRequestEnded?<p role="status" className="text-sm text-muted-foreground">原请求已结束。重新读取最新资料后才能继续编辑。</p>:null}
    {(restoredRequestEnded||edit&&commands.error==="REVISION_CONFLICT")?<Button type="button" variant="outline" onClick={()=>setConfirmation("reload")}>重新读取最新资料</Button>:null}
    {edit?<Card className="space-y-2 border-border bg-muted/40 p-4"><p className="text-sm font-medium">基于资料版本 {frozenRevision?.expectedSourceVersion??edit.detail.item.source.version}</p><p className="text-sm text-muted-foreground">保存会追加新版本，已有草稿继续使用它们选定的资料。{frozen?"正在显示待核实请求的原始内容。":""}</p></Card>:null}

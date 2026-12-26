@@ -122,6 +122,32 @@ it.each(["wrong status","wrong target","wrong revision","read only","lost access
   }
 });
 
+it.each(["PERMISSION_DENIED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","AUTHENTICATION_REQUIRED"])("revokes a checked archive when inspecting another item returns %s",async code=>{
+  const original=pendingArchive();
+  state.context.pendingCollectionIntent=original;
+  state.context.permissions=["workbench.collection.read","workbench.collection.manage"];
+  state.read.mockRejectedValue(new CollectionAPIError("NOT_FOUND",404));
+  state.items.mockResolvedValue({items:[{id:currentBatch,batchId:currentBatch,revision:2,title:"查看的采集商品",source:{kind:"acquisition",productKey:"fixture"},createdAt:"2026-10-10T00:00:00Z"}],total:1});
+  state.readItem.mockRejectedValue(new CollectionAPIError(code,code==="PERMISSION_DENIED"?403:code==="AUTHENTICATION_REQUIRED"?401:409));
+  render(<CollectionPage initialBatchId={currentBatch}/>);
+  await checkOriginal();
+  await screen.findByRole("button",{name:"重试原请求"});
+  await userEvent.click(screen.getByRole("button",{name:"查看"}));
+  const close=screen.queryByRole("button",{name:"关闭弹窗"});
+  if(close)await userEvent.click(close);
+  expect(state.readItem).toHaveBeenCalledOnce();
+  expect(retryOriginal()).toBeNull();
+  expect(document.body.textContent).not.toContain(originalTarget);
+  expect(screen.queryByText("查看的采集商品")).toBeNull();
+  expect(state.context.pendingCollectionIntent).toEqual(original);
+  await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+  await screen.findByRole("button",{name:"核实原操作"});
+  expect(retryOriginal()).toBeNull();
+  await checkOriginal();
+  expect(await screen.findByRole("button",{name:"重试原请求"})).toBeEnabled();
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
 it("requires a new original-key check after list access is withdrawn and restored",async()=>{
   const original=pendingArchive();
   state.context.pendingCollectionIntent=original;

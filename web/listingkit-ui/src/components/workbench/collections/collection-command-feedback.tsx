@@ -1,3 +1,4 @@
+import Link from "next/link";
 import {Button} from "@/components/ui/button";
 import {Card} from "@/components/ui/card";
 import type {CollectionCommand} from "@/lib/contracts/product-collection";
@@ -17,15 +18,20 @@ function describe(command:CollectionCommand){
   }
 }
 
-export function CollectionCommandFeedback({state,canRetry=true,checkingBlocked=false}:{state:ReturnType<typeof useCollectionCommand>;canRetry?:boolean;checkingBlocked?:boolean}){
+export function CollectionCommandFeedback({state,canRetry=true,checkingBlocked=false,matchingProduct=false}:{state:ReturnType<typeof useCollectionCommand>;canRetry?:boolean;checkingBlocked?:boolean;matchingProduct?:boolean}){
   const {pending,foreign,error}=state;
-  const showRetry=canRetry&&state.canRetry;
+  const command=pending?.command;
+  const product=!matchingProduct&&(command?.action==="create_product"||command?.action==="revise_product")?command:null;
+  const showRetry=canRetry&&state.canRetry&&!product;
   return <>
     {pending?<Card role="status" className="mb-4 min-w-0 space-y-3 break-all border-border bg-muted p-4">
       <h2 className="font-semibold">{foreign?"原身份下有待核实的操作":"结果待核实"}</h2>
       {foreign?<p>请回到原身份与企业后处理。</p>:!state.canRead?<p>请恢复读取权限后核实原操作。</p>:<>
         {!state.accessDenied?<>
           <p>{describe(pending.command)}</p>
+          {product&&canRetry?<>{product.product.variants?.length?<p>原商品 SKU {product.product.variants.map(v=>v.sku||v.sourceId).join("、")}</p>:null}
+            <Button asChild variant="outline"><Link target="_blank" rel="noopener noreferrer" prefetch={false} href={product.action==="create_product"?"/workbench/data/mine/own/new":`/workbench/data/mine/own/${product.itemId}/edit`}>在新标签页查看原请求</Link></Button>
+          </>:null}
           <p className="text-sm text-muted-foreground">请求编号 {pending.key}</p>
         </>:null}
         <p>{state.missing?showRetry?"暂未查到原操作的回执。重试会按以上内容重新提交，可能在这次生效。":"暂未查到原操作的回执，请保留原请求。":"核实只查询原操作的结果，不会重新提交。"}</p>
