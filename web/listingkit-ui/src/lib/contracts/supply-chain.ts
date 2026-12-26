@@ -198,7 +198,19 @@ export const preparationPageSchema=page(preparationSchema);
 export const sourcePageSchema=page(sourceSchema);
 export const operationItemPageSchema=page(operationItemSchema);
 export const stageSchema=z.enum(["all","waiting","missing","ready","review","uploaded"]);
-export const stagePageSchema=z.object({items:z.array(z.object({sourceId:collectionID,stage:stageSchema.exclude(["all"]),operationId:collectionID.optional(),review:operationItemSchema.optional()})).max(100),total:integer,batchTotal:integer,counts:z.object({all:integer,waiting:integer,missing:integer,ready:integer,review:integer,uploaded:integer}),nextCursor:collectionID.optional()}).refine(v=>v.counts.all===v.batchTotal&&v.counts.waiting+v.counts.missing+v.counts.ready+v.counts.review+v.counts.uploaded===v.batchTotal&&v.total<=v.batchTotal&&v.items.every(i=>!i.review||i.review.sourceId===i.sourceId));
+const sourceSummarySchema=z.object({source:sourceSchema,title:text(2000),sku:text(200).optional(),thumbnail:text(2048).optional()});
+export type SupplySourceSummary=z.infer<typeof sourceSummarySchema>;
+export function sourceVersion({source}:Pick<SupplySourceSummary,"source">){
+ return JSON.stringify([source.id,source.preparationId,source.collectionItemId,source.collectionRevision,source.source.publicationId,source.source.productKey,source.source.version]);
+}
+const stageItemSchema=z.object({
+ sourceId:collectionID,stage:stageSchema.exclude(["all"]),operationId:collectionID.optional(),review:operationItemSchema.optional(),
+ summary:sourceSummarySchema.nullable(),
+}).refine(i=>(!i.review||i.review.sourceId===i.sourceId)&&(!i.summary||i.summary.source.id===i.sourceId));
+export const stagePageSchema=z.object({
+ items:z.array(stageItemSchema).max(100),
+ total:integer,batchTotal:integer,counts:z.object({all:integer,waiting:integer,missing:integer,ready:integer,review:integer,uploaded:integer}),nextCursor:collectionID.optional(),
+}).refine(v=>v.counts.all===v.batchTotal&&v.counts.waiting+v.counts.missing+v.counts.ready+v.counts.review+v.counts.uploaded===v.batchTotal&&v.total<=v.batchTotal&&new Set(v.items.map(i=>i.sourceId)).size===v.items.length);
 export const operationPageSchema=page(operationSchema);
 const shopifyAdminUrl = z.string().regex(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.myshopify\.com\/admin\/products\/[1-9][0-9]{0,19}$/);
 export const publicationSchema=z.object({shopifyInventory:stockCheck.optional(),shopify: shopifyProductObservation.optional(), shopifyStatus: shopifyProductObservation.optional(), shopifyAdminUrl: shopifyAdminUrl.optional(),

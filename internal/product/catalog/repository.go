@@ -44,6 +44,18 @@ type VersionedSnapshotReader interface {
 	GetSnapshot(context.Context, SnapshotIdentity, uint64) (PublishedSnapshot, error)
 }
 
+// SnapshotVersion identifies an immutable version within one tenant.
+type SnapshotVersion struct {
+	ProductKey string
+	Version    uint64
+}
+
+// SnapshotPageReader visits valid immutable versions in a bounded page.
+// Missing or invalid publications are omitted. A query or visitor error fails the page.
+type SnapshotPageReader interface {
+	VisitSnapshots(context.Context, string, []SnapshotVersion, func(PublishedSnapshot) error) error
+}
+
 // CompleteSnapshotReader exposes current and immutable historical reads
 // without granting the Catalog publication capability.
 type CompleteSnapshotReader interface {

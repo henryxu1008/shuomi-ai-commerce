@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SupplyAPIError } from "@/lib/api/supply-error";
 import { AgentPage } from "./agent-page";
 import { PrivateAgentPage } from "./private-agent-page";
 const permissions=["workbench.agent.read","workbench.agent.use","workbench.collection.read","workbench.supply.read","workbench.store.read"];
@@ -11,7 +12,7 @@ const delivery={id,requestId:id,organizationId:"org",definition:"product.quality
 const draft={recordId,revision:3,sourceId:id,preparationId:id,storeId:id,platform:"shein",site:"shein-us",productKey:"own:fixture",productVersion:"1",title:"盒子",recordHash:hash,productHash:hash,rulesHash:hash,inventoryHash:hash,savedAt:at,readyForUpload:false,issues:[{code:"missing",field:"category_id",message:"选择当前店铺可发布的末级类目"}]};
 const run={id,deliveryId:id,organizationId:"org",actorId:"actor",key:id,definition:"product.quality.check",version:"2.0.0",draft,createdAt:at};
 const summary={id,deliveryId:id,organizationId:"org",actorId:"actor",version:"2.0.0",title:"盒子",findingCount:1,createdAt:at,draft:Object.fromEntries(Object.entries(draft).filter(([key])=>!["issues","readyForUpload"].includes(key)))};
-vi.mock("@/lib/api/supply-chain",()=>({listSupplyPreparations:vi.fn(async()=>({items:[{id,name:"测试批次"}]})),listSupplyStages:vi.fn(async()=>({items:[{sourceId:id,stage:"missing"}]})),readSupplyRecord:vi.fn(async()=>({id:recordId,revision:3,result:{product:{multi_language_name_list:[{name:"盒子"}]}}})),readSupplyTarget:vi.fn(async()=>({id:recordId,revision:3,createdAt:at,source:{source:{productKey:"own:fixture"}},result:{product:{multi_language_name_list:[{name:"盒子"}]}}}))}));
+vi.mock("@/lib/api/supply-chain",()=>({listSupplyPreparations:vi.fn(async()=>({items:[{id,name:"测试批次"}]})),listSupplyStages:vi.fn(async()=>({items:[{sourceId:id,stage:"missing",summary:{source:{id,preparationId:id,source:{productKey:"own:fixture"}},title:"盒子"}}]})),readSupplyRecord:vi.fn(async()=>({id:recordId,revision:3,result:{product:{multi_language_name_list:[{name:"盒子"}]}}})),readSupplyTarget:vi.fn(async()=>({id:recordId,revision:3,createdAt:at,source:{id,preparationId:id,source:{productKey:"own:fixture"}},result:{ready_for_upload:false,product:{multi_language_name_list:[{name:"盒子"}]}}}))}));
 vi.mock("@/lib/api/workbench-stores",()=>({listWorkbenchStores:vi.fn(async()=>({items:[{id,name:"测试店铺"}],pagination:{total:1}}))}));
 beforeEach(()=>{sessionStorage.clear();vi.restoreAllMocks();state.permissions=[...permissions]});
 afterEach(()=>{cleanup();vi.restoreAllMocks()});
@@ -26,7 +27,41 @@ it("labels offline trial reports after a server read and hides unavailable editi
   expect(await screen.findByText("规则来源：离线测试规则，未获取 SHEIN 官方规则。",{exact:true})).toBeInTheDocument();
   expect(screen.queryByRole("link",{name:/补全/})).not.toBeInTheDocument();
 });
-async function choose(){await screen.findByRole("option",{name:"测试批次"});await screen.findByRole("option",{name:"测试店铺"});fireEvent.change(screen.getByRole("combobox",{name:"供应链批次"}),{target:{value:id}});fireEvent.change(screen.getByRole("combobox",{name:"目标店铺"}),{target:{value:id}});await screen.findByRole("option",{name:"盒子 · 草稿 v3"});fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:recordId}})}
+it("reads one selected draft after displaying source summaries",async()=>{
+ vi.spyOn(globalThis,"fetch").mockImplementation(async url=>reads(url));
+ const {readSupplyTarget}=await import("@/lib/api/supply-chain");
+ vi.mocked(readSupplyTarget).mockClear();
+ render(<PrivateAgentPage id={id}/>);
+ await screen.findByRole("option",{name:"测试批次"});
+ await screen.findByRole("option",{name:"测试店铺"});
+ fireEvent.change(screen.getByRole("combobox",{name:"供应链批次"}),{target:{value:id}});
+ fireEvent.change(screen.getByRole("combobox",{name:"目标店铺"}),{target:{value:id}});
+ await screen.findByRole("option",{name:/盒子/});
+ expect(readSupplyTarget).not.toHaveBeenCalled();
+ expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeDisabled();
+ fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:id}});
+ await screen.findByText(/将检查草稿 v3/);
+ expect(readSupplyTarget).toHaveBeenCalledOnce();
+ expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeEnabled();
+});
+
+it("clears the draft list when a detail read is no longer authorized",async()=>{
+ vi.spyOn(globalThis,"fetch").mockImplementation(async url=>reads(url));
+ const {readSupplyTarget}=await import("@/lib/api/supply-chain");
+ vi.mocked(readSupplyTarget).mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ render(<PrivateAgentPage id={id}/>);
+ await screen.findByRole("option",{name:"测试批次"});
+ await screen.findByRole("option",{name:"测试店铺"});
+ fireEvent.change(screen.getByRole("combobox",{name:"供应链批次"}),{target:{value:id}});
+ fireEvent.change(screen.getByRole("combobox",{name:"目标店铺"}),{target:{value:id}});
+ await screen.findByRole("option",{name:/盒子/});
+ fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:id}});
+ await screen.findByText(/无法读取所选草稿/);
+ expect(screen.queryByRole("option",{name:/盒子/})).toBeNull();
+ expect(screen.getByRole("button",{name:"检查并保存报告"})).toBeDisabled();
+});
+
+async function choose(){await screen.findByRole("option",{name:"测试批次"});await screen.findByRole("option",{name:"测试店铺"});fireEvent.change(screen.getByRole("combobox",{name:"供应链批次"}),{target:{value:id}});fireEvent.change(screen.getByRole("combobox",{name:"目标店铺"}),{target:{value:id}});await screen.findByRole("option",{name:"盒子"});fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:id}});await screen.findByText(/将检查草稿 v3/)}
 it("keeps private draft delivery visible when title configuration is unavailable",async()=>{
   vi.spyOn(globalThis,"fetch").mockImplementation(async url=>String(url).includes("agent-customization/agents")?Response.json({items:[delivery],nextCursor:""}):Response.json({code:"DEPENDENCY_UNAVAILABLE"},{status:503}));
   render(<AgentPage mode="mine"/>);expect(await screen.findByRole("link",{name:"进入使用"})).toHaveAttribute("href","/workbench/agents/mine/private/"+id);expect(await screen.findByText("智能体配置不可用")).toBeInTheDocument();
@@ -49,7 +84,7 @@ it("refreshes the private mode on explicit draft refresh and uses it only for a 
  const fetch=vi.spyOn(globalThis,"fetch").mockImplementation(async(url,init)=>init?.method==="POST"?Response.json({code:"CUSTOMIZATION_REVISION_MISMATCH"},{status:412}):String(url).includes("execution-modes/private_delivery/")?Response.json({...await reads(url).json(),mode:revision==="0"?"default":"read_only",revision}):reads(url));
  render(<PrivateAgentPage id={id}/>);await choose();revision="1";
  fireEvent.click(screen.getByRole("button",{name:"刷新草稿"}));await screen.findByText(/只读 · 模式版本 1/);
- fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:recordId}});
+ fireEvent.change(screen.getByRole("combobox",{name:"平台草稿"}),{target:{value:id}});await screen.findByText(/将检查草稿 v3/);
  fireEvent.click(screen.getByRole("button",{name:"检查并保存报告"}));await screen.findByText("草稿版本或可用状态已变化，请重新选择当前草稿。");
  const attempts=fetch.mock.calls.filter(v=>v[1]?.method==="POST");expect(attempts).toHaveLength(1);expect(JSON.parse(String(attempts[0][1]?.body)).expectedModeRevision).toBe("1");
 });
