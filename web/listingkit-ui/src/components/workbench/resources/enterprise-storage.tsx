@@ -40,7 +40,7 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
         // Quote expiry is checked after the original order lookup; insufficient
         // funds is returned only after the order cancellation is persisted.
         if((code==="QUOTE_EXPIRED"||code==="INSUFFICIENT_FUNDS")&&current.value&&!current.value.orderId)persist(null);
-        setMessage(code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，请充值后重新确认。":code==="QUOTE_EXPIRED"?"报价已过期，请重新获取报价。":current.value||current.invalid?"本次结果未确认，请恢复原订单；不要重复购买。":"报价暂不可用，请刷新后重试。")
+        setMessage(code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，请充值后重新确认。":code==="QUOTE_EXPIRED"?"报价已过期，请重新获取报价。":current.value||current.invalid?"本次结果未确认，请核对原订单，勿重复购买。":"报价暂不可用，请刷新后重试。")
       }
     }finally{locked.current=false;if(mounted.current)setBusy(false)}
   }
@@ -117,7 +117,13 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
     {!emphasizeAvailability && value && <p className={styles.observed}>数据更新时间：{new Date(value.observed_at).toLocaleString("zh-CN")}</p>}
     {!readOnly&&!canPurchase&&<p>当前身份没有扩容购买权限。</p>}
     {!ready&&raw!=="__loading__"&&<p role="alert">原订单恢复信息暂不可读，购买已暂停，请联系支持核对。</p>}
-    {pending.value&&<div><p>有一笔待确认的原订单。恢复会使用原报价与原请求，不会创建第二笔购买。</p><Button variant="outline" disabled={busy||(!pending.value.orderId&&!canPurchase)} onClick={()=>void submit(pending.value!)}>恢复原订单</Button>{pending.value.orderId&&<span> 订单：{pending.value.orderId}</span>}</div>}
+    {pending.value && <div>
+      {pending.value.orderId ? <p>待确认的订单：{pending.value.orderId}</p>
+        : <p>报价编号：{pending.value.quoteId}。尚未取得订单号，继续购买可能按原报价创建订单并从企业钱包扣款。</p>}
+      <Button variant="outline" disabled={busy || (!pending.value.orderId && !canPurchase)} onClick={() => void submit(pending.value!)}>
+        {pending.value.orderId ? "查询原订单" : "按原报价继续购买"}
+      </Button>
+    </div>}
     {message&&<p role="status">{message}</p>}
     {!readOnly && (
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="storage-purchase-title" onCancel={e=>{if(busy)e.preventDefault();else setDialogOpen(false)}}>

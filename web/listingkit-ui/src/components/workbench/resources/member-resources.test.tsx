@@ -116,7 +116,7 @@ it("retains the exact allocation command after response loss and verifies only t
     within(dialog).getByRole("button", { name: "确认分配" }),
   );
   await screen.findByText(/操作结果未确认/);
-  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  await userEvent.click(screen.getByRole("button", { name: /^按原请求继续(分配|回收)$/ }));
   expect(state.write).toHaveBeenCalledTimes(2);
   expect(state.write.mock.calls[1]).toEqual(state.write.mock.calls[0]);
 });
@@ -136,7 +136,7 @@ it("restores an allocation after a reload and retries only its original command"
   await screen.findByText("张琳");
   await userEvent.click(screen.getByRole("button", { name: "分配资源" }));
   await userEvent.click(
-    await screen.findByRole("button", { name: "核验原操作" }),
+    await screen.findByRole("button", { name: /^按原请求继续(分配|回收)$/ }),
   );
   expect(state.write.mock.calls[1]).toEqual(original);
   expect(state.write).toHaveBeenCalledTimes(2);
@@ -269,7 +269,7 @@ it.each(["分配资源", "回收资源"] as const)(
     const original = state.write.mock.calls[0];
     state.read.mockResolvedValue(directory({ ...member, periods: { ...position, free: "1", version: "2" } }));
     await act(() => client.invalidateQueries({ queryKey: directoryKey }));
-    await userEvent.click(dialog.getByRole("button", { name: "核验原操作" }));
+    await userEvent.click(dialog.getByRole("button", { name: /^按原请求继续(分配|回收)$/ }));
     expect(state.write).toHaveBeenCalledTimes(2);
     expect(state.write.mock.calls[1]).toEqual(original);
     expect(original[2].expectedVersion).toBe("1");
@@ -379,6 +379,6 @@ it("does not change or replay an UNKNOWN allocation when retrying the balance re
   await waitFor(() => expect(dialog.queryByText("管理员可用余额读取失败，请重试。")).not.toBeInTheDocument());
   expect({ ...sessionStorage }).toEqual(pending);
   expect(state.write).toHaveBeenCalledTimes(1);
-  await userEvent.click(dialog.getByRole("button", { name: "核验原操作" }));
+  await userEvent.click(dialog.getByRole("button", { name: /^按原请求继续(分配|回收)$/ }));
   expect(state.write.mock.calls[1]).toEqual(original);
 });

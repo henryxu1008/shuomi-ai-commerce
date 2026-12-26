@@ -90,6 +90,15 @@ afterEach(() => {
   client.clear();
 });
 
+it("links a known top-up directly to the existing order without creating another", async () => {
+  sessionStorage.setItem(pendingKey, JSON.stringify({key:crypto.randomUUID(),provider:"WECHAT_PAY",amount:"1500",orderId:id}));
+  render(wrap(<WalletTopUpEntry userId="admin-1" organizationId="org-1" permissions={[]} />));
+  const link = await screen.findByRole("link", {name:"查询原订单"});
+  expect(link).toHaveAttribute("href", `/workbench/plans/orders/${id}`);
+  expect(screen.queryByRole("button", {name:"按原请求创建充值订单"})).toBeNull();
+  expect(api.create).not.toHaveBeenCalled();
+});
+
 it("uses configured amounts and preserves the original intent across a lost creation response", async () => {
   const user = userEvent.setup();
   api.create
@@ -114,7 +123,11 @@ it("uses configured amounts and preserves the original intent across a lost crea
   await user.click(screen.getByRole("button", { name: "确认充值" }));
   const saved = JSON.parse(sessionStorage.getItem(pendingKey)!);
   expect(saved).toMatchObject({ provider: "WECHAT_PAY", amount: "1500" });
-  await user.click(await screen.findByRole("button", { name: "恢复原订单" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  const resume = await screen.findByRole("button", { name: "按原请求创建充值订单" });
+  expect(resume).toHaveAccessibleDescription(/可能创建.*充值订单/);
+  expect(screen.queryByRole("link", { name: "查询原订单" })).toBeNull();
+  await user.click(resume);
   await waitFor(() =>
     expect(api.push).toHaveBeenCalledWith(`/workbench/plans/orders/${id}`),
   );

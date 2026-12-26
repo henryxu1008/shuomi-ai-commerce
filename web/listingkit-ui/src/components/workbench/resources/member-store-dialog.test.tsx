@@ -91,7 +91,7 @@ it("restores a revoked grant command across reload without adopting a new grant 
   });
   render(tree());
   await userEvent.click(
-    await screen.findByRole("button", { name: "核验原操作" }),
+    await screen.findByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ }),
   );
   expect(state.write.mock.calls[1]).toEqual(original);
 });
@@ -108,7 +108,7 @@ it("does not restore a pending grant into another organization", async () => {
   render(tree("org-2"));
   await screen.findByRole("button", { name: "撤销 原授权店铺 授权" });
   expect(
-    screen.queryByRole("button", { name: "核验原操作" }),
+    screen.queryByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ }),
   ).not.toBeInTheDocument();
   expect(state.write).toHaveBeenCalledTimes(1);
 });
@@ -125,12 +125,12 @@ it("identifies the original revoked store even when the current list only shows 
   });
   const readOnly = render(tree("org-1", member, false));
   await screen.findByRole("link", { name: "另一家店铺" });
-  expect(screen.queryByRole("button", { name: "核验原操作" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "关闭授权窗口" })).toBeEnabled();
   readOnly.unmount();
   render(tree());
   await screen.findByRole("link", { name: "另一家店铺" });
-  const verify = screen.getByRole("button", { name: "核验原操作" });
+  const verify = screen.getByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ });
   expect(verify).toHaveAccessibleDescription(/撤销.*保留成员.*店铺授权.*可能继续提交/);
   expect(verify).toHaveAccessibleDescription(new RegExp(store.id));
   expect(verify).not.toHaveAccessibleDescription(/另一家店铺/);
@@ -240,7 +240,7 @@ it("preserves an UNKNOWN grant command through read failures and read-only refre
   state.grant.mockRejectedValue(new Error("unavailable"));
   await userEvent.click(confirm);
   await screen.findByText(/操作结果未确认/);
-  expect(screen.getByRole("button", { name: "核验原操作" })).toHaveAccessibleDescription(
+  expect(screen.getByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ })).toHaveAccessibleDescription(
     /授予.*保留成员.*店铺授权.*原授权店铺.*可能继续提交/,
   );
   const original = state.write.mock.calls[0];
@@ -254,7 +254,7 @@ it("preserves an UNKNOWN grant command through read failures and read-only refre
   expect({ ...sessionStorage }).toEqual(saved);
   expect(state.write).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "确认授权" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  await userEvent.click(screen.getByRole("button", { name: /^按原请求(授予|撤销)店铺授权$/ }));
   expect(state.write.mock.calls[1]).toEqual(original);
 });
 

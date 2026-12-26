@@ -35,7 +35,7 @@ function ScopedPointLimits({ userId, organizationId, canManage, sequence }: Prop
     } catch (error) {
       if (error instanceof MemberPointLimitError && error.outcome === "unknown") {
         setOperation({ command, unknown: true });
-        setMessage("保存结果未确认；不会自动重试或创建新操作。可核验原操作。");
+        setMessage("保存结果未确认，不会自动重试。继续保存可能使原上限生效。");
       } else {
         setOperation(null);
         setMessage(error instanceof MemberPointLimitError && ["CONFLICT", "CONSUMED_FLOOR"].includes(error.code) ? "上限或已用额度已变化，请刷新后重新设置。" : "本次无法保存上限，请确认当前权限后刷新。");
@@ -57,7 +57,7 @@ function ScopedPointLimits({ userId, organizationId, canManage, sequence }: Prop
         {response.data!.members.map(member => {
           const name = member.displayName || member.loginName || member.memberId;
           const target = targets[member.memberId] ?? (member.configured ? member.monthlyLimit : "");
-          return <tr key={member.memberId}><td><strong>{name}</strong><small>{member.roles.map(role => roles[role] ?? role).join("、") || "角色未提供"}</small></td><td>{member.configured ? `${member.monthlyLimit} / 月` : "未分配，不能消费"}</td><td><span>已消费 {member.consumed} · 预留 {member.reserved} · 剩余 {member.remaining}</span><small>{member.monthStart.slice(0, 10)} — {member.monthEnd.slice(0, 10)} UTC</small></td><td>{canManage ? <div className={styles.allocationEdit}><label htmlFor={`point-limit-${member.memberId}`}>{name} AI 点数月度上限</label><input id={`point-limit-${member.memberId}`} inputMode="decimal" maxLength={20} placeholder="未分配" disabled={operation !== null} value={target} onChange={event => setTargets(current => ({ ...current, [member.memberId]: event.target.value }))} />{operation?.unknown && operation.command.memberId === member.memberId ? <Button onClick={() => void write(operation.command)}>核验原操作</Button> : <Button disabled={operation !== null || target === ""} onClick={() => save(member.memberId, target, member.version)}>{operation?.command.memberId === member.memberId ? "保存中…" : "保存上限"}</Button>}</div> : <span className={styles.readOnly}>只读</span>}</td></tr>;
+          return <tr key={member.memberId}><td><strong>{name}</strong><small>{member.roles.map(role => roles[role] ?? role).join("、") || "角色未提供"}</small></td><td>{member.configured ? `${member.monthlyLimit} / 月` : "未分配，不能消费"}</td><td><span>已消费 {member.consumed} · 预留 {member.reserved} · 剩余 {member.remaining}</span><small>{member.monthStart.slice(0, 10)} — {member.monthEnd.slice(0, 10)} UTC</small></td><td>{canManage ? <div className={styles.allocationEdit}><label htmlFor={`point-limit-${member.memberId}`}>{name} AI 点数月度上限</label><input id={`point-limit-${member.memberId}`} inputMode="decimal" maxLength={20} placeholder="未分配" disabled={operation !== null} value={target} onChange={event => setTargets(current => ({ ...current, [member.memberId]: event.target.value }))} />{operation?.unknown && operation.command.memberId === member.memberId ? <Button onClick={() => void write(operation.command)}>按原请求保存上限</Button> : <Button disabled={operation !== null || target === ""} onClick={() => save(member.memberId, target, member.version)}>{operation?.command.memberId === member.memberId ? "保存中…" : "保存上限"}</Button>}</div> : <span className={styles.readOnly}>只读</span>}</td></tr>;
         })}
         {!response.data!.members.length ? <tr><td colSpan={4} className={styles.emptyCell}>当前没有可配置的有效成员。</td></tr> : null}
       </tbody></table></div>}

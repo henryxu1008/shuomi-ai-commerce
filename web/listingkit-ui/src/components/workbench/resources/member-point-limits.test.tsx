@@ -42,7 +42,7 @@ it("keeps unknown writes immutable and only manually replays the original comman
   expect(screen.getByRole("textbox")).toBeDisabled();
   expect(api.write).toHaveBeenCalledTimes(1);
   const original = api.write.mock.calls[0];
-  await userEvent.click(screen.getByRole("button", { name: "核验原操作" }));
+  await userEvent.click(screen.getByRole("button", { name: "按原请求保存上限" }));
   await waitFor(() => expect(api.write).toHaveBeenCalledTimes(2));
   expect(api.write.mock.calls[1]).toEqual(original);
 });

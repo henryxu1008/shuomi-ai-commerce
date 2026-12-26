@@ -201,7 +201,7 @@ export function InvitationsPanel({
             // Unreadable, changed or unremovable recovery records stay intact.
           }
         }
-        setError("本次结果未确认，请刷新原邀请；创建结果未知时可核实原标识。");
+        setError("本次结果未确认，请先刷新邀请列表。若仍未确认，可按原请求继续。");
       }
     } finally {
       active.current = false;
@@ -250,7 +250,7 @@ export function InvitationsPanel({
               <p>受邀邮箱 {unconfirmed.email}</p>
               {originalRole && <p>接受邀请后分配角色「{originalRole}」</p>}
               <small>操作编号 {unconfirmed.key}</small>
-              <p id={retryDescription}>{retryBlocked || "核实会重新提交原邀请。如果上次未完成，本次可能创建邀请并发送邮件。"}</p>
+              <p id={retryDescription}>{retryBlocked || "将沿用原邮箱和角色。如果上次未完成，本次可能创建邀请并发送邮件。"}</p>
               <Button
                 aria-describedby={retryDescription}
                 disabled={busy || !!retryBlocked}
@@ -268,7 +268,7 @@ export function InvitationsPanel({
                   )
                 }
               >
-                核实原邀请
+                按原请求发送邀请
               </Button>
             </section>
           )}

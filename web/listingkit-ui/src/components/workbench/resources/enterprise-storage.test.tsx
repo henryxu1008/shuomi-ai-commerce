@@ -31,13 +31,13 @@ it.each([false,true])("allows a new purchase after terminal insufficient funds, 
  let originalKey=crypto.randomUUID();
  if(recovering)sessionStorage.setItem(pendingKey,JSON.stringify({offerId:"storage-offer",quoteId:"quote",key:originalKey}));
  api.createStorageOrder.mockRejectedValueOnce({code:"INSUFFICIENT_FUNDS"});show();
- if(recovering){fireEvent.click(await screen.findByRole("button",{name:"恢复原订单"}))}
+ if(recovering){fireEvent.click(await screen.findByRole("button",{name:"按原报价继续购买"}))}
  else{
   await waitFor(()=>expect(screen.getByRole("button",{name:"购买扩容包"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"购买扩容包"}));
   fireEvent.click(await screen.findByRole("button",{name:"确认支付 ¥19.90"}));originalKey=api.createStorageOrder.mock.calls[0][3];
  }
  await screen.findByText(/企业钱包余额不足，请充值后重新确认/);
- expect(sessionStorage.getItem(pendingKey)).toBeNull();expect(screen.queryByRole("button",{name:"恢复原订单"})).not.toBeInTheDocument();
+ expect(sessionStorage.getItem(pendingKey)).toBeNull();expect(screen.queryByRole("button",{name:"按原报价继续购买"})).not.toBeInTheDocument();
  const purchase=screen.getByRole("button",{name:"购买扩容包"});expect(purchase).toBeEnabled();
  wallet.mockResolvedValue({available_minor:"20000"});api.createStorageQuote.mockResolvedValue({quote_id:"quote-after-topup",offer_id:"storage-offer",resource_quantity:"1",total_minor:"1990",storage_unit_bytes:"53687091200",expires_at:"2027-01-01T00:00:00Z"});
  api.createStorageOrder.mockResolvedValue({order_id:"order-after-topup",status:"FULFILLED"});fireEvent.click(purchase);fireEvent.click(await screen.findByRole("button",{name:"确认支付 ¥19.90"}));
@@ -54,12 +54,12 @@ function show(canPurchase=true){return render(<QueryClientProvider client={clien
 it("reads an existing pending order after purchase permission is revoked",async()=>{
  sessionStorage.setItem('storage-purchase.pending:["actor","org"]',JSON.stringify({offerId:"storage-offer",quoteId:"quote",key:crypto.randomUUID(),orderId:"order"}));
  api.readStorageOrder.mockResolvedValue({order_id:"order",status:"FULFILLED"});show(false);
- const recover=await screen.findByRole("button",{name:"恢复原订单"});expect(recover).toBeEnabled();fireEvent.click(recover);
+ const recover=await screen.findByRole("button",{name:"查询原订单"});expect(recover).toBeEnabled();fireEvent.click(recover);
  await screen.findByText(/扩容已生效/);expect(api.readStorageOrder.mock.calls[0].slice(0,3)).toEqual(["actor","org","order"]);expect(api.createStorageOrder).not.toHaveBeenCalled();expect(api.createStorageQuote).not.toHaveBeenCalled();expect(sessionStorage.getItem('storage-purchase.pending:["actor","org"]')).toBeNull();
 });
 it("does not create a pending order without purchase permission",async()=>{
  sessionStorage.setItem('storage-purchase.pending:["actor","org"]',JSON.stringify({offerId:"storage-offer",quoteId:"quote",key:crypto.randomUUID()}));show(false);
- const recover=await screen.findByRole("button",{name:"恢复原订单"});expect(recover).toBeDisabled();fireEvent.click(recover);expect(api.createStorageOrder).not.toHaveBeenCalled();expect(api.readStorageOrder).not.toHaveBeenCalled();
+ const recover=await screen.findByRole("button",{name:"按原报价继续购买"});expect(recover).toBeDisabled();fireEvent.click(recover);expect(api.createStorageOrder).not.toHaveBeenCalled();expect(api.readStorageOrder).not.toHaveBeenCalled();
 });
 it("shows unavailable facts without substituting zero occupancy",async()=>{
  api.getStorageSummary.mockRejectedValue(new Error("unavailable"));show();await screen.findByText(/本次未取得用量/);expect(screen.queryByText("0.00 GiB")).not.toBeInTheDocument();expect(screen.getByRole("button",{name:"购买扩容包"})).toBeDisabled();
@@ -84,5 +84,5 @@ it("keeps capacity rules available in the summary while usage is loading or unav
 it.each(["DEADLINE_EXCEEDED","DEPENDENCY_UNAVAILABLE","RECONCILIATION_REQUIRED"])("keeps the original request after %s and guards double clicks",async code=>{
  api.createStorageOrder.mockRejectedValue({code});const first=show();await waitFor(()=>expect(screen.getByRole("button",{name:"购买扩容包"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"购买扩容包"}));const confirm=await screen.findByRole("button",{name:"确认支付 ¥19.90"});fireEvent.click(confirm);fireEvent.click(confirm);
  await screen.findByText(/本次结果未确认/);expect(api.createStorageOrder).toHaveBeenCalledTimes(1);const raw=sessionStorage.getItem('storage-purchase.pending:["actor","org"]');expect(raw).not.toBeNull();const original=JSON.parse(raw!);
- first.unmount();show();await screen.findByRole("button",{name:"恢复原订单"});api.createStorageOrder.mockResolvedValue({kind:"STORAGE_CAPACITY_PURCHASE",order_id:"order",status:"FULFILLED"});fireEvent.click(screen.getByRole("button",{name:"恢复原订单"}));await screen.findByText(/扩容已生效/);expect(api.createStorageOrder.mock.calls[1].slice(0,4)).toEqual(["actor","org",original.quoteId,original.key]);expect(sessionStorage.getItem('storage-purchase.pending:["actor","org"]')).toBeNull();
+ first.unmount();show();await screen.findByRole("button",{name:"按原报价继续购买"});api.createStorageOrder.mockResolvedValue({kind:"STORAGE_CAPACITY_PURCHASE",order_id:"order",status:"FULFILLED"});fireEvent.click(screen.getByRole("button",{name:"按原报价继续购买"}));await screen.findByText(/扩容已生效/);expect(api.createStorageOrder.mock.calls[1].slice(0,4)).toEqual(["actor","org",original.quoteId,original.key]);expect(sessionStorage.getItem('storage-purchase.pending:["actor","org"]')).toBeNull();
 });
