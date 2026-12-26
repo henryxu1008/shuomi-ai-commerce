@@ -748,7 +748,13 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 		}
 		if isResponsesTextAdapter(g.cfg.Adapter) {
-			usage, providerID = observeResponsesTextUsage(raw, g.cfg)
+			var rejection responsesUsageRejection
+			usage, providerID, rejection = observeResponsesTextUsageWithReason(raw, g.cfg)
+			// Keep this diagnostic scoped to the affected policy. Other
+			// policies may replace the counters below.
+			if rejection != "" && g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy {
+				diagnostic.set("usage_rejection_reason", string(rejection))
+			}
 			if g.cfg.AdapterPolicyVersion == aicapability.PlatformOpenAITextPolicy && (!validPlatformOpenAIReply(raw, g.cfg) || usage.CompletionTokens < 1) {
 				g.decisionRejected.Store(true)
 			}

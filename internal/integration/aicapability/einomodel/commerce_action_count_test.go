@@ -25,8 +25,18 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-zero-cache-write", "reply-v2-positive-cache-write", "adaptive-stream-missing-usage", "adaptive-stream-null-usage", "adaptive-stream-total-mismatch", "adaptive-stream-unknown-counter", "adaptive-stream-invalid-cache-details", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
+			// Purely offline fixtures based on the public Responses usage schema:
+			// https://developers.openai.com/api/reference/resources/responses/methods/retrieve
+			rejection := map[string]string{
+				"reply-v2-positive-cache-write":         "cache_write_unpriced",
+				"adaptive-stream-missing-usage":         "usage_missing",
+				"adaptive-stream-null-usage":            "usage_missing",
+				"adaptive-stream-total-mismatch":        "token_total_mismatch",
+				"adaptive-stream-unknown-counter":       "usage_schema_invalid",
+				"adaptive-stream-invalid-cache-details": "cache_details_invalid",
+			}[name]
 			resolver, live, reader := ownedTextFixture(t, "openai")
 			p := &live.policy.Profile
 			model := "test-future-one"
@@ -80,6 +90,10 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			if strings.Contains(name, "envelope") {
 				in.System += strings.Repeat(" Synthetic formatting constraint.", 50)
 			}
+			if rejection != "" {
+				in.System += " synthetic-secret-system"
+				in.Prompt += " synthetic-secret-input"
+			}
 			quote, err := ai.QuoteText(in)
 			require.NoError(t, err)
 			if strings.HasPrefix(name, "adaptive-") {
@@ -119,6 +133,12 @@ func testCountedCommerceAction(t *testing.T, version string) {
 			var counted map[string]json.RawMessage
 			revoked := false
 			ledger := &commerceDirectLedger{test: t, scenario: name}
+			// This fixture represents an unrelated, previously dispatched round.
+			// No historical record is reconciled by a diagnostic for a new round.
+			olderUnknown := ai.InvocationRecord{InvocationID: "older-unknown-fixture", Outcome: ai.InvocationDispatched}
+			if rejection != "" {
+				ledger.records = append(ledger.records, olderUnknown)
+			}
 			if name == "claim-denied" {
 				ledger.scenario = "task-cap"
 			}
@@ -134,11 +154,16 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				generationTokens = 6000
 				require.Greater(t, quote.EffectiveBudget.OutputTokens, int64(4096))
 			}
+			if rejection != "" {
+				answer = strings.Replace(answer, "need more evidence", "synthetic-secret-provider-output", 1)
+				answer = strings.Replace(answer, "## Long natural reply", "## synthetic-secret-provider-output", 1)
+			}
 			responseAnswer := answer
 			if name == "oversize-action" || name == "profile-action-limit" {
 				responseAnswer = fmt.Sprintf(`{"action":{"kind":"interrupt","reason":%q}}`, strings.Repeat("x", p.MaximumOutputBytes+1))
 			}
-			exec := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata,
+			_, logger, logs := diagnosticContext()
+			exec := Executor{Ledger: ledger, Logger: logger, Admission: NewBoundedAdmission(), Resolve: resolver.Resolve, ResolveCommerceMetadata: resolver.ResolveCommerceMetadata,
 				AuthorizeInvocation: func(context.Context, ai.InvocationRecord) error { return nil },
 				Authorize:           func(context.Context, ai.TextInputIdentity) error { return nil },
 				BaseTransport: openAIProbeTransport(func(req *http.Request) (*http.Response, error) {
@@ -176,6 +201,9 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						}
 						if body == "" {
 							body = `{"object":"response.input_tokens","input_tokens":24}`
+							if name == "reply-v2-positive-cache-write" {
+								body = `{"object":"response.input_tokens","input_tokens":2048}`
+							}
 						}
 					case "/v1/responses":
 						createCalls++
@@ -254,6 +282,31 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							require.NoError(t, e)
 							body = string(b)
 						}
+						switch name {
+						case "adaptive-stream-zero-cache-write":
+							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":0,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}`, 1)
+						case "reply-v2-positive-cache-write":
+							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":0,"cache_write_tokens":1024,"cache_write_tokens_details":{"ttl_30m_tokens":1024,"ttl_12h_tokens":0}`, 1)
+							body = strings.Replace(body, `"input_tokens":32`, `"input_tokens":2048`, 1)
+							body = strings.Replace(body, `"total_tokens":6032`, `"total_tokens":8048`, 1)
+						case "adaptive-stream-missing-usage", "adaptive-stream-null-usage":
+							var env map[string]any
+							require.NoError(t, json.Unmarshal([]byte(body), &env))
+							if name == "adaptive-stream-missing-usage" {
+								delete(env, "usage")
+							} else {
+								env["usage"] = nil
+							}
+							b, err := json.Marshal(env)
+							require.NoError(t, err)
+							body = string(b)
+						case "adaptive-stream-total-mismatch":
+							body = strings.Replace(body, `"total_tokens":44`, `"total_tokens":45`, 1)
+						case "adaptive-stream-unknown-counter":
+							body = strings.Replace(body, `"total_tokens":44`, `"total_tokens":44,"synthetic-secret-counter":"synthetic-secret-value"`, 1)
+						case "adaptive-stream-invalid-cache-details":
+							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":0,"cache_write_tokens":null`, 1)
+						}
 						var frames bytes.Buffer
 						err := responsewire.WriteMiniPlainFixtureStream(&frames, []byte(body))
 						require.NoError(t, err)
@@ -303,6 +356,42 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				}, func(context.Context) (func(), error) { return nil, nil })
 			}
 			out, err := one()
+			if rejection != "" {
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.False(t, out.Usage.Known)
+				require.Empty(t, out.Content)
+				require.Equal(t, 1, countCalls)
+				require.Equal(t, 1, createCalls)
+				require.Zero(t, validations)
+				require.Len(t, ledger.records, 2, "only the historical and current dispatch are recorded, with no terminal fact")
+				require.Equal(t, olderUnknown, ledger.records[0])
+				require.Equal(t, ai.InvocationDispatched, ledger.records[1].Outcome)
+				require.Contains(t, logs.String(), `"category":"usage_missing_or_invalid"`)
+				require.Contains(t, logs.String(), `"usage_rejection_reason":"`+rejection+`"`)
+				require.Contains(t, logs.String(), `"category":"outcome_or_usage_unknown"`)
+				require.NotContains(t, logs.String(), "synthetic-secret")
+				require.NotContains(t, logs.String(), in.Prompt)
+				require.NotContains(t, logs.String(), responseAnswer)
+				require.NotContains(t, logs.String(), "resp_synthetic")
+				original := ledger.records[1]
+				reads := reader.reads + reader.owned
+				_, err = one()
+				require.ErrorIs(t, err, ErrOutcomeUnknown)
+				require.Equal(t, olderUnknown, ledger.records[0], "historical unknown is unchanged")
+				require.Equal(t, original, ledger.records[1], "current durable dispatch is unchanged")
+				for _, record := range ledger.records {
+					require.Equal(t, ai.InvocationDispatched, record.Outcome, "no terminal write after replay")
+				}
+				require.Equal(t, reads, reader.reads+reader.owned)
+				require.Equal(t, 1, countCalls)
+				require.Equal(t, 1, createCalls, "unknown create is never resent")
+				require.Zero(t, validations)
+				require.False(t, ledger.reserved)
+				return
+			}
+			if name == "adaptive-stream-zero-cache-write" {
+				require.NotContains(t, logs.String(), "usage_rejection_reason")
+			}
 			switch name {
 			case "before-key", "rotated", "metadata-unavailable":
 				require.ErrorIs(t, err, ErrNotDispatched)
