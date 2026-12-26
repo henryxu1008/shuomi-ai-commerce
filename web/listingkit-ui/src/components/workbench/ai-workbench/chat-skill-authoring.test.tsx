@@ -2,7 +2,7 @@ import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ChatSkillAuthoring,ChatSkillTurn,GeneralSkillAuthoring} from "./chat-skill-authoring";
-import {requestAIWorkbench} from "@/lib/api/ai-workbench";
+import {AIWorkbenchError,requestAIWorkbench} from "@/lib/api/ai-workbench";
 import type {AISkillAuthoringJob} from "@/lib/contracts/ai-workbench";
 vi.mock("@/lib/api/ai-workbench",async original=>({...await original<object>(),requestAIWorkbench:vi.fn().mockResolvedValue({valid:true})}));
 afterEach(()=>{
@@ -249,6 +249,46 @@ it.each([false, true])("allows a new explicit request after a failed independent
  } finally {
   request.mockReset().mockResolvedValue({valid:true});
  }
+});
+
+it.each([[2,false],[2,true],[3,false],[3,true]] as const)("discloses the actual original creator v%s and revision=%s before continuing a missing generation",async(version,revise)=>{
+ const storage="ai-workbench:skill-generation:"+JSON.stringify([titleScope.userId,titleScope.organizationId,"member",titleChat]);
+ const input={skillVersion:version,skillDigest:"a".repeat(64),requirement:revise?"补充核对商品型号":"为商品编写处理规则",
+  ...(revise?{root:titleChild,baseRevision:titleChat,snapshot:{displayName:"原草稿",name:"original",description:"核对信息",instructions:"保留手工修改",
+   ...(version===2?{script:{description:"检查空格",source:"print('ok')"}}:{})}}:{})};
+ sessionStorage.setItem(storage,JSON.stringify({key:titleTurn,input}));
+ const current={version:version===2?3:2,name:"当前选择",digest:"b".repeat(64),description:"当前技能"};
+ const request=vi.mocked(requestAIWorkbench);
+ request.mockImplementation(async args=>{
+  if(args.route==="skill-authoring-list")return {drafts:[],next:""};
+  if(args.route==="skill-authoring-catalog")return {skill:current,ready:true};
+  if(args.route==="skill-authoring-recover-generation")throw new AIWorkbenchError("NOT_FOUND");
+  if(args.route==="skill-authoring-start")throw new AIWorkbenchError("OUTCOME_UNKNOWN");
+  return {valid:true};
+ });
+ try{
+  render(<QueryClientProvider client={new QueryClient()}><GeneralSkillAuthoring scope={titleScope} memberId="member" authorizationKey="member"
+   conversation={titleChat} selected={current} expectedVersion={null} expectedDigest={null} initialRequirement="新的需求" onClose={vi.fn()}/></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button",{name:"核实原生成请求"}));
+  const resume=await screen.findByRole("button",{name:"继续原生成"});
+  expect(resume).toHaveAccessibleDescription(version===2?/商品标题技能/:/通用文字技能/);
+  expect(resume).toHaveAccessibleDescription(revise?/修改.*原草稿/:/创建/);
+  if(revise){
+   if(version===2)expect(resume).toHaveAccessibleDescription(/Python/);
+   else expect(resume).not.toHaveAccessibleDescription(/Python/);
+   fireEvent.click(screen.getByText("查看将提交的原草稿"));
+   expect(screen.getByText("保留手工修改")).toBeVisible();
+   if(version===2)expect(screen.getByText("print('ok')")).toBeVisible();
+  }
+  expect(resume).toHaveAccessibleDescription(new RegExp("v"+version+".*"+input.requirement+".*首次.*扣点.*企业自有"));
+  expect(request.mock.calls.some(([args])=>args.route==="skill-authoring-start")).toBe(false);
+  await act(async()=>fireEvent.click(resume));
+  const starts=request.mock.calls.filter(([args])=>args.route==="skill-authoring-start");
+  expect(starts).toHaveLength(1);
+  expect(starts[0][0]).toMatchObject({path:"chat/conversations/"+titleChat+"/skill-authoring/"+titleTurn+"/start",key:titleTurn,scope:titleScope});
+  expect(starts[0][0].body).toEqual(input);
+  expect(JSON.parse(sessionStorage.getItem(storage)!)).toEqual({key:titleTurn,input});
+ }finally{sessionStorage.removeItem(storage)}
 });
 
 it("restores the submitted local edits when the original revision failed while the page was closed", async () => {

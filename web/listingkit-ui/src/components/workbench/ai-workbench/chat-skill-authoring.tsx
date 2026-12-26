@@ -401,6 +401,10 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
 
   const pending = useMemo(() => original ?? (job?.state === "READY" ? {key: job.generationKey ?? job.key} : undefined), [original, job]);
   const unapplied = reviewSave ? draft : original?.editsToReview ? original.input?.snapshot : undefined;
+  const continuationId = useId();
+  const continuation = canContinue && !unapplied ? original?.input : undefined;
+  const originalPurpose = continuation?.skillVersion === generalAuthoringVersion ? "通用文字技能" : "商品标题技能";
+  const originalDraft = continuation?.snapshot;
   const recheck = unapplied ? undefined : pending ?? (job?.state === "UNKNOWN" ? {key: job.generationKey ?? job.key} : undefined);
   const editable = Boolean(draft && job && !job.savedSkillId && !job.savePending && !saveCheck && !pending && !reviewSave);
   const input = useMemo<AIAuthoringStart | undefined>(() => {
@@ -552,7 +556,8 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   }}>{label}</Button>;
   return <Card className={styles.authoringCard}>
     <header className={styles.authoringHeader}>
-      <div><h2>{general ? "创建技能" : "创建商品标题技能"}</h2><p>{general ? "描述一套文字处理规则，编辑后保存到 Chat。" : "生成一份个人商品标题技能，编辑后确认保存。"}</p></div>
+      {continuation ? <h2>继续{originalDraft ? "修改" : "创建"}{originalPurpose}</h2> :
+        <div><h2>{general ? "创建技能" : "创建商品标题技能"}</h2><p>{general ? "描述一套文字处理规则，编辑后保存到 Chat。" : "生成一份个人商品标题技能，编辑后确认保存。"}</p></div>}
       <Button variant="ghost" onClick={onClose}>收起</Button>
     </header>
     {notice && <p role="status">{notice}</p>}
@@ -568,7 +573,21 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
         else if (original) clearGeneration(original.key);
       }}/>}
     {recheck && <Button variant="outline" disabled={busy} onClick={() => generate(recheck)}>核实原生成请求</Button>}
-    {canContinue && !unapplied && original?.input && <Button disabled={busy} onClick={() => generate(original, true)}>继续原生成</Button>}
+    {continuation && original && <>
+      <div id={continuationId} className="space-y-2 wrap-anywhere">
+        <p>{originalDraft ? "修改" : "创建"}{originalPurpose} · 官方 v{continuation.skillVersion}</p>
+        {originalDraft && <p>将使用原草稿「{originalDraft.displayName || originalDraft.name}」及提交时的编辑{originalDraft.script ? "，包括 Python 代码" : ""}。</p>}
+        <p className="whitespace-pre-wrap">{originalDraft ? "原修改要求" : "原需求"}：{continuation.requirement}</p>
+        <p>继续会按原请求提交，尚未开始时可能首次调用模型。平台模型可能扣点，使用企业自有模型时硕米只记录用量。生成后仍需确认保存。</p>
+      </div>
+      {originalDraft && <details className="wrap-anywhere">
+        <summary>查看将提交的原草稿</summary>
+        <dl>{editorFields.map(([key,label])=><div key={key}><dt>{label}</dt><dd className="whitespace-pre-wrap">{originalDraft[key]}</dd></div>)}
+          {originalDraft.script && <><div><dt>脚本用途</dt><dd>{originalDraft.script.description}</dd></div><div><dt>Python 代码</dt><dd className="whitespace-pre-wrap">{originalDraft.script.source}</dd></div></>}
+        </dl>
+      </details>}
+      <Button aria-describedby={continuationId} disabled={busy} onClick={() => generate(original, true)}>继续原生成</Button>
+    </>}
     {job && <div className={styles.jobContent}>
       <p className={styles.generationStatus} role="status">{job.superseded ? "这次修改未覆盖当前草稿。" : generalGenerationStatus[job.state]}</p>
       {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
