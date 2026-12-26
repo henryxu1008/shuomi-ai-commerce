@@ -524,17 +524,76 @@ it("keeps a pending request private and aborts its read on revocation without lo
  expect(post).not.toHaveBeenCalled();
 });
 
-it("does not expose a pending start after the original read is forbidden by the owner",async()=>{
+it.each([
+ ["/by-key/",403,"FORBIDDEN"],["/by-key/",409,"IDENTITY_CONTEXT_CHANGED"],
+ ["/model-options",403,"FORBIDDEN"],["/model-options",409,"ORGANIZATION_CONTEXT_CHANGED"],
+ ["execution-modes",409,"IDENTITY_CONTEXT_CHANGED"],["recent-runs",409,"ORGANIZATION_CONTEXT_CHANGED"],
+ ["/start",409,"ORGANIZATION_CONTEXT_CHANGED"],
+] as const)("withdraws pending input after %s returns %i %s",async (path,status,code)=>{
  const raw=JSON.stringify(start);
  localStorage.setItem(pendingKey,raw);
  const base=vi.mocked(fetch).getMockImplementation()!;
- vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes("/by-key/")?Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403})):base(url,init));
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes(path)?Promise.resolve(Response.json({code},{status})):base(url,init));
  render(artworkPage());
- fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ if(path==="/by-key/")fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ if(path==="/start"){
+  const retry=await screen.findByRole("button",{name:"重试同一请求"});
+  await waitFor(()=>expect(retry).toBeEnabled());
+  fireEvent.click(retry);
+ }
  await screen.findByText(/没有.*权限/);
  expect(screen.queryByText(start.body.requirements)).toBeNull();
  expect(screen.queryByRole("button",{name:"重试同一请求"})).toBeNull();
  expect(localStorage.getItem(pendingKey)).toBe(raw);
+ expect(vi.mocked(fetch).mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(path==="/start"?1:0);
+ expect(post).not.toHaveBeenCalled();
+});
+
+it("stops polling the original run when another tab switches organizations",async()=>{
+ localStorage.setItem(pointer,runId);
+ current.status="executing";
+ let reads=0;
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).endsWith(runId)&&++reads>1?
+  Promise.resolve(Response.json({code:"ORGANIZATION_CONTEXT_CHANGED"},{status:409})):base(url,init));
+ vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
+ try{
+  const view=render(artworkPage());
+  await screen.findByText(current.requirements);
+  await act(async()=>{await vi.advanceTimersByTimeAsync(3001)});
+  await screen.findByText(/没有.*权限/);
+  expect(screen.queryByText(current.requirements)).toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(9000)});
+  expect(reads).toBe(2);
+  expect(localStorage.getItem(pointer)).toBe(runId);
+  expect(post).not.toHaveBeenCalled();
+  view.unmount();
+ }finally{vi.useRealTimers()}
+});
+
+it("keeps the owner-authorized artwork when only history access is forbidden",async()=>{
+ retainedCandidate();
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes("recent-runs")?
+  Promise.resolve(Response.json({code:"FORBIDDEN"},{status:403})):base(url,init));
+ mount();
+ await screen.findByText("当前身份没有操作权限。");
+ expect(await screen.findByRole("img",{name:current.theme})).toBeVisible();
+ expect(screen.getByText(current.requirements)).toBeVisible();
+});
+
+it("preserves a business conflict for verification without treating it as a change of identity",async()=>{
+ localStorage.setItem(pendingKey,JSON.stringify(start));
+ const base=vi.mocked(fetch).getMockImplementation()!;
+ vi.mocked(fetch).mockImplementation((url,init)=>String(url).includes("/by-key/")?
+  Promise.resolve(Response.json({code:"IDEMPOTENCY_CONFLICT"},{status:409})):base(url,init));
+ mount();
+ fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("alert");
+ expect(screen.getByText(start.body.requirements)).toBeVisible();
+ expect(screen.getByRole("button",{name:"核实原操作"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"重试同一请求"})).toBeDisabled();
+ expect(localStorage.getItem(pendingKey)).toBe(JSON.stringify(start));
  expect(post).not.toHaveBeenCalled();
 });
 

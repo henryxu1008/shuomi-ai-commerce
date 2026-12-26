@@ -7,7 +7,7 @@ import {Card} from "@/components/ui/card";
 import {Button} from "@/components/ui/button";
 import {Input} from "@/components/ui/input";
 import {useWorkbenchContext} from "@/components/providers/workbench-context-provider";
-import {configurationRequest,type ConfigurationScope} from "@/lib/api/agent-configuration";
+import {configurationRequest,ConfigurationError,type ConfigurationScope} from "@/lib/api/agent-configuration";
 import {imageProviderName,providerImageUsageUnit} from "@/lib/contracts/product-image-set";
 import {readArtworkModels,readArtworkRun,readArtworkByKey,writeArtwork} from "@/lib/api/pod-artwork";
 import {MarketAPIError} from "@/lib/api/supply-market";
@@ -99,19 +99,25 @@ function ArtworkReadUnavailable(){
  </Card>;
 }
 
-function denied(error:unknown){
- return error instanceof MarketAPIError&&(error.status===401||error.status===403);
+function lostAccess(error:unknown,read:boolean){
+ if(!(error instanceof MarketAPIError||error instanceof ConfigurationError))return false;
+ // Only the image owner's reads prove loss of image access. The directory
+ // can independently deny mode or history, and writes have a separate grant.
+ return error.status===401||error.status===409&&["IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(error.code)||
+  read&&error instanceof MarketAPIError&&error.status===403;
 }
 
 export function PODArtworkFlow(props:ArtworkProps){
  const {effectiveMemberId,roles,permissions}=useWorkbenchContext();
- // Direct reads use the image owner's grant. History discovery also requires canReadRuns.
- if(!effectiveMemberId||!permissions.includes("listingkit.image_agent.read"))return <ArtworkReadUnavailable/>;
+ const [denied,setDenied]=useState<string>();
  const authority=templateAuthority(props.scope.userId,props.scope.organizationId,effectiveMemberId,roles,permissions);
- return <ScopedArtworkFlow key={authority} {...props} authority={authority} canWrite={permissions.includes("listingkit.image_agent.write")}/>;
+ // Direct reads use the image owner's grant. History discovery also requires canReadRuns.
+ if(!effectiveMemberId||!permissions.includes("listingkit.image_agent.read")||denied===authority)return <ArtworkReadUnavailable/>;
+ return <ScopedArtworkFlow key={authority} {...props} authority={authority} canWrite={permissions.includes("listingkit.image_agent.write")}
+  onDenied={()=>setDenied(authority)}/>;
 }
 
-function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,authority,canWrite}:ArtworkProps&{authority:string;canWrite:boolean}){
+function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,authority,canWrite,onDenied}:ArtworkProps&{authority:string;canWrite:boolean;onDenied:()=>void}){
  const context=useWorkbenchContext();
  const pending=useResourcePending({expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},["pod-artwork-start-v1"],artworkIntentSchema,{storage:"local",maxLength:16384});
  const [theme,setTheme]=useState(""),[requirements,setRequirements]=useState(""),[selectedRun,setRunId]=useState<string|null>(null),[busy,setBusy]=useState(false),[failure,setFailure]=useState<unknown>(),[preview,setPreview]=useState(false),[after,setAfter]=useState("");
@@ -132,16 +138,21 @@ function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,autho
  const register=context.registerOrganizationSwitchGuard;
  useEffect(()=>register(()=>!flight.current&&!pending.command&&!pending.error),[register,pending.command,pending.error]);
  const key=["pod-artwork",authority];
- const [verificationDenied,setVerificationDenied]=useState(false);
+ async function observe<T>(result:Promise<T>,signal:AbortSignal){
+  try{return await result}
+  catch(error){
+   if(active.current&&!signal.aborted&&lostAccess(error,true))onDenied();
+   throw error;
+  }
+ }
  const run=useQuery({
-  queryKey:[...key,"run",runId],queryFn:({signal})=>readArtworkRun(scope,runId,signal),
-  enabled:q=>!!runId&&!verificationDenied&&!denied(q.state.error),retry:false,staleTime:0,gcTime:0,
+  queryKey:[...key,"run",runId],queryFn:({signal})=>observe(readArtworkRun(scope,runId,signal),signal),
+  enabled:!!runId,retry:false,staleTime:0,gcTime:0,
   refetchInterval:q=>q.state.data&&(["executing","evaluating","repairing"].includes(q.state.data.status)||!!q.state.data.pendingCommand)?3000:false,
   refetchIntervalInBackground:false,
  });
- const readDenied=verificationDenied||denied(run.error);
- const mode=useQuery({queryKey:[...key,"mode",nonce],queryFn:({signal})=>configurationRequest(scope,"execution-modes/registered_agent/pod.design.agent",executionModeViewSchema,{signal}),enabled:!readDenied&&entry.agent.activation!=="NOT_ENABLED"});
- const recent=useQuery({queryKey:[...key,"recent",after,nonce,run.data?.status],queryFn:({signal})=>configurationRequest(scope,`pod.design.agent/recent-runs?pageSize=20${after?"&cursor="+after:""}`,artworkRecentSchema,{signal}),enabled:!readDenied&&entry.canReadRuns,staleTime:0,gcTime:0});
+ const mode=useQuery({queryKey:[...key,"mode",nonce],queryFn:({signal})=>observe(configurationRequest(scope,"execution-modes/registered_agent/pod.design.agent",executionModeViewSchema,{signal}),signal),enabled:entry.agent.activation!=="NOT_ENABLED"});
+ const recent=useQuery({queryKey:[...key,"recent",after,nonce,run.data?.status],queryFn:({signal})=>observe(configurationRequest(scope,`pod.design.agent/recent-runs?pageSize=20${after?"&cursor="+after:""}`,artworkRecentSchema,{signal}),signal),enabled:entry.canReadRuns,staleTime:0,gcTime:0});
  const readable=run.isSuccess&&run.isFetchedAfterMount?run.data:run.isPending&&start?verifiedStart:undefined;
  const current=readable&&readable.runId===runId&&(!start||matchesIntent(start,readable))?readable:undefined;
  const locked=busy||!!original||!pending.ready||pending.error;
@@ -192,11 +203,12 @@ function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,autho
      else setFailure("unresolved");
      if(result.runId===runId)await run.refetch();
     }catch(error){
-     if(!active.current||abort.signal.aborted||!stillPending(intent))return;
+     if(!active.current||abort.signal.aborted)return;
+     if(lostAccess(error,action==="verify")){onDenied();return}
+     if(!stillPending(intent))return;
      setFailure(error instanceof MarketAPIError?error:new Error("暂时无法核实图案操作的结果，请检查浏览器存储后再试。"));
      if(error instanceof MarketAPIError){
       if(action==="verify"){
-       if(denied(error))setVerificationDenied(true);
        if([401,403,409,412].includes(error.status))setBlockedKey(intent.key);
       }else if(error.code!=="OUTCOME_UNKNOWN"&&[400,403,404,409,412,422].includes(error.status)){
        if(action==="retry")setBlockedKey(intent.key);else pending.clear(intent);
@@ -221,8 +233,8 @@ function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,autho
    .map(({templateId, version, name}) => ({templateId, version, name}));
  if (chosen && !options.some(t => templateKey(t) === templateKey(chosen))) options.unshift(chosen);
  const [manualRoute,setManualRoute]=useState<string | null>(null);
- const enabled=!readDenied&&canWrite&&entry.agent.activation==="ENABLED"&&entry.canUse;
- const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>readArtworkModels(scope,signal),
+ const enabled=canWrite&&entry.agent.activation==="ENABLED"&&entry.canUse;
+ const models=useQuery({queryKey:[...key,"model-options",nonce],queryFn:({signal})=>observe(readArtworkModels(scope,signal),signal),
   enabled:enabled&&(!runId||!!start),staleTime:0,retry:false,refetchOnWindowFocus:false});
  const choices=models.isError?[]:models.data?.options??[];
  const selected=models.isSuccess?models.data.selected:undefined;
@@ -255,7 +267,7 @@ function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,autho
  const canDispatch=useRef<(intent:ArtworkIntent,retry:boolean)=>boolean>(()=>false);
  useLayoutEffect(()=>{
   canDispatch.current=(intent,retry)=>{
-   if(!pending.ready||!canWrite||readDenied)return false;
+   if(!pending.ready||!canWrite)return false;
    if(retry)return canRetry&&JSON.stringify(original)===JSON.stringify(intent);
    if(original)return false;
    if(intent.kind!=="start")return canRetryCommand(intent,current,entry.canUse);
@@ -263,7 +275,6 @@ function ScopedArtworkFlow({scope,entry,templates,nonce,podAvailable=false,autho
    return !runId&&readyToStart&&input.success&&JSON.stringify(input.data)===JSON.stringify(intent.body);
   };
  });
- if(readDenied)return <ArtworkReadUnavailable/>;
  const candidate=current?.candidates[0];
  return <Card className={styles.panel}>
   <h2>AI 生成新图案</h2>
