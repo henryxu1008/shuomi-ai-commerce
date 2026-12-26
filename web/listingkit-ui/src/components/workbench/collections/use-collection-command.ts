@@ -120,6 +120,8 @@ export function useCollectionCommand(scope:CollectionScope,onSaved:(receipt:Rece
       }else setError("OUTCOME_UNKNOWN");
     }
   }
-  function dismissError(){if(!pending&&!flight.current)setError(null)}
-  return {run,pending,submitted,busy,error,dismissError,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
+  function dismissLockNotice(){
+    if(!pending&&!flight.current&&(error==="COLLECTION_BUSY"||error==="COLLECTION_LOCK_UNAVAILABLE"))setError(null);
+  }
+  return {run,pending,submitted,busy,error,dismissLockNotice,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
 }

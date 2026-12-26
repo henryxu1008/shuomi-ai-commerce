@@ -507,6 +507,19 @@ it("does not carry the last lock refusal into a newly opened batch form",async()
   expect(state.context.pendingCollectionIntent).toBeNull();
 });
 
+it("retains a real access denial after closing the batch form",async()=>{
+  state.mutate.mockRejectedValue(new CollectionAPIError("PERMISSION_DENIED",403));
+  render(<CollectionPage />);
+  await userEvent.click(screen.getByRole("button",{name:"管理批次"}));
+  await userEvent.type(screen.getByLabelText("新批次名称"),"一次申请");
+  await userEvent.click(screen.getByRole("button",{name:"新建批次"}));
+  const dialog=screen.getByRole("dialog",{name:"批次管理"});
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("权限不足");
+  await userEvent.click(within(dialog).getByRole("button",{name:"关闭弹窗"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("权限不足");
+  expect(state.mutate).toHaveBeenCalledOnce();
+});
+
 it("does not dispatch a command when its original recovery intent cannot be retained", async () => {
   state.context.setPendingCollectionIntent = () => false;
   render(<CollectionPage />);
