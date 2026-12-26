@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import type { Intent } from "@/lib/api/project-center";
-import type { Project, ProjectExecutionControl } from "@/lib/contracts/project-center";
+import { kinds, type Project, type ProjectBody, type ProjectExecutionControl } from "@/lib/contracts/project-center";
 import { projectCenterPath } from "@/lib/workbench/project-navigation";
 import styles from "./project-page.module.css";
 
@@ -24,6 +24,14 @@ export function projectOperation(intent: Intent): {id: string; action: string; i
   return { id, action: "编辑项目" };
 }
 
+function OriginalProject({body}: {body: ProjectBody}) {
+  return <>
+    <p>新建项目「{body.title}」 · {kinds[body.kind]}{body.dueDate && " · 截止 " + body.dueDate}</p>
+    <p className="whitespace-pre-wrap">{body.goal}</p>
+    {body.storeId && <p>关联店铺 {body.storeId}</p>}
+  </>;
+}
+
 export function ProjectRecovery({ intent, projectId, detail, manage, busy, reload, retry }: {
   intent: Intent; projectId?: string; detail: Project | null; manage: boolean;
   busy: boolean; reload: () => void; retry: () => void;
@@ -32,6 +40,7 @@ export function ProjectRecovery({ intent, projectId, detail, manage, busy, reloa
   if (busy) return <p role="status">正在提交请求…</p>;
   return <Card className={styles.notice + " grid gap-3 wrap-anywhere"} role="status">
     {!operation && !manage ? <p>已保留原请求。请恢复项目管理权限后再核实。</p> : !operation ? <>
+      {intent.path === "" && <OriginalProject body={intent.body as ProjectBody}/>}
       <p>原操作结果待核实。重试会重新提交原请求，之前未生效的操作可能在这次生效。</p>
       <Button onClick={retry}>重试原操作</Button>
     </> : projectId !== operation.id || detail?.execution?.historical ? <>
@@ -41,6 +50,7 @@ export function ProjectRecovery({ intent, projectId, detail, manage, busy, reloa
       <p>已保留原请求。{!manage ? "请恢复项目管理权限后再核实。" : "读取原项目后才能核实。"}</p>
     ) : <>
       <p>「{detail.title}」的{operation.action}请求结果待核实。<br/>原版本 {intent.revision}，当前版本 {detail.revision}。</p>
+      {intent.path === "/templates" && <p>原模板名称「{(intent.body as { name: string }).name}」</p>}
       <p>若上次未生效且条件仍满足，按原版本重新提交可能会{operation.action}。{operation.impact}</p>
       <div className={styles.actions}>
         <Button variant="outline" onClick={reload}>仅刷新项目</Button>

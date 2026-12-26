@@ -133,10 +133,14 @@ it("retains the original request on A → B → A, ignores late success and bloc
  f.context.user={id:"user-a"};f.context.permissions=["workbench.project.read"];view.rerender(<ProjectPage/>);
  await act(async()=>held.resolve(created));
  await screen.findByText(/恢复项目管理权限/);
+ expect(screen.queryByText(/原项目目标/)).toBeNull();
  expect(screen.queryByRole("button",{name:"重试原操作"})).toBeNull();
  expect(f.push).toHaveBeenCalledTimes(1);
  f.context.permissions.push("workbench.project.manage");view.rerender(<ProjectPage/>);
- fireEvent.click(await retryCreate());await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(2));
+ const retry=await retryCreate();
+ expect(screen.getByText(/原项目名称/)).toBeVisible();
+ expect(screen.getByText(/原项目目标/)).toBeVisible();
+ fireEvent.click(retry);await waitFor(()=>expect(f.push).toHaveBeenCalledTimes(2));
  expect(creates()[2]).toEqual(creates()[0]);
 });
 
@@ -148,7 +152,12 @@ it("requires durable cross-tab recovery before sending a creation",async()=>{
   original.call(this,key,value);
  });
  try{
-  await createProject();await screen.findByText(/检查浏览器存储/);
+  await createProject(document.body,"");
+  await screen.findByText(/请填写项目名称/);
+  const input=screen.getByLabelText("项目目标");
+  fireEvent.change(input,{target:{value:"已修正的目标"}});
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByText(/检查浏览器存储/);
   expect(creates()).toHaveLength(0);
   expect(sessionStorage.getItem(storageKey)).toBeNull();
  }finally{write.mockRestore();}
@@ -168,6 +177,10 @@ it.each(["copy","template"])("recovers %s creation with the original project and
   if(action==="template")fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"测试名称"}});
   fireEvent.click(submit);
   await screen.findByRole("button",{name:/重新提交.*请求/});
+  if(action==="template"){
+   expect(screen.getByLabelText("模板名称")).toBeDisabled();
+   expect(screen.getByText(/原模板名称.*测试名称/)).toBeVisible();
+  }
   view.unmount();sessionStorage.clear();
  }
  expect(writes()).toHaveLength(2);
