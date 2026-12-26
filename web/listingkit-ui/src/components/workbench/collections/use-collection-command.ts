@@ -120,5 +120,6 @@ export function useCollectionCommand(scope:CollectionScope,onSaved:(receipt:Rece
       }else setError("OUTCOME_UNKNOWN");
     }
   }
-  return {run,pending,submitted,busy,error,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
+  function dismissError(){if(!pending&&!flight.current)setError(null)}
+  return {run,pending,submitted,busy,error,dismissError,foreign,canRead,canCheck,canRetry,accessDenied,missing:missing===request,locked:!canWrite||!!pending};
 }

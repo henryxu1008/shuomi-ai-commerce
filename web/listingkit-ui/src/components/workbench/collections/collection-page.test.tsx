@@ -490,6 +490,23 @@ it("keeps a lock failure visible inside the open batch dialog without losing the
   expect(state.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({command:{action:"create_batch",name:"保留原草稿"}}),expect.any(AbortSignal));
 });
 
+it("does not carry the last lock refusal into a newly opened batch form",async()=>{
+  render(<CollectionPage />);
+  const open=()=>userEvent.click(screen.getByRole("button",{name:"管理批次"}));
+  await open();
+  await userEvent.type(screen.getByLabelText("新批次名称"),"上一次");
+  await navigator.locks.request("listingkit.collection.intent",{ifAvailable:true},async()=>{
+    await userEvent.click(screen.getByRole("button",{name:"新建批次"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("另一页面");
+    await userEvent.click(screen.getByRole("button",{name:"关闭弹窗"}));
+  });
+  await open();
+  await userEvent.type(screen.getByLabelText("新批次名称"),"下一次");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(state.mutate).not.toHaveBeenCalled();
+  expect(state.context.pendingCollectionIntent).toBeNull();
+});
+
 it("does not dispatch a command when its original recovery intent cannot be retained", async () => {
   state.context.setPendingCollectionIntent = () => false;
   render(<CollectionPage />);
