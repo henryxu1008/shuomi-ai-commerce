@@ -46,7 +46,7 @@ function restoredStart(params:{get:(name:string)=>string|null},userId:string,org
 }
 export type ImageTranslationEntry={language:string;storageKey?:string;original?:{key:string;start:StartIntent};persist:(key:string,start:StartIntent)=>void;reset?:()=>void;onReview:(id:string)=>void};
 const intentParams=["agent_key","agent_platform","agent_knowledge_base","agent_actor","agent_org","agent_template","agent_template_version","agent_mode_revision","agent_kind","agent_content","agent_skill","agent_own_version","agent_own_publication"];
-export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operationId, productKey, catalogVersion,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,imageTranslation }: {
+export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operationId, productKey, catalogVersion,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,onAccessLost,imageTranslation }: {
     enabled: boolean;
     knowledgeAvailable?:boolean;
     operationId: string;
@@ -57,6 +57,7 @@ export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operation
     lockInitialSkill?:boolean;
     initialSkillReady?:boolean;
     onRequestLocation?:(path:string)=>void;
+    onAccessLost?:()=>void;
     imageTranslation?:ImageTranslationEntry;
 }) {
     const context = useWorkbenchContext();
@@ -74,9 +75,9 @@ export function ProductAgentPanel({ enabled, knowledgeAvailable=false, operation
         return null;
     if(!imageTranslation&&!pending.ready&&!isAcquisitionUUID(linked))
         return <Card><p role="status">{pending.error?"无法读取原启动记录，已暂停新启动。请检查浏览器存储后重试。":"正在核对原启动记录。"}</p></Card>;
-    return <ScopedAgentPanel pending={pending} key={JSON.stringify([userId,organizationId,operationId,productKey,kind,imageTranslation?.language,!!ownSource])} ownSource={ownSource} kind={kind} onKindChange={setKind} knowledgeAvailable={knowledgeAvailable} userId={userId} organizationId={organizationId} operationId={operationId} productKey={productKey} catalogVersion={catalogVersion} initialKey={imageTranslation?imageTranslation.original?.key??"":original?original.key:ownSource&&(params.get("agent_actor")!==userId||params.get("agent_org")!==organizationId)?"":params.get("agent_key")??""} initialSkill={initialSkill} lockInitialSkill={lockInitialSkill} initialSkillReady={initialSkillReady} onRequestLocation={onRequestLocation} imageTranslation={imageTranslation} initialStart={imageTranslation?imageTranslation.original?.start??null:original?.input??restoredStart(params,userId,organizationId,kind==="content",!!ownSource)}/>;
+    return <ScopedAgentPanel onAccessLost={onAccessLost} pending={pending} key={JSON.stringify([userId,organizationId,operationId,productKey,kind,imageTranslation?.language,!!ownSource])} ownSource={ownSource} kind={kind} onKindChange={setKind} knowledgeAvailable={knowledgeAvailable} userId={userId} organizationId={organizationId} operationId={operationId} productKey={productKey} catalogVersion={catalogVersion} initialKey={imageTranslation?imageTranslation.original?.key??"":original?original.key:ownSource&&(params.get("agent_actor")!==userId||params.get("agent_org")!==organizationId)?"":params.get("agent_key")??""} initialSkill={initialSkill} lockInitialSkill={lockInitialSkill} initialSkillReady={initialSkillReady} onRequestLocation={onRequestLocation} imageTranslation={imageTranslation} initialStart={imageTranslation?imageTranslation.original?.start??null:original?.input??restoredStart(params,userId,organizationId,kind==="content",!!ownSource)}/>;
 }
-function ScopedAgentPanel({ pending,userId, organizationId, operationId, productKey, catalogVersion, initialKey,initialStart,knowledgeAvailable,kind,onKindChange,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,imageTranslation }: {
+function ScopedAgentPanel({ pending,userId, organizationId, operationId, productKey, catalogVersion, initialKey,initialStart,knowledgeAvailable,kind,onKindChange,ownSource,initialSkill,lockInitialSkill,initialSkillReady=true,onRequestLocation,onAccessLost,imageTranslation }: {
     ownSource?:OwnSourceSelection;
     pending:ReturnType<typeof useProductStart>;
     kind:"title"|"content";onKindChange:(kind:"title"|"content")=>void;
@@ -92,6 +93,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     lockInitialSkill?:boolean;
     initialSkillReady?:boolean;
     onRequestLocation?:(path:string)=>void;
+    onAccessLost?:()=>void;
     imageTranslation?:ImageTranslationEntry;
 }) {
     const context = useWorkbenchContext();
@@ -106,12 +108,10 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     const [authority,setAuthority]=useState({authorizationKey,generation:0});
     const generation=authority.authorizationKey===authorizationKey?authority.generation:authority.generation+1;
     const knowledgeReadable=context.permissions.includes("workbench.knowledge.read");
-    const [result, setResult] = useState<(ProductAgentResult & {knowledgeGeneration:number}) | null>(null);
-    // Invalidate protected display during render, including late responses and
-    // downgrade/regrant. Keep the durable operation key and all UNKNOWN intent.
-    if(result&&result.knowledgeGeneration!==generation) {
-        setResult({...result,knowledgeGeneration:generation,knowledge:result.knowledge?{status:"unavailable",originAgentRunId:result.knowledge.originAgentRunId,citations:[]}:undefined});
-    }
+    const [result, setResult] = useState<ProductAgentResult | null>(null);
+    // Keep only the immutable run binding when the visible projection expires.
+    // A later read cannot bind a different run or unlock another start.
+    const binding = useRef<Pick<ProductAgentResult,"runId"|"catalogVersion"|"publicationId"> | null>(null);
     const [proposal, setProposal] = useState("");
     const [feedback, setFeedback] = useState("");
     // A history key has no complete Start intent. Let its first verified result
@@ -139,8 +139,17 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     const [failure, setFailure] = useState("");
     const [reconfirmable,setReconfirmable]=useState(false);
     const [template,setTemplate]=useState<AgentTemplate|null>(null),[templateReady,setTemplateReady]=useState(!!imageTranslation);
+    function withdrawResult() {
+        setResult(null);
+        setProposal("");
+        setFeedback("");
+        setMissing(undefined);
+        setFailure("ACCESS_CHANGED");
+        setReconfirmable(false);
+    }
     if(authority.authorizationKey!==authorizationKey) {
         setAuthority({authorizationKey,generation});
+        if(key)withdrawResult();
         // The new member needs a fresh selector and confirmation. Already
         // dispatched starts keep their original command and recovery key.
         if(!key&&!imageTranslation) {
@@ -150,18 +159,20 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         }
     }
     const active = useRef(true), inFlight = useRef(false), abort = useRef<AbortController | null>(null);
-    useEffect(() => { active.current = true; return () => { active.current = false; abort.current?.abort(); }; }, []);
+    useLayoutEffect(() => { active.current = true; return () => { active.current = false; abort.current?.abort(); }; }, [generation]);
     useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
     async function requestRun(action: "start" | "read" | "resume" | "review", requestKey: string, signal: AbortSignal, start?: StartIntent | null) {
         const next = await requestProductAgent(action, operationId, requestKey, { userId, organizationId }, signal, result?.revision, feedback, start?.targetPlatform??platform,start?.knowledgeSelection?.knowledgeBaseId,start?.templateSelection,start?.expectedModeRevision,start&&"contentSelection" in start?start.contentSelection:content?selection:undefined,kind,start&&"skillSelection" in start?start.skillSelection:undefined,ownSource?{source:(start as StartIntent|null)?.ownSource}:undefined,!!imageTranslation);
         // All result reads, including knowledge rechecks, stay bound to this run.
+        const original = binding.current;
         if (!("proposalId" in next) && (next.productKey !== productKey || platform && next.targetPlatform !== platform ||
-            result && (next.runId !== result.runId || next.catalogVersion !== result.catalogVersion || next.publicationId !== result.publicationId)))
+            original && (next.runId !== original.runId || next.catalogVersion !== original.catalogVersion || next.publicationId !== original.publicationId)))
             throw new ProductAgentError("AGENT_CONFLICT");
         return next;
     }
     async function execute(action:"start"|"read"|"resume"|"review",knowledgeBaseId?:string,method?:SkillSelection) {
-        if(inFlight.current || !active.current)return;
+        if(inFlight.current || !active.current || latest.current.generation!==generation)return;
+        if(action!=="read" && !latest.current.canStart)return;
         if(action!=="start")return dispatch(action);
         const lockName=imageTranslation?.storageKey??pending.storageKey;
         if(!canStart || (key&&!retry) || !navigator.locks){setFailure("REQUEST_NOT_RETAINED");return}
@@ -235,8 +246,9 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         setReconfirmable(false);
         try {
             const next = await requestRun(action,requestKey,controller.signal,start??(action==="read"?intent:null));
-            if (!active.current)
+            if (!active.current || controller.signal.aborted || latest.current.generation!==generation)
                 return;
+            if (!latest.current.canStart) { withdrawResult(); return; }
             if ("proposalId" in next) {
                 setProposal(next.proposalId);
                 imageTranslation?.onReview(next.proposalId);
@@ -245,11 +257,20 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
             if(!awaitingReceipt(next))release();
             setPlatform(next.targetPlatform);
             if(next.reviewId){setProposal(next.reviewId);imageTranslation?.onReview(next.reviewId)}
-            setResult({...next,knowledgeGeneration:generation});
+            binding.current = {runId:next.runId,catalogVersion:next.catalogVersion,publicationId:next.publicationId};
+            setResult(next);
         }
         catch (error) {
-            if (active.current) {
-                if(action==="read" && error instanceof ProductAgentError && error.code==="AGENT_RUN_NOT_FOUND" && !result){
+            if (active.current && !controller.signal.aborted && latest.current.generation===generation) {
+                // A denied Skill or Knowledge selection on Start has its own
+                // recovery path. It does not revoke access to the product.
+                if (error instanceof ProductAgentError && error.accessLost &&
+                    !(action==="start" && (error.code==="SKILL_FORBIDDEN" || error.code==="KNOWLEDGE_FORBIDDEN"))) {
+                    withdrawResult();
+                    onAccessLost?.();
+                    return;
+                }
+                if(action==="read" && error instanceof ProductAgentError && error.code==="AGENT_RUN_NOT_FOUND" && !binding.current){
                     setMissing(generation);return;
                 }
                 setFailure(error instanceof ProductAgentError ? error.code : "OUTCOME_UNKNOWN");
@@ -258,10 +279,6 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
                 if(rejected)release();
                 if(freshStart&&error instanceof ProductAgentError&&knowledgeStartErrors[error.code]){
                     release();setKey("");setIntent(null);const url=new URL(window.location.href);for(const name of intentParams)url.searchParams.delete(name);window.history.replaceState(null,"",url);
-                }
-                if (error instanceof ProductAgentError && (error.code === "FORBIDDEN" || error.code.startsWith("ORGANIZATION_"))) {
-                    setResult(null);
-                    setProposal("");
                 }
             }
         }
@@ -272,7 +289,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         }
     }
     const busyNotice = busy && <p role="status">正在处理，请保持页面打开。离开页面可能使已发送的调用结果未知；返回后请用本次编号读取，勿重新生成。</p>;
-    const failureNotice = failure && <p role="alert">{reconfirmable&&(failure==="CONTENT_INPUT_TOO_LARGE"||failure==="CONTENT_QUOTE_LIMIT")?errors[failure]:reconfirmable?`${errors[failure]??"所选技能准入已变化。"} 本次未领取执行。请明确重新确认配置，再使用新编号生成。`:key&&knowledgeStartErrors[failure]?"知识当前不可用，已保留原编号；已有运行结果尚需核实，请勿换编号重新生成。":key&&failure==="CONTENT_INPUT_TOO_LARGE"?"所选资料超过商品内容生成上限。请先用本次编号查看已有结果。":knowledgeStartErrors[failure] ?? errors[failure] ?? "请求未完成，请核对当前身份和企业。"}</p>;
+    const failureNotice = failure && <p role="alert">{failure==="ACCESS_CHANGED"?"原结果和关联知识当前不可用，请核对登录身份和权限后重新读取。":reconfirmable&&(failure==="CONTENT_INPUT_TOO_LARGE"||failure==="CONTENT_QUOTE_LIMIT")?errors[failure]:reconfirmable?`${errors[failure]??"所选技能准入已变化。"} 本次未领取执行。请明确重新确认配置，再使用新编号生成。`:key&&knowledgeStartErrors[failure]?"知识当前不可用，已保留原编号；已有运行结果尚需核实，请勿换编号重新生成。":key&&failure==="CONTENT_INPUT_TOO_LARGE"?"所选资料超过商品内容生成上限。请先用本次编号查看已有结果。":knowledgeStartErrors[failure] ?? errors[failure] ?? "请求未完成，请核对当前身份和企业。"}</p>;
     const reviewAction = result?.canSubmitReview && !proposal && <Button disabled={busy} onClick={() => void execute("review")}>{result.executionMode==="read_only"?"保存内容建议":"提交人工审核"}</Button>;
     const proposalLink = proposal && <Button asChild variant="outline"><Link href={`/workbench/ai/tasks/pending/other?proposal_id=${proposal}`}>{content?"打开内容建议":"打开标题审核"}</Link></Button>;
     const resumeForm = result?.phase === "interrupted" && result.canResume === true && <>
@@ -281,10 +298,16 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         <Button disabled={busy || !feedback.trim()} onClick={() => void execute("resume")}>继续本次诊断</Button>
     </>;
     const knowledgeCitations = result && !busy && <KnowledgeCitations key={JSON.stringify([key,generation,result.revision])} read={async signal => {
-        const fresh = await requestRun("read",key,signal);
+        const fresh = await requestRun("read",key,signal).catch(error => {
+            if (active.current && !signal.aborted && latest.current.generation===generation && error instanceof ProductAgentError && error.accessLost) {
+                withdrawResult();
+                onAccessLost?.();
+            }
+            throw error;
+        });
         if ("proposalId" in fresh || fresh.revision !== result.revision) return;
         return fresh.knowledge;
-    }} knowledge={result.knowledge&&(!knowledgeReadable||result.knowledgeGeneration!==generation)?{status:"unavailable",originAgentRunId:result.knowledge.originAgentRunId,citations:[]}:result.knowledge}/>;
+    }} knowledge={result.knowledge&&!knowledgeReadable?{status:"unavailable",originAgentRunId:result.knowledge.originAgentRunId,citations:[]}:result.knowledge}/>;
     const stopReason = result?.stopReason ? reasons[result.stopReason] ?? "本次运行已停止" : undefined;
     const unresolved = result?.unresolved?.length ? <ul>{result.unresolved.map((item, index) => <li key={index}>{item}</li>)}</ul> : null;
     const steps = result && <ol>{result.steps.map(step => <li key={step.step}>{step.step}：{step.tool || "文本模型"} · {step.callId}</li>)}</ol>;

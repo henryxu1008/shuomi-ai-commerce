@@ -8,7 +8,7 @@ vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchCo
 vi.mock("@/lib/api/product-agent",async original=>({...await original<object>(),readOwnContentSource:state.read}));
 vi.mock("@/lib/api/skill",()=>({skillRequest:state.skills}));
 vi.mock("../acquisition/product-agent-panel",()=>({ProductAgentPanel:(props:unknown)=>{state.panel(props);return <p>优化面板</p>}}));
-beforeEach(()=>{state.read.mockReset();state.panel.mockReset();state.skills.mockReset();state.skills.mockResolvedValue({items:[]});state.context={user:{id:"actor"},effectiveOrganization:{id:"org"}}});
+beforeEach(()=>{state.read.mockReset();state.panel.mockReset();state.skills.mockReset();state.skills.mockResolvedValue({items:[]});state.context={effectiveMemberId:"member",roles:[],permissions:["workbench.collection.read","local_agent.write","workbench.agent.use"],user:{id:"actor"},effectiveOrganization:{id:"org"}}});
 afterEach(cleanup);
 let client:QueryClient;
 function render(ui:ReactElement){client=new QueryClient({defaultOptions:{queries:{staleTime:30000}}});return renderView(ui,{wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>})}
@@ -26,7 +26,7 @@ it("reads exact own facts without starting a model and links back to fresh choic
 it("hides old company source and ignores its late response after switching",async()=>{
  let resolve!:(value:unknown)=>void;state.read.mockImplementationOnce(()=>new Promise(r=>{resolve=r}));
  const view=render(<OwnProductOptimizePage itemId={itemId} enabled/>);
- state.context={user:{id:"actor"},effectiveOrganization:{id:"other"}};
+ state.context={...state.context,user:{id:"actor"},effectiveOrganization:{id:"other"}};
  state.read.mockRejectedValueOnce(Error("unavailable"));
  view.rerender(<OwnProductOptimizePage itemId={itemId} enabled/>);
  resolve({itemId,productKey:"old",originalVersion:1,catalogVersion:"1",publicationId:"old",title:"旧企业商品"});

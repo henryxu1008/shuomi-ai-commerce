@@ -1,0 +1,210 @@
+import {afterEach, beforeEach, expect, it, vi} from "vitest";
+import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react";
+import {QueryClient, QueryClientProvider} from "@tanstack/react-query";
+import {OwnProductOptimizePage} from "../collections/own-product-optimize-page";
+import {ProductAgentPanel} from "./product-agent-panel";
+
+const context = vi.hoisted(() => ({
+  user: {id: "actor"}, effectiveMemberId: "member", effectiveOrganization: {id: "org"},
+  roles: ["listingkit_operator"], permissions: [] as string[],
+  registerOrganizationSwitchGuard: () => () => {},
+}));
+vi.mock("next/navigation", () => ({useSearchParams: () => params}));
+vi.mock("@/components/providers/workbench-context-provider", () => ({useWorkbenchContext: () => context}));
+vi.mock("../agents/agent-configuration-hooks", () => ({useConfigurationRead: () => ({data: undefined})}));
+
+const item = "11111111-1111-4111-8111-111111111111", key = "22222222-2222-4222-8222-222222222222";
+const params = new URLSearchParams({agent_key: key, agent_actor: "actor", agent_org: "org"});
+const permissions = ["workbench.collection.read", "workbench.agent.read", "workbench.agent.use",
+  "local_agent.write", "product_sourcing.write", "workbench.knowledge.read"];
+const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+beforeEach(() => {
+  context.effectiveMemberId = "member";
+  context.permissions = [...permissions];
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  client.clear();
+});
+
+function source(title: string) {
+  return Response.json({itemId: item, productKey: "product", catalogVersion: "1", publicationId: "publication",
+    originalVersion: 1, originalPublicationId: "publication", title});
+}
+function run(own: boolean, review: boolean, title = "旧运行的企业标题") {
+  return Response.json({
+    executionMode: "default", modeRevision: "0", modeSnapshotRef: {Kind: "agent-execution-mode-v1", ID: item, Digest: "a".repeat(64)},
+    runId: item, requestKey: key, operationId: item, productKey: "product", catalogVersion: "1",
+    publicationId: "publication", targetPlatform: own ? "product" : "shein",
+    ...(own && {contextKind: "own_product", contentSelection: {targetLanguage: "zh-CN", title: true}}),
+    phase: review ? "human_review_required" : "interrupted", revision: "2", humanReviewRequired: true,
+    canSubmitReview: review, canResume: !review,
+    candidate: {Changes: review ? [{Field: "title", Value: title, EvidenceIDs: ["source"]}] : [], Warnings: [], Rejections: []},
+    confidence: [], unresolved: review ? [] : ["旧运行的未解决信息"], steps: [], tokens: 50, estimatedCostMicros: 30,
+    currency: "CNY", usageStatus: "observed",
+  });
+}
+function page(own: boolean) {
+  return <QueryClientProvider client={client}>{own
+    ? <OwnProductOptimizePage itemId={item} enabled/>
+    : <ProductAgentPanel enabled operationId={item} catalogVersion="1" productKey="product"/>}</QueryClientProvider>;
+}
+function expectHidden() {
+  expect(document.body.textContent).not.toMatch(/服务端原商品标题|旧运行的企业标题|旧运行的未解决信息/);
+  expect(screen.queryByRole("button", {name: /提交人工审核|继续本次诊断|重试原启动/})).toBeNull();
+  expect(screen.queryByRole("link", {name: /打开内容建议|打开标题审核/})).toBeNull();
+}
+
+it.each([
+  ["own", "local_agent.write", "review", false],
+  ["own", "workbench.collection.read", "review", false],
+  ["own", "workbench.agent.use", "resume", false],
+  ["own", "local_agent.write", "resume", false],
+  ["own", "local_agent.write", "review", true],
+  ["own", "member", "review", false],
+  ["sourcing", "workbench.agent.use", "review", false],
+  ["sourcing", "local_agent.write", "resume", false],
+  ["sourcing", "member", "review", true],
+] as const)("withdraws %s results on %s change before %s, late=%s", async (entry, removed, action, late) => {
+  const own = entry === "own", review = action === "review";
+  const pending = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  let changed = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push((init?.method ?? "GET") + " " + url.split("/").pop());
+    if (url.endsWith("/source")) return source(changed ? "重新读取的商品" : "服务端原商品标题");
+    if (url.endsWith("/" + key)) return changed ? run(own, true, "重新读取的运行") : late ? pending.promise : run(own, review);
+    throw Error("Unexpected action");
+  }));
+  const view = render(page(own));
+  fireEvent.click(await screen.findByText("读取当前结果"));
+  await waitFor(() => expect(calls).toContain("GET " + key));
+  if (!late) {
+    await screen.findByText(review ? /旧运行的企业标题/ : /旧运行的未解决信息/);
+    if (!review) fireEvent.change(screen.getByLabelText("补充说明"), {target: {value: "原成员未提交的说明"}});
+    expect(screen.getByText(review ? "提交人工审核" : "继续本次诊断")).toBeEnabled();
+  }
+  changed = true;
+  if (removed === "member") context.effectiveMemberId = "member-b";
+  else context.permissions = permissions.filter(permission => permission !== removed);
+  view.rerender(page(own));
+  expectHidden();
+  if (own && removed !== "member") expect(calls.filter(call => call === "GET source")).toHaveLength(1);
+  context.permissions = [...permissions];
+  view.rerender(page(own));
+  if (late) await act(async () => pending.resolve(run(own, review)));
+  if (own) await screen.findByText("重新读取的商品");
+  expectHidden();
+  expect(calls.filter(call => call === "GET " + key)).toHaveLength(1);
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/重新读取的运行/);
+  expect(calls.filter(call => call !== "GET source")).toEqual(["GET " + key, "GET " + key]);
+});
+
+it.each([
+  ["own", 403, "FORBIDDEN"],
+  ["own", 401, "AUTHENTICATION_REQUIRED"],
+  ["own", 409, "IDENTITY_CONTEXT_CHANGED"],
+  ["own", 409, "ORGANIZATION_CONTEXT_CHANGED"],
+  ["sourcing", 409, "IDENTITY_CONTEXT_CHANGED"],
+  ["sourcing", 401, "unreadable"],
+] as const)("withdraws %s source and action after HTTP %i %s", async (entry, status, code) => {
+  const own = entry === "own";
+  let denied = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (denied) return code === "unreadable" ? new Response("", {status}) : Response.json({code}, {status});
+    return url.endsWith("/source") ? source("服务端原商品标题") : run(own, true);
+  }));
+  render(page(own));
+  fireEvent.click(await screen.findByText("读取当前结果"));
+  await screen.findByText(/旧运行的企业标题/);
+  denied = true;
+  fireEvent.click(screen.getByText(own ? "重新查看本次结果" : "读取当前结果"));
+  await screen.findByRole("alert");
+  expectHidden();
+  denied = false;
+  if (own) fireEvent.click(screen.getByText("重新读取商品来源"));
+  fireEvent.click(await screen.findByText("读取当前结果"));
+  await screen.findByText(/旧运行的企业标题/);
+});
+
+it.each(["review", "resume"] as const)("ignores a late %s even after the same member returns", async action => {
+  const pending = Promise.withResolvers<Response>();
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push((init?.method ?? "GET") + " " + url.split("/").pop());
+    return init?.method === "POST" ? pending.promise : run(false, action === "review");
+  }));
+  const view = render(page(false));
+  fireEvent.click(screen.getByText("读取当前结果"));
+  if (action === "resume") fireEvent.change(await screen.findByLabelText("补充说明"), {target: {value: "原成员未提交的说明"}});
+  fireEvent.click(await screen.findByText(action === "review" ? "提交人工审核" : "继续本次诊断"));
+  await waitFor(() => expect(calls).toContain("POST " + action));
+  context.effectiveMemberId = "other";
+  view.rerender(page(false));
+  expectHidden();
+  context.effectiveMemberId = "member";
+  view.rerender(page(false));
+  await act(async () => pending.resolve(action === "review"
+    ? Response.json({operationId: item, requestKey: key, proposalId: item})
+    : run(false, true)));
+  expectHidden();
+  expect(calls).toEqual(["GET " + key, "POST " + action]);
+  expect(screen.getByText("读取当前结果")).toBeEnabled();
+});
+
+it("does not reuse a late source after member rotation", async () => {
+  const old = Promise.withResolvers<Response>();
+  const fresh = Promise.withResolvers<Response>();
+  const fetch = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(fresh.promise);
+  vi.stubGlobal("fetch", fetch);
+  const view = render(page(true));
+  context.effectiveMemberId = "other";
+  view.rerender(page(true));
+  await act(async () => old.resolve(source("服务端原商品标题")));
+  expectHidden();
+  await act(async () => fresh.resolve(source("已重新核实的商品")));
+  await screen.findByText("已重新核实的商品");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("withdraws the owning product as well as citations if the run read loses access", async () => {
+  const result = await run(true, true).json();
+  const knowledge = {status: "available", originAgentRunId: item, citations: [{
+    id: item, sourceId: item, revisionId: item, name: "原知识", location: "text", excerpt: "摘录", state: "AVAILABLE",
+  }]};
+  const fetch = vi.fn().mockResolvedValueOnce(source("服务端原商品标题"))
+    .mockResolvedValueOnce(Response.json({...result, knowledge}))
+    .mockResolvedValueOnce(Response.json({code: "FORBIDDEN"}, {status: 403}));
+  vi.stubGlobal("fetch", fetch);
+  render(page(true));
+  fireEvent.click(await screen.findByText("读取当前结果"));
+  fireEvent.click(await screen.findByText("查看知识出处"));
+  await screen.findByRole("alert");
+  expectHidden();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the original run binding when rechecking after a downgrade", async () => {
+  const other = await run(false, true, "另一运行的候选").json();
+  const fetch = vi.fn().mockResolvedValueOnce(run(false, true))
+    .mockResolvedValueOnce(Response.json({...other, runId: key}))
+    .mockResolvedValueOnce(run(false, true, "原运行新结果"));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(page(false));
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/旧运行的企业标题/);
+  context.permissions = permissions.filter(p => p !== "workbench.agent.use");
+  view.rerender(page(false));
+  context.permissions = [...permissions];
+  view.rerender(page(false));
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/运行状态已经变化/);
+  expectHidden();
+  expect(screen.queryByText(/另一运行的候选/)).toBeNull();
+  fireEvent.click(screen.getByText("读取当前结果"));
+  await screen.findByText(/原运行新结果/);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

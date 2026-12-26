@@ -6,7 +6,24 @@ import {sameSkill,type SkillSelection} from "../contracts/skill";
 import type { AcquisitionContext } from "./product-acquisition";
 import { readBoundedStrictJSON } from "./strict-json-response";
 export class ProductAgentError extends Error {
-    constructor(public code: string) { super(code); }
+    constructor(public code: string, private status?: number) { super(code); }
+    get accessLost() {
+        return this.status === 401 || this.status === 403 || this.code === "AUTHENTICATION_REQUIRED" ||
+            this.code === "FORBIDDEN" || this.code === "IDENTITY_CONTEXT_CHANGED" || this.code.startsWith("ORGANIZATION_");
+    }
+}
+async function productAgentPayload(response: Response, signal: AbortSignal, fallback: string) {
+    const payload = await readBoundedStrictJSON(response, 128 * 1024, signal).catch(error => {
+        // A denied response can have an empty or non-JSON body.
+        if (response.status === 401) throw new ProductAgentError("AUTHENTICATION_REQUIRED");
+        if (response.status === 403) throw new ProductAgentError("FORBIDDEN");
+        throw error;
+    });
+    if (!response.ok) {
+        const code = payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string" ? payload.code : fallback;
+        throw new ProductAgentError(code, response.status);
+    }
+    return payload;
 }
 export async function requestProductAgent(action: "start" | "read" | "resume" | "review", operationId: string, key: string, scope: AcquisitionContext, signal: AbortSignal, revision?: string, feedback?: string, targetPlatform?: string, knowledgeBaseId?: string,templateSelection?:TemplateRef,expectedModeRevision?:string,contentSelection?:ContentSelection,kind:"title"|"content"="title",skillSelection?:SkillSelection,ownContext?:{source?:OwnSourceSelection},manualReviewOnly=false) {
     const content=kind==="content";
@@ -29,11 +46,7 @@ export async function requestProductAgent(action: "start" | "read" | "resume" | 
                 headers.set("Idempotency-Key", key);
         }
         const response = await fetch(path, { method: action === "read" ? "GET" : "POST", headers, body: action === "read" ? undefined : JSON.stringify(action === "start" ? start : action === "resume" ? { revision, feedback } : {}), credentials: "same-origin", redirect: "error", cache: "no-store", signal: controller.signal });
-        const payload = await readBoundedStrictJSON(response, 128 * 1024, controller.signal);
-        if (!response.ok) {
-            const code = payload && typeof payload === "object" && "code" in payload && typeof payload.code === "string" ? payload.code : "OUTCOME_UNKNOWN";
-            throw new ProductAgentError(code);
-        }
+        const payload = await productAgentPayload(response, controller.signal, "OUTCOME_UNKNOWN");
         const result = (action === "review" ? agentReviewLinkSchema : content?contentAgentResultSchema:agentResultSchema).safeParse(payload);
         if (response.status !== 200 || !result.success || result.data.operationId !== operationId || result.data.requestKey !== key)
             throw new ProductAgentError("OUTCOME_UNKNOWN");
@@ -61,8 +74,7 @@ export async function requestProductAgent(action: "start" | "read" | "resume" | 
 export async function readOwnContentSource(itemId:string,scope:AcquisitionContext,signal:AbortSignal){
  if(!isAcquisitionUUID(itemId))throw new ProductAgentError("INVALID_AGENT_REQUEST");
  const response=await fetch(`/api/workbench/collections/items/${itemId}/content-agent/source`,{headers:{"X-Expected-User-ID":scope.userId,"X-Expected-Organization-ID":scope.organizationId,Accept:"application/json"},cache:"no-store",credentials:"same-origin",redirect:"error",signal});
- const payload=await readBoundedStrictJSON(response,128*1024,signal);
- if(!response.ok)throw new ProductAgentError(payload&&typeof payload==="object"&&"code" in payload&&typeof payload.code==="string"?payload.code:"DEPENDENCY_UNAVAILABLE");
+ const payload=await productAgentPayload(response,signal,"DEPENDENCY_UNAVAILABLE");
  const parsed=ownContentSourceSchema.safeParse(payload);
  if(response.status!==200||!parsed.success||parsed.data.itemId!==itemId)throw new ProductAgentError("DEPENDENCY_UNAVAILABLE");
  return parsed.data;
