@@ -129,6 +129,27 @@ it("hides the pending save when the team cannot be read on reopen and allows the
  await expectOriginalRetry(writes);
 });
 
+it.each(["AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"])("suspends the original save after %s until the same team can be read again",async code=>{
+ const writes=lostSkillWrites();
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:"新建技能"}));
+ fireEvent.change(screen.getByLabelText("方法内容"),{target:{value:"TEAM_ONLY_CONTENT"}});
+ fireEvent.click(skillButton("保存技能版本"));
+ const retry=await screen.findByRole("button",{name:"核实原操作"});
+ vi.mocked(skillRequest).mockRejectedValueOnce(new SkillError(code));
+ fireEvent.click(retry);
+ await screen.findByRole("alert");
+ expect(document.body.textContent).not.toContain("TEAM_ONLY_CONTENT");
+ expect(screen.queryByLabelText("方法内容")).toBeNull();
+ expect(screen.queryByRole("button",{name:/甲技能|核实原操作/})).toBeNull();
+ fireEvent.click(skillButton("重新读取技能权限"));
+ const restored=await screen.findByRole("button",{name:"核实原操作"});
+ expect(restored.parentElement).toHaveTextContent("TEAM_ONLY_CONTENT");
+ expect(writes).toHaveLength(1);
+ await expectOriginalRetry(writes);
+});
+
 it("discards a slow import across close and reopen, including during an unknown save",async()=>{
  const writes=lostSkillWrites();
  const held=Promise.withResolvers<string>();

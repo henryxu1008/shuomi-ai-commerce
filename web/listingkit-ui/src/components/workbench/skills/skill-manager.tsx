@@ -95,9 +95,13 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
     }catch(e){
      if(c.signal.aborted||!active.current)return;
      setFailure(skillError(e));
+     if(e instanceof SkillError&&["AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","ORGANIZATION_ACCESS_REVOKED"].includes(e.code)){
+      clearSkillView();
+      if(pending||marker?.replay)return;
+     }
      // Permission checks can fail before the owner looks up a previous share receipt.
      if(pending&&intent.path.includes("/shares")&&e instanceof SkillError&&
-      ["AUTHENTICATION_REQUIRED","FORBIDDEN","PERMISSION_DENIED","ORGANIZATION_ACCESS_REVOKED","SKILL_FORBIDDEN","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(e.code))return;
+      ["FORBIDDEN","PERMISSION_DENIED","SKILL_FORBIDDEN"].includes(e.code))return;
      if(!marker?.replay&&e instanceof SkillError&&!e.unknown){
       try{marker?.clear()}catch{setFailure("暂时无法核对原请求编号，请检查浏览器存储后再试。");return}
       setPending(null);
@@ -193,11 +197,14 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  }
  async function exportPackage(v:s.SkillVersion){setBusy(true);try{const p=await skillRequest(scope,`${space}/${v.skill.id}/versions/${v.version}/export`,s.skillPackageSchema);if(!active.current)return;const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download=`${p.name}-v${v.version}.json`;a.click();URL.revokeObjectURL(url)}catch(e){if(active.current)setFailure(skillError(e))}finally{if(active.current)setBusy(false)}}
  const disabled=busy||!!pending;
- function closeManager(){
-  fileRead.current?.abort();setPreview(null);setShares([]);
-  // A reopened dialog must re-read access before displaying a retained command.
-  setInfo(null);setItems([]);setPolicy(null);setSelected(null);setEditing(false);onClose?.();
+ // Keep the command for its original scope, but stop rendering its data until
+ // that scope is readable again. A denied write alone need not revoke read access.
+ function clearSkillView(){
+  fileRead.current?.abort();setPreview(null);setShares([]);setVersions([]);setNext("");
+  setInfo(null);setItems([]);setPolicy(null);setSelected(null);setEditing(false);
+  setOrganizationCanCreate(false);setConsent(false);
  }
+ function closeManager(){clearSkillView();onClose?.()}
  const showDetail=!!selected&&!editing;
  useEffect(()=>{if(detailWasOpen.current&&!showDetail){if(closeDetailRequested.current){(pending?recoveryRef.current:skillTrigger.current)?.focus();closeDetailRequested.current=false;}else if(editing)editorTitleRef.current?.focus();else headingRef.current?.focus();}detailWasOpen.current=showDetail;},[showDetail,busy,editing,pending]);
  useEffect(()=>{if(versionReadFailed.current&&!busy&&failure){errorRef.current?.focus();versionReadFailed.current=false;}},[busy,failure]);
@@ -265,7 +272,7 @@ export function SkillManager({scope:receivedScope,home,canConfigure=false,open=t
  </>;
  const canManageOfficial=space==="official"&&info?.available===true&&info.canInstallOfficial;
  if(maintenance&&!canManageOfficial){
-  const denied=<section className={`${styles.manager} ${styles.pageManager}`}>{failure?<p role="alert">{failure}</p>:info?<p>当前身份无权管理官方模板。</p>:<p role="status">正在确认管理权限…</p>}</section>;
+  const denied=<section className={`${styles.manager} ${styles.pageManager}`}>{failure?<p role="alert">{failure}</p>:info?<p>当前身份无权管理官方模板。</p>:<p role="status">正在确认管理权限…</p>}{pending&&!busy&&<Button onClick={()=>void readPage()}>重新读取技能权限</Button>}</section>;
   return renderPage?renderPage(denied,false):denied;
  }
  if(presentation==="page"){
