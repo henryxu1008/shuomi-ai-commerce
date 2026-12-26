@@ -18,6 +18,34 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("checks a message receipt with its full original body and key, never translating an error to a missing receipt", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
+  try {
+    const path = ["chat", "conversations", storeId, "messages", "receipt"];
+    const url = "http://localhost/api/workbench/" + path.join("/");
+    const headers = {cookie: WORKBENCH_COOKIE_NAME+"=org-b", Origin:"http://localhost", "X-Expected-User-ID":"user-1",
+      "X-Expected-Organization-ID":"org-b", "Content-Type":"application/json"};
+    const post = (body:object,key=operationKey) => buildWorkbenchUpstreamRequest(new Request(url, {
+      method:"POST",headers:{...headers,"Idempotency-Key":key},body:JSON.stringify(body)}),path,"server-token","user-1");
+    const body = {content:"润色",textSkill:{id:storeId,version:3,digest:"c".repeat(64)}};
+    const result = await post(body);
+    expect(result).not.toBeInstanceOf(Response);
+    if (!(result instanceof Response)) {
+      expect(new URL(result.url).pathname).toMatch(new RegExp("/"+path.join("/")+"$"));
+      expect(result.sourceMutation).toBe(false);
+      expect(JSON.parse(String(result.init.body))).toEqual(body);
+      expect(new Headers(result.init.headers).get("Idempotency-Key")).toBe(operationKey);
+    }
+    expect(await post(body,"")).toBeInstanceOf(Response);
+    expect(await post({content:body.content,plainReply:"chat-plain-reply-v2"})).toBeInstanceOf(Response);
+    expect(await post({...body,extra:true})).toBeInstanceOf(Response);
+    const check = (payload: object,status=200) => buildWorkbenchBrowserResponse(Response.json(payload,{status}),"ai-message-receipt");
+    expect(await (await check({state:null})).json()).toEqual({state:null});
+    expect(await (await check({state:"READY_TO_DISPATCH"})).json()).toEqual({state:"READY_TO_DISPATCH"});
+    expect((await check({})).status).toBe(502);
+    expect((await check({code:"NOT_FOUND"},404)).ok).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
+});
 it("keeps proposal claims scoped to their original member, card and key",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
  try{

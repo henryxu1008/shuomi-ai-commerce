@@ -918,10 +918,18 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			delete(unknownMessage, "recentProductHistory")
 			frozenWindow := readOffer()
 			unknownMessage["recentProductHistory"] = frozenWindow
-			request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted)
+			require.JSONEq(t, `{"state":null}`, string(request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 200)))
+			require.Equal(t, beforeUnknown, calls.Load())
+			require.Equal(t, beforeRecentLedger, snapshotOwnedChannelPointLedger(t, owner))
+			var accepted struct{ State aiworkbench.PlanningState }
+			require.NoError(t, json.Unmarshal(request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted), &accepted))
 			require.Equal(t, beforeUnknown+1, calls.Load())
 			command, err := chat.store.GetCommand(actor, workbenchScope, unknownKey)
 			require.NoError(t, err)
+			// Missing usage does not immediately finalize the planning command.
+			// It remains ready during the original result recovery window.
+			require.Equal(t, aiworkbench.PlanningReadyToDispatch, command.State)
+			require.Equal(t, command.State, accepted.State)
 			require.True(t, command.WorkScope.ProductTaskContext)
 			require.Equal(t, frozenWindow.Start, command.WorkScope.HistoryStartSequence)
 			require.Equal(t, frozenWindow.End, command.SourceSequence)
@@ -931,6 +939,17 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 			require.Equal(t, aicapability.InvocationDispatched, pending.Outcome)
 			require.False(t, pending.UsageKnown)
 			pointLedger := snapshotOwnedChannelPointLedger(t, owner)
+			receipt := request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 200)
+			require.JSONEq(t, `{"state":"READY_TO_DISPATCH"}`, string(receipt))
+			unknownMessage["recentProductHistory"] = oldWindow
+			request("POST", recentMessagePath+"/receipt", unknownKey, 0, unknownMessage, 409)
+			unknownMessage["recentProductHistory"] = frozenWindow
+			require.Equal(t, beforeUnknown+1, calls.Load())
+			afterRead, err := chat.store.GetCommand(actor, workbenchScope, unknownKey)
+			require.NoError(t, err)
+			require.Equal(t, command.State, afterRead.State)
+			require.Equal(t, command.PlannerInvocationID, afterRead.PlannerInvocationID)
+			require.Equal(t, pointLedger, snapshotOwnedChannelPointLedger(t, owner))
 			choose(t, "first")
 			request("POST", recentMessagePath, unknownKey, 0, unknownMessage, http.StatusAccepted)
 			require.Equal(t, beforeUnknown+1, calls.Load())
@@ -1213,6 +1232,9 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, beforeRecent, calls.Load())
 		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
 		setFrozenStart(staged.WorkScope.HistoryStartSequence)
+		require.Contains(t, string(request("POST", originalMsg+"/receipt", originalMsgKey, 0, body, 200)), "READY_TO_DISPATCH")
+		require.Equal(t, beforeRecent, calls.Load())
+		require.Equal(t, ledgerAfterPlanning, snapshotOwnedChannelPointLedger(t, owner))
 
 		failedPath := planSelling(originalLink, originalMsgKey, body)
 		frozenHistory, recentPlan, err := chat.store.HistoryForCommand(actor, workbenchScope, originalMsgKey)
@@ -1226,6 +1248,7 @@ func runProjectExecutionFixture(t *testing.T, actor context.Context, owner *gorm
 		require.Equal(t, recentPlan.InputHash, planned.InputHash)
 		require.True(t, planned.UsageKnown)
 		require.Contains(t, string(request("GET", viewPath, "", 0, nil, 200)), "较早的回复")
+		require.Contains(t, string(request("POST", originalMsg+"/receipt", originalMsgKey, 0, body, 200)), "COMPLETE")
 		delete(body, "useRecentProjectHistory")
 		request("POST", originalMsg, originalMsgKey, 0, body, 409)
 		body["useRecentProjectHistory"] = true

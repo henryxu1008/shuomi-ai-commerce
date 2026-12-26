@@ -667,6 +667,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"POST", workbenchChatBase + "/:conversation_id/listing/messages/:message_id/:listing_action", authz.PermissionWorkbenchChatUse, "message-listing-action", 2 * time.Minute},
 		{"GET", workbenchChatBase + "/:conversation_id/plain-replies/:message_key", authz.PermissionWorkbenchChatRead, "plain-reply-read", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/messages", authz.PermissionWorkbenchChatUse, "message", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/messages/receipt", authz.PermissionWorkbenchChatUse, "message-receipt", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/proposals/:proposal_id/confirm", authz.PermissionWorkbenchChatUse, "confirm", 2 * time.Minute},
@@ -786,6 +787,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.readPlainReply(c, ctx, scope)
 				case "message":
 					a.postMessage(c, ctx, scope)
+				case "message-receipt":
+					a.readMessageReceipt(c, ctx, scope)
 				case "store-route":
 					a.postStoreRoute(c, ctx, scope)
 				case "store-overview":
