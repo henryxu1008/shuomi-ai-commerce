@@ -30,6 +30,7 @@ export function ChatPublicSearch({ scope, id, member, canUse }: { scope: ModelRo
   const [keyword, setKeyword] = useState("");
   const [notice, setNotice] = useState("");
   const [missing, setMissing] = useState<string>();
+  const observed = useRef<string | undefined>(undefined);
   const [latest, setLatest] = useState<z.infer<typeof searchChatCommand>["result"]>();
   const running = useRef<AbortController | null>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -80,20 +81,38 @@ export function ChatPublicSearch({ scope, id, member, canUse }: { scope: ModelRo
   async function recover() {
     const original = pending.command;
     if (!original || running.current) return;
+    setMissing(undefined);
+    setNotice("正在查看原请求…");
     const controller = new AbortController();
     running.current = controller;
     try {
+      if (pending.read()?.key !== original.key) {
+        setNotice("原请求记录已变化，请重新查看。");
+        return;
+      }
       const value = await modelRouteRequest(scope, path + "/" + original.key, searchChatReceipt, { signal: controller.signal });
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || pending.read()?.key !== original.key) return;
+      if (value.result.key !== original.key || value.conversationId !== id || value.memberId !== member ||
+          value.organizationId !== scope.organizationId || value.actorId !== scope.userId) {
+        setNotice("暂时无法确认原请求，请稍后查看。");
+        return;
+      }
+      if ("missing" in value.result) {
+        if (observed.current === original.key || latest?.receipt.key === original.key ||
+            state.data?.result.some(row => row.key === original.key)) {
+          setNotice("暂时无法确认原请求，请稍后查看。");
+        } else {
+          setMissing(original.key);
+          setNotice("尚未找到原请求。放弃核对后，再次搜索会计为新请求。");
+        }
+        return;
+      }
+      observed.current = original.key;
       setNotice(statuses[value.result.status]);
       if (value.result.status !== "held" && value.result.status !== "claimed") pending.clear(original);
       await state.refetch();
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      if (error instanceof ModelRouteError && error.code === "NOT_FOUND") {
-        setMissing(original.key);
-        setNotice("尚未找到原请求。放弃核对后，再次搜索会计为新请求。");
-      } else setNotice("暂时无法确认原请求，请稍后查看。");
+    } catch {
+      if (!controller.signal.aborted) setNotice("暂时无法确认原请求，请稍后查看。");
     } finally {
       if (running.current === controller) running.current = null;
     }
@@ -111,10 +130,15 @@ export function ChatPublicSearch({ scope, id, member, canUse }: { scope: ModelRo
         <Button type="submit" disabled={!keyword.trim() || !pending.ready || Boolean(pending.command)}>确认搜索</Button>
       </form>}
       {pending.command && <Button type="button" variant="outline" onClick={() => void recover()}>查看原请求</Button>}
-      {pending.command && missing === pending.command.key && <Button type="button" variant="ghost" onClick={() => {
-        pending.clear(pending.command!);
+      {pending.command && missing === pending.command.key && !history.some(row => row.key === missing) && <Button type="button" variant="ghost" onClick={() => {
+        if (running.current || !pending.command || observed.current === missing) return;
         setMissing(undefined);
-        setNotice("已放弃核对。新搜索将单独计次。");
+        try {
+          pending.clear(pending.command);
+          setNotice("已放弃核对。新搜索将单独计次。");
+        } catch {
+          setNotice("原请求记录已变化，请重新查看。");
+        }
       }}>放弃核对</Button>}
       {pending.error && <p role="alert">暂时无法读取本次搜索记录。</p>}
       {notice && <p role="status">{notice}</p>}

@@ -251,6 +251,22 @@ GRANT UPDATE (revision, enabled, protection_key_id, secret_ciphertext) ON public
 	}
 	first, key := route(), uuid.NewString()
 	require.Equal(t, "platform", first.Source)
+	var missing struct {
+		OrganizationID, ActorID, MemberID, ConversationID string
+		Result                                            struct {
+			Key     string
+			Missing bool
+		}
+	}
+	require.NoError(t, json.Unmarshal(call("GET", chat+"/"+key, "operator", "A", "", nil, 200), &missing))
+	require.Equal(t, "A", missing.OrganizationID)
+	require.Equal(t, "operator", missing.ActorID)
+	require.Equal(t, member("A", "operator"), missing.MemberID)
+	require.True(t, strings.HasSuffix(chat, "/"+missing.ConversationID))
+	require.True(t, missing.Result.Missing)
+	require.Equal(t, key, missing.Result.Key)
+	require.Zero(t, sent.Load())
+	call("GET", chat+"/"+key, "operator", "B", "", nil, 403)
 	raw := search(key, "public fixture", first.Preview, 200)
 	require.Contains(t, string(raw), "unpersisted-web-snippet")
 	require.NotContains(t, string(raw), "javascript:")

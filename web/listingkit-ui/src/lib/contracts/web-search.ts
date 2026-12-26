@@ -34,7 +34,10 @@ export const searchChatCommand = conversation.extend({ result: z.strictObject({
     url: z.string().max(2048).url().refine(value => /^https?:\/\//.test(value)),
   })).max(5).optional(),
 }) });
-export const searchChatReceipt = conversation.extend({ result: searchReceipt });
+export const searchChatReceipt = conversation.extend({ result: z.union([
+  searchReceipt,
+  z.strictObject({ key: z.string().refine(isAcquisitionUUID), missing: z.literal(true) }),
+]) });
 
 const withMember = { expectedMemberId: routeFact };
 
