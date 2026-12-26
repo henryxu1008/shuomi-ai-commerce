@@ -14,6 +14,7 @@ import { knowledgeId } from "@/lib/api/knowledge";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 import { ResourceDialog } from "../resources/resource-dialog";
 import { useResourcePending } from "../resources/resource-pending";
+import { withTemplateLock } from "./pending-template";
 import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead } from "./agent-configuration-hooks";
 import { ImageConfigurationDialog } from "./image-configuration-dialog";
 import { ExecutionModeSettings } from "./execution-mode-settings";
@@ -112,7 +113,7 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
     const headers = new Headers({ "Content-Type": "application/json", "Idempotency-Key": command.key });
     if (command.absent) headers.set("If-None-Match", "*");
     else if (command.revision) headers.set("If-Match", `"${command.revision}"`);
-    try {
+    const perform = async () => {
       if (verification) {
         if (JSON.stringify(pending.read()) !== JSON.stringify(command)) {
           setMessage("原请求已变化，请刷新配置后重新核对。");
@@ -148,6 +149,10 @@ export function ImageAgentPage({ scope, organization }: { scope: ConfigurationSc
       });
       setDisable(false); setChosen(null);
       setMessage("操作已保存，正在读取当前企业配置。"); setNonce(value => value + 1);
+    };
+    try {
+      if (command.operation === "create-template") await withTemplateLock(pending.storageKey, controller.signal, perform);
+      else await perform();
     } catch (error) {
       if (!active.current) return;
       setFailure(error);

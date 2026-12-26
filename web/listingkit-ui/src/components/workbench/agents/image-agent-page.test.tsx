@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ImageAgentPage } from "./image-agent-page";
+import {installCreationLocks} from "../resources/creation-lock.fixture";
 import { imageTemplateSchema } from "@/lib/contracts/image-set-configuration";
 
 const configurationContext=vi.hoisted(()=>{
@@ -11,8 +12,8 @@ vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchCo
 
 const id="product.image.agent";
 const detail={agent:{agentId:id,activation:"ENABLED",revision:"1",activationEpoch:"1",defaultTemplate:null,updatedAt:"2026-10-09T00:00:00Z"},name:"商品图片智能体",description:"整套图片",definitionVersion:"v1.0.0",parameterSchema:"image-config-v1",canConfigure:true,canUse:false,canReadRuns:false,capabilities:[]};
-beforeEach(()=>{localStorage.clear();configurationContext.guards.clear();});
-afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();localStorage.clear();});
+beforeEach(()=>{installCreationLocks();localStorage.clear();configurationContext.guards.clear();});
+afterEach(()=>{Reflect.deleteProperty(navigator,"locks");cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();localStorage.clear();});
 
 it("uses the saved-product entry from image configuration without starting acquisition or generation",async()=>{
  const fetch=vi.fn(async(_url:unknown,_init?:RequestInit)=>{void _url;void _init;return Response.json({...detail,canUse:true})});
@@ -123,6 +124,40 @@ it("restores an aborted template request only in its original scope and preserve
   }
   expect(localStorage.length).toBe(0);
   await waitFor(()=>expect([...configurationContext.guards].every(guard=>guard())).toBe(true));
+});
+
+it("excludes the second image creation when both tabs would observe the same empty slot", async()=>{
+  const writes:string[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(url:unknown,init?:RequestInit)=>{
+    if(init?.method==="POST"){
+      writes.push(new Headers(init.headers).get("Idempotency-Key")!);
+      throw Error("lost response");
+    }
+    return Response.json(String(url).includes("/templates")?{items:[],nextCursor:""}:detail);
+  }));
+  async function draft(){
+    const page=within(render(imagePage()).container);
+    fireEvent.click(await page.findByRole("button",{name:"新建图片模板"}));
+    fireEvent.change(page.getByLabelText("模板名称"),{target:{value:"原图展示"}});
+    return page.getByRole("button",{name:"保存图片模板"});
+  }
+  const first=await draft(),second=await draft();
+  const read=Storage.prototype.getItem;
+  let competing=true;
+  vi.spyOn(Storage.prototype,"getItem").mockImplementation(function(this:Storage,key){
+    const previous=read.call(this,key);
+    if(this===localStorage && key.includes("agent-configuration") && competing){
+      // Tab B also clicks after A's read but before A can persist its intent.
+      competing=false;
+      second.click();
+    }
+    return previous;
+  });
+  fireEvent.click(first);
+  await waitFor(()=>expect(screen.getAllByText(/操作结果尚未确认/).length).toBeGreaterThan(0));
+  expect(competing).toBe(false);
+  expect(writes).toHaveLength(1);
+  expect(JSON.stringify(localStorage)).toContain(writes[0]);
 });
 
 it("does not dispatch configuration when the original command cannot be stored",async()=>{

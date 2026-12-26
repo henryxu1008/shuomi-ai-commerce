@@ -22,6 +22,8 @@ export function configurationError(error: unknown) {
     CONFIGURATION_CHANGED: "配置准入已变化，请重新确认；不会自动发起新执行。",
     AGENT_NOT_ENABLED: "请先由管理员在当前企业启用智能体。",
     OUTCOME_UNKNOWN: "操作结果尚未确认，请核对原请求后再继续。",
+    TEMPLATE_BUSY: "另一页面正在处理模板，请稍后核对保存结果。",
+    TEMPLATE_LOCK_UNAVAILABLE: "当前浏览器无法锁定跨页保存，请使用支持跨页锁定的浏览器。",
     TEMPLATE_SESSION_UNVERIFIED: "暂时无法核对原保存记录，请确认登录状态和浏览器存储后重试。",
     INVALID_REQUEST: "请检查名称、平台、参数和版本。",
     NOT_FOUND: "该配置在当前企业不可用。",

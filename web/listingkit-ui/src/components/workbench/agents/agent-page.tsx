@@ -12,8 +12,8 @@ import {PODArtworkFlow} from "./pod-artwork-flow";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
-import { clearTemplateReceipts, templateAuthority } from "./template-receipt-scope";
-import { forgetTemplateSave, prepareTemplateSave, type TemplateSave } from "./pending-template";
+import { clearTemplateReceipts, templateAuthority, templateReceiptSlot } from "./template-receipt-scope";
+import { forgetTemplateSave, prepareTemplateSave, withTemplateLock, type TemplateSave } from "./pending-template";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -218,7 +218,7 @@ function ScopedPage({
     if (flight.current || !active.current) return;
     const template = action === "template" || action === "retry-template" || original.marker !== undefined;
     const retryDisable = action === "retry-disable";
-    if (action === "retry-template" && (original !== missingReceipt || !original.marker ||
+    if (action === "retry-template" && (original !== missingReceipt || !original.marker?.scope ||
         !editor || editorClosed || templateDenied || !detail?.canConfigure)) return;
     const disabling = original.path === `${agentId}/disable`;
     const stop = disabling && original.revision ? { key: original.key, revision: original.revision } : null;
@@ -232,7 +232,7 @@ function ScopedPage({
     let command = original;
     let verifying = original.marker !== undefined;
     let dispatched = false;
-    try {
+    const perform = async () => {
       if (template) {
         command = await prepareTemplateSave(original, scope.userId, authority, controller.signal);
         if (!active.current || controller.signal.aborted) return;
@@ -289,6 +289,10 @@ function ScopedPage({
       setHistory("");
       setMessage("操作已保存，正在读取当前状态。");
       setNonce((n) => n + 1);
+    };
+    try {
+      if (template && original.method === "POST") await withTemplateLock(`${templateReceiptSlot}:${original.path}`, controller.signal, perform);
+      else await perform();
     } catch (error) {
       if (!active.current) return;
       setFailure(template && !dispatched && !(error instanceof ConfigurationError)
@@ -350,8 +354,10 @@ function ScopedPage({
       {intent && <>
         {missingReceipt && <p>暂未查到原保存回执。原请求可能仍在处理。核实只查询回执，不会保存模板。</p>}
         {templateDenied && <p>无法确认当前授权。请恢复权限后刷新并重新核对原配置。</p>}
-        {intent.marker
-          ? <p>本次登录内，刷新后手动保存同一版本的相同内容，会先核实原请求。</p>
+        {intent.marker && !intent.marker.scope
+          ? <p>无法核对登录时间。刷新或关闭本页后，可在此浏览器手动输入相同内容查询回执。若始终查不到回执，无法重试或新建同一模板。</p>
+          : intent.marker
+          ? <p>本次登录内，{intent.method === "POST" ? "在此浏览器的任一标签页" : "刷新本页后"}手动保存同一版本的相同内容，会先核实原请求。</p>
           : <p>本次登录暂时无法核对，仅可在本页查询原回执。刷新后无法找回本次请求编号。</p>}
         <Button type="button" disabled={busy} onClick={() => void send(intent)}>核实原保存操作</Button>
         {editorClosed && !templateDenied && detail?.canConfigure &&
@@ -795,7 +801,7 @@ function ScopedPage({
           denied={templateDenied}
           closed={editorClosed}
           missingReceipt={missingReceipt}
-          onRetry={missingReceipt?.marker && detail?.canConfigure && !templateDenied
+          onRetry={missingReceipt?.marker?.scope && detail?.canConfigure && !templateDenied
             ? () => void send(missingReceipt, "retry-template") : undefined}
           onCancel={() => {
             if (busy) return;
