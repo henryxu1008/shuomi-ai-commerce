@@ -51,6 +51,30 @@ function recordStatus(row: Row) {
   return row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用";
 }
 
+function TaskStatistics({scope,authorizationKey,generation,filter,available,filterReady}:{
+  scope:AIScope; authorizationKey:string; generation:number; filter:string; available:boolean; filterReady:boolean;
+}){
+  const summary=useQuery({queryKey:["task-center-summary",scope.userId,scope.organizationId,authorizationKey,generation,filter],enabled:available&&filterReady,queryFn:({signal})=>fetchTaskCenterSummary(scope,filter,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
+  const metrics = [
+    {label:"待确认",state:"WAITING_CONFIRMATION"},
+    {label:"执行中",state:"RUNNING"},
+    {label:"已完成",state:"COMPLETED"},
+    {label:"异常",state:"ERROR"},
+    {label:"已暂停",state:"PAUSED"},
+  ] as const;
+  const summaryReady=available&&filterReady&&summary.isSuccess&&!summary.isFetching&&summary.data.status==="complete";
+  return <>
+      <div className={layout.metrics} aria-label="当前范围任务统计">
+        {metrics.map(metric=><Card className={layout.metric} key={metric.state}><h2>{metric.label}</h2><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
+      </div>
+      <p className={styles.summaryNote} role="status">{summaryReady?
+        "统计覆盖当前权限和工作范围，不受分页影响"+(summary.data.excluded?"；另有 "+summary.data.excluded+" 条记录可在“全部”中查看。":"。")
+        : !available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。"
+        : summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
+      <p className={styles.summaryNote}>搜索仅查找已加载记录。任务完成后，应用建议或发布商品仍需单独确认。</p>
+  </>;
+}
+
 export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
   scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
 }) {
@@ -145,6 +169,13 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const searching = filterReady && !incomplete && tasksAvailable && projectView !== "waiting" && (mode !== "all" || pausedOnly || projectView === "stopped") && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
   const fetchNextPage = tasks.fetchNextPage, loadedPages = tasks.data?.pages.length ?? 0;
   useEffect(() => { if (searching && !locked) void fetchNextPage(); }, [searching, locked, fetchNextPage, loadedPages]);
+  const moreSources = [
+    tasksAvailable && tasks.hasNextPage && "更早任务",
+    showReviews && !accessError && reviews.data?.next_cursor && "下一页提案",
+    showReviews && !accessError && reviewPosition.cursors.length>1 && "上一页提案",
+    ...native.sources.filter(source=>source.next && !source.loading && !source.error).map(source=>source.entry.name+"的运行记录"),
+    native.enabled && native.catalog.hasNextPage && "更多任务来源",
+  ].filter(Boolean);
   const refetchReviews = reviews.refetch;
   const reviewChanged = useCallback(() => {
     void refetchReviews();
@@ -177,15 +208,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     onDenied={error=>{setReviewLocked(false);setAccessError(error);if(!taskLocked)setSelection(undefined);}} onChanged={reviewChanged} />;
   const canChat = tasksAvailable && context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true && context.aiWorkbenchPlanningReadiness === "AVAILABLE";
   const available = tasksAvailable || nativeRunsAvailable || productReviewAvailable || sheinRecordsAvailable && (mode === "all" || mode === "completed");
-  const summary=useQuery({queryKey:["task-center-summary",scope.userId,scope.organizationId,authorizationKey,generation,filterQuery.toString()],enabled:available&&filterReady,queryFn:({signal})=>fetchTaskCenterSummary(scope,filterQuery.toString(),signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
-  const metrics = [
-    {label:"待确认",state:"WAITING_CONFIRMATION"},
-    {label:"执行中",state:"RUNNING"},
-    {label:"已完成",state:"COMPLETED"},
-    {label:"异常",state:"ERROR"},
-    {label:"已暂停",state:"PAUSED"},
-  ] as const;
-  const summaryReady=filterReady&&summary.isSuccess&&!summary.isFetching&&summary.data.status==="complete";
+  const [summaryOpen,setSummaryOpen]=useState(false);
   let detail: ReactNode = <ConsoleState kind="empty" title="选择一条任务或待确认事项">查看当前状态、建议与依据，再决定下一步操作。</ConsoleState>;
   if (selection?.kind === "task" && tasksAvailable) detail = <><TaskDetail key={selection.id} scope={scope} authorizationKey={authorizationKey} taskId={selection.id} embedded interactionLocked={reviewLocked} onLocked={setTaskLocked} onChanged={reviewChanged} onReviewReference={productReviewAvailable ? observeReview : undefined} />{productReviewAvailable && reviewRef ? <section aria-label="商品建议" className={styles.reviewSection}><h3>商品建议</h3>{renderReview(reviewRef)}</section> : null}</>;
   if (selection?.kind === "review" && productReviewAvailable) detail = renderReview(selection.id);
@@ -211,23 +234,17 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       {schedules.data?.enabled?<Button variant="outline" disabled={locked} onClick={()=>showSchedules(true)}>定时任务</Button>:null}
     </WorkbenchViewNav>
     <Card className={styles.filterBar}>
-      <input className={styles.search} type="search" aria-label="搜索已加载记录" placeholder="搜索任务名称、店铺或项目"
+      <input className={styles.search} type="search" aria-label="搜索已加载记录" placeholder="搜索已加载记录中的任务、店铺或项目"
         value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />
       <Button variant="outline" size="sm" disabled={locked || !search} onClick={()=>setSearch("")}>清除搜索</Button>
       <Button variant="outline" size="sm" disabled={locked} onClick={refresh}>刷新状态</Button>
       {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setReviewPosition({cursors:[undefined],page:1});setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
       {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
     </Card>
-    <details className={styles.filterHelp}>
+    <details className={styles.filterHelp} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
       <summary>任务统计和说明</summary>
-      <div className={layout.metrics} aria-label="当前范围任务统计">
-        {metrics.map(metric=><Card className={layout.metric} key={metric.state}><h2>{metric.label}</h2><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
-      </div>
-      <p className={styles.summaryNote} role="status">{summaryReady?
-        "统计覆盖当前权限和工作范围，不受分页影响"+(summary.data.excluded?"；另有 "+summary.data.excluded+" 条记录可在“全部”中查看。":"。")
-        : !available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。"
-        : summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
-      <p className={styles.summaryNote}>搜索仅查找已加载记录。任务完成后，应用建议或发布商品仍需单独确认。</p>
+      {summaryOpen && <TaskStatistics scope={scope} authorizationKey={authorizationKey} generation={generation}
+        filter={filterQuery.toString()} available={available} filterReady={filterReady}/>}
     </details>
     {projectView==="waiting" ? filterReady && ["all","project","store"].includes(filterKind)
       ? <PlannedProjectSteps scope={scope} authorizationKey={authorizationKey} generation={generation} search={search} locked={locked} projectId={filterScope?.scope.projectId} storeId={filterScope?.scope.storeId}/>
@@ -273,14 +290,18 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         </div>}
         {searching || tasks.isFetchingNextPage ? <ConsoleState kind="loading" title="正在查找符合筛选的任务" /> : null}
         {incomplete ? <ConsoleState kind="unavailable" title="部分任务暂不可读">请核对权限，或刷新当前范围。</ConsoleState> : null}
-        {filterReady && !incomplete && !rows.length && !searching && native.ready && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
-        <NativeRunReadStatus runs={native} locked={locked}/>
-        {tasksAvailable && tasks.hasNextPage && !searching ? <Button variant="outline" disabled={locked || tasks.isFetching} onClick={()=>void tasks.fetchNextPage()}>加载更早任务</Button> : null}
-        {showReviews && !accessError ? <div className={styles.pagination}><span>第 {reviewPosition.page} 页</span>
-          <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || reviewPosition.cursors.length<=1} onClick={()=>{select();setReviewPosition(old=>({cursors:old.cursors.slice(0,-1),page:old.page-1}));}}>上一页</Button>
-          <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || !reviews.data?.next_cursor} onClick={()=>{const cursor=reviews.data?.next_cursor;if(cursor){select();setReviewPosition(old=>({cursors:[...old.cursors,cursor].slice(-50),page:old.page+1}));}}}>下一页</Button>
-          <p>提案每页最多 20 条，按提案标识排序；未读取的分页不计入数量。</p>
-        </div> : null}
+        {filterReady && !incomplete && !rows.length && !searching && !tasks.isFetching && !reviews.isFetching && moreSources.length>0 &&
+          <p className={styles.summaryNote} role="status">{search.trim()?"已加载记录中没有匹配项。":"已加载记录中没有符合筛选的任务。"}还可继续查找{moreSources.join("、")}。</p>}
+        {filterReady && !incomplete && !rows.length && !searching && !moreSources.length && native.ready && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
+        <section aria-label="继续查找记录">
+          <NativeRunReadStatus runs={native} locked={locked}/>
+          {tasksAvailable && tasks.hasNextPage && !searching ? <Button variant="outline" disabled={locked || tasks.isFetching} onClick={()=>void tasks.fetchNextPage()}>加载更早任务</Button> : null}
+          {showReviews && !accessError ? <div className={styles.pagination}><span>提案第 {reviewPosition.page} 页</span>
+            <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || reviewPosition.cursors.length<=1} onClick={()=>{select();setReviewPosition(old=>({cursors:old.cursors.slice(0,-1),page:old.page-1}));}}>上一页提案</Button>
+            <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || !reviews.data?.next_cursor} onClick={()=>{const cursor=reviews.data?.next_cursor;if(cursor){select();setReviewPosition(old=>({cursors:[...old.cursors,cursor].slice(-50),page:old.page+1}));}}}>下一页提案</Button>
+            <p>提案每页最多 20 条。翻页只切换提案，已加载的业务任务和运行记录保留。</p>
+          </div> : null}
+        </section>
       </Card>
 
     </>}

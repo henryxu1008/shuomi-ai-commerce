@@ -32,6 +32,71 @@ beforeEach(() => {
   calls.get.mockReset().mockResolvedValue(proposal); calls.decide.mockReset(); calls.apply.mockReset();
 });
 afterEach(() => { cleanup(); client.clear(); sessionStorage.clear(); });
+it("reads full statistics only while expanded, tracks refresh and never retains the previous scope's total",async()=>{
+ calls.context.aiWorkbenchAvailable=true;
+ calls.summary.mockResolvedValueOnce({status:"complete",counts:{WAITING_CONFIRMATION:437,RUNNING:12,COMPLETED:84,ERROR:3,PAUSED:9},excluded:0});
+ render(tree());
+ await screen.findByText(task.title);
+ expect(calls.summary).not.toHaveBeenCalled();
+ const toggle=screen.getByText("任务统计和说明");
+ fireEvent.click(toggle);
+ expect(await screen.findByText("437")).toBeVisible();
+ expect(calls.summary).toHaveBeenCalledTimes(1);
+ fireEvent.click(toggle);
+ await waitFor(()=>expect(screen.queryByText("437")).toBeNull());
+ fireEvent.change(screen.getByLabelText("工作范围筛选"),{target:{value:"general"}});
+ fireEvent.click(screen.getByRole("button",{name:"刷新状态"}));
+ await waitFor(()=>expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list").length).toBeGreaterThan(1));
+ expect(calls.summary).toHaveBeenCalledTimes(1);
+ fireEvent.click(toggle);
+ expect(await screen.findByText(/当前无法给出完整统计/)).toBeVisible();
+ expect(screen.queryByText("437")).toBeNull();
+ expect(calls.summary).toHaveBeenCalledTimes(2);
+ expect(calls.summary.mock.calls.at(-1)?.[1]).toBe("scopeKind=general");
+ fireEvent.click(screen.getByRole("button",{name:"刷新状态"}));
+ await waitFor(()=>expect(calls.summary).toHaveBeenCalledTimes(3));
+ fireEvent.change(screen.getByLabelText("工作范围筛选"),{target:{value:"store"}});
+ expect(calls.summary).toHaveBeenCalledTimes(3);
+});
+
+it("identifies unsearched task and review pages and reads each cursor only on request",async()=>{
+ calls.context.aiWorkbenchAvailable=true;
+ const cursor="550e8400-e29b-41d4-a716-446655440088";
+ calls.tasks.mockImplementation(({route,path})=>Promise.resolve(route==="task-list"?
+  path.includes("after=")?{tasks:[{...task,id:cursor,reviewId:undefined,title:"待查旧任务"}],next:""}:{tasks:[task],next:cursor}:{}));
+ calls.list.mockImplementation(({cursor:next})=>Promise.resolve({items:next?[{proposal_id:cursor,product_key:"待查提案商品",base_version:"1",proposal_revision:"2",state:"pending"}]:[],next_cursor:next?null:cursor}));
+ render(tree());await screen.findByText(task.title);
+ const search=screen.getByRole("searchbox",{name:"搜索已加载记录"});
+ expect(search).toHaveAttribute("placeholder",expect.stringContaining("已加载"));
+ fireEvent.change(search,{target:{value:"待查"}});
+ expect(await screen.findByText(/还可继续查找.*更早任务.*下一页提案/)).toBeVisible();
+ expect(screen.queryByText("当前筛选无任务")).toBeNull();
+ const pager=within(screen.getByRole("region",{name:"继续查找记录"}));
+ expect(calls.list).toHaveBeenCalledTimes(1);
+ fireEvent.click(pager.getByRole("button",{name:"下一页提案"}));
+ expect(await screen.findByText(/待查提案商品/)).toBeVisible();
+ expect(calls.list.mock.calls.at(-1)?.[0].cursor).toBe(cursor);
+ expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list")).toHaveLength(1);
+ fireEvent.click(pager.getByRole("button",{name:"加载更早任务"}));
+ expect(await screen.findByText("待查旧任务")).toBeVisible();
+ expect(screen.getByText(/待查提案商品/)).toBeVisible();
+ fireEvent.click(pager.getByRole("button",{name:"上一页提案"}));
+ await waitFor(()=>expect(screen.queryByText(/待查提案商品/)).toBeNull());
+ expect(calls.summary).not.toHaveBeenCalled();
+});
+it("cancels a still pending cross-source summary when the panel closes",async()=>{
+ calls.context.aiWorkbenchAvailable=true;
+ calls.summary.mockImplementation(()=>new Promise(()=>{}));
+ render(tree());await screen.findByText(task.title);
+ const toggle=screen.getByText("任务统计和说明");
+ fireEvent.click(toggle);
+ await waitFor(()=>expect(calls.summary).toHaveBeenCalledOnce());
+ const signal=calls.summary.mock.calls[0][2] as AbortSignal;
+ expect(signal.aborted).toBe(false);
+ fireEvent.click(toggle);
+ await waitFor(()=>expect(signal.aborted).toBe(true));
+});
+
 it("uses server totals independent of loaded rows and search",async()=>{
  calls.context.aiWorkbenchAvailable=true;
  calls.summary.mockResolvedValue({status:"complete",counts:{WAITING_CONFIRMATION:37,RUNNING:12,COMPLETED:84,ERROR:3,PAUSED:9},excluded:2,capturedAt:"2026-11-14T00:00:00Z",reasons:[]});
@@ -213,6 +278,7 @@ it("keeps loaded but unprojectable task counts unknown", async () => {
   calls.list.mockResolvedValue({items:[],next_cursor:null});
   render(tree());
   await screen.findByRole("button",{name:/蓝色水杯标题优化/});
+  fireEvent.click(screen.getByText("任务统计和说明"));
   expect(await screen.findAllByText("暂不可用")).toHaveLength(5);
 });
 
