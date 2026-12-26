@@ -46,7 +46,7 @@ it("requires an explicit full image selection and keeps source warnings after co
   expect(state.write.mock.calls[0][0].command).toEqual({ selection: { itemId: id, originalPublicationId: id, originalSnapshotVersion: "1", effectiveCatalogVersion: "1", targetPlatform: "product" }, images: [{ id: image, role: "main" }], approved: [] });
 });
 
-it("retains the original key and selection across close/reopen and only verifies that intent", async () => {
+it("retains the original key and selection across close/reopen and explicitly repeats only that confirmed selection", async () => {
   state.write.mockRejectedValue(new SupplyAPIError("OUTCOME_UNKNOWN", 503));
   state.verify.mockImplementation(async (intent: SupplyIntent) => { state.inventory.mockResolvedValue(assets(true)); state.inputs.mockResolvedValue(inputs(true)); return { action_id: intent.key, asset_ids: ["saved"] }; });
   render(<Harness />);
@@ -55,6 +55,8 @@ it("retains the original key and selection across close/reopen and only verifies
   await userEvent.click(screen.getByRole("button", { name: "确认采用所选图片" }));
   expect(await screen.findByText("结果待核实")).toBeInTheDocument();
   const original = state.write.mock.calls[0][0];
+  expect(state.write).toHaveBeenCalledOnce();
+  state.write.mockReset().mockImplementation(state.verify);
   await userEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
   // A current inventory is not an immutable receipt for the pending action.
   state.inventory.mockResolvedValue(assets(true)); state.inputs.mockResolvedValue(inputs(true));

@@ -90,8 +90,8 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
     <p className="text-sm text-muted-foreground">确认采用后可核对刊登图片和规格配图。仅在确认创建草稿时发送到 Shopify。</p>
     <SourceImageSelection images={images} selected={pendingChoices} disabled={locked} onChange={setSelected} allowedRoles={uploadedImageRoles}/>
     {ownPending ? <div className="space-y-2" role="status">
-      <p>图片采用结果待核实。</p>
-      <Button type="button" variant="outline" disabled={command.busy || command.foreign || !command.ready} onClick={command.verify}>核实原确认</Button>
+      <p>继续会按原请求确认所选图片，可能更新这个版本已采用的图片。</p>
+      <Button type="button" variant="outline" disabled={command.busy || command.foreign || !command.ready} onClick={command.verify}>按原请求确认图片</Button>
     </div> : <div className="flex flex-wrap gap-2">
       {prepare&&!edited&&<Button type="button" disabled={locked} onClick={()=>prepare(approve)}>采用原图并预览草稿</Button>}
       <Button type="button" variant="outline" disabled={locked || choices.length === 0 || choices.length > 40}
@@ -100,7 +100,7 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
       </Button>
     </div>}
     {command.error ? <p role="alert" className="text-sm text-destructive">{
-      ownPending ? "暂时无法核实。请保留原确认。" : "未能采用所选图片，请核对图片后再试。"
+      ownPending ? "暂时无法确认图片，请保留原选择。" : "未能采用所选图片，请核对图片后再试。"
     }</p> : null}
   </section>;
 }

@@ -13,7 +13,7 @@ import {completionContentEqual} from "../contracts/completion-content";
 import { collectionID, type CollectionSourceKind } from "../contracts/product-collection";
 import type { CollectionScope } from "./product-collection";
 import { readBoundedStrictJSON } from "./strict-json-response";
-import { supplyReviewCommand,supplyReviewApplyCommandSchema,supplyReviewDecisionCommandSchema } from "./supply-review-command";
+import { readSupplyReview,supplyReviewCommand,supplyReviewApplyCommandSchema,supplyReviewDecisionCommandSchema } from "./supply-review-command";
 import { SupplyAPIError } from "./supply-error";
 import {matchesWalmartReview,walmartReviewConfirm,walmartReviewFields,walmartReviewInput,walmartReviewOptions,walmartReviewPreview,walmartRuleCatalog,walmartRuleCaptureInput,walmartRuleCaptureState,type WalmartRuleCaptureInput,type WalmartReviewConfirm,type WalmartReviewInput} from "../contracts/walmart-copy-review";
 import {amazonListingInputSchema,amazonConfirmSchema,amazonListingResultSchema,amazonReviewInputSchema,amazonReviewSchema,matchesAmazonListingResponse} from "@/lib/contracts/amazon-listing";
@@ -229,9 +229,8 @@ export async function readSupplyCommand(intent:SupplyIntent,signal?:AbortSignal)
   const value=await send(`${base}/${suffix}`,intent,intent.route==="create-upload-plan"?plans.uploadPlanReceiptSchema:plans.uploadPlanAdvanceSchema,signal);return commandResult(value,intent,false);
  }
  if(intent.route==="shein-shelf-confirm"){const input={...c.sheinShelfConfirmInputSchema.parse(intent.command),key},value=await send(base+"/shein-publication/result",intent,c.sheinShelfActionSchema,signal,{method:"POST",command:input});if(!c.matchesSheinResponse("shein-shelf-result",value,JSON.stringify(input)))throw new SupplyAPIError("DEPENDENCY_UNAVAILABLE",502);return value;}
- // Approval is a safely repeatable local fact commit. Replaying the exact full
- // set with the same key reads its immutable receipt without a platform send.
- if(intent.route==="approve"||intent.route==="resolve-upload"||intent.route==="review-decision"||intent.route==="review-apply")return supplyCommand(intent,signal);
+ if(intent.route==="review-decision"||intent.route==="review-apply")return readSupplyReview(intent,signal);
+ if(intent.route==="approve"||intent.route==="resolve-upload")throw new SupplyAPIError("INVALID_REQUEST",400);
  const suffix=intent.route==="save-completion-draft"?`completion-drafts/commands/${key}`:intent.route==="transfer"?`transfers/by-key/${key}`:intent.route==="save-target"?`target-commands/${key}`:`operations/by-key/${key}`;
  const route=intent.route==="save-completion-draft"?"completion-command":intent.route==="transfer"?"transfer-read":intent.route==="save-target"?"target-command":"operation-key";
  const value=await send(`${draftBase(intent)}/${suffix}`,intent,c.supplyResponseSchema(route),signal);
