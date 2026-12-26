@@ -201,26 +201,31 @@ func checkStop(ctx context.Context, c stopQueryClient) (bool, error) {
 }
 
 func readStatus(ctx context.Context, c stopQueryClient) (StatusSnapshot, error) {
+	state, _, err := readRunStatus(ctx, c)
+	return state, err
+}
+
+func readRunStatus(ctx context.Context, c stopQueryClient) (StatusSnapshot, string, error) {
 	var state StatusSnapshot
 	if ctx == nil || c == nil {
-		return state, ErrControlUnknown
+		return state, "", ErrControlUnknown
 	}
 	desc, err := c.DescribeWorkflowExecution(ctx, CoordinatorID, "")
 	if err != nil || desc == nil || desc.WorkflowExecutionInfo == nil || desc.WorkflowExecutionInfo.Execution == nil || desc.WorkflowExecutionInfo.Type == nil || desc.WorkflowExecutionInfo.Type.Name != CoordinatorWorkflowName || desc.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
-		return state, ErrControlUnknown
+		return state, "", ErrControlUnknown
 	}
 	runID := desc.WorkflowExecutionInfo.Execution.RunId
 	if runID == "" {
-		return state, ErrControlUnknown
+		return state, "", ErrControlUnknown
 	}
 	response, err := c.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: CoordinatorID, RunID: runID, QueryType: "status", QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
 	if err != nil || response == nil || response.QueryRejected != nil || response.QueryResult == nil {
-		return state, ErrControlUnknown
+		return state, "", ErrControlUnknown
 	}
 	if err = response.QueryResult.Get(&state); err != nil {
-		return state, ErrControlUnknown
+		return state, "", ErrControlUnknown
 	}
-	return state, nil
+	return state, runID, nil
 }
 
 // Control exposes only fixed operations; callers cannot choose actors,

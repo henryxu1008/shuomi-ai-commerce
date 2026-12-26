@@ -173,6 +173,17 @@ func CoordinatorWorkflow(ctx workflow.Context, state CoordinatorState) error {
 							state.Wake = true
 						}
 					})
+					// Waiting histories have no timer after a failed fetch. Listening for
+					// recovery adds no command to replay and cannot bypass a due date.
+					if state.Status == "SOURCE_UNAVAILABLE" && state.DueAt.IsZero() {
+						selector.AddReceive(workflow.GetSignalChannel(ctx, sourceRecoverySignal), func(c workflow.ReceiveChannel, _ bool) {
+							var failedAt time.Time
+							c.Receive(ctx, &failedAt)
+							if failedAt.Equal(state.StatusAt) && recoveryDue(failedAt, workflow.Now(ctx)) {
+								state.Wake = true
+							}
+						})
+					}
 					var cancel workflow.CancelFunc
 					if !state.DueAt.IsZero() {
 						timerCtx, c := workflow.WithCancel(ctx)

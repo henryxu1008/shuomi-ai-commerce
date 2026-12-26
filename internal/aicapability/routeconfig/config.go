@@ -53,6 +53,9 @@ func (s Scope) Valid() bool {
 		if s == PlatformProductImageDefaultScope() || s == PlatformGRSaiProductImageScope() || s == PlatformGRSaiAutoFillScope() || s == PlatformProductImagePlanningDefaultScope() || s == BailianStoreRouteChoiceApprovalScope() || s == BailianAcquisitionTitleScope() || s == PlatformTextDefaultScope() {
 			return true
 		}
+		if provider, ok := strings.CutPrefix(s.Capability, publicCapabilityPrefix); ok {
+			return publicProvider(provider)
+		}
 		if digest, ok := strings.CutPrefix(s.Capability, bailianVerificationPrefix); ok {
 			_, err := hex.DecodeString(digest)
 			return len(digest) == 64 && strings.ToLower(digest) == digest && err == nil
@@ -185,6 +188,7 @@ type Catalog interface {
 	Qualify(Scope, string, Credential) (Binding, error)
 }
 type Payload struct {
+	PublicCapabilities                  *PublicCapabilityRecord              `json:"publicCapabilities,omitempty"`
 	ModelAbilities                      *ModelAbilityPublication             `json:"modelAbilities,omitempty"`
 	PlatformModelSettingsDrafts         *PlatformModelSettingsDrafts         `json:"platformModelSettingsDrafts,omitempty"`
 	RegisteredPlainChat                 *RegisteredPlainChat                 `json:"registeredPlainChat,omitempty"`

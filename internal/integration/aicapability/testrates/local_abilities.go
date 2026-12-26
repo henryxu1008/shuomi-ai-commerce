@@ -39,6 +39,12 @@ func (h DirectoryHint) Merge(o DirectoryHint) DirectoryHint {
 // still describe modalities after the one-minute price offer expires. Never
 // touch the fetch lock, refresh an offer, or return a price from this path.
 func (c *Catalog) LocalAbilities(ctx context.Context, provider string, models []string) map[string]DirectoryHint {
+	return c.LocalAbilitiesWithIndex(ctx, provider, models, nil)
+}
+
+// LocalAbilitiesWithIndex gives a verified card priority over a generic
+// image tariff. A new card can remove an endpoint, even before maintenance.
+func (c *Catalog) LocalAbilitiesWithIndex(ctx context.Context, provider string, models []string, index map[string]DirectoryHint) map[string]DirectoryHint {
 	out := map[string]DirectoryHint{}
 	if c == nil || len(models) == 0 || c.books[provider] == nil || ctx.Err() != nil {
 		return out
@@ -53,12 +59,18 @@ func (c *Catalog) LocalAbilities(ctx context.Context, provider string, models []
 		}
 		h.Generation = h.Generation || images.rows[rateKey(id, "generation")].Valid()
 		h.Editing = h.Editing || images.rows[rateKey(id, "editing")].Valid()
+		if h == (DirectoryHint{}) {
+			h = index[id]
+		}
+		if b.bailianVision != nil && provider == "bailian" {
+			h.Vision = b.bailianVision[id]
+		}
 		if b.bailianVision[id] {
 			h.Text, h.Vision = true, true
 		}
 		for slug, details := range b.openAIModalities {
 			if id == slug || id == details.snapshot {
-				h = h.Merge(details.abilities)
+				h = details.abilities
 			}
 		}
 		if h != (DirectoryHint{}) {
@@ -83,7 +95,7 @@ func (c *Catalog) LocalAbilities(ctx context.Context, provider string, models []
 	}
 	for _, id := range models {
 		if ctx.Err() != nil {
-			return nil
+			return map[string]DirectoryHint{}
 		}
 		h := out[id]
 		var scope priceScope
