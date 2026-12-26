@@ -59,6 +59,12 @@ it.each(["SELECTED", "UNAVAILABLE"])("shows one Chat model across the overview a
  const chat=await screen.findByRole("region",{name:/普通聊天与经营任务/});
  expect(chat).toHaveAttribute("id","chat");
  expect(chat).toHaveTextContent("shared-chat");
+ if(route==="UNAVAILABLE"){
+  expect(chat).toHaveTextContent("暂时无法核实对话设置，请刷新后再确认");
+  expect(chat).not.toHaveTextContent("日常问答和经营任务使用同一模型");
+ }else expect(chat).toHaveTextContent("日常问答和经营任务使用同一模型");
+ expect(screen.queryByRole("region",{name:"任务规划"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:/Chat 专项设置/}));
  expect(screen.getByRole("region",{name:"任务规划"})).toHaveTextContent(planning.model);
  expect(screen.queryByRole("button",{name:"选择普通聊天模型"})).toBeNull();
  expect(screen.queryByText(/普通聊天与任务规划/)).toBeNull();
@@ -86,7 +92,8 @@ function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
 it("shows a scoped purpose summary without exposing owned accounts to a model-only editor",async()=>{
  const requests=workspaceFixture("overview");
  const link=await screen.findByRole("link",{name:"按业务选模型"});
- await waitFor(()=>expect(link).toHaveTextContent("1 项跟随默认 · 1 项单独指定 · 1 项待处理"));
+ await waitFor(()=>expect(link).toHaveTextContent("1 项单独指定 · 1 项未配置"));
+ expect(link).not.toHaveTextContent("待处理");
  expect(link).toHaveAttribute("href",expect.stringContaining("?view=purposes"));
  expect(screen.queryByRole("link",{name:"管理提供方"})).not.toBeInTheDocument();
  expect(requests.mock.calls.some(([url])=>url.endsWith("/managed-channels"))).toBe(false);

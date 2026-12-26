@@ -7,7 +7,7 @@ import type {ModelRouteScope} from "@/lib/api/model-route-pricing";
 import type {ManagedConnection} from "@/lib/contracts/channel-credentials";
 import {enterpriseBailianCatalogTemplate} from "@/lib/contracts/enterprise-bailian-catalog";
 import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channels";
-import {modelServicesPath} from "@/lib/contracts/model-services-navigation";
+import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
 import {ModelAbilities} from "./model-abilities";
@@ -65,7 +65,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
    const strictControls=<div className={styles.sectionHeader}>
      <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"尚未核实经营动作协议。"}</p>
      <div className={styles.actions}>
-      {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={modelServicesPath+"?view=purposes"}>配置经营用途</Link></Button>}
+      {item.commerceCapacityVerified&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item,true)}>配置经营用途</Link></Button>}
       <PlatformTextTest owner="enterprise" ability="commerce-action-v2" preferPriorCommerceHistory scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
        terms="仅发送固定合成测试，不执行任何业务工具。" onVerified={refresh}/>
@@ -75,7 +75,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      <p>{item.ready?"测试通过 · 可按业务选用":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??"待测试"}</p>
      <div className={styles.actions}>
       {item.ready&&canSelect&&!disabled&&<Button variant="outline" size="sm" asChild>
-       <Link prefetch={false} href={modelServicesPath+"?view=purposes"}>按业务选用</Link>
+       <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item)}>按业务选用</Link>
       </Button>}
       {!unavailable&&!notice&&<PlatformTextTest owner="enterprise" scope={scope} member={member} connectionId={connectionId}
        revision={revision} model={item.model} modelVersion={item.version} terms={terms} disabled={disabled} onVerified={refresh}/>}

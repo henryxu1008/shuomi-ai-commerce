@@ -7,7 +7,7 @@ import {Fragment,useId,useEffect,useRef,useState,type ReactNode} from "react";
 import Link from "next/link";
 import {abilityLabel,categoryLabel,changePlatformCategory,matchesCategory,type ModelCategory} from "./model-category";
 import {modelServicesPath,platformModelPricesPath,platformModelServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
-import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
+import {providerWorkspaceHref,type ProviderModelHint} from "@/lib/contracts/provider-workspace-navigation";
 import {readWorkspace,useTextChoice} from "./model-workspace-data";
 import {preferenceOrigin} from "./platform-model-preference-origin";
 import {PlatformModelPreferencesEditor} from "./platform-model-preferences-editor";
@@ -22,7 +22,7 @@ import {PlatformAccountWorkspace} from "./platform-account-workspace";
 import {PlatformProviderAccounts} from "./platform-provider-accounts";
 import {PlatformOpenAITextProbe} from "./platform-openai-text-probe";
 import platformStyles from "./platform-model-workspace.module.css";
-import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countableImageChoice, purposeNeedsAttention} from "./model-workspace";
+import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countableImageChoice, purposeNeedsAttention, purposeUnconfigured} from "./model-workspace";
 import purposeStyles from "./enterprise-model-purposes.module.css";
 import panel from "./model-workspace.module.css";
 import {BusinessServiceRow,SourceChoiceGroups,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
@@ -858,7 +858,7 @@ const purposeHelp:Record<string,string>={
  "product.image.analysis":"分析图片中的商品信息",
  "product.image.manual":"根据参考图和编辑要求处理商品图片，使用企业自有模型",
  "image.generation.default":"根据文字生成新图，POD 原创图案也使用此设置",
- "product.content.default":"同时生成多项商品文案或单项跟随智能体时使用",
+ "product.content.default":"同时生成多项商品文案（两类及以上）时使用，未指定时跟随企业文本模型。",
  "product.own.intake.generate":"从图片中提取录入商品所需的信息",
  "product.title":"用于商品标题优化和单独生成商品标题",
  "product.content.title":"根据商品资料拟定标题",
@@ -872,7 +872,7 @@ const purposeHelp:Record<string,string>={
  "listing.materials.decision":"整理目标平台所需的商品资料",
 };
 const allGroupedPurposes=new Set<string>(purposeGroups.flatMap(g=>g.items));
-const purposeFilters=[{key:"all",label:"全部"},{key:"pinned",label:"单独指定"},{key:"follow",label:"跟随企业"},{key:"unavailable",label:"待处理"}] as const;
+const purposeFilters=[{key:"all",label:"全部"},{key:"pinned",label:"单独指定"},{key:"follow",label:"跟随企业"},{key:"unavailable",label:"待处理"},{key:"missing",label:"未配置"}] as const;
 type PurposeFilter = (typeof purposeFilters)[number]["key"];
 function sameModel(a?:ModelOption|null,b?:ModelOption) {
  return !!a&&!!b&&a.reference.id===b.reference.id&&a.reference.version===b.reference.version;
@@ -901,15 +901,33 @@ function purposePreview(row:PurposeRow,choice?:ModelOption|null) {
  return sameModel(choice??row.current,row.default)?"与"+owner+"默认相同，指定后不会随"+owner+"设置切换。":"单独指定后，此用途不会随"+owner+"默认模型切换。";
 }
 
-export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures}:{
+const chatSteps=new Set<string>(["aiworkbench_chat_intent","aiworkbench_store_route","aiworkbench_skill_authoring"]);
+function skillRouteNotice(rows:PurposeRow[]){
+ const intent=rows.find(row=>row.purpose==="aiworkbench_chat_intent")?.current;
+ const author=rows.find(row=>row.purpose==="aiworkbench_skill_authoring")?.current;
+ if(!intent?.ready||!author?.ready)return;
+ const difference=intent.model!==author.model?"型号不同":
+  intent.billingMode&&author.billingMode&&intent.billingMode!==author.billingMode?"付费方式不同":
+  intent.channel!==author.channel?"渠道不同":!sameModel(intent,author)?"选择记录不同，请核对账号和版本":undefined;
+ return difference&&"意图判断与技能编写的"+difference+"。在对话中编写技能需要两项使用相同的账号、型号和计费条件，执行时还会核对权限与预算。";
+}
+
+// Only match an existing enterprise option for display. A link cannot supply a quote or choice.
+function fromProvider(option:ModelOption,hint:ProviderModelHint){
+ return option.source==="enterprise"&&option.model===hint.model&&
+  option.reference.version===(hint.commerce?"commerce-v1-":"owned-v1-")+hint.connectionId+"."+hint.version;
+}
+
+export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures,originModel}:{
  scope:ModelRouteScope;member:string;disabled:boolean;onSaved:()=>Promise<unknown>;presentation?:"section"|"workspace"|"overview"|"images";imageDefaults?:boolean;
- choicesAvailable?:boolean;plainChat?:boolean;conversationRoute?:WorkbenchContext["aiWorkbenchCommerceRouteState"];pictures?:boolean;
+ choicesAvailable?:boolean;plainChat?:boolean;conversationRoute?:WorkbenchContext["aiWorkbenchCommerceRouteState"];pictures?:boolean;originModel?:ProviderModelHint;
 }) {
  const [editing,setEditing]=useState<{purpose:PurposeRow["purpose"];revision:string}>();
  const [choice,setChoice]=useState<ModelOption|null>();
  const [search,setSearch]=useState("");
- const [purposeSearch,setPurposeSearch]=useState("");
+ const [purposeSearch,setPurposeSearch]=useState(originModel?.commerce?"经营任务":"");
  const [filter,setFilter]=useState<PurposeFilter>("all");
+ const [expanded,setExpanded]=useState(false);
  const trigger=useRef<HTMLButtonElement>(null);
  const query=usePurposeView(scope,choicesAvailable);
  const sharedConversation=conversationRoute==="SELECTED"||conversationRoute==="UNAVAILABLE";
@@ -932,6 +950,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version&&o.source===choice.source&&o.billingMode===choice.billingMode&&
    o.plainChatReady===choice.plainChatReady&&o.configurationOnly===choice.configurationOnly));
  const visible=offer?.options.filter(o=>matchesSearch(search,o.model,modelChannelLabel(o.channel,o.channelName)))??[];
+ const locating=originModel&&row?.category==="text"&&originModel.commerce===(row.purpose===conversation)&&!search?originModel:undefined;
+ const preferred=locating?visible.find(option=>fromProvider(option,locating)):undefined;
  const workspace=presentation!=="section";
  const imagesOnly=presentation==="images";
  const dedicated=presentation==="workspace"||imagesOnly;
@@ -944,7 +964,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const chatState=plainChat&&!disabled&&!chatQuery.isError?chatQuery.data?.view:undefined;
  const hasPlan=rows.some(item=>item.purpose===chatPlan);
  const sharedChat=hasPlan&&plainChat&&!!chatState&&!chatState.current;
- const purposeLabel=(purpose:string)=>sharedConversation&&purpose===conversation?conversationLabel:
+ const purposeLabel=(purpose:string)=>workspace&&purpose==="product.content.default"?"商品内容智能体 · 同时生成多类文案":sharedConversation&&purpose===conversation?conversationLabel:
   sharedConversation&&purpose===chatPlan?"任务规划":purpose==="pod.artwork.generate"?"原图案设置":purpose==="product.content.combined"?"多项商品文案":purpose===chatPlan&&sharedChat?chatLabel:operationLabels[purpose]??purpose;
  const pending=command.pendingChoice;
  const feedback=<>
@@ -955,10 +975,10 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const unchanged=choice===undefined||!row?.artworkNeedsConfirmation&&!row?.combinedNeedsConfirmation&&(choice===null?!row?.specified:row?.specified&&sameModel(choice,row.current));
  const chatChannel=chatState?.channels.find(channel=>channel.connectionId===chatState.current?.connectionId);
  const chatMatches=(key:PurposeFilter)=>dedicatedControls&&!sharedChat&&(key==="all"||key==="pinned"&&!!chatState?.current||
-  key==="follow"&&!!chatState&&!chatState.current||key==="unavailable"&&!chatState?.current?.ready);
+  key==="missing"&&!!chatState&&!chatState.current||key==="unavailable"&&!!chatState?.current&&!chatState.current.ready);
  const visibleChat=chatMatches(filter)&&matchesSearch(purposeSearch,"普通聊天","对话与任务","文本模型",chatState?.current?registeredChatModelLabel(chatState.current.model):"",chatChannel?.label??"");
- const byFilter={all:rows,pinned:rows.filter(r=>r.specified),follow:rows.filter(r=>!r.specified&&r.purpose!==generationDefault),
-  unavailable:rows.filter(r=>purposeNeedsAttention(r,sharedChat))};
+ const byFilter={all:rows,pinned:rows.filter(r=>r.specified),follow:rows.filter(r=>!r.specified&&!!r.current&&r.purpose!==generationDefault),
+  unavailable:rows.filter(r=>purposeNeedsAttention(r,sharedChat)),missing:rows.filter(purposeUnconfigured)};
  const imageRows=images.rows.filter(countableImageChoice);
  const filteredImages=(key:PurposeFilter)=>imageRows.filter(r=>key==="all"||key==="pinned"&&r.selected||
   key==="follow"&&!r.selected||key==="unavailable"&&r.unavailable);
@@ -970,7 +990,12 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   purposeLabel(item.purpose),purposeHelp[item.purpose]??"",item.current?.model??"",item.purpose==="product.image.manual"?"图片编辑模型":purposeCategory[item.category]+"模型",
   item.current?modelChannelLabel(item.current.channel,item.current.channelName):"",
   purposeGroups.find(group=>(group.items as readonly string[]).includes(item.purpose))?.label??"");
- const showRows=byFilter[filter].filter(matchesPurpose);
+ const matching=byFilter[filter].filter(matchesPurpose);
+ const special=dedicated&&filter==="all"&&!purposeSearch.trim()&&(hasPlan||sharedConversation||plainChat)?
+  matching.filter(item=>(chatSteps.has(item.purpose)||sharedConversation&&item.purpose===chatPlan)&&
+   !purposeNeedsAttention(item,sharedChat)&&item.purpose!==pending?.purpose):[];
+ const showRows=matching.filter(item=>!special.includes(item));
+ const skillNotice=dedicated&&filter==="all"&&!purposeSearch.trim()?skillRouteNotice(rows):undefined;
  const visibleDefaults=defaults.filter(matchesPurpose);
  const groups=[
   ...purposeGroups.map(group=>({label:group.label,rows:group.items.flatMap(key=>showRows.filter(item=>item.purpose===key)),
@@ -981,7 +1006,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   const label=purposeLabel(item.purpose),current=item.current;
   const useChat=item.purpose===chatPlan&&sharedChat;
   const isDefault=item.purpose===generationDefault;
-  const mode=item.artworkNeedsConfirmation?"待确认":item.separateTitleSettings?"分别设置":item.specified?"单独指定":isDefault?(current?.ready?"自动选用":"未设置"):item.purpose==="commerce.goal.decision"&&!current?.ready?"待配置":"跟随企业设置";
+  const mode=item.artworkNeedsConfirmation?"待确认":item.separateTitleSettings?"分别设置":item.specified?"单独指定":isDefault?(current?.ready?"自动选用":"未设置"):workspace&&purposeUnconfigured(item)?"未配置":item.purpose==="commerce.goal.decision"&&!current?.ready?"待配置":"跟随企业设置";
   function open(element:HTMLButtonElement,restore=false){
    if(!view)return;
    trigger.current=element;command.clearFeedback();setChoice(restore?null:undefined);setSearch("");setEditing({purpose:item.purpose,revision:view.revision});
@@ -999,7 +1024,14 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    </section>;
   }
   return <section key={item.purpose} id={item.purpose===(sharedConversation?conversation:chatPlan)?"chat":undefined} className={workspace?styles.prototypePurposeRow:styles.purposeRow} aria-label={label}>
-   <div><h3>{label}</h3>{workspace?sharedConversation&&item.purpose===conversation?<small>日常问答和经营任务使用同一模型</small>:useChat?<small>选择一次，用于日常问答和任务规划</small>:purposeHelp[item.purpose]&&<small>{purposeHelp[item.purpose]}</small>:<span className={item.specified?styles.pinned:styles.follow}>{mode}</span>}
+   <div><h3>{label}</h3>{workspace?
+    sharedConversation&&item.purpose===conversation?<small>{conversationRoute==="UNAVAILABLE"?
+     "暂时无法核实对话设置，请刷新后再确认。":"日常问答和经营任务使用同一模型"}</small>:
+    useChat?<small>选择一次，用于日常问答和任务规划</small>:
+    purposeHelp[item.purpose]&&<small>{purposeHelp[item.purpose]}</small>:
+    <span className={item.specified?styles.pinned:styles.follow}>{mode}</span>}
+    {workspace&&item.purpose===conversation&&conversationRoute==="UNSELECTED"&&!item.specified&&<small className="block">未选用经营任务时，普通聊天沿用原设置。</small>}
+    {workspace&&item.purpose==="product.content.default"&&<small className="block">单独生成一类时，使用该项指定或企业文本模型。多条卖点仍算一类。</small>}
     {item.artworkNeedsConfirmation&&<p>原图案模型曾单独指定，确认后新建图案将跟随图片生成设置。</p>}
     {item.combinedNeedsConfirmation&&<p>多项文案生成已暂停，请确认使用的模型。</p>}
     {registeredChatEnabled&&dedicated&&(sharedConversation?item.purpose===conversation:useChat&&editing?.purpose!==chatPlan)&&<EnterpriseRegisteredChat inline inPurpose pendingOnly sharedEnabled scope={scope} member={member} disabled={disabled} onSaved={onSaved}/>}
@@ -1030,9 +1062,9 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    </>:<Card className={workspace?styles.prototypePurposes:styles.panel}>
   {!workspace&&<div><h2>按业务用途选择模型</h2><p>各用途默认跟随企业的文本或多模态设置。单独指定后，切换企业默认模型不会改变这项选择。</p></div>}
   {!editing&&feedback}
-  {workspace?<><div className={styles.prototypePurposeTools}>
+  {workspace?<><div id="business-models" className={styles.prototypePurposeTools}>
     <div role="group" aria-label="筛选业务用途">
-     {purposeFilters.filter(f=>f.key!=="unavailable"||byFilter.unavailable.length||chatMatches("unavailable")||filteredImages("unavailable").length||filter===f.key).map(f=>
+     {purposeFilters.filter(f=>f.key!=="unavailable"&&f.key!=="missing"||byFilter[f.key].length||chatMatches(f.key)||filteredImages(f.key).length||filter===f.key).map(f=>
       <button key={f.key} type="button" aria-pressed={filter===f.key} onClick={()=>setFilter(f.key)}>
        {f.key==="follow"&&mixedDefaults?"跟随默认":f.label}{loaded&&<> <span>{byFilter[f.key].length+filteredImages(f.key).length+(chatMatches(f.key)?1:0)}</span></>}
       </button>)}
@@ -1041,18 +1073,29 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      value={purposeSearch} onChange={event=>setPurposeSearch(event.target.value)}/></label>
      {purposeSearch&&<button type="button" aria-label="清空搜索" onClick={()=>setPurposeSearch("")}><X size={15} aria-hidden/></button>}</div>
    </div>
-   {groups.map((group,index)=>group.rows.length||group.images.length||index===0&&visibleChat?
+   {originModel&&loaded&&<p className={purposeStyles.notice}>
+    {originModel.commerce?rows.some(r=>r.purpose===conversation)?"选择经营任务的模型时，可核对原账号的候选型号。":"当前企业没有可配置的经营用途。":
+     "请选择要使用的文本业务。匹配的账号和型号会排在候选首位，确认保存后才生效。"}
+   </p>}
+   {groups.map((group,index)=>group.rows.length||group.images.length||index===0&&(visibleChat||special.length>0)?
     <div key={group.label}><h2 className={styles.prototypeGroup}>{group.label}</h2>
      {index===0&&visibleChat&&<EnterpriseRegisteredChat inline inPurpose sharedEnabled={hasPlan} scope={scope} member={member} disabled={disabled} onSaved={onSaved}/>}
      {group.rows.map(renderPurpose)}
      {group.images.map(row=>images.renderRow(row,true))}
+     {index===0&&skillNotice&&<p className={purposeStyles.notice}>{skillNotice}</p>}
+     {index===0&&special.length>0&&<div>
+      <Button type="button" variant="outline" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
+       Chat 专项设置（{special.length}）{expanded?"收起":"展开"}
+      </Button>
+      {expanded&&special.map(renderPurpose)}
+     </div>}
     </div>:null)}
    {pictures&&images.status}
    {pictures&&images.feedback}
    {!choicesAvailable?null:
     query.isError?<div role="alert" className={styles.prototypeEmpty}>暂时无法读取其他业务用途。<Button onClick={()=>void query.refetch()}>重新读取</Button></div>:
     !view?<p role="status" className={styles.prototypeEmpty}>正在读取业务用途…</p>:null}
-   {loaded&&!showRows.length&&!visibleImages.length&&!visibleChat&&(!visibleDefaults.length||filter!=="all")&&<div className={styles.prototypeEmpty}>
+   {loaded&&!matching.length&&!visibleImages.length&&!visibleChat&&(!visibleDefaults.length||filter!=="all")&&<div className={styles.prototypeEmpty}>
     <p role="status">{purposeSearch||filter!=="all"?"未找到匹配的业务用途。":"当前企业尚未启用可设置的业务用途。"}</p>
     {(purposeSearch||filter!=="all")&&<Button variant="link" onClick={()=>{setPurposeSearch("");setFilter("all")}}>查看全部用途</Button>}
    </div>}
@@ -1092,15 +1135,16 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
       <h3>{selectingDefault?"选择企业默认模型":"单独指定模型"}</h3>
       {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或{editDefault?"清除指定":restoreLabel(row)}。</p>}
       {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可指定的企业自有图片编辑模型，请核对模型能力和渠道授权。":row.purpose==="commerce.goal.decision"?"暂无已登记的经营用途候选。请在提供方模型添加型号并完成核验。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
+       {locating&&!preferred&&<p className={purposeStyles.notice}>此用途没有匹配入口账号、型号和版本的候选。请核对测试结果与授权，或手动选择其他型号。</p>}
        <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
        <div className={styles.optionList}>
         {!visible.length&&<p role="status">未找到匹配的型号或渠道。</p>}
-        <SourceChoiceGroups options={visible} render={option=>{
+        <SourceChoiceGroups options={visible} preferred={preferred} render={option=>{
          const selected=choice===undefined&&row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation?row.current:choice;
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
            disabled={!option.ready||!option.quote} onChange={()=>setChoice(option)}/>
-          <span><ChoiceDetails option={option} purpose={row.purpose}/>{!option.ready&&<small>{row.purpose==="commerce.goal.decision"&&option.reason==="MODEL_EVIDENCE_MISSING"?"该型号尚未核实能按经营目标选择工具。":explanation[option.reason??""]??"暂不可选，请核对该用途的使用条件。"}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
+          <span><ChoiceDetails option={option} purpose={row.purpose}/>{option===preferred&&<em className={purposeStyles.badge}>与入口账号和型号相符</em>}{!option.ready&&<small>{row.purpose==="commerce.goal.decision"&&option.reason==="MODEL_EVIDENCE_MISSING"?"该型号尚未核实能按经营目标选择工具。":explanation[option.reason??""]??"暂不可选，请核对该用途的使用条件。"}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
            {plainChat&&row.purpose===chatPlan&&<small>{option.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}</span>
          </label>;
         }}/>
