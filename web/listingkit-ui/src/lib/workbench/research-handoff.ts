@@ -30,6 +30,8 @@ export type ResearchHandoff = {
   scope: string;
   projectId: string;
   job: ResearchJob;
+  // Only the prior entry can show this notice. Never retain its selections or evidence.
+  failure?: {token:string; message:string};
   confirmed?: {
     requirements: ProductRequirements;
     choices: Choice[];
@@ -57,8 +59,8 @@ export function createResearchHandoff() {
     },
     getSnapshot:()=>current,
     clear() { if (current) set(null); },
-    start(scope:string, projectId:string, job:ResearchJob) {
-      const next = {id:crypto.randomUUID(),generation:++generation,scope,projectId,job};
+    start(scope:string, projectId:string, job:ResearchJob, failure?:ResearchHandoff["failure"]) {
+      const next = {id:crypto.randomUUID(),generation:++generation,scope,projectId,job,...(failure?{failure}:{})};
       set(next);
       return next;
     },
