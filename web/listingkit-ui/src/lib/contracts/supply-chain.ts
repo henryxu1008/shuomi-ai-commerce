@@ -163,7 +163,7 @@ export const sourceSelectionSchema=sourceSelectionShape.refine(v=>v.targetPlatfo
 export const listingInventorySelectionSchema=sourceSelectionShape.refine(v=>v.targetPlatform!=="product"||isOriginalSelection(v)||
   (!!v.applyReceiptId&&BigInt(v.effectiveCatalogVersion)>BigInt(v.originalSnapshotVersion)));
 const role=z.enum(["main","white_background","gallery","design"]);
-const imageApprovalSchema=z.object({actionId:collectionID.optional(),selection:listingInventorySelectionSchema,uploadedOriginals:z.literal(true).optional(),images:z.array(z.object({id:collectionID,role}).strict()).max(40),approved:z.array(z.object({actionId:text(128),assetId:text(128)}).strict()).max(40)}).strict().refine(v=>{
+export const imageApprovalSchema=z.object({actionId:collectionID.optional(),selection:listingInventorySelectionSchema,uploadedOriginals:z.literal(true).optional(),images:z.array(z.object({id:collectionID,role}).strict()).max(40),approved:z.array(z.object({actionId:text(128),assetId:text(128)}).strict()).max(40)}).strict().refine(v=>{
   const total=v.images.length+v.approved.length;
   if(total<1||total>40)return false;
   if(!v.uploadedOriginals)return sourceSelectionSchema.safeParse(v.selection).success;

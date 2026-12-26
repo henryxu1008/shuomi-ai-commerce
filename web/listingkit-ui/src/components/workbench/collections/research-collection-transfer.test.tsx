@@ -45,7 +45,7 @@ vi.mock("../project-center/research-handoff-provider",()=>({
 
 const id=(n:number)=>"92000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const scope={userId:"user",organizationId:"org"};
-const permissions=["workbench.project.manage","workbench.project.read","workbench.collection.read","workbench.supply.manage"];
+const permissions=["workbench.project.manage","workbench.project.read","workbench.collection.read","workbench.supply.read","workbench.supply.manage"];
 const scopeKey=researchScopeKey(scope.userId,scope.organizationId,"member",permissions);
 const projectId=id(1),A=id(2),B=id(3),batchId=id(4),jobId=id(5),key=id(6);
 const query={site:"us",mode:"keyword",keyword:"under sink organizer",limit:5,fields:["attributes","price","currency"]} as const;

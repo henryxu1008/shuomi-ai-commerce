@@ -7,18 +7,211 @@ import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
 import {SupplyAPIError,type SupplyIntent,type SupplyScope} from "@/lib/api/supply-chain";
 import {colorSplitPlanFixture,unresolvedLocalTargetFixture,importIds} from "@/test/shein-import-fixture";
 
-const f=vi.hoisted(()=>({context:{permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),write:vi.fn(),saved:vi.fn()}));
+const f=vi.hoisted(()=>({context:{retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
-vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:f.write,readSupplyCommand:f.read}));
+vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:f.write,readSupplyCommand:f.read,previewUploadPlan:f.preview}));
 const actor={userId:"actor",organizationId:"org"};
 beforeEach(()=>{
- vi.clearAllMocks();sessionStorage.clear();f.context.permissions=["workbench.supply.manage"];f.write.mockReset();
+ f.context.deniedSupplyIntent=null;f.context.setDeniedSupplyIntent.mockImplementation(intent=>{f.context.deniedSupplyIntent=intent});
+ f.context.retry.mockReset();f.read.mockReset();
+ vi.clearAllMocks();sessionStorage.clear();f.context.permissions=["workbench.supply.read","workbench.supply.manage"];f.write.mockReset();
  sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(unresolvedLocalTargetFixture().intent));
  f.context.pendingSupplyIntent=loadSupplyIntent();
  f.context.setPendingSupplyIntent.mockImplementation(intent=>{if(!saveSupplyIntent(intent))return false;f.context.pendingSupplyIntent=intent;return true});
  f.read.mockResolvedValue(unresolvedLocalTargetFixture().receipt);
 });
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals()});
+
+const storeId="33333333-3333-4333-8333-333333333333";
+const recoveryPlan={plan:{id:importIds.saved,input:{storeId,preparationId:importIds.batch,publicationMode:"platform"},revision:3,count:1,cancelled:false},
+ items:[],counts:{upload:1},count:1,actionable:1,hash:"b".repeat(64)};
+type Continuation="shein-shelf-confirm"|"continue-upload-plan"|"approve"|"resolve-upload";
+function continuing(route:Continuation){
+ const command=route==="shein-shelf-confirm"?{sourceId:importIds.source,storeId,receiptId:importIds.batch,skc:"BLUE-XL",token:importIds.saved}
+  :route==="continue-upload-plan"?{planId:importIds.saved,expectedRevision:3,previewHash:recoveryPlan.hash,sourceIds:[importIds.source]}
+  :route==="resolve-upload"?{recordId:importIds.source,attemptId:importIds.saved,spu:"SPU-129"}
+  :{selection:{itemId:importIds.source,originalPublicationId:"item-a",originalSnapshotVersion:"1",effectiveCatalogVersion:"1",targetPlatform:"product"},
+    approved:[],uploadedOriginals:true,images:[{id:importIds.saved,role:"main"}]};
+ const intent={...actor,route,key:importIds.batch,command};
+ sessionStorage.clear();expect(saveSupplyIntent(intent)).toBe(true);
+ f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.context.permissions=[...recoveryPermissions,"workbench.listing.submit"];
+ f.read.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+ f.preview.mockReset().mockResolvedValue(recoveryPlan);
+ return f.context.pendingSupplyIntent!;
+}
+it.each(["shein-shelf-confirm","continue-upload-plan","approve","resolve-upload"] as const)("shows the frozen target and effect for %s in a blank Chat",async route=>{
+ const original=continuing(route);
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ const view=render(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).toHaveTextContent(importIds.source);
+ if(route==="approve"){
+   expect(view.container).toHaveTextContent(importIds.saved);
+   expect(view.container).toHaveTextContent("主图");
+ }else if(route==="resolve-upload"){
+   expect(view.container).toHaveTextContent("SPU-129");
+   expect(view.container).toHaveTextContent(importIds.saved);
+ }else if(route==="shein-shelf-confirm"){
+   expect(view.container).toHaveTextContent(storeId);
+   expect(view.container).toHaveTextContent("BLUE-XL");
+   expect(view.container).toHaveTextContent(importIds.batch);
+   expect(view.container).not.toHaveTextContent(importIds.saved);
+ }else{
+   expect(view.container).toHaveTextContent(importIds.saved);
+   await act(async()=>{result.current.verify()});
+   view.rerender(<ListingCommandFeedback state={result.current} chat/>);
+   expect(view.container).toHaveTextContent(storeId);
+   expect(view.container).toHaveTextContent(/上传.*1/);
+   expect(view.container).not.toHaveTextContent(recoveryPlan.hash);
+ }
+ expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+
+it.each(["shein-shelf-confirm","continue-upload-plan"] as const)("cannot resume %s when only lookup is authorized",async route=>{
+ const original=continuing(route);
+ f.context.permissions=["workbench.supply.read"];
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(f.read).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+ expect(f.preview).not.toHaveBeenCalled();
+ expect(result.current.canRetry).toBe(false);
+ await act(async()=>{result.current.retry()});
+ f.context.permissions=[...recoveryPermissions,"workbench.listing.submit"];rerender();
+ await act(async()=>{result.current.retry()});
+ expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+
+it.each(["shein-shelf-confirm","continue-upload-plan"] as const)("retains %s through a denied retry, and looks up the original key again",async route=>{
+ const original=continuing(route);
+ f.write.mockRejectedValue(new SupplyAPIError("PERMISSION_DENIED",403));
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(result.current.canRetry).toBe(true);
+ await act(async()=>{result.current.retry()});
+ expect(f.write).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+ expect(loadSupplyIntent()).toEqual(original);
+ rerender();expect(result.current.canRetry).toBe(false);
+ f.read.mockResolvedValueOnce({replayed:true});
+ await act(async()=>{result.current.verify()});
+ expect(f.read).toHaveBeenLastCalledWith(original,expect.any(AbortSignal));
+ expect(loadSupplyIntent()).toBeNull();expect(f.write).toHaveBeenCalledTimes(1);
+});
+
+it.each(["shein-shelf-confirm","continue-upload-plan","approve","resolve-upload"] as const)("hides %s after losing access to the original operation even if an unrelated grant remains",async route=>{
+ const intent=continuing(route);
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ const view=render(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).toHaveTextContent(importIds.source);
+ f.context.permissions=route==="approve"||route==="resolve-upload"?["workbench.listing.submit"]:["workbench.supply.manage","workbench.listing.submit"];
+ rerender();view.rerender(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).not.toHaveTextContent(importIds.source);
+ await act(async()=>{result.current.verify();result.current.retry()});
+ expect(f.read).not.toHaveBeenCalled();expect(f.write).not.toHaveBeenCalled();
+ expect(loadSupplyIntent()).toEqual(intent);
+});
+it.each(["cancel-upload-plan","create-operation"] as const)("does not treat a missing plan or missing upload permission as consent to reissue %s",async route=>{
+ const command=route==="cancel-upload-plan"?{planId:importIds.saved,expectedRevision:3}:
+  {preparationId:importIds.saved,expectedRevision:3,action:"upload",storeId,sourceIds:[importIds.source]};
+ sessionStorage.clear();expect(saveSupplyIntent({...actor,route,key:importIds.batch,command})).toBe(true);
+ const original=f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.context.permissions=[...recoveryPermissions];
+ f.read.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(f.read).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+ expect(result.current.canRetry).toBe(false);
+ await act(async()=>{result.current.retry()});
+ expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+it.each(["approve","resolve-upload","shein-shelf-confirm","continue-upload-plan"] as const)("keeps the rejected %s hidden across hook remounts until fresh authorized checks",async route=>{
+ const original=continuing(route);const denial=new SupplyAPIError("PERMISSION_DENIED",403);
+ const direct=route==="approve"||route==="resolve-upload";
+ f.read.mockRejectedValueOnce(denial);f.write.mockRejectedValueOnce(denial);
+ const first=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{first.result.current.verify()});
+ expect(first.result.current.visible).toBe(false);
+ first.unmount();
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ const view=render(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).not.toHaveTextContent(importIds.source);expect(loadSupplyIntent()).toEqual(original);
+ if(direct){
+  expect(result.current.recoveryAllowed).toBe(false);
+  await act(async()=>{result.current.verify()});expect(f.write).toHaveBeenCalledTimes(1);
+  const fresh={user:{id:actor.userId},effectiveOrganizationId:actor.organizationId,organizations:[{id:actor.organizationId,permissions:f.context.permissions}]};
+  f.context.retry.mockResolvedValueOnce({...fresh,effectiveMemberId:"another"}).mockResolvedValueOnce(fresh);
+  await act(async()=>{await result.current.recheckAccess()});expect(result.current.visible).toBe(false);
+  await act(async()=>{await result.current.recheckAccess()});expect(result.current.visible).toBe(true);
+  expect(f.write).toHaveBeenCalledTimes(1);expect(f.read).not.toHaveBeenCalled();
+  f.write.mockResolvedValueOnce({replayed:true});
+  await act(async()=>{result.current.verify()});expect(f.write).toHaveBeenLastCalledWith(original,expect.any(AbortSignal));
+ }else{
+  expect(result.current.recoveryAllowed).toBe(true);
+  f.read.mockResolvedValueOnce({replayed:true});
+  await act(async()=>{result.current.verify()});expect(f.write).not.toHaveBeenCalled();
+ }
+ expect(loadSupplyIntent()).toBeNull();
+});
+it.each(["PERMISSION_DENIED","REVISION_CONFLICT"] as const)("retains the original plan when preview reports %s",async code=>{
+ const original=continuing("continue-upload-plan");
+ f.preview.mockRejectedValueOnce(new SupplyAPIError(code,code==="PERMISSION_DENIED"?403:409));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(result.current.error).toBe(code==="PERMISSION_DENIED"?code:"PLAN_CHANGED");
+ expect(result.current.visible).toBe(code!=="PERMISSION_DENIED");
+ expect(result.current.canRetry).toBe(false);expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+it("releases a SHEIN request only after its original confirmation is definitively refused before execution",async()=>{
+ const original=continuing("shein-shelf-confirm");
+ f.write.mockRejectedValueOnce(new SupplyAPIError("NOT_READY",409));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(loadSupplyIntent()).toEqual(original);
+ await act(async()=>{result.current.retry()});
+ expect(f.write).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+ expect(result.current.error).toBe("NOT_READY");
+ expect(loadSupplyIntent()).toBeNull();expect(f.saved).not.toHaveBeenCalled();
+});
+it("does not reissue a collection transfer without access to the original receipt",async()=>{
+ sessionStorage.clear();
+ expect(saveSupplyIntent({...actor,route:"transfer",key:importIds.saved,command:{batchId:importIds.batch,expectedRevision:1}})).toBe(true);
+ const pending=f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.context.permissions=["workbench.collection.read","workbench.supply.manage"];
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify();result.current.retry()});
+ expect(f.read).not.toHaveBeenCalled();expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(pending);
+});
+it.each(["hash","revision","missing-plan","no-submit","no-action","cancelled","unrelated-404","wrong-status"])("requires the original live plan and exact readback before a retry on %s",async change=>{
+ const original=continuing("continue-upload-plan");
+ if(change==="hash")f.preview.mockResolvedValue({...recoveryPlan,hash:"a".repeat(64)});
+ if(change==="revision")f.preview.mockResolvedValue({...recoveryPlan,plan:{...recoveryPlan.plan,revision:4}});
+ if(change==="cancelled")f.preview.mockResolvedValue({...recoveryPlan,plan:{...recoveryPlan.plan,cancelled:true}});
+ if(change==="missing-plan")f.preview.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+ if(change==="no-submit")f.context.permissions=[...recoveryPermissions];
+ if(change==="no-action")f.preview.mockResolvedValue({...recoveryPlan,actionable:0,counts:{unknown:1}});
+ if(change==="unrelated-404")f.read.mockRejectedValue(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",404));
+ if(change==="wrong-status")f.read.mockRejectedValue(new SupplyAPIError("NOT_FOUND",503));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ await act(async()=>{result.current.retry()});
+ expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+it("allows the authorized non-upload step while discarding a plan preview replaced during lookup",async()=>{
+ const original=continuing("continue-upload-plan");f.context.permissions=[...recoveryPermissions];
+ const hold=Promise.withResolvers<typeof recoveryPlan>();f.preview.mockReturnValueOnce(hold.promise);
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(f.preview).toHaveBeenCalledWith(expect.objectContaining(actor),importIds.saved,
+   {expectedRevision:3,sourceIds:[importIds.source]},expect.any(AbortSignal));
+ const next={...original,key:storeId};expect(saveSupplyIntent(next)).toBe(true);
+ f.context.pendingSupplyIntent=loadSupplyIntent();rerender();
+ await act(async()=>{hold.resolve(recoveryPlan)});
+ expect(result.current.canRetry).toBe(false);expect(loadSupplyIntent()).toEqual(next);
+ f.preview.mockResolvedValue({...recoveryPlan,counts:{adapt:1}});
+ await act(async()=>{result.current.verify()});
+ f.write.mockResolvedValue({replayed:true});
+ await act(async()=>{result.current.retry()});
+ expect(f.write).toHaveBeenCalledExactlyOnceWith(next,expect.any(AbortSignal));
+});
 
 it("holds the original UNKNOWN through reload and blocks new writes before purpose selection",async()=>{
  const prior=unresolvedLocalTargetFixture().intent;
@@ -126,6 +319,23 @@ function startReview(){
  f.read.mockResolvedValue({found:false,proposal});
  return {pending,proposal};
 }
+it("shows the original edited title before an explicit repeat, only after checking the proposal",async()=>{
+ const {pending}=startReview();
+ const title="旧页提交的完整标题";
+ const command={...pending.command as object,input:{action:"edit",expected_revision:"1",title}};
+ expect(saveSupplyIntent({...pending,command})).toBe(true);f.context.pendingSupplyIntent=loadSupplyIntent();
+ const {result,rerender}=renderHook(()=>useListingCommand(actor,f.saved));
+ const view=render(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).not.toHaveTextContent(title);
+ await act(async()=>{result.current.verify()});
+ view.rerender(<ListingCommandFeedback state={result.current} chat/>);
+ expect(screen.getByRole("button",{name:"按原请求保存编辑"})).toBeEnabled();
+ expect(view.container).toHaveTextContent(title);
+ expect(f.write).not.toHaveBeenCalled();
+ f.context.permissions=["workbench.supply.read"];rerender();
+ view.rerender(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).not.toHaveTextContent(title);
+});
 it("allows an explicit same-key review retry only after confirming absence for this review",async()=>{
  const {pending,proposal}=startReview();
  f.write.mockResolvedValue(proposal);
@@ -195,8 +405,7 @@ it.each([false,true])("refreshes after an advanced revision without claiming a m
  else{expect(f.saved).not.toHaveBeenCalled();expect(result.current.error).toBe("REVIEW_ADVANCED")}
 });
 it.each(["approve","resolve-upload"] as const)("describes the actual effect of continuing %s and never labels it as viewing a receipt",async route=>{
- const intent={...actor,key:importIds.saved,route,command:route==="approve"?{images:[]}:{spu:"sku"}};
- f.context.pendingSupplyIntent=intent;f.context.permissions=[...recoveryPermissions];
+ continuing(route);
  const {result}=renderHook(()=>useListingCommand(actor,f.saved));
  render(<ListingCommandFeedback state={result.current} chat/>);
  expect(screen.queryByRole("button",{name:/查看|核实原操作/})).toBeNull();
