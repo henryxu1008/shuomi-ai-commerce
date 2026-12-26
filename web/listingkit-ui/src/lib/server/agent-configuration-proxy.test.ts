@@ -67,6 +67,37 @@ it("forwards only the exact platform materials template and rejects borrowed par
  }
  expect(fetch).toHaveBeenCalledTimes(1);
 });
+it.each([false,true])("only forwards template receipt checks to the bound read path, update=%s",async(update)=>{
+  const agentId="product.title.agent", templateId="85cf7a89-4979-411a-a58f-90fd61b7415a";
+  const path=agentId+"/templates/"+(update?templateId+"/":"")+"receipt";
+  const input={name:"Title",targetPlatform:"shein",defaultKnowledgeBaseId:null};
+  const req=()=>{
+    const r=request(path,"POST",input);
+    if(!update)r.headers.delete("If-Match");
+    return r;
+  };
+  const upstream=vi.fn().mockResolvedValueOnce(Response.json({requestKey:key,receipt:null}));
+  vi.stubGlobal("fetch",upstream);
+  const response=await proxyAgentConfiguration(req(),"token","actor");
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({requestKey:key,receipt:null});
+  const [url,init]=upstream.mock.calls[0];
+  expect(url).toBe("http://localhost:9000/api/v1/workbench/agents/"+path);
+  expect(init.method).toBe("POST");
+  expect(init.headers.get("Idempotency-Key")).toBe(key);
+  expect(init.headers.get("If-Match")).toBe(update?'"9223372036854775806"':null);
+  expect(JSON.parse(init.body)).toEqual(input);
+  const receipt={agentId,templateId,commandId:key,operation:update?"update-template":"create-template",
+    ...(update?{beforeRevision:"9223372036854775806"}:{}),version:"2",revision:"2",noop:false,committedAt:"2026-12-20T01:30:00Z"};
+  upstream.mockResolvedValueOnce(Response.json({requestKey:key,receipt}));
+  expect((await proxyAgentConfiguration(req(),"token","actor")).status).toBe(200);
+  for(const invalid of [{requestKey:templateId,receipt:null},{requestKey:key},{requestKey:key,receipt:{...receipt,agentId:"product.content.agent"}},
+    {requestKey:key,receipt:{...receipt,beforeRevision:"1"}}]){
+    upstream.mockResolvedValueOnce(Response.json(invalid));
+    expect((await proxyAgentConfiguration(req(),"token","actor")).status).toBe(502);
+  }
+});
+
 it("rejects scope confusion before forwarding", async () => {
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);

@@ -203,6 +203,7 @@ type Repository interface {
 	ListAgents(context.Context, agent.Scope, []string, string, string, int) ([]OrganizationAgent, string, error)
 	Templates(context.Context, agent.Scope, string, string, string, int) ([]Template, string, error)
 	ReadTemplate(context.Context, agent.Scope, string, string, uint64) (Template, error)
+	ReadTemplateReceipt(context.Context, Command) (*Receipt, error)
 	Execute(context.Context, Command, ...func(context.Context) error) (Receipt, error)
 	Prepare(context.Context, StartCommand) (Snapshot, error)
 	LoadSnapshot(context.Context, agent.Scope, agent.ConfigurationSnapshotRef) (Snapshot, error)

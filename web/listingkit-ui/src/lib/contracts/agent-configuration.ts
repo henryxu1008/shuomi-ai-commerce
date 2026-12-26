@@ -57,6 +57,10 @@ export const configReceiptSchema = z.strictObject({
   noop: z.boolean(),
   committedAt: timestamp,
 });
+export const templateReceiptLookupSchema = z.strictObject({
+  requestKey: knowledgeId,
+  receipt: configReceiptSchema.nullable(),
+});
 export const titleTemplateSchema = z.strictObject({
   templateId: knowledgeId,
   agentId:z.literal("product.title.agent"),
