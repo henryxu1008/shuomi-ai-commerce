@@ -116,7 +116,7 @@ export function OwnProductForm({scope,edit,continuation}:{scope:CollectionScope;
  function returnToDetail(){router.push(edit?`/workbench/data/mine/own/${edit.detail.item.id}`:continuation==="official"?"/workbench/supply/official/new":library)}
  function leave(){if((edit||continuation==="official")&&!commands.pending&&originalForm.current!==formIdentity){setConfirmation("leave");return}returnToDetail()}
  const pageTitle=edit?"编辑自有商品":continuation==="official"?"添加自营商品 · 商品资料":"添加自有商品";
- if(["PERMISSION_DENIED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(commands.error??""))return <ConsolePage title={pageTitle} description="当前访问资格已变化，请重新确认后读取商品。"><CollectionCommandFeedback state={commands} canRetry={false}/><Button variant="outline" onClick={()=>window.location.reload()}>重新读取最新资料</Button></ConsolePage>;
+ if(commands.accessDenied)return <ConsolePage title={pageTitle} description="当前访问资格已变化，请重新确认后读取商品。"><CollectionCommandFeedback state={commands} canRetry={false}/><Button variant="outline" onClick={()=>window.location.reload()}>重新读取最新资料</Button></ConsolePage>;
  const editor=<>
   <form className="space-y-6" onSubmit={async event=>{
    event.preventDefault();

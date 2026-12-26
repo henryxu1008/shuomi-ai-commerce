@@ -303,6 +303,23 @@ it("saves ordered images for the same SKU in a single original intent",async()=>
  expect(variants[3].images).toEqual(["https://images.example.org/blue.png","https://images.example.org/blue-detail.png"]);
  expect(state.push).toHaveBeenCalledWith(`/workbench/data/mine?view=own&saved=${itemId}`);
 });
+it("hides the original save on login loss and keeps its key until freshly checked",async()=>{
+ const original:CollectionIntent={userId:"actor-a",organizationId:"org-a",key:itemId,command:{action:"create_product",product:{title:"待核实私有资料",description:"",images:[]}}};
+ state.context.pendingCollectionIntent=original;
+ state.read.mockRejectedValueOnce(new CollectionAPIError("AUTHENTICATION_REQUIRED",401)).mockRejectedValueOnce(new CollectionAPIError("NOT_FOUND",404));
+ render(<OwnProductEntryPage/>);
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ await screen.findByRole("alert");
+ expect(screen.queryByLabelText("商品名称")).toBeNull();
+ expect(document.body.textContent).not.toContain("待核实私有资料");
+ expect(screen.queryByRole("button",{name:"重试原请求"})).toBeNull();
+ await userEvent.click(screen.getByRole("button",{name:"核实原操作"}));
+ expect(await screen.findByDisplayValue("待核实私有资料")).toBeDisabled();
+ expect(screen.getByRole("button",{name:"重试原请求"})).toBeEnabled();
+ expect(state.context.pendingCollectionIntent).toEqual(original);
+ expect(state.mutate).not.toHaveBeenCalled();
+});
+
 it("keeps the exact unknown request locked and retries only its original key after NOT_FOUND",async()=>{
  state.mutate.mockRejectedValueOnce(new CollectionAPIError("OUTCOME_UNKNOWN",503));
  render(<OwnProductEntryPage/>);await userEvent.type(screen.getByLabelText("商品名称"),"原商品");await userEvent.click(screen.getByRole("button",{name:"保存商品"}));
