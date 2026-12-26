@@ -96,7 +96,7 @@ it("confirms the exact original, then resolves both pending states through the s
   expect(fetch.mock.calls.filter(([, init]) => init.method === "POST").map(([path]) => path.split("/").at(-1))).toEqual(["delete", "continue", "continue"]);
 });
 
-it("replays the confirmed key when the first response is lost and no operation is visible", async () => {
+it("only an explicit second confirmation can send the original key after a receipt miss", async () => {
   const keys: (string | null)[] = [];
   const fetch = vi.fn(async (_path: string, init: RequestInit) => {
     if (!init.method) return Response.json(original);
@@ -112,6 +112,69 @@ it("replays the confirmed key when the first response is lost and no operation i
   await user.click(screen.getByRole("button", { name: "确认永久删除" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "继续核实" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "继续核实" }));
+  expect(keys).toHaveLength(1);
+  const retry = await screen.findByRole("button", { name: "重新确认永久删除" });
+  await user.click(retry);
+  const dialog = screen.getByRole("dialog",{ name:"永久删除原文件？" });
+  expect(within(dialog).getByText(sourceId)).toBeVisible();
+  expect(within(dialog).getByText("35 字节")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", {name:"取消"}));
+  expect(keys).toHaveLength(1);
+  await user.click(retry);
+  await user.click(screen.getByRole("button", { name:"确认永久删除" }));
   await screen.findByText("操作单号 " + operationId);
   expect(keys).toEqual([expect.any(String), keys[0]]);
+  for (const [path, init] of fetch.mock.calls.filter(([, init])=>init.method==="POST")) {
+    expect(path).toMatch(new RegExp(revisionId+"/delete$"));
+    expect(new Headers(init.headers).get("If-Match")).toBe('"3"');
+  }
+});
+
+it.each([
+  { reason:"a different source", update:{...receipt,state:"FENCED",sourceId:revisionId} },
+  { reason:"a different revision", update:{...receipt,state:"DELETE_DISPATCHED",revisionId:sourceId} },
+  { reason:"a new source version", update:{...original,sourceVersion:4} },
+  { reason:"different bytes", update:{...original,bytes:42} },
+  { reason:"no longer eligible", update:{...original,canDelete:false} },
+  { reason:"a failed read", update:null },
+])("withdraws a prior retry after $reason without deleting or continuing",async ({update})=>{
+  let reads=0;
+  const fetch = vi.fn(async (_path:string,init:RequestInit)=>{
+    if (init.method) return Response.json({code:"OUTCOME_UNKNOWN"},{status:502});
+    if (++reads<=2) return Response.json(original);
+    return update ? Response.json(update) : Response.json({code:"KNOWLEDGE_UNAVAILABLE"},{status:503});
+  });
+  vi.stubGlobal("fetch",fetch);
+  openPanel();
+  const user=userEvent.setup();
+  await user.click(await screen.findByRole("button",{name:"永久删除原文件"}));
+  await user.click(screen.getByRole("button",{name:"确认永久删除"}));
+  await user.click(await screen.findByRole("button",{name:"继续核实"}));
+  await screen.findByRole("button",{name:"重新确认永久删除"});
+  await user.click(screen.getByRole("button",{name:"继续核实"}));
+  expect(screen.queryByRole("button",{name:"重新确认永久删除"})).toBeNull();
+  expect(fetch.mock.calls.filter(([,init])=>init.method)).toHaveLength(1);
+});
+
+it.each(["read", "continue"])("keeps proof of absence when %s returns a stale stage", async (step) => {
+  const proof = { ...receipt, state: "OBJECT_ABSENCE_PROVEN" };
+  const fetch = vi.fn(async () => Response.json({ ...receipt, state: "FENCED" }))
+    .mockResolvedValueOnce(Response.json(proof));
+  if (step === "continue") fetch.mockResolvedValueOnce(Response.json(proof));
+  vi.stubGlobal("fetch", fetch);
+  openPanel();
+  await userEvent.click(await screen.findByRole("button", { name: "继续核实" }));
+  expect(fetch).toHaveBeenCalledTimes(step === "read" ? 2 : 3);
+  expect(screen.getByRole("heading", { name: "容量待确认" })).toBeVisible();
+});
+
+it("never continues a different operation or reopens deletion for a known operation",async()=>{
+  const fetch = vi.fn(async()=>Response.json({...receipt,state:"FENCED",operationId:revisionId}))
+    .mockResolvedValueOnce(Response.json({...receipt,state:"FENCED"}));
+  vi.stubGlobal("fetch",fetch);
+  openPanel();
+  await userEvent.click(await screen.findByRole("button",{name:"继续核实"}));
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("操作单号 "+operationId)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"重新确认永久删除"})).toBeNull();
 });
