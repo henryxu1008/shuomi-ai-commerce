@@ -612,6 +612,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"POST", workbenchChatBase + "/:conversation_id/project-plans", authz.PermissionWorkbenchChatUse, "project-plan-generate", 2 * time.Minute},
 		{"GET", workbenchChatBase + "/image-questions", authz.PermissionWorkbenchChatUse, "image-question-readiness", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/image-questions", authz.PermissionWorkbenchChatUse, "image-question-submit", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/image-questions/receipt", authz.PermissionWorkbenchChatUse, "image-question-receipt", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/messages/:message_id/images/:index", authz.PermissionWorkbenchChatRead, "image-question-attachment", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/public-search", authz.PermissionWorkbenchChatRead, "public-search", 15 * time.Second},
 		{"GET", workbenchChatBase + "/:conversation_id/public-search/:key", authz.PermissionWorkbenchChatRead, "public-search", 15 * time.Second},
@@ -750,6 +751,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.chatImageReadiness(c, ctx, scope)
 				case "image-question-submit":
 					a.postChatImages(c, ctx, scope)
+				case "image-question-receipt":
+					a.readChatImageReceipt(c, ctx, scope)
 				case "image-question-attachment":
 					a.readChatImage(c, ctx, scope)
 				case "public-search":

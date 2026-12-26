@@ -13,7 +13,7 @@ import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequest
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
-import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
+import { maximumConversationReadResponseBytes, aiStoreChoice, restoreCopyBody, aiWorkbenchPath, aiChatTurnBody, aiChatImageBody, aiChatImageCheck, maximumChatImageWire, maximumChatImageBytes, maximumOwnIntakeWire, ownIntakeSaveBody, ownShopifyPreviewBody, proposalBody, aiCreateBody, aiMessageBody, aiProductHistoryRange, aiSellingPointEvidenceGap, aiStoreRouteBody, aiStoreOverviewBody, aiMetadataBody, aiResumeBody, aiScheduleReceiptInput, aiScheduleInput,aiScheduleControl,aiScheduleEdit, aiTitleSkillDraft, aiAuthoringStart, aiAuthoringSavePackage, aiAuthoringValidation, isProjectPlanRequestKey, parseAIWorkbenchResponse, type AIWorkbenchRoute } from "@/lib/contracts/ai-workbench";
 import {originalSelectionRejected,goalOriginalInput,goalImagePrepare,goalImageConfirm,goalImageApprove} from "@/lib/contracts/listing-goal-image";
 import {listingGoalSelection,messageListingActions,messageListingBind,messageListingStage,recheckedMainConfirmationInput,stoppedListingRecheckInput} from "@/lib/contracts/chat-message-listing";
 import { projectPlanRequirement } from "@/lib/contracts/project-center";
@@ -355,7 +355,7 @@ const workbenchRouteAllowlist = [
   ...collectionRoutes.map(({name, method, matches}) =>
     routeDefinition(method, `collection-${name}`, `collection-${name}`, path => matches(path) ? path.join("/") : null)),
   ...([
-    ["GET","image-question-readiness"], ["POST","image-question-submit"], ["GET","image-question-attachment"],
+    ["GET","image-question-readiness"], ["POST","image-question-submit"], ["POST","image-question-receipt"], ["GET","image-question-attachment"],
     ["GET","project-plan-readiness"], ["GET","project-plan-list"], ["GET","project-plan-read"], ["POST","project-plan-generate"],
     ["GET","subject-read"], ["GET","scope-options"], ["GET", "conversation-list"], ["POST", "conversation-create"],
     ["GET", "conversation-read"], ["PATCH", "conversation-metadata"], ["GET","listing-reference-read"], ["PATCH","listing-reference-save"],
@@ -839,7 +839,7 @@ export async function buildWorkbenchUpstreamRequest(
           const assertion = validateSourceMutationBoundary(request, authenticatedActorSubject);
           if (assertion) return assertion;
           const targetRequest = action === "message-listing-target-save" || action === "message-listing-target-check";
-          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
+          if (targetRequest || action.startsWith("own-intake-") || ["goal-image-adopt-original","goal-image-prepare","goal-image-confirm","goal-image-approve","listing-goal-select","message-listing-bind", "message-listing-action", "message-listing-recovery-confirm", "image-question-submit", "image-question-receipt", "chat-turn-submit", "project-plan-generate", "conversation-create", "message", "message-receipt", "store-route", "store-overview", "confirm", "task-start", "task-resume", "task-review","task-restore-copy","task-restore-copy-receipt","schedule-create","schedule-receipt","schedule-edit","schedule-pause","schedule-resume","schedule-close","schedule-delete", "skill-authoring-start", "skill-authoring-save", "skill-authoring-save-package"].includes(action)) {
             const projectKey = action === "project-plan-generate" ? request.headers.get("Idempotency-Key") ?? "" : "";
             const key = action === "project-plan-generate"
               ? (isProjectPlanRequestKey(projectKey) ? projectKey : null)
@@ -866,7 +866,7 @@ export async function buildWorkbenchUpstreamRequest(
             const bodyLimit = targetRequest ? 96 * 1024
               : action === "own-intake-proposal" ? 4*1024*1024
               : action === "own-intake-save" || action === "own-intake-shopify-preview" ? maximumOwnIntakeWire
-              : action === "project-plan-generate" ? 50 * 1024
+              : action === "project-plan-generate" || action === "image-question-receipt" ? 50 * 1024
               : action === "image-question-submit" ? maximumChatImageWire
               : action === "chat-turn-submit" || action.startsWith("skill-authoring-") ? 96 * 1024
               : action === "schedule-receipt" ? 16 * 1024 + 256 : 16 * 1024;
@@ -880,7 +880,7 @@ export async function buildWorkbenchUpstreamRequest(
               : action === "own-intake-shopify-preview" ? ownShopifyPreviewBody
               : action === "own-intake-save" ? ownIntakeSaveBody
               : action === "message-listing-recovery-confirm" ? shopifyChannelRecoveryConfirmation
-              : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action === "chat-turn-submit" ? aiChatTurnBody
+              : action === "listing-reference-save" ? chatListingReferenceVersion : action === "project-plan-generate" ? projectPlanRequirement : action === "image-question-submit" ? aiChatImageBody : action==="image-question-receipt" ? aiChatImageCheck : action === "chat-turn-submit" ? aiChatTurnBody
               : action === "skill-authoring-start" ? aiAuthoringStart
               : action === "skill-authoring-save-package" ? aiAuthoringSavePackage
               : action === "skill-authoring-save" ? aiTitleSkillDraft
@@ -1298,7 +1298,7 @@ export async function buildWorkbenchUpstreamRequest(
         : undefined),
     requestId,
     shopifyDraftConfirmation: route.requestContract==="ai-message-listing-action" && path[6]==="draft",
-    sourceMutation: route.requestContract === "ai-message-receipt" ? false :
+    sourceMutation: route.requestContract === "ai-message-receipt" || route.requestContract === "ai-image-question-receipt" ? false :
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||
