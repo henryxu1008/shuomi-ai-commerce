@@ -25,11 +25,12 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-zero-cache-write", "reply-v2-positive-cache-write", "adaptive-stream-missing-usage", "adaptive-stream-null-usage", "adaptive-stream-total-mismatch", "adaptive-stream-unknown-counter", "adaptive-stream-invalid-cache-details", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+	for _, name := range []string{"first", "second", "v3-clean", "v3-stale-before-count", "v3-stale-after-count", "v3-count-over-cap", "v3-read", "v3-write", "v3-missing", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-zero-cache-write", "reply-v2-positive-cache-write", "adaptive-stream-missing-usage", "adaptive-stream-null-usage", "adaptive-stream-total-mismatch", "adaptive-stream-unknown-counter", "adaptive-stream-invalid-cache-details", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
 		t.Run(name, func(t *testing.T) {
 			// Purely offline fixtures based on the public Responses usage schema:
 			// https://developers.openai.com/api/reference/resources/responses/methods/retrieve
 			rejection := map[string]string{
+				"v3-read": "cache_details_invalid", "v3-write": "cache_write_unpriced", "v3-missing": "usage_missing",
 				"reply-v2-positive-cache-write":         "cache_write_unpriced",
 				"adaptive-stream-missing-usage":         "usage_missing",
 				"adaptive-stream-null-usage":            "usage_missing",
@@ -79,8 +80,12 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				in.Profile = *p
 				in.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1, TokensRemaining: 9000, ModelCallsRemaining: 2}
 			}
-			if strings.HasPrefix(name, "reply-v2-") {
+			if strings.HasPrefix(name, "reply-v2-") || strings.HasPrefix(name, "v3-") {
 				p.CommerceExecutionVersion = ai.CommerceExecutionLongReplyV2
+				if strings.HasPrefix(name, "v3-") {
+					p.CommerceExecutionVersion = ai.CommerceExecutionExplicitCacheV3
+					p.OwnedCommerceAction.CacheGuideSHA = strings.Repeat("3", 64)
+				}
 				p.OwnedCommerceAction.Capacity.OutputTokens = 8192
 				p.MaximumCompletionTokens = 8192
 				p.MaximumOutputBytes = 64 << 10
@@ -124,6 +129,9 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				}
 			}
 			require.Zero(t, reader.reads+reader.owned, "quoting is entirely local")
+			if name == "v3-stale-before-count" {
+				live.policy.Profile.OwnedCommerceAction.CacheGuideSHA = strings.Repeat("4", 64)
+			}
 			if name == "rotated" {
 				live.policy.Profile.OwnedCommerceAction.CredentialRevision++
 			}
@@ -184,6 +192,8 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						switch name {
 						case "revoked-after-count":
 							revoked = true
+						case "v3-stale-after-count":
+							live.policy.Profile.OwnedCommerceAction.CacheGuideSHA = strings.Repeat("5", 64)
 						case "unknown-count":
 							return nil, errors.New("lost count acknowledgement")
 						case "invalid-count":
@@ -194,7 +204,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							require.Equal(t, callDeadline, d, "shorter caller deadline wins over the route and Count timeouts")
 							<-req.Context().Done()
 							return nil, req.Context().Err()
-						case "adaptive-count-exceeded":
+						case "adaptive-count-exceeded", "v3-count-over-cap":
 							body = fmt.Sprintf(`{"object":"response.input_tokens","input_tokens":%d}`, quote.EffectiveBudget.BillableInputTokens+1)
 						case "over-limit":
 							body = `{"object":"response.input_tokens","input_tokens":8193}`
@@ -207,6 +217,11 @@ func testCountedCommerceAction(t *testing.T, version string) {
 						}
 					case "/v1/responses":
 						createCalls++
+						if strings.HasPrefix(name, "v3-") {
+							require.JSONEq(t, `{"mode":"explicit"}`, string(wire["prompt_cache_options"]))
+						} else {
+							require.NotContains(t, wire, "prompt_cache_options")
+						}
 						require.Equal(t, 1, countCalls)
 						require.JSONEq(t, fmt.Sprint(quote.EffectiveBudget.OutputTokens), string(wire["max_output_tokens"]))
 						if in.Profile.AdaptiveCommerceExecution() {
@@ -289,10 +304,14 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":0,"cache_write_tokens":1024,"cache_write_tokens_details":{"ttl_30m_tokens":1024,"ttl_12h_tokens":0}`, 1)
 							body = strings.Replace(body, `"input_tokens":32`, `"input_tokens":2048`, 1)
 							body = strings.Replace(body, `"total_tokens":6032`, `"total_tokens":8048`, 1)
-						case "adaptive-stream-missing-usage", "adaptive-stream-null-usage":
+						case "v3-read":
+							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":1`, 1)
+						case "v3-write":
+							body = strings.Replace(body, `"cached_tokens":0`, `"cached_tokens":0,"cache_write_tokens":1`, 1)
+						case "v3-missing", "adaptive-stream-missing-usage", "adaptive-stream-null-usage":
 							var env map[string]any
 							require.NoError(t, json.Unmarshal([]byte(body), &env))
-							if name == "adaptive-stream-missing-usage" {
+							if name == "adaptive-stream-missing-usage" || name == "v3-missing" {
 								delete(env, "usage")
 							} else {
 								env["usage"] = nil
@@ -393,7 +412,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.NotContains(t, logs.String(), "usage_rejection_reason")
 			}
 			switch name {
-			case "before-key", "rotated", "metadata-unavailable":
+			case "before-key", "rotated", "metadata-unavailable", "v3-stale-before-count":
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Zero(t, reader.reads+reader.owned)
 				require.False(t, ledger.claimed)
@@ -403,7 +422,7 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.False(t, ledger.claimed)
 				require.Zero(t, reader.reads+reader.owned)
 				require.Zero(t, countCalls)
-			case "revoked-after-count", "over-limit", "adaptive-count-exceeded":
+			case "revoked-after-count", "over-limit", "adaptive-count-exceeded", "v3-count-over-cap", "v3-stale-after-count":
 				require.ErrorIs(t, err, ErrNotDispatched)
 				require.Equal(t, 1, countCalls)
 				require.Zero(t, createCalls)
@@ -502,4 +521,43 @@ func TestCountedCommerceStreamFlagIsPartOfFrozenCreate(t *testing.T) {
 	require.False(t, validResponsesTextWire(raw, cfg))
 	_, err = projectCommerceActionCount(raw, cfg)
 	require.Error(t, err)
+}
+
+// Explicit mode without breakpoints is a different Create contract but has
+// exactly the old Count body: the official Count schema has no cache option.
+func TestCountedCommerceExplicitCacheCannotChangeAfterFreeze(t *testing.T) {
+	protocol, _ := ai.CommerceProtocolForSchema(ai.CommerceDecisionSchemaV2)
+	cfg := GuardConfig{operation: ai.OperationCommerceGoalDecision, commerceSchema: protocol.Schema, Adapter: AdapterOpenAIResponses, ModelID: "fixture-snapshot", ResponseModelID: "fixture-snapshot", AdapterPolicyVersion: ai.PlatformOpenAITextPolicy, MaximumOutputTokens: 2048, MaximumRequestBytes: 16000, countedCommerceStream: true, longCommerceReply: true, ownedText: true, UsageOnly: true, Endpoint: cred.OfficialOpenAIBaseURL}
+	component := ComponentConfig{commerceDecision: true, commerceSchema: protocol.Schema, Adapter: cfg.Adapter, ModelID: cfg.ModelID, AdapterPolicyVersion: cfg.AdapterPolicyVersion, MaximumOutputTokens: 2048, countedCommerceStream: true}
+	freeze := func() []byte {
+		params := responsesTextRequest(component, "frozen instructions", "frozen input")
+		body, err := params.MarshalJSON()
+		require.NoError(t, err)
+		return body
+	}
+	legacy := freeze()
+	v2, err := projectCommerceActionCount(legacy, cfg)
+	require.NoError(t, err)
+	// Captured with the same SDK fixture on the original, unmodified v2 profile.
+	require.Equal(t, "cedf912a101a364f948f8661375c895fb3f0bc9d8d5ac245d7de17cf44dcc799", v2.CreateSHA)
+	require.Equal(t, "b9038623a15898c7469bb1e17990d60e19d824f4aaeef313c439ab0cd32f5c63", v2.CountSHA)
+	cfg.explicitNoCache = true
+	component.explicitNoCache = true
+	body := freeze()
+	v3, err := projectCommerceActionCount(body, cfg)
+	require.NoError(t, err)
+	require.Equal(t, v2.Body, v3.Body)
+	require.Equal(t, v2.CountSHA, v3.CountSHA)
+	require.NotEqual(t, v2.CreateSHA, v3.CreateSHA)
+	const mode = `"prompt_cache_options":{"mode":"explicit"}`
+	require.Contains(t, string(body), mode)
+	for _, replacement := range []string{`"prompt_cache_options":null`, `"prompt_cache_options":{}`, `"prompt_cache_options":{"mode":"implicit"}`, `"prompt_cache_options":{"mode":"explicit","ttl":"30m"}`, `"prompt_cache_options":{"mode":"explicit","prewarm":false}`, mode + "," + mode, mode + `,"prompt_cache_breakpoint":{"mode":"explicit"}`} {
+		bad := []byte(strings.Replace(string(body), mode, replacement, 1))
+		require.False(t, validResponsesTextWire(bad, cfg))
+		_, err := projectCommerceActionCount(bad, cfg)
+		require.Error(t, err)
+	}
+	require.False(t, validResponsesTextWire(legacy, cfg))
+	cfg.explicitNoCache = false
+	require.False(t, validResponsesTextWire(body, cfg))
 }

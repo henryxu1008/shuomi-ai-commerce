@@ -40,13 +40,15 @@ func fixtureRate(t *testing.T, provider, model, doc, detail string) Observation 
 	return obs
 }
 
+const threshold = "For models and service tiers with **Long** rates, use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request."
+
 func TestEnterpriseOpenAIScope(t *testing.T) {
 	mini := fixtureRate(t, "openai", "gpt-5.4-mini-2026-03-17", openAIStandardFixture, openAIDetailFixture)
 	require.EqualValues(t, 1_000_000_000, mini.EnterpriseMaxInput)
 	require.EqualValues(t, 75_000, mini.Cached)
 	shortDetail := strings.Replace(openAIDetailFixture, "### Text tokens", "### Text tokens\n\nStandard rates for `gpt-5.4-mini` (short context).", 1)
 	require.Zero(t, fixtureRate(t, "openai", mini.Model, openAIStandardFixture, shortDetail).EnterpriseMaxInput)
-	const threshold = "For models and service tiers with **Long** rates, use **Short** for requests with up to 272,000 input tokens, including cached input. Above 272,000 input tokens, Long rates apply to all input and output tokens in that request."
+
 	standard := strings.Replace(openAIStandardFixture, "# Pricing", "# Pricing\n\n"+threshold+"\n\nSpeed", 1)
 	detail := strings.NewReplacer("- Default snapshot: `gpt-5.4-mini-2026-03-17`\n", "", "gpt-5.4-mini", "gpt-future",
 		"### Text tokens", "### Text tokens\n\nStandard rates for `gpt-future` (short context).",

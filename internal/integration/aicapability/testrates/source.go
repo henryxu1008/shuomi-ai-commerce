@@ -27,17 +27,18 @@ const (
 type Observation struct {
 	Preset ai.PresetImage `json:"presetImage,omitzero"`
 	Price
-	ConfirmedSnapshot    string            `json:"-"` // explicit vendor model-page snapshot; ordinary rate fallback remains unchanged.
-	CommerceLimits       OpenAIModelLimits `json:"-"`
-	ImageMicros          int64             `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
-	ImageTokens          ImageTokenRate    `json:"-"`
-	ImageCandidate       bool              `json:"-"` // Public image model, never a text offer.
-	EnterpriseMaxInput   int64
-	EnterpriseSharedMode bool
-	Source, PublicModel  string
-	Document, Detail     [sha256.Size]byte
-	Until                time.Time
-	ValidBefore          time.Time // input tariff or schedule boundary when earlier than the default publication lifetime
+	cacheWriteRequired, explicitCacheEligible bool              // For counted commerce only, never Pricing/Card capabilities for ordinary text.
+	ConfirmedSnapshot                         string            `json:"-"` // explicit vendor model-page snapshot; ordinary rate fallback remains unchanged.
+	CommerceLimits                            OpenAIModelLimits `json:"-"`
+	ImageMicros                               int64             `json:"imageMicros,omitempty"` // CNY micros per output image, mutually exclusive with token rates.
+	ImageTokens                               ImageTokenRate    `json:"-"`
+	ImageCandidate                            bool              `json:"-"` // Public image model, never a text offer.
+	EnterpriseMaxInput                        int64
+	EnterpriseSharedMode                      bool
+	Source, PublicModel                       string
+	Document, Detail                          [sha256.Size]byte
+	Until                                     time.Time
+	ValidBefore                               time.Time // input tariff or schedule boundary when earlier than the default publication lifetime
 }
 
 const untieredInputLimit int64 = 1_000_000_000
@@ -45,12 +46,14 @@ const untieredInputLimit int64 = 1_000_000_000
 // Keep a tentative parser result private until the entire observation
 // (including the model page and the final authorization check) is valid.
 type priceScope struct {
-	modalities        openAIModalities
-	confirmedSnapshot string
-	commerceLimits    OpenAIModelLimits
-	maxInput          int64
-	sharedMode        bool
-	vision            bool
+	cacheWriteRequired, cacheWritePair, explicitCacheEligible bool
+	shortWrite                                                int64
+	modalities                                                openAIModalities
+	confirmedSnapshot                                         string
+	commerceLimits                                            OpenAIModelLimits
+	maxInput                                                  int64
+	sharedMode                                                bool
+	vision                                                    bool
 }
 
 type book struct {
@@ -65,13 +68,16 @@ type book struct {
 	rows             map[string]Observation
 	// The validated text model facts share the same sheet/card owner, but
 	// not the one-minute manual test offer lifecycle.
-	commerceRows map[string]Observation
-	digest       [sha256.Size]byte
-	publicDetail [sha256.Size]byte
-	public       map[string]Observation
-	hints        map[string]DirectoryHint
-	freshUntil   time.Time
-	candidates   []string
+	commerceRows  map[string]Observation
+	cacheGuideSHA string
+	cacheGuideAt  time.Time
+	guideFetching sync.Mutex
+	digest        [sha256.Size]byte
+	publicDetail  [sha256.Size]byte
+	public        map[string]Observation
+	hints         map[string]DirectoryHint
+	freshUntil    time.Time
+	candidates    []string
 
 	// In-flight requests/backoff for automatic public-document refreshes.
 	commerceRefresh map[string]commerceDocumentRefresh
@@ -190,21 +196,30 @@ func (c *Catalog) CommerceDocumentsCurrent(model string, price, card [sha256.Siz
 // negative invalidation check. A cold process has no execution authority.
 // Match the exact model and fixed snapshot to a successfully verified current
 // public observation; this check (including execution and handoff) never fetches.
-func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.CommerceModelCapacity, maxInput, input, output, cached int64, at time.Time) bool {
+// Empty/true denotes only a verified legacy three-rate contract. A declared write tariff
+// without matching explicit-mode evidence must not fall back to v2. No fetch at handoff.
+func (c *Catalog) CommerceExecutionDocumentsCurrent(model string, capacity ai.CommerceModelCapacity, maxInput, input, output, cached int64, at time.Time) (string, bool) {
 	if c == nil || c.books["openai"] == nil || !capacity.CurrentAt(at) {
-		return false
+		return "", false
 	}
 	b := c.books["openai"]
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	r, ok := b.commerceRows[model]
 	if !ok || !commerceObservationCurrent(r, at) || b.digest != r.Document || b.openAICardHashes[r.PublicModel] != r.Detail {
-		return false
+		return "", false
 	}
-	return r.Model == model && r.PublicModel == capacity.PublicModel && r.ConfirmedSnapshot == capacity.Snapshot &&
+	matches := r.Model == model && r.PublicModel == capacity.PublicModel && r.ConfirmedSnapshot == capacity.Snapshot &&
 		hex.EncodeToString(r.Document[:]) == capacity.PriceDocumentSHA && hex.EncodeToString(r.Detail[:]) == capacity.ModelCardSHA &&
 		r.CommerceLimits == (OpenAIModelLimits{capacity.ContextTokens, capacity.InputTokens, capacity.OutputTokens}) &&
 		r.EnterpriseMaxInput == maxInput && r.Input == input && r.Output == output && r.Cached == cached
+	if !matches || !r.cacheWriteRequired {
+		return "", matches
+	}
+	if !r.explicitCacheEligible || b.cacheGuideSHA == "" || at.Before(b.cacheGuideAt) || !at.Before(b.cacheGuideAt.Add(ai.CommerceModelCapacityLifetime)) {
+		return "", false
+	}
+	return b.cacheGuideSHA, true
 }
 
 func commerceObservationCurrent(r Observation, at time.Time) bool {
@@ -324,6 +339,7 @@ func (c *Catalog) resolveAbility(ctx context.Context, provider, model, ability s
 		r.Price, ok = scope.verifyOpenAI(row, detail, model)
 		r.ConfirmedSnapshot = scope.confirmedSnapshot
 		r.CommerceLimits = scope.commerceLimits
+		r.cacheWriteRequired, r.explicitCacheEligible = scope.cacheWriteRequired, scope.explicitCacheEligible
 	} else if image {
 		if amount := bailianImages(doc)[model]; amount > 0 {
 			r.Price = Price{Provider: provider, Model: model}

@@ -29,15 +29,16 @@ const CommerceModelCapacityVersion = "openai-responses-capacity-v1"
 // to a single version. Absent preserves the historical frozen profile bytes.
 const CommerceExecutionCountedStreamV1 = "commerce-counted-stream-v1"
 const CommerceExecutionLongReplyV2 = "commerce-counted-long-reply-v2"
+const CommerceExecutionExplicitCacheV3 = "commerce-counted-explicit-no-cache-v3"
 
 // These are frozen execution-policy versions, not model-specific adapters or
 // new provider qualifications.
 func (p ModelProfile) AdaptiveCommerceExecution() bool {
-	return p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 || p.CommerceExecutionVersion == CommerceExecutionLongReplyV2
+	return p.CommerceExecutionVersion == CommerceExecutionCountedStreamV1 || p.CommerceExecutionVersion == CommerceExecutionLongReplyV2 || p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3
 }
 
 func (p ModelProfile) LongCommerceReplies() bool {
-	return p.CommerceExecutionVersion == CommerceExecutionLongReplyV2 && p.CountedCommerceAction()
+	return (p.CommerceExecutionVersion == CommerceExecutionLongReplyV2 || p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3) && p.CountedCommerceAction()
 }
 
 const CommerceModelCapacityLifetime = 24 * time.Hour
@@ -56,6 +57,7 @@ func (c CommerceModelCapacity) CurrentAt(at time.Time) bool {
 // and official model/price facts, not the old ordinary-text qualification or
 // a platform tariff. ModelProfile freezes the exact documented wire snapshot.
 type OwnedCommerceActionEvidence struct {
+	CacheGuideSHA        string `json:",omitempty"` // Current public guide, new execution profiles only; never part of provider qualification.
 	SchemaVersion        string `json:",omitempty"`
 	Capacity             CommerceModelCapacity
 	ReceiptProof         string
@@ -84,7 +86,11 @@ func (e OwnedCommerceActionEvidence) Valid() bool {
 func (p ModelProfile) ownedCommerceActionShape() bool {
 	e := p.OwnedCommerceAction
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
-	return e.Valid() && p.CommerceDecisionEvidence == "" && !p.hasOwnedTextBinding() &&
+	cacheProofOK := e.CacheGuideSHA == ""
+	if p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3 {
+		cacheProofOK = validTextDigest(e.CacheGuideSHA)
+	}
+	return e.Valid() && cacheProofOK && p.CommerceDecisionEvidence == "" && !p.hasOwnedTextBinding() &&
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy && p.ProviderID == "openai" &&
 		p.AdapterKind == "openai-responses" && p.UsageMappingVersion == "openai-text-v1" &&
 		p.BillingMode == ModelUsageOnly && IsScopedCommandID("uc-", p.ConnectionID) &&

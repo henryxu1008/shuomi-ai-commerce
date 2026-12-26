@@ -216,6 +216,9 @@ func responsesTextRequest(cfg ComponentConfig, system, prompt string) responses.
 	if effort := responsesReasoningEffort(cfg.AdapterPolicyVersion); effort != "" {
 		request.Reasoning = shared.ReasoningParam{Effort: effort}
 	}
+	if cfg.explicitNoCache {
+		request.PromptCacheOptions = responses.ResponseNewParamsPromptCacheOptions{Mode: "explicit"}
+	}
 	if cfg.Adapter == AdapterOpenAIResponses {
 		request.ServiceTier = responses.ResponseNewParamsServiceTierDefault
 	}
@@ -254,6 +257,10 @@ func DynamicResponsesWireDigest(input aicapability.TextInputIdentity, quote aica
 	return responseWireDigest(wire), nil
 }
 
+func explicitCommerceNoCache(p aicapability.ModelProfile) bool {
+	return p.CommerceExecutionVersion == aicapability.CommerceExecutionExplicitCacheV3 && p.CountedCommerceAction()
+}
+
 func countedCommerceStream(p aicapability.ModelProfile) bool {
 	return p.CountedCommerceAction() && p.AdaptiveCommerceExecution()
 }
@@ -281,6 +288,7 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 	profile := input.Profile
 	request := responsesTextRequest(ComponentConfig{
 		commerceDecision:      input.Operation == aicapability.OperationCommerceGoalDecision,
+		explicitNoCache:       explicitCommerceNoCache(profile),
 		countedCommerceStream: countedCommerceStream(profile),
 		commerceSchema:        commerceWireSchema(input),
 		Adapter:               AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
@@ -358,6 +366,13 @@ func matchesCountedStreamFlag(raw json.RawMessage, expected bool) bool {
 	return len(raw) == 0
 }
 
+func matchesCommerceCache(raw json.RawMessage, cfg GuardConfig) bool {
+	if !cfg.explicitNoCache {
+		return raw == nil
+	}
+	return cfg.longCommerceRoute() && bytes.Equal(raw, []byte(`{"mode":"explicit"}`))
+}
+
 func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 	var request struct {
 		Model        string          `json:"model"`
@@ -370,8 +385,9 @@ func validResponsesTextWire(raw []byte, cfg GuardConfig) bool {
 		Text         json.RawMessage `json:"text"`
 		Reasoning    json.RawMessage `json:"reasoning"`
 		Stream       json.RawMessage `json:"stream"`
+		Cache        json.RawMessage `json:"prompt_cache_options"`
 	}
-	if !decodeClosedSingleImageJSON(raw, &request) || !matchesCountedStreamFlag(request.Stream, cfg.countedCommerceStream) {
+	if !decodeClosedSingleImageJSON(raw, &request) || !matchesCommerceCache(request.Cache, cfg) || !matchesCountedStreamFlag(request.Stream, cfg.countedCommerceStream) {
 		return false
 	}
 	if input := cfg.responsesInput; input != nil && (request.Input != input.Prompt || request.Instructions != input.System) {
@@ -543,6 +559,9 @@ func observeResponsesTextUsageWithReason(raw []byte, cfg GuardConfig) (ObservedU
 		cached, rejection = responseCachedInput(u.InputDetails, platform)
 		if rejection != "" {
 			return ObservedUsage{}, "", rejection
+		}
+		if cfg.explicitNoCache && cached != nil && *cached != 0 {
+			return ObservedUsage{}, "", responsesUsageCacheDetailsInvalid
 		}
 	}
 	nativeContent := cfg.nativeBailianContentDigest != nil

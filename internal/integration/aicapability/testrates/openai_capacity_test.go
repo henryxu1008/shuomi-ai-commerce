@@ -108,7 +108,8 @@ func TestOpenAICapacityDocumentsKnownChangeInvalidatesWithoutNewNetworkRead(t *t
 	require.True(t, c.CommerceDocumentsCurrent(f.PublicModel, f.Document, f.Detail))
 	cap := ai.CommerceModelCapacity{Version: ai.CommerceModelCapacityVersion, PublicModel: f.PublicModel, Snapshot: f.ConfirmedSnapshot, ContextTokens: f.CommerceLimits.Context, InputTokens: f.CommerceLimits.Input, OutputTokens: f.CommerceLimits.Output, PriceDocumentSHA: hex.EncodeToString(f.Document[:]), ModelCardSHA: hex.EncodeToString(f.Detail[:]), SourceSHA: strings.Repeat("a", 64), ObservedAt: now.Unix(), ValidUntil: now.Add(ai.CommerceModelCapacityLifetime).Unix()}
 	current := func(cat *Catalog) bool {
-		return cat.CommerceExecutionDocumentsCurrent(f.Model, cap, f.EnterpriseMaxInput, f.Input, f.Output, f.Cached, now)
+		_, ok := cat.CommerceExecutionDocumentsCurrent(f.Model, cap, f.EnterpriseMaxInput, f.Input, f.Output, f.Cached, now)
+		return ok
 	}
 	require.True(t, current(c))
 	require.False(t, current(New(nil)))

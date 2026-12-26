@@ -24,8 +24,9 @@ func projectCommerceActionCount(raw []byte, cfg GuardConfig) (OpenAISolCountWire
 		MaxOutput    int             `json:"max_output_tokens"`
 		ServiceTier  string          `json:"service_tier"`
 		Stream       json.RawMessage `json:"stream"`
+		Cache        json.RawMessage `json:"prompt_cache_options"`
 	}
-	if !decodeClosedSingleImageJSON(raw, &create) || create.Model != cfg.ModelID ||
+	if !decodeClosedSingleImageJSON(raw, &create) || !matchesCommerceCache(create.Cache, cfg) || create.Model != cfg.ModelID ||
 		create.Store == nil || *create.Store || create.Background == nil || *create.Background ||
 		create.MaxOutput != cfg.MaximumOutputTokens || create.ServiceTier != "default" || !matchesCountedStreamFlag(create.Stream, cfg.countedCommerceStream) {
 		return OpenAISolCountWire{}, ErrInvalid

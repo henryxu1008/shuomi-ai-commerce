@@ -43,7 +43,7 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 }
 
 type commerceExecutionDocuments interface {
-	CommerceExecutionDocumentsCurrent(CommerceActionConfiguration) bool
+	CommerceExecutionDocumentsCurrent(CommerceActionConfiguration) (string, bool)
 }
 
 // RefreshCommerceDecisionDocuments is a separate, anonymous preparation step
@@ -83,11 +83,13 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 		selected, r, err := current(check)
 		return err == nil && r == rev && selected.Reference == q.Reference && selected.CommerceConfiguration != nil && *selected.CommerceConfiguration == e
 	}
-	if !docs.CommerceExecutionDocumentsCurrent(e) {
+	if _, ok := docs.CommerceExecutionDocumentsCurrent(e); !ok {
 		docs.RefreshCommerceDocuments(ctx, e.Model, stillSelected)
 	}
-	if stillSelected(ctx) && docs.CommerceExecutionDocumentsCurrent(e) {
-		return rev
+	if stillSelected(ctx) {
+		if _, ok := docs.CommerceExecutionDocumentsCurrent(e); ok {
+			return rev
+		}
 	}
 	return ""
 }
@@ -130,7 +132,11 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	if rev == "" || !e.Valid(time.Now()) || q.Source != "enterprise" || q.CredentialOwner != "" {
 		return q, "", ErrNeedsConfiguration
 	}
-	if !ok || !documents.CommerceExecutionDocumentsCurrent(e) {
+	if !ok {
+		return q, "", errors.Join(ErrNeedsConfiguration, ErrCommerceDocumentsRefresh)
+	}
+	guide, current := documents.CommerceExecutionDocumentsCurrent(e)
+	if !current {
 		return q, "", errors.Join(ErrNeedsConfiguration, ErrCommerceDocumentsRefresh)
 	}
 	protocol, ok := ai.CommerceProtocolForSchema(ai.CommerceEvidenceSchema(e.SchemaVersion))
@@ -163,6 +169,10 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		// The original Run/caller context always wins if shorter; this is the
 		// existing generic transport ceiling, not a new per-round time grant.
 		DeadlineBound: 2 * time.Minute,
+	}
+	if guide != "" {
+		p.CommerceExecutionVersion = ai.CommerceExecutionExplicitCacheV3
+		p.OwnedCommerceAction.CacheGuideSHA = guide
 	}
 	if !p.CountedCommerceAction() || p.Validate() != nil {
 		return q, "", ErrNeedsConfiguration

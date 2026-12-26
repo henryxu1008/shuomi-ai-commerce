@@ -158,42 +158,44 @@ func (md openAIDoc) commerceModelLimits(slug, snapshot string) OpenAIModelLimits
 		return zero
 	}
 	// An endpoint alone does not establish JSON schema support.
-	feature := func(title string) (int, bool) {
-		var h ast.Node
-		for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
-			if head, ok := n.(*ast.Heading); ok && head.Level == 2 && md.raw(n) == title {
-				if h != nil {
-					return 0, false
-				}
-				h = n
-			}
-		}
-		if h == nil {
-			return 0, true
-		}
-		// A lower heading cannot change the polarity of features and
-		// have the inherited outer heading certify their opposite.
-		if !commerceSectionBlocks(h, func(block ast.Node) bool {
-			return block.Kind() != ast.KindHeading || !md.commerceMentions(block, "supported features", "unsupported", "not supported", "not available")
-		}) {
-			return 0, false
-		}
-		count := 0
-		ok := md.commerceListFacts(h, []string{"structured", "json schema", "json-schema"}, func(raw string) bool {
-			if raw != "structured_outputs" {
-				return false
-			}
-			count++
-			return true
-		})
-		return count, ok
-	}
-	supported, ok := feature("Supported features")
+
+	supported, ok := md.commerceFeatureCount("Supported features", []string{"structured", "json schema", "json-schema"}, "structured_outputs")
 	if !ok || supported != 1 {
 		return zero
 	}
-	if unsupported, valid := feature("Unsupported features"); !valid || unsupported != 0 {
+	if unsupported, valid := md.commerceFeatureCount("Unsupported features", []string{"structured", "json schema", "json-schema"}, "structured_outputs"); !valid || unsupported != 0 {
 		return zero
 	}
 	return r
+}
+
+func (md openAIDoc) commerceFeatureCount(title string, markers []string, feature string) (int, bool) {
+	var h ast.Node
+	for n := md.root.FirstChild(); n != nil; n = n.NextSibling() {
+		if head, ok := n.(*ast.Heading); ok && head.Level == 2 && md.raw(n) == title {
+			if h != nil {
+				return 0, false
+			}
+			h = n
+		}
+	}
+	if h == nil {
+		return 0, true
+	}
+	// A lower heading cannot change the polarity of features and
+	// have the inherited outer heading certify their opposite.
+	if !commerceSectionBlocks(h, func(block ast.Node) bool {
+		return block.Kind() != ast.KindHeading || !md.commerceMentions(block, "supported features", "unsupported", "not supported", "not available")
+	}) {
+		return 0, false
+	}
+	count := 0
+	ok := md.commerceListFacts(h, markers, func(raw string) bool {
+		if raw != feature {
+			return false
+		}
+		count++
+		return true
+	})
+	return count, ok
 }
