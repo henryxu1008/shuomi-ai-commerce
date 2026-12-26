@@ -21,7 +21,13 @@ import (
 
 func productReviewRoutes(s *review.Service, bind func(context.Context, string) (context.Context, error), projections ...productReviewContextProjector) []httproute.Descriptor {
 	base := "/api/product/text-proposals"
-	specs := []struct{ method, path, kind string }{{"GET", base, "list"}, {"GET", base + "/:proposal_id", "get"}, {"POST", base + "/:proposal_id/decisions", "decision"}, {"POST", base + "/:proposal_id/apply", "apply"}}
+	specs := []struct{ method, path, kind string }{
+		{"GET", base, "list"}, {"GET", base + "/:proposal_id", "get"},
+		{"POST", base + "/:proposal_id/decisions", "decision"},
+		{"POST", base + "/:proposal_id/apply", "apply"},
+		{"POST", base + "/:proposal_id/decisions/receipt", "decision-receipt"},
+		{"POST", base + "/:proposal_id/apply/receipt", "apply-receipt"},
+	}
 	routes := make([]httproute.Descriptor, 0, len(specs))
 	for _, spec := range specs {
 		policy, permission := httproute.OrganizationAccessPolicyLiveWrite, authz.PermissionLocalAgentWrite
@@ -151,9 +157,9 @@ func productReviewRequest(c *gin.Context, s *review.Service, kind string) {
 	var apply review.ApplyInput
 	var input any
 	switch kind {
-	case "decision":
+	case "decision", "decision-receipt":
 		input = &decision
-	case "apply":
+	case "apply", "apply-receipt":
 		input = &apply
 	default:
 		reviewResponse(c, v, review.ErrInvalid)
@@ -186,6 +192,22 @@ func productReviewRequest(c *gin.Context, s *review.Service, kind string) {
 	keys := c.Request.Header.Values("Idempotency-Key")
 	if err != nil || len(keys) != 1 {
 		reviewResponse(c, v, review.ErrInvalid)
+		return
+	}
+	if kind == "decision-receipt" || kind == "apply-receipt" {
+		id := c.Param("proposal_id")
+		var found bool
+		if kind == "decision-receipt" {
+			found, err = s.ReadDecisionReceipt(ctx, keys[0], id, decision)
+		} else {
+			found, err = s.ReadApplyReceipt(ctx, keys[0], id, apply)
+		}
+		if err != nil {
+			writeProductReviewError(c, err)
+			return
+		}
+		setProductReviewHeaders(c)
+		c.JSON(http.StatusOK, gin.H{"proposal_id": id, "found": found})
 		return
 	}
 	switch kind {

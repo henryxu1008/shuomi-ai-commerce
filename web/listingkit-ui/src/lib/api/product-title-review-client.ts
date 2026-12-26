@@ -1,4 +1,4 @@
-import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema, productTitleOrganizationSchema, type ProductTitleApplyInput, type ProductTitleDecisionInput, type ProductTitleProposal, type ProductTitleProposalList, type ProductTitleReviewFailure } from "./product-title-review";
+import { PRODUCT_REVIEW_RESPONSE_BYTES, parseProductReviewReceipt, parseProductTitleProposal, parseProductTitleProposalList, parseProductTitleReviewFailure, productTitleApplySchema, productTitleCursorSchema, productTitleDecisionSchema, productTitleIDSchema, productTitleIdempotencyKeySchema, productTitleOrganizationSchema, type ProductTitleApplyInput, type ProductTitleDecisionInput, type ProductTitleProposal, type ProductTitleProposalList, type ProductTitleReviewFailure } from "./product-title-review";
 import { readProductReviewJSON } from "./product-title-review-json";
 
 type Scope = { organizationId: string; userId?: string; signal?: AbortSignal };
@@ -56,6 +56,15 @@ export async function fetchProductTitleProposals(input: Scope & { limit?: number
 export async function fetchProductTitleProposal(input: Detail): Promise<ProductTitleProposal> {
   validateDetail(input); return request(`${base}/${input.proposalId}`, input, detailParser(input.proposalId));
 }
+export async function readProductReviewReceipt(input: Write<ProductTitleDecisionInput | ProductTitleApplyInput>) {
+  validateDetail(input);
+  const decision = "action" in input.input;
+  const parsed = (decision ? productTitleDecisionSchema : productTitleApplySchema).safeParse(input.input);
+  if (!parsed.success || !productTitleIdempotencyKeySchema.safeParse(input.idempotencyKey).success) throw invalid();
+  return request(`${base}/${input.proposalId}/${decision ? "decisions" : "apply"}/receipt`, input,
+    value => parseProductReviewReceipt(value, input.proposalId), { key: input.idempotencyKey, body: JSON.stringify(parsed.data) });
+}
+
 export async function decideProductTitleProposal(input: Write<ProductTitleDecisionInput>): Promise<ProductTitleProposal> {
   validateDetail(input);
   const parsed = productTitleDecisionSchema.safeParse(input.input);

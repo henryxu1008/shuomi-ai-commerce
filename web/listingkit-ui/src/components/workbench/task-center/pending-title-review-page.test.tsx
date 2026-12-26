@@ -9,9 +9,9 @@ import { contentProposalFixture } from "@/test/product-content-review-fixture";
 import { parseProductTitleProposal } from "@/lib/api/product-title-review";
 import { PendingTitleReviewPageContent } from "./pending-title-review-page";
 
-const calls = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), decide: vi.fn(), apply: vi.fn(), context: {} as Record<string, unknown> }));
+const calls = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), decide: vi.fn(), apply: vi.fn(), receipt: vi.fn(), context: {} as Record<string, unknown> }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => calls.context }));
-vi.mock("@/lib/api/product-title-review-client", async (original) => ({ ...await original<object>(), fetchProductTitleProposals: calls.list, fetchProductTitleProposal: calls.get, decideProductTitleProposal: calls.decide, applyProductTitleProposal: calls.apply }));
+vi.mock("@/lib/api/product-title-review-client", async (original) => ({ ...await original<object>(), fetchProductTitleProposals: calls.list, fetchProductTitleProposal: calls.get, decideProductTitleProposal: calls.decide, applyProductTitleProposal: calls.apply, readProductReviewReceipt: calls.receipt }));
 let client: QueryClient;
 const proposal = (state: ProductTitleProposal["state"] = "pending", revision = "1"): ProductTitleProposal => ({ ...titleProposalFixture(), state, revision, input: { product_key: "product", base_version: "9007199254740993" } });
 const collection = (): ProductTitleProposalList => ({ schema_version: 1, coverage: "product-title-proposals-only", items: [{ proposal_id: proposal().proposal_id, product_key: "product", base_version: "9007199254740993", proposal_revision: "1", state: "pending" }], next_cursor: null });
@@ -22,7 +22,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   calls.context = { user: { id: "owner" }, effectiveOrganization: { id: "200" }, roles: ["listingkit_admin"], permissions: ["listingkit.admin.read","listingkit.admin.write","product_sourcing.write","local_agent.write","listingkit.image_agent.read","listingkit.image_agent.write","workbench.agent.read","workbench.agent.use","workbench.agent.configure","workbench.chat.read","workbench.chat.use","workbench.task.read","workbench.knowledge.read","workbench.knowledge.manage","workbench.store.read","workbench.store.create","workbench.store.update","workbench.store.lifecycle","workbench.store.delete","workbench.source_account.read","workbench.source_account.manage","workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read","workbench.commercial.purchase","workbench.commercial.wallet_topup"], retry: vi.fn() };
   calls.list.mockReset().mockResolvedValue(collection()); calls.get.mockReset().mockResolvedValue(proposal());
-  calls.decide.mockReset().mockResolvedValue(proposal("accepted", "2")); calls.apply.mockReset();
+  calls.decide.mockReset().mockResolvedValue(proposal("accepted", "2")); calls.apply.mockReset(); calls.receipt.mockReset().mockResolvedValue({found:true, proposal_id:proposal().proposal_id});
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
 });
@@ -91,6 +91,69 @@ it("editing accepted data hides Apply and saves a new pending revision without a
   expect(calls.apply).not.toHaveBeenCalled();
 });
 
+it.each(["accept","reject","apply"] as const)("verification cannot be the first %s delivered to the server", async action => {
+  const apply = action === "apply";
+  const write = apply ? calls.apply : calls.decide;
+  if (apply) calls.get.mockResolvedValue(proposal("accepted", "2"));
+  write.mockRejectedValueOnce(failure("RESULT_UNVERIFIED", "unknown", 502)).mockResolvedValue(proposal(apply ? "applied" : action === "accept" ? "accepted" : "rejected","3"));
+  calls.receipt.mockResolvedValue({found:false, proposal_id:proposal().proposal_id});
+  await open();
+  const label = apply ? "应用到标准商品" : action === "accept" ? "接受提案" : "拒绝提案";
+  await userEvent.click(screen.getByRole("button",{name:label}));
+  if (apply) await userEvent.click(screen.getByRole("button",{name:"确认应用"}));
+  await userEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+  expect(write).toHaveBeenCalledOnce();
+  const { idempotencyKey, input, proposalId } = write.mock.calls[0][0];
+  expect(calls.receipt).toHaveBeenCalledWith(expect.objectContaining({idempotencyKey,input,proposalId,userId:"owner"}));
+  expect(screen.getByText(/原商品.*9007199254740993/)).toBeVisible();
+  await userEvent.click(await screen.findByRole("button",{name:"重新提交原操作"}));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(write.mock.calls[1][0]).toMatchObject({idempotencyKey,input,proposalId,userId:"owner"});
+});
+
+it.each(["stale_product_version","operation_conflict"])("unlocks after an explicit retry is definitively rejected with %s", async code => {
+  calls.decide.mockRejectedValueOnce(failure("RESULT_UNVERIFIED","unknown",502)).mockRejectedValueOnce(failure(code));
+  calls.receipt.mockResolvedValue({found:false,proposal_id:proposal().proposal_id});
+  await open();
+  await userEvent.click(screen.getByRole("button",{name:"接受提案"}));
+  await userEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+  await userEvent.click(await screen.findByRole("button",{name:"重新提交原操作"}));
+  expect(await screen.findByText("资料已变化，请重新读取")).toBeVisible();
+  expect(screen.queryByText("结果待核实")).toBeNull();
+  expect(calls.decide).toHaveBeenCalledTimes(2);
+  expect(calls.decide.mock.calls[0][0].idempotencyKey).toBe(calls.decide.mock.calls[1][0].idempotencyKey);
+});
+
+it("shows the actual edit and invalidates the retry when a later receipt read fails", async () => {
+  calls.decide.mockRejectedValueOnce(failure("RESULT_UNVERIFIED","unknown",502));
+  calls.receipt.mockResolvedValueOnce({found:false,proposal_id:proposal().proposal_id}).mockRejectedValueOnce(new Error("offline"));
+  await open();
+  await userEvent.click(screen.getByRole("button",{name:"编辑标题"}));
+  const editor = screen.getByRole("textbox",{name:"编辑标题"});
+  await userEvent.clear(editor); await userEvent.type(editor,"人工编辑标题");
+  await userEvent.click(screen.getByRole("button",{name:"保存为待审核提案"}));
+  await userEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+  expect(await screen.findByText(/原编辑标题为 人工编辑标题/)).toBeVisible();
+  await screen.findByRole("button",{name:"重新提交原操作"});
+  await userEvent.click(screen.getByRole("button",{name:"核实本次操作"}));
+  expect(screen.queryByRole("button",{name:"重新提交原操作"})).toBeNull();
+  expect(calls.decide).toHaveBeenCalledOnce();
+});
+
+it("a missing receipt cannot re-submit a superseded revision", async () => {
+  calls.decide.mockRejectedValue(failure("RESULT_UNVERIFIED", "unknown", 502));
+  calls.receipt.mockResolvedValue({found:false, proposal_id:proposal().proposal_id});
+  await open();
+  await userEvent.click(screen.getByRole("button",{name:"接受提案"}));
+  calls.get.mockResolvedValue({...proposal("pending","2"),after:"修改后的标题"});
+  await userEvent.click(await screen.findByRole("button",{name:"核实本次操作"}));
+  await screen.findByText("修改后的标题");
+  expect(screen.queryByText("结果待核实")).toBeNull();
+  expect(screen.getByRole("button",{name:"接受提案"})).toBeEnabled();
+  expect(calls.decide).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button",{name:"重新提交原操作"})).toBeNull();
+});
+
 it("double click dispatches once; unknown writes stay unknown after GET without receipt and replay only explicitly", async () => {
   const late = deferred<ProductTitleProposal>(); calls.decide.mockReturnValueOnce(late.promise).mockResolvedValue(proposal("accepted", "2"));
   await open(); await userEvent.dblClick(screen.getByRole("button", { name: "接受提案" }));
@@ -103,7 +166,8 @@ it("double click dispatches once; unknown writes stay unknown after GET without 
   calls.get.mockResolvedValue(proposal("accepted", "2"));
   await userEvent.click(screen.getByRole("button", { name: "核实本次操作" }));
   await screen.findByRole("button", { name: "应用到标准商品" });
-  const [first, second] = calls.decide.mock.calls.map(([input]) => input);
+  expect(calls.decide).toHaveBeenCalledOnce();
+  const first = calls.decide.mock.calls[0][0], second = calls.receipt.mock.calls[0][0];
   expect(second).toMatchObject({ idempotencyKey: first.idempotencyKey, input: first.input, proposalId: first.proposalId, organizationId: first.organizationId });
 });
 
@@ -192,14 +256,16 @@ it("authoritative rereads replace an accepted response and close its old revisio
 it("stopping a dispatched write retains uncertainty even if explicit verification cannot send", async () => {
   calls.decide.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => new Promise((_, reject) => {
     signal.addEventListener("abort", () => reject(failure("RESULT_UNVERIFIED", "unknown", 502)));
-  })).mockRejectedValueOnce(new ProductTitleReviewError(400, "INVALID_REQUEST", { code: "INVALID_REQUEST", message: "", requestId: "", fieldErrors: [] }, "not_sent"));
+  }));
+  calls.receipt.mockRejectedValueOnce(new ProductTitleReviewError(400, "INVALID_REQUEST", { code: "INVALID_REQUEST", message: "", requestId: "", fieldErrors: [] }, "not_sent"));
   await open(); await userEvent.click(screen.getByRole("button", { name: "接受提案" }));
   await userEvent.click(screen.getByRole("button", { name: "停止等待" }));
   await screen.findByText("结果待核实");
   await userEvent.click(screen.getByRole("button", { name: "核实本次操作" }));
   expect(await screen.findByText("结果待核实")).toBeVisible();
   expect(screen.queryByRole("button", { name: "接受提案" })).not.toBeInTheDocument();
-  expect(calls.decide.mock.calls[1][0].idempotencyKey).toBe(calls.decide.mock.calls[0][0].idempotencyKey);
+  expect(calls.decide).toHaveBeenCalledOnce();
+  expect(calls.receipt.mock.calls[0][0].idempotencyKey).toBe(calls.decide.mock.calls[0][0].idempotencyKey);
 });
 
 it("a rejected proposal leaves the actionable list but keeps its authorized terminal detail", async () => {
@@ -239,6 +305,7 @@ it("a late write failure cannot replace a new organization's review page", async
 it("a late collection read failure preserves an unknown write and its exact verification intent", async () => {
   const list = deferred<ProductTitleProposalList>(); calls.list.mockReturnValue(list.promise);
   calls.decide.mockRejectedValue(failure("RESULT_UNVERIFIED", "unknown", 502));
+  calls.receipt.mockRejectedValue(failure("RESULT_UNVERIFIED", "unknown", 502));
   render(tree(true, proposal().proposal_id));
   await userEvent.click(await screen.findByRole("button", { name: "接受提案" }));
   await screen.findByText("结果待核实");
@@ -246,7 +313,8 @@ it("a late collection read failure preserves an unknown write and its exact veri
   await screen.findByText("标题提案服务暂不可用");
   expect(screen.getByText("结果待核实")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "核实本次操作" }));
-  expect(calls.decide.mock.calls[1][0].idempotencyKey).toBe(calls.decide.mock.calls[0][0].idempotencyKey);
+  expect(calls.decide).toHaveBeenCalledOnce();
+  expect(calls.receipt.mock.calls[0][0].idempotencyKey).toBe(calls.decide.mock.calls[0][0].idempotencyKey);
 });
 
 it("collection permission denial clears an in-flight operation and releases the page lock", async () => {
@@ -345,7 +413,8 @@ it("keeps an own Apply unknown after GET until the original action is explicitly
   calls.apply.mockResolvedValue(ownProposal());
   await userEvent.click(screen.getByRole("button", { name: "核实本次操作" }));
   await screen.findByRole("link", { name: "返回优选申请并刷新资格" });
-  expect(calls.apply.mock.calls[1][0].idempotencyKey).toBe(calls.apply.mock.calls[0][0].idempotencyKey);
+  expect(calls.apply).toHaveBeenCalledOnce();
+  expect(calls.receipt.mock.calls[0][0].idempotencyKey).toBe(calls.apply.mock.calls[0][0].idempotencyKey);
 });
 
 it("removes the product-aware return when the current organization changes", async () => {

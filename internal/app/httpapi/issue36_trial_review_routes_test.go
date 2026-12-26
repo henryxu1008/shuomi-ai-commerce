@@ -14,10 +14,12 @@ import (
 func TestIssue36ReviewOnlyRoutesKeepDecisionAndApplyWithoutGeneration(t *testing.T) {
 	routes := productReviewRoutes(nil, nil)
 	want := map[currentApplicationRoute]struct{}{
-		{Method: http.MethodGet, Path: "/api/product/text-proposals"}:                         {},
-		{Method: http.MethodGet, Path: "/api/product/text-proposals/:proposal_id"}:            {},
-		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/decisions"}: {},
-		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/apply"}:     {},
+		{Method: http.MethodGet, Path: "/api/product/text-proposals"}:                                 {},
+		{Method: http.MethodGet, Path: "/api/product/text-proposals/:proposal_id"}:                    {},
+		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/decisions"}:         {},
+		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/apply"}:             {},
+		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/decisions/receipt"}: {},
+		{Method: http.MethodPost, Path: "/api/product/text-proposals/:proposal_id/apply/receipt"}:     {},
 	}
 	require.Len(t, routes, len(want))
 	for _, route := range routes {
@@ -45,7 +47,8 @@ func TestIssue36ReviewOnlyApplicationUsesExistingReviewOwner(t *testing.T) {
 
 	authorizer, err := authz.NewListingKitAuthorizer([]string{"operator"}, nil)
 	require.NoError(t, err)
-	resolver := workbenchcontext.NewResolver(fixture.grants, "project", "v1", nil)
+	authorizer.SetRolePolicyReader(acquisitionCurrentPolicies{})
+	resolver := workbenchcontext.NewResolver(acquisitionCurrentGrants{fixture.grants}, "project", "v1", nil)
 	routes, err := buildLocalTrialReviewRoutes(fixture.db, resolver, authorizer)
 	require.NoError(t, err)
 	server := buildHTTPServerFromRoutesAtWithAuthDependencies("127.0.0.1", 0, routes, routeAuthDependencies{workbenchVerifier: titleVerifier{}, organizationResolver: resolver, authorizer: authorizer})
@@ -57,6 +60,10 @@ func TestIssue36ReviewOnlyApplicationUsesExistingReviewOwner(t *testing.T) {
 	code, _, err = titleRequest(trial, http.MethodPost, titleBasePath, "operator", "B", "new-proposal", `{"product_key":"product","base_version":1}`)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusNotFound, code)
+	code, raw, err = titleRequest(trial, http.MethodPost, titleBasePath+"/"+created.ID+"/decisions/receipt", "admin", "B", "check", `{"action":"accept","expected_revision":1}`)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, code, string(raw))
+	require.JSONEq(t, `{"proposal_id":"`+created.ID+`","found":false}`, string(raw))
 	accepted := titleDecision(t, trial, created, "accept", "admin", "", http.StatusOK)
 	applied := titleApply(t, trial, accepted, "apply-seed-proposal", http.StatusOK)
 	require.Equal(t, "applied", applied.State)
