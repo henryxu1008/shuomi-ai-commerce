@@ -501,6 +501,46 @@ it("opens an image-only task from the same list and detail as existing business 
  client.clear();
 });
 
+it("withdraws retry after a later receipt check fails and never writes during review lookup", async () => {
+  const taskId = "550e8400-e29b-41d4-a716-446655440000";
+  const item = { id: taskId, conversationId: taskId, proposalId: taskId, kind: "product.content.localize", title: "描述任务",
+    goalSummary: "整理英文描述", createdAt: "2026-10-03T00:00:00Z", projectionAvailable: true, state: "WAITING_CONFIRMATION",
+    reason: "HUMAN_REVIEW_REQUIRED", canReview: true, productDetailsAvailable: true };
+  const writes: string[] = [], reads: string[] = [];
+  fixture.request.mockImplementation(async ({ route, key }) => {
+    if (route === "task-review") {
+      writes.push(key);
+      if (writes.length === 1) throw new Error("lost");
+    }
+    if (route === "task-review-receipt") {
+      reads.push(key);
+      if (reads.length === 2) throw new Error("unavailable");
+      return { taskId, missing: true };
+    }
+    return { task: writes.length > 1 ? { ...item, canReview: false, reviewId: taskId, reviewState: "pending" } : item };
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BusinessTaskPage taskId={taskId} /></QueryClientProvider>);
+  const press = async (name: string) => {
+    const button = await screen.findByRole("button", { name });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+  };
+  await press("提交建议供人工审核");
+  await press("核实原操作结果");
+  await screen.findByRole("button", { name: "重试原送审" });
+  await press("核实原操作结果");
+  await waitFor(() => expect(reads).toHaveLength(2));
+  expect(screen.queryByRole("button", { name: "重试原送审" })).toBeNull();
+  await press("核实原操作结果");
+  expect(writes).toHaveLength(1);
+  await press("重试原送审");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "核实原操作结果" })).toBeNull());
+  expect(writes).toEqual([expect.any(String), writes[0]]);
+  expect(reads).toEqual(Array(3).fill(writes[0]));
+  client.clear();
+});
+
 it("keeps the submission locked until the updated task is read",async()=>{
   const taskId="550e8400-e29b-41d4-a716-446655440000";
   const item={id:taskId,conversationId:taskId,proposalId:taskId,kind:"product.content.localize",title:"描述任务",

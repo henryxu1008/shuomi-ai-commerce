@@ -73,6 +73,15 @@ func (s *Store) BeginTaskAction(ctx context.Context, scope aiworkbench.Scope, in
 	return s.beginTaskAction(ctx, scope, input, actionFingerprint(input), true)
 }
 
+// ReadReviewReceipt uses the original lock and fingerprint without claiming
+// a missing key. The caller may only offer a new submission on a clean miss.
+func (s *Store) ReadReviewReceipt(ctx context.Context, scope aiworkbench.Scope, input aiworkbench.TaskActionInput) (aiworkbench.TaskActionReceipt, bool, error) {
+	if input.Action != aiworkbench.TaskActionReview {
+		return aiworkbench.TaskActionReceipt{}, false, aiworkbench.ErrInvalid
+	}
+	return s.beginTaskAction(ctx, scope, input, actionFingerprint(input), false)
+}
+
 // BeginRetiredTaskReconciliation reuses the original action key and receipt
 // owner. A pre-retirement start receipt cannot attest to a reconciliation.
 func (s *Store) BeginRetiredTaskReconciliation(ctx context.Context, scope aiworkbench.Scope, input aiworkbench.TaskActionInput, eligible bool) (aiworkbench.TaskActionReceipt, bool, error) {
@@ -115,6 +124,9 @@ func (s *Store) beginTaskAction(ctx context.Context, scope aiworkbench.Scope, in
 			return err
 		}
 		if !allowClaim {
+			if input.Action == aiworkbench.TaskActionReview {
+				return nil
+			}
 			return aiworkbench.ErrUnavailable
 		}
 		row = taskActionRow{OrganizationID: scope.OrganizationID, ActorID: scope.ActorID,

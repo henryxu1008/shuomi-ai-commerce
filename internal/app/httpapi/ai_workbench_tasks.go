@@ -651,7 +651,7 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	switch action {
 	case "task-start":
 		input.Action = aiworkbench.TaskActionStart
-	case "task-review":
+	case "task-review", "task-review-receipt":
 		input.Action = aiworkbench.TaskActionReview
 	case "task-resume":
 		input.Action = aiworkbench.TaskActionResume
@@ -722,7 +722,36 @@ func (a *aiWorkbenchApplication) taskAction(c *gin.Context, ctx context.Context,
 	}
 	var receipt aiworkbench.TaskActionReceipt
 	var replay bool
-	if reconcileOnly {
+	if action == "task-review-receipt" {
+		receipt, replay, err = a.store.ReadReviewReceipt(ctx, scope, input)
+		if err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		// A scoped key miss alone cannot authorize a retry. The project,
+		// store, product binding or run may have changed since the page opened.
+		view, viewErr := a.taskView(ctx, scope, task, false)
+		if viewErr != nil {
+			writeAIWorkbenchError(c, viewErr)
+			return
+		}
+		if view.ScopeUnavailable || view.HistoryUnavailable {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		if !replay {
+			if !view.CanReview || view.ReviewID != "" {
+				writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+				return
+			}
+			workbenchReplyOrError(c, http.StatusOK, gin.H{"taskId": id, "missing": true}, aiworkbench.ErrUnavailable)
+			return
+		}
+		if receipt.State == aiworkbench.TaskActionComplete {
+			replyCompletedTaskAction(c, view, nil, true)
+			return
+		}
+	} else if reconcileOnly {
 		receipt, replay, err = a.store.BeginRetiredTaskReconciliation(ctx, scope, input, canReconcile)
 	} else {
 		receipt, replay, err = a.store.BeginTaskAction(ctx, scope, input)

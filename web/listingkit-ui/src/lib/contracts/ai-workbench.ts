@@ -460,7 +460,7 @@ export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-titl
   "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "message-receipt" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-receipt"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
-  "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
+  "task-review-receipt" | "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
   "skill-authoring-validate" | "skill-authoring-recover-generation" | "skill-authoring-save" | "skill-authoring-save-package" | "skill-authoring-save-recover";
 
 const projectPlanPilotPrefix = "qwen-project-plan:";
@@ -593,6 +593,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
       if (path[2] === "start") return "task-start";
       if (path[2] === "resume") return "task-resume";
       if (path[2] === "review") return "task-review";
+      if (path[2] === "review-receipt") return "task-review-receipt";
       if (path[2] === "restore-copy") return "task-restore-copy";
       if (path[2] === "restore-copy-receipt") return "task-restore-copy-receipt";
     }
@@ -710,6 +711,10 @@ export const aiResponseSchemas = {
     "task-start": z.object({ task, replay: z.boolean() }),
     "task-resume": z.object({ task, replay: z.boolean() }),
     "task-review": z.object({ task, replay: z.boolean() }),
+    "task-review-receipt": z.union([
+      z.strictObject({ taskId: id, missing: z.literal(true) }),
+      z.strictObject({ task, replay: z.literal(true) }),
+    ]),
     "task-restore-copy": z.strictObject({reviewId:id}),
     "task-restore-copy-receipt": z.strictObject({reviewId:id.nullable()}),
 } as const;
