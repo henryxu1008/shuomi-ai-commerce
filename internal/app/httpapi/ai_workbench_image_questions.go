@@ -61,6 +61,77 @@ func (a *aiWorkbenchApplication) chatImageReadiness(c *gin.Context, ctx context.
 	workbenchReply(c, http.StatusOK, gin.H{"available": ready})
 }
 
+// A lookup accepts image identities only. It never enters admission, storage
+// dispatch, model execution or reconciliation, including for a ready command.
+func (a *aiWorkbenchApplication) readChatImageReceipt(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
+	id := c.Param("conversation_id")
+	key, err := workbenchKey(c)
+	var body struct {
+		Content string                  `json:"content"`
+		Images  []aiworkbench.ChatImage `json:"images"`
+	}
+	if err != nil || !acquisitionHTTPUUID(id) || c.Request.URL.RawQuery != "" ||
+		workbenchJSONLimit(c, &body, 50<<10) != nil || strings.TrimSpace(body.Content) == "" ||
+		len(body.Content) > 8192 || !aiworkbench.ValidChatImageSelection(body.Images) {
+		writeAIWorkbenchError(c, aiworkbench.ErrInvalid)
+		return
+	}
+	fresh, _, member, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, false)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	input := aiworkbench.MessageInput{Content: body.Content, ChatImages: body.Images}
+	command, found, err := a.service.ReadMessageReceipt(fresh, scope, id, key, input)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	result := gin.H{"state": nil}
+	if found {
+		if command.MemberID != member || command.FrozenScope == nil {
+			writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+			return
+		}
+		if _, err := a.authorizedFrozenScope(fresh, scope, command.ScopeRef(), false); err != nil {
+			writeAIWorkbenchError(c, err)
+			return
+		}
+		result["state"] = command.State
+	} else {
+		// Storage precedes message acceptance. Even two missing reads are
+		// not proof of rejection and must never authorize a new request key.
+		if !a.chatImages.available() {
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
+		operation := aiworkbench.ChatImageOperation(scope, member, id, key)
+		held, err := a.chatImages.Capacity.FindWrite(fresh, scope.OrganizationID, chatImageCapacityOwner, operation)
+		switch {
+		case errors.Is(err, storagecapacity.ErrNotFound):
+			result["storage"] = "missing"
+		case err != nil || held.ID == "":
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		case held.Intent != chatImageWriteIntent(scope.OrganizationID, operation, body.Content, body.Images):
+			writeAIWorkbenchError(c, aiworkbench.ErrIdempotencyConflict)
+			return
+		case held.State == "ABORTED":
+			result["storage"] = "aborted"
+		case held.State == "RESERVED" || held.State == "DISPATCHED" || held.State == "CLOSED":
+			result["storage"] = "reserved"
+		default:
+			writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
+			return
+		}
+	}
+	if _, _, current, err := a.checkGeneralConversation(ctx, scope, id, authz.PermissionWorkbenchChatUse, false); err != nil || current != member {
+		writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+		return
+	}
+	workbenchReply(c, http.StatusOK, result)
+}
+
 func (a *aiWorkbenchApplication) postChatImages(c *gin.Context, ctx context.Context, scope aiworkbench.Scope) {
 	id := c.Param("conversation_id")
 	key, err := workbenchKey(c)

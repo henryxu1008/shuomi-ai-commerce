@@ -402,6 +402,13 @@ const encodedChatImage=z.string().min(4).max(4*Math.ceil(maximumChatImageBytes/3
   .refine(value=>value.length%4===0&&/^[a-zA-Z0-9+/]+={0,2}$/.test(value)&&base64Bytes(value)<=maximumChatImageBytes);
 export const aiChatImageBody=z.strictObject({content:aiTitleMessageBody.shape.content,images:z.array(encodedChatImage).min(1).max(maximumChatImages)})
   .refine(value=>value.images.reduce((sum,image)=>sum+base64Bytes(image),0)<=maximumChatImagesTotal);
+export const chatImageIdentity=z.strictObject({
+  sha256:z.string().regex(/^[a-f0-9]{64}$/),mime:z.enum(["image/png","image/jpeg"]),
+  bytes:z.number().int().positive().max(maximumChatImageBytes),w:z.number().int().positive().max(8192),h:z.number().int().positive().max(8192),
+}).refine(image=>image.w*image.h<=16777216);
+export const aiChatImageCheck=z.strictObject({
+  content:aiChatImageBody.shape.content,images:z.array(chatImageIdentity).min(1).max(maximumChatImages),
+}).refine(value=>value.images.reduce((sum,image)=>sum+image.bytes,0)<=maximumChatImagesTotal);
 export const aiChatTurnBody=z.strictObject({content:aiTitleMessageBody.shape.content,creatorOnly:z.literal(true).optional(),skill:aiChatSkillReference.optional(),revision:aiChatSkillRevisionSnapshot.optional()}).refine(value=>value.creatorOnly ? !value.skill&&!value.revision : !value.revision||value.skill?.version===2);
 export const aiAuthoringValidation = aiTitleSkillDraft.extend({skillVersion: z.literal(3).optional()});
 export const aiAuthoringStart = z.strictObject({
@@ -457,7 +464,7 @@ export type AIWorkbenchRoute = GalleryRoute | "shop-title-receipts" | "shop-titl
   "goal-image-originals" | "goal-image-adopt-original" | "goal-image-status" | "goal-image-prepare" | "goal-image-confirm" | "goal-image-approve" | "listing-goal-read" | "listing-goal-select" | "message-listing-read" | "message-listing-bind" | "message-listing-action" | "message-listing-target-save" | "message-listing-target-check" | "message-listing-continue" |
   "own-intake-open" | "own-intake-read" | "own-intake-save" | "own-intake-continue" | "own-intake-proposal" | "own-intake-shopify-preview" |
   "message-listing-delivery" | "message-listing-recovery-preview" | "message-listing-recovery-confirm" |
-  "image-question-readiness" | "image-question-submit" | "image-question-attachment" |
+  "image-question-readiness" | "image-question-submit" | "image-question-receipt" | "image-question-attachment" |
   "chat-turn-submit" | "chat-turn-read" | "chat-turn-recover" | "scope-options" | "task-scope-options" | "subject-read" | "message" | "message-receipt" | "plain-reply-read" | "store-route" | "store-overview" | "confirm" | "task-list" | "task-cockpit-metrics" | "task-read" | "task-start" | "task-resume" | "task-review" | "task-restore-copy" | "task-restore-copy-receipt" |
   "schedule-availability"|"schedule-list"|"schedule-read"|"schedule-history"|"schedule-quote"|"schedule-receipt"|"schedule-create"|"schedule-edit"|"schedule-pause"|"schedule-resume"|"schedule-close"|"schedule-delete" |
   "task-review-receipt" | "skill-authoring-catalog" | "skill-authoring-list" | "skill-authoring-start" |
@@ -494,6 +501,7 @@ export function aiWorkbenchPath(method: string, path: string[]): AIWorkbenchRout
     if (path.length === 3 && path[2] === "project-plans" && method === "GET") return "project-plan-readiness";
     if (!isAcquisitionUUID(path[2] ?? "")) return null;
     if (path.length===4 && path[3]==="image-questions" && method==="POST") return "image-question-submit";
+    if (path.length===5 && path[3]==="image-questions" && path[4]==="receipt" && method==="POST") return "image-question-receipt";
     if (path.length===7 && path[3]==="messages" && isAcquisitionUUID(path[4]??"") && path[5]==="images" &&
         /^[0-3]$/.test(path[6]??"") && method==="GET") return "image-question-attachment";
     if(path[3]==="project-plans"){
@@ -695,6 +703,10 @@ export const aiResponseSchemas = {
     "message-listing-recovery-preview": shopifyChannelPreview,
     "message-listing-recovery-confirm": messageListingView,
     "image-question-readiness": z.strictObject({available:z.boolean()}),
+    "image-question-receipt":z.union([
+      z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"])}),
+      z.strictObject({state:z.null(),storage:z.enum(["missing","reserved","aborted"])}),
+    ]),
     "image-question-submit": z.strictObject({state:z.enum(["READY_TO_DISPATCH","COMPLETE","FAILED_BEFORE_DISPATCH","PLANNER_INVALID_OUTPUT","PLANNER_UNKNOWN"]),
       userMessageId:id, sourceSequence:z.number().int().positive(), assistantMessageId:z.string()}),
     "image-question-attachment": z.never(),

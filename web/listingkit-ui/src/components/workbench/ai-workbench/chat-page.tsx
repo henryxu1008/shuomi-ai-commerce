@@ -1403,6 +1403,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const canCheckMessage = canUse && !!execution.effectiveMemberId && !execution.isSwitching && !execution.error &&
     !newest?.scopeUnavailable && !current?.Archived && !detail.isError && !messageRecoveryError &&
     (!pendingMessage?.receiptMember || pendingMessage.receiptMember === execution.effectiveMemberId);
+  const imageActionLocked=imageSendLocked||!canCheckMessage||detail.isFetching;
   const canRetryMessage = awaitingReceipt && canCheckMessage && !detail.isFetching && checkedMessage?.request === pendingMessage;
   const continueMessage = canRetryMessage && checkedMessage?.action === "continue";
   const plainAvailable = canUse && !retainedCommercePreferred && newest?.plainReplyAvailable === true && current?.businessScope?.kind === "general" &&
@@ -1515,7 +1516,8 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
   const showDirectContentAction = !scopedRevision && Boolean((explicitContentWithoutSellingPoints || nativeDescription) && !pendingMessage && !offerRecentHistory &&
     !productHistoryOffer && !creatorSelected && !revisionContext && !conversationImages.pending && !conversationImages.pictures.length);
 
-  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalMessage = false) {
+  async function send(useDescriptionPilot = false, useRecentProjectHistory = false, confirmedProductHistory?: ProductHistoryRange, prepareContentDirectly = false, retryOriginalMessage = false, continueOriginalImage = false) {
+    if(continueOriginalImage&&(!activeImageQuestion||!conversationImages.canContinue))return;
     let goalRevision=!pendingMessage&&plainInput?routeRevision:undefined;
     if(abort.current||!activeImageQuestion&&!pendingMessage&&plainInput&&blockedGoal)return;
     if (detailVoiceActive||!activeImageQuestion&&retainedOrdinaryDraft||retryOriginalMessage && !canRetryOriginalPlain && !canRetryMessage || awaitingReceipt && !canCheckMessage) return;
@@ -1534,7 +1536,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
     if (!useDescriptionPilot && requiresPlanning && !prepareContentDirectly) return;
     if(imageDraftLocked || useRecentProjectHistory && !offerRecentHistory || confirmedProductHistory && (confirmedProductHistory !== productHistoryOffer || !canConfirmProductHistory))return;
     if(!originalMessage&&(conversationImages.pictures.length||conversationImages.pending)){
-      if(pending||imageSendLocked||!current||current.Archived||projectTask)return;
+      if(pending||imageActionLocked||!current||current.Archived||projectTask)return;
       if(!conversationImages.pending&&(library.launch||library.error||creatorSelected||revisionContext||textSkill||subject||templateId||knowledgeBaseId||conversationStore.choice?.kind==="store")){
         setError("请取消已选的技能、商品或店铺，再发送图片提问。");return;
       }
@@ -1544,7 +1546,7 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       abort.current=controller;
       setPending(true);setError("");
       try{
-        const result=await conversationImages.send(id,content,controller.signal,text=>updateConversationDraft(text,true));
+        const result=await conversationImages.send(id,content,controller.signal,text=>updateConversationDraft(text,true),continueOriginalImage);
         if(!controller.signal.aborted){
           if(result?.state==="COMPLETE")updateConversationDraft("");
           await detail.refetch();
@@ -2469,7 +2471,13 @@ function ConversationDetail({ scope, authorizationKey, canUse, canPlan, planning
       </div>}
       {organizePhotos?<Button disabled={organizeLocked} className={styles.send} title="发送并整理商品" aria-label="发送并整理商品" onClick={()=>void organizeProduct()}><ArrowUp aria-hidden/></Button>:
        (conversationImages.pictures.length>0||conversationImages.pending)&&!pendingMessage?
-        <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageSendLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>:
+        <>
+          <Button className={simpleSend?styles.send:undefined} title={simpleSend?"发送消息":undefined} disabled={reviewLocked||pending||imageActionLocked||(!conversationImages.pending&&(!content.trim()||imageQuestionTooLong||!conversationImages.available))} onClick={()=>void send()}>{pending?"处理中…":conversationImages.pending?"核实原图片提问":simpleSend?<><span className={styles.visuallyHidden}>发送消息</span><ArrowUp aria-hidden/></>:"发送消息"}</Button>
+          {conversationImages.canContinue&&<>
+            <p role="status">继续会沿用原问题和原图，可能补传图片、首次调用模型并产生费用。</p>
+            <Button disabled={reviewLocked||pending||imageActionLocked} onClick={()=>void send(false,false,undefined,false,false,true)}>继续处理原图片提问</Button>
+          </>}
+        </>:
         pendingPlain || pendingRecentHistory?<ChatMessageActions kind="pending" available={canUse}>{baseMessageSend}{retryOriginalMessage}</ChatMessageActions>:baseMessageSend}
         {organizePhotos&&retryOriginalMessage}
         {intakeCopy&&!pendingMessage&&(selectedTaskStore||plannedIntake)&&<p className="text-sm text-muted-foreground">

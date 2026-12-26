@@ -19,6 +19,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/s3"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
 )
 
 func TestChatImageQuestionUsesAuthorizedBudget(t *testing.T) {
@@ -73,6 +74,31 @@ func testChatImageQuestionBudget(t *testing.T, app *aiWorkbenchApplication, db *
 
 	key := uuid.NewString()
 	operation := aiworkbench.ChatImageOperation(scope, member, created.Conversation.ID, key)
+	check := func(k, content string, group []aiworkbench.ChatImage, status int) string {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{"content": content, "images": group})
+		require.NoError(t, err)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", path+"/receipt", "admin", "B", k, string(data))
+		require.NoError(t, err)
+		require.Equal(t, status, code, string(raw))
+		return string(raw)
+	}
+	for range 2 {
+		require.JSONEq(t, `{"state":null,"storage":"missing"}`, check(key, question, pictures, 200))
+	}
+	code, _, err := acquisitionHTTPRequest(server, "POST", path+"/receipt", "admin", "B", key, string(body))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusBadRequest, code, "a verification request must not accept image bytes")
+	storage := app.chatImages
+	app.chatImages = nil
+	check(key, question, pictures, 503)
+	app.chatImages = storage
+	_, err = app.chatImages.Capacity.FindWrite(ctx, scope.OrganizationID, chatImageCapacityOwner, operation)
+	require.ErrorIs(t, err, storagecapacity.ErrNotFound)
+	_, err = app.store.GetCommand(ctx, scope, key)
+	require.ErrorIs(t, err, aiworkbench.ErrNotFound)
+	require.Empty(t, objects.writes)
+	require.Zero(t, sends.Load())
 	model := chatImageModelInput(scope, member, "", operation, question, pictures, route.Profile)
 	whole, err := aicapability.QuoteText(model)
 	require.NoError(t, err)
@@ -83,6 +109,8 @@ func testChatImageQuestionBudget(t *testing.T, app *aiWorkbenchApplication, db *
 	limits.Tokens = 1
 	rejectedKey := uuid.NewString()
 	rejected := post(rejectedKey, http.StatusConflict)
+	require.JSONEq(t, `{"state":null,"storage":"aborted"}`, check(rejectedKey, question, pictures, 200))
+	check(rejectedKey, "另一问题", pictures, 409)
 	require.Equal(t, "CONTENT_QUOTE_LIMIT", rejected["code"])
 	require.Equal(t, false, rejected["messageAccepted"])
 	require.Empty(t, objects.writes)
@@ -95,8 +123,28 @@ func testChatImageQuestionBudget(t *testing.T, app *aiWorkbenchApplication, db *
 	rejected = post(rejectedKey, http.StatusConflict)
 	require.Equal(t, false, rejected["messageAccepted"])
 	require.Empty(t, objects.writes)
+	first := aiworkbench.ChatImageObject(operation, 0)
+	second := aiworkbench.ChatImageObject(operation, 1)
+	objects.interrupted = second
+	post(key, http.StatusServiceUnavailable)
+	held, err := app.chatImages.Capacity.FindWrite(ctx, scope.OrganizationID, chatImageCapacityOwner, operation)
+	require.NoError(t, err)
+	require.Equal(t, "DISPATCHED", held.State)
+	for range 2 {
+		require.JSONEq(t, `{"state":null,"storage":"reserved"}`, check(key, question, pictures, 200))
+	}
+	check(key, question, []aiworkbench.ChatImage{pictures[1], pictures[0]}, 409)
+	check(key, "修改问题", pictures, 409)
+	retained, err := app.chatImages.Capacity.FindWrite(ctx, scope.OrganizationID, chatImageCapacityOwner, operation)
+	require.NoError(t, err)
+	require.Equal(t, held, retained)
+	require.Equal(t, map[string]int{first: 1, second: 1}, objects.writes)
+	require.Zero(t, sends.Load())
 	sent := post(key, http.StatusOK)
 	require.Equal(t, string(aiworkbench.PlanningComplete), sent["state"])
+	require.JSONEq(t, `{"state":"COMPLETE"}`, check(key, question, pictures, 200))
+	check(key, question, []aiworkbench.ChatImage{pictures[1], pictures[0]}, 409)
+	require.Equal(t, map[string]int{first: 1, second: 2}, objects.writes)
 	require.EqualValues(t, 1, sends.Load())
 	require.Len(t, objects.writes, 2)
 	command, err := app.store.GetCommand(ctx, scope, key)
@@ -114,6 +162,7 @@ func testChatImageQuestionBudget(t *testing.T, app *aiWorkbenchApplication, db *
 	storedKey := uuid.NewString()
 	storedOperation := aiworkbench.ChatImageOperation(scope, member, created.Conversation.ID, storedKey)
 	require.NoError(t, app.chatImages.store(ctx, scope.OrganizationID, storedOperation, question, pictures, images))
+	require.JSONEq(t, `{"state":null,"storage":"reserved"}`, check(storedKey, question, pictures, 200))
 	unconfirmed := post(storedKey, http.StatusServiceUnavailable)
 	require.NotContains(t, unconfirmed, "messageAccepted", "an existing upload may have been admitted")
 	require.EqualValues(t, 1, sends.Load())

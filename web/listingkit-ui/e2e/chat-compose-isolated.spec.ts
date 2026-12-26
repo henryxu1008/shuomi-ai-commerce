@@ -622,14 +622,17 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
   ];
   const date="2026-11-18T00:00:00Z",businessScope={version:"workbench-scope-v1",kind:"general"};
   const conversation={ID:id,Scope:{OrganizationID:"org",ActorID:"user"},Title:"",Favorite:false,Archived:false,MetadataRevision:1,NextSequence:1,CreatedAt:date,UpdatedAt:date,businessScope};
-  let firstKey="", firstBody="", requests=0, creates=0, prepares=0, complete=false;
+  let firstKey="", firstBody="", requests=0, checks=0, creates=0, prepares=0, complete=false;
+  const unavailableCheck=retained==="selected-unavailable";
+  const oversizedKey="77777777-7777-4777-8777-777777777777";
+  let oversized="",oversizedPosts=0;
   if(retained==="stale-text-handoff")await page.addInitScript(({id,question})=>{
     if(sessionStorage.getItem("retained-handoff-seeded"))return;
     sessionStorage.setItem("retained-handoff-seeded","1");
     sessionStorage.setItem("ai-workbench:conversation-draft:"+JSON.stringify(["user","org",id]),
       JSON.stringify({id:"44444444-4444-4444-8444-444444444444",text:question,plainNotSent:true,goalReviewMember:"member"}));
   },{id,question});
-  await page.route("**/*",async route=>{
+  await context.route("**/*",async route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.origin!==origin)return route.abort();
     if(!path.startsWith("/api/"))return route.continue();
@@ -645,7 +648,24 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
       {ID:answerId,ConversationID:id,Sequence:2,Author:"ASSISTANT",Content:"图 1 是红色，图 2 是蓝色。",CreatedAt:date},
     ]:[],proposals:[],before:"",...(retained?{plainReplyAvailable:false,...(retained==="selected-unavailable"?{commerceGoalUnavailable:true}:{})}:{})});
     }
+    if(path===detail+"/image-questions/receipt"){
+      checks++;
+      expect(req.headers()["idempotency-key"]).toBe(firstKey);
+      expect(req.postDataJSON()).toEqual({content:question,images:pictures.map(encoded=>{
+        const blob=Buffer.from(encoded,"base64");
+        return {sha256:createHash("sha256").update(blob).digest("hex"),bytes:blob.length,mime:"image/png",w:1,h:1};
+      })});
+      if(unavailableCheck&&checks===2)return json({code:"FORBIDDEN"},403);
+      if(unavailableCheck&&checks===3)return json({state:"PLANNER_UNKNOWN"});
+      return json(outcome==="complete"?{state:"READY_TO_DISPATCH"}:
+        {state:null,storage:outcome==="capacity rejection"?"aborted":outcome==="model failure"?"reserved":"missing"});
+    }
     if(path===detail+"/image-questions"){
+      if(req.headers()["idempotency-key"]===oversizedKey){
+        oversizedPosts++;
+        expect(req.postDataJSON()).toEqual({content:question,images:[...pictures,oversized]});
+        return json({code:"INVALID_REQUEST",messageAccepted:false},400);
+      }
       requests++;
       const key=req.headers()["idempotency-key"],body=req.postData()!;
       expect(req.postDataJSON()).toEqual({content:question,images:pictures});
@@ -718,6 +738,37 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
   expect(requests).toBe(0);
   const questionInput=page.getByRole("textbox",{name:"需求",exact:true});
   const send=page.getByRole("button",{name:"发送消息",exact:true});
+  if(outcome==="rejection"){
+    oversized=await page.evaluate(()=>{const c=document.createElement("canvas");c.width=8193;c.height=1;return c.toDataURL().split(",")[1]});
+    await images.setInputFiles({name:"wide.png",mimeType:"image/png",buffer:Buffer.from(oversized,"base64")});
+    await expect(page.getByRole("button",{name:"移除图 3",exact:true})).toBeEnabled();
+    await send.click();
+    await expect(page.getByText(/8192 像素/)).toBeVisible();
+    await expect(questionInput).toBeEditable();
+    expect(requests).toBe(0);
+    // Restore an already pending group whose original rejection response was lost.
+    await page.evaluate(({id,question,key})=>new Promise<void>((resolve,reject)=>{
+      const pointer=sessionStorage.getItem("chat-image-draft:"+JSON.stringify(["user","org","member","conversation:"+id]));
+      const slot=JSON.stringify(["user","org","member",pointer]);
+      const db=indexedDB.open("shuomi-chat-images",1);
+      db.onerror=()=>reject(db.error);
+      db.onsuccess=()=>{
+        const tx=db.result.transaction("drafts","readwrite"),store=tx.objectStore("drafts"),read=store.get(slot);
+        read.onsuccess=()=>store.put({pictures:read.result.pictures,pending:{content:question,key,conversation:id}},slot);
+        tx.oncomplete=()=>{db.result.close();resolve()};
+        tx.onabort=()=>reject(tx.error);
+      };
+    }),{id,question,key:oversizedKey});
+    await page.reload();
+    await page.getByRole("button",{name:"核实原图片提问",exact:true}).click();
+    await expect(page.getByText(/浏览器无法核实原图/)).toBeVisible();
+    expect(oversizedPosts).toBe(0);
+    expect(checks).toBe(0);
+    await page.getByRole("button",{name:"继续处理原图片提问",exact:true}).click();
+    await expect(questionInput).toBeEditable();
+    expect(oversizedPosts).toBe(1);
+    await page.getByRole("button",{name:"移除图 3",exact:true}).click();
+  }
   if(outcome==="model failure"){
     await questionInput.fill("字".repeat(2731));
     await expect(send).toBeDisabled();
@@ -727,8 +778,38 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
     expect(requests).toBe(0);
     await questionInput.fill(question);
   }
+  const duplicate=async()=>{
+    const popup=page.waitForEvent("popup");
+    await page.evaluate(()=>{window.open(window.location.href,"_blank")});
+    const other=await popup;
+    // The popup event precedes creation of the conversation composer.
+    await other.getByRole("textbox",{name:"需求",exact:true}).waitFor();
+    await expect(other.getByRole("img",{name:"图 2"})).toBeVisible();
+    return other;
+  };
+  if(outcome==="model failure"&&!retained){
+    const other=await duplicate();
+    await other.getByRole("textbox",{name:"需求",exact:true}).fill(question);
+    await page.getByRole("button",{name:"移除图 2",exact:true}).click();
+    await expect(page.getByRole("button",{name:"移除图 1",exact:true})).toBeEnabled();
+    await other.getByRole("button",{name:"发送消息",exact:true}).click();
+    await expect(other.getByText(/图片提问已变化/)).toBeVisible();
+    expect(requests).toBe(0);
+    await other.close();
+    await images.setInputFiles({name:"photo-2.png",mimeType:"image/png",buffer:Buffer.from(pictures[1],"base64")});
+    await expect(page.getByRole("button",{name:"移除图 2",exact:true})).toBeEnabled();
+  }
+  const stale=outcome==="complete"&&!retained?await duplicate():undefined;
+  if(stale)await stale.getByRole("textbox",{name:"需求",exact:true}).fill("另一标签页的问题");
   await send.click();
   await expect(page.getByRole("button",{name:"核实原图片提问",exact:true})).toBeEnabled();
+  if(stale){
+    await stale.getByRole("button",{name:"发送消息",exact:true}).click();
+    await expect(stale.getByText(/图片提问已变化/)).toBeVisible();
+    expect(requests).toBe(1);
+    expect(checks).toBe(0);
+    await stale.close();
+  }
   if(outcome==="complete"){
     await page.addInitScript(()=>{
       const open=IDBFactory.prototype.open;
@@ -765,6 +846,25 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
   }
   await expect(page.getByRole("textbox",{name:"需求",exact:true})).toBeDisabled();
   await page.getByRole("button",{name:"核实原图片提问",exact:true}).click();
+  const continueOriginal=page.getByRole("button",{name:"继续处理原图片提问",exact:true});
+  await expect(continueOriginal).toBeEnabled();
+  await expect(page.getByText(/首次调用模型并产生费用/)).toBeVisible();
+  expect(checks).toBe(1);
+  expect(requests).toBe(1);
+  const verify=page.getByRole("button",{name:"核实原图片提问",exact:true});
+  if(unavailableCheck){
+    for(const count of [2,3]){
+      await verify.click();
+      await expect(verify).toBeEnabled();
+      await expect(continueOriginal).toHaveCount(0);
+      expect(checks).toBe(count);
+      expect(requests).toBe(1);
+    }
+    await verify.click();
+    await expect(continueOriginal).toBeEnabled();
+  }
+  const staleCheck=outcome==="rejection"?await duplicate():undefined;
+  await continueOriginal.click();
   if(failedReply){
     const input=page.getByRole("textbox",{name:"需求",exact:true});
     await expect(input).toBeEnabled();
@@ -776,6 +876,13 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
     await expect(input).toHaveValue(question);
     await expect(input).toBeEnabled();
     await expect(page.getByRole("img",{name:"图 2"})).toBeVisible();
+    if(staleCheck){
+      await staleCheck.getByRole("button",{name:"核实原图片提问",exact:true}).click();
+      await expect(staleCheck.getByText(/图片提问已变化/)).toBeVisible();
+      expect(checks).toBe(1);
+      expect(requests).toBe(2);
+      await staleCheck.close();
+    }
     await page.getByRole("button",{name:"发送消息",exact:true}).click();
   }
   await expect(page.getByText("图 1 是红色，图 2 是蓝色。")).toBeVisible();

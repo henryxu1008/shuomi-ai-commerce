@@ -18,6 +18,39 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("checks ordered chat image identities without accepting uploads or treating missing receipts as rejection",async()=>{
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+  try{
+    const path=["chat","conversations",storeId,"image-questions","receipt"];
+    const url="http://localhost/api/workbench/"+path.join("/");
+    const headers={cookie:WORKBENCH_COOKIE_NAME+"=org-b",Origin:"http://localhost","X-Expected-User-ID":"user-1",
+      "X-Expected-Organization-ID":"org-b","Content-Type":"application/json"};
+    const post=(body:object,key=operationKey)=>buildWorkbenchUpstreamRequest(new Request(url,{
+      method:"POST",headers:{...headers,"Idempotency-Key":key},body:JSON.stringify(body)}),path,"server-token","user-1");
+    const images=["b","a"].map(value=>({sha256:value.repeat(64),mime:"image/png",bytes:123,w:2,h:3}));
+    const input={content:"说明两张图的区别",images};
+    const result=await post(input);
+    expect(result).not.toBeInstanceOf(Response);
+    if (!(result instanceof Response)){
+      expect(result.sourceMutation).toBe(false);
+      expect(new URL(result.url).pathname).toMatch(new RegExp("/"+path.join("/")+"$"));
+      expect(JSON.parse(String(result.init.body))).toEqual(input);
+      expect(new Headers(result.init.headers).get("Idempotency-Key")).toBe(operationKey);
+    }
+    expect(await post(input,"")).toBeInstanceOf(Response);
+    for(const bad of [[],["YWJj"],[{...images[0],data:"YWJj"}],[{...images[0],url:"https://invalid.invalid"}],
+      [{...images[0],bytes:0}],[{...images[0],w:8193}],[{...images[0],w:4097,h:4096}],Array(5).fill(images[0])]){
+      expect(await post({...input,images:bad})).toBeInstanceOf(Response);
+    }
+    const check=(payload:object,status=200)=>buildWorkbenchBrowserResponse(Response.json(payload,{status}),"ai-image-question-receipt");
+    for(const value of [{state:"READY_TO_DISPATCH"},{state:"COMPLETE"},{state:"PLANNER_UNKNOWN"},{state:null,storage:"reserved"},{state:null,storage:"missing"},{state:null,storage:"aborted"}]){
+      expect(await (await check(value)).json()).toEqual(value);
+    }
+    expect((await check({state:null})).ok).toBe(false);
+    expect((await check({state:null,storage:"missing"},404)).ok).toBe(false);
+    expect((await check({state:"COMPLETE",storage:"missing"})).ok).toBe(false);
+  }finally{vi.unstubAllEnvs()}
+});
 it("checks a message receipt with its full original body and key, never translating an error to a missing receipt", async () => {
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL", "http://localhost");
   try {
