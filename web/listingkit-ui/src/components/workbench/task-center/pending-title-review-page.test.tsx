@@ -281,12 +281,12 @@ it("a rejected proposal leaves the actionable list but keeps its authorized term
 
 it("pagination forwards the opaque cursor and clears details; refresh resets to the first page", async () => {
   calls.list.mockResolvedValue({ ...collection(), next_cursor: "opaque-cursor" }); await open();
-  await userEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await screen.findByText("第 2 页");
+  await userEvent.click(screen.getByRole("button", { name: "下一页提案" }));
+  await screen.findByText("提案第 2 页");
   expect(calls.list.mock.calls.at(-1)![0].cursor).toBe("opaque-cursor");
   expect(screen.queryByText("Original title")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /刷新/ }));
-  await screen.findByText("第 1 页");
+  await screen.findByText("提案第 1 页");
   expect(calls.list.mock.calls.at(-1)![0].cursor).toBeUndefined();
 });
 

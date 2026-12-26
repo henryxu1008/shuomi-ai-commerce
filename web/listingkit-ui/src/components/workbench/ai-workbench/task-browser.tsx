@@ -51,30 +51,6 @@ function recordStatus(row: Row) {
   return row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用";
 }
 
-function TaskStatistics({scope,authorizationKey,generation,filter,available,filterReady}:{
-  scope:AIScope; authorizationKey:string; generation:number; filter:string; available:boolean; filterReady:boolean;
-}){
-  const summary=useQuery({queryKey:["task-center-summary",scope.userId,scope.organizationId,authorizationKey,generation,filter],enabled:available&&filterReady,queryFn:({signal})=>fetchTaskCenterSummary(scope,filter,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
-  const metrics = [
-    {label:"待确认",state:"WAITING_CONFIRMATION"},
-    {label:"执行中",state:"RUNNING"},
-    {label:"已完成",state:"COMPLETED"},
-    {label:"异常",state:"ERROR"},
-    {label:"已暂停",state:"PAUSED"},
-  ] as const;
-  const summaryReady=available&&filterReady&&summary.isSuccess&&!summary.isFetching&&summary.data.status==="complete";
-  return <>
-      <div className={layout.metrics} aria-label="当前范围任务统计">
-        {metrics.map(metric=><Card className={layout.metric} key={metric.state}><h2>{metric.label}</h2><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
-      </div>
-      <p className={styles.summaryNote} role="status">{summaryReady?
-        "统计覆盖当前权限和工作范围，不受分页影响"+(summary.data.excluded?"；另有 "+summary.data.excluded+" 条记录可在“全部”中查看。":"。")
-        : !available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。"
-        : summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
-      <p className={styles.summaryNote}>搜索仅查找已加载记录。任务完成后，应用建议或发布商品仍需单独确认。</p>
-  </>;
-}
-
 export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
   scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
 }) {
@@ -241,7 +217,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setReviewPosition({cursors:[undefined],page:1});setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
       {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
     </Card>
-    <details className={styles.filterHelp} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
+    <details className={styles.filterHelp} open={summaryOpen} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
       <summary>任务统计和说明</summary>
       {summaryOpen && <TaskStatistics scope={scope} authorizationKey={authorizationKey} generation={generation}
         filter={filterQuery.toString()} available={available} filterReady={filterReady}/>}
@@ -307,4 +283,28 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     </>}
     {sheinRecordsAvailable && (mode==="all" || mode==="completed") ? <Card className={styles.history}><h2>历史已完成工作记录</h2><p>本地资料准备记录仍由原业务来源读取。</p><Button asChild variant="outline"><Link href="/workbench/ai/tasks/completed/history" prefetch={false} aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>查看历史记录</Link></Button></Card> : null}
   </ConsolePage>;
+}
+
+function TaskStatistics({scope,authorizationKey,generation,filter,available,filterReady}:{
+  scope:AIScope; authorizationKey:string; generation:number; filter:string; available:boolean; filterReady:boolean;
+}){
+  const summary=useQuery({queryKey:["task-center-summary",scope.userId,scope.organizationId,authorizationKey,generation,filter],enabled:available&&filterReady,queryFn:({signal})=>fetchTaskCenterSummary(scope,filter,signal),retry:false,staleTime:0,gcTime:0,refetchOnWindowFocus:false,refetchOnReconnect:false});
+  const metrics = [
+    {label:"待确认",state:"WAITING_CONFIRMATION"},
+    {label:"执行中",state:"RUNNING"},
+    {label:"已完成",state:"COMPLETED"},
+    {label:"异常",state:"ERROR"},
+    {label:"已暂停",state:"PAUSED"},
+  ] as const;
+  const summaryReady=available&&filterReady&&summary.isSuccess&&!summary.isFetching&&summary.data.status==="complete";
+  return <>
+      <div className={layout.metrics} aria-label="当前范围任务统计">
+        {metrics.map(metric=><Card className={layout.metric} key={metric.state}><h2>{metric.label}</h2><strong className={styles.metricNumber} data-state={metric.state}>{summaryReady?summary.data.counts?.[metric.state]:!available?"未启用":!filterReady?"待选择":summary.isPending||summary.isFetching?"读取中":"暂不可用"}</strong></Card>)}
+      </div>
+      <p className={styles.summaryNote} role="status">{summaryReady?
+        "统计覆盖当前权限和工作范围，不受分页影响"+(summary.data.excluded?"；另有 "+summary.data.excluded+" 条记录可在“全部”中查看。":"。")
+        : !available?"当前没有已启用的任务来源。":!filterReady?"请选择项目或店铺后查看统计。"
+        : summary.isPending||summary.isFetching?"正在统计当前范围内的任务…":"部分任务来源暂不可用，当前无法给出完整统计，请刷新重试。"}</p>
+      <p className={styles.summaryNote}>搜索仅查找已加载记录。任务完成后，应用建议或发布商品仍需单独确认。</p>
+  </>;
 }

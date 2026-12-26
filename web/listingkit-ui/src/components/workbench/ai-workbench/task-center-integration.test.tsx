@@ -97,6 +97,26 @@ it("cancels a still pending cross-source summary when the panel closes",async()=
  await waitFor(()=>expect(signal.aborted).toBe(true));
 });
 
+it("keeps the statistics panel visibly open when returning from schedules, and stops loading when closed",async()=>{
+ calls.context.aiWorkbenchAvailable=true;
+ calls.tasks.mockImplementation(({route})=>Promise.resolve(route==="schedule-availability"?{enabled:true,ready:true}:
+  route==="task-list"?{tasks:[task],next:""}:{plans:[],next:""}));
+ render(tree());
+ const schedules=await screen.findByRole("button",{name:"定时任务"});
+ fireEvent.click(screen.getByText("任务统计和说明"));
+ await waitFor(()=>expect(calls.summary).toHaveBeenCalledOnce());
+ fireEvent.click(schedules);
+ fireEvent.click(await screen.findByRole("button",{name:"返回任务中心"}));
+ const toggle=await screen.findByText("任务统计和说明");
+ await waitFor(()=>expect(calls.summary).toHaveBeenCalledTimes(2));
+ expect(toggle.closest("details")).toHaveAttribute("open");
+ fireEvent.click(toggle);
+ await waitFor(()=>expect(screen.queryByLabelText("当前范围任务统计")).toBeNull());
+ fireEvent.click(screen.getByRole("button",{name:"刷新状态"}));
+ await waitFor(()=>expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list").length).toBeGreaterThan(1));
+ expect(calls.summary).toHaveBeenCalledTimes(2);
+});
+
 it("uses server totals independent of loaded rows and search",async()=>{
  calls.context.aiWorkbenchAvailable=true;
  calls.summary.mockResolvedValue({status:"complete",counts:{WAITING_CONFIRMATION:37,RUNNING:12,COMPLETED:84,ERROR:3,PAUSED:9},excluded:2,capturedAt:"2026-11-14T00:00:00Z",reasons:[]});
