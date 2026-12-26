@@ -27,6 +27,7 @@ function run(requestKey=key){return {runId:key,requestKey,recordId:id,phase:"hum
 beforeEach(()=>{
  localStorage.clear();
  f.read.mockReset();
+ f.resume.mockReset();
  f.prepare.mockReset();
  f.start.mockReset();
  Object.defineProperty(navigator,"locks",{configurable:true,value:{
@@ -154,8 +155,7 @@ function normalEntry(category=false){
  f.params=new URLSearchParams(window.location.search);
  return render(<MaterialsPage recordId={id}/>);
 }
-async function loseStart(category=false){
- f.start.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+async function startFromEditor(category=false){
  const page=normalEntry(category);
  if(category){
   f.prepare.mockImplementation(async(_scope,_record,input)=>({recordId:id,requestKey:input.requestKey,configurationSnapshotRef:ref,modeSnapshotRef:modeRef,modeRevision:"1",templateSelection:null,purpose:"category-rules",candidateCategoryId:input.candidateCategoryId}));
@@ -164,6 +164,11 @@ async function loseStart(category=false){
   fireEvent.click(screen.getByRole("button",{name:"查询候选类目规则"}));
   fireEvent.click(await screen.findByRole("button",{name:"确认查询并解释"}));
  }else await generate();
+ return page;
+}
+async function loseStart(category=false){
+ f.start.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ const page=await startFromEditor(category);
  await screen.findByRole("alert");
  const first=f.start.mock.calls[0];
  page.unmount();
@@ -383,6 +388,173 @@ it("does not turn a damaged retained intent into a fresh execution",async()=>{
 it("does not read a foreign identity's retained record or run",async()=>{
  f.params=new URLSearchParams({agent_key:key,agent_actor:"other",agent_org:"org"});render(<MaterialsPage recordId={id}/>);
  await screen.findByText("原请求属于另一身份或企业");expect(f.record).not.toHaveBeenCalled();expect(f.read).not.toHaveBeenCalled();
+});
+const originalFeedback="仅依据已核对的资料";
+function pausedRun(requestKey:string,category=false){
+ return {...(category?queryRun(requestKey):run(requestKey)),phase:"interrupted",revision:"3",canResume:true,
+  canRequestAdoption:false,after:undefined,proposal:undefined,ruleExplanation:undefined};
+}
+async function loseResume(category=false){
+ f.start.mockImplementation(async(_scope,_record,requestKey)=>pausedRun(requestKey,category));
+ f.resume.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
+ const page=await startFromEditor(category);
+ fireEvent.change(await screen.findByRole("textbox"),{target:{value:originalFeedback}});
+ fireEvent.click(screen.getByRole("button",{name:"按原编号继续"}));
+ await screen.findByRole("alert");
+ expect(f.resume).toHaveBeenCalledOnce();
+ const first=f.resume.mock.calls[0];
+ page.unmount();
+ return first;
+}
+it.each([false,true])("only reads a lost feedback submission on ordinary re-entry (rules=%s), then releases the advanced revision",async category=>{
+ const first=await loseResume(category);
+ const final={...(category?queryRun(first[2]):run(first[2])),revision:"5"};
+ f.read.mockResolvedValue(final);
+ const page=normalEntry(category);
+ await screen.findByText(category?"先核对该类目的基础填写模板。":"建议差异 · 尚未保存");
+ expect(f.read).toHaveBeenCalledExactlyOnceWith(first[0],id,first[2],expect.anything());
+ expect(f.rules).toHaveBeenCalledTimes(category?1:0);
+ expect(f.prepare).toHaveBeenCalledOnce();
+ expect(f.start).toHaveBeenCalledOnce();
+ expect(f.resume).toHaveBeenCalledOnce();
+ await waitFor(()=>expect(f.guards.every(g=>g())).toBe(true));
+ page.unmount();normalEntry(category);await screen.findByLabelText("本次用途");
+ expect(f.read).toHaveBeenCalledOnce();
+});
+it.each([false,true])("requires the exact original feedback before retrying the same run and revision (rules=%s)",async category=>{
+ const first=await loseResume(category);
+ expect(JSON.stringify(localStorage)+JSON.stringify(sessionStorage)).not.toContain(originalFeedback);
+ f.read.mockResolvedValue(pausedRun(first[2],category));
+ f.resume.mockResolvedValueOnce({...(category?queryRun(first[2]):run(first[2])),revision:"5"});
+ normalEntry(category);
+ const text=await screen.findByRole("textbox");
+ expect(text).toHaveValue("");
+ expect(decodeURIComponent(window.location.search)).not.toContain(originalFeedback);
+ const retry=screen.getByRole("button",{name:"重试原继续请求"});
+ expect(retry).toBeDisabled();
+ fireEvent.change(text,{target:{value:"另一份核对意见"}});
+ await act(async()=>fireEvent.click(retry));
+ expect(f.resume).toHaveBeenCalledOnce();
+ fireEvent.change(text,{target:{value:originalFeedback}});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ fireEvent.click(retry);
+ await screen.findByText(category?"先核对该类目的基础填写模板。":"建议差异 · 尚未保存");
+ expect(f.resume.mock.calls[1].slice(0,4)).toEqual(first.slice(0,4));
+ expect(f.prepare).toHaveBeenCalledOnce();
+ expect(f.start).toHaveBeenCalledOnce();
+ expect(JSON.stringify(localStorage)+JSON.stringify(sessionStorage)).not.toContain(originalFeedback);
+ await waitFor(()=>expect(f.guards.every(g=>g())).toBe(true));
+});
+it("restores the original tab without letting a missing receipt enable start or clear feedback",async()=>{
+ const first=await loseResume();
+ f.read.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404)).mockResolvedValueOnce(pausedRun(first[2]));
+ f.params=new URLSearchParams(window.location.search);
+ render(<MaterialsPage recordId={id}/>);
+ await screen.findByText(/原结果尚未找到/);
+ expect(screen.queryByRole("button",{name:"重试原确认与请求"})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"核对原运行"}));
+ const text=await screen.findByRole("textbox");
+ expect(text).toBeDisabled();expect(text).toHaveValue(originalFeedback);
+ expect(f.resume).toHaveBeenCalledOnce();
+});
+it.each(["run","candidate","configuration","mode","revision","unchanged","running","reserved","denied"] as const)("retains the feedback marker without retry after %s",async kind=>{
+ const first=await loseResume();
+ const next={...pausedRun(first[2]),revision:"5"};
+ const wrong={
+  run:{runId:id},candidate:{purpose:"category-rules",candidateCategoryId:"124"},
+  configuration:{configurationSnapshotRef:{...ref,ID:id}},mode:{modeSnapshotRef:{...modeRef,ID:id}},
+  revision:{revision:"2"},unchanged:{phase:"human_review_required",revision:"3",canResume:false},running:{phase:"running"},reserved:{usageStatus:"unknown_reserved"},denied:{},
+ }[kind];
+ if(kind==="denied")f.read.mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ else f.read.mockResolvedValueOnce({...next,...wrong});
+ const page=normalEntry();
+ await waitFor(()=>expect(f.read).toHaveBeenCalledOnce());
+ await waitFor(()=>expect(screen.getByRole("button",{name:"核对原运行"})).toBeEnabled());
+ expect(screen.queryByRole("button",{name:"按原编号继续"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"重试原继续请求"})).toBeNull();
+ expect(f.guards.some(g=>!g())).toBe(true);
+ page.unmount();f.read.mockResolvedValueOnce(pausedRun(first[2]));
+ normalEntry();await screen.findByRole("textbox");
+ expect(f.read.mock.calls[1][2]).toBe(first[2]);
+ expect(f.resume).toHaveBeenCalledOnce();
+});
+it("allows a new decision only after a later interruption on the exact same run",async()=>{
+ const first=await loseResume();
+ f.read.mockResolvedValueOnce({...pausedRun(first[2]),revision:"5"});
+ normalEntry();
+ const text=await screen.findByRole("textbox");
+ expect(text).toHaveValue("");
+ fireEvent.change(text,{target:{value:"新一轮核对意见"}});
+ f.resume.mockResolvedValueOnce({...run(first[2]),revision:"7"});
+ fireEvent.click(await screen.findByRole("button",{name:"按原编号继续"}));
+ await screen.findByText("建议差异 · 尚未保存");
+ expect(f.resume.mock.calls[1].slice(0,4)).toEqual([first[0],id,first[2],{...first[3],revision:"5",feedback:"新一轮核对意见"}]);
+ expect(f.start).toHaveBeenCalledOnce();
+});
+it("does not unlock a later interrupted checkpoint on an older tab's late completion",async()=>{
+ const first=await loseResume();
+ const slot=localStorage.key(0)!;
+ const original=JSON.parse(localStorage.getItem(slot)!);
+ let finish!:(result:unknown)=>void;
+ f.read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+ const page=normalEntry();
+ await waitFor(()=>expect(f.read).toHaveBeenCalledOnce());
+ const newer=JSON.stringify({...original,revision:"5"});
+ localStorage.setItem(slot,newer);
+ act(()=>{window.dispatchEvent(new StorageEvent("storage",{key:slot,newValue:newer}))});
+ await act(async()=>finish({...pausedRun(first[2]),revision:"5"}));
+ expect(localStorage.getItem(slot)).toBe(newer);
+ expect(f.resume).toHaveBeenCalledOnce();
+ page.unmount();
+});
+it("holds the original slot while the first tab is waiting for resume and survives its closure",async()=>{
+ f.start.mockImplementation(async(_scope,_record,k)=>pausedRun(k));
+ let finish!:(result:unknown)=>void;
+ f.resume.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+ const page=normalEntry();await generate();
+ fireEvent.change(await screen.findByRole("textbox"),{target:{value:originalFeedback}});
+ fireEvent.click(screen.getByRole("button",{name:"按原编号继续"}));
+ await waitFor(()=>expect(f.resume).toHaveBeenCalledOnce());
+ const originalKey=f.resume.mock.calls[0][2];
+ page.unmount();
+ f.read.mockResolvedValueOnce(pausedRun(originalKey));
+ normalEntry();await screen.findByRole("textbox");
+ await act(async()=>finish({...run(originalKey),revision:"5"}));
+ expect(f.read).toHaveBeenCalledExactlyOnceWith(expect.anything(),id,originalKey,expect.anything());
+ expect(JSON.stringify(localStorage)).toContain(originalKey);
+ expect(screen.getByRole("button",{name:"重试原继续请求"})).toBeDisabled();
+ expect(f.start).toHaveBeenCalledOnce();
+});
+it("never retries from the wrong enterprise or after write access is withdrawn",async()=>{
+ const first=await loseResume();
+ context.effectiveOrganization.id="other";
+ const foreign=normalEntry();await readyStartButton();foreign.unmount();
+ context.effectiveOrganization.id="org";
+ const otherPurpose=normalEntry(true);await screen.findByLabelText("本次用途");otherPurpose.unmount();
+ expect(f.read).not.toHaveBeenCalled();
+ const permissions=context.permissions;
+ try{
+  context.permissions=permissions.filter(p=>p!=="local_agent.write");
+  f.read.mockResolvedValueOnce(pausedRun(first[2]));
+  normalEntry();await screen.findByText("等待继续");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("button",{name:"重试原继续请求"})).toBeNull();
+  expect(JSON.stringify(localStorage)).toContain(first[2]);
+  expect(f.resume).toHaveBeenCalledOnce();
+ }finally{context.permissions=permissions}
+});
+it("cannot replace a pending request with a stale feedback retry when a different tab has already advanced",async()=>{
+ const first=await loseResume();
+ f.read.mockResolvedValueOnce(pausedRun(first[2]));
+ normalEntry();
+ fireEvent.change(await screen.findByRole("textbox"),{target:{value:originalFeedback}});
+ const slot=localStorage.key(0)!;
+ const newer=JSON.stringify({...JSON.parse(localStorage.getItem(slot)!),revision:"5"});
+ localStorage.setItem(slot,newer); // the browser storage event is still queued
+ fireEvent.click(screen.getByRole("button",{name:"重试原继续请求"}));
+ await screen.findByRole("alert");
+ expect(f.resume).toHaveBeenCalledOnce();
+ expect(localStorage.getItem(slot)).toBe(newer);
 });
 it("restores a lost resume's exact feedback and revision for retry",async()=>{
  const interrupted={...run(),phase:"interrupted",revision:"3",canResume:true,canRequestAdoption:false};

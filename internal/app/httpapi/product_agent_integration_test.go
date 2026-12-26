@@ -601,6 +601,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			r.Body = io.NopCloser(strings.NewReader(string(raw)))
 		}
 		step := calls.Add(1)
+		resumeMaterials := strings.HasPrefix(mode, "supply materials") && strings.HasSuffix(mode, "resume-feedback")
+		readMaterials := step == 1 || !resumeMaterials && step%2 == 1
 		cycle := step
 		if strings.HasPrefix(mode, "supply ") {
 			cycle = (step-1)%4 + 1
@@ -748,7 +750,9 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			action, err := json.Marshal(agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: agentconfig.SelectionProposalKind, Payload: mustSelectionJSON(t, proposal)}})
 			require.NoError(t, err)
 			content = string(action)
-		case strings.HasPrefix(mode, "supply materials") && strings.Contains(mode, "candidate-rules") && step%2 == 1:
+		case resumeMaterials && step == 2:
+			content = `{"Kind":"interrupt","Unresolved":["请补充当前资料核对意见"]}`
+		case strings.HasPrefix(mode, "supply materials") && strings.Contains(mode, "candidate-rules") && readMaterials:
 			content = `{"Kind":"tool","Tool":{"ID":"listing.materials.rules.query","Version":"v1.0.0"}}`
 		case strings.HasPrefix(mode, "supply materials") && strings.Contains(mode, "candidate-rules"):
 			var wire struct {
@@ -776,7 +780,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			require.NotEmpty(t, observed.EvidenceID)
 			payload := materials.DomainResult{Purpose: materials.CategoryRulesPurpose, Explanation: &materials.RuleExplanation{SchemaVersion: materials.RuleExplanationSchema, Summary: "该候选类目基础模板可核对，具体属性关联条件仍未评价。", References: []materials.RuleExplanationRef{{EvidenceID: observed.EvidenceID, CallID: observed.Evidence.CallID, RuleDigest: observed.Evidence.RuleDigest}}, Unknowns: []string{"未检查实际图片或完整刊登条件"}}}
 			content = string(mustMaterialsJSON(t, agent.Action{Kind: "propose", DomainProposal: &agent.DomainProposal{Kind: agentconfig.MaterialsProposalKind, Payload: mustMaterialsJSON(t, payload)}}))
-		case strings.HasPrefix(mode, "supply materials") && step%2 == 1:
+		case strings.HasPrefix(mode, "supply materials") && readMaterials:
 			content = `{"Kind":"tool","Tool":{"ID":"listing.materials.inspect","Version":"v3.0.0"}}`
 		case strings.HasPrefix(mode, "supply materials"):
 			var wire struct {
