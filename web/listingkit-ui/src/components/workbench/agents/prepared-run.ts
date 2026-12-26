@@ -1,6 +1,27 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { MarketAPIError } from "@/lib/api/supply-market";
 import { type canRetryResume, matchesDecisionRequest } from "@/lib/contracts/product-selection";
+import type { ConfigurationScope } from "@/lib/api/agent-configuration";
+import { templateAuthority } from "./template-receipt-scope";
+
+// Both owners allow facts without a model. Direct run and preparation reads
+// additionally require the local Agent grant, independent of list discovery.
+export function decisionAccess(
+  scope: ConfigurationScope,
+  {effectiveMemberId, roles, permissions}: {effectiveMemberId?: string; roles: string[]; permissions: string[]},
+  source: "products" | "shops",
+) {
+  const authority = templateAuthority(scope.userId, scope.organizationId, effectiveMemberId, roles, permissions);
+  const canInspect = !!effectiveMemberId && permissions.includes("workbench.agent.use") && (source === "products"
+    ? permissions.includes("workbench.collection.read")
+    : permissions.includes("workbench.cockpit.stores.read") && permissions.includes("workbench.cockpit.advice.read"));
+  return {authority, canInspect, canRead: canInspect && permissions.includes("local_agent.write")};
+}
+
+export function decisionAccessDenied(error: unknown) {
+  return error instanceof MarketAPIError && (error.status === 401 || error.status === 403 ||
+    error.code === "IDENTITY_CONTEXT_CHANGED" || error.code === "ORGANIZATION_CONTEXT_CHANGED");
+}
 
 type Run = Parameters<typeof canRetryResume>[1];
 type Prepared = Pick<Run, "contextId" | "requestKey" | "configurationSnapshotRef">;
