@@ -7,11 +7,13 @@ import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
 import {SupplyAPIError,type SupplyIntent,type SupplyScope} from "@/lib/api/supply-chain";
 import {colorSplitPlanFixture,unresolvedLocalTargetFixture,importIds} from "@/test/shein-import-fixture";
 
-const f=vi.hoisted(()=>({context:{permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
+const f=vi.hoisted(()=>({context:{retry:vi.fn(),deniedSupplyIntent:null as SupplyIntent|null,setDeniedSupplyIntent:vi.fn(),permissions:[] as string[],pendingSupplyIntent:null as SupplyIntent|null,supplyIntentReady:true,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},read:vi.fn(),preview:vi.fn(),write:vi.fn(),saved:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:f.write,readSupplyCommand:f.read,previewUploadPlan:f.preview}));
 const actor={userId:"actor",organizationId:"org"};
 beforeEach(()=>{
+ f.context.deniedSupplyIntent=null;f.context.setDeniedSupplyIntent.mockImplementation(intent=>{f.context.deniedSupplyIntent=intent});
+ f.context.retry.mockReset();f.read.mockReset();
  vi.clearAllMocks();sessionStorage.clear();f.context.permissions=["workbench.supply.read","workbench.supply.manage"];f.write.mockReset();
  sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(unresolvedLocalTargetFixture().intent));
  f.context.pendingSupplyIntent=loadSupplyIntent();
@@ -120,6 +122,63 @@ it.each(["cancel-upload-plan","create-operation"] as const)("does not treat a mi
  expect(result.current.canRetry).toBe(false);
  await act(async()=>{result.current.retry()});
  expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+it.each(["approve","resolve-upload","shein-shelf-confirm","continue-upload-plan"] as const)("keeps the rejected %s hidden across hook remounts until fresh authorized checks",async route=>{
+ const original=continuing(route);const denial=new SupplyAPIError("PERMISSION_DENIED",403);
+ const direct=route==="approve"||route==="resolve-upload";
+ f.read.mockRejectedValueOnce(denial);f.write.mockRejectedValueOnce(denial);
+ const first=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{first.result.current.verify()});
+ expect(first.result.current.visible).toBe(false);
+ first.unmount();
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ const view=render(<ListingCommandFeedback state={result.current} chat/>);
+ expect(view.container).not.toHaveTextContent(importIds.source);expect(loadSupplyIntent()).toEqual(original);
+ if(direct){
+  expect(result.current.recoveryAllowed).toBe(false);
+  await act(async()=>{result.current.verify()});expect(f.write).toHaveBeenCalledTimes(1);
+  const fresh={user:{id:actor.userId},effectiveOrganizationId:actor.organizationId,organizations:[{id:actor.organizationId,permissions:f.context.permissions}]};
+  f.context.retry.mockResolvedValueOnce({...fresh,effectiveMemberId:"another"}).mockResolvedValueOnce(fresh);
+  await act(async()=>{await result.current.recheckAccess()});expect(result.current.visible).toBe(false);
+  await act(async()=>{await result.current.recheckAccess()});expect(result.current.visible).toBe(true);
+  expect(f.write).toHaveBeenCalledTimes(1);expect(f.read).not.toHaveBeenCalled();
+  f.write.mockResolvedValueOnce({replayed:true});
+  await act(async()=>{result.current.verify()});expect(f.write).toHaveBeenLastCalledWith(original,expect.any(AbortSignal));
+ }else{
+  expect(result.current.recoveryAllowed).toBe(true);
+  f.read.mockResolvedValueOnce({replayed:true});
+  await act(async()=>{result.current.verify()});expect(f.write).not.toHaveBeenCalled();
+ }
+ expect(loadSupplyIntent()).toBeNull();
+});
+it.each(["PERMISSION_DENIED","REVISION_CONFLICT"] as const)("retains the original plan when preview reports %s",async code=>{
+ const original=continuing("continue-upload-plan");
+ f.preview.mockRejectedValueOnce(new SupplyAPIError(code,code==="PERMISSION_DENIED"?403:409));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(result.current.error).toBe(code==="PERMISSION_DENIED"?code:"PLAN_CHANGED");
+ expect(result.current.visible).toBe(code!=="PERMISSION_DENIED");
+ expect(result.current.canRetry).toBe(false);expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(original);
+});
+it("releases a SHEIN request only after its original confirmation is definitively refused before execution",async()=>{
+ const original=continuing("shein-shelf-confirm");
+ f.write.mockRejectedValueOnce(new SupplyAPIError("NOT_READY",409));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(loadSupplyIntent()).toEqual(original);
+ await act(async()=>{result.current.retry()});
+ expect(f.write).toHaveBeenCalledExactlyOnceWith(original,expect.any(AbortSignal));
+ expect(result.current.error).toBe("NOT_READY");
+ expect(loadSupplyIntent()).toBeNull();expect(f.saved).not.toHaveBeenCalled();
+});
+it("does not reissue a collection transfer without access to the original receipt",async()=>{
+ sessionStorage.clear();
+ expect(saveSupplyIntent({...actor,route:"transfer",key:importIds.saved,command:{batchId:importIds.batch,expectedRevision:1}})).toBe(true);
+ const pending=f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.context.permissions=["workbench.collection.read","workbench.supply.manage"];
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify();result.current.retry()});
+ expect(f.read).not.toHaveBeenCalled();expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(pending);
 });
 it.each(["hash","revision","missing-plan","no-submit","no-action","cancelled","unrelated-404","wrong-status"])("requires the original live plan and exact readback before a retry on %s",async change=>{
  const original=continuing("continue-upload-plan");

@@ -9,6 +9,11 @@ import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {canRepeatReviewAction} from "../task-center/content-review-presentation";
 import { parseSupplyIntent } from "@/lib/api/supply-intent";
 
+function accessLost(failure:unknown){
+ return failure instanceof SupplyAPIError&&(failure.status===401||failure.status===403||
+  failure.code==="IDENTITY_CONTEXT_CHANGED"||failure.code==="ORGANIZATION_CONTEXT_CHANGED");
+}
+
 export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,intent:SupplyIntent)=>void,onUploadedOriginalsChanged?:(intent:SupplyIntent)=>void){
  const context=useWorkbenchContext();
  const pending=context.pendingSupplyIntent;
@@ -40,8 +45,9 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  const repeatOnly=pending?.route==="approve"||pending?.route==="resolve-upload";
  // Direct continuations are managed actions, including the source-materials dialog.
  // Only the receipt lookups require the separate supply read grant.
- const visible=available&&!foreign&&(read||repeatOnly&&manage);
- const recoveryAllowed=visible&&(!repeatOnly||manage);
+ const denied=!!pending&&pending===context.deniedSupplyIntent;
+ const visible=available&&!foreign&&!denied&&(read||repeatOnly&&manage);
+ const recoveryAllowed=available&&!foreign&&(repeatOnly?manage&&!denied:read);
  const plan=sameRequest?missing.plan:undefined;
  const retryAllowed=pending?.route==="shein-shelf-confirm"?submit:manage&&(
   pending?.route==="continue-upload-plan"?!!plan&&(!plan.counts.upload||submit):
@@ -50,6 +56,22 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  const retryReview=!!(reviewAction && missing?.proposal && canRepeatReviewAction(missing.proposal,reviewAction,context.permissions,scope.userId));
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort()}},[]);
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!active.current),[context]);
+ async function recheckAccess(){
+  if(!denied||!repeatOnly||!available||foreign||active.current||!alive.current)return;
+  active.current=true;setBusy(true);
+  try{
+   const fresh=await context.retry();
+   if(!alive.current||latest.current.pending!==pending||latest.current.scope!==recoveryScope)return;
+   if(!fresh||fresh.selectionRequired||fresh.user.id!==scope.userId||fresh.effectiveOrganizationId!==scope.organizationId||
+     fresh.effectiveMemberId!==context.effectiveMemberId||
+     !fresh.organizations.some(org=>org.id===scope.organizationId&&org.permissions.includes("workbench.supply.manage"))){
+    setError("PERMISSION_DENIED");return;
+   }
+   context.setDeniedSupplyIntent(null);
+   setError(null);
+  }catch{if(alive.current)setError("DEPENDENCY_UNAVAILABLE")}
+  finally{active.current=false;if(alive.current)setBusy(false)}
+ }
  async function dispatch(intent:SupplyIntent,verify:boolean){
   if(foreign||!alive.current||active.current||intent.userId!==scope.userId||intent.organizationId!==scope.organizationId)return;
   if(requiresDraftPurpose(intent)&&!verify)return;
@@ -65,6 +87,7 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
    const verifyingReview=verify && !!review;
    let result=await(verify&&!repeatOnly?readSupplyCommand(readIntent,controller.signal):supplyCommand(intent,controller.signal));
    if(!alive.current||controller.signal.aborted)return;
+   if(denied)context.setDeniedSupplyIntent(null);
    if(verifyingReview){
     const {found,proposal}=result as Awaited<ReturnType<typeof readSupplyReview>>;
     if(!found){
@@ -86,19 +109,25 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   }catch(failure){
    if(!alive.current||controller.signal.aborted)return;
    const code=failure instanceof SupplyAPIError?failure.code:"OUTCOME_UNKNOWN";
+   if(pending&&accessLost(failure))context.setDeniedSupplyIntent(intent);
    // A missing command receipt is different from a missing resource or a failed lookup.
    if(verify&&!repeatOnly&&!review&&failure instanceof SupplyAPIError&&failure.status===404&&code==="NOT_FOUND"
     &&intent.route!=="cancel-upload-plan"&&!intent.lookupOnly&&!requiresDraftPurpose(intent)){
+    if(denied&&intent.route!=="continue-upload-plan")context.setDeniedSupplyIntent(null);
     if(intent.route==="continue-upload-plan"&&manage){
      const input=uploadPlanContinueIntentSchema.parse(intent.command);
      let preview:UploadPlanPreview;
      try{
       preview=await previewUploadPlan(scope,input.planId,{expectedRevision:input.expectedRevision,sourceIds:input.sourceIds},controller.signal);
-     }catch{
-      if(alive.current&&!controller.signal.aborted)setError("PLAN_RECHECK_FAILED");
+     }catch(problem){
+      if(!alive.current||controller.signal.aborted)return;
+      if(accessLost(problem)){
+       context.setDeniedSupplyIntent(intent);setError("PERMISSION_DENIED");
+      }else setError(problem instanceof SupplyAPIError&&problem.status===409&&problem.code==="REVISION_CONFLICT"?"PLAN_CHANGED":"PLAN_RECHECK_FAILED");
       return;
      }
      if(!alive.current||controller.signal.aborted)return;
+     if(denied)context.setDeniedSupplyIntent(null);
      if(preview.plan.id!==input.planId||preview.plan.revision!==input.expectedRevision||preview.plan.cancelled||
         preview.hash!==input.previewHash||preview.actionable===0||
         input.initialInventoryHash!==preview.items[0]?.facts.shopifyConfirmation?.initialInventoryHash){
@@ -113,7 +142,7 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
     if(!context.setPendingSupplyIntent(null)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
     originalsChanged.current?.(intent);
    }else if(!verify && failure instanceof SupplyAPIError && failure.status>=400 && failure.status<500 && code!=="OUTCOME_UNKNOWN" &&
-    (!pending||failure.status===409&&code==="REVISION_CONFLICT")){
+    (!pending||failure.status===409&&(code==="REVISION_CONFLICT"||intent.route==="shein-shelf-confirm"&&code==="NOT_READY"))){
     context.setPendingSupplyIntent(null);
    }
    setError(code);
@@ -124,10 +153,10 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
   const intent=parseSupplyIntent(JSON.stringify({...scope,key:preparedKey??crypto.randomUUID(),route,command,lookupOnly}));
   if(!intent){setError("INVALID_REQUEST");return}return dispatch(intent,false);
  }
- const canRetry=!!sameRequest&&!!pending&&recoveryAllowed&&!foreign&&!pending.lookupOnly&&!requiresDraftPurpose(pending)&&!repeatOnly&&
+ const canRetry=!denied&&!!sameRequest&&!!pending&&recoveryAllowed&&!foreign&&!pending.lookupOnly&&!requiresDraftPurpose(pending)&&!repeatOnly&&
   (review?retryReview:retryAllowed&&error==="NOT_FOUND");
  const edit=canRetry&&decision?.input.action==="edit"?decision.input:undefined;
- return {execute,pending,busy,error,foreign,ready:context.supplyIntentReady,edit,review,reviewAction,canRetry,recoveryAllowed,visible,plan,
+ return {execute,pending,busy,error,foreign,ready:context.supplyIntentReady,edit,review,reviewAction,canRetry,recoveryAllowed,visible,plan,denied,recheckAccess,
   verify:()=>{if(pending)void dispatch(pending,true)},
   retry:()=>{if(pending&&canRetry)void dispatch(pending,false)}};
 }

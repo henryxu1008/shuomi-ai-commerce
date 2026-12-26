@@ -9,6 +9,7 @@ import { readSupplySource, readSourceProductInputs, supplyInventory, SupplyAPIEr
 import { sourceSelectionSchema, imageApprovalReceiptSchema, inventorySchema, type SupplySourceDetail } from "@/lib/contracts/supply-chain";
 import type { SourceProductInputs } from "@/lib/contracts/source-materials";
 import { CollectionDialog } from "../collections/collection-page";
+import {RecheckListingAccess} from "./command-feedback";
 import { useListingCommand } from "./use-listing-command";
 import { SourceImageSelection, type SourceImageRole } from "./source-image-selection";
 
@@ -63,6 +64,7 @@ function ScopedSourceMaterials({ scope, sourceId }: { scope: SupplyScope; source
     void load().catch(error => { if (alive) { setSource(undefined); setInventory(undefined); setDiagnostic(undefined); setFailure(error instanceof SupplyAPIError ? error.code : "DEPENDENCY_UNAVAILABLE"); } }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; controller.abort(); };
   }, [scope, sourceId, reload]);
+  if (ownPending && command.denied) return <RecheckListingAccess state={command}/>;
   const disabled = loading || !!failure || denied || command.busy || !!pending || !command.ready;
   const inputs = diagnostic?.inputs;
   return <div className="space-y-5">

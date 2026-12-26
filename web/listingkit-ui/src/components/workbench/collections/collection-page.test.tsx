@@ -318,7 +318,7 @@ it("does not dispatch a command when its original recovery intent cannot be reta
 
 it("transfers all 205 batch members and recovers an uncertain original key",async()=>{
  const id="550e8400-e29b-41d4-a716-446655440000";
- state.context.permissions=["workbench.collection.read","workbench.supply.manage"];
+ state.context.permissions=["workbench.collection.read","workbench.supply.read","workbench.supply.manage"];
  state.list.mockResolvedValue({items:[{id,name:"供应测试批次",kind:"manual",revision:1,count:205,supplyTransferSupported:true,createdAt:"2026-10-08T00:00:00Z"}],total:1});
  state.supplyWrite.mockRejectedValue(new SupplyAPIError("OUTCOME_UNKNOWN",503));
  render(<CollectionPage supplyAvailable />);
