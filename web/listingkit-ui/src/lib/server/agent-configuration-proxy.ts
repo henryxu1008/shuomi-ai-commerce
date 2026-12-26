@@ -12,6 +12,7 @@ import {
   contentTemplateInputSchema, contentTemplateSchema, contentTemplatesPageSchema,
   materialsTemplateInputSchema,materialsTemplateSchema,materialsTemplatesPageSchema,
   configReceiptSchema,
+  templateReceiptLookupSchema,
   configVersion,
   recentRunsSchema,
   registeredAgentIdSchema,
@@ -82,6 +83,10 @@ function endpoint(url: URL, method: string) {
       input = method === "POST"
         ? image ? z.union([typedInput,z.strictObject({preset:z.enum(["home-scene-v1","product-gallery-v1"])})]) : typedInput
         : undefined;
+    } else if (method === "POST" && p[1] === "templates" && p.at(-1) === "receipt" &&
+        (p.length === 3 || (p.length === 4 && knowledgeId.safeParse(p[2]).success))) {
+      input = typedInput;
+      output = templateReceiptLookupSchema;
     } else if (p[1] === "templates" && knowledgeId.safeParse(p[2]).success) {
       if (p.length === 3 && ["GET", "PUT"].includes(method)) {
         output = method === "GET" ? typedTemplate : configReceiptSchema;
@@ -128,7 +133,7 @@ function endpoint(url: URL, method: string) {
     input,
     mode,
     firstEnable: p[1] === "enable",
-    create: p[1] === "templates" && p.length === 2 && method === "POST",
+    create: p[1] === "templates" && method === "POST" && (p.length === 2 || (p.length === 3 && p[2] === "receipt")),
   };
 }
 export async function proxyAgentConfiguration(
@@ -274,6 +279,17 @@ export async function proxyAgentConfiguration(
         (parts[3] === "revisions" && value.version !== parts[4]))
     )
       throw new Error();
+    if (route.output === templateReceiptLookupSchema) {
+      const { requestKey, receipt } = templateReceiptLookupSchema.parse(parsed.data);
+      if (requestKey !== headers.get("Idempotency-Key")) throw new Error();
+      if (receipt && (
+        receipt.agentId !== parts[0] || !receipt.templateId || !receipt.version ||
+        (route.create
+          ? receipt.operation !== "create-template" || receipt.beforeRevision !== undefined
+          : receipt.operation !== "update-template" || receipt.templateId !== parts[2] ||
+            `"${receipt.beforeRevision}"` !== headers.get("If-Match"))
+      )) throw new Error();
+    }
     if (route.output === configReceiptSchema) {
       const operation =
         parts[1] === "default-template"

@@ -16,6 +16,7 @@ const scope = vi.hoisted(() => ({
   user: { id: "actor" },
   effectiveOrganization: { id: "org-a", name: "企业A" },
   roles: ["listingkit_admin"],
+  effectiveMemberId: "member-a",
   permissions: [
     "listingkit.admin.read",
     "listingkit.admin.write",
@@ -85,6 +86,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   scope.user.id = "actor";
+  scope.effectiveMemberId = "member-a";
   scope.effectiveOrganization = { id: "org-a", name: "企业A" };
   scope.isSwitching = false;
   scope.permissions = [...initialPermissions];
@@ -1197,23 +1199,27 @@ function templateSaveFixture() {
   installDialogMethods();
   sessionStorage.clear();
   localStorage.clear();
-  const state = { auth: "2026-12-20T01:00:00Z" as string | null, revision:"1", status:503, refresh:undefined as Promise<void>|undefined };
+  const state = { auth: "2026-12-20T01:00:00Z" as string | null, revision:"1", status:503, missing:false, hideKnowledge:false, defaultBase:"", refresh:undefined as Promise<void>|undefined };
   const agentId = item.agent.agentId;
   const writes: {key:string|null; match:string|null; body:string}[] = [];
+  const lookups: typeof writes = [];
   vi.stubGlobal("fetch",vi.fn(async (url:unknown, init?: RequestInit) => {
     const path=String(url);
     if(path==="/api/zitadel-auth/session")return Response.json({ok:true,identity:{userId:scope.user.id},authenticatedAt:state.auth});
     if(init?.method==="POST" || init?.method==="PUT"){
       const headers=new Headers(init.headers);
-      writes.push({key:headers.get("Idempotency-Key"),match:headers.get("If-Match"),body:String(init.body)});
+      const lookup=path.endsWith("/receipt");
+      (lookup ? lookups : writes).push({key:headers.get("Idempotency-Key"),match:headers.get("If-Match"),body:String(init.body)});
       if(state.status!==200)return Response.json({code:state.status===403?"FORBIDDEN":state.status===412?"REVISION_MISMATCH":"OUTCOME_UNKNOWN"},{status:state.status});
-      const update=init.method==="PUT";
-      return Response.json({commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:update?"update-template":"create-template",
-        agentId,templateId:savedTemplateId,...(update?{beforeRevision:state.revision}:{}),revision:update?"2":"1",version:update?"2":"1",noop:false,committedAt:"2026-12-20T01:30:00Z"});
+      const update=!!headers.get("If-Match");
+      const receipt={commandId:"8fc227bb-b572-4138-8e2a-5f1a0be98617",operation:update?"update-template":"create-template",
+        agentId,templateId:savedTemplateId,...(update?{beforeRevision:state.revision}:{}),revision:update?"2":"1",version:update?"2":"1",noop:false,committedAt:"2026-12-20T01:30:00Z"};
+      return Response.json(lookup ? {requestKey:headers.get("Idempotency-Key"),receipt:state.missing ? null : receipt} : receipt);
     }
     if(state.refresh)await state.refresh;
+    if(state.hideKnowledge && path.includes("knowledge-bases?"))return Response.json({items:[],pagination:{page:1,pageSize:100,total:0}});
     if(path.includes("knowledge-bases?"))return Response.json({items:[{id:"c9bf8bf1-802b-473c-a485-ad63b348fd16",name:"保密品牌规范",state:"ACTIVE",version:1,createdAt:state.auth??"2026-12-20T01:00:00Z",updatedAt:"2026-12-20T01:00:00Z",createdBy:"actor",updatedBy:"actor"}],pagination:{page:1,pageSize:100,total:1}});
-    if(path.includes("/templates?"))return Response.json({items:[{templateId:savedTemplateId,agentId,name:"现有标题模板",lifecycle:"ACTIVE",schemaVersion:"title-config-v1",version:state.revision,revision:state.revision,createdAt:"2026-12-20T00:00:00Z",targetPlatform:"shein"}],nextCursor:""});
+    if(path.includes("/templates?"))return Response.json({items:[{templateId:savedTemplateId,agentId,name:"现有标题模板",...(state.defaultBase?{defaultKnowledgeBaseId:state.defaultBase}:{}),lifecycle:"ACTIVE",schemaVersion:"title-config-v1",version:state.revision,revision:state.revision,createdAt:"2026-12-20T00:00:00Z",targetPlatform:"shein"}],nextCursor:""});
     if(path.includes("execution-modes"))return Response.json(modeFixture(agentId));
     return Response.json({...item,agent:{...item.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}});
   }));
@@ -1227,11 +1233,123 @@ function templateSaveFixture() {
     fireEvent.click(dialog.getByRole("button",{name:"保存模板"}));
     return dialog;
   }
-  return {state,writes,page,submit};
+  return {state,writes,lookups,page,submit};
 }
 
+it("blocks the first save when the previous default knowledge is hidden and allows an explicit removal",async()=>{
+  const {state,writes,page}=templateSaveFixture();
+  state.defaultBase="c9bf8bf1-802b-473c-a485-ad63b348fd16";
+  state.hideKnowledge=true;
+  render(page());
+  fireEvent.click(await screen.findByRole("button",{name:"编辑"}));
+  const dialog=within(screen.getByRole("dialog"));
+  await dialog.findByText(/原知识库当前不可见/);
+  const save=dialog.getByRole("button",{name:"保存模板"});
+  expect(save).toBeDisabled();
+  fireEvent.submit(save.closest("form")!);
+  expect(writes).toHaveLength(0);
+  fireEvent.change(dialog.getByLabelText("默认企业知识"),{target:{value:""}});
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await dialog.findByRole("button",{name:"核实原保存操作"});
+  expect(JSON.parse(writes[0].body).defaultKnowledgeBaseId).toBeNull();
+});
+
+it("rechecks an image template receipt after a membership change before allowing retry",async()=>{
+  localStorage.clear();
+  const agentId="product.image.agent";
+  const entry={...marketEntries().find(e=>e.agent.agentId===agentId)!,canConfigure:true};
+  const paths:string[]=[];
+  vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+    if(init?.method==="POST"){
+      paths.push(url);
+      if(url.endsWith("/receipt"))return Response.json({requestKey:new Headers(init.headers).get("Idempotency-Key"),receipt:null});
+      return Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+    }
+    if(url.includes("/templates?"))return Response.json({items:[],nextCursor:""});
+    return Response.json(url.includes("execution-mode")?modeFixture(agentId):{...entry,agent:{...entry.agent,activation:"ENABLED",revision:"1",activationEpoch:"1"}});
+  }));
+  const view=render(<AgentPage mode="mine" id={agentId}/>);
+  fireEvent.click(await screen.findByRole("button",{name:"新建图片模板"}));
+  fireEvent.change(screen.getByLabelText("模板名称"),{target:{value:"图片模板甲"}});
+  fireEvent.click(screen.getByRole("button",{name:"保存图片模板"}));
+  fireEvent.click(await screen.findByRole("button",{name:"核实原操作"}));
+  await screen.findByRole("button",{name:"确认重试原保存"});
+  scope.effectiveMemberId="member-b";
+  view.rerender(<AgentPage mode="mine" id={agentId}/>);
+  await screen.findByRole("button",{name:"核实原操作"});
+  expect(screen.queryByRole("button",{name:"确认重试原保存"})).toBeNull();
+  expect(paths).toEqual([paths[0],paths[0]+"/receipt"]);
+  localStorage.clear();
+});
+
+it.each([false,true])("only reads receipts after closing the template editor, update=%s", async(edit)=>{
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
+  render(page());
+  const dialog=await submit(undefined,edit);
+  await dialog.findByRole("button",{name:"核实原保存操作"});
+  fireEvent.click(dialog.getByRole("button",{name:"关闭"}));
+  expect(screen.queryByLabelText("模板名称")).toBeNull();
+  state.status=200;
+  state.missing=true;
+  fireEvent.click(screen.getByRole("button",{name:"核实原保存操作"}));
+  await waitFor(()=>expect(lookups).toEqual([writes[0]]));
+  await screen.findByText(/暂未查到原保存回执/);
+  expect(screen.queryByRole("button",{name:"确认重试原保存"})).toBeNull();
+  expect(writes).toHaveLength(1);
+  state.hideKnowledge=true;
+  fireEvent.click(screen.getByRole("button",{name:"查看原配置"}));
+  const reopened = within(screen.getByRole("dialog"));
+  expect(reopened.getByLabelText("模板名称")).toHaveValue("保密写作模板");
+  await reopened.findByText(/原知识库当前不可见/);
+  expect(reopened.queryByRole("button",{name:"确认重试原保存"})).toBeNull();
+  expect(JSON.stringify(sessionStorage)).toContain(writes[0].key);
+  state.missing=false;
+  fireEvent.click(reopened.getByRole("button",{name:"核实原保存操作"}));
+  await screen.findByText(/操作已保存/);
+  expect(writes).toHaveLength(1);
+  expect(lookups).toEqual([writes[0],writes[0]]);
+});
+
+it.each([false,true])("only retries an absent template receipt explicitly with visible matching inputs, update=%s",async(edit)=>{
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
+  render(page());
+  const dialog=await submit(undefined,edit);
+  const check=await dialog.findByRole("button",{name:"核实原保存操作"});
+  state.status=200;
+  state.missing=true;
+  fireEvent.click(check);
+  const retry=await dialog.findByRole("button",{name:"确认重试原保存"});
+  expect(writes).toHaveLength(1);
+  expect(lookups).toEqual([writes[0]]);
+  expect(dialog.getByLabelText("模板名称")).toHaveValue("保密写作模板");
+  expect(dialog.getByLabelText("默认企业知识")).toHaveDisplayValue("保密品牌规范");
+  fireEvent.click(retry);
+  await screen.findByText(/操作已保存/);
+  expect(writes).toEqual([writes[0],writes[0]]);
+});
+
+it("does not reissue hidden knowledge after an access denial and a later missing receipt",async()=>{
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
+  render(page());
+  const dialog=await submit();
+  const check=await dialog.findByRole("button",{name:"核实原保存操作"});
+  state.status=403;
+  fireEvent.click(check);
+  await dialog.findByText(/当前身份没有操作权限/);
+  state.status=200;
+  state.missing=true;
+  fireEvent.click(dialog.getByRole("button",{name:"核实原保存操作"}));
+  await dialog.findByText(/暂未查到原保存回执/);
+  expect(dialog.queryByLabelText("默认企业知识")).toBeNull();
+  expect(dialog.queryByRole("button",{name:"确认重试原保存"})).toBeNull();
+  expect(lookups).toEqual([writes[0],writes[0]]);
+  expect(writes).toHaveLength(1);
+  expect(JSON.stringify(sessionStorage)).toContain(writes[0].key);
+});
+
 it("verifies a template receipt inside the modal with the exact request after a denied check", async()=>{
-  const {state,writes,page,submit}=templateSaveFixture();
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
   render(page());
   const dialog=await submit(undefined,true);
   const retry=await dialog.findByRole("button",{name:"核实原保存操作"});
@@ -1252,11 +1370,12 @@ it("verifies a template receipt inside the modal with the exact request after a 
   fireEvent.click(dialog.getByRole("button",{name:"核实原保存操作"}));
   await screen.findByText(/操作已保存/);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(writes).toEqual([writes[0],writes[0],writes[0],writes[0]]);
+  expect(writes).toHaveLength(1);
+  expect(lookups).toEqual([writes[0],writes[0],writes[0]]);
 });
 
 it("reuses a template key only on manual matching input after refresh without storing template or knowledge data", async()=>{
-  const {state,writes,page,submit}=templateSaveFixture();
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
   const first=render(page());
   await submit("  保密写作模板 ");
   await screen.findByText(/操作结果尚未确认/);
@@ -1273,13 +1392,13 @@ it("reuses a template key only on manual matching input after refresh without st
   await screen.findByText(/操作已保存/);
   expect(writes[1].key).not.toBe(writes[0].key);
   await submit();
-  await waitFor(()=>expect(writes).toHaveLength(3));
-  expect(writes[2]).toEqual(writes[0]);
+  await waitFor(()=>expect(lookups).toEqual([writes[0]]));
+  expect(writes).toHaveLength(2);
   await waitFor(()=>expect(JSON.stringify(sessionStorage)).not.toContain(writes[0].key));
 });
 
 it("keeps a pending marker when identity cannot yet be verified on refresh", async()=>{
-  const {state,writes,page,submit}=templateSaveFixture();
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
   const first=render(page());
   await submit();
   await screen.findByText(/操作结果尚未确认/);
@@ -1295,7 +1414,8 @@ it("keeps a pending marker when identity cannot yet be verified on refresh", asy
   state.status=200;
   fireEvent.click(dialog.getByRole("button",{name:"保存模板"}));
   await screen.findByText(/操作已保存/);
-  expect(writes[1]).toEqual(writes[0]);
+  expect(writes).toHaveLength(1);
+  expect(lookups).toEqual([writes[0]]);
 });
 
 it.each(["version","login"])("never misapplies a pending template after changed %s",async(change)=>{
@@ -1312,8 +1432,8 @@ it.each(["version","login"])("never misapplies a pending template after changed 
   expect(writes[1].key).not.toBe(writes[0].key);
 });
 
-it("warns about reload and keeps an in-page retry when the authentication time is unavailable",async()=>{
-  const {state,writes,page,submit}=templateSaveFixture();
+it("warns about reload and keeps an in-page check when the authentication time is unavailable",async()=>{
+  const {state,writes,lookups,page,submit}=templateSaveFixture();
   state.auth=null;
   render(page());
   const dialog=await submit();
@@ -1322,7 +1442,8 @@ it("warns about reload and keeps an in-page retry when the authentication time i
   state.status=200;
   fireEvent.click(dialog.getByRole("button",{name:"核实原保存操作"}));
   await screen.findByText(/操作已保存/);
-  expect(writes[1]).toEqual(writes[0]);
+  expect(writes).toHaveLength(1);
+  expect(lookups).toEqual([writes[0]]);
 });
 
 it("unlocks a rejected first template save and does not retain its key",async()=>{
@@ -1341,11 +1462,15 @@ it("releases a stale update when the same-key check definitively rejects the rev
   render(page());
   const dialog=await submit(undefined,true);
   const check=await dialog.findByRole("button",{name:"核实原保存操作"});
+  state.status=200;
+  state.missing=true;
+  fireEvent.click(check);
+  const retry=await dialog.findByRole("button",{name:"确认重试原保存"});
   state.revision="2";
   let release!:()=>void;
   state.refresh=new Promise<void>(resolve=>{release=resolve});
   state.status=412;
-  fireEvent.click(check);
+  fireEvent.click(retry);
   await dialog.findByText(/配置已被更新/);
   expect(writes).toEqual([writes[0],writes[0]]);
   expect(dialog.queryByRole("button",{name:"核实原保存操作"})).toBeNull();

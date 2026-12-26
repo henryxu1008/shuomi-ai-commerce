@@ -406,41 +406,62 @@ func presetUnderAgentLock(tx *gorm.DB, c agentconfig.Command) (*templateRow, err
 	return nil, nil
 }
 
-func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility ...func(context.Context) error) (agentconfig.Receipt, error) {
+func commandFingerprint(c *agentconfig.Command) (string, error) {
 	if expected, ok := agentconfig.ImagePresetInput(c.Preset); c.Preset != "" && (c.Operation != "create-template" || c.AgentID != agentconfig.ImageAgentID || !ok || !reflect.DeepEqual(c.Input, expected)) {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
-	}
-	if len(eligibility) > 1 {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+		return "", agentconfig.ErrInvalid
 	}
 	if !scopeOK(c.Scope) || !agentconfig.UUID(c.Key) || !agent.ValidID(c.AgentID) || c.Expected >= math.MaxInt64 {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+		return "", agentconfig.ErrInvalid
 	}
 	if (c.Operation == "create-template" || c.Operation == "update-template") && !c.Input.ValidForAgent(c.AgentID) {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+		return "", agentconfig.ErrInvalid
 	}
 	if (c.Operation == "update-template" || c.Operation == "archive-template") && !agentconfig.UUID(c.TemplateID) {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+		return "", agentconfig.ErrInvalid
 	}
 	if c.Absent && (c.Operation != "enable" || c.Expected != 0) {
-		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+		return "", agentconfig.ErrInvalid
 	}
 	if c.Operation != "create-template" && !c.Absent && c.Expected == 0 {
-		return agentconfig.Receipt{}, agentconfig.ErrPrecondition
+		return "", agentconfig.ErrPrecondition
 	}
 	if c.Default != nil {
 		if c.AgentID == agentconfig.SelectionAgentID || c.AgentID == agentconfig.DiagnosisAgentID || c.AgentID == agentconfig.ResearchAgentID || c.AgentID == agentconfig.OwnIntakeAgentID {
-			return agentconfig.Receipt{}, agentconfig.ErrInvalid
+			return "", agentconfig.ErrInvalid
 		}
 		if !agentconfig.UUID(c.Default.TemplateID) {
-			return agentconfig.Receipt{}, agentconfig.ErrInvalid
+			return "", agentconfig.ErrInvalid
 		}
 		if _, e := version(c.Default.Revision); e != nil {
-			return agentconfig.Receipt{}, e
+			return "", e
 		}
 	}
 	c.Input.Name = strings.TrimSpace(c.Input.Name)
-	fp, e := hash(c)
+	return hash(*c)
+}
+
+// ReadTemplateReceipt never claims the key. A missing receipt can still mean
+// the original write is in flight. Only Execute can retry under that same key.
+func (s *Store) ReadTemplateReceipt(ctx context.Context, c agentconfig.Command) (*agentconfig.Receipt, error) {
+	if c.Operation != "create-template" && c.Operation != "update-template" {
+		return nil, agentconfig.ErrInvalid
+	}
+	fp, err := commandFingerprint(&c)
+	if err != nil {
+		return nil, err
+	}
+	receipt, found, err := commandReceipt(s.db.WithContext(ctx), c, fp)
+	if err != nil || !found {
+		return nil, err
+	}
+	return &receipt, nil
+}
+
+func (s *Store) Execute(ctx context.Context, c agentconfig.Command, eligibility ...func(context.Context) error) (agentconfig.Receipt, error) {
+	if len(eligibility) > 1 {
+		return agentconfig.Receipt{}, agentconfig.ErrInvalid
+	}
+	fp, e := commandFingerprint(&c)
 	if e != nil {
 		return agentconfig.Receipt{}, e
 	}
