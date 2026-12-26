@@ -31,7 +31,7 @@ export function ProjectRecovery({ intent, projectId, detail, manage, busy, reloa
   const operation = projectOperation(intent);
   if (busy) return <p role="status">正在提交请求…</p>;
   return <Card className={styles.notice + " grid gap-3 wrap-anywhere"} role="status">
-    {!operation ? <>
+    {!operation && !manage ? <p>已保留原请求。请恢复项目管理权限后再核实。</p> : !operation ? <>
       <p>原操作结果待核实。重试会重新提交原请求，之前未生效的操作可能在这次生效。</p>
       <Button onClick={retry}>重试原操作</Button>
     </> : projectId !== operation.id || detail?.execution?.historical ? <>
