@@ -209,11 +209,12 @@ it("confirms a deterministic store report without product or model fields",async
  render(<QueryClientProvider client={new QueryClient()}><ScheduleForm scope={scope} authorizationKey="auth" disabled={false} dailyReportEnabled onSave={save} onCancel={vi.fn()}/></QueryClientProvider>);
  await screen.findByRole("option",{name:/日报合成店/});
  await userEvent.selectOptions(await screen.findByLabelText("店铺"),"33333333-3333-4333-8333-333333333333");
- await userEvent.type(screen.getByLabelText("执行日期与时间（本机时区）"),"2030-11-20T09:00");
+ fireEvent.change(screen.getByLabelText("执行日期与时间（北京时间）"),{target:{value:"2030-11-20T09:00"}});
+ expect(screen.queryByLabelText("计划时区")).toBeNull();
  await userEvent.click(screen.getByRole("button",{name:"核对计划"}));
  await screen.findByText("每次执行自动保存一份个人报告");expect(save).not.toHaveBeenCalled();expect(screen.queryByText(/AI 积分/)).toBeNull();
  await userEvent.click(screen.getByText("查看完整计划内容"));expect(screen.getByText(`${"合成测试长店铺名称".repeat(20)} · 店铺经营日报`,{selector:"details p"})).toBeVisible();
- await userEvent.click(screen.getByRole("button",{name:"确认并保存计划"}));expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0][0]).toMatchObject({kind:"store.operating-daily-report",report:{storeId:"33333333-3333-4333-8333-333333333333"}});
+ await userEvent.click(screen.getByRole("button",{name:"确认并保存计划"}));expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0][0]).toMatchObject({kind:"store.operating-daily-report",rule:{frequency:"once",timeZone:"Asia/Shanghai",atUtc:"2030-11-20T01:00:00.000Z"},report:{storeId:"33333333-3333-4333-8333-333333333333"}});
 });
 
 it("opens a full plan editor without changing the plan or starting a task",async()=>{
@@ -313,17 +314,17 @@ it("sets fresh daily terms, keeps an optional deadline, and invalidates the old 
  await userEvent.click(screen.getByRole("button",{name:"最多7次"}));
  expect(screen.getByLabelText("最多执行次数")).toHaveValue("7");
  expect(within(screen.getByRole("region",{name:"计划摘要"})).getByText("最多执行 7 次")).toBeVisible();
- fireEvent.change(screen.getByLabelText("截止时间（可选，本机时区）"),{target:{value:"2030-12-31T23:00"}});
+ fireEvent.change(screen.getByLabelText(/截止时间/),{target:{value:"2030-12-31T23:00"}});
  expect(request.mock.calls.some(([input])=>input.method==="POST")).toBe(false);
  await userEvent.click(screen.getByRole("button",{name:"核对计划"}));
  await screen.findByRole("button",{name:"确认并保存计划"});
  const quoted=request.mock.calls.find(([input])=>input.route==="schedule-quote")![0].body as {maxOccurrences:string;rule:{untilUtc:string}};
- expect(quoted.maxOccurrences).toBe("7");expect(quoted.rule.untilUtc).toBe(new Date("2030-12-31T23:00").toISOString());
+ expect(quoted.maxOccurrences).toBe("7");expect(quoted.rule.untilUtc).toBe("2030-12-31T15:00:00.000Z");
  expect(within(screen.getByRole("region",{name:"确认定时计划"})).getByText("先达到次数上限或截止时间时结束")).toBeVisible();
  await userEvent.click(screen.getByRole("button",{name:"最多30次"}));
  expect(screen.queryByRole("button",{name:"确认并保存计划"})).toBeNull();
  expect(screen.getByLabelText("最多执行次数")).toHaveValue("30");
- expect(screen.getByLabelText("截止时间（可选，本机时区）")).toHaveValue("2030-12-31T23:00");
+ expect(screen.getByLabelText("截止时间（可选，北京时间）")).toHaveValue("2030-12-31T23:00");
  await userEvent.clear(screen.getByLabelText("最多执行次数"));await userEvent.type(screen.getByLabelText("最多执行次数"),"9");
  expect(within(screen.getByRole("region",{name:"计划摘要"})).getByText("最多执行 9 次")).toBeVisible();
  expect(request.mock.calls.filter(([input])=>input.method==="POST")).toHaveLength(1);
@@ -332,8 +333,43 @@ it.each(["edit","copy"])("retains original daily count when opening %s",async mo
  const original={...dailyPlan,maxOccurrences:"1",consumedOccurrences:"0",rule:{...dailyPlan.rule,untilUtc:"2030-01-03T01:00:00Z"}};
  render(<QueryClientProvider client={new QueryClient()}><ScheduleForm scope={scope} authorizationKey="auth" {...(mode==="edit"?{plan:original}:{copyFrom:original})} disabled={false} onSave={vi.fn()} onCancel={vi.fn()}/></QueryClientProvider>);
  expect(screen.getByLabelText("最多执行次数")).toHaveValue("1");
- expect(screen.getByLabelText("截止时间（可选，本机时区）")).toHaveValue(mode==="edit"?new Date(original.rule.untilUtc).toLocaleString("sv-SE").slice(0,16).replace(" ","T"):"");
+ expect(screen.getByLabelText("截止时间（可选，北京时间）")).toHaveValue(mode==="edit"?"2030-01-03T09:00":"");
  expect(request).not.toHaveBeenCalled();
+});
+it("quotes Beijing wall time during a local DST gap and drops a hidden daily cutoff",async()=>{
+ const save=vi.fn();
+ request.mockImplementation(async input=>({...dailyPlan,...input.body,consumedOccurrences:"0",confirmation:"a".repeat(64),nextAt:"2027-03-13T18:30:00Z"}) as never);
+ const original={...dailyPlan,consumedOccurrences:"0",rule:{...dailyPlan.rule,untilUtc:"2027-03-12T00:00:00Z"}};
+ render(<QueryClientProvider client={new QueryClient()}><ScheduleForm scope={scope} authorizationKey="roles" plan={original} disabled={false} onSave={save} onCancel={vi.fn()}/></QueryClientProvider>);
+ expect(screen.getByLabelText("执行时刻（北京时间）")).toHaveValue("09:00");
+ await userEvent.selectOptions(screen.getByLabelText("频率"),"once");
+ expect(screen.queryByLabelText(/截止时间/)).toBeNull();
+ const at=screen.getByLabelText(/执行日期与时间/);
+ fireEvent.change(at,{target:{value:"2027-03-14T02:30"}});
+ expect(at).toHaveValue("2027-03-14T02:30");
+ expect(screen.getByRole("region",{name:"计划摘要"})).toHaveTextContent(/北京时间.*02:30/);
+ await userEvent.click(screen.getByRole("button",{name:"核对计划"}));
+ const region=await screen.findByRole("region",{name:"确认定时计划"});
+ expect(region).toHaveTextContent(/北京时间.*02:30/);
+ if(Intl.DateTimeFormat().resolvedOptions().timeZone==="America/Los_Angeles"){
+  expect(region).toHaveTextContent(/本机.*13.*10:30/);
+  expect(region).toHaveTextContent("GMT-8");
+ }
+ expect(save).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button",{name:"确认修改计划"}));
+ expect(save.mock.calls[0][0].rule).toEqual({frequency:"once",timeZone:"Asia/Shanghai",atUtc:"2027-03-13T18:30:00.000Z",hour:0,minute:0,weekday:0});
+ await userEvent.selectOptions(screen.getByLabelText("频率"),"daily");
+ expect(screen.getByLabelText("截止时间（可选，北京时间）")).toHaveValue("2027-03-12T08:00");
+});
+it("shows an existing one-off deadline and keeps both original instants when requoting",async()=>{
+ const rule={...dailyPlan.rule,frequency:"once" as const,hour:0,atUtc:"2027-11-07T09:30:25.123Z",untilUtc:"2027-11-07T10:00:02Z"};
+ request.mockImplementation(async input=>({...dailyPlan,...input.body,consumedOccurrences:"0",confirmation:"a".repeat(64),nextAt:rule.atUtc}) as never);
+ render(<QueryClientProvider client={new QueryClient()}><ScheduleForm scope={scope} authorizationKey="roles" plan={{...dailyPlan,consumedOccurrences:"0",maxOccurrences:"1",rule}} disabled={false} onSave={vi.fn()} onCancel={vi.fn()}/></QueryClientProvider>);
+ expect(screen.getByLabelText(/执行日期与时间/)).toHaveValue("2027-11-07T17:30");
+ expect(screen.getByLabelText("截止时间（可选，北京时间）")).toHaveValue("2027-11-07T18:00");
+ await userEvent.click(screen.getByRole("button",{name:"核对计划"}));
+ expect(request.mock.calls[0][0].body).toMatchObject({rule});
+ expect(await screen.findByRole("region",{name:"确认定时计划"})).toHaveTextContent(/截止.*18:00/);
 });
 it("shows the authorized latest report as a separate keyboard link, using one occurrence",async()=>{
  withDailyHistory(async()=>({occurrences:[latest],next:"older"}));mount();
