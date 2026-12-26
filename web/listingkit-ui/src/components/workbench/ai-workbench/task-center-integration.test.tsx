@@ -325,7 +325,8 @@ it.each(["start", "resume", "review"] as const)("restores %s verification only a
   const original = {key,revision:action === "resume" ? "2" : "",feedback:action === "resume" ? "原反馈" : ""};
   sessionStorage.setItem(`ai-workbench-task-action:owner:200:${task.id}:${action}`,JSON.stringify(original));
   let unreadable = false;
-  calls.tasks.mockImplementation(({route}) => route === `task-${action}` ? Promise.resolve({task,replay:true}) : route === "task-read" && unreadable ? Promise.reject(new Error("offline")) : Promise.resolve(route === "task-read" ? {task:{...task,reviewId:undefined}} : {tasks:[{...task,reviewId:undefined}],next:""}));
+  const lookup = action === "review" ? "task-review-receipt" : `task-${action}`;
+  calls.tasks.mockImplementation(({route}) => route === lookup ? Promise.resolve({task,replay:true}) : route === "task-read" && unreadable ? Promise.reject(new Error("offline")) : Promise.resolve(route === "task-read" ? {task:{...task,reviewId:undefined}} : {tasks:[{...task,reviewId:undefined}],next:""}));
   const first = render(tree());
   fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
   expect(await screen.findByRole("button",{name:"核实原操作结果"})).toBeEnabled();
@@ -344,7 +345,8 @@ it.each(["start", "resume", "review"] as const)("restores %s verification only a
   await waitFor(()=>expect(screen.getByRole("button",{name:"刷新状态"})).toBeEnabled());
   const sent = calls.tasks.mock.calls.map(([input])=>input).filter(input=>input.method === "POST");
   expect(sent).toHaveLength(1);
-  expect(sent[0]).toMatchObject({route:`task-${action}`,key,...(action === "resume" ? {body:{revision:"2",feedback:"原反馈"}} : {})});
+  expect(sent[0]).toMatchObject({route:lookup,key,...(action === "resume" ? {body:{revision:"2",feedback:"原反馈"}} : {})});
+  if (action === "review") expect(sent[0].path).toBe(`tasks/${task.id}/review-receipt`);
   expect(sessionStorage.getItem(`ai-workbench-task-action:owner:200:${task.id}:${action}`)).toBeNull();
 });
 

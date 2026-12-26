@@ -51,7 +51,8 @@ it.each(["start", "resume", "review"] as const)("preserves an uncertain %s throu
   await verify();
   expect(refresh).toHaveBeenCalledOnce();
   expect(result.current.uncertain).toBeUndefined();
-  expect(writes).toEqual(Array(5).fill(writes[0]));
+  const lookup = action === "review" ? { ...writes[0], url: `/api/workbench/tasks/${id}/review-receipt` } : writes[0];
+  expect(writes).toEqual([writes[0], ...Array(4).fill(lookup)]);
   expect(writes[0].url).toBe(`/api/workbench/tasks/${id}/${action}`);
   if (action === "resume") expect(JSON.parse(String(writes[0].body))).toEqual({ revision: "2", feedback });
   expect(sessionStorage.getItem(slot)).toBeNull();
@@ -74,7 +75,9 @@ it.each(["start", "resume", "review"] as const)("retains the first %s when the c
   await verify();
   expect(sessionStorage.getItem(slot)).toBe(original);
   await verify();
-  expect(writes).toEqual(Array(3).fill(writes[0]));
+  const lookup = action === "review" ? { ...writes[0], url: `/api/workbench/tasks/${id}/review-receipt` } : writes[0];
+  expect(writes[0].url).toBe(`/api/workbench/tasks/${id}/${action}`);
+  expect(writes).toEqual([writes[0], lookup, lookup]);
   expect(result.current.uncertain).toBeUndefined();
   expect(sessionStorage.getItem(slot)).toBeNull();
 });
