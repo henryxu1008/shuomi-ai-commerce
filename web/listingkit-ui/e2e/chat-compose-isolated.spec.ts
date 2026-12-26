@@ -782,6 +782,8 @@ for(const {outcome,retained} of imageCases)test(`sends two ordered images and ${
     const popup=page.waitForEvent("popup");
     await page.evaluate(()=>{window.open(window.location.href,"_blank")});
     const other=await popup;
+    // The popup event precedes creation of the conversation composer.
+    await other.getByRole("textbox",{name:"需求",exact:true}).waitFor();
     await expect(other.getByRole("img",{name:"图 2"})).toBeVisible();
     return other;
   };
