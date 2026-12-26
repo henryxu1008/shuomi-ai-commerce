@@ -5,6 +5,13 @@ vi.mock("@/components/workbench/agents/agent-page", () => ({ AgentPage: () => nu
 vi.mock("next/server", () => ({ connection: async () => {} }));
 afterEach(() => vi.unstubAllEnvs());
 
+it("only accepts one explicit use view on the current registered route",async()=>{
+ const params=Promise.resolve({agentId:"product.selection.agent"});
+ for(const view of ["use",["use","use"],"configuration",undefined]){
+  const page=await AgentDetailPage({params,searchParams:Promise.resolve({view})});
+  expect(page.props.useView).toBe(view==="use");
+ }
+});
 it("opens the registered content agent through its actual app route", async () => {
   const page = await AgentDetailPage({ params: Promise.resolve({ agentId: "product.content.agent" }) });
   expect(page.props.id).toBe("product.content.agent");

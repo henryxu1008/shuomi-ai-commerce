@@ -350,7 +350,7 @@ it("shows an invalid repair-limit candidate without claiming validation or offer
 });
 it("restores the original normalized Start after refresh and explicitly retries the same key and selection",async()=>{
  fixture.request.mockRejectedValueOnce(new ProductAgentError("DEPENDENCY_UNAVAILABLE"));
- fixture.knowledge.mockResolvedValueOnce({items:[{id:op,name:"Private guide",state:"ACTIVE"}]}).mockResolvedValueOnce({items:[{id:op,name:"Private source",state:"ACTIVE",currentReadableRevision:{id:op,number:1,state:"AVAILABLE"}}]});
+ fixture.knowledge.mockResolvedValueOnce({items:[{id:op,name:"Private guide",state:"ACTIVE"}]}).mockResolvedValueOnce({items:[{id:op,knowledgeBaseId:op,name:"Private source",state:"ACTIVE",currentReadableRevision:{id:op,number:1,state:"AVAILABLE"}}]});
  const view=render(<ProductAgentPanel {...props} knowledgeAvailable/>);
  fireEvent.change(screen.getByLabelText("素材查询平台"),{target:{value:"shein"}});fireEvent.click(screen.getByText("生成标题建议"));fireEvent.click(screen.getByLabelText("使用企业知识（可选）"));await screen.findByText("Private guide");fireEvent.change(screen.getByLabelText("企业知识库"),{target:{value:op}});await screen.findByText("Private source · v1 · 可读");fireEvent.click(screen.getByText("确认生成"));await screen.findByRole("alert");
  const first=fixture.request.mock.calls[0];expect(first[8]).toBe(op);
