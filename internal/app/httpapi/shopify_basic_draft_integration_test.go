@@ -66,20 +66,21 @@ func testShopifyBasicDraft(t *testing.T, scenario string) {
 	cfg.ListingKit.Zitadel.TenantDirectoryToken = "isolated-shopify-iam"
 	var worker listingapp.OperationWorker
 	var activities *listingapp.OperationActivities
+	productCapabilities := acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true}
 	mod, err := buildListingModule(ctx, f.db, stores, ListingDependencies{
 		AssetDB: sourceMaterialAssetFixture(t, f), Starter: &titleListingOperationStarter{}, Worker: &worker,
 		NewWorker: func(a *listingapp.OperationActivities) (listingapp.OperationWorker, error) {
 			activities = a
 			return basicDraftWorker{}, nil
 		},
-	}, deps, permissions, merchant.apps, cfg, nil, storecenter.RuntimeCapabilities{Shopify: true, ShopifyStartedInstallation: true, ShopifyLifecycle: true})
+	}, deps, permissions, merchant.apps, cfg, nil, storecenter.RuntimeCapabilities{Shopify: true, ShopifyStartedInstallation: true, ShopifyLifecycle: true}, productCapabilities)
 	require.NoError(t, err)
 	require.NotNil(t, activities)
 	require.Nil(t, mod.app.ShopifyChannel)
 	for _, route := range mod.routes {
 		require.False(t, strings.HasPrefix(route.Path, listinghttp.ListingBasePath+"/shopify-channel/"), route.Path)
 	}
-	items, err := buildProductCollectionModule(ctx, f.db, deps, permissions, true)
+	items, err := buildProductCollectionModule(ctx, f.db, deps, permissions, productCapabilities)
 	require.NoError(t, err)
 	server := httptest.NewServer(buildCurrentApplicationHTTPServer(append(mod.routes, items.(productCollectionModule).routes...), deps).Handler)
 	t.Cleanup(server.Close)

@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	completionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/completiondraft"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
@@ -89,7 +90,7 @@ func (m controlledLocalDraftModule) Register(r *modulecontract.Registry) error {
 	return nil
 }
 
-func buildControlledLocalDraftModule(ctx context.Context, productDB, storeDB *gorm.DB, d ControlledLocalDraftDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, features ...bool) (controlledLocalDraftModule, error) {
+func buildControlledLocalDraftModule(ctx context.Context, productDB, storeDB *gorm.DB, d ControlledLocalDraftDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, capability acquisitionstore.RuntimeCapabilities) (controlledLocalDraftModule, error) {
 	var empty controlledLocalDraftModule
 	p := d.Policy
 	if p.Scope.Validate() != nil || !p.Binding.Valid() || d.AssetDB == nil || storeDB == nil {
@@ -98,7 +99,7 @@ func buildControlledLocalDraftModule(ctx context.Context, productDB, storeDB *go
 	if err := assetstore.VerifySourceRuntimePermissions(ctx, d.AssetDB); err != nil {
 		return empty, err
 	}
-	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, features...)
+	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, capability)
 	if err != nil {
 		return empty, err
 	}
