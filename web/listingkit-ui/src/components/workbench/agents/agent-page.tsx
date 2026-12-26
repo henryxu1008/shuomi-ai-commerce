@@ -9,7 +9,7 @@ import {ProductSelectionFlow, SavedProductComparison} from "./product-selection-
 import { ConfigurationOperationLinks } from "./selection-operation-links";
 import { needsGroupCatalog } from "./agent-responsibilities";
 import {PODArtworkFlow} from "./pod-artwork-flow";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { clearTemplateReceipts, templateAuthority } from "./template-receipt-scope";
@@ -43,6 +43,7 @@ import { SkillManagerTrigger } from "../skills/skill-manager";
 import { ImageAgentPage } from "./image-agent-page";
 import { configurationError, isConfigurationRevisionMismatch, useConfigurationRead as useRead } from "./agent-configuration-hooks";
 import { PrivateAgentCards } from "./private-agent-page";
+import { accessChanged, archiveTemplate, clearDefault, matchesTemplateAction, originalTemplateAction, setDefault, useTemplateRecoveryAccess, type ActionTarget } from "./template-pending-action";
 import { ContentSelectionFields } from "./content-selection-fields";
 import { contentSelectionSchema, contentSelectionLabel, type ContentSelection } from "@/lib/contracts/content-selection";
 
@@ -62,7 +63,7 @@ const labels: Record<string, string> = {
   human_review_required: "待人工审核",
   stopped: "已停止",
 };
-type Intent = TemplateSave & { absent?: boolean };
+type Intent = TemplateSave & { absent?: boolean; target?: ActionTarget };
 const pendingDisableSchema = z.strictObject({ key: z.uuid(), revision: configVersion });
 export function AgentPage({
   mode,
@@ -138,6 +139,7 @@ function ScopedPage({
   permissions:readonly string[];
 }) {
   const agentId = id ?? "product.title.agent";
+  const recoveryId = useId();
   const pendingDisable = useResourcePending(
     { expectedUserId: scope.userId, expectedOrganizationId: scope.organizationId },
     ["agent-disable", id ?? ""], pendingDisableSchema, { storage: "local", maxLength: 128 },
@@ -214,8 +216,10 @@ function ScopedPage({
     nonce,
     !!chosen && !!history && configVersion.safeParse(history).success,
   );
+  const recoveryAccess = useTemplateRecoveryAccess(nonce, templates.error, defaultTemplate.error, old.error);
   async function send(original: Intent, action: "operation" | "template" | "retry-template" | "retry-disable" = "operation") {
     if (flight.current || !active.current) return;
+    if (original.target && (!detail?.canConfigure || detail.agent.agentId !== agentId || (intent && (original !== intent || !recoveryAccess)))) return;
     const template = action === "template" || action === "retry-template" || original.marker !== undefined;
     const retryDisable = action === "retry-disable";
     if (action === "retry-template" && (original !== missingReceipt || !original.marker ||
@@ -271,6 +275,7 @@ function ScopedPage({
         receipt = await configurationRequest(scope, command.path, configReceiptSchema, { ...request, method: command.method });
       }
       if (!active.current) return;
+      if (!matchesTemplateAction(agentId, command, receipt)) throw new ConfigurationError("OUTCOME_UNKNOWN");
       if (template && (receipt.agentId !== agentId || !receipt.templateId || !receipt.version ||
           (command.method === "POST" ? receipt.operation !== "create-template" :
             receipt.operation !== "update-template" || receipt.beforeRevision !== command.revision ||
@@ -316,6 +321,11 @@ function ScopedPage({
           try { pendingDisable.clear(stop); } catch (storageError) { setFailure(storageError); return; }
           if (stale) { setDisable(null); setNonce(n => n + 1); }
         }
+      } else if (command.target && original === intent) {
+        // A denied or unavailable replay cannot settle the original request.
+        const stale = isConfigurationRevisionMismatch(error);
+        if (stale) setIntent(null);
+        if (stale || accessChanged(error)) setNonce(n => n + 1);
       } else if (!(error instanceof ConfigurationError) || error.code !== "OUTCOME_UNKNOWN") {
         setIntent(null);
       }
@@ -343,6 +353,9 @@ function ScopedPage({
     }, template ? "template" : "operation");
   }
   const mutationDisabled = busy || !!intent || !!retained;
+  function changeTemplate(command: ReturnType<typeof archiveTemplate | typeof setDefault | typeof clearDefault>) {
+    if (!mutationDisabled) void send({...command, key:crypto.randomUUID()});
+  }
   const disableStorageError = !!id && pendingDisable.error;
   const templateFailure = (failure != null || missingReceipt) && (editor || intent?.marker !== undefined) ? (
     <div role="alert" className={styles.notice}>
@@ -363,10 +376,15 @@ function ScopedPage({
     <div role="alert" className={styles.notice}>
       {failure != null && configurationError(failure)}
       {disableStorageError && <p>原停用请求无法读取，请保留浏览器数据并核对。</p>}
-      {intent ?
-        <Button disabled={busy} onClick={() => void send(intent)}>
+      {intent ? detail?.canConfigure && detail.agent.agentId === agentId && (!intent.target || recoveryAccess) ? <>
+        <p id={recoveryId} className="break-words">
+          {intent.target ? originalTemplateAction(intent.target, intent.revision) : `启用「${detail.name}」。`}
+          将重新提交原请求，若此前未生效，本次可能生效。
+        </p>
+        <Button aria-describedby={recoveryId} disabled={busy} onClick={() => void send(intent)}>
           重试同一次操作
         </Button>
+      </> : <p>原请求已保留，请确认当前企业的配置权限后刷新。</p>
       : retained && detail && (detail.canConfigure ? <>
         <p>待核实的停用请求基于配置版本 {retained.revision}。将重新提交同一次请求，若此前未生效，本次可能停用智能体。</p>
         <Button disabled={busy} onClick={() => void send({
@@ -494,15 +512,7 @@ function ScopedPage({
                   <Button
                     variant="outline"
                     disabled={mutationDisabled}
-                    onClick={() =>
-                      mutate(
-                        `${agentId}/default-template`,
-                        { templateId: null, revision: null },
-                        detail.agent.revision,
-                        false,
-                        "PUT",
-                      )
-                    }
+                    onClick={() => changeTemplate(clearDefault(agentId, detail.agent.revision, defaultRef, defaultTemplate.data))}
                   >
                     清除默认
                   </Button>
@@ -602,31 +612,14 @@ function ScopedPage({
                           </Button>
                           <Button
                             disabled={mutationDisabled}
-                            onClick={() =>
-                              mutate(
-                                `${agentId}/default-template`,
-                                {
-                                  templateId: t.templateId,
-                                  revision: t.version,
-                                },
-                                detail.agent.revision,
-                                false,
-                                "PUT",
-                              )
-                            }
+                            onClick={() => changeTemplate(setDefault(agentId, detail.agent.revision, t))}
                           >
                             设为默认 v{t.version}
                           </Button>
                           <Button
                             variant="outline"
                             disabled={mutationDisabled}
-                            onClick={() =>
-                              mutate(
-                                `${agentId}/templates/${t.templateId}/archive`,
-                                {},
-                                t.revision,
-                              )
-                            }
+                            onClick={() => changeTemplate(archiveTemplate(agentId, t))}
                           >
                             归档
                           </Button>
@@ -693,18 +686,7 @@ function ScopedPage({
                     {detail.canConfigure && old.data.lifecycle === "ACTIVE" && (
                       <Button
                         disabled={mutationDisabled}
-                        onClick={() =>
-                          mutate(
-                            `${agentId}/default-template`,
-                            {
-                              templateId: old.data!.templateId,
-                              revision: old.data!.version,
-                            },
-                            detail.agent.revision,
-                            false,
-                            "PUT",
-                          )
-                        }
+                        onClick={() => changeTemplate(setDefault(agentId, detail.agent.revision, old.data!))}
                       >
                         设为默认 v{old.data.version}
                       </Button>

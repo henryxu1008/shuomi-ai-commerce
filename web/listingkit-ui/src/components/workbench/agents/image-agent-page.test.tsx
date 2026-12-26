@@ -233,7 +233,8 @@ it.each(["编辑","归档","设为默认 v1"])("releases a confirmed revision co
   }
   for(const text of [/操作结果尚未确认/,/当前身份没有操作权限/,/当前能力或依赖不可用/,/操作结果尚未确认/]){
     await screen.findByText(text);
-    const retry=screen.getByRole("button",{name:"核实原操作"});
+    // A denied replay must refresh current permissions before another attempt.
+    const retry=await screen.findByRole("button",{name:"核实原操作"});
     await waitFor(()=>expect(retry).toBeEnabled());
     expect(writes[0].key).toBeTruthy();
     expect(JSON.stringify(localStorage)).toContain(writes[0].key);
