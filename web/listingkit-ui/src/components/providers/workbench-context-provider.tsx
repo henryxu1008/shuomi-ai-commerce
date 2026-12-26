@@ -20,7 +20,7 @@ import {
   type WorkbenchContext,
   type WorkbenchOrganization,
 } from "@/lib/api/workbench-context";
-import { loadAcquisitionIntent, saveAcquisitionIntent, type PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
+import { acquisitionIntentStorageKey, loadAcquisitionIntent, sameAcquisitionIntent, saveAcquisitionIntent, type PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 export type { PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 import type { CollectionIntent } from "@/lib/api/product-collection";
 import { loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
@@ -65,7 +65,8 @@ type WorkbenchContextValue = {
   switchOrganization: (organizationId: string) => void;
   pendingAcquisitionIntent: PendingAcquisitionIntent | null;
   acquisitionIntentReady: boolean;
-  setPendingAcquisitionIntent: (intent: PendingAcquisitionIntent | null) => boolean;
+  acquisitionIntentRevision: number;
+  setPendingAcquisitionIntent: (intent: PendingAcquisitionIntent | null, expected: PendingAcquisitionIntent | null) => boolean;
   pendingCollectionIntent: CollectionIntent | null;
   collectionIntentReady: boolean;
   setPendingCollectionIntent: (intent: CollectionIntent | null) => boolean;
@@ -89,12 +90,37 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
     useState<PendingAcquisitionIntent | null>(null);
   const acquisitionIntentRef = useRef<PendingAcquisitionIntent | null>(null);
   const [acquisitionIntentReady, setAcquisitionIntentReady] = useState(false);
-  const setPendingAcquisitionIntent = useCallback((intent: PendingAcquisitionIntent | null) => {
-    if (!saveAcquisitionIntent(intent, acquisitionIntentRef.current)) return false;
+  // A different tab can resolve or replace the visible command. Only external
+  // changes reset the form; our own admission must keep its request mounted.
+  const [acquisitionIntentRevision, setAcquisitionIntentRevision] = useState(0);
+  const refreshAcquisitionIntent = useCallback(() => {
+    const next = loadAcquisitionIntent();
+    if (sameAcquisitionIntent(next, acquisitionIntentRef.current)) return;
+    acquisitionIntentRef.current = next;
+    setAcquisitionIntent(next);
+    setAcquisitionIntentRevision(value => value + 1);
+  }, []);
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === null || event.key === acquisitionIntentStorageKey) refreshAcquisitionIntent();
+    };
+    window.addEventListener("storage", refresh);
+    window.addEventListener("pageshow", refreshAcquisitionIntent);
+    return () => {
+      window.removeEventListener("storage", refresh);
+      window.removeEventListener("pageshow", refreshAcquisitionIntent);
+    };
+  }, [refreshAcquisitionIntent]);
+  const setPendingAcquisitionIntent = useCallback((intent: PendingAcquisitionIntent | null, expected: PendingAcquisitionIntent | null) => {
+    if (acquisitionIntentRef.current !== expected || !saveAcquisitionIntent(intent, expected)) {
+      refreshAcquisitionIntent();
+      return false;
+    }
+    if (intent === expected) return true;
     acquisitionIntentRef.current = intent;
     setAcquisitionIntent(intent);
     return true;
-  }, []);
+  }, [refreshAcquisitionIntent]);
   const [pendingCollectionIntent, setCollectionIntent] = useState<CollectionIntent | null>(null);
   const collectionIntentRef = useRef<CollectionIntent | null>(null);
   const [collectionIntentReady, setCollectionIntentReady] = useState(false);
@@ -298,6 +324,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       },
       switchOrganization,
       pendingAcquisitionIntent,
+      acquisitionIntentRevision,
       acquisitionIntentReady,
       setPendingAcquisitionIntent,
       pendingCollectionIntent,
@@ -319,6 +346,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       switchPreparing,
       switchOrganization,
       pendingAcquisitionIntent,
+      acquisitionIntentRevision,
       acquisitionIntentReady,
       setPendingAcquisitionIntent,
       pendingCollectionIntent,
