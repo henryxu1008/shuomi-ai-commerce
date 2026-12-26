@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import Link from "next/link";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { Button } from "@/components/ui/button";
-import { contentValueLabels, needsDescriptionRewrite, ValueDisplay } from "./content-review-presentation";
+import { canRepeatReviewAction, contentValueLabels, ValueDisplay } from "./content-review-presentation";
 import { readProductReviewReceipt, applyProductTitleProposal, decideProductTitleProposal, fetchProductTitleProposal, ProductTitleReviewError } from "@/lib/api/product-title-review-client";
 import { ConsoleState } from "../console/console-page";
 import { TitleReviewControls, TitleReviewDetail } from "./title-review-detail";
@@ -22,13 +22,8 @@ type Intent = { product: ProductTitleProposal["input"]; originalState: ProductTi
 function canRetry(intent: Intent, proposal: ProductTitleProposal, permissions: string[], userId: string) {
   if (intent.request.input.expected_revision !== proposal.revision || intent.originalState !== proposal.state ||
       intent.product.product_key !== proposal.input.product_key || intent.product.base_version !== proposal.input.base_version) return false;
-  const content = proposal.policy === "product-content-review-v1";
-  if (proposal.execution_mode?.mode === "read_only" ||
-      (!proposal.execution_mode && (content ? !proposal.restored_from : proposal.execution))) return false;
-  const admin = permissions.includes("listingkit.admin.write");
   const action = intent.kind === "apply" ? "apply" : intent.request.input.action;
-  if (action === "edit") return admin || (permissions.includes("local_agent.write") && proposal.owner === userId);
-  return admin && (action === "reject" || !content || !needsDescriptionRewrite(proposal));
+  return canRepeatReviewAction(proposal,action,permissions,userId);
 }
 
 function OriginalReviewAction({intent}: {intent: Intent}) {

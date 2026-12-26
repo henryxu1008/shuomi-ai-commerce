@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { collectionID } from "../contracts/product-collection";
-import { productTitleApplySchema,productTitleDecisionSchema,productTitleOrganizationSchema } from "./product-title-review";
-import { applyProductTitleProposal,decideProductTitleProposal,ProductTitleReviewError } from "./product-title-review-client";
+import { productTitleApplySchema,productTitleDecisionSchema,productTitleOrganizationSchema,type ProductTitleProposal } from "./product-title-review";
+import { applyProductTitleProposal,decideProductTitleProposal,fetchProductTitleProposal,readProductReviewReceipt,ProductTitleReviewError } from "./product-title-review-client";
 import type { SupplyIntent } from "./supply-chain";
 import { SupplyAPIError } from "./supply-error";
 
@@ -9,13 +9,40 @@ const version=z.string().regex(/^[1-9][0-9]{0,18}$/).refine(v=>BigInt(v)<=BigInt
 const binding={proposalId:collectionID,sourceId:collectionID,recordId:collectionID,productKey:productTitleOrganizationSchema,baseVersion:version};
 export const supplyReviewDecisionCommandSchema=z.object({...binding,input:productTitleDecisionSchema}).strict();
 export const supplyReviewApplyCommandSchema=z.object({...binding,input:productTitleApplySchema}).strict();
-export async function supplyReviewCommand(intent:SupplyIntent,signal?:AbortSignal){
+function reviewInput(intent:SupplyIntent,signal?:AbortSignal){
  const schema=intent.route==="review-decision"?supplyReviewDecisionCommandSchema:supplyReviewApplyCommandSchema;
  const input=schema.parse(intent.command);
+ const request={organizationId:intent.organizationId,userId:intent.userId,proposalId:input.proposalId,idempotencyKey:collectionID.parse(intent.key),signal};
+ return {input,request};
+}
+function sameReview(p:ProductTitleProposal,input:z.infer<typeof supplyReviewDecisionCommandSchema>|z.infer<typeof supplyReviewApplyCommandSchema>,user:string){
+ return p.proposal_id===input.proposalId&&p.owner===user&&p.input.product_key===input.productKey&&p.input.base_version===input.baseVersion;
+}
+
+// An original receipt establishes a previous decision. Only current authorized
+// proposal details can tell the caller whether that request still applies.
+export async function readSupplyReview(intent:SupplyIntent,signal?:AbortSignal){
+ const {input,request}=reviewInput(intent,signal);
  try{
-  const request={organizationId:intent.organizationId,userId:intent.userId,proposalId:input.proposalId,idempotencyKey:collectionID.parse(intent.key),signal};
+  const {found}=await readProductReviewReceipt({...request,input:input.input});
+  const proposal=await fetchProductTitleProposal({organizationId:intent.organizationId,userId:intent.userId,proposalId:input.proposalId,signal});
+  const revision=BigInt(proposal.revision),expected=BigInt(input.input.expected_revision);
+  if(!sameReview(proposal,input,intent.userId)||revision<expected||
+     found&&(intent.route==="review-decision"?revision===expected:proposal.state!=="applied"))
+   throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
+  return {found,proposal};
+ }catch(e){
+  if(e instanceof ProductTitleReviewError&&[401,403].includes(e.status))
+   throw new SupplyAPIError(e.status===401?"AUTHENTICATION_REQUIRED":"PERMISSION_DENIED",e.status);
+  // An unavailable receipt or detail (including HTTP 404) never grants retry.
+  throw new SupplyAPIError("OUTCOME_UNKNOWN",503);
+ }
+}
+export async function supplyReviewCommand(intent:SupplyIntent,signal?:AbortSignal){
+ const {input,request}=reviewInput(intent,signal);
+ try{
   const p=intent.route==="review-decision"?await decideProductTitleProposal({...request,input:productTitleDecisionSchema.parse(input.input)}):await applyProductTitleProposal({...request,input:productTitleApplySchema.parse(input.input)});
-  let valid=p.proposal_id===input.proposalId&&p.owner===intent.userId&&p.input.product_key===input.productKey&&p.input.base_version===input.baseVersion;
+  let valid=sameReview(p,input,intent.userId);
   if(intent.route==="review-decision"){
    const decision=productTitleDecisionSchema.parse(input.input);
    valid=valid&&BigInt(p.revision)===BigInt(decision.expected_revision)+BigInt(1)&&p.state===(decision.action==="accept"?"accepted":decision.action==="reject"?"rejected":"pending")&&(decision.action!=="edit"||("content" in decision? p.policy==="product-content-review-v1"&&JSON.stringify(p.content.after)===JSON.stringify(decision.content):p.policy==="title-review-v1"&&p.after===decision.title));
