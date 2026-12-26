@@ -30,6 +30,18 @@ function operationsFor(ids: readonly AgentId[], entries: readonly CatalogEntry[]
   return ids.flatMap(id => entries.filter(entry => entry.agent.agentId === id));
 }
 
+export function canInspectFacts(entry: CatalogEntry) {
+  const { agentId } = entry.agent;
+  const capability = agentId === "product.research.agent" ? "product.research.inspect"
+    : agentId === "product.selection.agent" ? "product.selection.inspect"
+    : agentId === "shop.operations-diagnosis.agent" ? "shop.operations-diagnosis.inspect" : undefined;
+  return !!capability && entry.capabilities.some(c => c.id === capability && c.readiness === "AVAILABLE");
+}
+
+export function hasDetailFlow(id: string) {
+  return id === "product.selection.agent" || id === "shop.operations-diagnosis.agent" || id === "pod.design.agent";
+}
+
 export function needsGroupCatalog(entries: readonly CatalogEntry[]) {
   return agentGroups.some(group => {
     const count = operationsFor(group.agentIds, entries).length;

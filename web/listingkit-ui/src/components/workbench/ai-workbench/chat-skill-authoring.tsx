@@ -17,7 +17,7 @@ import { AccountDialog } from "../account/account-dialog";
 import styles from "./chat-skill-authoring.module.css";
 import type {SkillCategory} from "../skills/skill-library-page";
 import type {SkillVersion} from "@/lib/contracts/skill";
-import {ChatLibrarySkillOptions} from "./chat-library-skill";
+import {ChatLibrarySkillOptions,matchesSkill} from "./chat-library-skill";
 
 function useCatalog(scope: AIScope, authorizationKey: string, enabled: boolean) {
   return useQuery({
@@ -62,20 +62,29 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
   const selectingSkills=open&&!resources?.skillConflict&&(!resources||tab==="skills");
   const title=resources?"资源与能力":"选择技能";
   const [category,setCategory]=useState<"all"|SkillCategory>("all");
+  const [query,setQuery]=useState("");
+  const search=query.trim().toLocaleLowerCase();
+  const mine=category==="all"||category==="mine";
   const official=category==="all"||category==="official";
   const catalog = useCatalog(scope, authorizationKey, selectingSkills && Boolean(onSelect));
   const trigger = useRef<HTMLButtonElement>(null);
   const skill = catalog.isSuccess ? catalog.data.skill : null;
+  const textReady=catalog.isSuccess&&!catalog.isFetching&&catalog.data.textReady;
   const personal = useInfiniteQuery({
     queryKey: ["chat-personal-text-skills", scope.userId, scope.organizationId, authorizationKey],
-    enabled: selectingSkills && Boolean(onUseTextSkill && catalog.data?.textReady),
+    enabled: selectingSkills && mine && Boolean(onUseTextSkill && textReady),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => skillRequest(scope, "personal?limit=50" + (pageParam ? "&cursor=" + encodeURIComponent(pageParam) : ""), skillPageSchema, {signal}),
     getNextPageParam: page => page.nextCursor || undefined,
     retry: false,
   });
+  const textSkills=personal.isSuccess&&!personal.isRefetching?
+    personal.data.pages.flatMap(page=>page.items).filter(({canUse,version:v})=>
+      canUse&&v.visibility==="PRIVATE"&&v.state==="ENABLED"&&v.skill.owner.kind==="USER"&&v.skill.owner.id===scope.userId&&
+      v.package.target==="chat-text"&&matchesSkill(v,search)):[];
+
   return <>
-    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
+    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setQuery("");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
     {open ? <AccountDialog title={title} drawer className={styles.skillDrawer} onClose={() => {if(!resources?.checking)setOpen(false)}} returnFocusRef={trigger}>
       <div className={styles.drawerContent}>
         {resources&&<div role="group" aria-label="资源分类" className="flex flex-wrap gap-2">
@@ -100,18 +109,30 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
             <ChevronRight size={16} aria-hidden="true" />
           </Button>{!catalog.data?.ready && <p role="status">当前企业的技能创作模型尚未就绪。</p>}</>
           : <p>当前没有可用的创作技能。</p>}</>}
-        {(category==="all"||category==="mine") && onUseTextSkill && catalog.data?.textReady && <section aria-label="我的文字技能">
+        {(onSelectLibrary||onUseTextSkill)&&<>
+          <label className={styles.field}>查找已有技能<Input value={query} type="search" maxLength={100} onChange={e=>setQuery(e.target.value)} placeholder="按技能名称或用途查找"/></label>
+          <p className={styles.drawerIntro}>只显示当前可用的版本。商品技能还需获得企业使用许可。</p>
+        </>}
+        {mine&&!onUseTextSkill&&onSelectLibrary&&<p className={styles.drawerIntro}>
+          个人文字技能请在未关联商品、店铺或项目的普通会话中选择。
+          <Button asChild variant="link"><Link prefetch={false} href="/workbench/ai/chat/recent">前往最近会话</Link></Button>
+        </p>}
+        {mine && onUseTextSkill && textReady && <section aria-label="我的文字技能">
           <h3>我的文字技能</h3>
-          {personal.isPending ? <p role="status">正在读取我的技能…</p> : null}
+          {personal.isPending||personal.isRefetching ? <p role="status">正在读取我的技能…</p> : null}
           {personal.isError ? <Button variant="outline" onClick={() => void personal.refetch()}>重新读取我的技能</Button> : null}
-          {personal.isSuccess && !personal.hasNextPage && !personal.data.pages.some(page => page.items.some(item => item.canUse && item.version.visibility === "PRIVATE" && item.version.package.target === "chat-text")) && <p>还没有可以选用的文字技能。</p>}
-          {personal.data?.pages.flatMap(page => page.items).filter(item => item.canUse && item.version.visibility === "PRIVATE" && item.version.package.target === "chat-text").map(({version}) => {
+          {personal.isSuccess&&!personal.isRefetching&&!textSkills.length&&
+            <p>{search?"已加载的文字技能中没有匹配项。":personal.hasNextPage?"本页暂无可用的文字技能。":"还没有可以选用的文字技能。"}</p>}
+          {textSkills.map(({version}) => {
             const name = version.package.displayName || version.package.name;
             return <Button className={styles.skillChoice} variant="outline" key={version.skill.id} onClick={() => {onUseTextSkill({id:version.skill.id, version:version.version, digest:version.package.digest, name}); setOpen(false);}}>{name}</Button>;
           })}
-          {personal.hasNextPage && <Button variant="outline" disabled={personal.isFetchingNextPage} onClick={() => void personal.fetchNextPage()}>加载更多技能</Button>}
+          {personal.isSuccess&&personal.hasNextPage&&<>
+            <p className={styles.drawerIntro}>仅搜索已加载的文字技能，可继续加载。</p>
+            <Button variant="outline" disabled={personal.isFetching} onClick={() => void personal.fetchNextPage()}>加载更多技能</Button>
+          </>}
         </section>}
-        {onSelectLibrary && <ChatLibrarySkillOptions category={category} scope={scope} authorizationKey={authorizationKey} onSelect={v=>{onSelectLibrary(v);setOpen(false);}}/>}
+        {onSelectLibrary && <ChatLibrarySkillOptions category={category} search={search} scope={scope} authorizationKey={authorizationKey} onSelect={v=>{onSelectLibrary(v);setOpen(false);}}/>}
         <div className={styles.drawerFooter}>
           {onResume && <Button variant="outline" onClick={() => { onResume(); setOpen(false); }}>查看本会话的标题技能草稿</Button>}
           {onResumeText && <Button variant="outline" onClick={() => {onResumeText(); setOpen(false);}}>查看本会话的文字技能草稿</Button>}

@@ -7,7 +7,7 @@ import { AgentMine } from "./agent-mine";
 import { AgentCapabilityPanel } from "./agent-capability-panel";
 import {ProductSelectionFlow, SavedProductComparison} from "./product-selection-flow";
 import { ConfigurationOperationLinks } from "./selection-operation-links";
-import { needsGroupCatalog } from "./agent-responsibilities";
+import { canInspectFacts, hasDetailFlow, needsGroupCatalog } from "./agent-responsibilities";
 import {PODArtworkFlow} from "./pod-artwork-flow";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
@@ -67,12 +67,14 @@ const pendingDisableSchema = z.strictObject({ key: z.uuid(), revision: configVer
 export function AgentPage({
   mode,
   id,
+  useView = false,
   collectionsAvailable = false,
   podAvailable = false,
   nativeRunDestinations,
 }: {
   mode: "market" | "mine";
   id?: string;
+  useView?: boolean;
   collectionsAvailable?: boolean;
   podAvailable?: boolean;
   nativeRunDestinations?:NativeRunDestinations;
@@ -97,7 +99,8 @@ export function AgentPage({
       organization={ctx.effectiveOrganization.name}
     /> :
     <ScopedPage
-      key={JSON.stringify([authority,mode,id])}
+      key={JSON.stringify([authority,mode,id,useView])}
+      useView={useView}
       authority={authority}
       scope={{
         userId: ctx.user.id,
@@ -120,6 +123,7 @@ function ScopedPage({
   organization,
   mode,
   id,
+  useView = false,
   collectionsAvailable = false,
   podAvailable = false,
   nativeRunDestinations,
@@ -131,6 +135,7 @@ function ScopedPage({
   organization: string;
   mode: "market" | "mine";
   id?: string;
+  useView?: boolean;
   collectionsAvailable?: boolean;
   podAvailable?: boolean;
   nativeRunDestinations?:NativeRunDestinations;
@@ -177,25 +182,27 @@ function ScopedPage({
     id ? catalogEntrySchema : catalogPageSchema,
     nonce,
   );
+  const using = useView && mode === "mine" && hasDetailFlow(agentId);
   const data = list.data;
   const detail = id && data ? (data as CatalogEntry) : null;
   const entries =
     !id && data ? (data as z.infer<typeof catalogPageSchema>).items : [];
+  const usesRunParameters = ["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId);
   const templates = useRead(
     scope,
     `${agentId}/templates?pageSize=100${templateAfter ? "&cursor=" + templateAfter : ""}`,
     templatesPageSchema,
     nonce,
-    !!detail && detail.agent.activation !== "NOT_ENABLED" && !["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId),
+    !!detail && detail.agent.activation !== "NOT_ENABLED" && !usesRunParameters,
   );
   const recent = useRead(
     scope,
     `${agentId}/recent-runs?pageSize=20${recentAfter ? "&cursor=" + recentAfter : ""}`,
     recentRunsSchema,
     nonce,
-    !!detail?.canReadRuns && agentId!=="pod.design.agent" && !["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId),
+    !!detail?.canReadRuns && agentId!=="pod.design.agent" && !usesRunParameters,
   );
-  const defaultRef = detail?.agent.defaultTemplate;
+  const defaultRef = using ? undefined : detail?.agent.defaultTemplate;
   const defaultTemplate = useRead(
     scope,
     defaultRef
@@ -383,12 +390,42 @@ function ScopedPage({
   const pageScoped = Boolean(after || nextCursor);
   const operations = detail ? [detail] : entries;
   const directory = useRead(scope, "market?pageSize=100", catalogPageSchema, nonce,
-    mode === "mine" && !pageScoped && needsGroupCatalog(operations));
+    mode === "mine" && !using && !pageScoped && needsGroupCatalog(operations));
   const catalog = directory.data?.nextCursor === "" ? directory.data.items : undefined;
   const pagination = pageScoped ? <nav aria-label="智能体分页" className={styles.actions}>
     {after ? <Button variant="outline" onClick={() => setAfter("")}>返回智能体首页</Button> : null}
     {nextCursor ? <Button variant="outline" onClick={() => setAfter(nextCursor)}>下一页</Button> : null}
   </nav> : null;
+  const templatePages = (templateAfter || templates.data?.nextCursor) && (
+    <nav aria-label="模板分页" className={styles.actions}>
+      {templateAfter && <Button variant="outline" onClick={() => setTemplateAfter("")}>回到模板首页</Button>}
+      {templates.data?.nextCursor && <Button variant="outline" onClick={() => setTemplateAfter(templates.data!.nextCursor)}>下一页模板</Button>}
+    </nav>
+  );
+  const flow = detail && detail.agent.agentId === agentId && <>
+    {agentId==="shop.operations-diagnosis.agent"&&<ShopDiagnosisFlow scope={scope} entry={detail} nonce={nonce}/>}
+    {agentId==="product.selection.agent"&&<ProductSelectionFlow scope={scope} entry={detail} nonce={nonce}/>}
+    {agentId==="pod.design.agent"&&<PODArtworkFlow scope={scope} entry={detail}
+      templates={templates.data?.items.filter(t=>t.agentId==="pod.design.agent")??[]} nonce={nonce} podAvailable={podAvailable}/>}
+  </>;
+  if (using) {
+    const current = detail?.agent.agentId === agentId ? detail : null;
+    return <ConsolePage title="使用智能体" description={<>当前企业 · {organization}</>}
+      breadcrumbs={[{label:"我的智能体",href:"/workbench/agents/mine"},{label:"使用智能体"}]}
+      actions={<>
+        {current?.canConfigure && <Button asChild variant="outline"><Link href={`/workbench/agents/mine/${agentId}`} prefetch={false}>能力配置</Link></Button>}
+        <Button asChild variant="outline"><Link href="/workbench/agents/mine" prefetch={false}>返回我的智能体</Link></Button>
+      </>}>
+      {list.error || (detail && !current) ? <ConsoleState kind="error" title="暂时无法核实当前智能体">
+        <Button onClick={() => setNonce(n => n + 1)}>重新读取</Button>
+      </ConsoleState> : !current ? <ConsoleState kind="loading" title="正在读取企业智能体"/> : <>
+        {canInspectFacts(current) && current.agent.activation !== "ENABLED" && <p>{labels[current.agent.activation]}，本次仅查看事实。</p>}
+        {flow}
+        {templates.error && <p role="alert">{configurationError(templates.error)} <Button onClick={() => setNonce(n => n + 1)}>重新读取模板</Button></p>}
+        {templatePages}
+      </>}
+    </ConsolePage>;
+  }
   return (
     <ConsolePage
       layout={id ? undefined : "overview"}
@@ -450,7 +487,7 @@ function ScopedPage({
             </div>
             <div className={styles.actions}>
               {detail.canUse && agentId==="product.own.intake.agent" && <Link href="/workbench/data/mine/own/new">前往添加自有商品 →</Link>}
-              {detail.canUse && !["pod.design.agent","product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId) && (
+              {detail.canUse && agentId!=="pod.design.agent" && !usesRunParameters && (
                 <Link href={agentId==="product.content.agent"?"/workbench/data/mine?view=own":"/workbench/supply/acquisition"}>
                   选择商品并进入使用 →
                 </Link>
@@ -509,7 +546,7 @@ function ScopedPage({
                 )}
               </div>
               {!defaultRef ? (
-                <p>{["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId)?"分析使用本次明确目标，不使用内容、刊登或图片模板。":"暂无默认模板；执行时仍可显式选择平台和是否引用知识。"}</p>
+                <p>{usesRunParameters?"分析使用本次明确目标，不使用内容、刊登或图片模板。":"暂无默认模板；执行时仍可显式选择平台和是否引用知识。"}</p>
               ) : defaultTemplate.error ? (
                 <p role="alert">
                   默认模板当前不可用。执行前须明确选择其他模板或不使用模板。
@@ -539,14 +576,12 @@ function ScopedPage({
             </Card>
             </div>
           </div>
-            {agentId==="shop.operations-diagnosis.agent"&&<ShopDiagnosisFlow scope={scope} entry={detail} nonce={nonce}/>}
+          {flow}
             {agentId==="product.research.agent"&&<Card className={styles.panel}><h2>在研究项目内使用</h2><p>选择同一项目的2–5件商品资料，核对事实后准备预算，历史按项目查看。查看已有资料与历史继续使用原业务权限；AI建议还需启用本项操作并确认模型与预算。</p><Button asChild><Link href="/workbench/supply/selection?step=analysis" prefetch={false}>打开项目资料分析</Link></Button></Card>}
- {agentId==="product.selection.agent"&&<ProductSelectionFlow scope={scope} entry={detail} nonce={nonce}/>}
-            {agentId==="pod.design.agent"&&<PODArtworkFlow scope={scope} entry={detail} templates={templates.data?.items.filter(t=>t.agentId==="pod.design.agent")??[]} nonce={nonce} podAvailable={podAvailable}/>}
           <Card className={styles.panel}>
             <div className={styles.cardActions}>
-              <h2>{["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId)?"本次分析参数":"版本化模板"}</h2>
-              {detail.canConfigure && !["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId) && (
+              <h2>{usesRunParameters?"本次分析参数":"版本化模板"}</h2>
+              {detail.canConfigure && !usesRunParameters && (
                 <Button
                   disabled={
                     mutationDisabled ||
@@ -558,7 +593,7 @@ function ScopedPage({
                 </Button>
               )}
             </div>
-            {["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId)?<p>商品、店铺与本次分析目标在相应操作面板选择，第一版不开放命名模板。</p>:templates.error ? (
+            {usesRunParameters?<p>商品、店铺与本次分析目标在相应操作面板选择，第一版不开放命名模板。</p>:templates.error ? (
               <p role="alert">{configurationError(templates.error)}</p>
             ) : templates.data?.items.length ? (
               <div className={styles.templateList}>
@@ -643,26 +678,7 @@ function ScopedPage({
                   : "当前企业尚无模板。"}
               </p>
             )}
-            {(templateAfter || templates.data?.nextCursor) && (
-              <nav aria-label="模板分页" className={styles.actions}>
-                {templateAfter && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setTemplateAfter("")}
-                  >
-                    回到模板首页
-                  </Button>
-                )}
-                {templates.data?.nextCursor && (
-                  <Button
-                    variant="outline"
-                    onClick={() => setTemplateAfter(templates.data!.nextCursor)}
-                  >
-                    下一页模板
-                  </Button>
-                )}
-              </nav>
-            )}
+            {templatePages}
             {chosen && (
               <section className={styles.version}>
                 <label>
@@ -723,7 +739,7 @@ function ScopedPage({
               </section>
             )}
           </Card>
-          {!["product.research.agent","product.selection.agent","shop.operations-diagnosis.agent","product.own.intake.agent"].includes(agentId)&&<Card className={styles.panel}>
+          {!usesRunParameters&&<Card className={styles.panel}>
             <h2>本人最近发起的任务</h2>
             <p>
               仅展示当前企业中你有商品访问权限的任务；采用方式以本次冻结权限为准。
