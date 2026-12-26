@@ -672,6 +672,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 		{"POST", workbenchChatBase + "/:conversation_id/intent", authz.PermissionWorkbenchChatUse, "store-route", 2 * time.Minute},
 		{"POST", workbenchChatBase + "/:conversation_id/store-overview", authz.PermissionWorkbenchChatUse, "store-overview", 15 * time.Second},
 		{"POST", workbenchChatBase + "/:conversation_id/proposals/:proposal_id/confirm", authz.PermissionWorkbenchChatUse, "confirm", 2 * time.Minute},
+		{"POST", workbenchChatBase + "/:conversation_id/proposals/:proposal_id/confirm/receipt", authz.PermissionWorkbenchChatUse, "confirm-receipt", 15 * time.Second},
 		{"GET", workbenchTaskBase + "/cockpit-metrics", authz.PermissionWorkbenchTaskRead, "task-cockpit-metrics", 12 * time.Second},
 		{"GET", workbenchTaskBase + "/scopes", authz.PermissionWorkbenchTaskRead, "task-scope-options", 15 * time.Second},
 		{"GET", workbenchTaskBase, authz.PermissionWorkbenchTaskRead, "list-tasks", 15 * time.Second},
@@ -716,7 +717,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					return
 				}
 				switch spec.action {
-				case "create", "message", "store-route", "chat-turn-submit":
+				case "create", "message", "store-route", "chat-turn-submit", "confirm", "confirm-receipt":
 					if expected := c.Request.Header.Values("X-Expected-Member-ID"); len(expected) != 0 {
 						identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
 						if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != identity.EffectiveMemberID {
@@ -744,7 +745,7 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 						return
 					}
 				}
-				if a.conversationOnly && (spec.action == "message" && !a.dynamicCommerceChat(scope.OrganizationID) || spec.action == "confirm" || strings.HasPrefix(spec.action, "task-")) {
+				if a.conversationOnly && (spec.action == "message" && !a.dynamicCommerceChat(scope.OrganizationID) || spec.action == "confirm" || spec.action == "confirm-receipt" || strings.HasPrefix(spec.action, "task-")) {
 					writeAIWorkbenchError(c, aiworkbench.ErrUnavailable)
 					return
 				}
@@ -807,8 +808,8 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					a.postStoreRoute(c, ctx, scope)
 				case "store-overview":
 					a.postExplicitStoreOverview(c, ctx, scope)
-				case "confirm":
-					a.confirmProposal(c, ctx, scope)
+				case "confirm", "confirm-receipt":
+					a.confirmProposal(c, ctx, scope, spec.action == "confirm-receipt")
 				case "shop-title-receipts", "shop-title-receipt":
 					a.readShopTitleReceipts(c, ctx, scope)
 				case "list-tasks":

@@ -2099,6 +2099,106 @@ it.each(["product.title.optimize", "product.content.localize"])("reads the commi
   expect(fixture.request.mock.calls.every(([call]) => ["conversation-read","schedule-availability"].includes(call.route))).toBe(true);
 });
 
+const approvalSlot="ai-workbench:confirm:user-a:org-a:"+conversationId;
+const confirmationTaskId="5892474d-1c8a-47e4-9550-45ed946e8197";
+const confirmationProposal={id:"d5d9d1ca-1db3-43af-9649-dcdf3663745b",digest:"a".repeat(64),sourceSequence:1,
+  executionMode:"default",modeRevision:"0",
+  goalSummary:"优化标题",productKey:"product",targetPlatform:"shein",humanReviewRequired:true,detailsAvailable:true,
+  titleProfileReady:true,executionAuthorized:true,providerId:"fixture",modelId:"title-fixture",operationId};
+const confirmationMessage={ID:operationId,ConversationID:conversationId,Sequence:1,Author:"USER",Content:"优化标题",CreatedAt:conversation.CreatedAt};
+const approvalPosts=()=>fixture.request.mock.calls.map(([call])=>call).filter(call=>call.method==="POST");
+
+it.each(["visible","hidden","replaced","unreadable","revoked","member","unavailable","wrong receipt","changed record","legacy","missing model","revoked during check"])(
+  "checks the original confirmation without creating a task when the proposal is %s",async mode=>{
+    fixture.context.projectCenterAvailable=true;
+    let first=true,checked=false;
+    const proposalId=confirmationProposal.id;
+    const task={id:confirmationTaskId,conversationId,proposalId};
+    fixture.request.mockImplementation(async ({route})=>{
+      if(route==="conversation-read"){
+        const proposal=first?confirmationProposal:{...confirmationProposal,
+          ...(mode==="replaced"&&{digest:"b".repeat(64)}),...(mode==="unreadable"&&{detailsAvailable:false}),
+          ...(mode==="missing model"&&{modelId:undefined}),
+          ...((mode==="revoked"||mode==="revoked during check"&&checked)&&{executionAuthorized:false})};
+        return {conversation,messages:[confirmationMessage],proposals:!first&&mode==="hidden"?[]:[proposal],before:""};
+      }
+      if(route==="confirm"&&first){first=false;throw new AIWorkbenchError("OUTCOME_UNKNOWN")}
+      if(route==="confirm-receipt"){
+        checked=true;
+        if(mode==="unavailable")throw new AIWorkbenchError("NOT_FOUND");
+        return {task:mode==="wrong receipt"?{...task,proposalId:operationId}:null};
+      }
+      if(route==="confirm")return {task,replay:false};
+      throw new AIWorkbenchError("INVALID_REQUEST");
+    });
+    const view=render(tree());
+    fireEvent.click(await screen.findByRole("button",{name:"确认并创建任务"}));
+    await screen.findByText(/结果暂无法确认/);
+    if(mode==="legacy")sessionStorage.setItem(approvalSlot,JSON.stringify({[proposalId]:{pending:true,key:approvalPosts()[0].key}}));
+    const stored=sessionStorage.getItem(approvalSlot)!;
+    view.unmount();
+    client.clear();
+    if(mode==="member")fixture.context.effectiveMemberId="other-member";
+    render(tree());
+    const check=await screen.findByRole("button",{name:"核对原确认请求"});
+    if(mode==="member"){
+      expect(check).toBeDisabled();
+      expect(approvalPosts()).toHaveLength(1);
+      return;
+    }
+    fireEvent.click(check);
+    await waitFor(()=>expect(approvalPosts()).toHaveLength(2));
+    expect(approvalPosts()[1]).toMatchObject({route:"confirm-receipt",path:`chat/conversations/${conversationId}/proposals/${proposalId}/confirm/receipt`,
+      key:approvalPosts()[0].key,expectedMember:"member-a"});
+    expect(sessionStorage.getItem(approvalSlot)).toBe(stored);
+    expect(fixture.push).not.toHaveBeenCalled();
+    if(mode==="visible"||mode==="changed record"){
+      const resume=await screen.findByRole("button",{name:"继续确认并创建原任务"});
+      if(mode==="changed record"){
+        const other=JSON.stringify({[proposalId]:{key:operationId,pending:true}});
+        sessionStorage.setItem(approvalSlot,other);
+        fireEvent.click(resume);
+        expect(approvalPosts()).toHaveLength(2);
+        expect(sessionStorage.getItem(approvalSlot)).toBe(other);
+        return;
+      }
+      fireEvent.click(resume);
+      await waitFor(()=>expect(fixture.push).toHaveBeenCalledWith("/workbench/ai/tasks/"+confirmationTaskId));
+      expect(approvalPosts()).toHaveLength(3);
+      expect(approvalPosts()[2]).toMatchObject({route:"confirm",key:approvalPosts()[0].key,path:approvalPosts()[0].path,expectedMember:"member-a"});
+    }else{
+      await waitFor(()=>expect(check).toBeEnabled());
+      expect(screen.queryByRole("button",{name:"继续确认并创建原任务"})).toBeNull();
+      expect(approvalPosts()).toHaveLength(2);
+    }
+  });
+
+it.each(["member","receipt"])("does not adopt a late confirmation receipt after a %s change",async change=>{
+  const proposalId=confirmationProposal.id;
+  fixture.context.projectCenterAvailable=false;
+  const record=JSON.stringify({[proposalId]:{pending:true,key:operationId,member:"member-a",digest:confirmationProposal.digest}});
+  sessionStorage.setItem(approvalSlot,record);
+  let finish!:()=>void;
+  const wait=new Promise<void>(resolve=>{finish=resolve});
+  fixture.request.mockImplementation(async({route})=>{
+    if(route==="conversation-read")return {conversation,messages:[confirmationMessage],proposals:[confirmationProposal],before:""};
+    if(route==="confirm-receipt"){await wait;return {task:{id:confirmationTaskId,conversationId,proposalId}}}
+    throw new AIWorkbenchError("INVALID_REQUEST");
+  });
+  const view=render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:"核对原确认请求"}));
+  await waitFor(()=>expect(approvalPosts()).toHaveLength(1));
+  const next=change==="member"?record:JSON.stringify({[proposalId]:{pending:true,key:conversationId}});
+  if(change==="member"){
+    fixture.context.effectiveMemberId="other-member";
+    view.rerender(tree());
+  }else sessionStorage.setItem(approvalSlot,next);
+  await act(async()=>{finish();await wait});
+  expect(fixture.push).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem(approvalSlot)).toBe(next);
+  expect(approvalPosts().map(p=>p.route)).toEqual(["confirm-receipt"]);
+});
+
 it("reuses the confirmation key after a lost response and links to the committed task", async () => {
   const proposalId = "d5d9d1ca-1db3-43af-9649-dcdf3663745b";
   const taskId = "5892474d-1c8a-47e4-9550-45ed946e8197";
@@ -2943,16 +3043,17 @@ it.each(["saved","archived"] as const)("replays the original confirmation across
   fixture.request.mockImplementation(async ({route})=>{
     if(route==="conversation-read")return {conversation:{...conversation,businessScope:bind.scope},messages:[],proposals:[],before:""};
     if(route==="scope-options")return {options:[projectStore(secondStore)],next:"",incomplete:false};
-    if(route==="confirm"){if(outcome==="archived")throw new AIWorkbenchError("CONVERSATION_ARCHIVED");return {task:{id:originalTask}};}
+    if(route==="confirm-receipt"){if(outcome==="archived")throw new AIWorkbenchError("CONVERSATION_ARCHIVED");return {task:{id:originalTask,conversationId,proposalId:confirmationId}};}
     throw new Error("unexpected route "+route);
   });
   render(tree());
   const recovery = await screen.findByRole("button",{name:"核对原确认请求"});
   expect(await screen.findByRole("button",{name:"在新对话中继续"})).toBeDisabled();
   fireEvent.click(recovery);
-  await waitFor(()=>expect(fixture.request.mock.calls.filter(([call])=>call.route==="confirm")).toHaveLength(1));
-  expect(fixture.request.mock.calls.find(([call])=>call.route==="confirm")![0]).toMatchObject({
-    path:"chat/conversations/"+conversationId+"/proposals/"+confirmationId+"/confirm",key:operationId,
+  await waitFor(()=>expect(fixture.request.mock.calls.filter(([call])=>call.route==="confirm-receipt")).toHaveLength(1));
+  expect(fixture.request.mock.calls.some(([call])=>call.route==="confirm")).toBe(false);
+  expect(fixture.request.mock.calls.find(([call])=>call.route==="confirm-receipt")![0]).toMatchObject({
+    path:"chat/conversations/"+conversationId+"/proposals/"+confirmationId+"/confirm/receipt",key:operationId,
   });
   const savedReceipt=()=>JSON.parse(sessionStorage.getItem(confirmationStorage)!)[confirmationId];
   if(outcome==="saved") {
@@ -2960,8 +3061,8 @@ it.each(["saved","archived"] as const)("replays the original confirmation across
     expect(savedReceipt()).toEqual({key:operationId,taskId:originalTask});
   } else {
     await screen.findByText(/该会话已归档，不能继续发送消息/);
-    expect(savedReceipt()).toBeUndefined();
-    expect(screen.getByRole("button",{name:"在新对话中继续"})).toBeEnabled();
+    expect(savedReceipt()).toEqual({key:operationId,pending:true});
+    expect(screen.queryByRole("button",{name:"继续确认并创建原任务"})).toBeNull();
   }
 });
 
