@@ -50,6 +50,22 @@ it.each([
  expect(f.request).toHaveBeenCalledTimes(2);
  expect(f.request.mock.calls.every(c=>!c[3]?.method||c[3].method==="GET")).toBe(true);
 });
+it("hides unrelated run and catalog cursors for stopped projects without losing them",async()=>{
+ const cursor="550e8400-e29b-41d4-a716-446655440088";
+ f.context={...f.context,aiWorkbenchAvailable:true,projectExecutionAvailable:true,permissions:[...f.context.permissions as string[],"workbench.project.read"]};
+ f.tasks.mockResolvedValue({tasks:[],next:""});
+ f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?
+  {items:[imageSource],nextCursor:cursor}:{items:[],nextCursor:cursor}));
+ render(tree());await screen.findByRole("button",{name:"加载更多商品图片"});
+ fireEvent.click(screen.getByRole("button",{name:"已停止"}));
+ expect(screen.queryAllByRole("button",{name:/加载更多(商品图片|任务来源)/})).toHaveLength(0);
+ expect(screen.queryByText(/还可继续查找/)).toBeNull();
+ expect(await screen.findByText("当前筛选无任务")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"已停止"}));
+ expect(await screen.findByRole("button",{name:"加载更多商品图片"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"加载更多任务来源"})).toBeEnabled();
+ expect(f.request).toHaveBeenCalledTimes(2);
+});
 it("names unloaded run pages and agent sources when local search has no result",async()=>{
  const cursor="550e8400-e29b-41d4-a716-446655440088";
  f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?

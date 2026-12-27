@@ -99,7 +99,8 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       returnRow.current = undefined;
     }
   }, [selection]);
-  const showReviews = (filterKind==="all"||filterKind==="unrecorded"||filterKind==="general") && productReviewAvailable && (mode === "all" || mode === "pending");
+  const showNative = native.enabled && !projectView;
+  const showReviews = !pausedOnly && !projectView && (filterKind==="all"||filterKind==="unrecorded"||filterKind==="general") && productReviewAvailable && (mode === "all" || mode === "pending");
   const canWriteReview = context.permissions.includes("listingkit.admin.write");
   const tasks = useInfiniteQuery({
     queryKey: ["ai-tasks", scope.userId, scope.organizationId, authorizationKey, mode, generation,filterQuery.toString()], enabled: tasksAvailable && filterReady,
@@ -133,14 +134,14 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const matchesSearch = (row: Row) => `${row.title} ${row.caption} ${row.summary} ${row.outcome??""}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
   const visibleTaskRows = taskRows.filter(matchesSearch);
   const linked = new Set(page.filter(item => visibleTaskRows.some(row => row.id === item.id)).map(item => item.reviewId).filter(Boolean));
-  const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching || pausedOnly ? [] : (reviews.data?.items ?? []).filter(item => reviewInScope(item,filterKind) && !linked.has(item.proposal_id)).map(item => ({
+  const reviewRows: Row[] = !showReviews || accessError || reviews.isError || reviews.isFetching ? [] : (reviews.data?.items ?? []).filter(item => reviewInScope(item,filterKind) && !linked.has(item.proposal_id)).map(item => ({
     kind:"review",id:item.proposal_id,title:"restoration" in item && item.restoration?"恢复与组合文案":"policy" in item && item.policy === "product-content-review-v1" ? "完善与本地化标准商品内容" : "调整标准商品标题",
     caption:`${item.product_key} · ${item.workbench_scoped?"硕米 Chat":"未记录工作范围"}`,summary:`${item.state === "accepted" ? "已接受，待应用" : "提案待审核"} · 基线 ${item.base_version} · 提案修订 ${item.proposal_revision}${"content_selection" in item ? ` · ${contentSelectionLabel(item.content_selection)}` : ""}`,
     state:"WAITING_CONFIRMATION",available:true,action:reviewPrimaryAction(item.state,canWriteReview),
   }));
   const linkedRuns=new Set(page.map(taskRunKey).filter(Boolean));
-  const nativeRows:Row[]=native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,outcome:item.outcome,label:item.label,state:item.state,available:true,action:"查看运行记录"}));
-  const rows = [...visibleTaskRows, ...(projectView ? [] : [...reviewRows.filter(matchesSearch), ...nativeRows.filter(matchesSearch)])];
+  const nativeRows:Row[]=!showNative ? [] : native.items.filter(item=>!linkedRuns.has(item.key)&&matchesMode(item.state)).map(item=>({kind:"native",id:item.key,title:item.title,caption:`${item.caption} · 未记录工作范围`,summary:item.summary,outcome:item.outcome,label:item.label,state:item.state,available:true,action:"查看运行记录"}));
+  const rows = [...visibleTaskRows, ...reviewRows.filter(matchesSearch), ...nativeRows.filter(matchesSearch)];
   rows.sort((a,b) => Number(b.state === "WAITING_CONFIRMATION") - Number(a.state === "WAITING_CONFIRMATION"));
   const searching = filterReady && !incomplete && tasksAvailable && projectView !== "waiting" && (mode !== "all" || pausedOnly || projectView === "stopped") && !tasks.isPending && !tasks.isFetching && !tasks.isError && taskRows.length === 0 && tasks.hasNextPage;
   const fetchNextPage = tasks.fetchNextPage, loadedPages = tasks.data?.pages.length ?? 0;
@@ -149,8 +150,8 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     tasksAvailable && tasks.hasNextPage && "更早任务",
     showReviews && !accessError && reviews.data?.next_cursor && "下一页提案",
     showReviews && !accessError && reviewPosition.cursors.length>1 && "上一页提案",
-    ...native.sources.filter(source=>source.next && !source.loading && !source.error).map(source=>source.entry.name+"的运行记录"),
-    native.enabled && native.catalog.hasNextPage && "更多任务来源",
+    ...(showNative ? native.sources : []).filter(source=>source.next && !source.loading && !source.error).map(source=>source.entry.name+"的运行记录"),
+    showNative && native.catalog.hasNextPage && "更多任务来源",
   ].filter(Boolean);
   const refetchReviews = reviews.refetch;
   const reviewChanged = useCallback(() => {
@@ -266,11 +267,11 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         </div>}
         {searching || tasks.isFetchingNextPage ? <ConsoleState kind="loading" title="正在查找符合筛选的任务" /> : null}
         {incomplete ? <ConsoleState kind="unavailable" title="部分任务暂不可读">请核对权限，或刷新当前范围。</ConsoleState> : null}
-        {filterReady && !incomplete && !rows.length && !searching && !tasks.isFetching && !reviews.isFetching && moreSources.length>0 &&
+        {filterReady && !incomplete && !rows.length && !searching && !tasks.isFetching && (!showReviews || !reviews.isFetching) && moreSources.length>0 &&
           <p className={styles.summaryNote} role="status">{search.trim()?"已加载记录中没有匹配项。":"已加载记录中没有符合筛选的任务。"}还可继续查找{moreSources.join("、")}。</p>}
-        {filterReady && !incomplete && !rows.length && !searching && !moreSources.length && native.ready && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
+        {filterReady && !incomplete && !rows.length && !searching && !moreSources.length && (!showNative || native.ready) && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
         <section aria-label="继续查找记录">
-          <NativeRunReadStatus runs={native} locked={locked}/>
+          {showNative && <NativeRunReadStatus runs={native} locked={locked}/>}
           {tasksAvailable && tasks.hasNextPage && !searching ? <Button variant="outline" disabled={locked || tasks.isFetching} onClick={()=>void tasks.fetchNextPage()}>加载更早任务</Button> : null}
           {showReviews && !accessError ? <div className={styles.pagination}><span>提案第 {reviewPosition.page} 页</span>
             <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || reviewPosition.cursors.length<=1} onClick={()=>{select();setReviewPosition(old=>({cursors:old.cursors.slice(0,-1),page:old.page-1}));}}>上一页提案</Button>

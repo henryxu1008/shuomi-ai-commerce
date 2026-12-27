@@ -59,6 +59,23 @@ it("reads full statistics only while expanded, tracks refresh and never retains 
  expect(calls.summary).toHaveBeenCalledTimes(3);
 });
 
+it("only offers proposal pages when they can match the selected task status",async()=>{
+ calls.context.aiWorkbenchAvailable=true;
+ const cursor="550e8400-e29b-41d4-a716-446655440088";
+ calls.list.mockImplementation(({cursor:next})=>Promise.resolve({items:[],next_cursor:next?null:cursor}));
+ render(tree());await screen.findByText(task.title);
+ const next=await screen.findByRole("button",{name:"下一页提案"});
+ await waitFor(()=>expect(next).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"已暂停"}));
+ expect(screen.queryByRole("button",{name:"下一页提案"})).toBeNull();
+ expect(screen.queryByText(/还可继续查找.*提案/)).toBeNull();
+ expect(await screen.findByText("当前筛选无任务")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"已暂停"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"下一页提案"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"下一页提案"}));
+ expect(await screen.findByText("提案第 2 页")).toBeVisible();
+ expect(calls.list.mock.calls.at(-1)?.[0].cursor).toBe(cursor);
+});
 it("identifies unsearched task and review pages and reads each cursor only on request",async()=>{
  calls.context.aiWorkbenchAvailable=true;
  const cursor="550e8400-e29b-41d4-a716-446655440088";
