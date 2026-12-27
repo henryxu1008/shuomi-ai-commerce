@@ -49,10 +49,6 @@ func TestSelectedOptimizationMustBeReviewedAndReboundBeforeUpload(t *testing.T) 
 	}
 }
 
-func (f stageReviewFixture) ReadMany(context.Context, review.Scope, []string) (map[string]review.Record, error) {
-	return map[string]review.Record{f.value.ID: f.value}, f.err
-}
-
 func TestWaitingNavigationIncludesReadyFactsWithoutChangingTheirStage(t *testing.T) {
 	require.Equal(t, []string{"waiting", "ready"}, (preparation.StageQuery{Stage: "waiting"}).Stages())
 }

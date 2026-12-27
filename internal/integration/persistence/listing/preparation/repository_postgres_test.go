@@ -47,6 +47,10 @@ type stageMerchantFixture struct {
 	binding storecenter.ProductMerchantBinding
 }
 
+func (f stageMerchantFixture) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := f.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (f stageMerchantFixture) ReadTargetMerchant(context.Context, collection.Scope, string) (storecenter.ProductMerchantBinding, error) {
 	return f.binding, nil
 }
@@ -194,7 +198,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 	require.NoError(t, officialstore.InstallOfficialSchema(db))
 	readFacts := func(store, key, hash, after string) ([]preparation.SourceStageFacts, error) {
 		window, e := repository.ReadStageWindow(ctx, scope, preparation.StageQuery{PreparationID: receipt.Preparation.ID,
-			StoreID: store, ShopifyShopKey: key, SupplierHash: hash, Stage: "all", SourceKind: "own", Page: collection.Query{After: after, Limit: 100, Keyword: "sku-second-page"}})
+			StoreID: store, ShopifyShopKey: key, SupplierHash: hash, Stage: "all", SourceKind: "own", Page: collection.Query{After: after, Limit: 100, Keyword: "sku-second-page"}}, nil)
 		if e == nil {
 			require.EqualValues(t, 205, window.Total, "all original own snapshots match the SKU")
 		}

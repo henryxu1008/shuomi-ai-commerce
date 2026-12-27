@@ -1021,6 +1021,10 @@ func (a titleListingAuth) AuthorizeOperationExecution(_ context.Context, op prep
 	}
 	return nil
 }
+func (s *titleListingStore) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := s.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (s *titleListingStore) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
 	if s.firstDraft != nil {
 		return (listingapp.OfficialTargetMerchantStore{Access: s.firstDraft.access}).ReadTargetMerchant(ctx, scope, store)

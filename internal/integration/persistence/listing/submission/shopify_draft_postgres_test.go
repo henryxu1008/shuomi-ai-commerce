@@ -172,7 +172,7 @@ func TestPostgresShopifyDraftRetainsOriginalAttemptAndBlocksDuplicate(t *testing
 	require.NoError(t, err)
 	readStage := func() []preparation.SourceStageFacts {
 		stage, err := preparationRepo.ReadStageWindow(ctx, scope, preparation.StageQuery{PreparationID: saved.Source.PreparationID,
-			StoreID: saved.Merchant.StoreID, ShopifyShopKey: shopKey, SupplierHash: saved.Merchant.SupplierIdentityHash, Stage: "all", Page: collection.Query{Limit: 20}})
+			StoreID: saved.Merchant.StoreID, ShopifyShopKey: shopKey, SupplierHash: saved.Merchant.SupplierIdentityHash, Stage: "all", Page: collection.Query{Limit: 20}}, nil)
 		require.NoError(t, err)
 		require.Len(t, stage.Items, 1)
 		return stage.Items

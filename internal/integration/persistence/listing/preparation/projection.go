@@ -2,7 +2,10 @@ package preparationpersistence
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"strings"
 	"unicode"
 
@@ -52,8 +55,8 @@ func stageKeyword(keyword string) (from, to, needle string) {
 
 // Build one scoped set before selecting the latest observation per product
 // and the latest optimization per source. No JSON search on unfiltered reads.
-func (r *Repository) stageFacts(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, afterReview string) (*gorm.DB, error) {
-	if scope.Validate() != nil || q.Validate() != nil || afterReview != "" && !collection.ValidID(afterReview) {
+func (r *Repository) stageFacts(ctx context.Context, scope preparation.Scope, q preparation.StageQuery) (*gorm.DB, error) {
+	if scope.Validate() != nil || q.Validate() != nil {
 		return nil, preparation.ErrInvalid
 	}
 	db := r.db.WithContext(ctx)
@@ -74,9 +77,6 @@ func (r *Repository) stageFacts(ctx context.Context, scope preparation.Scope, q 
 		Joins("JOIN product_snapshot_versions v ON v.tenant_id=s.organization_id AND v.product_key=s.product_key AND v.version=s.original_version AND v.publication_id=s.publication_id")
 	if len(q.SourceIDs) > 0 {
 		sources = sources.Where("s.id IN ?", q.SourceIDs)
-	}
-	if afterReview != "" {
-		sources = sources.Where("s.id > ?", afterReview)
 	}
 	match := "(? = '' OR s.source_kind = ?)"
 	args := []any{q.SourceKind, q.SourceKind}
@@ -144,14 +144,16 @@ func (r *Repository) stageFacts(ctx context.Context, scope preparation.Scope, q 
 // Counts, cursor membership and page candidates share a single statement.
 // A rejected proposal falls back to the underlying stage, so defer those
 // candidates to Product Review rather than trusting an operation's status.
-func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery) (preparation.StageWindow, error) {
+func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, visit preparation.StageReviewVisitor) (preparation.StageWindow, error) {
 	var out preparation.StageWindow
-	facts, err := r.stageFacts(ctx, scope, q, "")
-	if err != nil {
-		return out, err
-	}
-	var rows []stageRow
-	err = r.db.WithContext(ctx).Raw(`WITH classified AS MATERIALIZED (
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		facts, err := (&Repository{db: tx}).stageFacts(ctx, scope, q)
+		if err != nil {
+			return err
+		}
+		// A single forward-only cursor avoids rescanning the remaining batch.
+		// Each FETCH frees the same connection for the original Review owner.
+		err = tx.Exec(`DECLARE listing_stage_rows NO SCROLL CURSOR FOR WITH classified AS MATERIALIZED (
 		SELECT f.*, (NOT needs_review AND matches_source AND stage IN ?) AS matched,
 			(source_id > COALESCE(NULLIF(?, '')::uuid,'00000000-0000-0000-0000-000000000000'::uuid)) AS past_cursor
 		FROM (?) f
@@ -169,50 +171,62 @@ func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scop
 	), candidates AS (
 		(SELECT * FROM classified WHERE matched AND past_cursor ORDER BY source_id LIMIT ?)
 		UNION ALL
-		(SELECT * FROM classified WHERE needs_review ORDER BY source_id LIMIT 100)
+		SELECT * FROM classified WHERE needs_review
 	)
-	SELECT totals.*, candidates.* FROM totals LEFT JOIN candidates ON true ORDER BY source_id`,
-		q.Stages(), q.Page.After, facts, q.Page.After, q.Page.After, q.Page.Limit).Scan(&rows).Error
-	if err != nil || len(rows) == 0 || rows[0].Invalid {
-		return out, preparation.ErrUnavailable
-	}
-	head := rows[0]
-	if !head.CursorFound {
-		return out, preparation.ErrNotFound
-	}
-	out.Counts = map[string]int64{"all": head.AllCount, "waiting": head.WaitingCount, "missing": head.MissingCount,
-		"ready": head.ReadyCount, "review": head.ReviewCount, "uploaded": head.UploadedCount}
-	out.Total, out.Remaining, out.ReviewCount = head.Total, head.Remaining, head.DeferredCount
-	for _, row := range rows {
-		if row.SourceID == "" {
-			continue
+	SELECT totals.*, candidates.* FROM totals LEFT JOIN candidates ON true ORDER BY needs_review,source_id`,
+			q.Stages(), q.Page.After, facts, q.Page.After, q.Page.After, q.Page.Limit).Error
+		if err != nil {
+			return preparation.ErrUnavailable
 		}
-		if row.NeedsReview {
-			out.Reviews = append(out.Reviews, row.facts())
-		} else {
-			out.Items = append(out.Items, row.facts())
+		var deferred int64
+		for first := true; first || deferred > 0; first = false {
+			var rows []stageRow
+			if err = tx.Raw("FETCH FORWARD 100 FROM listing_stage_rows").Scan(&rows).Error; err != nil || len(rows) == 0 || rows[0].Invalid {
+				return preparation.ErrUnavailable
+			}
+			if first {
+				head := rows[0]
+				if !head.CursorFound {
+					return preparation.ErrNotFound
+				}
+				out.Counts = map[string]int64{"all": head.AllCount, "waiting": head.WaitingCount, "missing": head.MissingCount,
+					"ready": head.ReadyCount, "review": head.ReviewCount, "uploaded": head.UploadedCount}
+				out.Total, out.Remaining, deferred = head.Total, head.Remaining, head.DeferredCount
+			}
+			var batch []preparation.SourceStageFacts
+			var refs []string
+			for _, row := range rows {
+				if row.SourceID == "" {
+					continue
+				}
+				if row.NeedsReview {
+					batch = append(batch, row.facts())
+					refs = append(refs, row.ResultReference)
+				} else {
+					out.Items = append(out.Items, row.facts())
+				}
+			}
+			if len(batch) == 0 {
+				continue
+			}
+			if visit == nil || int64(len(batch)) > deferred {
+				return preparation.ErrUnavailable
+			}
+			records, err := reviewstore.ReadOwnedBatch(ctx, tx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, refs)
+			if err != nil {
+				return preparation.ErrUnavailable
+			}
+			if err = visit(batch, records); err != nil {
+				return err
+			}
+			deferred -= int64(len(batch))
 		}
+		return nil
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return preparation.StageWindow{}, err
 	}
 	return out, nil
-}
-
-func (r *Repository) ListStageReviews(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, after string) ([]preparation.SourceStageFacts, error) {
-	facts, err := r.stageFacts(ctx, scope, q, after)
-	if err != nil {
-		return nil, err
-	}
-	var rows []stageRow
-	if err = r.db.WithContext(ctx).Raw(`SELECT * FROM (?) f WHERE needs_review ORDER BY source_id LIMIT 100`, facts).Scan(&rows).Error; err != nil {
-		return nil, preparation.ErrUnavailable
-	}
-	result := make([]preparation.SourceStageFacts, 0, len(rows))
-	for _, row := range rows {
-		if row.EffectiveVersion < 0 {
-			return nil, preparation.ErrUnavailable
-		}
-		result = append(result, row.facts())
-	}
-	return result, nil
 }
 
 func (r *Repository) LatestOptimization(ctx context.Context, scope preparation.Scope, sourceID, storeID string) (preparation.OperationItem, error) {

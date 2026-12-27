@@ -99,6 +99,48 @@ func (a *OfficialProductAccess) ReadTargetMerchantBinding(ctx context.Context, s
 		return MerchantBinding{}, ErrProductAccessChanged
 	}
 }
+
+// SavedTargetMerchantCurrent is the final check for a stage read. Recheck
+// local access and the frozen Store binding, never repeat the provider probe.
+func (a *OfficialProductAccess) SavedTargetMerchantCurrent(ctx context.Context, subject storecenter.ProductExecutionSubject, expected MerchantBinding) bool {
+	if a == nil || ctx == nil || ctx.Err() != nil || subject.Purpose != storecenter.ProductPurposeListingTarget || subject.OrganizationID != expected.OrganizationID {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	id := expected.StoreID
+	if expected.Platform == storecenter.PlatformShopify {
+		current, err := a.ShopifyProductBinding(ctx, subject, id)
+		return err == nil && current == expected
+	}
+	m, err := a.reader.ReadProductExecution(ctx, subject, id, a.authorization, a.now())
+	if err != nil || m.StoreVersion != expected.StoreVersion || m.Connection.Version != expected.ConnectionRevision {
+		return false
+	}
+	subject.Purpose = storecenter.ProductPurposeRules
+	var current MerchantBinding
+	// The SHEIN owner identifies its merchant by site and application.
+	// Dispatch by the authorized Store material as at initial admission.
+	switch m.Platform {
+	case storecenter.PlatformTemu:
+		current, err = a.ReadSavedTemuCreationBinding(ctx, subject, id)
+	case storecenter.PlatformWalmart:
+		current, err = a.ReadSavedWalmartFeedBinding(ctx, subject, id)
+	case storecenter.PlatformTikTokShop:
+		if !expected.ValidTikTokApplication() {
+			return false
+		}
+		_, err = a.savedTikTokShopIdentity(ctx, subject, id, &expected)
+		return err == nil
+	case storecenter.PlatformShein:
+		_, err = a.Authorize(ctx, subject, id, &expected)
+		return err == nil
+	default:
+		return false
+	}
+	return err == nil && current == expected
+}
+
 func (a *OfficialProductAccess) Authorize(ctx context.Context, subject storecenter.ProductExecutionSubject, storeID string, expected *MerchantBinding) (*MerchantHandle, error) {
 	if a == nil || ctx == nil || ctx.Err() != nil {
 		return nil, ErrProductAccessChanged

@@ -40,7 +40,7 @@ func (m *stageReadTrace) Trace(_ context.Context, _ time.Time, fc func() (string
 	sql, n := fc()
 	m.statements++
 	m.returned += max(0, n)
-	if strings.Contains(sql, "listing_preparation_sources") && strings.Contains(sql, "listing_preparation_targets") {
+	if strings.HasPrefix(sql, "FETCH FORWARD") {
 		m.projections++
 		m.projected += max(0, n)
 	}
@@ -54,9 +54,7 @@ type stageReboundMerchant struct {
 func (m *stageReboundMerchant) ReadTargetMerchant(ctx context.Context, scope collection.Scope, store string) (storecenter.ProductMerchantBinding, error) {
 	m.reads++
 	v, err := m.stageMerchantFixture.ReadTargetMerchant(ctx, scope, store)
-	if m.reads > 1 {
-		v.SupplierIdentityHash = collection.Digest("replacement")
-	}
+	m.binding.SupplierIdentityHash = collection.Digest("replacement")
 	return v, err
 }
 
@@ -95,11 +93,13 @@ func TestStagePageReadCostAndCounts(t *testing.T) {
 			if size == 20 {
 				t.Run("merchant changed while reading summaries", func(t *testing.T) {
 					changed := app
-					changed.TargetMerchants = &stageReboundMerchant{stageMerchantFixture: stageMerchantFixture{binding: merchant}}
+					target := &stageReboundMerchant{stageMerchantFixture: stageMerchantFixture{binding: merchant}}
+					changed.TargetMerchants = target
 					page, err := changed.Stages(actor, prep, merchant.StoreID, "all", collection.Query{Limit: 20}, "")
 					require.Error(t, err)
 					require.Empty(t, page.Items)
 					require.Empty(t, page.Counts)
+					require.Equal(t, 1, target.reads, "recheck locally, without repeating the provider identity read")
 				})
 			}
 			require.NoError(t, db.Exec("ANALYZE").Error)
@@ -224,7 +224,7 @@ func testStageFilters(t *testing.T, ctx context.Context, db *gorm.DB, scope coll
 	} {
 		other := scope
 		change(&other)
-		w, err := app.StageProjection.Facts.ReadStageWindow(ctx, other, preparation.StageQuery{PreparationID: prep, StoreID: store, SupplierHash: collection.Digest("merchant"), Stage: "all", Page: collection.Query{Limit: 20}})
+		w, err := app.StageProjection.Facts.ReadStageWindow(ctx, other, preparation.StageQuery{PreparationID: prep, StoreID: store, SupplierHash: collection.Digest("merchant"), Stage: "all", Page: collection.Query{Limit: 20}}, nil)
 		require.NoError(t, err)
 		require.Zero(t, w.Counts["all"])
 		require.Empty(t, w.Items)

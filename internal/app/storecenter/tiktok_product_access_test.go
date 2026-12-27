@@ -76,6 +76,13 @@ func TestTikTokProductAccessRequiresFreshShopScopesAndCanonicalGeneration(t *tes
 	handle, err := access.AuthorizeTikTokRules(context.Background(), subject, storeID, nil)
 	require.NoError(t, err)
 	require.True(t, handle.Binding().ValidTikTokApplication())
+	stage := subject
+	stage.Purpose = storecenter.ProductPurposeListingTarget
+	require.True(t, access.SavedTargetMerchantCurrent(context.Background(), stage, handle.Binding()))
+	reader.material.TikTok.Grant.Revision++
+	require.False(t, access.SavedTargetMerchantCurrent(context.Background(), stage, handle.Binding()))
+	reader.material.TikTok.Grant.Revision--
+	require.Equal(t, 1, provider.shopCalls, "stage read must not repeat the official probe")
 	_, err = handle.ListingRules(context.Background())
 	require.NoError(t, err)
 	require.Equal(t, 1, provider.calls)

@@ -79,6 +79,10 @@ func (listingAgentUnusedProbe) ProbeTemu(context.Context, asset.ApprovedAsset, i
 	return temugoods.ImageObservation{}, record.ErrNotReady
 }
 
+func (r listingAgentFixtureRules) StageMerchantCurrent(ctx context.Context, scope collection.Scope, expected storecenter.ProductMerchantBinding) bool {
+	got, err := r.ReadTargetMerchant(ctx, scope, expected.StoreID)
+	return err == nil && expected == got
+}
 func (r listingAgentFixtureRules) ReadTargetMerchant(_ context.Context, scope collection.Scope, storeID string) (storecenter.ProductMerchantBinding, error) {
 	if r.merchant.OrganizationID != scope.OrganizationID || r.merchant.StoreID != storeID {
 		return storecenter.ProductMerchantBinding{}, record.ErrForbidden
