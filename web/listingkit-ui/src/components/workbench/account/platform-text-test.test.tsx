@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {PlatformChannelConfiguration} from "./model-channel-configuration";
 import {PlatformTextTest} from "./platform-text-test";
-import {EnterpriseTextModels} from "./enterprise-text-models";
+import {EnterpriseTextModels,ProviderSelectionAvailability} from "./enterprise-text-models";
 import {abilitiesReply} from "@/lib/contracts/model-abilities";
 import {textTestReply} from "@/lib/contracts/platform-text-test";
 
@@ -68,6 +68,34 @@ function setup(entry:"overview"|"account",model:string,bailian=false,canWrite=tr
 const sol="gpt-6.2-sol";
 const after=new Date(Date.now()-60000).toISOString();
 
+it("remembers only the validated platform target and request key while reporting its actual reference cost",async()=>{
+ const t=setup("account",sol);
+ t.mount();
+ await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+ expect(await screen.findByText(/测试成功.*输入 17、输出 2 token.*参考费 US\$0\.000080/)).toBeVisible();
+ expect(sessionStorage.length).toBe(1);
+ expect(JSON.parse(sessionStorage.getItem(sessionStorage.key(0)!)!)).toEqual([{...t.target,requestKey:t.calls[1].key}]);
+ expect(localStorage.length).toBe(0);
+});
+
+it("keeps the successful receipt and pending lock semantics when tab storage is full",async()=>{
+ const t=setup("account",sol);
+ const write=Storage.prototype.setItem;
+ const fail=vi.spyOn(Storage.prototype,"setItem").mockImplementation(function(this:Storage,k,v){
+  if(this===sessionStorage)throw new DOMException();
+  return write.call(this,k,v);
+ });
+ try{
+  t.mount();
+  await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
+  await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
+  expect(await screen.findByText(/测试成功.*参考费 US\$0\.000080/)).toBeVisible();
+  expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
+  expect(localStorage.length).toBe(0);
+ }finally{fail.mockRestore()}
+});
+
 it("limits a new test time to original receipts with a confirmed refusal or an unpriced response",()=>{
  const receipt={connectionId,credentialRevision,model:sol,modelVersion:"v1",status:"unknown",reason:"probe_usage_unverified",newTestAfter:after};
  const accepts=(extra:object)=>textTestReply.safeParse({...imageScope,requestKey:crypto.randomUUID(),result:{...receipt,...extra}}).success;
@@ -95,7 +123,7 @@ it("uses the existing enterprise test for strict commerce actions, not the ordin
  const connection={...t.row.connection,organizationId:scope.organizationId,
   registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
  const refresh=vi.fn(async()=>true);
- render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="unknown"
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={refresh} register={vi.fn()}/></QueryClientProvider>);
@@ -155,7 +183,7 @@ it("recovers every pending v1 commerce receipt read-only before offering v2 on t
  localStorage.setItem(foreignSlot,crypto.randomUUID());
  const v2Slot=JSON.stringify(["enterprise-commerce-action-v2-test",...prefix.slice(1),t.target.modelVersion]);
  const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
- const mount=()=>render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+ const mount=()=>render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="unknown"
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={async()=>true} register={vi.fn()}/></QueryClientProvider>);
@@ -190,9 +218,10 @@ it("recovers every pending v1 commerce receipt read-only before offering v2 on t
 it.each([false,true])("shows a commerce configuration link after the documented capacity proof (current protocol %s), not a generic chat-ready action",async(current)=>{
  const t=setup("account","future-capacity-model"),client=new QueryClient();clients.push(client);
  const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
- render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
+ render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
+  <EnterpriseTextModels scope={scope} member={member} connection={connection}
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true,...(current?{commerceActionCurrent:true as const}:{})}]}}
-  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></ProviderSelectionAvailability></QueryClientProvider>);
  expect(screen.queryByText(/经营任务尚未启用/)).toBeNull();
  expect(screen.getByText(current?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。")).toBeVisible();
  expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
@@ -454,6 +483,7 @@ it("tests an enterprise image ability with its own key and exposes only the corr
  await t.user.click(test);
  const success=await screen.findByText(/测试成功.*图片生成已通过/);
  expect(success).toBeVisible();
+ expect(sessionStorage.length).toBe(0);
  expect(success).not.toHaveTextContent(/参考费|费用|支付|US\$|¥|0\.010250/);
  expect(await screen.findByText(/本企业.*原创图案.*选用/)).toBeVisible();
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
@@ -775,6 +805,7 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(screen.getByText(/缓存输入.*0\.075/)).toBeVisible();
+ expect(screen.getByText(/开放后.*按业务.*可选/)).toBeVisible();
  expect(t.publish).not.toHaveBeenCalled();
  await t.user.click(grant);
  expect(screen.queryByRole("checkbox",{name:/outside-scope|fixed-organization/})).toBeNull();
@@ -787,6 +818,18 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  await t.user.click(screen.getByRole("button",{name:new RegExp(mini)}));
  expect(screen.getByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/回复 OK/);
  expect(screen.queryByText(/自动参考价未生效/)).toBeNull();
+});
+
+it.each(["overview","account"] as const)("explains a missing rate and never suggests retesting or silently granting from %s",async entry=>{
+ const t=enterpriseOpenAI(entry);
+ t.link();t.fx.length=0;
+ t.mount();await t.select();
+ const open=await screen.findByRole("button",{name:"设置开放企业"});
+ expect(open).toBeDisabled();
+ expect(screen.getByText(/缺少有效汇率.*核对后再开放/)).toBeVisible();
+ expect(screen.getByRole("link",{name:"查看结算汇率"})).toHaveAttribute("href","/workbench/account/organization/platform-models?section=prices");
+ expect(t.publish).not.toHaveBeenCalled();
+ expect(t.calls).toHaveLength(0);
 });
 
 it.each(["unverified","legacy-price","no-fx","stale-model","no-tenant","channel-deactivated"])("allows only withdrawal of an existing OpenAI enterprise grant when %s",async issue=>{

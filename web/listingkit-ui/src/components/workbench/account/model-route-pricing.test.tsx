@@ -91,6 +91,7 @@ function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
 
 it("shows a scoped purpose summary without exposing owned accounts to a model-only editor",async()=>{
  const requests=workspaceFixture("overview");
+ expect(await screen.findByRole("link",{name:"选用平台模型"})).toHaveAttribute("href",expect.stringContaining("?view=purposes#business-models"));
  const link=await screen.findByRole("link",{name:"按业务选模型"});
  await waitFor(()=>expect(link).toHaveTextContent("1 项单独指定 · 1 项未配置"));
  expect(link).not.toHaveTextContent("待处理");
@@ -201,8 +202,8 @@ it("limits a model's unavailability to its own option",async()=>{
  mount();
  const text=within(await screen.findByRole("combobox",{name:"文本模型"}));
  const vision=within(screen.getByRole("combobox",{name:"多模态理解模型"}));
- expect(text.getByRole("option",{name:/当前企业暂不能使用此选项/})).toBeInTheDocument();
- expect(vision.getByRole("option",{name:/此选项暂不能用于图片分析/})).toBeInTheDocument();
+ expect(text.getByRole("option",{name:/当前企业暂不能使用此选项/})).toHaveTextContent("请改选已获准的型号");
+ expect(vision.getByRole("option",{name:/此选项暂不能用于图片分析/})).toHaveTextContent("请改选已支持图片分析的型号");
  expect(text.getByRole("option",{name:/模型配置符合条件/})).toBeInTheDocument();
  expect(vision.getByRole("option",{name:/模型配置符合条件/})).toBeInTheDocument();
 });
@@ -390,7 +391,8 @@ it.each([true,false])("does not load standalone approval targets on the platform
  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
  render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer"
   surface="platform" workspaceNavigation platformSection="overview"/></QueryClientProvider>);
- expect(await screen.findByRole("heading",{name:"平台模型与服务"})).toBeVisible();
+ expect(await screen.findByRole("heading",{name:"模型管理"})).toBeVisible();
+ expect(screen.getByRole("link",{name:"提供方模型"})).toHaveAttribute("href",expect.stringContaining("section=providers"));
  expect(screen.queryByRole("region",{name:"业务用途授权"})).toBeNull();
  expect(screen.queryByRole("link",{name:/店铺识别.*英文标题授权/})).toBeNull();
  expect(fetch.mock.calls.some(([url])=>/platform-(store-route-choice|acquisition-title)/.test(url))).toBe(false);
@@ -605,7 +607,7 @@ it("navigates between independent platform model areas only with platform access
  expect(await screen.findByRole("button",{name:"设置多图判断模型"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"设置生图模型"})).not.toBeInTheDocument();
  view.rerender(page("overview"));
- expect(await screen.findByRole("heading",{name:"文本型号"})).toBeVisible();
+ expect(await screen.findByRole("heading",{name:"型号列表"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"设置多图判断模型"})).not.toBeInTheDocument();
  view.rerender(page("images"));
  await user.click(await screen.findByRole("button",{name:"维护生图参考价"}));
@@ -1369,4 +1371,34 @@ it("shows the absence of a preselection when clearing an edit choice with no ori
  expect(dialog.queryByText(/默认使用此模型/)).toBeNull();
  await user.click(dialog.getByRole("button",{name:"取消"}));
  expect(requests.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+});
+
+it("recovers an unconfirmed workspace without navigating or writing a selection",async()=>{
+ state.context.error={status:503};
+ const request=fixture(),client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection="purposes"/></QueryClientProvider>);
+ await userEvent.setup().click(await screen.findByRole("button",{name:"重新读取企业状态"}));
+ await waitFor(()=>expect(state.context.retry).toHaveBeenCalledTimes(1));
+ expect(request.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+it("keeps business exceptions and history inside defaults, without credential management rights",async()=>{
+ workspaceFixture("purposes");
+ const nav=within(await screen.findByRole("navigation",{name:"默认模型设置"}));
+ expect(nav.getByRole("link",{name:"变更记录"})).toHaveAttribute("href",expect.stringContaining("?view=history"));
+ expect(nav.getByRole("link",{name:"联网搜索"})).toBeVisible();
+ expect(nav.queryByRole("link",{name:"管理账号"})).toBeNull();
+});
+
+it.each([true,false])("keeps platform usage scoped to writable channels (%s) without automatic test calls",async canWrite=>{
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ const request=fixture(),original=request.getMockImplementation()!;
+ request.mockImplementation((url,init)=>url.endsWith("/platform-channels")
+  ?Promise.resolve(Response.json({organizationId:"org-a",canWrite,channels:[],organizations:[]}))
+  :original(url,init));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection="prices" workspaceNavigation/></QueryClientProvider>);
+ await waitFor(()=>expect(client.getQueryState(["model-services",scope,"platform-channels"])?.status).toBe("success"));
+ if(canWrite)expect(await screen.findByRole("region",{name:"平台测试用量"})).toHaveTextContent("本标签页");
+ else expect(screen.queryByRole("region",{name:"平台测试用量"})).toBeNull();
+ expect(request.mock.calls.some(([url,init])=>url.includes("/text-test")||init?.method==="POST")).toBe(false);
 });

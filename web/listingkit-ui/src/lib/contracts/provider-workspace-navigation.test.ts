@@ -5,6 +5,22 @@ const id="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2";
 function from(href:string){return providerWorkspaceLocation(new URL(href,"https://test.invalid").searchParams)}
 
 describe("provider workspace URLs",()=>{
+ it("recognizes product content only for a single explicit selection within this organization",()=>{
+  const item={model:"owned",version:"revision-1"};
+  const query=new URL(providerPurposeHref("alpha",id,item,"content"),"https://test.invalid").searchParams;
+  expect(providerModelHint(query,"alpha")).toEqual({...item,connectionId:id,commerce:false,content:true});
+  expect(providerModelHint(query,"beta")).toBeUndefined();
+  query.append("ability","text");
+  expect(providerModelHint(query,"alpha")).toBeUndefined();
+ });
+ it.each(["vision","generation","editing"] as const)("keeps a %s link separate from text and ignores other enterprises",media=>{
+  const item={model:"shared-name",version:"revision-1"};
+  const query=new URL(providerPurposeHref("alpha",id,item,media),"https://test.invalid").searchParams;
+  expect(providerModelHint(query,"alpha")).toEqual({...item,connectionId:id,commerce:false,media});
+  expect(providerModelHint(query,"beta")).toBeUndefined();
+  query.append("ability","commerce");
+  expect(providerModelHint(query,"alpha")).toBeUndefined();
+ });
  it("only marks a single matching model from the same enterprise",()=>{
   const item={model:"model + & 2",version:"revision-1"};
   for(const commerce of [false,true]){

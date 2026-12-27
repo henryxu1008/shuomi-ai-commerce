@@ -1,6 +1,8 @@
 "use client";
 
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import Link from "next/link";
+import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {Button} from "@/components/ui/button";
 import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/model-route-pricing";
@@ -20,7 +22,7 @@ type Target={
  model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";provider?:string;
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
-type Props=Target&{children:ReactNode;heading?:ReactNode;category?:ModelCategory};
+type Props=Target&{children:ReactNode;heading?:ReactNode;category?:ModelCategory;canChoose?:boolean};
 const reasons={
  "price-missing":"缺少适用的官方参考价，暂时无法测试。",
  "over-limit":"预计费用超过单次测试上限。",
@@ -152,6 +154,11 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
     </div>}
     {!owned&&row.verified&&!count&&!data.availableOrganizations?.length&&<p>当前没有可开放的企业。</p>}
     {row.verified&&!unavailable&&(owned||count>0&&!inactive)&&<p>{owned?"本企业":"已开放的企业"}可在「{(row.imageTokens||row.presetPrice)&&row.ability==="editing"?"手动商品图（自有商品）":usage[row.ability]}」中选用。</p>}
+    {owned&&target.canChoose&&!busy&&row.verified&&!unavailable&&<Button variant="outline" size="sm" asChild>
+     <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,{model,version:modelVersion},row.ability)}>
+      {row.ability==="vision"?"设置 Chat 图片提问":"设置"+label}
+     </Link>
+    </Button>}
    </section>;
   })}
   {notice&&matchesCategory([notice.ability],selected)&&<p className={css.block} role="status">{notice.message}</p>}

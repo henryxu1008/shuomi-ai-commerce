@@ -8,6 +8,7 @@ import {abilityLabels as mediaLabels,imageSpendStopped} from "@/lib/contracts/mo
 import {miniKey} from "@/lib/contracts/platform-fixed-mini";
 import {routeFact} from "@/lib/contracts/model-route-pricing";
 import {textTestReply,type TextTestResult,type TestAbility} from "@/lib/contracts/platform-text-test";
+import {rememberPlatformTest,testUsage} from "./platform-test-usage";
 import {miniReasons,useStoredTestKey} from "./platform-fixed-mini-test";
 import css from "./platform-provider-detail.module.css";
 const abilityLabels={...mediaLabels,"commerce-action-v1":"经营动作协议","commerce-action-v2":"经营动作协议"} as const;
@@ -56,7 +57,7 @@ const priceNotice={
  draft:"已保存参考价草稿，暂不用于企业扣点。",
  pending:"参考价尚未就绪，可手动补充。",
 };
-function describe(result:TextTestResult){
+function describe(result:TextTestResult,platform=false){
  const mediaCauses={
   "unsupported-protocol":"该账号的接口暂不支持此项测试。","not-configured":"此账号尚未启用此项测试。",
   probe_reply_unverified:(result.ability==="commerce-action-v1"||result.ability==="commerce-action-v2")?"回复未满足严格经营动作协议。":result.ability==="vision"?"未能正确识别测试图。":"未收到可确认的图片。",
@@ -65,9 +66,7 @@ function describe(result:TextTestResult){
  if(result.status==="unknown")return (cause??"")+pending;
  if(result.status==="unavailable")return (cause??"当前测试条件不满足。")+"未发送。";
  const detail=[result.latencyMs!==undefined?`${result.latencyMs} 毫秒`:"",
-  result.images?`已生成 ${result.images} 张图片`:"",
-  result.usage?`输入 ${result.usage.input}、输出 ${result.usage.output} token`:"",
-  result.status==="failed"&&result.costMicros!==undefined&&result.currency?`参考费 ${result.currency==="CNY"?"¥":"US$"}${(result.costMicros/1e6).toFixed(6)}`:""].filter(Boolean).join(" · ");
+  testUsage(result,platform||result.status==="failed")].filter(Boolean).join(" · ");
  const outcome=result.status==="verified"?(result.ability?"测试成功，"+abilityLabels[result.ability]+"已通过。":result.response?"测试成功，模型回复 OK。":"测试成功，已收到文字回复。"):
   "测试失败，"+(cause??"服务商未能完成测试。");
  return outcome+detail;
@@ -152,12 +151,13 @@ export function PlatformTextTest({scope,member,connectionId,revision,model,model
     const key=querying?miniKey.parse(stored):crypto.randomUUID();
     if(!querying&&key===stored)throw new DOMException();
     async function finish(result:TextTestResult){
+     if(owner==="platform")rememberPlatformTest(scope,member,key,result);
      if(!result.newTestAfter&&(result.status==="verified"||result.status==="failed"||result.status==="unavailable")&&localStorage.getItem(requestSlot)===key)
       localStorage.removeItem(requestSlot);
      setPrevious(result.newTestAfter?{slot:requestSlot,key,after:result.newTestAfter,
       notice:result.status==="failed"?describe(result)+"原测试会短时预留额度。":
        (result.reason==="probe_provider_error"?causes.probe_provider_error??"": "")+"上次测试的用量未核实。"}:null);
-     setMessage(historyOnly?"原经营动作测试："+describe(result):result.newTestAfter?"":describe(result));
+     setMessage(historyOnly?"原经营动作测试："+describe(result,owner==="platform"):result.newTestAfter?"":describe(result,owner==="platform"));
      if(result.status==="verified"||ability){
       // A receipt GET has no publication outcome. Always read current facts,
       // keeping a refresh failure out of the POST recovery path.

@@ -3,15 +3,15 @@
 import Link from "next/link";
 import {useState} from "react";
 import {useSearchParams} from "next/navigation";
-import {ArrowLeft,BookOpen,Boxes,Clock3,Globe,ImageIcon,LayoutGrid,Link2,MessageSquareText,Server,SlidersHorizontal} from "lucide-react";
-import {modelServicesPath,platformModelServicesPath,platformServiceTypeFromQuery,platformWorkspaceType,readPlatformModelSection,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
+import {ArrowLeft,BookOpen,Boxes,ChartNoAxesCombined,SlidersHorizontal} from "lucide-react";
+import {modelServicesPath,platformModelPricesPath,platformModelServicesPath,platformServiceTypeFromQuery,platformWorkspaceType,readPlatformModelSection,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import {providerWorkspaceHref} from "@/lib/contracts/provider-workspace-navigation";
 import {AccountDialog} from "./account-dialog";
 import chrome from "./model-settings-navigation.module.css";
 
 export function PlatformSettingsBreadcrumb(){
  const query=useSearchParams();
- return readPlatformModelSection({section:query.get("section"),setup:query.get("setup")})==="providers"?"提供方模型":"平台模型与服务";
+ return readPlatformModelSection({section:query.get("section"),setup:query.get("setup")})==="prices"?"用量与费用":"模型管理";
 }
 
 export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:{platform:boolean;permissions:readonly string[];onNavigate?:()=>void;label?:string}) {
@@ -26,29 +26,21 @@ export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:
  const channels=permissions.includes("workbench.ai.channels.manage");
  const manage=credentials||channels;
  const serviceType=platformWorkspaceType(platformSection,platformServiceTypeFromQuery(search));
+ const modelHome=configure?modelServicesPath:providerWorkspaceHref("enterprise",{step:"list"});
  const groups=platform?[
   {label:"平台设置",items:[
-   {id:"overview",label:"平台模型与服务",href:withPlatformServiceType(platformModelServicesPath,serviceType),Icon:Server},
-   {id:"providers",label:"提供方模型",href:withPlatformServiceType(providerWorkspaceHref("platform",{step:"list"}),serviceType),Icon:Boxes},
+   {id:"manage",label:"模型管理",href:withPlatformServiceType(platformModelServicesPath,serviceType),Icon:Boxes},
+   {id:"usage",label:"用量与费用",href:withPlatformServiceType(platformModelPricesPath,serviceType),Icon:ChartNoAxesCombined},
   ]},
  ]:[
   {label:"模型与服务",items:[
-   ...(configure?[{id:"overview",label:"使用概览",href:modelServicesPath,Icon:LayoutGrid}]:[]),
-   ...(manage?[{id:"providers",label:"服务提供方",href:enterprise("providers"),Icon:Link2}]:[]),
-   ...(channels?[{id:"provider-models",label:"提供方模型",href:enterprise("provider-models"),Icon:Boxes}]:[]),
+   ...(configure||manage?[{id:"manage",label:"模型管理",href:modelHome,Icon:Boxes}]:[]),
+   ...(configure?[{id:"defaults",label:"默认模型",href:enterprise("purposes"),Icon:SlidersHorizontal}]:[]),
+   ...(permissions.includes("workbench.commercial.read")?[{id:"usage",label:"用量与费用",href:"/workbench/plans/usage",Icon:ChartNoAxesCombined}]:[]),
   ]},
-  {label:"模型设置",items:[
-   ...(configure?[
-    {id:"purposes",label:"按业务选模型",href:enterprise("purposes"),Icon:SlidersHorizontal},
-    {id:"text",label:"企业文本模型",href:enterprise("text"),Icon:MessageSquareText},
-    {id:"images",label:"图片模型",href:enterprise("images"),Icon:ImageIcon},
-   ]:[]),
-   ...(configure||credentials&&channels?[{id:"search",label:"联网搜索",href:enterprise("search"),Icon:Globe}]:[]),
-  ]},
-  {label:"管理",items:configure?[{id:"history",label:"变更记录",href:enterprise("history"),Icon:Clock3}]:[]},
  ];
- const selected=platform?(platformSection==="providers"?"providers":"overview"):
-  enterpriseView==="overview"&&!configure&&manage?"providers":enterpriseView;
+ const selected=platform?(platformSection==="prices"?"usage":"manage"):
+  configure&&["purposes","text","images","history","search"].includes(enterpriseView)?"defaults":"manage";
  const backHref=platform&&(configure||manage)?modelServicesPath:"/workbench/account/organization";
  const backLabel=backHref===modelServicesPath?"返回企业视角":"返回企业空间";
  return <><nav className={chrome.navigation} aria-label={label??(platform?"平台模型配置分区":"企业模型配置分区")}>
@@ -63,12 +55,12 @@ export function ModelSettingsNavigation({platform,permissions,onNavigate,label}:
  {help&&<AccountDialog title="配置帮助" onClose={()=>setHelp(false)}>
    <div className={chrome.help}>
     {platform?<><h3>怎样向企业开放模型？</h3>
-     <p>在「提供方模型」里选择已添加的型号，测试需要使用的能力。测试通过并确认价格适用后，点击「设置开放企业」。</p>
-     <p>在「提供方模型」选择或连接账号，再在账号内添加型号。只保存密钥不会开通任何业务用途。</p></>:<>
+     <p>在「模型管理」选择型号，测试需要的能力。测试通过并确认价格适用后，点「设置开放企业」，勾选企业并保存。</p>
+     <p>开放后，企业可以为符合条件的业务选用。不同能力的测试和开放范围分别管理。</p></>:<>
      <h3>从使用场景开始</h3>
-     <p>在「按业务选模型」查看各用途的来源、费用和选用状态。启用经营对话后，普通聊天和经营任务共用一个 Chat 模型。</p>
+     <p>在「默认模型」选择各项能力使用的型号。只有需要例外的业务才单独指定。普通聊天和经营任务共用一个 Chat 模型。</p>
      <h3>使用企业自己的账号</h3>
-     <p>在「服务提供方」保存账号，在「提供方模型」管理型号。只保存账号不会切换企业默认模型。</p></>}
+     <p>在「模型管理」添加账号，选择型号并测试。通过后按可用范围设为默认或指定给业务。保存账号或测试不会自动切换模型。</p></>}
     <h3>费用怎么算？</h3>
     <p>使用企业自有账号，由服务商向企业结算。使用平台计费的模型，按实际用量和适用价格结算。1 AI 点等于 ¥0.01。</p>
    </div>
