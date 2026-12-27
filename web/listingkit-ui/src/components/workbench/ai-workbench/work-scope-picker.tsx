@@ -35,6 +35,8 @@ export function WorkScopePicker({scope, authorizationKey, disabled, selected, on
     retry:false, gcTime:0,
   });
   const rows = options.data?.pages.flatMap(page=>page.options) ?? [];
+  // The task owner can resolve the restored ID even if it is on a later page.
+  if (fixedKind && selected && !rows.some(row=>row.confirmation===selected.confirmation)) rows.unshift(selected);
   return <div className={`${styles.picker} ${fixedKind ? styles.fixedPicker : ""}`}>
     {!fixedKind && !projectConversation ? <label>范围类型 <select value={kind} disabled={disabled} onChange={event=>{
       setKind(event.target.value as typeof kind); onSelect(undefined);

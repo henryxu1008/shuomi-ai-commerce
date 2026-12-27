@@ -98,3 +98,15 @@ it("does not report an empty summary on an unreadable image-only source",async()
  const out=await (await collectTaskSummary(req(),"token","actor")).json();
  expect(out).toMatchObject({status:"partial",counts:null,reasons:["unavailable"]});
 });
+
+it("uses the same scope identifiers as the task owner, without accepting ambiguous or unbounded filters",async()=>{
+ const response=await collectTaskSummary(req("scopeKind=store&storeId=shop-west"),"token","actor",{tasks:true,native:true,reviews:true});
+ expect(response.status).toBe(200);
+ expect(String(vi.mocked(fetch).mock.calls[1][0])).toContain("storeId=shop-west");
+ expect(mocks.config).not.toHaveBeenCalled();expect(mocks.review).not.toHaveBeenCalled();
+ vi.mocked(fetch).mockClear();
+ for(const query of ["scopeKind=project","scopeKind=store&storeId=a&storeId=b","scopeKind=store&storeId=x&projectId=y","scopeKind=project&projectId=../","scopeKind=store&storeId="+"a".repeat(129)]){
+  expect((await collectTaskSummary(req(query),"token","actor")).status).toBe(400);
+ }
+ expect(fetch).not.toHaveBeenCalled();
+});
