@@ -108,7 +108,7 @@ func TestOfflineNormalSavedDiagnosticReportAndRevocation(t *testing.T) {
 	deps := routeAuthDependencies{organizationResolver: resolver}
 	permissions, err := authz.NewListingKitAuthorizer(nil, nil)
 	require.NoError(t, err)
-	source, err := buildProductCollectionService(ctx, f.db, deps, permissions, false, false, false, false, false, false, true)
+	source, err := buildProductCollectionService(ctx, f.db, deps, permissions, acquisitionstore.RuntimeCapabilities{Collections: true, OfflineRecords: true})
 	require.NoError(t, err)
 	boundSource, err := (productReviewCapabilityBinder{}).Bind(authidentity.WithAuthenticatedIdentity(ctx, identity), "Bearer synthetic")
 	require.NoError(t, err)
@@ -249,7 +249,7 @@ func TestOfflineNormalSavedDiagnosticReportAndRevocation(t *testing.T) {
 	require.NoError(t, e)
 	pool.SetMaxOpenConns(1)
 	realDeps := routeAuthDependencies{organizationResolver: offlineFixedResolver{identity}}
-	realCollections, e := buildProductCollectionService(ctx, f.db, realDeps, permissions, false, false, false, false, false, false, true)
+	realCollections, e := buildProductCollectionService(ctx, f.db, realDeps, permissions, acquisitionstore.RuntimeCapabilities{Collections: true, OfflineRecords: true})
 	require.NoError(t, e)
 	binder := productReviewCapabilityBinder{}
 	bound, e := binder.Bind(authidentity.WithAuthenticatedIdentity(ctx, identity), "Bearer synthetic")

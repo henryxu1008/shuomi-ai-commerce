@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
 	workbenchcontexthttpapi "github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext/httpapi"
@@ -25,7 +26,7 @@ import (
 type browserFixtureGrants struct{ *titleGrants }
 
 func (g browserFixtureGrants) Load(ctx context.Context, source workbenchcontext.GrantSource, request workbenchcontext.GrantRequest) (workbenchcontext.GrantResult, error) {
-	result, err := g.titleGrants.Load(ctx, source, request)
+	result, err := (acquisitionCurrentGrants{g.titleGrants}).Load(ctx, source, request)
 	for i := range result.Grants {
 		result.Grants[i].OrganizationName = "Fixture " + result.Grants[i].OrganizationID
 	}
@@ -39,19 +40,21 @@ func (f *acquisitionHTTPFixture) browserServer(t *testing.T) *httptest.Server {
 	deps.organizationResolver = workbenchcontext.NewResolver(browserFixtureGrants{f.grants}, "project", "v1", nil)
 	factories := currentApplicationFactories{
 		buildWorkbench: func(*config.Config, *logrus.Logger) (workbenchContextBuildResult, error) {
-			return workbenchContextBuildResult{module: workbenchcontexthttpapi.NewModule(workbenchcontexthttpapi.NewHandler()), authDependencies: &deps}, nil
+			handler := workbenchcontexthttpapi.NewHandler()
+			return workbenchContextBuildResult{module: workbenchcontexthttpapi.NewModule(handler), handler: handler, authDependencies: &deps}, nil
 		},
-		buildSourceAccount: func(*gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
+		buildSourceAccount: func(_ *gorm.DB, a *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
+			a.SetRolePolicyReader(acquisitionCurrentPolicies{})
 			return currentApplicationTestModule{name: "source", routes: currentWorkbenchApplicationRoutes[5:]}, nil
 		},
 		buildCommercial: func(*gorm.DB, *gorm.DB, *authz.ListingKitAuthorizer) (modulecontract.Module, error) {
 			return currentApplicationTestModule{name: "commercial", routes: currentWorkbenchApplicationRoutes[4:5]}, nil
 		},
 		buildAcquisition: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (modulecontract.Module, error) {
-			return buildProductAcquisitionModule(context.Background(), f.db, d, auth, f.provider, false, testHTTPResourceCharges{db: f.db})
+			return buildProductAcquisitionModule(context.Background(), f.db, d, auth, f.provider, false, testHTTPResourceCharges{db: f.db}, acquisitionstore.RuntimeCapabilities{})
 		},
 		buildBrowserCapture: func(auth *authz.ListingKitAuthorizer, d routeAuthDependencies) (modulecontract.Module, error) {
-			return buildBrowserCaptureModule(context.Background(), f.db, d, auth)
+			return buildBrowserCaptureModule(context.Background(), f.db, d, auth, acquisitionstore.RuntimeCapabilities{})
 		},
 	}
 	server, err := buildCurrentApplication(context.Background(), &gorm.DB{}, currentApplicationTestConfig(), logrus.New(), factories)

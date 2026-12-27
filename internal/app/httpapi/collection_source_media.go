@@ -7,6 +7,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/storagecapacity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
@@ -69,11 +70,11 @@ func (m *collectionSourceMediaDependencies) ownIntakeReader(resolver organizatio
 	return source.ReadOwnIntake, nil
 }
 
-func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, cfg *config.Config, supply bool, media *collectionSourceMediaDependencies, reviewDB *gorm.DB, marketPODImages ...bool) (modulecontract.Module, error) {
+func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.DB, dependencies routeAuthDependencies, permissions *authz.ListingKitAuthorizer, cfg *config.Config, media *collectionSourceMediaDependencies, reviewDB *gorm.DB, capability acquisitionstore.RuntimeCapabilities) (modulecontract.Module, error) {
 	if err := configureCollectionSourceMediaTrial(media, cfg); err != nil {
 		return nil, err
 	}
-	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, append([]bool{supply}, marketPODImages...)...)
+	service, err := buildProductCollectionService(ctx, db, dependencies, permissions, capability)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +92,7 @@ func buildProductCollectionModuleWithSourceMedia(ctx context.Context, db *gorm.D
 		service.WithMedia(productsourcing.SourceMedia{Storage: media.Storage, Authorization: authority, Capacity: media.Capacity, TrialURLs: media.TrialURLs})
 	}
 	var shein collectionhttp.AdoptedSheinHandlers
-	saveEnabled := len(marketPODImages) > 7 && marketPODImages[7]
+	saveEnabled := capability.AdoptedSheinDrafts
 	if saveEnabled && reviewDB == nil {
 		return nil, collection.ErrUnavailable
 	}

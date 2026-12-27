@@ -264,7 +264,7 @@ func testSupplyAgentOwners(t *testing.T, mode string, f *acquisitionHTTPFixture,
 		t.Run("native read assembly without title execution", func(t *testing.T) {
 			require.NoError(t, f.owner.Exec("ALTER TABLE product_title_operations RENAME TO private_draft_test_title_operations").Error)
 			require.NoError(t, acquisitionstore.GrantRuntimePermissions(ctx, f.owner, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true}))
-			readCore, e := buildNativeDraftReadCore(ctx, f.db, deps, permissions, nil)
+			readCore, e := buildNativeDraftReadCore(ctx, f.db, deps, permissions, nil, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true})
 			require.NoError(t, f.owner.Exec("ALTER TABLE private_draft_test_title_operations RENAME TO product_title_operations").Error)
 			require.NoError(t, e, "read-only draft assembly must not require title execution tables")
 			saved, e := readCore.app.ReadTarget(actor, page.Items[0].ID, storeID)
