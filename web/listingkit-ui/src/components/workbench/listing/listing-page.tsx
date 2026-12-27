@@ -107,7 +107,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const [batchPicker,setBatchPicker]=useState(false);
  const context=useWorkbenchContext();const [preparationId,setPreparationId]=useState(initialPreparation??"");const [preparation,setPreparation]=useState<SupplyPreparation>();
  const [preparations,setPreparations]=useState<SupplyPreparation[]>([]),[prepNext,setPrepNext]=useState<string>(),[prepAfter,setPrepAfter]=useState<string>(),[prepLoadedKey,setPrepLoadedKey]=useState("");
- const [storeId,setStoreId]=useState(initialStore??""),[directory,setDirectory]=useState<WorkbenchStore[]>(),[storePage,setStorePage]=useState(1),[storeTotal,setStoreTotal]=useState(0);
+ const [storeId,setStoreId]=useState(initialStore??""),[directory,setDirectory]=useState<WorkbenchStore[]|null>(),[storePage,setStorePage]=useState(1),[storeTotal,setStoreTotal]=useState(0);
  const [rows,setRows]=useState<Row[]>([]),[total,setTotal]=useState(0),[after,setAfter]=useState<string>(),[next,setNext]=useState<string>();
  const tab=stages.find(s=>stageKeys[s]===initialStage)??"全部";
  const [pageError,setPageError]=useState<string>();
@@ -127,9 +127,17 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const [agentEnabled,setAgentEnabled]=useState(false),[agentOptions,setAgentOptions]=useState<SupplyOptimizationOptions>(),[titleChoice,setTitleChoice]=useState<SupplyOptimizationChoice>(),[agentAfter,setAgentAfter]=useState<string>();
  const [offPageStore,setOffPageStore]=useState<WorkbenchStore>();
  const [failedStore,setFailedStore]=useState("");
+ const [storeRetry,setStoreRetry]=useState(0);
  const listedStore=directory?.find(store=>store.id===storeId);
  const selectedStore=listedStore??(offPageStore?.id===storeId?offPageStore:undefined);
  const stores=selectedStore&&!listedStore?[selectedStore,...(directory??[])]:directory??[];
+ function refreshListing(){
+  if(directory===null||(storeId&&failedStore===storeId&&!selectedStore)){
+   setFailedStore("");
+   setStoreRetry(n=>n+1);
+  }
+  setReload(n=>n+1);
+ }
  function changeStorePage(page:number){
   setOffPageStore(selectedStore);
   setStorePage(page);
@@ -179,9 +187,9 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    if(!live)return;
    setDirectory(value.items.filter(store=>listingStore(store,amazonAvailable)));
    setStoreTotal(value.pagination.total);
-  }).catch(e=>{if(live){setDirectory(undefined);setOffPageStore(undefined);setError(codeOf(e))}});
+  }).catch(()=>{if(live){setDirectory(null);setOffPageStore(undefined)}});
   return()=>{live=false;c.abort()};
- },[scope,canReadStores,storePage,amazonAvailable]);
+ },[scope,canReadStores,storePage,storeRetry,amazonAvailable]);
  useEffect(()=>{
   if(!canReadStores||!storeId||!directory||selectedStore)return;
   let live=true;
@@ -246,9 +254,9 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    current={initialStage ?? "all"}
    context={{ preparation: preparationId, store: storeId, operation: operationId, plan: planId, mode: platformCompletion ? "platform" : undefined }}
    counts={loading ? undefined : stagePage?.counts}
-   contentClassName="space-y-5" description={tab==="待补全"?"补齐并保存准确商品资料，再检查原计划继续。":tab==="待审核"?"审核并应用建议后，检查原计划继续上传。":tab==="已上传"?"只读查看原上传资料与回执；平台商品管理进入店铺商品。":"选择商品、目标店铺、规则与智能体，核对后提交。"} actions={<>{initialStage==="waiting"&&context.permissions.includes("workbench.collection.read")?<Button asChild variant="outline"><Link href={sheinDraftPreparationHref} prefetch={false}>SHEIN 草稿准备</Link></Button>:null}{completionAvailable&&!readOnly?<Button asChild variant="outline"><Link href={`/workbench/listing/waiting?mode=local${preparationId?`&preparation=${preparationId}`:""}`}>保存未绑定草稿</Link></Button>:null}{!readOnly&&process.env.NEXT_PUBLIC_GOOGLE_MERCHANT_ENABLED==="true"?<Button asChild variant="outline"><Link href={"/workbench/listing/waiting?mode=google"+(preparationId?"&preparation="+preparationId:"")}>上传到 Google Shopping</Link></Button>:null}<Link href="/workbench/data/mine" prefetch={false} className="text-sm text-success-foreground">从我的数据添加商品</Link><Button variant="outline" disabled={supply.busy||controlBusy} onClick={()=>setReload(n=>n+1)}>刷新</Button></>}>
+   contentClassName="space-y-5" description={tab==="待补全"?"补齐并保存准确商品资料，再检查原计划继续。":tab==="待审核"?"审核并应用建议后，检查原计划继续上传。":tab==="已上传"?"只读查看原上传资料与回执；平台商品管理进入店铺商品。":"选择商品、目标店铺、规则与智能体，核对后提交。"} actions={<>{initialStage==="waiting"&&context.permissions.includes("workbench.collection.read")?<Button asChild variant="outline"><Link href={sheinDraftPreparationHref} prefetch={false}>SHEIN 草稿准备</Link></Button>:null}{completionAvailable&&!readOnly?<Button asChild variant="outline"><Link href={`/workbench/listing/waiting?mode=local${preparationId?`&preparation=${preparationId}`:""}`}>保存未绑定草稿</Link></Button>:null}{!readOnly&&process.env.NEXT_PUBLIC_GOOGLE_MERCHANT_ENABLED==="true"?<Button asChild variant="outline"><Link href={"/workbench/listing/waiting?mode=google"+(preparationId?"&preparation="+preparationId:"")}>上传到 Google Shopping</Link></Button>:null}<Link href="/workbench/data/mine" prefetch={false} className="text-sm text-success-foreground">从我的数据添加商品</Link><Button variant="outline" disabled={supply.busy||controlBusy} onClick={refreshListing}>刷新</Button></>}>
   {sourceMaterialsID&&sourceMaterialsAvailable?<SourceMaterialsPanel scope={scope} sourceId={sourceMaterialsID} onClose={()=>setSourceMaterialsID("")}/>:null}
-   {storeId&&failedStore===storeId&&!selectedStore?<p role="alert">无法核对目标店铺，请确认店铺状态和查看权限，或重新选择店铺。</p>:null}
+   {(directory===null||storeId&&failedStore===storeId&&!selectedStore)?<p role="alert">无法核对目标店铺，请刷新重试，或确认店铺状态和查看权限。</p>:null}
    {!readOnly||showRepairFeedback||supply.pending?.route==="resolve-upload"?<ListingCommandFeedback state={supply}/>:supply.pending?<p className="text-sm"><Link href={listingStageHref("waiting",{preparation:preparationId,store:storeId,plan:planId})}>回到原上传计划核实待确认操作</Link></p>:null}{pageError||error?<Card role="alert" className="p-4 text-sm text-destructive">{errorMessage(pageError||error!)}</Card>:null}{notice?<p role="status" className="text-sm text-success-foreground">{notice}</p>:null}
    {repairHandoff?<Button asChild variant="outline"><Link href={repairHandoff} prefetch={false}>去待上传核对修复版</Link></Button>:null}
   {!readOnly&&!amazonStore?<UploadPlanPanel scope={scope} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openPlanItem(id)} onOperation={id=>{setOperationId(id);setItemAfter(undefined)}} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
