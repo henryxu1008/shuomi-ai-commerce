@@ -121,7 +121,8 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
   const [latestJob, setLatestJob] = useState<ProjectPlanJob>();
   const [error, setError] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<"check" | "generate">();
+  const busy = activity !== undefined;
   const active = useRef<AbortController | undefined>(undefined);
   const projectInput = useRef<HTMLTextAreaElement>(null);
 
@@ -151,7 +152,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
-    setBusy(true);
+    setActivity(read ? "check" : "generate");
     setError("");
     try {
       if (!read) {
@@ -191,7 +192,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
       }
     } finally {
       if (active.current === controller) active.current = undefined;
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) setActivity(undefined);
     }
   }, [authorizationKey, canManage, client, path, scope, slot]);
 
@@ -239,7 +240,7 @@ export function ChatProjectPlanning({ scope, authorizationKey, member, conversat
           onClick={generate}>{busy ? "正在生成…" : trial ? "用千问生成项目计划" : "生成项目计划"}</Button>}
       </div>
     </div>}
-    {busy && <p role="status">正在生成项目计划…</p>}
+    {busy && <p role="status">{activity === "check" ? "正在核对原生成请求…" : "正在生成项目计划…"}</p>}
     {error && <p role="alert">{error}</p>}
     {history.isError && <p role="status">暂时无法读取计划。<Button type="button" variant="outline" onClick={() => void history.refetch()}>重新读取</Button></p>}
     {jobs.length > 1 && <label>查看计划

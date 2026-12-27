@@ -454,7 +454,7 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if r.Scope != scope || !validSharedRevision(r) {
 		return ModelQualification{}, "", ErrInvalid
 	}
-	if s.titleConsumerClosed(org, purpose, *p.SharedModels) || s.combinedBlocked(org, purpose, *p.SharedModels) {
+	if s.contentChoiceBlocked(org, purpose, *p.SharedModels) {
 		return ModelQualification{}, "", ErrNeedsConfiguration
 	}
 	// Never substitute a purpose-only reference into the generic category

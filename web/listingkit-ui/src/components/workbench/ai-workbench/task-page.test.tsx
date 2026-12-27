@@ -144,6 +144,7 @@ it("does not present unread task counts as zero when the read fails", async () =
  render(<QueryClientProvider client={client}><BusinessTaskPage mode="running"/></QueryClientProvider>);
  await screen.findByText("任务读取失败");
  expect(screen.queryAllByText("0")).toHaveLength(0);
+  fireEvent.click(screen.getByText("任务统计和说明"));
   await waitFor(()=>expect(screen.getAllByText("暂不可用")).toHaveLength(5));
  client.clear();
 });

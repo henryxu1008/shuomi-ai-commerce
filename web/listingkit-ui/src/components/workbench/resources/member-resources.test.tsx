@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemberResources } from "./member-resources";
 import { MemberResourceError } from "@/lib/api/member-resources";
 import { commercialResourcesFixture } from "@/test/fixtures/commercial-resources";
+vi.mock("./member-point-limits", () => ({ MemberPointLimits: () => null }));
 const state = vi.hoisted(() => ({
   read: vi.fn(),
   write: vi.fn(),

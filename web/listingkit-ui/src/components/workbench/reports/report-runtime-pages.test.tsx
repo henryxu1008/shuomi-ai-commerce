@@ -47,6 +47,13 @@ it("keeps native source default-off and requires the normal Supply endpoint befo
   vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "false");
   expect(isReportSheinTargetAvailable()).toBe(false);
 });
+it("passes the exact title review reference and state to the report picker",async()=>{
+ vi.stubEnv("LISTINGKIT_REPORT_CENTER_ENABLED","true");
+ const id="550e8400-e29b-41d4-a716-446655440000";
+ render(await Page({searchParams:Promise.resolve({sourceKind:"TITLE_REVIEW",sourceId:id,version:"2:accepted"})}));
+ expect(vi.mocked(ReportPage).mock.calls[0][0]).toMatchObject({initialSource:{kind:"TITLE_REVIEW",id,version:"2:accepted"}});
+});
+
 it("passes only the exact native record locator from the normal report route", async () => {
   vi.stubEnv("LISTINGKIT_REPORT_CENTER_ENABLED", "true");
   vi.stubEnv("LISTINGKIT_SUPPLY_CHAIN_ENABLED", "true");
@@ -54,5 +61,5 @@ it("passes only the exact native record locator from the normal report route", a
   vi.stubEnv("LISTINGKIT_SERVICE_API_BASE", "https://api.test/api/v1");
   const id = "550e8400-e29b-41d4-a716-446655440000";
   render(await Page({ searchParams: Promise.resolve({ sourceKind: "SHEIN_TARGET_RECORD", sourceId: id }) }));
-  expect(vi.mocked(ReportPage).mock.calls[0][0]).toMatchObject({ initialTargetRecord: id, sheinTargetSourcesAvailable: true });
+  expect(vi.mocked(ReportPage).mock.calls[0][0]).toMatchObject({ initialSource:{kind:"SHEIN_TARGET_RECORD",id}, sheinTargetSourcesAvailable: true });
 });

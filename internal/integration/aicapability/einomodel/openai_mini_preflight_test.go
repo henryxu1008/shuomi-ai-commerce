@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/stretchr/testify/require"
@@ -36,6 +37,9 @@ func TestMiniPreflight(t *testing.T) {
 	} {
 		sent := 0
 		transport := miniCountStub(func(r *http.Request) (*http.Response, error) {
+			deadline, ok := r.Context().Deadline()
+			require.True(t, ok)
+			require.WithinDuration(t, time.Now().Add(6*time.Second), deadline, time.Second)
 			sent++
 			require.Equal(t, "https://api.openai.com/v1/responses/input_tokens", r.URL.String())
 			require.Equal(t, "Bearer fixture", r.Header.Get("Authorization"))

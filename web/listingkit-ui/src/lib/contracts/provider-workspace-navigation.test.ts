@@ -1,10 +1,23 @@
 import {describe,expect,it} from "vitest";
-import {providerWorkspaceHref,providerWorkspaceLocation,providerWorkspaceLocationFromQuery,providerModelsHref,selectedProviderChannel} from "./provider-workspace-navigation";
+import {providerWorkspaceHref,providerWorkspaceLocation,providerWorkspaceLocationFromQuery,providerModelsHref,selectedProviderChannel,providerModelHint,providerPurposeHref} from "./provider-workspace-navigation";
 
 const id="uc-92ff6319-fdb7-5c55-9fa6-c7c16c0048d2";
 function from(href:string){return providerWorkspaceLocation(new URL(href,"https://test.invalid").searchParams)}
 
 describe("provider workspace URLs",()=>{
+ it("only marks a single matching model from the same enterprise",()=>{
+  const item={model:"model + & 2",version:"revision-1"};
+  for(const commerce of [false,true]){
+   const query=new URL(providerPurposeHref("alpha",id,item,commerce),"https://test.invalid").searchParams;
+   expect(providerModelHint(query,"alpha")).toEqual({...item,connectionId:id,commerce});
+   expect(providerModelHint(query,"beta")).toBeUndefined();
+   for(const [key,value] of query){
+    const duplicate=new URLSearchParams(query);
+    duplicate.append(key,value);
+    expect(providerModelHint(duplicate,"alpha")).toBeUndefined();
+   }
+  }
+ });
  it("roundtrips only a single opaque channel id on the provider model page",()=>{
   const bare="/workbench/account/organization/model-route-pricing?view=provider-models";
   expect(providerModelsHref(id)).toBe(bare+"&providerChannel="+id);

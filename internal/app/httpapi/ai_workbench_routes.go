@@ -478,6 +478,7 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 	card.TemplateID, card.TemplateRevision, card.KnowledgeBaseID = p.TemplateID, p.TemplateRevision, p.KnowledgeBaseID
 	model, modelErr := aicapability.DecodeTextProfileSnapshot(p.ExecutionModelProfile)
 	profile := model.Profile
+	card.UsageOnly = modelErr == nil && profile.BillingMode == aicapability.ModelUsageOnly
 	if p.UsesNativeContentExecution() {
 		return a.nativeContentProposalCard(ctx, p, i, profile, card)
 	}
@@ -514,7 +515,6 @@ func (a *aiWorkbenchApplication) proposalCard(ctx context.Context, p aiworkbench
 				card.ExecutionAuthorized = false
 			}
 		}
-		card.UsageOnly = profile.BillingMode == aicapability.ModelUsageOnly
 		if !profile.IsConfirmedChatVerification() && model.Capacity.UsesEstimate() && model.MaximumMicropoints > 0 {
 			card.EstimatedMicropoints = strconv.FormatInt(model.EstimatedMicropoints, 10)
 			card.MaximumMicropoints = strconv.FormatInt(model.MaximumMicropoints, 10)
@@ -714,6 +714,16 @@ func aiWorkbenchRouteDescriptors(a *aiWorkbenchApplication, shopTitleReceipts bo
 					}
 					writeAIWorkbenchError(c, err)
 					return
+				}
+				switch spec.action {
+				case "create", "message", "store-route", "chat-turn-submit":
+					if expected := c.Request.Header.Values("X-Expected-Member-ID"); len(expected) != 0 {
+						identity, ok := authidentity.AuthenticatedIdentityFromContext(ctx)
+						if !ok || len(expected) != 1 || expected[0] == "" || expected[0] != identity.EffectiveMemberID {
+							writeAIWorkbenchError(c, aiworkbench.ErrNotFound)
+							return
+						}
+					}
 				}
 				if conversation := c.Param("conversation_id"); c.Request.Method == http.MethodPost && acquisitionHTTPUUID(conversation) && spec.action != "message" && spec.action != "confirm" {
 					quoteOnly, err := a.independentQuoteConversation(ctx, scope, conversation)

@@ -1,6 +1,8 @@
 package listingapp
 
 type TitleOptimizationChoice struct {
+	ModelID           string `json:"modelId"`
+	BillingMode       string `json:"billingMode"`
 	UnitVersion       string `json:"unitVersion"`
 	AgentID           string `json:"agentId"`
 	ModeRevision      string `json:"modeRevision"`

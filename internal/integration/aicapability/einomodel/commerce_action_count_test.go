@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
@@ -25,8 +26,8 @@ func TestCountedCommerceActionOnlyAfterClaim(t *testing.T) {
 }
 
 func testCountedCommerceAction(t *testing.T, version string) {
-	for _, name := range []string{"first", "second", "v3-clean", "v3-stale-before-count", "v3-stale-after-count", "v3-count-over-cap", "v3-read", "v3-write", "v3-missing", "adaptive-long", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-zero-cache-write", "reply-v2-positive-cache-write", "adaptive-stream-missing-usage", "adaptive-stream-null-usage", "adaptive-stream-total-mismatch", "adaptive-stream-unknown-counter", "adaptive-stream-invalid-cache-details", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
-		t.Run(name, func(t *testing.T) {
+	for _, name := range []string{"first", "second", "v3-clean", "v3-stale-before-count", "v3-stale-after-count", "v3-count-over-cap", "v3-read", "v3-write", "v3-missing", "adaptive-long", "adaptive-slow-count", "adaptive-expired-count", "reply-v2-long", "reply-v2-truncated", "reply-v2-oversize", "adaptive-remaining", "adaptive-small-context", "adaptive-known-overrun", "adaptive-count-exceeded", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-zero-cache-write", "reply-v2-positive-cache-write", "adaptive-stream-missing-usage", "adaptive-stream-null-usage", "adaptive-stream-total-mismatch", "adaptive-stream-unknown-counter", "adaptive-stream-invalid-cache-details", "adaptive-stream-nonstream", "adaptive-stream-tool", "adaptive-stream-incomplete", "full-envelope", "envelope-at-limit", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage", "envelope-token-overrun", "oversize-action", "profile-action-limit", "before-key", "rotated", "metadata-unavailable", "claim-denied", "revoked-after-count", "over-limit", "unknown-count", "invalid-count", "unknown-create"} {
+		check := func(t *testing.T) {
 			// Purely offline fixtures based on the public Responses usage schema:
 			// https://developers.openai.com/api/reference/resources/responses/methods/retrieve
 			rejection := map[string]string{
@@ -198,6 +199,16 @@ func testCountedCommerceAction(t *testing.T, version string) {
 							return nil, errors.New("lost count acknowledgement")
 						case "invalid-count":
 							body = `{"object":"response.input_tokens","input_tokens":24,"input_tokens":32}`
+						case "adaptive-slow-count", "adaptive-expired-count":
+							wait := 7 * time.Second
+							if name == "adaptive-expired-count" {
+								wait = 31 * time.Second
+							}
+							select {
+							case <-time.After(wait):
+							case <-req.Context().Done():
+								return nil, req.Context().Err()
+							}
 						case "adaptive-deadline-count":
 							d, ok := req.Context().Deadline()
 							require.True(t, ok)
@@ -429,9 +440,14 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Len(t, ledger.records, 2)
 				require.True(t, ledger.records[1].NotSent())
 				require.True(t, ledger.records[1].CommerceCountWithoutGeneration())
-			case "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "reply-v2-oversize", "reply-v2-truncated", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
+			case "adaptive-expired-count", "adaptive-deadline-count", "adaptive-stream-cancel", "adaptive-stream-truncated", "adaptive-stream-wrong-id", "adaptive-stream-duplicate-usage", "adaptive-stream-nonstream", "adaptive-stream-tool", "unknown-count", "invalid-count", "unknown-create", "reply-v2-oversize", "reply-v2-truncated", "oversize-envelope", "malformed-envelope", "unknown-envelope-usage":
 				require.ErrorIs(t, err, ErrOutcomeUnknown)
 				require.Equal(t, 1, countCalls)
+				if name == "adaptive-expired-count" || name == "adaptive-deadline-count" || name == "unknown-count" || name == "invalid-count" {
+					require.Contains(t, logs.String(), `"stage":"input_count"`)
+					require.NotContains(t, logs.String(), in.Prompt)
+					require.NotContains(t, logs.String(), "lost count acknowledgement")
+				}
 				if name == "unknown-create" || strings.HasPrefix(name, "reply-v2-") || strings.Contains(name, "envelope") || strings.HasPrefix(name, "adaptive-stream-") {
 					require.Equal(t, 1, createCalls)
 				} else {
@@ -489,7 +505,12 @@ func testCountedCommerceAction(t *testing.T, version string) {
 				require.Equal(t, 1, createCalls)
 			}
 			require.False(t, ledger.reserved)
-		})
+		}
+		if name == "adaptive-slow-count" || name == "adaptive-expired-count" {
+			t.Run(name, func(t *testing.T) { synctest.Test(t, check) })
+		} else {
+			t.Run(name, check)
+		}
 	}
 }
 

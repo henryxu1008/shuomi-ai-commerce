@@ -88,10 +88,19 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 	}
 	purposes, _ := choice.choicePurposes(s.EnabledPurposes(org))
 	for _, p := range purposes {
-		if generationPurpose(p) || p == ManualProductImagePurpose || p == ProductTitlePurpose && choice.hasTitleOverrides() {
+		if p == ProductTitlePurpose && choice.hasTitleOverrides() {
+			// A single pre-existing title pin only protects its own consumer.
+			for _, title := range []string{titleOptimization, aicapability.ContentTitle} {
+				if _, specified := choice.modelChoice(title); !specified {
+					result.Purposes = append(result.Purposes, title)
+				}
+			}
 			continue
 		}
-		if _, specified := choice.ModelPurposes[p]; !specified && purposeCategory(aicapability.PurposeOperation(p)) == ModelCategoryText {
+		if generationPurpose(p) || p == ManualProductImagePurpose {
+			continue
+		}
+		if _, specified := choice.modelChoice(p); !specified && purposeCategory(choiceOperation(p)) == ModelCategoryText {
 			result.Purposes = append(result.Purposes, p)
 		}
 	}

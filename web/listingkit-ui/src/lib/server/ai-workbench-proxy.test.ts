@@ -288,6 +288,20 @@ describe("AI Workbench BFF boundary", () => {
     }
   });
 
+  it("distinguishes a missing original generation from unavailable or hidden drafts", async () => {
+    const contract="ai-skill-authoring-recover-generation";
+    const proof={missing:true,generationKey:id};
+    const response=await buildWorkbenchBrowserResponse(Response.json(proof),contract);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(proof);
+    for(const malformed of [{missing:true},{missing:false,generationKey:id},{...proof,generationKey:"x"},{...proof,state:"READY"}]){
+      expect((await buildWorkbenchBrowserResponse(Response.json(malformed),contract)).ok).toBe(false);
+    }
+    expect((await buildWorkbenchBrowserResponse(Response.json(proof),"ai-skill-authoring-start")).ok).toBe(false);
+    const denied=await buildWorkbenchBrowserResponse(Response.json({code:"NOT_FOUND",...proof},{status:404}),contract);
+    expect(denied.status).toBe(404);
+    expect(await denied.json()).not.toHaveProperty("missing");
+  });
   it.each(["recover-save", "recover-generation"])("scopes skill authoring %s and rejects substituted input", async (action) => {
     const parts = ["chat", "conversations", id, "skill-authoring", id, action];
     const url = "http://localhost/api/workbench/" + parts.join("/");

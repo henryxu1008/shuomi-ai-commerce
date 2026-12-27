@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	memberstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/organization/membership"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	collectionhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection/httpapi"
@@ -54,7 +55,7 @@ func NewShopifyMediaTrialPreparation(ctx context.Context, cfg *config.Config, lo
 
 	// Verify the existing dedicated Product ACL as installed. No write port
 	// for listing execution or image generation is composed from those grants.
-	collections, err := buildProductCollectionService(ctx, productDB, deps, permissions, true, false, false, true)
+	collections, err := buildProductCollectionService(ctx, productDB, deps, permissions, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true, ImageSets: true})
 	if err != nil {
 		return nil, fmt.Errorf("build preparation Product collection: %w", err)
 	}
