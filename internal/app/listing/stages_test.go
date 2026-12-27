@@ -49,29 +49,24 @@ func TestSelectedOptimizationMustBeReviewedAndReboundBeforeUpload(t *testing.T) 
 	}
 }
 
-func TestStageFilterUsesOriginalSourceKindSKUAndBatchAcrossPages(t *testing.T) {
-	f := preparation.SourceStageFacts{Title: "T-shirt", ProductKey: "product-a", SourceKind: "own", SKUs: "SKU-SECOND-PAGE"}
-	require.True(t, matchesStageFilter(f, "review", "review", collection.Query{Keyword: "sku-second"}, "own", "batch"))
-	require.False(t, matchesStageFilter(f, "review", "review", collection.Query{Keyword: "sku-second"}, "acquisition", "batch"))
-	require.True(t, matchesStageFilter(f, "review", "review", collection.Query{Keyword: "summer batch"}, "", "Summer Batch"))
-	require.False(t, matchesStageFilter(f, "review", "uploaded", collection.Query{}, "", "batch"))
+func (f stageReviewFixture) ReadMany(context.Context, review.Scope, []string) (map[string]review.Record, error) {
+	return map[string]review.Record{f.value.ID: f.value}, f.err
 }
 
 func TestWaitingNavigationIncludesReadyFactsWithoutChangingTheirStage(t *testing.T) {
-	require.True(t, matchesStageFilter(preparation.SourceStageFacts{}, "ready", "waiting", collection.Query{}, "", "batch"))
-	require.False(t, matchesStageFilter(preparation.SourceStageFacts{}, "missing", "waiting", collection.Query{}, "", "batch"))
+	require.Equal(t, []string{"waiting", "ready"}, (preparation.StageQuery{Stage: "waiting"}).Stages())
 }
 
 func TestUploadPlanStageScopeKeepsOnlyItsFixedSelection(t *testing.T) {
 	p := preparation.UploadPlan{Count: 1, Input: preparation.UploadPlanInput{PreparationID: "prep", StoreID: "store", SourceIDs: []string{"selected"}}}
 	include, err := uploadPlanStageSelection(p, "prep", "store")
 	require.NoError(t, err)
-	require.True(t, include("selected"))
-	require.False(t, include("other"))
+	require.Contains(t, include, "selected")
+	require.NotContains(t, include, "other")
 	_, err = uploadPlanStageSelection(p, "prep", "wrong")
 	require.ErrorIs(t, err, record.ErrConflict)
 	p.Input.SourceIDs = nil
 	include, err = uploadPlanStageSelection(p, "prep", "store")
 	require.NoError(t, err)
-	require.True(t, include("whole-batch-source"))
+	require.Empty(t, include)
 }

@@ -91,6 +91,34 @@ func (r *Repository) Read(ctx context.Context, a review.Scope, id string) (revie
 	return load(r.db.WithContext(ctx), a, id, false)
 }
 
+// ReadMany uses the same owner, payload bound and full record validation as
+// Read. A missing or unreadable reference invalidates the whole result.
+func (r *Repository) ReadMany(ctx context.Context, scope review.Scope, ids []string) (map[string]review.Record, error) {
+	if len(ids) == 0 || len(ids) > 100 || !review.ValidKey(scope.Org) || !review.ValidKey(scope.Actor) || scope.Admin {
+		return nil, review.ErrInvalid
+	}
+	var rows []proposalRow
+	err := r.db.WithContext(ctx).Where("org=? AND owner=? AND id IN ?", scope.Org, scope.Actor, ids).
+		Select("org,id,owner,state,CASE WHEN octet_length(payload) <= ? THEN payload ELSE NULL END AS payload", review.MaxRecordBytes).Find(&rows).Error
+	if err != nil {
+		return nil, review.ErrUnavailable
+	}
+	out := make(map[string]review.Record, len(rows))
+	for _, row := range rows {
+		record, err := decodeProposalRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out[record.ID] = record
+	}
+	for _, id := range ids {
+		if _, ok := out[id]; !ok {
+			return nil, review.ErrNotFound
+		}
+	}
+	return out, nil
+}
+
 func readAppliedPublication(ctx context.Context, db *gorm.DB, scope review.Scope, product string, version uint64, publication string) (review.Record, error) {
 	if ctx == nil || db == nil || !review.ValidKey(scope.Org) || !review.ValidKey(scope.Actor) || !review.ValidKey(product) || version == 0 || version > 1<<63-1 || !review.ValidKey(publication) {
 		return review.Record{}, review.ErrInvalid
