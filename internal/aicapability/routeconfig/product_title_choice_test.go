@@ -169,6 +169,95 @@ func TestProductTitleOneChoiceKeepsExecutionPurposes(t *testing.T) {
 	checkList(true)
 }
 
+func TestContentInheritanceResolvesOnceForSettingsExecutionAndSpecialGrants(t *testing.T) {
+	const org = "org-a"
+	ctx := t.Context()
+	initial := sharedChoiceFixture()
+	group := PurposeSelection{Reference: initial.Text, Model: initial.Text.ID}
+	initial.Text.ID = "initial"
+	exception := PurposeSelection{Reference: ModelBindingReference{ID: "dedicated-title", Version: "v1"}, Model: "dedicated-title"}
+	initial.ModelPurposes = map[string]PurposeSelection{
+		ContentAgentDefault: group, ai.ContentDescription: exception,
+	}
+	repo := &sharedRepositoryFixture{current: Revision{ID: "rev1", Scope: Scope{OrganizationID: org, Capability: SharedModelCapability}, SchemaVersion: 1, Payload: Payload{SharedModels: &initial}}}
+	cat := &pairedTitlesFixture{}
+	s := SharedModelService{Catalog: cat, Repository: repo}
+	read := func(p string, want ModelBindingReference) {
+		t.Helper()
+		q, _, err := s.ReadModelPurpose(ctx, org, ai.PurposeOperation(p), p)
+		require.NoError(t, err, p)
+		require.Equal(t, want, q.Reference, p)
+		if p != titleOptimization {
+			ref, err := ReadEnterprisePurposeChoice(ctx, repo, cat, org, p)
+			require.NoError(t, err)
+			require.Equal(t, want, ref)
+		}
+	}
+	row := func(p string) ModelPurposeRow {
+		t.Helper()
+		view, err := s.ModelPurposes(ctx, org, p)
+		require.NoError(t, err)
+		require.Len(t, view.Rows, 1)
+		return view.Rows[0]
+	}
+	clear := func(p string) {
+		t.Helper()
+		_, err := s.ChooseModelPurpose(ctx, org, "admin", "clear-"+p, ModelPurposeInput{ExpectedRevision: repo.current.ID, Purpose: p, Clear: true}, func(context.Context) error { return nil })
+		require.NoError(t, err)
+	}
+	for _, p := range []string{titleOptimization, ai.ContentTitle, ai.ContentSellingPoints, ai.ContentSEO, ai.ContentCombined} {
+		read(p, group.Reference)
+	}
+	read(ai.ContentDescription, exception.Reference)
+	for _, p := range []string{ProductTitlePurpose, ai.ContentDescription, ai.ContentSellingPoints, ai.ContentSEO} {
+		r := row(p)
+		require.True(t, r.DefaultFromAgent)
+		require.Equal(t, group.Reference, r.Default.Reference)
+		require.True(t, r.Default.Ready)
+		require.Equal(t, p == ai.ContentDescription, r.Specified)
+		if !r.Specified {
+			require.Equal(t, r.Default, r.Current)
+		}
+	}
+	require.False(t, row(ContentAgentDefault).DefaultFromAgent)
+	require.Equal(t, initial.Text, row(ContentAgentDefault).Default.Reference)
+	affected, err := s.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Empty(t, affected.Purposes)
+	require.Zero(t, repo.commits)
+	// A split pin overrides only its own operation until both are unified.
+	initial.ModelPurposes[ai.ContentTitle] = initial.ModelPurposes[ContentAgentDefault]
+	require.True(t, row(ProductTitlePurpose).SeparateTitleSettings)
+	initial.ModelPurposes[ContentAgentDefault] = PurposeSelection{Reference: initial.Text, Model: initial.Text.ID}
+	read(ai.ContentTitle, group.Reference)
+	read(titleOptimization, initial.Text)
+	delete(initial.ModelPurposes, ai.ContentTitle)
+	initial.ModelPurposes[ContentAgentDefault] = group
+	initial.ModelPurposes[ProductTitlePurpose] = exception
+	read(ai.ContentTitle, exception.Reference)
+	read(titleOptimization, exception.Reference)
+	read(ai.ContentCombined, group.Reference)
+	cat.contentClosed = true
+	read(titleOptimization, exception.Reference)
+	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationProductContentDecision, ai.ContentTitle)
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	cat.contentClosed = false
+	clear(ProductTitlePurpose)
+	cat.contentClosed = true
+	_, _, err = s.ReadModelPurpose(ctx, org, ai.OperationProductAgentDecision, "")
+	require.ErrorIs(t, err, ErrNeedsConfiguration)
+	cat.contentClosed = false
+	read(titleOptimization, group.Reference)
+	read(ai.ContentTitle, group.Reference)
+	clear(ai.ContentDescription)
+	read(ai.ContentDescription, group.Reference)
+	clear(ContentAgentDefault)
+	require.False(t, row(ProductTitlePurpose).DefaultFromAgent)
+	read(ai.ContentTitle, initial.Text)
+	read(titleOptimization, initial.Text)
+	read(ai.ContentDescription, initial.Text)
+}
+
 func TestExistingTitleSelectionsStayIndependentUntilExplicitChange(t *testing.T) {
 	const org = "org-a"
 	const opt = string(ai.OperationProductAgentDecision)

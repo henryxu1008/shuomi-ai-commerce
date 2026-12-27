@@ -91,7 +91,7 @@ func (s *SharedModelService) TextChoices(ctx context.Context, org string) (TextC
 		if generationPurpose(p) || p == ManualProductImagePurpose || p == ProductTitlePurpose && choice.hasTitleOverrides() {
 			continue
 		}
-		if _, specified := choice.ModelPurposes[p]; !specified && purposeCategory(aicapability.PurposeOperation(p)) == ModelCategoryText {
+		if _, specified := choice.modelChoice(p); !specified && purposeCategory(choiceOperation(p)) == ModelCategoryText {
 			result.Purposes = append(result.Purposes, p)
 		}
 	}

@@ -20,19 +20,6 @@ func (s SharedModelSelection) hasTitleOverrides() bool {
 	return optimization || generation
 }
 
-func (s SharedModelSelection) modelChoice(p string) (PurposeSelection, bool) {
-	if isTitleConsumer(p) {
-		if item, ok := s.ModelPurposes[ProductTitlePurpose]; ok {
-			return item, true
-		}
-	}
-	if p == ai.ContentCombined {
-		p = ContentAgentDefault
-	}
-	item, ok := s.ModelPurposes[p]
-	return item, ok
-}
-
 // A saved title choice can still be removed after the last consumer closes.
 func (s *SharedModelService) HasModelPurposeSettings(org string, selection *SharedModelSelection) bool {
 	if selection != nil {
@@ -41,12 +28,6 @@ func (s *SharedModelService) HasModelPurposeSettings(org string, selection *Shar
 		}
 	}
 	return len(s.EnabledPurposes(org)) != 0
-}
-
-// Reading a saved reference cannot reopen a consumer removed after selection.
-func (s *SharedModelService) titleConsumerClosed(org, p string, saved SharedModelSelection) bool {
-	_, pinned := saved.ModelPurposes[ProductTitlePurpose]
-	return pinned && isTitleConsumer(p) && !slices.Contains(s.EnabledPurposes(org), p)
 }
 
 // Keep the individual consumers in the execution catalog. Narrowing a
@@ -108,7 +89,7 @@ func (s *SharedModelService) titleCandidate(ctx context.Context, org string, ref
 	return content, token, err
 }
 
-func (s *SharedModelService) titleRow(ctx context.Context, org string, selection SharedModelSelection, both bool) (ModelPurposeRow, error) {
+func (s *SharedModelService) titleRow(ctx context.Context, org string, selection SharedModelSelection, both, fullContent bool) (ModelPurposeRow, error) {
 	row := ModelPurposeRow{Purpose: ProductTitlePurpose, Category: ModelCategoryText}
 	project := func(item PurposeSelection, explicit bool) (*ModelOption, error) {
 		if item.Reference.ID == "" {
@@ -138,7 +119,12 @@ func (s *SharedModelService) titleRow(ctx context.Context, org string, selection
 		return &o, nil
 	}
 	var err error
-	row.Default, err = project(PurposeSelection{Reference: selection.Text, Model: selection.TextModel, ChannelName: selection.TextChannelName}, false)
+	parent, fromAgent := selection.inheritedText(ProductTitlePurpose)
+	row.DefaultFromAgent = fromAgent
+	row.Default, err = project(parent, fromAgent)
+	if fromAgent && row.Default != nil && !fullContent {
+		row.Default.Ready, row.Default.Reason = false, "OPEN_CONSUMER_MISSING"
+	}
 	if err != nil {
 		return row, err
 	}
