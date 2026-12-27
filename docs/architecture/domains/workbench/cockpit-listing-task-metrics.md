@@ -22,7 +22,15 @@
 - 刊登读接口由 Listing 应用拥有，沿 `workbench.supply.read`、当前 organization/actor/member、既有当前店铺商家绑定读取。Preparation/Record 提供已绑定目标及首版创建时间，现有阶段判定与 Review 的原授权读提供当前状态。验证原目标记录的组织、店铺、平台站点及商家身份仍与当前绑定一致，旧绑定不进入当前聚合，响应前按原 owner 重验绑定。聚合不返回目标或提案明细。上传成功率的后续读合同需沿 Submission 原 intent 重新校验 owner、record、store 和商家身份，读取同一 attempt 和回执。worker claim owner 仅是工作进程标识。
 - AI 业务任务读接口由 AI Workbench 拥有，沿 `workbench.task.read` 及现有任务模块的 live auth，按原 owner 筛选创建时间、可见冻结店铺范围和任务 ID，重用当前 Agent/Product Review 状态投影。已确认无权读取的行不进入计数；授权依赖失败或其他原因导致无法证明统计范围完整时，返回不可用。对已授权但状态读取失败的行单列「状态未知」。时效判断使用本次请求捕获的一个当前时间。只返回状态桶、查询范围及读取时间。
 - 接口经各自既有 BFF 模块及 expected user/org 校验。驾驶舱将同一组首页筛选分别传给两个 owner 的只读汇总接口，两个来源分别显示加载、缺权限、不完整或错误。请求缓存绑定 user、organization、筛选和相应能力，切换筛选、权限或企业时不显示旧范围结果。即使选「全部店铺」也显式传当前店铺目录中的 ID，服务端限长、限店并重新授权。不发送空范围。单个 owner 内结果使用一致的查询边界；不保证跨 owner 全局同时点，保留读取时间。
-- 服务端必须在有界请求内完成读取，不由浏览器遍历批次或任务列表。日期窗最长 30 天，每次最多 500 店，每个来源最多投影 250 条候选，店铺与权限先按请求核验并在响应前复验；超限时提示缩小范围并隐藏完整数字。权限或商家绑定在查询中失效时丢弃受影响结果，输出只有已授权范围内的数据。重复 GET 只重读现有事实，无 provider/计费/审核/上传副作用，无写事务、跨库一致性承诺、重试键或新的恢复 owner。
+- 服务端必须在有界请求内完成读取，不由浏览器遍历批次或任务列表。日期窗最长 30 天，每次最多 500 店，每个来源最多投影 250 条候选，店铺与权限先按请求核验并在响应前复验；超限时提示缩小范围并隐藏完整数字。权限或商家绑定在查询中失效时丢弃受影响结果，输出只有已授权范围内的数据。重复查询只重读现有事实，无 provider/计费/审核/上传副作用，无写事务、跨库一致性承诺、重试键或新的恢复 owner。
+
+## 多店指标的有界请求（#2489）
+
+依[指定店铺与大店群读取](../../operations-cockpit.md)的专项决定，本节替代以下三个跨店指标用 GET query 传递店铺清单的要求。三个固定路径为 `/supply-preparations/cockpit-metrics`、`/supply-preparations/submission-overview-metrics`、`/tasks/cockpit-metrics`。浏览器、BFF 与 Go 在这些路径只接受只读 POST。原平台单店及订单金额等接口仍按各自 GET 合同执行。旧的多店 GET 不保留，避免出现两套可接受的汇总范围。
+
+请求为 `application/json`，原始正文至多 24 KiB。严格对象只含 `startDate`、`endDate` 和 `storeIds`，后者为 1 至 500 个互异的规范店铺 UUID。禁止重复字段、额外字段、拼接 JSON、查询参数、压缩正文、幂等键或从客户端指定租户、身份与权限。原先 355 家店的重复参数就超过 15,999 字符，500 家的规范 JSON 正文小于 20 KiB。整组 ID 由相同的筛选生成，不省略全部选择，也不拆分请求凑总数。
+
+BFF 复用现有同源、登录、expected user/org、路由白名单、严格解码和响应筛选。Go 复用原只读权限、UTC+8 日期、店铺及商家绑定核验、响应前复核、12 秒时限与每来源 250 个候选上限。POST 只承载读取条件，无写入、确认、幂等命令、平台或模型调用。保持私有不可缓存、取消传播和各来源独立的不可用提示。任何超限或授权不确定情况下均不显示旧值或部分和。
 
 ## 准入与验证
 
@@ -36,7 +44,7 @@ Design Basis: Independent Architecture。本次增加 Listing 和 AI Workbench �
 
 Design Basis: Reuse Existing Architecture。用户批准复用现有四个平台单店原 attempt 只读投影，显示平台各自阶段和待核实操作次数；不接全平台成功率。原上传成功率的后续准入条件继续保留。
 
-Listing 的 GET /supply-preparations/submission-overview-metrics 沿相同日期与显式店铺 ID 过滤，通过本地 Store 目录判定平台/站点，调用现有 WalmartFeedMetrics、TikTokPublishMetrics、SheinPublishMetrics、TemuCreateMetrics。目录及权限在响应前重验；每个原生投影继续核验准确 intent、Target、原回执、本人 actor/member 及当前已保存商家绑定。统计链不调用在线平台授权或刷新。没有新事实、写入、状态机、持久化或恢复 owner。
+Listing 的只读 POST /supply-preparations/submission-overview-metrics 沿相同日期与显式店铺 ID 过滤，通过本地 Store 目录判定平台/站点，调用现有 WalmartFeedMetrics、TikTokPublishMetrics、SheinPublishMetrics、TemuCreateMetrics。目录及权限在响应前重验；每个原生投影继续核验准确 intent、Target、原回执、本人 actor/member 及当前已保存商家绑定。统计链不调用在线平台授权或刷新。没有新事实、写入、状态机、持久化或恢复 owner。
 
 | 行 | 已确认阶段 | 明确失败 | 未知 |
 | --- | --- | --- | --- |
