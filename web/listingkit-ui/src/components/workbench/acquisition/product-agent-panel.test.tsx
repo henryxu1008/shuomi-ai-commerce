@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {useEffect} from "react";
 import { ProductAgentPanel } from "./product-agent-panel";
 import { ProductAgentError } from "@/lib/api/product-agent";
@@ -61,6 +61,22 @@ it("drops the displayed profile immediately when the member loses start access",
     expect(fixture.request).not.toHaveBeenCalled();
   } finally { fixture.context.permissions=permissions }
 });
+it("ignores a denial from a cancelled preview after a new confirmation opens", async () => {
+  const first=Promise.withResolvers<never>();
+  fixture.preview.mockReturnValueOnce(first.promise);
+  const onAccessLost=vi.fn();
+  render(<ProductAgentPanel {...props} ownSource={{catalogVersion:"1",publicationId:"original"}} onAccessLost={onAccessLost}/>);
+  fireEvent.click(screen.getByText("生成内容建议"));
+  fireEvent.click(screen.getByText("取消"));
+  fireEvent.click(screen.getByText("生成内容建议"));
+  await screen.findByText(/text-B/);
+  await act(async()=>first.reject(new ProductAgentError("IDENTITY_CONTEXT_CHANGED",409)));
+  expect(onAccessLost).not.toHaveBeenCalled();
+  expect(screen.getByText("确认生成")).toBeEnabled();
+  expect(fixture.preview).toHaveBeenCalledTimes(2);
+  expect(fixture.request).not.toHaveBeenCalled();
+});
+
 async function lostStart(own=false){
   fixture.request.mockRejectedValue(new ProductAgentError("OUTCOME_UNKNOWN"));
   const source=own?{ownSource:{catalogVersion:"1",publicationId:"original"}}:{};

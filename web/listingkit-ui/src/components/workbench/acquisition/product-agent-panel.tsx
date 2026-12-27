@@ -124,7 +124,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     const showConfirmation=confirming && canStart && !key && (!imageTranslation || executionMode.data?.mode==="default");
     const mode=executionMode.data?.subject.id===agentId ? executionMode.data : undefined;
     const modelPreview=useProductModelPreview({
-        userId, organizationId, operationId, catalogVersion, generation, nonce:modeNonce,
+        userId, organizationId, operationId, catalogVersion, generation, nonce:modeNonce, onAccessLost,
         input:showConfirmation && mode ? {
             targetPlatform:platform, expectedModeRevision:mode.revision,
             contentSelection:content ? selection : undefined, ownSource,

@@ -1,6 +1,6 @@
-import {useEffect, useMemo, useState} from "react";
+import {useEffect, useEffectEvent, useMemo, useState} from "react";
 import {z} from "zod";
-import {previewProductAgent, type ProductModelInput} from "@/lib/api/product-agent";
+import {previewProductAgent, ProductAgentError, type ProductModelInput} from "@/lib/api/product-agent";
 import type {AgentModelPreview} from "@/lib/contracts/product-agent";
 import {agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema} from "@/lib/contracts/product-agent";
 import {useResourcePending} from "../resources/resource-pending";
@@ -23,10 +23,11 @@ export function useProductStart(userId:string, organizationId:string, operationI
 // A new opening, permission change or field change invalidates the old
 // response during render, even if the previous request has not settled.
 export function useProductModelPreview({
-  userId, organizationId, operationId, catalogVersion, generation, nonce, input,
+  userId, organizationId, operationId, catalogVersion, generation, nonce, input, onAccessLost,
 }: {
   userId:string; organizationId:string; operationId:string; catalogVersion:string;
   generation:number; nonce:number; input?:ProductModelInput;
+  onAccessLost?:(error:ProductAgentError)=>void;
 }) {
   const {targetPlatform, expectedModeRevision, contentSelection, ownSource} = input ?? {};
   const ownVersion = ownSource?.catalogVersion, publicationId = ownSource?.publicationId;
@@ -40,6 +41,9 @@ export function useProductModelPreview({
   } : null, [userId, organizationId, operationId, catalogVersion, generation, nonce,
     targetPlatform, expectedModeRevision, contentSelection, ownVersion, publicationId]);
   const [result,setResult] = useState<{request:typeof request; model:AgentModelPreview|null}>();
+  const checkAccess = useEffectEvent((source:typeof request, error:unknown) => {
+    if (request === source && error instanceof ProductAgentError && error.accessLost) onAccessLost?.(error);
+  });
   useEffect(() => {
     if (!request) return;
     const controller = new AbortController();
@@ -47,7 +51,11 @@ export function useProductModelPreview({
       if (!controller.signal.aborted) setResult({request, model});
     };
     previewProductAgent(request.operationId, request.scope, request.input, controller.signal)
-      .then(finish, () => finish(null));
+      .then(finish, error => {
+        if (controller.signal.aborted) return;
+        checkAccess(request, error);
+        finish(null);
+      });
     return () => controller.abort();
   }, [request]);
   return request && request === result?.request ? result.model : undefined;

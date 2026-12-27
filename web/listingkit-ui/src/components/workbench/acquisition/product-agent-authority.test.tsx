@@ -14,7 +14,14 @@ const context = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({useSearchParams: () => params, useRouter: () => ({})}));
 vi.mock("./product-image-set-panel", () => ({ProductImageSetPanel: () => <div>采集商品套图</div>}));
 vi.mock("@/components/providers/workbench-context-provider", () => ({useWorkbenchContext: () => context}));
-vi.mock("../agents/agent-configuration-hooks", () => ({useConfigurationRead: () => ({data: undefined})}));
+vi.mock("../agents/agent-configuration-hooks", () => ({useConfigurationRead: (_scope: unknown, path: string) => ({
+  data: params.has("agent_key") ? undefined : {subject: {id: path.split("/").at(-1)}, mode: "default", revision: "0"},
+})}));
+vi.mock("@/lib/api/agent-configuration", async original => ({
+  ...await original<typeof import("@/lib/api/agent-configuration")>(),
+  configurationRequest: async (_scope: unknown, path: string) => path.includes("/templates")
+    ? {items: [], nextCursor: ""} : {canUse: true, agent: {agentId: path}},
+}));
 
 const item = "11111111-1111-4111-8111-111111111111", key = "22222222-2222-4222-8222-222222222222";
 const params = new URLSearchParams({agent_key: key, agent_actor: "actor", agent_org: "org"});
@@ -22,6 +29,7 @@ const permissions = ["workbench.collection.read", "workbench.agent.read", "workb
   "local_agent.write", "product_sourcing.write", "workbench.knowledge.read"];
 const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
 beforeEach(() => {
+  params.set("agent_key", key);
   context.effectiveMemberId = "member";
   context.permissions = [...permissions];
 });
@@ -220,6 +228,46 @@ function product(title: string) {
     specifications: [{name: "款式", value: "采集规格"}], warnings: [], missingFacts: [],
   });
 }
+it.each([
+  [true, 403, "FORBIDDEN", true], [true, 403, "unreadable", true],
+  [true, 503, "DEPENDENCY_UNAVAILABLE", false],
+  [false, 401, "unreadable", true], [false, 409, "IDENTITY_CONTEXT_CHANGED", true],
+  [false, 409, "ORGANIZATION_CONTEXT_CHANGED", true], [false, 403, "ORGANIZATION_ACCESS_REVOKED", true],
+  [false, 403, "PERMISSION_DENIED", false],
+] as const)("rechecks the outer source on model preview, own=%s HTTP %i %s", async (own, status, code, withdraw) => {
+  params.delete("agent_key");
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {configurable: true, value(this: HTMLDialogElement) { this.open = true; }},
+    close: {configurable: true, value(this: HTMLDialogElement) { this.open = false; }},
+  });
+  const title = own ? "服务端原商品标题" : "撤权前采集原文";
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    calls.push((init?.method ?? "GET") + " " + url.split("/").pop());
+    if (url.endsWith("/source")) return source(title);
+    if (url.endsWith("/product")) return product(title);
+    if (!url.endsWith("/model-preview")) throw Error("Unexpected operation");
+    return code === "unreadable" ? new Response("", {status}) : Response.json({code}, {status});
+  }));
+  render(own ? page(true) : <AcquisitionPage operationId={item} agentEnabled/>);
+  await screen.findByText(title);
+  if (!own) fireEvent.change(await screen.findByLabelText("素材查询平台"), {target: {value: "shein"}});
+  const start = await screen.findByText(own ? "生成内容建议" : "生成标题建议");
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+  if (withdraw) {
+    await screen.findByText(own ? "重新读取商品来源" : "重新读取采集商品");
+    if (own) expectHidden();
+    else expectProductHidden();
+    expect(screen.queryByText("确认生成")).toBeNull();
+  } else {
+    await screen.findByRole("alert");
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.getByText("确认生成")).toBeDisabled();
+  }
+  expect(calls).toEqual([own ? "GET source" : "GET product", "POST model-preview"]);
+});
+
 function expectProductHidden() {
   expectHidden();
   expect(document.body.textContent).not.toMatch(/撤权前采集原文|采集规格|采集商品套图|读取当前结果/);

@@ -23,8 +23,8 @@ export class ProductAgentError extends Error {
         return this.contextLost || this.status === 403 || this.code === "FORBIDDEN" || this.code === "PERMISSION_DENIED";
     }
 }
-async function productAgentPayload(response: Response, signal: AbortSignal, fallback: string) {
-    const payload = await readBoundedStrictJSON(response, 128 * 1024, signal).catch(error => {
+async function productAgentPayload(response: Response, signal: AbortSignal, fallback: string, limit = 128 * 1024) {
+    const payload = await readBoundedStrictJSON(response, limit, signal).catch(error => {
         // A denied response can have an empty or non-JSON body.
         if (response.status === 401) throw new ProductAgentError("AUTHENTICATION_REQUIRED");
         if (response.status === 403) throw new ProductAgentError("FORBIDDEN");
@@ -61,7 +61,7 @@ export async function previewProductAgent(operationId: string, scope: Acquisitio
         },
         body: JSON.stringify(body),
     });
-    const payload = await readBoundedStrictJSON(response, 16384, signal);
+    const payload = await productAgentPayload(response, signal, "DEPENDENCY_UNAVAILABLE", 16 * 1024);
     if (response.status !== 200) throw new ProductAgentError("DEPENDENCY_UNAVAILABLE");
     return agentModelPreviewSchema.parse(payload);
 }
