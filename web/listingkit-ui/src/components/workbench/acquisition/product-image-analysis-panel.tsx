@@ -42,7 +42,10 @@ export function ProductImageAnalysisPanel(props:Props){
  const c=useWorkbenchContext(),userId=c.user?.id,organizationId=c.effectiveOrganization?.id;
  const permissions=c.permissions??[];
  if(!userId||!organizationId||c.isLoading||c.isSwitching||c.error||c.blockingError||c.selectionRequired||!permissions.includes("workbench.agent.use"))return null;
- return <ScopedAnalysis key={JSON.stringify([userId,organizationId,c.effectiveMemberId,c.roles,props,permissions])} scope={{userId,organizationId,...props}} canRun={permissions.includes("local_agent.write")}/>;
+ const scope={userId,organizationId,...props};
+ const storageKey=`product-image-analysis:${scope.userId}:${scope.organizationId}:${scope.kind}:${scope.contextId}`;
+ if(c.imageAnalysisAvailable!==true)return <UnavailableAnalysis storageKey={storageKey}/>;
+ return <ScopedAnalysis key={JSON.stringify([userId,organizationId,c.effectiveMemberId,c.roles,props,permissions])} scope={scope} storageKey={storageKey} canRun={permissions.includes("local_agent.write")}/>;
 }
 
 function readFailure(label:string,error:unknown){
@@ -53,25 +56,41 @@ function readFailure(label:string,error:unknown){
  return label+"暂不可读，不会自动执行检查。";
 }
 
-function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
- const mode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema);
- const storageKey=`product-image-analysis:${scope.userId}:${scope.organizationId}:${scope.kind}:${scope.contextId}`;
- const [receipt,setReceipt]=useState<{value:AnalysisResult;raw:string|null;history:boolean}>();
- const [error,setError]=useState("");
+function useAnalysisSlot(storageKey:string,onExternalChange?:()=>void){
  const subscribe=useCallback((notify:()=>void)=>{
   function refresh(event:StorageEvent){
    if(event.key!==null&&event.key!==storageKey)return;
-   // A different tab can resolve the same key back to its original marker.
-   // Its old preview is no longer a valid invitation to send.
-   setReceipt(previous=>previous?.history?previous:undefined);
-   setError("");
+   onExternalChange?.();
    notify();
   }
   window.addEventListener("storage",refresh);
   window.addEventListener(receiptEvent,notify);
   return()=>{window.removeEventListener("storage",refresh);window.removeEventListener(receiptEvent,notify)};
- },[storageKey]);
- const raw=useSyncExternalStore(subscribe,()=>readSlot(storageKey),()=>null);
+ },[storageKey,onExternalChange]);
+ return useSyncExternalStore(subscribe,()=>readSlot(storageKey),()=>null);
+}
+
+function UnavailableAnalysis({storageKey}:{storageKey:string}){
+ const raw=useAnalysisSlot(storageKey);
+ const pending=decode(raw);
+ return <div className="space-y-2 text-sm text-muted-foreground">
+  <p role="status">当前工作台暂不提供单图检查。</p>
+  {pending?<><p className="break-all">原请求编号：{pending.key}</p><p>恢复后请先核实原请求，避免重复提交。</p></>:
+   raw!==null&&<p role="alert">{unavailable}</p>}
+ </div>;
+}
+
+function ScopedAnalysis({scope,storageKey,canRun}:{scope:AnalysisScope;storageKey:string;canRun:boolean}){
+ const mode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema);
+ const [receipt,setReceipt]=useState<{value:AnalysisResult;raw:string|null;history:boolean}>();
+ const [error,setError]=useState("");
+ const invalidate=useCallback(()=>{
+   // A different tab can resolve the same key back to its original marker.
+   // Its old preview is no longer a valid invitation to send.
+   setReceipt(previous=>previous?.history?previous:undefined);
+   setError("");
+ },[]);
+ const raw=useAnalysisSlot(storageKey,invalidate);
  const pending=decode(raw),invalid=raw!==null&&!pending;
  const blocked=invalid||!!pending?.uncertain||!!pending?.followUp;
  const [sourceRead,setSourceRead]=useState<AnalysisSources|string>();

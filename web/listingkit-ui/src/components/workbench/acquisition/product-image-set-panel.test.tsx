@@ -2655,6 +2655,7 @@ it.each([
 ] as const)(
  "uses the product settings path for ordinary members for $kind when activation is $activation",
  async({activation,disabled,kind})=>{
+  calls.context.imageAnalysisAvailable=true;
   calls.context.permissions=["listingkit.image_agent.read","workbench.agent.use",
    ...(kind==="own_product"?["listingkit.image_agent.write","workbench.supply.manage","workbench.task.read"]:[])];
   const listingSource={...source,ContextKind:kind};

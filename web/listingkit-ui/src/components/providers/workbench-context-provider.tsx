@@ -37,6 +37,7 @@ type WorkbenchContextValue = {
   roles: string[];
   permissions: string[];
   aiWorkbenchAvailable: boolean;
+  imageAnalysisAvailable: boolean;
   aiWorkbenchGeneralComposeAvailable?: boolean;
   aiWorkbenchCommerceRouteState?: WorkbenchContext["aiWorkbenchCommerceRouteState"];
   imageDeliveryTasksAvailable: boolean;
@@ -301,6 +302,7 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       roles: effectiveOrganization?.roles ?? [],
       permissions: effectiveOrganization?.permissions ?? [],
       aiWorkbenchAvailable: currentContext?.aiWorkbenchAvailable === true,
+      imageAnalysisAvailable: currentContext?.imageAnalysisAvailable === true,
       aiWorkbenchGeneralComposeAvailable: currentContext?.aiWorkbenchGeneralComposeAvailable === true,
       aiWorkbenchCommerceRouteState: currentContext?.aiWorkbenchCommerceRouteState,
       imageDeliveryTasksAvailable: currentContext?.imageDeliveryTasksAvailable === true,

@@ -2,7 +2,7 @@ import {createHash,webcrypto} from "node:crypto";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {ProductImageAnalysisPanel} from "./product-image-analysis-panel";
-const context=vi.hoisted(()=>({user:{id:"actor"},effectiveOrganization:{id:"B"},permissions:["workbench.agent.use","local_agent.write"] as string[]|undefined}));
+const context=vi.hoisted(()=>({imageAnalysisAvailable:true as boolean|undefined,user:{id:"actor"},effectiveOrganization:{id:"B"},permissions:["workbench.agent.use","local_agent.write"] as string[]|undefined}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>context}));
 vi.mock("../agents/agent-configuration-hooks",()=>({useConfigurationRead:()=>({data:{mode:"review",revision:"0"}})}));
 const id="11111111-1111-4111-8111-111111111111",key="22222222-2222-4222-8222-222222222222",hash="a".repeat(64),base=`/api/workbench/sourcing/1688/acquisitions/${id}/images/analysis`;
@@ -24,6 +24,7 @@ function installLocks(wait?:Promise<void>){
 }
 beforeEach(()=>{
  installLocks();
+ context.imageAnalysisAvailable=true;
  vi.stubGlobal("crypto",webcrypto);
  vi.stubGlobal("URL",class extends URL {
   static createObjectURL(){return "blob:analysis-preview"}
@@ -37,6 +38,57 @@ const clicks=(suffix:string)=>fetch.mock.calls.filter(([url])=>String(url).endsW
 const prepare=()=>screen.getByRole("button",{name:"核对所选图片"});
 const verify=()=>screen.getByRole("button",{name:"核实原请求"});
 const send=()=>screen.getByRole("button",{name:"发送所选图片并检查"});
+it.each([false,undefined])("keeps the scoped supply receipt without reading unmounted routes (available: %s)",available=>{
+ context.imageAnalysisAvailable=available;
+ const supplySlot="product-image-analysis:actor:B:supply:"+id;
+ const marker=JSON.stringify({key,uncertain:true,followUp:"confirm"});
+ localStorage.setItem(supplySlot,marker);
+ localStorage.setItem(supplySlot.replace(":B:",":A:"),JSON.stringify({key:id,uncertain:true}));
+ const panel=<ProductImageAnalysisPanel kind="supply" contextId={id}/>;
+ const view=render(panel);
+ expect(fetch).not.toHaveBeenCalled();
+ expect(screen.getByText(/暂不提供单图检查/)).toBeVisible();
+ expect(screen.getByText("原请求编号："+key)).toBeVisible();
+ expect(screen.queryByText(new RegExp(id))).toBeNull();
+ expect(screen.queryByRole("button")).toBeNull();
+ expect(localStorage.getItem(supplySlot)).toBe(marker);
+ context.permissions=[];
+ view.rerender(<ProductImageAnalysisPanel kind="supply" contextId={id}/>);
+ expect(view.container).toBeEmptyDOMElement();
+ expect(localStorage.getItem(supplySlot)).toBe(marker);
+});
+
+it("tracks storage changes without exposing malformed data or replaying a request on recovery",async()=>{
+ context.imageAnalysisAvailable=false;
+ localStorage.setItem(slot,"bad-raw-value");
+ const view=render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ expect(screen.getByRole("alert")).toHaveTextContent(/浏览器存储/);
+ expect(screen.queryByText(/bad-raw-value/)).toBeNull();
+ expect(localStorage.getItem(slot)).toBe("bad-raw-value");
+ const marker=JSON.stringify({key,uncertain:true,followUp:"read"});
+ localStorage.setItem(slot,marker);
+ fireEvent(window,new StorageEvent("storage",{key:slot}));
+ expect(screen.getByText("原请求编号："+key)).toBeVisible();
+ expect(fetch).not.toHaveBeenCalled();
+ context.imageAnalysisAvailable=true;
+ view.rerender(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ expect(await screen.findByText(/暂无已开始的检查/)).toBeVisible();
+ expect(fetch.mock.calls.map(([url])=>url)).toEqual([base,base+"/runs"]);
+ expect(verify()).toBeEnabled();
+ expect(localStorage.getItem(slot)).toBe(marker);
+});
+
+it("retains history for a read-only member when no model is ready",async()=>{
+ context.permissions=["workbench.agent.use"];
+ fetch.mockResolvedValueOnce(Response.json({contextKind:"acquisition",contextId:id,productKey:"p",catalogVersion:"1",publicationId:"pub",
+  ready:false,reason:"MODEL_NOT_READY",inventoryStatus:"NOT_READY",inventoryDigest:"",choices:[]}));
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ expect(await screen.findByText(/图片分析模型还需检查配置/)).toBeVisible();
+ expect(await screen.findByText(/暂无已开始的检查/)).toBeVisible();
+ expect(prepare()).toBeDisabled();
+ expect(fetch.mock.calls.map(([url])=>url)).toEqual([base,base+"/runs"]);
+});
+
 it.each(["sources","recent"])("retries only the failed supply %s read without losing the original confirmation",async failed=>{
  const supplyBase=`/api/workbench/supply-preparations/sources/${id}/images/analysis`;
  const marker=JSON.stringify({key,uncertain:true,followUp:"confirm"});
@@ -152,12 +204,13 @@ it("keeps a reported unknown pinned if a later read only finds preparation",asyn
  expect(pending().key).toBe(original);
  expect(clicks("/confirm")).toHaveLength(1);
 });
-it("does not carry a delayed confirmation across a permission change",async()=>{
+it.each(["permission","availability"])("does not carry a delayed confirmation across a %s change",async change=>{
  const view=await prepareImage();
  const wait=Promise.withResolvers<void>();
  installLocks(wait.promise);
  fireEvent.click(send());
- context.permissions=["workbench.agent.use"];
+ if(change==="permission")context.permissions=["workbench.agent.use"];
+ else context.imageAnalysisAvailable=false;
  view.rerender(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
  await act(async()=>wait.resolve());
  expect(clicks("/confirm")).toHaveLength(0);

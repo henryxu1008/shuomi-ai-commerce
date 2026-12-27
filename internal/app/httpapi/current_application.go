@@ -1955,6 +1955,10 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 	if supplied.shopifyPairingTrial {
 		return buildCurrentApplicationHTTPServer(shopifyPairingTrialRoutes(bundle.routes), *workbench.authDependencies), nil
 	}
+	// The restricted trial route sets above do not mount single-image analysis.
+	if workbench.handler != nil {
+		workbench.handler.SetImageAnalysisAvailable(routeFeatures.ImageAnalysis)
+	}
 	server := buildCurrentApplicationHTTPServer(bundle.routes, *workbench.authDependencies)
 	if storeCapabilities.ShopifyStartedInstallation {
 		expiry, ok := storeCatalogModule.(interface{ ExpireStartedShopifyInstallations(context.Context) error })

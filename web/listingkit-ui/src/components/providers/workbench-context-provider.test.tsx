@@ -46,6 +46,7 @@ function ContextProbe() {
       <p>organization:{context.effectiveOrganization?.name ?? "none"}</p>
       <p>roles:{context.roles.join(",") || "none"}</p>
       <p>enterprise-funding:{String(context.effectiveOrganization?.capabilities?.storeServiceEnterpriseFunding === true)}</p>
+      <p>analysis:{String(context.imageAnalysisAvailable)}</p>
       <p>selection:{String(context.selectionRequired)}</p>
       <p>switching:{String(context.isSwitching)}</p>
       <button onClick={() => context.switchOrganization("org-b")}>switch</button>
@@ -109,6 +110,17 @@ function createQueryClient() {
 }
 
 describe("WorkbenchContextProvider", () => {
+  it("drops single-image availability when the next organization has no such flag", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ ...ORG_A_CONTEXT, imageAnalysisAvailable: true }))
+      .mockResolvedValueOnce(Response.json(ORG_B_CONTEXT)));
+    renderProvider();
+    expect(await screen.findByText("analysis:true")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "switch" }));
+    expect(await screen.findByText("organization:星海贸易")).toBeVisible();
+    expect(screen.getByText("analysis:false")).toBeVisible();
+  });
+
   it.each(["same", "organization", "role", "user", "new key"])("reconciles the persisted template scope on first load: %s", async change => {
     vi.stubGlobal("crypto", webcrypto);
     const permissions = ["workbench.agent.configure"];
