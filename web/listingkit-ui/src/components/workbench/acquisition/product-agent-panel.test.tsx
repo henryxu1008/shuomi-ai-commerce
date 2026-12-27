@@ -44,6 +44,7 @@ it("holds the command until the execution model is readable and never reuses a c
   expect(fixture.request).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("重新读取模型"));
   expect(await screen.findByText(/text-B/)).toBeInTheDocument();
+  expect(screen.getByText("素材查询平台 · SHEIN")).toBeVisible();
   expect(screen.getByText("确认生成")).toBeEnabled();
   expect(fixture.request).not.toHaveBeenCalled();
 });
@@ -70,6 +71,7 @@ it("ignores a denial from a cancelled preview after a new confirmation opens", a
   fireEvent.click(screen.getByText("取消"));
   fireEvent.click(screen.getByText("生成内容建议"));
   await screen.findByText(/text-B/);
+  expect(screen.getByText("素材查询平台 · 标准商品（不指定平台）")).toBeVisible();
   await act(async()=>first.reject(new ProductAgentError("IDENTITY_CONTEXT_CHANGED",409)));
   expect(onAccessLost).not.toHaveBeenCalled();
   expect(screen.getByText("确认生成")).toBeEnabled();
