@@ -2,6 +2,11 @@ import {z} from "zod";
 import {documentedProviderServices} from "./provider-services";
 import {aiPointUnit} from "./ai-points";
 export const routeFact=z.string().min(1).max(128).regex(/^[^\s\x00-\x1f\x7f]+$/);
+export const executionModelSchema=z.strictObject({
+  modelId: routeFact,
+  billingMode: z.enum(["platform_points","usage_only"]),
+});
+export type ExecutionModel=z.infer<typeof executionModelSchema>;
 export const automaticFXStatus=z.strictObject({state:z.string().max(64),checkedAt:z.iso.datetime({offset:true}),stopRequested:z.boolean()});
 
 const modelCategory=z.enum(["text","image-generation","multimodal"]);
@@ -18,7 +23,7 @@ export const openAIImageTokensVersion="openai-image-low-tokens-v1";
 export function isPresetImagePrice(version?:string){
  return version==="preset-image-items-v1"||version==="preset-image-tokens-v1";
 }
-const modelOptionFields=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:z.enum(["platform_points","usage_only"]).optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),plainChatReady:z.boolean().optional(),configurationOnly:z.literal(true).optional(),reason:routeFact.optional(),price:officialPrice.optional()});
+const modelOptionFields=z.strictObject({category:modelCategory,reference:modelReference,source:z.enum(["platform","enterprise"]).optional(),billingMode:executionModelSchema.shape.billingMode.optional(),quote:routeFact.optional(),channel:routeFact,channelName:z.string().min(1).max(520).optional(),model:routeFact,ready:z.boolean(),plainChatReady:z.boolean().optional(),configurationOnly:z.literal(true).optional(),reason:routeFact.optional(),price:officialPrice.optional()});
 // Generation choices pin the registered model. The token tariff also freezes
 // the exact provider snapshot, which can differ from that registered alias.
 function matchesOptionPrice(option:z.infer<typeof modelOptionFields>){

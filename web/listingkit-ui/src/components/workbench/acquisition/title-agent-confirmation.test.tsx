@@ -7,7 +7,7 @@ vi.mock("@/lib/api/skill",()=>({skillRequest:vi.fn(),skillError:()=>"技能不�
 const fixture=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock("@/lib/api/knowledge",async original=>({...await original<typeof import("@/lib/api/knowledge")>(),knowledgeRequest:fixture.request}));
 const base="11111111-1111-4111-8111-111111111111",revision="22222222-2222-4222-8222-222222222222";
-const props={scope:{userId:"actor",organizationId:"B"},organization:"企业 B",platform:"shein",knowledgeAvailable:true,onConfirm:vi.fn(),onCancel:vi.fn()};
+const props={modelPreview:{modelId:"text",billingMode:"usage_only" as const,digest:"d".repeat(64)},onRetryModel:vi.fn(),scope:{userId:"actor",organizationId:"B"},organization:"企业 B",platform:"shein",knowledgeAvailable:true,onConfirm:vi.fn(),onCancel:vi.fn()};
 const executionMode={subject:{kind:"registered_agent" as const,id:"product.title.agent"},definition:{id:"product.title.agent",version:"v1.0.0"},mode:"default" as const,revision:"0",policyVersion:"agent-execution-policy-v1" as const,canConfigure:false,updatedAt:"2026-10-12T00:00:00Z",updatedBy:""};
 beforeEach(()=>{vi.clearAllMocks();fixture.request.mockReset();Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}})});
 afterEach(cleanup);
