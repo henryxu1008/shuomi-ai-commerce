@@ -1028,7 +1028,8 @@ it("pins the content agent model even when equal to the default, then restores t
   const options=url.endsWith("/options/"+purpose);
   const currentDefault=revision==="r1"?a:b;
   const row={purpose,category:"text",current:pinned?a:currentDefault,default:currentDefault,specified:pinned};
-  return Response.json({organizationId:scope.organizationId,view:{revision,rows:options?[row]:[row,{...row,purpose:"product.content.title",specified:false,current:currentDefault}],options:options?[a,b]:[]}});
+  const child={...row,purpose:"product.content.title",specified:false,defaultFromAgent:pinned||undefined,default:row.current};
+  return Response.json({organizationId:scope.organizationId,view:{revision,rows:options?[row]:[row,child],options:options?[a,b]:[]}});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} onSaved={async()=>{}}/></QueryClientProvider>);
@@ -1037,6 +1038,7 @@ it("pins the content agent model even when equal to the default, then restores t
  await user.click(await dialog.findByRole("radio",{name:/^渠道甲/}));
  await user.click(dialog.getByRole("button",{name:"保存选择"}));
  expect(await screen.findByText("单独指定")).toBeVisible();
+ expect(screen.getByText("跟随智能体默认")).toBeVisible();
  const reset=await open();
  await user.click(await reset.findByRole("radio",{name:/跟随企业设置.*渠道乙/}));
  await user.click(reset.getByRole("button",{name:"保存选择"}));
@@ -1357,7 +1359,7 @@ it("filters and searches the dedicated purpose workspace without changing config
   return Response.json({
   organizationId:scope.organizationId,view:{revision:"r1",rows:[
    {purpose:"product.content.default",category:"text",current:a,default:b,specified:true},
-   {purpose:"product.content.title",category:"text",current:b,default:b,specified:false},
+   {purpose:"product.content.title",category:"text",current:a,default:a,defaultFromAgent:true,specified:false},
   ],options:[]},
  });});
  vi.stubGlobal("fetch",fetch);
@@ -1365,8 +1367,9 @@ it("filters and searches the dedicated purpose workspace without changing config
  const combined=await screen.findByRole("button",{name:/^设置商品内容智能体/});
  expect(combined).toBeVisible();
  expect(screen.queryByRole("button",{name:/设置组合生成商品文案/})).toBeNull();
- expect(screen.getByText(/同时生成多项商品文案.*两类及以上/)).toBeVisible();
- expect(screen.getByText(/单独生成一类.*多条卖点/)).toBeVisible();
+ expect(screen.getByText(/多类文案.*单项未指定/)).toBeVisible();
+ expect(screen.getByRole("button",{name:"设置生成商品标题"})).toHaveTextContent("跟随智能体默认");
+ expect(screen.getByRole("button",{name:"跟随默认 1"})).toBeVisible();
  await user.click(screen.getByRole("button",{name:/^单独指定 1$/}));
  expect(screen.getByRole("button",{name:/^单独指定 1$/})).toHaveAttribute("aria-pressed","true");
  expect(combined).toBeVisible();
@@ -1420,16 +1423,17 @@ it.each(["pin","restore"])("keeps the previous title settings until a single exp
     revision:"r2",purpose,reference:action==="pin"?next.reference:null});
   }
   const row={purpose,category:"text",default:a,...(writes.length?{specified:action==="pin",current:action==="pin"?next:a}:
-   {specified:true,separateTitleSettings:true})};
+   {specified:true,separateTitleSettings:{optimization:{specified:true,current:next},generation:{specified:false,current:a}}})};
   return Response.json({organizationId:scope.organizationId,view:{revision:writes.length?"r2":"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[next]:[]}});
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
  const title=within(await screen.findByRole("region",{name:"商品标题"}));
  expect(title.getByRole("button",{name:"设置商品标题"})).toHaveTextContent("分别设置");
- expect(title.getByText(/保留原设置/)).toBeVisible();
+ expect(title.getByText(/商品标题优化 · 单独指定 · title-text/)).toHaveTextContent("企业向服务商付费");
+ expect(title.getByText(/生成商品标题 · 跟随企业设置 · gpt-5.4-mini/)).toBeVisible();
  expect(title.queryByText(/尚未设置|已失效/)).toBeNull();
- for(const term of ["商品标题优化","生成商品标题"]){
+ for(const term of ["title-text","商品标题优化","生成商品标题"]){
   const search=screen.getByRole("searchbox",{name:"搜索业务用途或模型"});
   await user.clear(search);await user.type(search,term);
   expect(screen.getByRole("button",{name:"设置商品标题"})).toBeVisible();
@@ -1437,6 +1441,7 @@ it.each(["pin","restore"])("keeps the previous title settings until a single exp
  await user.click(screen.getByRole("button",{name:"设置商品标题"}));
  const dialog=within(screen.getByRole("dialog",{name:"商品标题 · 选择模型"}));
  expect(await dialog.findByText(/原有.*分别生效/)).toBeVisible();
+ expect(dialog.getByText(/生成商品标题 · 跟随企业设置 · gpt-5.4-mini/)).toBeVisible();
  expect(dialog.getByText(/跟随商品内容智能体/)).toBeVisible();
  expect(dialog.queryByText(/已失效/)).toBeNull();
  expect(dialog.getByRole("button",{name:"确认选择"})).toBeDisabled();
@@ -1464,17 +1469,41 @@ it("shows the single optimization purpose's eligibility alongside an unrelated c
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
- const button=await screen.findByRole("button",{name:"设置商品处理"});
+ const button=await screen.findByRole("button",{name:"设置商品标题优化"});
  expect(button).toHaveTextContent(/跟随/);
  expect(screen.getByText(/无法在当前费用上限内使用/)).toBeVisible();
  expect(screen.getByRole("button",{name:"设置生成商品描述"})).toBeVisible();
  expect(screen.queryByRole("button",{name:"设置商品标题"})).toBeNull();
  await user.click(button);
- const dialog=within(screen.getByRole("dialog",{name:"商品处理 · 选择模型"}));
+ const dialog=within(screen.getByRole("dialog",{name:"商品标题优化 · 选择模型"}));
  expect(await dialog.findByRole("radio",{name:/跟随企业设置/})).toBeChecked();
  expect(dialog.getByText(/无法在当前费用上限内使用/)).toBeVisible();
  expect(dialog.getByRole("radio",{name:/渠道乙/})).toBeEnabled();
  expect(dialog.getByRole("button",{name:"确认选择"})).toBeDisabled();
+ client.clear();
+});
+
+it("restores the parent model and payer without posting a copied reference",async()=>{
+ const client=prepare(),user=userEvent.setup(),purpose="product.content.description";
+ const owner={...b,source:"enterprise",model:"company-text",billingMode:"usage_only"};
+ let clear=false;
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init:RequestInit={})=>{
+  if(init.method==="POST"){
+   expect(JSON.parse(String(init.body))).toEqual({purpose,expectedMemberId:"member",expectedRevision:"r1",reference:null,clear:true});
+   clear=true;
+   return Response.json({organizationId:scope.organizationId,actorId:scope.userId,requestKey:new Headers(init.headers).get("Idempotency-Key"),revision:"r2",purpose,reference:null});
+  }
+  const row={purpose,category:"text",current:clear?owner:a,default:owner,defaultFromAgent:true,specified:!clear};
+  return Response.json({organizationId:scope.organizationId,view:{revision:clear?"r2":"r1",rows:[row],options:url.includes("/options/")?[a,owner]:[]}});
+ }));
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:"恢复跟随 · 生成商品描述"}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/跟随智能体默认.*company-text.*企业向服务商付费/})).toBeChecked();
+ expect(dialog.getByText(/保存后将跟随智能体默认.*company-text/)).toBeVisible();
+ await user.click(dialog.getByRole("button",{name:"恢复跟随智能体默认"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"设置生成商品描述"})).toHaveTextContent("跟随智能体默认"));
+ expect(clear).toBe(true);
  client.clear();
 });
 

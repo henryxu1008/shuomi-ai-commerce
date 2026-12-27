@@ -14,7 +14,7 @@ it("explains which model setting applies as the selected content categories chan
   const toggle = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name }));
   expect(screen.queryByText(/企业文本模型/)).toBeNull();
   toggle("标题");
-  expect(screen.getByText(/仅生成标题.*单项.*未指定.*企业文本模型/)).toBeTruthy();
+  expect(screen.getByText(/仅生成标题.*单项.*商品内容智能体.*企业文本模型/)).toBeTruthy();
   toggle("描述");
   expect(screen.getByText(/2 类.*商品内容智能体.*未指定.*企业文本模型/)).toBeTruthy();
   expect(screen.queryByText(/仅生成标题/)).toBeNull();
