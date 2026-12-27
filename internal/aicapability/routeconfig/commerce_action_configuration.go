@@ -44,12 +44,18 @@ func CommerceActionReference(org, conn, model, version, credentialRef, snapshot 
 }
 
 func CommerceActionConnection(ref ModelBindingReference) string {
+	conn, _ := CommerceActionRegistration(ref)
+	return conn
+}
+
+// CommerceActionRegistration identifies a candidate, never proof of its current eligibility.
+func CommerceActionRegistration(ref ModelBindingReference) (string, string) {
 	tail, ok := strings.CutPrefix(ref.Version, "commerce-v1-")
 	conn, version, found := strings.Cut(tail, ".")
 	if !ok || !found || !credential.IsRegisteredConnection(conn) || !ValidFact(version, 79) || !ai.IsScopedCommandID("um-commerce-", ref.ID) {
-		return ""
+		return "", ""
 	}
-	return conn
+	return conn, version
 }
 
 type commerceActionConfigurationCatalog interface {

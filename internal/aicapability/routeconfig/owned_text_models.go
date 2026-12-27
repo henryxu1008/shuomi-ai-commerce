@@ -16,12 +16,18 @@ func OwnedTextReference(org, conn, model, version, proof string) ModelBindingRef
 	return ModelBindingReference{ID: ai.ScopedCommandID("um-", "owned-text-v1", org, conn, model+"\x00"+version+"\x00"+proof), Version: "owned-v1-" + conn + "." + version}
 }
 func OwnedTextConnection(ref ModelBindingReference) string {
+	conn, _ := OwnedTextRegistration(ref)
+	return conn
+}
+
+// OwnedTextRegistration identifies a candidate, never proof of its current eligibility.
+func OwnedTextRegistration(ref ModelBindingReference) (string, string) {
 	conn, ok := strings.CutPrefix(ref.Version, "owned-v1-")
 	conn, version, hasVersion := strings.Cut(conn, ".")
 	if !ok || !hasVersion || !ValidFact(version, 79) || !IsManagedBindingID(ref.ID) || !credential.IsRegisteredConnection(conn) {
-		return ""
+		return "", ""
 	}
-	return conn
+	return conn, version
 }
 
 const ownedDraftPrefix = "ai.models.enterprise-text-drafts."

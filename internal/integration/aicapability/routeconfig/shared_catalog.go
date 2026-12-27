@@ -182,11 +182,11 @@ func (c *SharedCatalog) qualifyModel(ctx context.Context, org string, category d
 	}
 	defs := []Definition{}
 	scopes := c.Catalog.sharedScopes(org)
-	if conn := d.OwnedTextConnection(ref); conn != "" {
+	if conn, version := d.OwnedTextRegistration(ref); conn != "" {
 		if category != d.ModelCategoryText {
 			return q, d.ErrInvalid
 		}
-		r, err := c.Platform.ownedDefinitions(ctx, org, conn, ref, explicit)
+		r, err := c.Platform.ownedDefinitions(ctx, org, conn, version, ref, explicit)
 		if err != nil {
 			return q, err
 		}
