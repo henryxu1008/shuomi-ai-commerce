@@ -441,18 +441,24 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 								require.False(t, profile.AllowsOrdinaryHistory(single, id, cmd.ConversationID))
 								// A lost middle turn must stop reconstruction of the frozen input.
 								// It must never bridge to the earlier valid pair.
-								for name, change := range map[string]string{
-									"other member":      "member_id='different-member'",
-									"damaged receipt":   "terminal_digest=repeat('f',64)",
-									"different account": `planner_model_profile=jsonb_set(planner_model_profile,'{profile,credentialOwner}','"other-owner"')`,
+								for name, change := range map[string]struct {
+									sql string
+									id  string
+								}{
+									"other member":                       {"UPDATE ai_workbench.commands SET member_id='different-member' WHERE user_message_id=?", h[2].ID},
+									"damaged receipt":                    {"UPDATE ai_workbench.commands SET terminal_digest=repeat('f',64) WHERE user_message_id=?", h[2].ID},
+									"different account":                  {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,credentialOwner}','"other-owner"',false) WHERE user_message_id=?`, h[2].ID},
+									"same enterprise rotated credential": {`UPDATE ai_workbench.commands SET planner_model_profile=jsonb_set(planner_model_profile,'{profile,model,CredentialVersion}','"another-version"',false) WHERE user_message_id=?`, h[2].ID},
+									"first reply still missing when current question arrived": {"UPDATE ai_workbench.messages SET sequence=sequence+100 WHERE id=?", h[1].ID},
 								} {
 									t.Run(name, func(t *testing.T) {
 										tx := f.owner.Begin()
 										require.NoError(t, tx.Error)
 										defer tx.Rollback()
-										res := tx.Exec("UPDATE ai_workbench.commands SET "+change+" WHERE user_message_id=?", h[2].ID)
+										res := tx.Exec(change.sql, change.id)
 										require.NoError(t, res.Error)
 										require.EqualValues(t, 1, res.RowsAffected)
+
 										reader, e := workstore.New(tx)
 										require.NoError(t, e)
 										candidate, _, e := reader.HistoryForCommand(ctx, scope, key)
