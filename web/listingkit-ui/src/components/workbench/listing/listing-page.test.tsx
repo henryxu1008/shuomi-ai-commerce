@@ -87,6 +87,25 @@ it.each([["missing","待补全"],["uploaded","已上传"]] as const)("keeps plat
   ...(stage==="missing"?{mode:"platform"}:{}),
  });
 });
+it.each(["source","stage"])("drops a revoked %s choice even when the batch finishes loading later",async route=>{
+ const row={id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version:"1"}};
+ state.sources.mockResolvedValue({items:[{id:source}],total:1});
+ state.detail.mockResolvedValue({source:row,product:{title:"原权限商品"},images:[]});
+ state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting",summary:{title:"原权限商品",source:row}}],total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue({sourceId:source,storeId:store});
+ render(<ListingPage initialPreparation={prep} initialStore={route==="stage"?store:undefined}/>);
+ await userEvent.click(await screen.findByLabelText("选择 原权限商品"));
+ let finish!:()=>void;
+ state.preparation.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({id:prep,name:"重新读取的批次",count:1,revision:1})}));
+ (route==="stage"?state.stages:state.detail).mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ await act(async()=>finish());
+ expect(screen.queryByText(/原权限商品/)).toBeNull();
+ expect(screen.getByText("当前权限不足。")).toBeVisible();
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ expect(await screen.findByLabelText("选择 原权限商品")).not.toBeChecked();
+ expect(state.write).not.toHaveBeenCalled();
+});
 it.each(["same","changed","missing"])("rechecks the original selection when the first store is chosen (%s)",async scenario=>{
  const detail = (version:string)=>({source:{id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version}},product:{title:"选中的商品"},images:[]});
  state.sources.mockResolvedValue({items:[{id:source}],total:1});
