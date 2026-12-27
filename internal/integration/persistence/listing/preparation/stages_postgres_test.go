@@ -321,6 +321,75 @@ func testStageReviewPages(t *testing.T, ctx context.Context, db *gorm.DB, scope 
 	require.EqualValues(t, 1, p.Counts["missing"])
 	require.EqualValues(t, 1, p.Counts["waiting"])
 
+	// An independent writer commits between the first and second hundred.
+	// The page must describe the original snapshot, never a mixture.
+	between := func(t *testing.T, keyword string, mutate func() error) {
+		t.Helper()
+		changed := false
+		var writeErr error
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:after_reading_first_proposals", func(tx *gorm.DB) {
+			if !changed && tx.Statement.Table == "product_title_proposals" {
+				changed = true
+				writeErr = mutate()
+			}
+		}))
+		defer func() { require.NoError(t, db.Callback().Query().Remove("test:after_reading_first_proposals")) }()
+		stage := "review"
+		if keyword != "" {
+			stage = "all"
+		}
+		page, e := app.Stages(ctx, prep, store, stage, collection.Query{Limit: 100, After: ids[115], Keyword: keyword}, "")
+		require.True(t, changed)
+		require.NoError(t, writeErr)
+		require.NoError(t, e)
+		if keyword != "" {
+			require.EqualValues(t, 1, page.Total)
+			require.Len(t, page.Items, 1)
+			require.Equal(t, ids[119], page.Items[0].SourceID)
+			return
+		}
+		require.EqualValues(t, 63, page.Total)
+		require.Len(t, page.Items, 5)
+		for i, j := range []int{116, 119, 120, 121, 124} {
+			require.Equal(t, ids[j], page.Items[i].SourceID)
+		}
+	}
+	t.Run("swap review candidates without changing their count", func(t *testing.T) {
+		defer func() {
+			require.NoError(t, db.Exec(`UPDATE listing_preparation_operation_items SET
+			status=CASE WHEN source_id=? THEN 'review' ELSE 'running' END,result_reference=CASE WHEN source_id=? THEN ? ELSE '' END
+			WHERE operation_id=? AND source_id IN ?`, ids[119], ids[119], last.ID, op, ids[119:121]).Error)
+		}()
+		between(t, products[119], func() error {
+			v := last
+			v.ID = uuid.NewString()
+			v.Input.ProductKey = products[120]
+			raw, e := json.Marshal(v)
+			if e != nil {
+				return e
+			}
+			return db.Transaction(func(tx *gorm.DB) error {
+				if e := tx.Exec("INSERT INTO product_title_proposals(org,id,owner,state,payload) VALUES(?,?,?,?,?)", v.Org, v.ID, v.Owner, v.State, raw).Error; e != nil {
+					return e
+				}
+				return tx.Exec(`UPDATE listing_preparation_operation_items SET
+					status=CASE WHEN source_id=? THEN 'failed' ELSE 'review' END,
+					result_reference=CASE WHEN source_id=? THEN ? ELSE '' END
+					WHERE operation_id=? AND source_id IN ?`, ids[119], ids[120], v.ID, op, ids[119:121]).Error
+			})
+		})
+	})
+	t.Run("two owner decisions committed together", func(t *testing.T) {
+		change := func(state string) error {
+			return db.Exec(`UPDATE product_title_proposals SET state=?,payload=convert_to(jsonb_set(convert_from(payload,'UTF8')::jsonb,'{State}',to_jsonb(?::text))::text,'UTF8')
+				WHERE id IN (SELECT result_reference FROM listing_preparation_operation_items WHERE operation_id=? AND source_id IN ?)`,
+				state, state, op, []string{ids[3], ids[119]}).Error
+		}
+		defer func() { require.NoError(t, change("accepted")) }()
+		between(t, "", func() error { return change("rejected") })
+		require.EqualValues(t, 61, read("review", "", 20).Total)
+	})
+
 	// No page or counts if even an off-page decision has the wrong original version or owner.
 	last.Input.BaseVersion = 2
 	raw, err := json.Marshal(last)
