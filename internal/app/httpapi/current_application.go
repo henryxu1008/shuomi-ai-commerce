@@ -260,6 +260,13 @@ type currentApplicationOptions struct {
 	projectCenters               int
 }
 
+func (o currentApplicationOptions) listingRouteOptions() listinghttp.ListingRouteOptions {
+	return listinghttp.ListingRouteOptions{
+		ShopifyChannel:    o.listing != nil && o.listing.ShopifyChannelWindow != nil,
+		ShopifyMediaTrial: o.shopifyMediaTrial,
+	}
+}
+
 func (o currentApplicationOptions) listingRouteFeatures() (full, trial bool) {
 	return o.listings > 0, o.privateDraftTrials > 0
 }
@@ -1465,7 +1472,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		chatConfig := *supplied.aiWorkbench
 		chatConfig.resolver, chatConfig.authorizer = workbench.authDependencies.organizationResolver, authorizer
 		chatConfig.ScheduleSourceDB = supplied.productAcquisitionDB
-		chatConfig.listingReferences = supplied.listing != nil && supplied.listing.ShopifyChannelWindow != nil
+		chatConfig.listingReferences = supplied.listingRouteOptions().ShopifyChannel
 		if chatConfig.StoreRouteChoiceRuntime != nil {
 			chatConfig.storeRouteChoiceAccountingDB = supplied.commercialOwnerDB
 		}
@@ -1877,6 +1884,7 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		DataServices:         supplied.dataServices != nil,
 		Ecoservices:          supplied.ecoservices != nil,
 		SupplyChain:          fullListing,
+		Listing:              supplied.listingRouteOptions(),
 		SourceMaterials:      supplied.sourceMaterials > 0,
 		AcquisitionPlans:     supplied.acquisitionPlans > 0,
 		CompletionDrafts:     supplied.listingCompletionDrafts > 0,
@@ -1930,7 +1938,6 @@ func buildCurrentApplication(ctx context.Context, sourceAccountDB *gorm.DB, cfg 
 		AmazonStoreAuthorization:  supplied.amazonStoreAuthorization != nil,
 		ResearchPaginationFixture: supplied.researchFixture != nil && supplied.researchFixture.PaginationEnabled,
 	}
-	routeFeatures.ShopifyMediaTrial = supplied.shopifyMediaTrial
 	if err := validateCurrentApplicationRoutesInternal(bundle.routes, factories.buildAccountAudit != nil, factories.buildAcquisition != nil, cfg.Referrals.Enabled, factories.buildMembership != nil, includeAccountProfile, includeAccountAllocation, factories.buildBrowserCapture != nil, routeFeatures); err != nil {
 		return nil, err
 	}
@@ -2086,7 +2093,7 @@ type currentApplicationOptionalRoutes struct {
 	Shopify              bool
 	ShopifyInstall       bool
 	ShopifyLifecycle     bool
-	ShopifyMediaTrial    bool
+	Listing              listinghttp.ListingRouteOptions
 	GoogleMerchant       bool
 	StoreObservations    bool
 	ObservationHistory   bool
@@ -2211,8 +2218,11 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 	}
+	if optional.Listing.ShopifyChannel && (!optional.SupplyChain || !optional.Shopify || optional.Listing.ShopifyMediaTrial) {
+		return errors.New("Shopify channel publication requires ordinary supply and Shopify")
+	}
 	if optional.SupplyChain {
-		for _, r := range listinghttp.ListingRouteContracts(optional.ShopifyMediaTrial) {
+		for _, r := range listinghttp.ListingRouteContracts(optional.Listing) {
 			admitted = append(admitted, currentApplicationRoute{Method: r.Method, Path: r.Path})
 		}
 		if optional.GoogleMerchant {
@@ -2382,7 +2392,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			currentApplicationRoute{Method: http.MethodPost, Path: storehttp.ShopifyUninstalledPath},
 			currentApplicationRoute{Method: http.MethodPost, Path: storehttp.ShopifyScopesUpdatedPath})
 	}
-	if optional.ShopifyMediaTrial {
+	if optional.Listing.ShopifyMediaTrial {
 		if !optional.ShopifyLifecycle || !optional.Shopify || !optional.StoreCenter {
 			return errors.New("isolated Shopify media trial requires current Shopify lifecycle and Store owners")
 		}
@@ -2726,7 +2736,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			if !optional.SupplyChain && !(optional.SourceMaterials && listinghttp.IsSourceMaterialRoute(descriptor.Method, descriptor.Path)) && (!(optional.AcquisitionPlans || optional.CompletionDrafts) || !listinghttp.IsPreparationRoute(descriptor.Method, descriptor.Path)) && (!optional.PrivateDraftTrial || !listinghttp.IsPrivateDraftReadRoute(descriptor.Method, descriptor.Path)) && (!optional.ControlledLocalDraft || !listinghttp.IsControlledLocalDraftRoute(descriptor.Method, descriptor.Path, optional.ControlledLocalWrites)) {
 				return errors.New("supply chain feature not admitted")
 			}
-			if e := validateListingDescriptor(descriptor, optional.ShopifyMediaTrial); e != nil {
+			if e := validateListingDescriptor(descriptor, optional.Listing); e != nil {
 				return e
 			}
 		}
@@ -2938,7 +2948,7 @@ func validateCurrentApplicationRoutesInternal(routes []httproute.Descriptor, inc
 			}
 		}
 		if descriptor.Path == storehttp.ShopifyShopRedactPath {
-			if !optional.ShopifyMediaTrial || descriptor.Method != http.MethodPost || descriptor.Module != storehttp.ModuleName ||
+			if !optional.Listing.ShopifyMediaTrial || descriptor.Method != http.MethodPost || descriptor.Module != storehttp.ModuleName ||
 				descriptor.AuthPolicy != httproute.AuthPolicyPublic || descriptor.OrganizationAccessPolicy != httproute.OrganizationAccessPolicyNone ||
 				descriptor.Permission != "" || descriptor.OrganizationTargetResolver != nil || descriptor.RequestTimeout != storehttp.ShopifyLifecycleTimeout ||
 				descriptor.RejectUnreadRequestBody || descriptor.Handler == nil {
