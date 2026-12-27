@@ -22,7 +22,7 @@ import {PlatformAccountWorkspace} from "./platform-account-workspace";
 import {PlatformProviderAccounts} from "./platform-provider-accounts";
 import {PlatformOpenAITextProbe} from "./platform-openai-text-probe";
 import platformStyles from "./platform-model-workspace.module.css";
-import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countableImageChoice, purposeNeedsAttention, purposeUnconfigured} from "./model-workspace";
+import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countableImageChoice, purposeFollowsDefault, purposeNeedsAttention, purposeUnconfigured} from "./model-workspace";
 import purposeStyles from "./enterprise-model-purposes.module.css";
 import panel from "./model-workspace.module.css";
 import {BusinessServiceRow,SourceChoiceGroups,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
@@ -882,6 +882,11 @@ const purposeCategory = {"text":"文本","multimodal":"图片理解","image-gene
 const generationDefault="image.generation.default";
 const generationHelp="请在「服务提供方」完成文生图能力验证（测试可能收费），或请平台管理员为本企业授权已验证的文生图模型。";
 const automaticGeneration="仅有一个可用的企业自有文生图模型时自动选用。平台模型需要明确指定。";
+function purposeModelLabel(row:PurposeRow,current:ModelOption) {
+ if(row.purpose===conversation&&purposeUnconfigured(row))
+  return current.model==="UNKNOWN"?"企业默认型号暂不可用":"企业默认 · "+current.model;
+ return current.model==="UNKNOWN"?"原型号暂不可用":current.ready?current.model:"原配置 · "+current.model;
+}
 function missingPurposeModel(row:PurposeRow) {
  if(row.purpose===generationDefault)return "请指定文生图模型。"+generationHelp;
  if(row.purpose==="commerce.goal.decision")return "尚未配置经营用途型号，请先在提供方模型添加并核验。";
@@ -977,7 +982,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const chatMatches=(key:PurposeFilter)=>dedicatedControls&&!sharedChat&&(key==="all"||key==="pinned"&&!!chatState?.current||
   key==="missing"&&!!chatState&&!chatState.current||key==="unavailable"&&!!chatState?.current&&!chatState.current.ready);
  const visibleChat=chatMatches(filter)&&matchesSearch(purposeSearch,"普通聊天","对话与任务","文本模型",chatState?.current?registeredChatModelLabel(chatState.current.model):"",chatChannel?.label??"");
- const byFilter={all:rows,pinned:rows.filter(r=>r.specified),follow:rows.filter(r=>!r.specified&&!!r.current&&r.purpose!==generationDefault),
+ const byFilter={all:rows,pinned:rows.filter(r=>r.specified),follow:rows.filter(purposeFollowsDefault),
   unavailable:rows.filter(r=>purposeNeedsAttention(r,sharedChat)),missing:rows.filter(purposeUnconfigured)};
  const imageRows=images.rows.filter(countableImageChoice);
  const filteredImages=(key:PurposeFilter)=>imageRows.filter(r=>key==="all"||key==="pinned"&&r.selected||
@@ -1038,7 +1043,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    </div>
    <div className={workspace?styles.modelIdentity:undefined}>
     {workspace&&current&&<ProviderMark channel={current.channel} size={22}/>}
-    <div>{current?<><strong>{current.model==="UNKNOWN"?"原型号暂不可用":current.ready?current.model:"原配置 · "+current.model}</strong>
+    <div>{current?<><strong>{purposeModelLabel(item,current)}</strong>
     <div className={workspace?styles.prototypeModelMeta:undefined}>
      {(current.channelName||current.channel!=="UNKNOWN")&&<p>{modelChannelLabel(current.channel,current.channelName)}</p>}
      <p>{serviceSourceLabel(current.source)} · {current.ready?purposeFee(current,item.purpose):item.purpose==="product.title"?"两项标题业务尚未全部可用":"配置未生效"}</p>

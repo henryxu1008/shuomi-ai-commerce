@@ -5,6 +5,7 @@ import {act,cleanup,render,screen,waitFor,within} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {QueryClient,QueryClientProvider} from "@tanstack/react-query";
 import {EnterpriseRegisteredChat,EnterpriseModelPurposes,EnterpriseImagePurposeChoices,EnterpriseTextChoice,PlatformChannelConfiguration} from "./model-channel-configuration";
+import {PurposeShortcut} from "./model-workspace";
 import {BailianVerification} from "./bailian-verification";
 
 function prepare() {
@@ -2204,6 +2205,36 @@ it("saves the commerce model and distinguishes the selection from execution read
  client.clear();
 });
 
+
+it.each([
+ {specified:false,ready:false,status:"未配置",group:"未配置"},
+ {specified:true,ready:false,status:"单独指定",group:"待处理"},
+ {specified:false,ready:true,status:"跟随企业设置",group:"跟随企业"},
+])("distinguishes an ineligible general text default from a commerce choice ($status)",async({specified,ready,status,group})=>{
+ const client=prepare(),user=userEvent.setup();
+ const model={...a,source:"enterprise",model:"企业文本型号",quote:undefined,ready,
+  ...(ready?{billingMode:"usage_only"}:{reason:"OPEN_CONSUMER_MISSING"})};
+ const rows=[{purpose:"commerce.goal.decision",category:"text",specified,current:model,default:model}];
+ const fetch=vi.fn(async()=>Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows,options:[]}}));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}>
+  <PurposeShortcut scope={scope} text/>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"设置经营任务"})).toHaveTextContent(status);
+ const summary=screen.getByRole("link",{name:"按业务选模型"});
+ expect(summary).toHaveTextContent(ready?"1 项跟随默认":"1 项"+group);
+ if(!ready){
+  expect(summary).not.toHaveTextContent("跟随默认");
+  expect(screen.getByText(/此渠道暂不支持该用途/)).toBeVisible();
+  expect(screen.getByText(/企业文本型号/)).toHaveTextContent(specified?"原配置":"企业默认");
+ }
+ if(!specified)expect(summary).not.toHaveTextContent("待处理");
+ await user.click(screen.getByRole("button",{name:group+" 1"}));
+ expect(screen.getByRole("button",{name:"设置经营任务"})).toBeVisible();
+ expect(fetch).toHaveBeenCalledTimes(1);
+ client.clear();
+});
 
 it("shows no phantom default or candidate for an empty enterprise commerce purpose",async()=>{
  const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
