@@ -651,3 +651,69 @@ it("does not open an unscoped review when restoring a store link after a member 
   expect(calls.get).not.toHaveBeenCalled();
   expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list")).toHaveLength(1);
 });
+
+it("rechecks the current grant on an immediate status change inside the app's 30 second cache lifetime",async()=>{
+  calls.context.aiWorkbenchAvailable=true;
+  client.setDefaultOptions({queries:{staleTime:30_000,retry:false}});
+  const option={scope:{kind:"store",storeId:task.id},storeName:"北港店",confirmation:"c".repeat(64)};
+  window.history.replaceState(null,"","/workbench/ai/tasks?scopeKind=store&storeId="+task.id);
+  let revoked=false;
+  calls.tasks.mockImplementation(async({route,path})=>{
+    if(route==="task-scope-options"){
+      if(revoked && path.includes("storeId="))throw new AIWorkbenchError("FORBIDDEN");
+      return {options:revoked?[]:[option],next:"",incomplete:false};
+    }
+    if(route==="task-list")return {tasks:[{...task,businessScope:option,state:"ERROR"}],next:""};
+    return {enabled:false};
+  });
+  const view=render(tree());
+  await screen.findByText(task.title);
+  revoked=true;
+  view.rerender(<QueryClientProvider client={client}><BusinessTaskPage mode="errors" productReviewAvailable/></QueryClientProvider>);
+  expect(await screen.findByText(/原工作范围.*重新选择/)).toBeVisible();
+  expect(screen.queryByText(task.title)).toBeNull();
+  expect(screen.queryByText("北港店")).toBeNull();
+  expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list")).toHaveLength(1);
+});
+
+it.each(["FORBIDDEN","NOT_FOUND"])("hides the summary when a selected store loses access on pagination (%s)",async code=>{
+  calls.context.aiWorkbenchAvailable=true;
+  const option={scope:{kind:"store",storeId:task.id},storeName:"东港店",confirmation:"c".repeat(64)};
+  window.history.replaceState(null,"","/workbench/ai/tasks?scopeKind=store&storeId="+task.id);
+  let revoked=false;
+  calls.tasks.mockImplementation(async({route,path})=>{
+    if(route==="task-scope-options")return {options:revoked?[]:[option],next:"",incomplete:false};
+    if(route==="task-list" && path.includes("after="))throw new AIWorkbenchError(code);
+    if(route==="task-list")return {tasks:[{...task,businessScope:option}],next:"more"};
+    return {enabled:false};
+  });
+  calls.summary.mockResolvedValue({status:"complete",counts:{WAITING_CONFIRMATION:412,RUNNING:0,COMPLETED:0,ERROR:0,PAUSED:0},excluded:0});
+  render(tree());await screen.findByText(task.title);
+  fireEvent.click(screen.getByText("任务统计和说明"));
+  expect(await screen.findByText("412")).toBeVisible();
+  revoked=true;
+  fireEvent.click(screen.getByRole("button",{name:"加载更早任务"}));
+  await waitFor(()=>expect(screen.queryByText(task.title)).toBeNull());
+  expect(screen.queryByText("412")).toBeNull();
+  expect(await screen.findByText(/原工作范围.*重新选择/)).toBeVisible();
+  expect(screen.queryByText("东港店")).toBeNull();
+  expect(screen.queryByRole("button",{name:"加载更早任务"})).toBeNull();
+  expect(calls.summary).toHaveBeenCalledTimes(1);
+});
+
+it("does not fetch unrelated reviews after a scoped task command",async()=>{
+  calls.context.aiWorkbenchAvailable=true;
+  const option={scope:{kind:"project",projectId:task.id},projectName:"新项目",confirmation:"c".repeat(64)};
+  window.history.replaceState(null,"","/workbench/ai/tasks?scopeKind=project&projectId="+task.id);
+  const item={...task,businessScope:option,reviewId:undefined,canStart:true};
+  calls.tasks.mockImplementation(async({route})=>{
+    if(route==="task-scope-options")return {options:[option],next:"",incomplete:false};
+    if(route==="task-list")return {tasks:[item],next:""};
+    return route==="task-start"?{task:item,replay:false}:{task:item};
+  });
+  render(tree());
+  fireEvent.click(await screen.findByRole("button",{name:/蓝色水杯标题优化/}));
+  fireEvent.click(await screen.findByRole("button",{name:"启动原任务"}));
+  await waitFor(()=>expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list")).toHaveLength(2));
+  expect(calls.list).not.toHaveBeenCalled();
+});

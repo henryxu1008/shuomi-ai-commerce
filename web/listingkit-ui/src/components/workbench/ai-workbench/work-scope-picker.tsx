@@ -33,15 +33,17 @@ export function WorkScopePicker({scope, authorizationKey, disabled, selected, on
     }),
     getNextPageParam:page=>page.next || undefined,
     retry:false, gcTime:0,
+    ...(fixedKind ? {staleTime:0,refetchOnMount:"always" as const} : {}),
   });
-  const rows = options.data?.pages.flatMap(page=>page.options) ?? [];
+  const verifying = fixedKind && (!options.isFetchedAfterMount || options.isError || options.isFetching && !options.isFetchingNextPage);
+  const rows = verifying ? [] : options.data?.pages.flatMap(page=>page.options) ?? [];
   // The task owner can resolve the restored ID even if it is on a later page.
-  if (fixedKind && selected && !rows.some(row=>row.confirmation===selected.confirmation)) rows.unshift(selected);
+  if (fixedKind && !verifying && selected && !rows.some(row=>row.confirmation===selected.confirmation)) rows.unshift(selected);
   return <div className={`${styles.picker} ${fixedKind ? styles.fixedPicker : ""}`}>
     {!fixedKind && !projectConversation ? <label>范围类型 <select value={kind} disabled={disabled} onChange={event=>{
       setKind(event.target.value as typeof kind); onSelect(undefined);
     }}><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option></select></label> : null}
-    <label>{projectConversation ? "项目" : fixedKind ? kind === "project" ? "项目" : kind === "store" ? "店铺" : "工作范围" : "工作范围"} <select value={selected?.confirmation ?? ""} disabled={disabled || options.isPending || options.isError}
+    <label>{projectConversation ? "项目" : fixedKind ? kind === "project" ? "项目" : kind === "store" ? "店铺" : "工作范围" : "工作范围"} <select value={selected?.confirmation ?? ""} disabled={disabled || verifying || options.isPending || options.isError}
       onChange={event=>onSelect(rows.find(row=>row.confirmation===event.target.value))}>
       <option value="">{options.isPending ? "正在读取…" : "请选择"}</option>
       {rows.map(row=><option key={row.confirmation} value={row.confirmation}>{scopeLabel(row)}</option>)}
