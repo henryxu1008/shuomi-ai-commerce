@@ -451,6 +451,21 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 			recorded, rev, err := service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
 			require.NoError(t, err)
 			require.True(t, recorded.CommerceConfiguration.OriginWithoutCapacity)
+			// A current receipt for this version must not authorize another
+			// organization or a different supplier snapshot.
+			current := recorded.CommerceConfiguration
+			for _, other := range []d.ModelBindingReference{
+				d.CommerceActionReference("another-enterprise", conn, model, current.ModelVersion, current.CredentialReference, model),
+				d.CommerceActionReference(actor.Organization, conn, model, current.ModelVersion, current.CredentialReference, model+"-2026-01-01"),
+			} {
+				require.Equal(t, recorded.Reference.Version, other.Version)
+				require.NotEqual(t, recorded.Reference.ID, other.ID)
+				missing, e := shared.QualifyOwnedCommerceAction(ctx, actor.Organization, other)
+				require.NoError(t, e)
+				require.False(t, missing.Ready)
+				require.Nil(t, missing.CommerceConfiguration)
+				require.Empty(t, missing.BoundEvidenceVersion)
+			}
 			platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 			require.NoError(t, err)
 			_, _, err = service.CommerceDecisionRoute(ctx, actor.Organization)
