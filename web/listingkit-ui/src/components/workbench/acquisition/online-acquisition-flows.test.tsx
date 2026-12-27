@@ -1,14 +1,16 @@
 import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
-import {afterEach,expect,it,vi} from "vitest";
+import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {installCreationLocks} from "../resources/creation-lock.fixture";
 import {AcquisitionAPIError} from "@/lib/api/product-acquisition";
 import {OnlineAcquisitionHub} from "./online-acquisition-hub";
 
 const state=vi.hoisted(()=>({acquire:vi.fn(),verify:vi.fn(),read:vi.fn(),push:vi.fn()}));
 vi.mock("next/navigation",()=>({useRouter:()=>({push:state.push}),useSearchParams:()=>new URLSearchParams("agent_kind=content")}));
-vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({user:{id:"actor"},effectiveOrganization:{id:"org"},acquisitionIntentReady:true,pendingAcquisitionIntent:null,setPendingAcquisitionIntent:()=>true,registerOrganizationSwitchGuard:()=>()=>{}})}));
+vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>({user:{id:"actor"},effectiveOrganization:{id:"org"},roles:[],permissions:["product_sourcing.write"],acquisitionIntentReady:true,pendingAcquisitionIntent:null,setPendingAcquisitionIntent:()=>true,registerOrganizationSwitchGuard:()=>()=>{}})}));
 vi.mock("@/lib/api/product-acquisition",async original=>({...await original<object>(),acquire1688:state.acquire,verify1688:state.verify,readAcquisition:state.read}));
 vi.mock("@/components/workbench/collections/collection-page",()=>({CollectionDialog:({title,children,onClose}:{title:string;children:React.ReactNode;onClose:()=>void})=><section role="dialog" aria-label={title}><button onClick={onClose}>关闭</button>{children}</section>}));
 
+beforeEach(installCreationLocks);
 afterEach(()=>{cleanup();sessionStorage.clear();vi.unstubAllGlobals();vi.clearAllMocks()});
 
 it("keeps the real 1688 request alive and its original key recoverable when switching to Amazon",async()=>{

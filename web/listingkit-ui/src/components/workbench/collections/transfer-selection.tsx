@@ -4,15 +4,56 @@ import {Button} from "@/components/ui/button";
 import {listCollectionItems,readCollectionItem,readCollectionBatch,type CollectionScope} from "@/lib/api/product-collection";
 import {isResearchFixtureProduct,type CollectionBatch,type CollectionItem} from "@/lib/contracts/product-collection";
 import {selectionOf,type ResearchSelection} from "@/lib/contracts/market-research";
-export function TransferSelection({scope,batch,blocked,initialSelections,submit,fixedResearch=false}:{fixedResearch?:boolean;scope:CollectionScope;batch:CollectionBatch;blocked:boolean;initialSelections?:ResearchSelection[];submit:(input:{batchId:string;expectedRevision:number;itemIds?:string[]})=>void|Promise<void>}){
+import {HandoffChanged} from "@/lib/api/research-handoff";
+
+async function readOriginals(scope:CollectionScope,batchId:string,original:ResearchSelection[],signal:AbortSignal) {
+ const details=await Promise.all(original.map(choice=>readCollectionItem(scope,choice.itemId,signal)));
+ signal.throwIfAborted();
+ if(details.some(({item},i)=>item.batchId!==batchId||item.archivedAt||JSON.stringify(selectionOf(item))!==JSON.stringify(original[i])))
+  throw new HandoffChanged();
+ return details;
+}
+
+export function TransferSelection({scope,batch,blocked,initialSelections,submit,fixedResearch=false,onOriginalError}:{fixedResearch?:boolean;onOriginalError?:(error:unknown)=>void;scope:CollectionScope;batch:CollectionBatch;blocked:boolean;initialSelections?:ResearchSelection[];submit:(input:{batchId:string;expectedRevision:number;itemIds?:string[]})=>void|Promise<void>}){
  const [subset,setSubset]=useState(!!initialSelections),[items,setItems]=useState<CollectionItem[]>([]),[selected,setSelected]=useState<CollectionItem[]>([]),[after,setAfter]=useState<string>(),[next,setNext]=useState<string>(),[loading,setLoading]=useState(false),[error,setError]=useState(""),[stale,setStale]=useState(false);
  const lifetime=useRef<AbortController|null>(null),flight=useRef(false);
  useEffect(()=>{const controller=new AbortController();lifetime.current=controller;return()=>controller.abort();},[]);
  useEffect(()=>{if(!subset||fixedResearch)return;const controller=new AbortController();void Promise.resolve().then(async()=>{if(controller.signal.aborted)return;setLoading(true);try{const page=await listCollectionItems(scope,batch.id,{limit:50,after},controller.signal);if(!controller.signal.aborted){setItems(page.items);setNext(page.nextCursor);}}catch{if(!controller.signal.aborted)setError("无法读取本批商品，请重新打开弹窗。");}finally{if(!controller.signal.aborted)setLoading(false);}});return()=>controller.abort();},[scope,batch.id,subset,after,fixedResearch]);
- useEffect(()=>{if(!initialSelections)return;const controller=new AbortController();void Promise.resolve().then(async()=>{try{const details=await Promise.all(initialSelections.map(s=>readCollectionItem(scope,s.itemId,controller.signal)));if(controller.signal.aborted)return;if(details.some((d,i)=>d.item.batchId!==batch.id||d.item.archivedAt||JSON.stringify(selectionOf(d.item))!==JSON.stringify(initialSelections[i]))){setStale(true);setError(fixedResearch?"研究原始版本已变化或不可读取，请返回研究页重新核对。":"研究预填的原始版本已变化或不可读取，请返回研究页重新核对；也可清除预填后进行新的商品选择。");return;}
-  setSelected(details.map(({item,product})=>fixedResearch?{...item,title:product.title?.trim()||item.title?.trim()}:item));
- }catch{if(!controller.signal.aborted){setStale(true);setError("研究预填的原始版本已变化或不可读取，请返回研究页重新核对。");}}});return()=>controller.abort();},[scope,batch.id,initialSelections,fixedResearch]);
- async function confirm(){if(blocked||loading||stale||flight.current||subset&&!selected.length||fixedResearch&&(!subset||selected.length!==1))return;if(!subset){submit({batchId:batch.id,expectedRevision:batch.revision});return;}const controller=lifetime.current;if(!controller)return;flight.current=true;setLoading(true);setError("");try{const current=await readCollectionBatch(scope,batch.id,controller.signal);if(current.revision!==batch.revision||!current.supplyTransferSupported||current.archivedAt)throw Error();const original=selected.map(selectionOf),details=await Promise.all(selected.map(i=>readCollectionItem(scope,i.id,controller.signal)));if(details.some((d,i)=>d.item.batchId!==batch.id||d.item.archivedAt||JSON.stringify(selectionOf(d.item))!==JSON.stringify(original[i])))throw Error();if(!controller.signal.aborted)await submit({batchId:batch.id,expectedRevision:batch.revision,itemIds:selected.map(i=>i.id)});}catch{if(!controller.signal.aborted){setStale(true);setError("批次或所选商品已变化，请重新打开并确认，未提交转入。");}}finally{flight.current=false;if(!controller.signal.aborted)setLoading(false);}}
+ useEffect(()=>{
+  if(!initialSelections)return;
+  const controller=new AbortController();
+  const signal=fixedResearch?AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)]):controller.signal;
+  void readOriginals(scope,batch.id,initialSelections,signal).then(details=>{
+   if(!controller.signal.aborted)setSelected(details.map(({item,product})=>fixedResearch?{...item,title:product.title?.trim()||item.title?.trim()}:item));
+  }).catch(error=>{
+   if(controller.signal.aborted)return;
+   setStale(true);
+   setError(fixedResearch?"研究原始版本已变化或不可读取，请返回研究页重新核对。":"研究预填的原始版本已变化或不可读取，请返回研究页重新核对；也可清除预填后进行新的商品选择。");
+   onOriginalError?.(error);
+  });
+  return()=>controller.abort();
+ },[scope,batch.id,initialSelections,fixedResearch,onOriginalError]);
+ async function confirm(){
+  if(blocked||loading||stale||flight.current||subset&&!selected.length||fixedResearch&&(!subset||selected.length!==1))return;
+  if(!subset){submit({batchId:batch.id,expectedRevision:batch.revision});return}
+  const controller=lifetime.current;
+  if(!controller)return;
+  flight.current=true;setLoading(true);setError("");
+  try{
+   const signal=fixedResearch?AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)]):controller.signal;
+   const current=await readCollectionBatch(scope,batch.id,signal);
+   signal.throwIfAborted();
+   if(current.id!==batch.id||current.revision!==batch.revision||!current.supplyTransferSupported||current.archivedAt)throw new HandoffChanged();
+   await readOriginals(scope,batch.id,initialSelections??selected.map(selectionOf),signal);
+   signal.throwIfAborted();
+   await submit({batchId:batch.id,expectedRevision:batch.revision,itemIds:selected.map(i=>i.id)});
+  }catch(error){
+   if(!controller.signal.aborted){
+    setStale(true);setError("批次或所选商品已变化，请重新打开并确认，未提交转入。");
+    onOriginalError?.(error);
+   }
+  }finally{flight.current=false;if(!controller.signal.aborted)setLoading(false)}
+ }
  const disabled=blocked||loading||stale;
  return <div className="space-y-4"><p>批次：{batch.name} · 共 {batch.count} 件商品</p>{!fixedResearch?<fieldset disabled={blocked||loading||!!initialSelections&&!stale} className="flex flex-wrap gap-4"><legend className="mb-2 font-medium">转入范围</legend><label><input type="radio" name="transfer-scope" checked={!subset} onChange={()=>{setSubset(false);setError("");}}/> 整批转入（全部 {batch.count} 件）</label><label><input type="radio" name="transfer-scope" checked={subset} onChange={()=>setSubset(true)}/> 选择本批商品</label></fieldset>:null}
  {subset?<><p className="text-sm text-muted-foreground">{fixedResearch?`已选 ${selected.length} 件。`:`已选 ${selected.length} 件。仅转入下列勾选商品；空选择不能提交。`}</p>
