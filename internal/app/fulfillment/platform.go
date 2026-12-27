@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"time"
+
 	"github.com/google/uuid"
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	sf "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/fulfillment"
-	"time"
 )
 
 type Starter interface {
@@ -66,35 +68,53 @@ func load(ctx context.Context, erp f.ERP, base f.Command, id string) (Loaded, er
 	}
 	return loaded, nil
 }
-func checkedTransition(raw json.RawMessage, original Loaded, stage string) error {
+func checkedTransition(raw json.RawMessage, original Loaded, stage string) (f.Receipt, error) {
 	var result f.Receipt
 	if decode(raw, &result) != nil || result.Operation != original.Operation || result.Stage != stage || result.Revision != original.Revision || result.Target != original.Target {
-		return f.ErrUnknown
+		return f.Receipt{}, f.ErrUnknown
 	}
-	return nil
+	return result, nil
 }
+
+func readDispatchDelivery(ctx context.Context, erp f.ERP, base f.Command, selection sf.Selection) (sf.Delivery, error) {
+	var delivery sf.Delivery
+	if selection.Purpose != "consumer_tracking" && selection.Purpose != "supply_shipping" {
+		return delivery, nil
+	}
+	raw, err := native(ctx, erp, base, "delivery_details", map[string]any{"demand": selection.Demand, "delivery": selection.Delivery})
+	if err != nil {
+		return delivery, err
+	}
+	if json.Unmarshal(raw, &delivery) != nil {
+		return sf.Delivery{}, f.ErrUnknown
+	}
+	return delivery, nil
+}
+
+func (s *Service) checkAddressAccess(ctx context.Context, base f.Command, selection sf.Selection) error {
+	if selection.Purpose != "accept_address" && selection.Purpose != "read_address" {
+		return nil
+	}
+	address, err := s.Open(ctx, storecenter.FulfillmentSubject{OrganizationID: base.Organization, ActorID: base.Actor, MemberID: base.Member, Purpose: "fulfillment.address"}, base.Store, base.SourceKind)
+	if err != nil {
+		return err
+	}
+	if address.BindingDigest() != base.Binding {
+		return f.ErrForbidden
+	}
+	return address.Check(ctx)
+}
+
 func (s *Service) freeze(ctx context.Context, erp f.ERP, base f.Command, merchant ExecutionMerchant, source sf.Source, selection sf.Selection) (Prepared, error) {
 	if err := eligibleSource(source, time.Now()); err != nil {
 		return Prepared{}, err
 	}
-	var delivery sf.Delivery
-	if selection.Purpose == "consumer_tracking" || selection.Purpose == "supply_shipping" {
-		raw, err := native(ctx, erp, base, "delivery_details", map[string]any{"demand": selection.Demand, "delivery": selection.Delivery})
-		if err != nil {
-			return Prepared{}, err
-		}
-		if json.Unmarshal(raw, &delivery) != nil {
-			return Prepared{}, f.ErrUnknown
-		}
+	delivery, err := readDispatchDelivery(ctx, erp, base, selection)
+	if err != nil {
+		return Prepared{}, err
 	}
-	if selection.Purpose == "accept_address" || selection.Purpose == "read_address" {
-		address, err := s.Open(ctx, storecenter.FulfillmentSubject{OrganizationID: base.Organization, ActorID: base.Actor, MemberID: base.Member, Purpose: "fulfillment.address"}, base.Store, base.SourceKind)
-		if err != nil {
-			return Prepared{}, err
-		}
-		if err = address.Check(ctx); err != nil {
-			return Prepared{}, err
-		}
+	if err = s.checkAddressAccess(ctx, base, selection); err != nil {
+		return Prepared{}, err
 	}
 	plan, err := merchant.Build(ctx, source, delivery, selection)
 	if err != nil {
@@ -156,7 +176,7 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 		if err != nil {
 			return nil, err
 		}
-		if prepared.Version != original.Input.Version || !bytes.Equal(prepared.Data, original.Input.Data) {
+		if original.Revision != original.Input.Version || prepared.Version != original.Input.Version || !bytes.Equal(prepared.Data, original.Input.Data) {
 			return nil, f.ErrConflict
 		}
 		if in.Action != "confirm" {
@@ -166,7 +186,7 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 		if err != nil {
 			return nil, err
 		}
-		if err = checkedTransition(raw, original, "CONFIRMED"); err != nil {
+		if _, err = checkedTransition(raw, original, "CONFIRMED"); err != nil {
 			return nil, err
 		}
 		original.Stage = "CONFIRMED"
@@ -213,15 +233,22 @@ func (s *Service) Run(ctx context.Context, alias, org, id string) error {
 	if err != nil {
 		return err
 	}
-	if prepared.Version != original.Input.Version || !bytes.Equal(prepared.Data, original.Input.Data) {
+	if original.Revision != original.Input.Version || prepared.Version != original.Input.Version || !bytes.Equal(prepared.Data, original.Input.Data) {
 		return f.ErrConflict
+	}
+	// Building the plan may block on a live lookup of delivery options.
+	if err = merchant.Check(ctx); err != nil {
+		return err
+	}
+	if err = eligibleSource(source, time.Now()); err != nil {
+		return err
 	}
 	transition := map[string]any{"operation": id, "version": original.Revision}
 	raw, err := native(ctx, erp, base, "claim", transition)
 	if err != nil {
 		return err
 	}
-	if err = checkedTransition(raw, original, "CLAIMED"); err != nil {
+	if _, err = checkedTransition(raw, original, "CLAIMED"); err != nil {
 		return err
 	}
 	if err = merchant.Check(ctx); err != nil {
@@ -232,29 +259,14 @@ func (s *Service) Run(ctx context.Context, alias, org, id string) error {
 	if err != nil {
 		return err
 	}
-	if err = checkedTransition(raw, original, "DISPATCHING"); err != nil {
+	if _, err = checkedTransition(raw, original, "DISPATCHING"); err != nil {
 		return err
 	}
-	var delivery sf.Delivery
-	if prepared.Delivery != "" {
-		raw, e := native(ctx, erp, base, "delivery_details", map[string]any{"demand": prepared.Demand, "delivery": prepared.Delivery})
-		if e != nil {
-			return e
-		}
-		if json.Unmarshal(raw, &delivery) != nil {
-			return f.ErrUnknown
-		}
-	}
-	fresh, err := merchant.Source(ctx, source.ID)
+	plan, err := finalDispatchPlan(ctx, erp, base, merchant, prepared)
 	if err != nil {
-		return err
-	}
-	if err = eligibleSource(fresh, time.Now()); err != nil {
-		return err
-	}
-	plan, err := merchant.Build(ctx, fresh, delivery, prepared.Selection)
-	if err != nil || preparedVersion(fresh, delivery, prepared.Selection, plan) != prepared.Version {
-		return f.ErrConflict
+		// Only the caller that just received both CAS receipts can attest that
+		// it stopped before Send. Never infer this from an operation read.
+		return s.recordStoppedPreflight(ctx, erp, base, merchant, original, err)
 	}
 	result, sendErr := merchant.Send(ctx, plan)
 	stage := "SUCCEEDED"
@@ -270,5 +282,66 @@ func (s *Service) Run(ctx context.Context, alias, org, id string) error {
 	if err != nil {
 		return err
 	}
-	return checkedTransition(raw, original, stage)
+	_, err = checkedTransition(raw, original, stage)
+	return err
+}
+
+func finalDispatchPlan(ctx context.Context, erp f.ERP, base f.Command, merchant ExecutionMerchant, prepared Prepared) (sf.Plan, error) {
+	delivery, err := readDispatchDelivery(ctx, erp, base, prepared.Selection)
+	if err != nil {
+		return sf.Plan{}, err
+	}
+	fresh, err := merchant.Source(ctx, base.SourceID)
+	if err != nil {
+		return sf.Plan{}, err
+	}
+	if err = eligibleSource(fresh, time.Now()); err != nil {
+		return sf.Plan{}, err
+	}
+	plan, err := merchant.Build(ctx, fresh, delivery, prepared.Selection)
+	if err != nil {
+		return sf.Plan{}, err
+	}
+	if preparedVersion(fresh, delivery, prepared.Selection, plan) != prepared.Version {
+		return sf.Plan{}, f.ErrConflict
+	}
+	if err = ctx.Err(); err != nil {
+		return sf.Plan{}, err
+	}
+	return plan, eligibleSource(fresh, time.Now())
+}
+
+func (s *Service) recordStoppedPreflight(ctx context.Context, erp f.ERP, base f.Command, merchant ExecutionMerchant, original Loaded, cause error) error {
+	if ctx.Err() != nil || errors.Is(cause, f.ErrForbidden) {
+		return cause
+	}
+	if merchant.BindingDigest() != original.Binding {
+		return f.ErrForbidden
+	}
+	if err := s.checkAddressAccess(ctx, base, original.Input.Selection); err != nil {
+		return err
+	}
+	if err := merchant.Check(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	const stage = "DEFINITIVE_NO_EFFECT"
+	const reason = "preflight_stopped_before_send"
+	raw, err := native(ctx, erp, base, "record_result", map[string]any{
+		"operation": original.Operation, "stage": stage, "result": map[string]string{"reason": reason},
+	})
+	if err != nil {
+		return f.ErrUnknown
+	}
+	receipt, err := checkedTransition(raw, original, stage)
+	var proof struct {
+		Reason string `json:"reason"`
+	}
+	if err != nil || decode(receipt.Result, &proof) != nil || proof.Reason != reason {
+		return f.ErrUnknown
+	}
+	return cause
 }

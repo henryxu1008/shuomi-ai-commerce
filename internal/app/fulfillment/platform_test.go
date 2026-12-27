@@ -3,22 +3,39 @@ package fulfillmentapp
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
 	f "github.com/henryxu1008/shuomi-ai-commerce/internal/fulfillment"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter"
 	sf "github.com/henryxu1008/shuomi-ai-commerce/internal/storecenter/fulfillment"
-	"testing"
-	"time"
+	"github.com/stretchr/testify/require"
 )
 
 type executionMerchant struct {
 	fakeMerchant
-	sends int
+	sends          int
+	sendErr        error
+	build          func(sf.Source) error
+	changedBinding bool
 }
 
+func (m *executionMerchant) BindingDigest() string {
+	if m.changedBinding {
+		return "replacement"
+	}
+	return m.fakeMerchant.BindingDigest()
+}
 func (m *executionMerchant) Options(context.Context, sf.Source, sf.Selection) (sf.ShippingOptions, error) {
 	return sf.ShippingOptions{}, nil
 }
 func (m *executionMerchant) Build(_ context.Context, s sf.Source, _ sf.Delivery, selection sf.Selection) (sf.Plan, error) {
+	if m.build != nil {
+		if err := m.build(s); err != nil {
+			return sf.Plan{}, err
+		}
+	}
 	return sf.Plan{Purpose: selection.Purpose, Body: json.RawMessage(`{"orderNo":"original","handleType":2}`)}, nil
 }
 func (m *executionMerchant) Send(ctx context.Context, p sf.Plan) (sf.MutationResult, error) {
@@ -26,23 +43,50 @@ func (m *executionMerchant) Send(ctx context.Context, p sf.Plan) (sf.MutationRes
 		return sf.MutationResult{}, err
 	}
 	m.sends++
-	return sf.MutationResult{Result: map[string]any{}}, nil
+	return sf.MutationResult{Result: map[string]any{}}, m.sendErr
 }
 
 type executionERP struct {
-	original      Loaded
-	commands      []string
-	loseMarker    bool
-	invalidMarker bool
-	onMarker      func()
+	mu             sync.Mutex
+	original       Loaded
+	onClaim        func()
+	claimResponse  func(f.Receipt) (json.RawMessage, error)
+	delivery       sf.Delivery
+	recorded       *f.Command
+	resultResponse func(f.Receipt) (json.RawMessage, error)
+	commands       []string
+	loseMarker     bool
+	invalidMarker  bool
+	onMarker       func()
 }
 
 func (e *executionERP) Execute(_ context.Context, c f.Command) (json.RawMessage, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.commands = append(e.commands, c.Command)
-	if c.Command == "load_operation" {
+	switch c.Command {
+	case "load_operation":
 		return json.Marshal(e.original)
-	}
-	if c.Command == "mark_dispatching" {
+	case "delivery_details":
+		return json.Marshal(e.delivery)
+	case "confirm":
+		e.original.Stage = "CONFIRMED"
+	case "claim":
+		if e.original.Stage != "CONFIRMED" {
+			return nil, f.ErrConflict
+		}
+		e.original.Stage = "CLAIMED"
+		if e.onClaim != nil {
+			e.onClaim()
+		}
+		if e.claimResponse != nil {
+			return e.claimResponse(e.original.Receipt)
+		}
+	case "mark_dispatching":
+		if e.original.Stage != "CLAIMED" {
+			return nil, f.ErrConflict
+		}
+		e.original.Stage = "DISPATCHING"
 		if e.onMarker != nil {
 			e.onMarker()
 		}
@@ -52,20 +96,25 @@ func (e *executionERP) Execute(_ context.Context, c f.Command) (json.RawMessage,
 		if e.loseMarker {
 			return nil, f.ErrUnknown
 		}
-	}
-	if c.Command == "record_result" {
+	case "record_result":
+		e.recorded = &c
 		var p struct {
-			Stage string `json:"stage"`
+			Operation, Stage string
+			Result           json.RawMessage
 		}
-		_ = json.Unmarshal(c.Payload, &p)
-		e.original.Stage = p.Stage
+		if json.Unmarshal(c.Payload, &p) != nil || p.Operation != e.original.Operation || e.original.Stage != "DISPATCHING" {
+			return nil, f.ErrConflict
+		}
+		e.original.Stage, e.original.Result = p.Stage, p.Result
+		if e.resultResponse != nil {
+			return e.resultResponse(e.original.Receipt)
+		}
+	default:
+		return nil, f.ErrInvalid
 	}
-	stage := map[string]string{"claim": "CLAIMED", "mark_dispatching": "DISPATCHING", "confirm": "CONFIRMED"}[c.Command]
-	if stage == "" {
-		stage = e.original.Stage
-	}
-	return json.Marshal(f.Receipt{Operation: e.original.Operation, Target: e.original.Target, Revision: e.original.Revision, Stage: stage, Result: json.RawMessage(`{}`)})
+	return json.Marshal(e.original.Receipt)
 }
+
 func executionFixture() (*Service, *executionERP, *executionMerchant) {
 	source := sf.Source{Kind: "consumer_order", ID: "original", Market: "shein-us", Type: 1, StockMode: 3, Status: 1, PrintStatus: 1, SelectedLogistics: 2, Logistics: []int{2}, Deadline: time.Now().Add(time.Hour), Lines: []sf.Line{{ID: "123", SKU: "sku", Quantity: 1, GoodsStatus: 1, ExchangeTag: 1}}}
 	merchant := &executionMerchant{fakeMerchant: fakeMerchant{source: source}}
@@ -89,6 +138,8 @@ func TestLostDispatchMarkerNeverSendsProviderRequest(t *testing.T) {
 	if merchant.sends != 0 {
 		t.Fatal("provider sent after marker response loss")
 	}
+	require.Nil(t, erp.recorded)
+	require.Equal(t, "DISPATCHING", erp.original.Stage)
 }
 func TestPermissionDriftAfterMarkerPreservesUnknownAndNoDisclosure(t *testing.T) {
 	service, erp, merchant := executionFixture()
@@ -118,6 +169,7 @@ func TestMalformedDispatchMarkerNeverAuthorizesProviderSend(t *testing.T) {
 	if err := service.Run(context.Background(), "site", "org", erp.original.Operation); err != f.ErrUnknown || merchant.sends != 0 {
 		t.Fatal("invalid marker authorized send", err, merchant.sends)
 	}
+	require.Nil(t, erp.recorded)
 }
 func TestOriginalDeadlineExpiringAfterMarkerStopsProviderSend(t *testing.T) {
 	service, erp, merchant := executionFixture()
@@ -130,5 +182,224 @@ func TestOriginalDeadlineExpiringAfterMarkerStopsProviderSend(t *testing.T) {
 	err := service.Run(context.Background(), "site", "org", erp.original.Operation)
 	if !marked || err != f.ErrConflict || merchant.sends != 0 {
 		t.Fatal("expired original deadline authorized a provider send", marked, err, merchant.sends)
+	}
+	assertPreflightReceipt(t, erp)
+}
+
+func assertPreflightReceipt(t *testing.T, erp *executionERP) {
+	t.Helper()
+	require.Equal(t, "DEFINITIVE_NO_EFFECT", erp.original.Stage)
+	require.NotNil(t, erp.recorded)
+	require.Equal(t, erp.original.Binding, erp.recorded.Binding)
+	require.Equal(t, erp.original.Actor, erp.recorded.Actor)
+	require.Equal(t, erp.original.Member, erp.recorded.Member)
+	require.Equal(t, erp.original.Source.Organization, erp.recorded.Organization)
+	require.JSONEq(t, `{"operation":"`+erp.original.Operation+`","stage":"DEFINITIVE_NO_EFFECT","result":{"reason":"preflight_stopped_before_send"}}`, string(erp.recorded.Payload))
+}
+
+func TestFulfillmentBuildCrossesDeadline(t *testing.T) {
+	for _, phase := range []string{"before claim", "before send"} {
+		t.Run(phase, func(t *testing.T) {
+			service, erp, merchant := executionFixture()
+			merchant.source.Deadline = time.Now().Add(150 * time.Millisecond)
+			plan, _ := merchant.Build(t.Context(), merchant.source, sf.Delivery{}, erp.original.Input.Selection)
+			erp.original.Input.Version = preparedVersion(merchant.source, sf.Delivery{}, erp.original.Input.Selection, plan)
+			erp.original.Revision = erp.original.Input.Version
+			block := func(s sf.Source) error { time.Sleep(time.Until(s.Deadline)); return nil }
+			if phase == "before claim" {
+				merchant.build = block
+			} else {
+				erp.onMarker = func() { merchant.build = block }
+			}
+			require.ErrorIs(t, service.Run(t.Context(), "site", "org", erp.original.Operation), f.ErrConflict)
+			require.Zero(t, merchant.sends)
+			if phase == "before claim" {
+				require.Equal(t, "CONFIRMED", erp.original.Stage)
+				require.NotContains(t, erp.commands, "claim")
+			} else {
+				assertPreflightReceipt(t, erp)
+			}
+		})
+	}
+}
+
+func TestStoppedPreflightIsRecordedOnlyByTheCurrentDispatcher(t *testing.T) {
+	for _, cause := range []string{"order changed", "source unavailable", "plan rejected", "delivery changed", "lost result", "wrong result", "extra result data"} {
+		t.Run(cause, func(t *testing.T) {
+			service, erp, merchant := executionFixture()
+			id := erp.original.Operation
+			if cause == "delivery changed" {
+				erp.delivery = sf.Delivery{Name: "note", PackageID: "package"}
+				sel := sf.Selection{Purpose: "consumer_tracking", Delivery: erp.delivery.Name, Demand: erp.original.Target}
+				plan, _ := merchant.Build(t.Context(), merchant.source, erp.delivery, sel)
+				erp.original.Input = Prepared{Purpose: sel.Purpose, Demand: sel.Demand, Delivery: sel.Delivery, Selection: sel, Data: plan.Body, Version: preparedVersion(merchant.source, erp.delivery, sel, plan)}
+				erp.original.Revision = erp.original.Input.Version
+			}
+			erp.onMarker = func() {
+				switch cause {
+				case "source unavailable":
+					merchant.sourceErr = f.ErrUnavailable
+				case "plan rejected":
+					merchant.build = func(sf.Source) error { return f.ErrInvalid }
+				case "delivery changed":
+					erp.delivery.PackageID = "other"
+				default:
+					merchant.source.Lines[0].Quantity++
+				}
+			}
+			if cause == "lost result" || cause == "wrong result" || cause == "extra result data" {
+				erp.resultResponse = func(r f.Receipt) (json.RawMessage, error) {
+					if cause == "lost result" {
+						return nil, f.ErrUnknown
+					}
+					r.Result = json.RawMessage(`{"reason":"other"}`)
+					if cause == "extra result data" {
+						r.Result = json.RawMessage(`{"reason":"preflight_stopped_before_send","extra":1}`)
+					}
+					return json.Marshal(r)
+				}
+			}
+			err := service.Run(t.Context(), "site", "org", id)
+			require.Error(t, err)
+			if erp.resultResponse != nil {
+				require.ErrorIs(t, err, f.ErrUnknown)
+			}
+			assertPreflightReceipt(t, erp)
+			require.Zero(t, merchant.sends)
+			// A replay sees only the durable original result, even if its first response was lost.
+			before := len(erp.commands)
+			require.NoError(t, service.Run(t.Context(), "site", "org", id))
+			require.Equal(t, []string{"load_operation"}, erp.commands[before:])
+			require.Zero(t, merchant.sends)
+		})
+	}
+}
+
+func TestStoppedPreflightCannotWriteWithStaleAuthority(t *testing.T) {
+	for _, reason := range []string{"claim revoked", "execution revoked", "address revoked", "binding changed", "cancelled"} {
+		t.Run(reason, func(t *testing.T) {
+			service, erp, merchant := executionFixture()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if reason == "claim revoked" {
+				erp.onClaim = func() { merchant.denied = true }
+			}
+			erp.onMarker = func() {
+				merchant.sourceErr = f.ErrUnavailable
+				switch reason {
+				case "execution revoked":
+					merchant.denied = true
+				case "address revoked":
+					service.Open = func(_ context.Context, subject storecenter.FulfillmentSubject, _, _ string) (Merchant, error) {
+						if subject.Purpose == "fulfillment.address" {
+							return nil, f.ErrForbidden
+						}
+						return merchant, nil
+					}
+				case "binding changed":
+					merchant.changedBinding = true
+				case "cancelled":
+					cancel()
+				}
+			}
+			require.Error(t, service.Run(ctx, "site", "org", erp.original.Operation))
+			require.Zero(t, merchant.sends)
+			require.Nil(t, erp.recorded)
+			if reason == "claim revoked" {
+				require.Equal(t, "CLAIMED", erp.original.Stage)
+			} else {
+				require.Equal(t, "DISPATCHING", erp.original.Stage)
+			}
+		})
+	}
+}
+
+func TestLostProviderResultIsNeverClassifiedAsNotSent(t *testing.T) {
+	s, e, m := executionFixture()
+	m.sendErr = f.ErrUnknown
+	for range 2 {
+		require.NoError(t, s.Run(t.Context(), "site", "org", e.original.Operation))
+	}
+	require.Equal(t, 1, m.sends)
+	require.Equal(t, "UNKNOWN", e.original.Stage)
+	require.JSONEq(t, `{"reason":"provider_outcome_unproven"}`, string(e.original.Result))
+}
+
+// Both workers read CONFIRMED before either can race the ERP claim.
+type simultaneousLoad struct {
+	*executionERP
+	ready sync.WaitGroup
+}
+
+func (e *simultaneousLoad) Execute(ctx context.Context, c f.Command) (json.RawMessage, error) {
+	raw, err := e.executionERP.Execute(ctx, c)
+	if c.Command == "load_operation" {
+		e.ready.Done()
+		e.ready.Wait()
+	}
+	return raw, err
+}
+func TestConcurrentFulfillmentWorkersUseOneDispatch(t *testing.T) {
+	s, e, m := executionFixture()
+	erp := &simultaneousLoad{executionERP: e}
+	erp.ready.Add(2)
+	s.ERPs["org"] = erp
+	id := e.original.Operation
+	workers := []*executionMerchant{{fakeMerchant: m.fakeMerchant}, {fakeMerchant: m.fakeMerchant}}
+	errs := make(chan error, 2)
+	for _, worker := range workers {
+		local := *s
+		local.Open = func(context.Context, storecenter.FulfillmentSubject, string, string) (Merchant, error) {
+			return worker, nil
+		}
+		go func() { errs <- local.Run(t.Context(), "site", "org", id) }()
+	}
+	results := []error{<-errs, <-errs}
+	require.Contains(t, results, nil)
+	require.Contains(t, results, f.ErrConflict)
+	require.Equal(t, 1, workers[0].sends+workers[1].sends)
+	require.Equal(t, "SUCCEEDED", e.original.Stage)
+	recorded := 0
+	for _, c := range e.commands {
+		if c == "record_result" {
+			recorded++
+		}
+	}
+	require.Equal(t, 1, recorded)
+}
+
+func TestDispatchRequiresConfirmedVersionAndThisWorkersClaim(t *testing.T) {
+	for _, scenario := range []string{"wrong version", "lost claim", "another claim", "stale claim", "permission changed during build"} {
+		t.Run(scenario, func(t *testing.T) {
+			s, e, m := executionFixture()
+			if scenario == "wrong version" {
+				e.original.Revision = "different"
+			}
+			if scenario == "permission changed during build" {
+				m.build = func(sf.Source) error { m.denied = true; return nil }
+			}
+			e.claimResponse = func(receipt f.Receipt) (json.RawMessage, error) {
+				switch scenario {
+				case "lost claim":
+					return nil, f.ErrUnknown
+				case "another claim":
+					receipt.Operation = "another"
+				case "stale claim":
+					receipt.Revision = "previous"
+				}
+				return json.Marshal(receipt)
+			}
+			require.Error(t, s.Run(t.Context(), "site", "org", e.original.Operation))
+			require.Zero(t, m.sends)
+			require.Nil(t, e.recorded)
+			require.NotContains(t, e.commands, "mark_dispatching")
+			if scenario == "wrong version" || scenario == "permission changed during build" {
+				require.NotContains(t, e.commands, "claim")
+			} else {
+				require.Equal(t, "CLAIMED", e.original.Stage)
+				require.NoError(t, s.Run(t.Context(), "site", "org", e.original.Operation))
+				require.Zero(t, m.sends)
+			}
+		})
 	}
 }
