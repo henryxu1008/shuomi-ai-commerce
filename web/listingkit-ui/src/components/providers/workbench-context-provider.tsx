@@ -23,7 +23,7 @@ import {
 import { loadAcquisitionIntent, saveAcquisitionIntent, type PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 export type { PendingAcquisitionIntent } from "@/lib/api/acquisition-intent";
 import type { CollectionIntent } from "@/lib/api/product-collection";
-import { loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
+import { collectionIntentStorageKey, loadCollectionIntent, saveCollectionIntent } from "@/lib/api/collection-intent";
 import type { SupplyIntent } from "@/lib/api/supply-chain";
 import { loadSupplyIntent, saveSupplyIntent } from "@/lib/api/supply-intent";
 import { clearTemplateReceipts, reconcileTemplateAuthority, templateAuthority } from "@/components/workbench/agents/template-receipt-scope";
@@ -68,7 +68,7 @@ type WorkbenchContextValue = {
   setPendingAcquisitionIntent: (intent: PendingAcquisitionIntent | null) => boolean;
   pendingCollectionIntent: CollectionIntent | null;
   collectionIntentReady: boolean;
-  setPendingCollectionIntent: (intent: CollectionIntent | null) => boolean;
+  setPendingCollectionIntent: (intent: CollectionIntent | null, expected?: CollectionIntent | null) => boolean;
   pendingSupplyIntent: SupplyIntent | null;
   supplyIntentReady: boolean;
   setPendingSupplyIntent: (intent: SupplyIntent | null) => boolean;
@@ -98,8 +98,9 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   const [pendingCollectionIntent, setCollectionIntent] = useState<CollectionIntent | null>(null);
   const collectionIntentRef = useRef<CollectionIntent | null>(null);
   const [collectionIntentReady, setCollectionIntentReady] = useState(false);
-  const setPendingCollectionIntent = useCallback((intent: CollectionIntent | null) => {
-    if (!saveCollectionIntent(intent, collectionIntentRef.current)) return false;
+  const setPendingCollectionIntent = useCallback((intent: CollectionIntent | null, expected: CollectionIntent | null = null) => {
+    if (collectionIntentRef.current !== expected || !saveCollectionIntent(intent, expected)) return false;
+    if (intent === expected) return true;
     collectionIntentRef.current = intent;
     setCollectionIntent(intent);
     return true;
@@ -108,6 +109,15 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   const [supplyIntentReady,setSupplyIntentReady]=useState(false);
   useEffect(() => {
     let active = true;
+    const readCollectionIntent = () => {
+      const intent = loadCollectionIntent();
+      collectionIntentRef.current = intent;
+      setCollectionIntent(intent);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === collectionIntentStorageKey) readCollectionIntent();
+    };
+    window.addEventListener("storage", onStorage);
     // Hydrate browser storage after the initial server-compatible render.
     void Promise.resolve().then(() => {
       if (active) {
@@ -115,15 +125,13 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
         acquisitionIntentRef.current = acquisitionIntent;
         setAcquisitionIntent(acquisitionIntent);
         setAcquisitionIntentReady(true);
-        const collectionIntent = loadCollectionIntent();
-        collectionIntentRef.current = collectionIntent;
-        setCollectionIntent(collectionIntent);
+        readCollectionIntent();
         setCollectionIntentReady(true);
         setSupplyIntent(loadSupplyIntent());
         setSupplyIntentReady(true);
       }
     });
-    return () => { active = false; };
+    return () => { active = false; window.removeEventListener("storage", onStorage); };
   }, []);
   const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null)=>{if(!saveSupplyIntent(intent))return false;setSupplyIntent(intent);return true},[]);
   const guardsRef = useRef(new Set<(target: WorkbenchOrganization) => boolean | Promise<boolean>>());
