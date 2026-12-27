@@ -243,6 +243,23 @@ func TestContentImageScope(t *testing.T) {
 		require.Error(t, p.validate(c))
 		p.SelectionTextPolicies["org-b"] = p.SelectionTextPolicies["org"]
 		require.NoError(t, p.validate(c))
+		// Four policies per organization still count against the existing
+		// process-wide catalog limit. The admission list grants no capacity.
+		for n := 3; n <= 33; n++ {
+			org := fmt.Sprintf("org-%d", n)
+			addContentOrganization(c, org)
+			p.ResearchTextPolicies[org] = p.ResearchTextPolicies["org"]
+			p.SelectionTextPolicies[org] = p.SelectionTextPolicies["org"]
+			if n == 32 {
+				require.NoError(t, p.validate(c))
+				full, err := c.modelRouteDefinitions()
+				require.NoError(t, err)
+				require.Len(t, full, 128)
+			}
+		}
+		require.NoError(t, p.validate(c))
+		_, err = c.modelRouteDefinitions()
+		require.Error(t, err)
 		p.SelectionTextPolicies = map[string]governed.RoutePolicy{"other": policy}
 		require.Error(t, p.validate(c))
 		p.SelectionTextPolicies = nil

@@ -26,8 +26,11 @@ import (
 
 // A configured enterprise leaves the old title entry even while qualification is unavailable.
 func (a *productAgentApplication) formalTitleSelected(org string) bool {
-	return a.managedAcquisitionTitle(org) || a.platformTextTitleSelected(org) ||
-		a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
+	return a.managedAcquisitionTitle(org) || a.platformTextTitleSelected(org) || a.bailianAcquisitionTitleSelected(org)
+}
+
+func (a *productAgentApplication) bailianAcquisitionTitleSelected(org string) bool {
+	return a.config.BailianAcquisitionTitle != nil && a.config.BailianAcquisitionTitle.OrganizationID == org
 }
 
 func (a *productAgentApplication) hasFormalTitleAssembly() bool {
@@ -143,7 +146,7 @@ func (a *productAgentApplication) currentPlatformTextDescription(ctx context.Con
 func (a *productAgentApplication) qualifiesFormalTitle(ctx context.Context, org string, base aicapability.ModelProfile) (aicapability.ModelProfile, aicapability.SharedPlatformSendPolicy, error) {
 	profile := nativeTitleExecutionProfile(base)
 	binding := a.config.BailianAcquisitionTitle
-	if binding == nil {
+	if !a.bailianAcquisitionTitleSelected(org) {
 		return aicapability.ModelProfile{}, aicapability.SharedPlatformSendPolicy{}, aiworkbench.ErrUnavailable
 	}
 	policy, err := a.config.PlatformChannels.QualifyBailianAcquisitionTitle(ctx, *binding, org, profile)

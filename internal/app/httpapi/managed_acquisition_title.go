@@ -31,7 +31,7 @@ func (a *productAgentApplication) managedAcquisitionTitle(org string) bool {
 
 func (a *productAgentApplication) currentManagedAcquisitionTitle(ctx context.Context, org string) (ai.ModelProfile, error) {
 	if !a.managedAcquisitionTitle(org) || a.titleRoutes == nil || !a.config.Limits.Valid() ||
-		a.config.BailianAcquisitionTitle != nil || a.config.nativeTitle != nil || a.platformTextTitleSelected(org) {
+		a.bailianAcquisitionTitleSelected(org) || a.config.nativeTitle != nil || a.platformTextTitleSelected(org) {
 		return ai.ModelProfile{}, aiworkbench.ErrUnavailable
 	}
 	// Use the shared title choice through the title agent's own admission

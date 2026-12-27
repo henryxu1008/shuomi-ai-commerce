@@ -33,7 +33,7 @@ func TestRetainedCommerceSameKeyDifferentOrganizations(t *testing.T) {
 	const model = "future-openai-retained"
 	tenants := []dynamicGoalTenant{
 		{org: "B", actor: "admin", member: "member-B-admin", model: model},
-		{org: "A", actor: "admin2", member: "member-A-admin2", model: model},
+		{org: "A", actor: "admin", member: "member-A-admin", model: model},
 	}
 	var counts, creates, unexpected atomic.Int32
 	var loseA atomic.Bool
@@ -74,7 +74,8 @@ func TestRetainedCommerceSameKeyDifferentOrganizations(t *testing.T) {
 		transport: func(*testing.T, *atomic.Int32) http.RoundTripper { return transport },
 		retainedStartup: func(t *testing.T, f *acquisitionHTTPFixture, original *productAgentApplication, chat AIWorkbenchDependencies, _ *collection.Service, deps routeAuthDependencies, auth *authz.ListingKitAuthorizer) {
 			ctx := t.Context()
-			f.grants.orgByActor = map[string]string{"admin": "B", "admin2": "A"}
+			// One signed-in user has a separate membership in both enterprises.
+			f.grants.orgByActor = nil
 			auth.SetRolePolicyReader(nativeGoalRolePolicy{})
 			a := original.content
 			a.config.ContentOnly, a.config.ContentImageConfigurationOnly = true, true
@@ -226,7 +227,7 @@ func TestRetainedCommerceSameKeyDifferentOrganizations(t *testing.T) {
 			f.grants.acquisitionOnly.Store(false)
 			current, _, err := service.Current(ctx, "A")
 			require.NoError(t, err)
-			_, err = service.ChooseModelPurpose(ctx, "A", "admin2", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: current.ID, Purpose: string(ai.OperationCommerceGoalDecision), Clear: true}, func(context.Context) error { return nil })
+			_, err = service.ChooseModelPurpose(ctx, "A", "admin", uuid.NewString(), d.ModelPurposeInput{ExpectedRevision: current.ID, Purpose: string(ai.OperationCommerceGoalDecision), Clear: true}, func(context.Context) error { return nil })
 			require.NoError(t, err)
 			require.Equal(t, "UNSELECTED", m.CommerceRouteState(ctx, "A"))
 			require.Equal(t, "SELECTED", m.CommerceRouteState(ctx, "B"))
