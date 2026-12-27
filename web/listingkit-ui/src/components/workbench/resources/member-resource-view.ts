@@ -8,6 +8,13 @@ export const roles: Record<string, string> = {
   listingkit_operator: "运营",
   listingkit_viewer: "只读成员",
 };
+type MemberIdentity = Pick<MemberResourceEntry, "displayName" | "loginName" | "memberId">;
+export function matchesMember(member: MemberIdentity, search: string) {
+  const term = search.trim().toLowerCase();
+  return [member.displayName, member.loginName, member.memberId].some(
+    (value) => value.toLowerCase().includes(term),
+  );
+}
 export const name = (member: MemberResourceEntry) =>
   member.displayName || member.loginName || member.memberId;
 export const live = (member: MemberResourceEntry) => member.state === "active";
