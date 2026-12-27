@@ -469,6 +469,16 @@ it.each(["ready","archived","revoke","pending"])("uses the writable listing scop
   expect(!!screen.queryByRole("button",{name:"图片任务"})).toBe(scenario==="ready");
 });
 
+it("uses just the selected own product in a batch containing a template",async()=>{
+  const batchId=fixture.item.batchId;
+  fixture.listingReference.mockResolvedValue({reference:{itemId,storeId},revision:1});
+  fixture.batch.mockResolvedValue({id:batchId,count:2,revision:6,supplyTransferSupported:false,selectableSourceKinds:["own"]});
+  open();
+  await screen.findByText("Thermos");
+  fireEvent.click(await screen.findByRole("button",{name:"使用这件商品"}));
+  await waitFor(()=>expect(fixture.operation).toHaveBeenCalledExactlyOnceWith("transfer",{batchId,expectedRevision:6,itemIds:[itemId]}));
+});
+
 it("ignores the previous transfer lookup after the item is removed",async()=>{
   fixture.listingReference.mockImplementation(async input=>input.method==="GET"?{reference:{itemId,storeId},revision:2}:{reference:input.body.reference,revision:3});
   let resolve!:(page:unknown)=>void;
@@ -494,14 +504,4 @@ it("ignores a late listing title after another intake selection",async()=>{
   current=false;
   await act(async()=>finish({subject:{kind:"own_product",id:itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}));
   expect(fixture.title).not.toHaveBeenCalled();
-});
-
-it("uses just the selected own product in a batch containing a template",async()=>{
-  const batchId=fixture.item.batchId;
-  fixture.listingReference.mockResolvedValue({reference:{itemId,storeId},revision:1});
-  fixture.batch.mockResolvedValue({id:batchId,count:2,revision:6,supplyTransferSupported:false,selectableSourceKinds:["own"]});
-  open();
-  await screen.findByText("Thermos");
-  fireEvent.click(await screen.findByRole("button",{name:"使用这件商品"}));
-  await waitFor(()=>expect(fixture.operation).toHaveBeenCalledExactlyOnceWith("transfer",{batchId,expectedRevision:6,itemIds:[itemId]}));
 });

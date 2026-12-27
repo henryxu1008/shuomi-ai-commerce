@@ -95,6 +95,27 @@ func TestSupplyOptimizationRequiresConfiguredAdmission(t *testing.T) {
 	require.Contains(t, response.Body.String(), "NOT_READY")
 }
 
+func TestTransferCannotInterpretAnExplicitEmptySelectionAsTheWholeBatch(t *testing.T) {
+	const id = "11111111-1111-4111-8111-111111111111"
+	for _, tc := range []struct {
+		suffix string
+		valid  bool
+	}{
+		{"", true}, {`,"itemIds":["` + id + `"]`, true},
+		{`,"itemIds":null`, false}, {`,"itemIds":[]`, false},
+		{`,"itemIds":[],"itemIds":["` + id + `"]`, false}, {`,"itemIDs":[]`, false},
+	} {
+		t.Run(tc.suffix, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, ListingBasePath+"/transfer", strings.NewReader(`{"batchId":"`+id+`","expectedRevision":1`+tc.suffix+"}"))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Idempotency-Key", id)
+			var input preparation.TransferInput
+			_, err := listingBody(req, &input, true)
+			require.Equal(t, tc.valid, err == nil && input.Validate() == nil)
+		})
+	}
+}
+
 func TestSupplyRejectsMalformedQueryInsteadOfSilentlyDroppingIt(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.URL.RawQuery = "keyword=%ZZ"
@@ -134,26 +155,5 @@ func TestOptimizationOptionsAcceptsBoundedCurrentPageQuery(t *testing.T) {
 		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, ListingBasePath+"/optimization-options?"+query, nil))
 		require.Equal(t, http.StatusBadRequest, response.Code)
 		require.False(t, called)
-	}
-}
-
-func TestTransferCannotInterpretAnExplicitEmptySelectionAsTheWholeBatch(t *testing.T) {
-	const id = "11111111-1111-4111-8111-111111111111"
-	for _, tc := range []struct {
-		suffix string
-		valid  bool
-	}{
-		{"", true}, {`,"itemIds":["` + id + `"]`, true},
-		{`,"itemIds":null`, false}, {`,"itemIds":[]`, false},
-		{`,"itemIds":[],"itemIds":["` + id + `"]`, false}, {`,"itemIDs":[]`, false},
-	} {
-		t.Run(tc.suffix, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, ListingBasePath+"/transfer", strings.NewReader(`{"batchId":"`+id+`","expectedRevision":1`+tc.suffix+"}"))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Idempotency-Key", id)
-			var input preparation.TransferInput
-			_, err := listingBody(req, &input, true)
-			require.Equal(t, tc.valid, err == nil && input.Validate() == nil)
-		})
 	}
 }
