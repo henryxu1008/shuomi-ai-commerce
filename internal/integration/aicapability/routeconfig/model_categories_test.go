@@ -97,6 +97,20 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 	require.Equal(t, []string{"generation"}, owned[conn].Models[0].Abilities)
 	require.False(t, owned[conn].Models[0].Ready)
 	require.Empty(t, s.OwnedModelInventory(t.Context(), org, rows, owned))
+	t.Run("standalone public hint cannot survive credential rotation", func(t *testing.T) {
+		worker := *s
+		worker.TextTests = &TextTests{ownedCommerceProject: worker.ProjectID, rates: rates}
+		account := f.scopedDirectoryStore[org]
+		previous := account.meta
+		defer func() { account.meta = previous }()
+		require.True(t, worker.OwnedCommerceActionEnabled(org))
+		hint := commerceHint{org, conn, "shared-model", "original-proof"}
+		account.meta.Revision++
+		account.meta = account.meta.WithIdentity()
+		// The fixture transport fails on any request. A stale draft must be
+		// rejected before accessing either the ledger or a public document.
+		worker.refreshCommerceHint(t.Context(), hint)
+	})
 	t.Run("durable public facts without scoped hints or quotes", func(t *testing.T) {
 		s.DirectoryHint = nil
 		idx, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")

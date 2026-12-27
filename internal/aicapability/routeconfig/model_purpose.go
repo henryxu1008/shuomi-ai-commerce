@@ -306,6 +306,20 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 	return q, nil
 }
 
+// CommerceProtocolReceiptRevision identifies a route whose original test
+// recorded the protocol alone. A reply lookup may reproduce this identity
+// without a warm model card. It grants neither selection nor execution.
+func CommerceProtocolReceiptRevision(org string, ref ModelBindingReference, proof string) (string, error) {
+	if !credential.ValidID(org) || org == credential.PlatformOwner || CommerceActionConnection(ref) == "" || !ai.IsScopedCommandID("ability-", proof) {
+		return "", ErrNeedsConfiguration
+	}
+	return sharedDigest(struct {
+		Org, Purpose string
+		Ref          ModelBindingReference
+		ReceiptProof string
+	}{org, string(ai.OperationCommerceGoalDecision), ref, proof})
+}
+
 func purposeQuote(q ModelQualification, p string) (string, error) {
 	if !q.Ready {
 		return "", ErrNeedsConfiguration
@@ -315,11 +329,8 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 			return "", ErrNeedsConfiguration
 		}
 		evidence := *q.CommerceConfiguration
-		// An original protocol-only receipt never contained a dated capacity.
-		// Its later public refresh must not change a saved purpose or the
-		// route digest used to locate an actual delivered Chat reply.
 		if evidence.OriginWithoutCapacity {
-			evidence.Capacity = ai.CommerceModelCapacity{Version: evidence.Capacity.Version, PublicModel: evidence.Capacity.PublicModel, Snapshot: evidence.Capacity.Snapshot}
+			return CommerceProtocolReceiptRevision(q.OrganizationID, q.Reference, evidence.ReceiptProof)
 		}
 		return sharedDigest(struct {
 			Org, Purpose string

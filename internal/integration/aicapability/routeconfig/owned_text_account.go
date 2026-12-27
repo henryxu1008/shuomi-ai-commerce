@@ -247,6 +247,12 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 				}
 				if model.CommerceActionVerified && !legacy {
 					model.Abilities = []string{"text"}
+					if model.CommerceDocumentsPending {
+						select {
+						case s.TextTests.commerceHints <- commerceHint{org, row.ConnectionID, m.Model, q.BoundEvidenceVersion}:
+						default: // The next authorized list or send preparation can retry.
+						}
+					}
 				}
 			}
 			if legacy {

@@ -11,8 +11,8 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/testrates"
 )
 
-// A response can replace the short OK probe only when the original account
-// and the current independently verified limits still identify the same wire.
+// A response can replace the short OK probe only on the exact account,
+// registration, strict v2 receipt and snapshot used for the delivered reply.
 // Existing ordinary receipts always win, preserving published choice IDs.
 func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarget, known *d.ModelQualification) (ownedTextProof, error) {
 	p := s.TextTests
@@ -22,16 +22,32 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 		!p.cfg.OpenAIEnterpriseText || time.Now().Before(p.cfg.From) || !time.Now().Before(p.cfg.Until) {
 		return proof, err
 	}
+	strict := t
+	strict.ability = ai.CommerceActionTestAbilityV2
 	if known == nil {
-		strict := t
-		strict.ability = ai.CommerceActionTestAbilityV2
 		q, e := s.commerceTestQualification(ctx, strict, "")
 		if e != nil {
 			return ownedTextProof{}, e
 		}
 		known = &q
 	}
+	var maxInput int64
 	profile, ok := ownedReplyProfile(ctx, t, *known)
+	if ok {
+		maxInput = known.CommerceConfiguration.PriceMaxInput
+	} else if known.BoundEvidenceVersion != "" && (known.Reason == "MODEL_CAPACITY_MISSING" || known.CommerceConfiguration != nil && known.CommerceConfiguration.SchemaVersion == "") {
+		// Selection may still prefer v1 while the v2 public terms are cold.
+		// Do not use that selection as evidence. Read the v2 receipt itself.
+		f, id, e := s.currentCommerceReceipt(ctx, strict)
+		if e != nil {
+			return ownedTextProof{}, e
+		}
+		if id != "" {
+			receipt := f.PlatformVerification.TextTest
+			profile, ok = protocolReplyProfile(t, receipt, id)
+			maxInput = receipt.Owned.MaxInput
+		}
+	}
 	if !ok {
 		return proof, err
 	}
@@ -42,7 +58,7 @@ func (s *PlatformChannels) ownedTextEvidence(ctx context.Context, t textTestTarg
 	if !found {
 		return proof, err
 	}
-	result := p.ordinaryEvidence(t, profile.ModelID, known.CommerceConfiguration.PriceMaxInput)
+	result := p.ordinaryEvidence(t, profile.ModelID, maxInput)
 	result.reused = true
 	return result, nil
 }
@@ -61,9 +77,35 @@ func ownedReplyProfile(ctx context.Context, t textTestTarget, q d.ModelQualifica
 	if err != nil {
 		return ai.ModelProfile{}, false
 	}
-	return ai.ModelProfile{ClientName: q.Reference.ID, ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, ProviderID: m.Provider, ModelID: e.Capacity.Snapshot,
+	return replyIdentity(m, q.Reference.ID, e.Capacity.Snapshot, digest), true
+}
+
+// Only receipts with no original capacity use this digest. No limits or
+// runnable profile can be inferred from the later, now missing public card.
+func protocolReplyProfile(t textTestTarget, receipt *ai.TextTestEvidence, proof string) (ai.ModelProfile, bool) {
+	m := t.meta
+	if !t.enterpriseOpenAI || !m.OwnedTextAccount() || m.Provider != "openai" || t.source != cred.OfficialMiniTemplate ||
+		receipt == nil || receipt.Ability != ai.CommerceActionTestAbilityV2 || !receipt.ReplyOK ||
+		receipt.RegistrationRevision != t.registration || receipt.CredentialRevision != m.Revision {
+		return ai.ModelProfile{}, false
+	}
+	e := receipt.Owned
+	if e == nil || e.Template != t.source || e.InferenceSHA != m.EndpointDigest || e.CommerceCapacity != (ai.CommerceModelCapacity{}) ||
+		e.MaxInput < ai.CommerceActionTestInput || e.MaxInput > 1_000_000_000 || ai.TextTestLimit(m.Provider, t.model) != ai.TextTestLimit(m.Provider, e.Snapshot) {
+		return ai.ModelProfile{}, false
+	}
+	ref := d.CommerceActionReference(m.OrganizationID, m.ConnectionID, t.model, t.version, m.Reference, e.Snapshot)
+	digest, err := d.CommerceProtocolReceiptRevision(m.OrganizationID, ref, proof)
+	if err != nil {
+		return ai.ModelProfile{}, false
+	}
+	return replyIdentity(m, ref.ID, e.Snapshot, digest), true
+}
+
+func replyIdentity(m cred.Metadata, client, snapshot, digest string) ai.ModelProfile {
+	return ai.ModelProfile{ClientName: client, ConnectionID: m.ConnectionID, CredentialVersion: m.Reference, ProviderID: m.Provider, ModelID: snapshot,
 		RoutingPolicyVersion: digest, EndpointIdentityDigest: m.EndpointDigest, UsageMappingVersion: "openai-text-v1", BillingMode: ai.ModelUsageOnly,
-		PromptVersion: ai.CommerceDecisionPromptV2, OutputSchemaVersion: ai.CommerceDecisionSchemaV2}, true
+		PromptVersion: ai.CommerceDecisionPromptV2, OutputSchemaVersion: ai.CommerceDecisionSchemaV2}
 }
 
 // Reconstruct an admitted route, not just an equal display name. In particular,

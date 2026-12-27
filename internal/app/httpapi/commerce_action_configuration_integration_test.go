@@ -360,11 +360,73 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		t.Fatal("missing qualified purpose model")
 		return d.ModelOption{}
 	}
+	// In the standalone strict-action mode no legacy pilot or selected
+	// purpose can discover the target. The scoped list reader must share
+	// its pending work with the original background service.
+	recoverFromList := func(model string) {
+		t.Helper()
+		selected, err := service.CommerceDecisionSelection(ctx, actor.Organization)
+		require.NoError(t, err)
+		require.False(t, selected)
+		read := func() q.OwnedTextModel {
+			t.Helper()
+			var view struct {
+				TextProviders map[string]q.OwnedTextProvider
+			}
+			require.NoError(t, json.Unmarshal([]byte(request(200, actor.Organization, "GET", "", "", nil)), &view))
+			provider := view.TextProviders[conn]
+			require.True(t, provider.CommerceActionTestOnly)
+			for _, row := range provider.Models {
+				if row.Model == model {
+					return row
+				}
+			}
+			t.Fatal("missing registered model")
+			return q.OwnedTextModel{}
+		}
+		beforeDocs, beforeCounts, beforeDirectory := documentReads, count, directory
+		cold := read()
+		require.True(t, cold.CommerceActionVerified)
+		require.True(t, cold.CommerceDocumentsPending)
+		require.False(t, cold.CommerceCapacityVerified)
+		require.Equal(t, beforeDocs, documentReads, "a list read cannot fetch public documents")
+		var warned bool
+		func() {
+			worker, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				platform.MaintainPublicCapabilities(worker, func() { warned = true })
+			}()
+			// Join before reading fixture counters or changing the transport.
+			defer func() { cancel(); <-done }()
+			require.Eventually(t, func() bool {
+				view, err := service.ModelPurposes(worker, actor.Organization, purpose)
+				if err != nil {
+					return false
+				}
+				for _, o := range view.Options {
+					if o.Model == model {
+						return o.Ready
+					}
+				}
+				return false
+			}, 10*time.Second, 50*time.Millisecond, "the background verifier must recover the unselected model")
+		}()
+		require.False(t, warned)
+		require.Greater(t, documentReads, beforeDocs)
+		warm := read()
+		require.True(t, warm.CommerceActionVerified)
+		require.True(t, warm.CommerceCapacityVerified)
+		require.False(t, warm.CommerceDocumentsPending)
+		require.Equal(t, beforeCounts, count)
+		require.Equal(t, beforeDirectory, directory)
+	}
 	for _, model := range models {
 		v := firstResult
 		if model == first {
 			beforeKeys, beforeSends := secrets.reads.Load(), sends
-			shared.RefreshCommerceDocuments(ctx, model, func(context.Context) bool { return true })
+			recoverFromList(model)
 			skipped := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+model, "", nil)
 			require.Contains(t, skipped, "already-verified")
 			require.Equal(t, beforeKeys, secrets.reads.Load())

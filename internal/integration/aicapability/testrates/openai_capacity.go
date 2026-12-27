@@ -13,10 +13,18 @@ import (
 // These independently published limits are never a pricing tier.
 type OpenAIModelLimits struct{ Context, Input, Output int64 }
 
+type supportFact uint8
+
+const (
+	noStatement supportFact = iota
+	confirmedSupport
+	confirmedWithdrawal
+)
+
 type openAICard struct {
-	digest                                 [sha256.Size]byte
-	snapshot                               string
-	textUnsupported, structuredUnsupported bool
+	digest           [sha256.Size]byte
+	snapshot         string
+	text, structured supportFact
 }
 
 // Only explicit, unambiguous supplier statements on this exact model card
@@ -24,7 +32,10 @@ type openAICard struct {
 func (md openAIDoc) commerceCard(slug string) openAICard {
 	snapshot, explicit, ok := md.modelSnapshotEvidence(slug, false, "text")
 	if !ok {
-		return openAICard{textUnsupported: md.excludesText(slug)}
+		if md.excludesText(slug) {
+			return openAICard{text: confirmedWithdrawal}
+		}
+		return openAICard{}
 	}
 	var card openAICard
 	seen := false
@@ -37,8 +48,19 @@ func (md openAIDoc) commerceCard(slug string) openAICard {
 	}) && seen {
 		card.snapshot = snapshot
 	}
-	_, card.structuredUnsupported = md.structuredOutputs()
-	card.textUnsupported = md.endpointSupport("Responses", "`v1/responses`") == "Unsupported" && md.uniqueResponsesSection()
+	if yes, no := md.structuredOutputs(); yes {
+		card.structured = confirmedSupport
+	} else if no {
+		card.structured = confirmedWithdrawal
+	}
+	if md.uniqueResponsesSection() {
+		switch md.endpointSupport("Responses", "`v1/responses`") {
+		case "Supported":
+			card.text = confirmedSupport
+		case "Unsupported":
+			card.text = confirmedWithdrawal
+		}
+	}
 	return card
 }
 

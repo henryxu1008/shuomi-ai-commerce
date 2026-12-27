@@ -165,10 +165,21 @@ func (b *book) observeCard(model string, digest [sha256.Size]byte, card openAICa
 	if b.openAICards == nil {
 		b.openAICards = make(map[string]openAICard)
 	}
-	if b.openAICards[model].digest != digest || card.snapshot != "" || card.textUnsupported || card.structuredUnsupported {
-		card.digest = digest
-		b.openAICards[model] = card
+	// A new digest invalidates the old execution terms immediately. Only
+	// explicit facts about a particular capability can replace earlier
+	// contrary evidence, never a partial document or a cancelled read.
+	prior := b.openAICards[model]
+	card.digest = digest
+	if card.snapshot == "" {
+		card.snapshot = prior.snapshot
 	}
+	if card.text == noStatement {
+		card.text = prior.text
+	}
+	if card.structured == noStatement {
+		card.structured = prior.structured
+	}
+	b.openAICards[model] = card
 	if b.openAIModalities[model].detail != digest {
 		delete(b.openAIModalities, model)
 	}
@@ -274,7 +285,7 @@ func (c *Catalog) openAISnapshotChanged(model, publicModel, snapshot string, str
 		return false
 	}
 	card := b.openAICards[publicModel]
-	return card.textUnsupported || structured && card.structuredUnsupported || card.snapshot != "" && card.snapshot != snapshot
+	return card.text == confirmedWithdrawal || structured && card.structured == confirmedWithdrawal || card.snapshot != "" && card.snapshot != snapshot
 }
 
 // CommerceExecutionDocumentsCurrent is stricter than the configuration-only

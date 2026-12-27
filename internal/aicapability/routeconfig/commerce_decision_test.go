@@ -75,6 +75,13 @@ func TestCommerceDecisionKeepsReceiptButRequiresCurrentMatchingDocuments(t *test
 	frozen, err := q.TextReplyRevision(ctx, nil)
 	require.NoError(t, err)
 	require.Equal(t, rev, frozen)
+	original, err := sharedDigest(struct {
+		Org, Purpose string
+		Ref          ModelBindingReference
+		Evidence     CommerceActionConfiguration
+	}{org, string(ai.OperationCommerceGoalDecision), ref, e})
+	require.NoError(t, err)
+	require.Equal(t, original, frozen, "a historical receipt with capacity keeps its original digest")
 	blocked := func() {
 		t.Helper()
 		result, _, err := service.CommerceDecisionRoute(ctx, org)
@@ -130,6 +137,13 @@ func TestCommerceDecisionKeepsReceiptButRequiresCurrentMatchingDocuments(t *test
 	allow := func(context.Context) bool { return true }
 	recovered := service.RefreshCommerceDecisionDocuments(ctx, org, allow)
 	require.NotEmpty(t, recovered)
+	receiptOnly, err := sharedDigest(struct {
+		Org, Purpose string
+		Ref          ModelBindingReference
+		ReceiptProof string
+	}{org, string(ai.OperationCommerceGoalDecision), ref, e.ReceiptProof})
+	require.NoError(t, err)
+	require.Equal(t, receiptOnly, recovered, "the route is reproducible from the original receipt even without any public facts")
 	_, ready, err := service.CommerceDecisionRoute(ctx, org)
 	require.NoError(t, err)
 	require.Equal(t, recovered, ready)
