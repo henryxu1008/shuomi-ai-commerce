@@ -820,7 +820,7 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
     <ModelSearch value={search} onChange={value=>{setSearch(value);setSelected(undefined)}}/>
     <div className={styles.optionList}>
      {!options.length&&<p role="status">未找到匹配的型号或渠道。</p>}
-     <SourceChoiceGroups options={options} preferred={preferred} render={option=><label className={styles.option} key={option.reference.id+":"+option.reference.version}>
+     <SourceChoiceGroups forDefault filtering={!!search.trim()} options={options} preferred={preferred} render={option=><label className={styles.option} key={option.reference.id+":"+option.reference.version}>
       <input type="radio" name="text-channel" disabled={!option.ready||!option.quote}
        checked={!quoteChanged&&selected?.reference.id===option.reference.id&&selected?.reference.version===option.reference.version}
        onChange={()=>setSelected(option)} />
@@ -1213,7 +1213,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
        <ModelSearch value={search} onChange={value=>{setSearch(value);setChoice(undefined)}}/>
        <div className={styles.optionList}>
         {!visible.length&&<p role="status">未找到匹配的型号或渠道。</p>}
-        <SourceChoiceGroups options={visible} preferred={preferred} render={option=>{
+        <SourceChoiceGroups filtering={!!search.trim()} options={visible} preferred={preferred} render={option=>{
          const selected=choice===undefined&&row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation?row.current:choice;
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}

@@ -113,6 +113,14 @@ it.each(["current","outdated"])("opens default editors in place and matches curr
  expect(text).toHaveTextContent(id==="current"?"企业向服务商付费，不扣硕米点数":"费用待确认");
  await user.click(text);
  const dialog=await screen.findByRole("dialog",{name:"切换企业文本模型"});
+ const chooser=within(dialog);
+ expect(chooser.getByRole("region",{name:"平台已开放"})).toHaveTextContent("当前没有可设为企业默认的平台型号");
+ const search=chooser.getByRole("searchbox",{name:"搜索型号或渠道"});
+ await user.type(search,"absent");
+ expect(chooser.getByText("未找到匹配的型号或渠道。")).toBeVisible();
+ expect(chooser.queryByText(/当前没有可设为企业默认/)).toBeNull();
+ await user.clear(search);
+ expect(chooser.getByRole("region",{name:"平台已开放"})).toHaveTextContent("可按业务选用");
  await user.click(within(dialog).getByRole("button",{name:"取消"}));
  await waitFor(()=>expect(text).toHaveFocus());
  await user.click(cards.getByRole("button",{name:"修改商品图片模型"}));
