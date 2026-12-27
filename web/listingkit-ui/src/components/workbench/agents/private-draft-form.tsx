@@ -39,8 +39,8 @@ function DraftRecovery({scope,command,retry}:{scope:CustomScope;command:Inspecti
     <p>原检查的结果尚未确认。草稿 {recordId} · v{expectedRevision} · 执行模式版本 {expectedModeRevision}</p>
     {title===undefined?<p>正在核对原草稿…</p>:title===null?<><p>无法确认原草稿版本，请恢复访问后重新读取。原请求已保留。</p>
       <Button variant="outline" onClick={()=>{setTitle(undefined);refresh(v=>v+1)}}>重新读取原草稿</Button></>:<>
-      <p>检查「{title}」并保存报告。核实会使用原请求编号重新提交，若此前未完成，本次可能生效。</p>
-      <Button variant="outline" onClick={retry}>核实同一次检查</Button></>}
+      <p>将按原请求重新提交「{title}」。如果上次未完成，本次可能执行检查并保存报告。</p>
+      <Button variant="outline" onClick={retry}>继续检查并保存报告</Button></>}
   </div>;
 }
 
@@ -86,7 +86,7 @@ export function PrivateDraftForm({scope,id,canUse,saved,offlineTrial=false}:{sco
         if(verification)setMessage("暂时无法核实原检查，请保留原草稿引用与请求编号，恢复来源访问后核实。");
         else{pending.clear(command);setSelected(undefined);setReload(v=>v+1);setMessage("草稿版本或可用状态已变化，请重新选择当前草稿。");}
       }
-      else setMessage(e instanceof CustomizationError&&e.code==="OUTCOME_UNKNOWN"?"结果尚未确认，请核实同一次检查。":"无法确认原检查，请保留原草稿引用与请求编号后核实。");
+      else setMessage(e instanceof CustomizationError&&e.code==="OUTCOME_UNKNOWN"?"原检查结果尚未确认，请核对草稿后再继续。":"无法确认原检查，请保留原草稿引用与请求编号后核实。");
     }finally{clearTimeout(timer);flight.current=false;if(live.current)setBusy(false)}
   }
   return <Card className={`${styles.panel} ${qualityStyles.form}`}><h2>选择上传前的平台草稿</h2><p>直接检查保存的草稿，无需重填商品资料。当前支持 SHEIN 美国站。</p>

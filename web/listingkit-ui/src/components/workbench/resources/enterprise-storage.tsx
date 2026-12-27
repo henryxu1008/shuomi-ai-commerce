@@ -21,7 +21,8 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
   const offers=useQuery({queryKey:["workbench",userId,organizationId,scope,"storage-offers",sequence],queryFn:({signal})=>getStorageOffers(userId,organizationId,signal),staleTime:0,gcTime:0,retry:false,enabled:!readOnly&&!!summary.data&&!summary.isError});
   const key=`storage-purchase.pending:${JSON.stringify([userId,organizationId])}`;
   const raw=useSyncExternalStore(subscribe,()=>{if(readOnly)return "";try{return sessionStorage.getItem(key)??""}catch{return "__unavailable__"}},()=>"__loading__");
-  const pending=readPending(raw);const ready=raw!=="__loading__"&&!pending.invalid;
+  const [receipt,setReceipt]=useState<ReturnType<typeof pendingSchema.parse>|null>(null);
+  const pending=readPending(raw,receipt);const ready=raw!=="__loading__"&&!pending.invalid;
   const [quantity,setQuantity]=useState("1"),[dialogOpen,setDialogOpen]=useState(false);
   const [quote,setQuote]=useState<StorageQuote|null>(null),[wallet,setWallet]=useState<string|null>(null),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
   const active=useRef<AbortController|null>(null),mounted=useRef(true),locked=useRef(false),dialog=useRef<HTMLDialogElement|null>(null);
@@ -36,11 +37,11 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
       if(mounted.current){
         const code=error&&typeof error==="object"&&"code"in error?String(error.code):"DEPENDENCY_UNAVAILABLE";
         let current:ReturnType<typeof readPending>={value:null,invalid:true};
-        try{current=readPending(sessionStorage.getItem(key)??"")}catch{}
+        try{current=readPending(sessionStorage.getItem(key)??"",receipt)}catch{}
         // Quote expiry is checked after the original order lookup; insufficient
         // funds is returned only after the order cancellation is persisted.
         if((code==="QUOTE_EXPIRED"||code==="INSUFFICIENT_FUNDS")&&current.value&&!current.value.orderId)persist(null);
-        setMessage(code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，请充值后重新确认。":code==="QUOTE_EXPIRED"?"报价已过期，请重新获取报价。":current.value||current.invalid?"本次结果未确认，请恢复原订单；不要重复购买。":"报价暂不可用，请刷新后重试。")
+        setMessage(code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，请充值后重新确认。":code==="QUOTE_EXPIRED"?"报价已过期，请重新获取报价。":current.value||current.invalid?"本次结果未确认，请核对原订单，勿重复购买。":"报价暂不可用，请刷新后重试。")
       }
     }finally{locked.current=false;if(mounted.current)setBusy(false)}
   }
@@ -51,8 +52,11 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
   function submit(intent:ReturnType<typeof pendingSchema.parse>){return run(async signal=>{
     const order=intent.orderId?await readStorageOrder(userId,organizationId,intent.orderId,signal):await createStorageOrder(userId,organizationId,intent.quoteId,intent.key,signal);
     if(!mounted.current)return;
+    const received={...intent,orderId:order.order_id};
+    const finished=order.status==="FULFILLED"||order.status==="CANCELLED";
+    const saved=persist(finished?null:received);
+    if(!saved)setReceipt(received);
     if(order.status==="FULFILLED"){
-      persist(null);
       setMessage("扩容已生效。每个包从生效时起有效 30 天。");
       await Promise.all([
         summary.refetch(),
@@ -61,8 +65,8 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
       ]);
       return;
     }
-    if(order.status==="CANCELLED"){persist(null);setMessage(order.failure_code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，订单已取消。":"原订单已取消。");return}
-    persist({...intent,orderId:order.order_id});setMessage("正在核对原订单，请查看原订单结果；请勿重新购买。");
+    if(order.status==="CANCELLED"){setMessage(order.failure_code==="INSUFFICIENT_FUNDS"?"企业钱包余额不足，订单已取消。":"原订单已取消。");return}
+    setMessage(saved?"正在核对原订单，请查看原订单结果；请勿重新购买。":"已取得订单号，浏览器未能保存。请查询原订单，勿重新购买。");
   },!intent.orderId)}
   const value=summary.data?.summary;
   const summaryLoading = summary.isPending || summary.isFetching;
@@ -117,7 +121,13 @@ function ScopedStorage({userId,organizationId,scope,sequence,canPurchase,readOnl
     {!emphasizeAvailability && value && <p className={styles.observed}>数据更新时间：{new Date(value.observed_at).toLocaleString("zh-CN")}</p>}
     {!readOnly&&!canPurchase&&<p>当前身份没有扩容购买权限。</p>}
     {!ready&&raw!=="__loading__"&&<p role="alert">原订单恢复信息暂不可读，购买已暂停，请联系支持核对。</p>}
-    {pending.value&&<div><p>有一笔待确认的原订单。恢复会使用原报价与原请求，不会创建第二笔购买。</p><Button variant="outline" disabled={busy||(!pending.value.orderId&&!canPurchase)} onClick={()=>void submit(pending.value!)}>恢复原订单</Button>{pending.value.orderId&&<span> 订单：{pending.value.orderId}</span>}</div>}
+    {pending.value && <div>
+      {pending.value.orderId ? <p>待确认的订单：{pending.value.orderId}</p>
+        : <p>报价编号：{pending.value.quoteId}。尚未取得订单号，继续购买可能按原报价创建订单并从企业钱包扣款。</p>}
+      <Button variant="outline" disabled={busy || (!pending.value.orderId && !canPurchase)} onClick={() => void submit(pending.value!)}>
+        {pending.value.orderId ? "查询原订单" : "按原报价继续购买"}
+      </Button>
+    </div>}
     {message&&<p role="status">{message}</p>}
     {!readOnly && (
       <dialog ref={dialog} className={styles.dialog} aria-labelledby="storage-purchase-title" onCancel={e=>{if(busy)e.preventDefault();else setDialogOpen(false)}}>

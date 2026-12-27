@@ -237,7 +237,11 @@ it("restores the original command after an unknown result without making another
   ).toContain(key);
   view.unmount();
   render(tree());
-  await user.click(await screen.findByRole("button", { name: "恢复原订单" }));
+  const resume = await screen.findByRole("button", { name: "按原报价继续购买" });
+  expect(resume).toHaveAccessibleDescription(/可能.*扣款/);
+  expect(screen.queryByRole("button", { name: "查询原订单" })).toBeNull();
+  await user.click(resume);
+  expect(api.readOrder).not.toHaveBeenCalled();
   expect(await screen.findByText(/资源已到账/)).toBeVisible();
   expect(api.order.mock.calls[1][3]).toBe(key);
   expect(api.quote).toHaveBeenCalledTimes(1);
@@ -270,6 +274,28 @@ it("does not let a late old-enterprise response overwrite a persisted original o
   expect(api.resources).not.toHaveBeenCalled();
   expect(screen.queryByText(/资源已到账/)).not.toBeInTheDocument();
 });
+it("reads the returned resource order even when its number cannot be stored", async () => {
+  const pendingKey = 'resource-purchase.pending:["actor","org-B"]';
+  render(tree());
+  const { user, confirmation } = await confirm();
+  const save = Storage.prototype.setItem;
+  const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key === pendingKey && JSON.parse(value).orderId) throw new DOMException("quota");
+    save.call(this, key, value);
+  });
+  try {
+    await user.click(within(confirmation).getByRole("button", { name: "确认购买" }));
+    const query = await screen.findByRole("button", { name: "查询原订单" });
+    expect(sessionStorage.getItem(pendingKey)).toContain("quote-1");
+    expect(screen.queryByRole("button", { name: "按原报价继续购买" })).toBeNull();
+    await user.click(query);
+    expect(api.readOrder.mock.calls[0].slice(0,3)).toEqual(["actor","org-B","order-1"]);
+    expect(api.order).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("keeps the original order while readback is unavailable and fails closed on invalid recovery storage", async () => {
   api.resources.mockRejectedValue({ code: "DEPENDENCY_UNAVAILABLE" });
   const view = render(tree());
@@ -281,6 +307,11 @@ it("keeps the original order while readback is unavailable and fails closed on i
   expect(
     sessionStorage.getItem('resource-purchase.pending:["actor","org-B"]'),
   ).toContain("order-1");
+  expect(screen.queryByRole("button", { name: "按原报价继续购买" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "查询原订单" }));
+  await waitFor(() => expect(api.readOrder).toHaveBeenCalledTimes(1));
+  expect(api.readOrder.mock.calls[0].slice(0,3)).toEqual(["actor","org-B","order-1"]);
+  expect(api.order).toHaveBeenCalledTimes(1);
   view.unmount();
   sessionStorage.setItem('resource-purchase.pending:["actor","org-B"]', "{bad");
   render(tree());
