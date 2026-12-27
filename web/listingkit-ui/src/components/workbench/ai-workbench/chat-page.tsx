@@ -3,6 +3,7 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {Archive, ArrowUp, MoreHorizontal, ChartNoAxesCombined, History, Package, Pencil, RefreshCw, SquarePen, Star} from "lucide-react";
 import Link from "next/link";
+import {executionBillingText} from "../agents/execution-model-summary";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Table } from "@/components/ui/table";
@@ -2612,13 +2613,16 @@ function ProposalCard({ confirming, proposal, canUse, titleReadiness, disabled, 
     </details> : requirements ? <div className={styles.goalDetails}>{goalText}</div> : goalText}
     <dl><dt>企业</dt><dd>当前企业</dd>{proposal.businessScope ? <><dt>工作范围</dt><dd>{scopeLabel(proposal.businessScope)}</dd></> : null}{proposal.selectedStoreName!==undefined?<><dt>本次店铺</dt><dd>{proposal.selectedStoreName||"未选择"}</dd></>:null}<dt>商品</dt><dd>{!proposal.detailsAvailable ? "当前无权查看" : proposal.taskSelection?.subject.kind==="own_product" ? <Link href={`/workbench/data/mine/own/${proposal.taskSelection.subject.id}`}>查看所选商品</Link> : proposal.operationId ? <Link href={`/workbench/supply/acquisition/operation/${proposal.operationId}`}>查看所选商品</Link> : "已选择商品"}</dd>
       {content?<>{!projectTask?<><dt>任务对象</dt><dd>{proposal.taskSelection?`${proposal.taskSelection.subject.kind==="own_product"?"自有商品":"源商品"} · 版本 ${proposal.taskSelection.subject.catalogVersion}`:"不可用"}</dd></>:null}<dt>语言与字段</dt><dd>{proposal.taskSelection?contentSelectionLabel(proposal.taskSelection.parameters):"不可用"}</dd></>:<><dt>目标平台</dt><dd>{proposal.targetPlatform ?? "不可用"}</dd></>}<dt>模板</dt><dd>{proposal.templateId ? "已选择" : "未选择"}</dd>
-      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>{!projectTask?<><dt>执行模型</dt><dd>{proposal.providerId && proposal.modelId ? `${proposal.providerId} / ${proposal.modelId}` : "不可用"}</dd></>:null}
+      <dt>知识库</dt><dd>{proposal.knowledgeBaseId ? "已选择" : "未选择"}</dd>
+      {proposal.detailsAvailable && proposal.modelId ? <>
+        <dt>执行模型</dt><dd className="break-all"><bdi>{proposal.providerId ? `${proposal.providerId} / ` : ""}{proposal.modelId}</bdi></dd>
+        {!trialState && <><dt>费用归属</dt><dd>{executionBillingText(proposal.usageOnly ? "usage_only" : "platform_points")}</dd></>}
+      </> : null}
       {proposal.sellingPointPosition!==undefined&&<><dt>修改范围</dt><dd>只改第 {proposal.sellingPointPosition} 条卖点，其他内容保持原样。</dd></>}
       {proposal.sellingPointsCount !== undefined && <><dt>卖点条数</dt><dd>{proposal.sellingPointsCount} 条卖点</dd></>}
       {(trialState==="quote_only"||trialState==="one_shot_ready")&&proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>历史预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>历史费用上限</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
-      {trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
-        (proposal.usageOnly||proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
-          {proposal.usageOnly&&<><dt>AI 点数</dt><dd>企业自有，不消耗硕米 AI 点数；供应商费用以其账单为准。</dd></>}
+      {proposal.detailsAvailable&&trialState!=="quote_only"&&trialState!=="one_shot_ready"&&
+        (proposal.estimatedMicropoints&&proposal.maximumMicropoints||projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency))?<><dt>执行详情</dt><dd><details><summary>查看执行详情</summary><dl>
           {proposal.estimatedMicropoints&&proposal.maximumMicropoints?<><dt>预计费用</dt><dd>{formatMicropoints(proposal.estimatedMicropoints)} AI 点</dd><dt>最高扣费</dt><dd>{formatMicropoints(proposal.maximumMicropoints)} AI 点</dd></>:null}
           {projectTask&&!proposal.usageOnly&&!proposal.maximumMicropoints&&proposal.maximumCostMicros!==undefined&&proposal.currency&&/^[A-Z]{3}$/.test(proposal.currency)?
             <><dt>任务费用上限</dt><dd>{new Intl.NumberFormat("zh-CN",{style:"currency",currency:proposal.currency,maximumFractionDigits:6}).format(proposal.maximumCostMicros/1_000_000)}</dd></>:null}

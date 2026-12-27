@@ -242,6 +242,8 @@ it("reads rates only once after the original save, then registers without auto t
  await user.click(screen.getByRole("button",{name:"测试模型"}));
  expect(await screen.findByText(/测试成功/)).toBeVisible();
  expect(await screen.findByRole("link",{name:"按业务选用"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
+ const params=new URL(screen.getByRole("link",{name:"按业务选用"}).getAttribute("href")!,location.href).searchParams;
+ expect(Object.fromEntries(params)).toMatchObject({org:organizationId,providerChannel:connectionId,model,version:entry.version,ability:"text"});
  expect(calls.at(-1)).toBe(base+"/text-test");
  expect(calls).toHaveLength(5);
 });

@@ -14,6 +14,7 @@ import (
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/app/productsourcing"
 	supplymarketapp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/supplymarket"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
@@ -182,6 +183,65 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 		scriptVersion = publishOwnTitleScriptFixture(t, server)
 		input = strings.TrimSuffix(input, "}") + fmt.Sprintf(`,"skillSelection":{"skillId":%q,"version":%d,"digest":%q}}`, scriptVersion.Metadata.ID, scriptVersion.Number, scriptVersion.Package.Digest)
 	}
+	withoutPreview := input
+	input = previewAgentStart(t, server, path, input)
+	if directOwnTitle && !lowBudget {
+		var start map[string]any
+		require.NoError(t, json.Unmarshal([]byte(input), &start))
+		digest := start["expectedModelDigest"].(string)
+		for _, bad := range []string{"", strings.Repeat("f", 64)} {
+			body := strings.Replace(input, digest, bad, 1)
+			status, response, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, body)
+			require.NoError(t, e)
+			if bad == "" {
+				require.Equal(t, http.StatusPreconditionRequired, status, string(response))
+			} else {
+				require.Equal(t, http.StatusConflict, status, string(response))
+			}
+		}
+		// Retain the displayed model name but change the billed account.
+		original := a.selectTitleProfile
+		a.selectTitleProfile = func(ctx context.Context, org string) (aicapability.ModelProfile, error) {
+			profile, e := original(ctx, org)
+			profile.ConnectionID = "different-account"
+			return profile, e
+		}
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, input)
+		a.selectTitleProfile = original
+		require.NoError(t, err)
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.JSONEq(t, `{"code":"CONFIGURATION_CHANGED"}`, string(raw))
+		a.selectTitleProfile = func(context.Context, string) (aicapability.ModelProfile, error) {
+			return aicapability.ModelProfile{}, agent.ErrUnavailable
+		}
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, input)
+		a.selectTitleProfile = original
+		require.NoError(t, err)
+		require.Equal(t, http.StatusPreconditionRequired, code, string(raw))
+		require.JSONEq(t, `{"code":"PRECONDITION_REQUIRED"}`, string(raw))
+		delete(start, "expectedModelDigest")
+		sourceInput, e := json.Marshal(start)
+		require.NoError(t, e)
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/model-preview", "admin", "B", "", string(sourceInput))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, code)
+		require.JSONEq(t, fmt.Sprintf(`{"modelId":"gemini-2.5-flash","billingMode":"platform_points","digest":%q}`, digest), string(raw))
+		for _, who := range [][2]string{{"reviewer", "B"}, {"admin", "A"}} {
+			code, raw, err = acquisitionHTTPRequest(server, "POST", path+"/model-preview", who[0], who[1], "", string(sourceInput))
+			require.NoError(t, err)
+			require.NotEqual(t, 200, code)
+			require.NotContains(t, string(raw), "modelId")
+		}
+		code, _, err = acquisitionHTTPRequest(server, "POST", path+"/model-preview", "admin", "B", "", strings.Replace(string(sourceInput), preview.PublicationID, uuid.NewString(), 1))
+		require.NoError(t, err)
+		require.NotEqual(t, 200, code)
+		for _, table := range []string{"product_agent_runs", "agent_configuration.start_snapshots", "ai_invocations", "saas_organization_resource_reservations"} {
+			var count int64
+			require.NoError(t, f.owner.Table(table).Count(&count).Error)
+			require.Zero(t, count, table)
+		}
+		require.Zero(t, calls.Load())
+	}
 	type startReply struct {
 		code int
 		body []byte
@@ -314,6 +374,30 @@ func testOwnContentThroughOwners(t *testing.T, f *acquisitionHTTPFixture, module
 		require.Equal(t, before, calls.Load(), "a stale source preview cannot start a new run")
 	}
 	// Original-key replay keeps its source even after Catalog advances.
+	if directOwnTitle {
+		original := a.selectTitleProfile
+		a.selectTitleProfile = func(context.Context, string) (aicapability.ModelProfile, error) {
+			return aicapability.ModelProfile{}, agent.ErrUnavailable
+		}
+		for _, body := range []string{withoutPreview, input} {
+			code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var replay productAgentResultDTO
+			require.NoError(t, json.Unmarshal(raw, &replay))
+			require.Equal(t, result.RunID, replay.RunID)
+		}
+		a.selectTitleProfile = original
+		var mismatched map[string]any
+		require.NoError(t, json.Unmarshal([]byte(input), &mismatched))
+		mismatched["expectedModelDigest"] = strings.Repeat("f", 64)
+		wrong, e := json.Marshal(mismatched)
+		require.NoError(t, e)
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, string(wrong))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusConflict, code, string(raw))
+		require.JSONEq(t, `{"code":"IDEMPOTENCY_CONFLICT"}`, string(raw))
+	}
 	for _, action := range []string{"read", "start"} {
 		method, url, body := "GET", path+"/"+key, ""
 		if action == "start" {

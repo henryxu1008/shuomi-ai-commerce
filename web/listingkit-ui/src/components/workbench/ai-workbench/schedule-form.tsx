@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
+import {ExecutionModelSummary} from "../agents/execution-model-summary";
 import {Input} from "@/components/ui/input";
 import {Select} from "@/components/ui/select";
 import {Textarea} from "@/components/ui/textarea";
@@ -138,6 +139,7 @@ export function ScheduleQuoteSummary({value,report,editing}:{value:AIScheduleQuo
      <details className={styles.request}><summary>查看完整计划内容</summary><p>{value.storeName?`${value.storeName} · `:""}{value.goalSummary}</p></details>
      {value.selection?<p className={styles.hint}>{contentSelectionLabel(value.selection.parameters)}</p>:<p className={styles.hint}>统计 UTC+8 前一天的已保存资料；缺少数据时会明确说明，不会显示成零。</p>}
      {value.selection?<details className={styles.request}><summary>查看所选商品资料</summary><p>商品标识 {value.selection.subject.id}</p><p>资料版本 {value.selection.subject.catalogVersion}</p></details>:null}
+     {!report && value.modelId && value.billingMode && <ExecutionModelSummary model={{modelId:value.modelId,billingMode:value.billingMode}}/>}
      <dl className={styles.confirmFacts}>
       <div><dt>执行安排</dt><dd>{schedule}{report&&rule.frequency==="daily"?"（北京时间）":""}</dd></div>
       <div className={styles.nextExecution}><dt>下一次执行</dt>{report?<ReportTime at={value.nextAt}/>:<><dd>{scheduleTime(value.nextAt,rule.timeZone)}</dd><dd className={styles.hint}>{rule.timeZone}</dd></>}</div>
