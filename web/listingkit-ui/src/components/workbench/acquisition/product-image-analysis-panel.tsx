@@ -45,6 +45,14 @@ export function ProductImageAnalysisPanel(props:Props){
  return <ScopedAnalysis key={JSON.stringify([userId,organizationId,c.effectiveMemberId,c.roles,props,permissions])} scope={{userId,organizationId,...props}} canRun={permissions.includes("local_agent.write")}/>;
 }
 
+function readFailure(label:string,error:unknown){
+ if(error instanceof AnalysisError){
+  if(error.status===403)return "当前身份无权读取"+label+"。";
+  if(error.code==="AGENT_CONFLICT")return label+"与当前商品资料无法核对，请先检查商品版本。";
+ }
+ return label+"暂不可读，不会自动执行检查。";
+}
+
 function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
  const mode=useConfigurationRead(scope,"execution-modes/registered_agent/product.image.agent",executionModeViewSchema);
  const storageKey=`product-image-analysis:${scope.userId}:${scope.organizationId}:${scope.kind}:${scope.contextId}`;
@@ -66,7 +74,13 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
  const raw=useSyncExternalStore(subscribe,()=>readSlot(storageKey),()=>null);
  const pending=decode(raw),invalid=raw!==null&&!pending;
  const blocked=invalid||!!pending?.uncertain||!!pending?.followUp;
- const [sources,setSources]=useState<AnalysisSources>(),[recent,setRecent]=useState<AnalysisRecent>();
+ const [sourceRead,setSourceRead]=useState<AnalysisSources|string>();
+ const [historyRead,setHistoryRead]=useState<AnalysisRecent|string>();
+ const sources=typeof sourceRead==="string"?undefined:sourceRead;
+ const recent=typeof historyRead==="string"?undefined:historyRead;
+ const [sourceRetry,retrySources]=useState(0);
+ const [historyRetry,retryHistory]=useState(0);
+ const [older,setOlder]=useState<{cursor:string;items:AnalysisRecent["items"]}>();
  const result=receipt&&(receipt.history||receipt.value.requestKey===pending?.key)?receipt.value:undefined;
  const [selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[nonce,setNonce]=useState(0);
  const [preview,setPreview]=useState<{key:string;digest:string;url:string}>(),[loadedPreview,setLoadedPreview]=useState(""),[previewFailed,setPreviewFailed]=useState("");
@@ -74,10 +88,22 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
  useLayoutEffect(()=>{active.current=true;return()=>{active.current=false;controller.current?.abort()}},[]);
  const {userId,organizationId,kind,contextId}=scope;
  const stableScope=useMemo(()=>({userId,organizationId,kind,contextId}),[userId,organizationId,kind,contextId]);
- useEffect(()=>{const abort=new AbortController();void Promise.allSettled([
-  analysisRequest(stableScope,"sources",analysisSourcesSchema,{signal:abort.signal}).then(v=>{if(!abort.signal.aborted)setSources(v)}),
-  analysisRequest(stableScope,"recent",analysisRecentSchema,{signal:abort.signal}).then(v=>{if(!abort.signal.aborted)setRecent(v)})
- ]).then(results=>{if(!abort.signal.aborted&&results.some(v=>v.status==="rejected"))setError("图片来源或历史暂不可读；不会自动执行检查。")});return()=>abort.abort()},[stableScope,nonce]);
+ useEffect(()=>{
+  const abort=new AbortController();
+  void analysisRequest(stableScope,"sources",analysisSourcesSchema,{signal:abort.signal})
+   .then(value=>{if(!abort.signal.aborted)setSourceRead(value)})
+   .catch(error=>{if(!abort.signal.aborted)setSourceRead(readFailure("图片来源",error))});
+  return()=>abort.abort();
+ },[stableScope,nonce,sourceRetry]);
+ useEffect(()=>{
+  const abort=new AbortController();
+  void analysisRequest(stableScope,"recent",analysisRecentSchema,{signal:abort.signal,cursor:older?.cursor})
+   .then(value=>{
+    if(!abort.signal.aborted)setHistoryRead(older?{...value,items:[...older.items,...value.items]}:value);
+   })
+   .catch(error=>{if(!abort.signal.aborted)setHistoryRead(readFailure("检查历史",error))});
+  return()=>abort.abort();
+ },[stableScope,nonce,historyRetry,older]);
  const previewKey=!receipt?.history&&result?.status==="prepared"&&result.sendAvailable?result.requestKey:"";
  const previewDigest=result?.contentSha256??"";
  useEffect(()=>{
@@ -167,7 +193,12 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
    setReceipt({value,raw:expected,history});
    if(!history&&action==="read"&&value.status==="prepared"&&sources?.catalogVersion===value.catalogVersion&&sources.publicationId===value.publicationId&&sources.choices.some(v=>v.kind===value.kind&&v.id===value.imageId))setSelected(`${value.kind}:${value.imageId}`);
    if(value.status==="unknown")setError(reasons.OUTCOME_UNKNOWN);
-   if(action==="confirm"||action==="read")setNonce(v=>v+1);
+   if(action==="confirm"||action==="read"){
+    setSourceRead(undefined);
+    setHistoryRead(undefined);
+    setOlder(undefined);
+    setNonce(v=>v+1);
+   }
   }
   try{
    if(history||!navigator.locks&&action==="read")await execute(false);
@@ -182,14 +213,17 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
  }
  return <Card className="space-y-4 p-4" aria-label="单图只读检查">
   <div><h3 className="font-semibold">单图只读检查</h3><p className="text-sm text-muted-foreground">检查一张已有图片的主体、构图、背景与清晰度疑点。使用企业统一多模态模型；建议不会改资料、生成或批准图片。</p></div>
-  {!sources?<p role="status">正在读取图片来源</p>:<>
+  {typeof sourceRead==="string"?<div>
+   <p role="alert">{sourceRead}</p>
+   <Button variant="outline" disabled={busy} onClick={()=>{setSourceRead(undefined);retrySources(v=>v+1)}}>重新读取图片来源</Button>
+  </div>:!sources?<p role="status">正在读取图片来源</p>:<>
    {!sources.ready&&<p role="status">{sources.reason==="MODEL_NOT_READY"?"当前企业的图片分析模型还需检查配置。":reasons[sources.reason]??"当前无法分析图片。"}</p>}
    {!sources.ready&&sources.reason==="MODEL_NOT_READY"&&<ModelServicesLink category="multimodal"/>}
    {sources.ready&&!mode.data&&<p role="status">正在核实原智能体执行模式；核实前不会发送图片。</p>}
    {sources.inventoryStatus!=="READY"&&<p className="text-sm text-muted-foreground">批准素材{sources.inventoryStatus==="NOT_READY"?"尚未准备好":"状态未知"}；已有来源图仍按自身准入检查。</p>}
    <label className="block space-y-2"><span>待检查图片</span><Select value={selected} disabled={busy||blocked} onChange={e=>{setSelected(e.target.value);setReceipt(undefined)}}><option value="">选择一张已有图片</option>{sources.choices.map(v=><option key={`${v.kind}:${v.id}`} value={`${v.kind}:${v.id}`}>{v.kind==="source"?"来源图":"批准素材"} · {v.id}</option>)}</Select></label>
    {selectedImage&&!previewKey&&<Image src={selectedImage.url} alt="待检查的已有图片" width={160} height={160} unoptimized className="max-h-40 object-contain"/>}
-   <Button disabled={!ready||!selected||busy||blocked} onClick={()=>void run("prepare")}>核对所选图片</Button>
+   <Button disabled={!ready||!selectedImage||busy||blocked} onClick={()=>void run("prepare")}>核对所选图片</Button>
   </>}
   {(invalid||error)&&<p role="alert">{invalid?unavailable:error}</p>}
   {pending?.followUp==="confirm"&&!pending.uncertain&&<p role="status">尚未确认是否已发送。请继续核实，或核对图片后用原编号发送，可能产生费用。</p>}
@@ -207,6 +241,19 @@ function ScopedAnalysis({scope,canRun}:{scope:AnalysisScope;canRun:boolean}){
     {result.actualMicropoints!==""?<details className="text-xs text-muted-foreground"><summary>查看原检查用量记录</summary><p>实际 {formatMicropoints(result.actualMicropoints)} 点</p></details>:null}
    </>}
   </section>}
-  <section className="space-y-2" aria-label="图片检查历史"><h4 className="font-medium">图片检查历史</h4>{recent?.items.map(v=><Button key={v.requestKey} variant="outline" disabled={busy} onClick={()=>void run("read",v.requestKey,true)}>查看原检查 · {v.requestKey}</Button>)}{recent&&!recent.items.length&&<p className="text-sm text-muted-foreground">当前商品暂无已开始的检查。</p>}{recent?.nextCursor&&<Button variant="outline" disabled={busy} onClick={()=>{const abort=new AbortController();controller.current=abort;void analysisRequest(scope,"recent",analysisRecentSchema,{cursor:recent.nextCursor,signal:abort.signal}).then(v=>{if(active.current&&!abort.signal.aborted)setRecent({...v,items:[...recent.items,...v.items]})}).catch(()=>{if(active.current)setError("历史暂不可读，请稍后核实原请求。")})}}>更早记录</Button>}</section>
+  <section className="space-y-2" aria-label="图片检查历史">
+   <h4 className="font-medium">图片检查历史</h4>
+   {typeof historyRead==="string"?<div>
+    <p role="alert">{historyRead}</p>
+    <Button variant="outline" disabled={busy} onClick={()=>{setHistoryRead(undefined);setOlder(undefined);retryHistory(v=>v+1)}}>重新读取检查历史</Button>
+   </div>:!recent?<p role="status">正在读取检查历史</p>:<>
+    {recent.items.map(v=><Button key={v.requestKey} variant="outline" disabled={busy} onClick={()=>void run("read",v.requestKey,true)}>查看原检查 · {v.requestKey}</Button>)}
+    {!recent.items.length&&<p className="text-sm text-muted-foreground">当前商品暂无已开始的检查。</p>}
+    {recent.nextCursor&&<Button variant="outline" disabled={busy} onClick={()=>{
+     setHistoryRead(undefined);
+     setOlder({cursor:recent.nextCursor,items:recent.items});
+    }}>更早记录</Button>}
+   </>}
+  </section>
  </Card>;
 }

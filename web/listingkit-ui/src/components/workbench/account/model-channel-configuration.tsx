@@ -921,7 +921,8 @@ function SeparateTitles({row}:{row:PurposeRow}) {
   {describe(operationLabels["product.content.title"],settings.generation)}
  </>;
 }
-function restoreLabel(row:PurposeRow) {
+function restoreLabel(row:PurposeRow, shared=false) {
+ if(shared&&row.purpose===conversation)return "取消共用模型";
  return row.purpose===generationDefault?"清除指定":"恢复"+followLabel(row);
 }
 function purposePreview(row:PurposeRow,choice?:ModelOption|null) {
@@ -1020,6 +1021,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const rows=imageDefaults?availableRows.filter(item=>item.category!=="image-generation"):availableRows;
  const defaults=imageDefaults?availableRows.filter(item=>item.category==="image-generation"):[];
  const editDefault=imageDefaults&&row?.purpose==="product.image.manual";
+ const configuringChat=!!conversationRoute&&row?.purpose===conversation;
  const selectingDefault=imageDefaults&&row?.category==="image-generation";
  const chatState=plainChat&&!disabled&&!chatQuery.isError?chatQuery.data?.view:undefined;
  const hasPlan=rows.some(item=>item.purpose===chatPlan);
@@ -1122,7 +1124,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
    <div className={workspace?purposeStyles.actions:undefined}>
     <Button variant="outline" className={workspace?styles.prototypeMode:undefined} data-specified={workspace&&item.specified||undefined}
      ref={item.purpose===requestedPurpose?requestedButton:undefined} aria-label={"设置"+label} disabled={blocked} onClick={event=>open(event.currentTarget)}>{workspace?<>{mode}<ChevronDown size={14} aria-hidden="true"/></>:"设置"}</Button>
-    {dedicated&&item.specified&&<Button variant="ghost" title={restoreLabel(item)} aria-label={(isDefault?"清除指定":"恢复跟随")+" · "+label} disabled={blocked}
+    {dedicated&&item.specified&&<Button variant="ghost" title={restoreLabel(item,!!conversationRoute)} aria-label={(conversationRoute&&item.purpose===conversation?"取消共用模型":isDefault?"清除指定":"恢复跟随")+" · "+label} disabled={blocked}
      onClick={event=>open(event.currentTarget,true)}><RotateCcw size={16} aria-hidden/></Button>}
    </div>
   </section>;
@@ -1191,13 +1193,15 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      {row.artworkNeedsConfirmation&&<p>保存后将解除原图案指定，POD 新任务将跟随图片生成设置。请核对模型和付费账号。</p>}
      {row.combinedNeedsConfirmation&&<p>多项文案原来单独指定了模型。请选择并保存，解除原指定并改用这里的模型。请核对付费账号。</p>}
      {row.separateTitleSettings&&<><SeparateTitles row={row}/><p>原有设置仍分别生效，取消将保留原设置。</p></>}
-     {!editDefault&&(dedicated||row.purpose===generationDefault)&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">{purposePreview(row,choice)}</p>}
+     {!editDefault&&!configuringChat&&(dedicated||row.purpose===generationDefault)&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">{purposePreview(row,choice)}</p>}
      <fieldset className={styles.form}>
       <legend>使用方式</legend>
       <label className={styles.option}>
        <input type="radio" name="purpose-choice" checked={choice===null||choice===undefined&&!row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation}
         onChange={()=>setChoice(null)}/>
-       {editDefault?<span>{row.default?.ready?"沿用原图片编辑模型":"不预选图片编辑模型"}
+       {configuringChat?<span>{row.specified?"取消共用模型":"不单独指定"}
+        <small className="block">普通聊天沿用原设置，不开启经营任务。</small>
+       </span>:editDefault?<span>{row.default?.ready?"沿用原图片编辑模型":"不预选图片编辑模型"}
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">新建计划时手动选择可用的编辑型号。</small>}
        </span>:row.purpose===generationDefault?<span>{row.specified?"清除指定":"自动选用"}
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">当前没有可自动选用的企业自有文生图模型。</small>}
@@ -1206,7 +1210,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
         {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??(row.purpose==="product.image.manual"?"跟随后若没有适用的默认模型，仍可在新建计划时手动选择。":row.purpose==="commerce.goal.decision"?"请先添加并核验经营用途型号，再回来选择。":"跟随后，此用途需先配置可用的企业默认模型。")}</small>}</span>}
       </label>
       <h3>{selectingDefault?"选择企业默认模型":"单独指定模型"}</h3>
-      {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或{editDefault?"清除指定":restoreLabel(row)}。</p>}
+      {row.current&&!row.current.ready&&row.specified&&<p>{row.purpose==="product.title"?"原指定模型暂不能同时用于两项标题业务。":"原指定模型已失效。"}请重新选择，或{editDefault?"清除指定":restoreLabel(row,configuringChat)}。</p>}
       {!offer.options.length?<p>{generationPurposes.some(p=>p===row.purpose)?"暂无可选的文生图模型。"+generationHelp:row.purpose==="product.image.manual"?"暂无可指定的企业自有图片编辑模型，请核对模型能力和渠道授权。":row.purpose==="commerce.goal.decision"?"暂无已登记的经营用途候选。请在提供方模型添加型号并完成核验。":"此用途暂无可单独指定的模型，请检查渠道和使用权限。"}</p>:<>
        {locating&&!preferred&&<p className={purposeStyles.notice}>此用途没有匹配入口账号、型号和版本的候选。请核对测试结果与授权，或手动选择其他型号。</p>}
        {mediaPurpose===row.purpose&&<p className={purposeStyles.notice}>请核对自有渠道和型号。同名型号可能来自不同账号，需手动选择并确认。</p>}
@@ -1226,13 +1230,13 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
       </>}
      </fieldset>
      {choice!==undefined&&<p aria-live={editDefault?"polite":undefined}>保存后将{choice?"使用"+serviceSourceLabel(choice.source)+" · "+purposeFee(choice,row.purpose):
-      conversationRoute&&row.purpose===conversation?"取消共用模型，普通聊天恢复原设置，经营任务暂停":
+      configuringChat?"取消共用模型，普通聊天恢复原设置，经营任务暂停。任务规划的设置保持不变":
       editDefault?(row.default?.ready?"沿用 "+row.default.model+" · "+modelChannelLabel(row.default.channel,row.default.channelName)+" · "+purposeFee(row.default,row.purpose):"不再为新计划预选图片编辑模型"):
       row.purpose===generationDefault?(row.default?.ready?"自动选用 "+row.default.model+" · "+purposeFee(row.default,row.purpose):"清除文生图默认模型"):
       followLabel(row)+(row.default?.ready?" · "+row.default.model+" · "+serviceSourceLabel(row.default.source)+" · "+purposeFee(row.default,row.purpose):"。当前还没有可用的默认模型")}。</p>}
      {row.purpose===generationDefault?<p>新建的 POD 原创图案和其他文生图任务默认使用此模型。保存设置不会生成图片，也不会改变图片编辑和已有任务。</p>:
       row.purpose==="product.image.manual"?<p>仅为新建的自有商品参考图计划预选型号。可在计划中更换，仍需核对费用并确认。已保存的计划保持不变。</p>:
-      conversationRoute&&row.purpose===conversation?<p>指定后，普通聊天和经营任务都使用这个模型。任务规划的设置保持不变。</p>:
+      configuringChat?choice!==null&&<p>指定后，普通聊天和经营任务都使用这个模型。任务规划的设置保持不变。</p>:
       row.purpose==="product.content.default"?<p>仅影响多项文案和未单独指定模型的新文案任务。已指定的单项不变。</p>:
       (!plainChat||row.purpose!==chatPlan)&&<p>仅影响此用途的新任务，不改企业默认设置或其他用途。</p>}
     </>}
@@ -1244,7 +1248,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
       onClick={()=>choice!==undefined&&void command.send(purposePath+"/select",purposePath+"/receipts/",{
        purpose:editing.purpose,expectedRevision:editing.revision,...(row?.artworkNeedsConfirmation?{confirmArtwork:true}:{}),...(row?.combinedNeedsConfirmation?{confirmCombined:true}:{}),
        ...(choice?{reference:choice.reference,quote:choice.quote}:{reference:null,clear:true}),
-      })}>{row?.artworkNeedsConfirmation?"确认使用图片生成设置":selectingDefault&&row?"保存"+purposeLabel(row.purpose)+"默认模型":!dedicated?"保存选择":unchanged?"确认选择":choice===null&&row?restoreLabel(row):"确认指定"}</Button>
+      })}>{row?.artworkNeedsConfirmation?"确认使用图片生成设置":selectingDefault&&row?"保存"+purposeLabel(row.purpose)+"默认模型":!dedicated?"保存选择":unchanged?"确认选择":choice===null&&row?restoreLabel(row,configuringChat):"确认指定"}</Button>
     </div>
    </div>
   </AccountDialog>}

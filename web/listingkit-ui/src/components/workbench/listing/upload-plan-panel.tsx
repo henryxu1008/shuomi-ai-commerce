@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
+import {productName} from "./listing-product-name";
 import {ShopifyDraftDetails} from "./shopify-draft-details";
 import Link from "next/link";
 import {Button} from "@/components/ui/button";
@@ -15,34 +16,86 @@ const chatSteps:Record<string,string>={
  succeeded:"已提交，请查看草稿状态。",asset_retained:"已保存部分素材，草稿尚未创建。",unknown:"草稿创建结果待确认，请查看草稿状态。",
  failed:"未能创建草稿，请查看刊登记录。",unavailable:"暂时无法查询，请稍后重试。",channel_exists:"店铺已有刊登记录，请先核对商品。",
 };
-type Props={chat?:boolean;onDraftConfirm?:(view:UploadPlanPreview)=>void;draftEdit?:{allowed:(view:UploadPlanPreview)=>boolean;open:(view:UploadPlanPreview)=>void};scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onRecheck?:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
-export function UploadPlanPanel({chat=false,onDraftConfirm,draftEdit,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onRecheck,onItem,onOperation,onReview}:Props){
- const [storedPlan,setPlan]=useState<UploadPlan>(),[loadedKey,setLoadedKey]=useState(""),[plans,setPlans]=useState<UploadPlan[]>([]),[after,setAfter]=useState<string>(),[next,setNext]=useState<string>(),[approved,setApproved]=useState<{key:string;value:UploadPlanPreview}>(),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+function PlanPicker({scope,stores,onOpen,onNew,blocked,historyBlocked}:PickerProps & Pick<Props,"scope"|"onOpen"|"blocked">){
+ const [after,setAfter]=useState<string>();
+ const [page,setPage]=useState<Awaited<ReturnType<typeof listUploadPlans>>|null>();
+ const open=after!==undefined;
+ function show(cursor?:string){
+  setPage(undefined);
+  setAfter(cursor);
+ }
+ useEffect(()=>{
+  if(after===undefined)return;
+  const request=new AbortController();
+  void listUploadPlans(scope,{limit:20,after:after||undefined},request.signal)
+   .then(value=>{if(!request.signal.aborted)setPage(value)})
+   .catch(()=>{if(!request.signal.aborted)setPage(null)});
+  return ()=>request.abort();
+ },[after,scope]);
+
+ return <Card className="space-y-3 p-4" aria-label="上传计划">
+  <div className="flex flex-wrap gap-2">
+   {onNew&&<Button disabled={blocked} onClick={()=>{show();onNew()}}>新建上传</Button>}
+   <Button variant="outline" aria-expanded={open} disabled={historyBlocked}
+    onClick={()=>show(open?undefined:"")}>继续原计划</Button>
+  </div>
+  {open&&(page===undefined?<p role="status">正在读取上传计划…</p>:
+   page===null?<p role="alert">无法读取上传计划，请收起后重试。</p>:<>
+    {!page.items.length&&<p className="text-sm text-muted-foreground">暂无已保存的上传计划。</p>}
+    <ul className="space-y-2">{page.items.map(p=>{
+     const store=stores?.find(s=>s.id===p.input.storeId);
+     const name=productName(p);
+     return <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
+      <div className="min-w-0 flex-1 basis-56 space-y-1 break-words">
+       <p className="text-sm font-medium">{name||p.count+" 件商品"}</p>
+       <p className="text-sm">{store?.name??"店铺待核对"} · {p.input.publicationMode==="platform_draft"?"平台草稿":"按平台原生方式提交"}{p.cancelled?" · 后续步骤已停止":""}</p>
+       <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        <time dateTime={p.createdAt}>{new Date(p.createdAt).toLocaleString("zh-CN")}</time>
+        <details><summary className="cursor-pointer">查看编号</summary>
+         <p className="break-all">计划 {p.id} · 店铺 {p.input.storeId}</p>
+        </details>
+       </div>
+      </div>
+      <Button variant="outline" disabled={blocked} onClick={()=>onOpen(p.id)}>打开原计划</Button>
+     </li>;
+    })}</ul>
+    {after&&<Button size="sm" variant="ghost" onClick={()=>show("")}>返回第一页</Button>}
+    {page.nextCursor&&<Button size="sm" variant="outline" onClick={()=>show(page.nextCursor)}>下一页计划</Button>}
+   </>)}
+ </Card>;
+}
+
+type PickerProps={
+ stores?:ReadonlyArray<{id:string;name:string}>;
+ historyBlocked?:boolean;
+ onNew?:()=>void;
+};
+type Props=PickerProps & {chat?:boolean;onDraftConfirm?:(view:UploadPlanPreview)=>void;draftEdit?:{allowed:(view:UploadPlanPreview)=>boolean;open:(view:UploadPlanPreview)=>void};scope:SupplyScope;storePlatform?:string;storeName?:string;planId:string;autoPreview?:string;reload:number;command:ListingCommandState;blocked:boolean;canSubmit:boolean;onOpen:(id:string)=>void;onLoaded:(plan:UploadPlan)=>void;onRecheck?:(plan:UploadPlan)=>void;onItem:(source:string)=>void;onOperation:(id:string)=>void;onReview:(source:string,operation:string)=>void};
+export function UploadPlanPanel({stores,historyBlocked,onNew,chat=false,onDraftConfirm,draftEdit,scope,storePlatform,storeName,planId,autoPreview,reload,command,blocked,canSubmit,onOpen,onLoaded,onRecheck,onItem,onOperation,onReview}:Props){
+ const [storedPlan,setPlan]=useState<UploadPlan>(),[loadedKey,setLoadedKey]=useState(""),[approved,setApproved]=useState<{key:string;value:UploadPlanPreview}>(),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const loaded=useRef(onLoaded);useEffect(()=>{loaded.current=onLoaded},[onLoaded]);
  const draftLabel=storePlatform==="shopify"?"Shopify 草稿":storePlatform==="tiktokshop"?"TikTok 平台草稿":"平台草稿";
  const autoDone=useRef("");
  const active=useRef(false),request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
- const loadKey=JSON.stringify([scope,planId,reload,after]);
+ const loadKey=JSON.stringify([scope,planId,reload]);
  const plan=loadedKey===loadKey?storedPlan:undefined;
  const preview=approved?.key===loadKey?approved.value:undefined;
  const shopify=preview?.items[0]?.facts.shopifyConfirmation;
  const isShopify=storePlatform==="shopify"||!!shopify;
  const shopifyApprovalMissing=isShopify&&!!preview?.counts.upload&&(!shopify||preview.count!==1||preview.plan.count!==1);
- useEffect(()=>{const c=new AbortController();let live=true;request.current=c;
-  void (planId?readUploadPlan(scope,planId,c.signal):listUploadPlans(scope,{limit:20,after},c.signal)).then(async v=>{
+ useEffect(()=>{if(!planId)return;const c=new AbortController();let live=true;request.current=c;
+  void readUploadPlan(scope,planId,c.signal).then(async v=>{
    if(!live)return;setError("");setLoadedKey(loadKey);setApproved(undefined);setConfirm(false);
-   if("items" in v){setPlans(v.items);setNext(v.nextCursor)}else{
-    setPlan(v);loaded.current(v);
+   setPlan(v);loaded.current(v);
     if(autoPreview===v.id&&autoDone.current!==v.id&&!blocked){
      autoDone.current=v.id;setBusy(true);
      const checked=await previewUploadPlan(scope,v.id,{expectedRevision:v.revision},c.signal);
      if(live){setApproved({key:loadKey,value:checked});setPlan(checked.plan);setConfirm(true);setBusy(false)}
     }
-   }
-  }).catch(()=>{if(live){setBusy(false);setError("无法读取本人当前企业的上传计划或当前进度，请刷新重试。")}});
+  }).catch(()=>{if(live){setBusy(false);setPlan(undefined);setApproved(undefined);setConfirm(false);setError("无法读取本人当前企业的上传计划或当前进度，请刷新重试。")}});
   return()=>{live=false;c.abort();request.current?.abort()};
- },[scope,planId,reload,after,autoPreview,blocked,loadKey]);
+ },[scope,planId,reload,autoPreview,blocked,loadKey]);
  async function inspect(){if(!plan||blocked||active.current)return;active.current=true;setBusy(true);setError("");setApproved(undefined);const c=new AbortController();request.current=c;
   try{const v=await previewUploadPlan(scope,plan.id,{expectedRevision:plan.revision},c.signal);if(!c.signal.aborted){setApproved({key:loadKey,value:v});setPlan(v.plan);setConfirm(true)}}catch{if(!c.signal.aborted)setError("资料、店铺或原操作已变化，无法继续。请刷新后重新核对。")}finally{active.current=false;if(!c.signal.aborted)setBusy(false)}
  }
@@ -88,10 +141,11 @@ export function UploadPlanPanel({chat=false,onDraftConfirm,draftEdit,scope,store
    </div>)}
   </section>;
  }
+ if(!planId)return <PlanPicker key={JSON.stringify([scope,reload,historyBlocked])} {...{scope,stores,historyBlocked,onNew,blocked,onOpen}}/>;
  return <Card className="space-y-4 p-5" aria-label="原上传计划">
-  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">{planId?"继续原上传计划":"已保存的上传计划"}</h2><p className="mt-1 text-sm text-muted-foreground">补全保存、审核应用后，回到原计划核对并继续。刷新不会重新提交。</p></div>{planId?<Button variant="outline" disabled={blocked||busy||!plan||plan.cancelled} onClick={()=>void inspect()}>{busy?"正在核对完整计划…":"检查进度并继续"}</Button>:null}</div>
+  <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">继续原上传计划</h2><p className="mt-1 text-sm text-muted-foreground">补全保存、审核应用后，回到原计划核对并继续。刷新不会重新提交。</p></div><Button variant="outline" disabled={blocked||busy||!plan||plan.cancelled} onClick={()=>void inspect()}>{busy?"正在核对完整计划…":"检查进度并继续"}</Button></div>
   {error?<p role="alert" className="text-sm text-destructive">{error}</p>:null}
-  {!planId?<><ul className="space-y-2">{(loadedKey===loadKey?plans:[]).map(p=><li key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"><div><p className="text-sm">{p.count} 件 · {new Date(p.createdAt).toLocaleString("zh-CN")}</p><p className="break-all text-xs text-muted-foreground">计划 {p.id} · 店铺 {p.input.storeId}</p></div><Button variant="outline" disabled={blocked} onClick={()=>onOpen(p.id)}>打开原计划</Button></li>)}</ul>{after?<Button size="sm" variant="ghost" onClick={()=>setAfter(undefined)}>返回最近计划</Button>:null}{next?<Button size="sm" variant="outline" onClick={()=>setAfter(next)}>下一页计划</Button>:null}</>:plan?<><p className="break-all text-xs text-muted-foreground">计划 {plan.id} · 修订 {plan.revision} · {plan.cancelled?"后续步骤已停止":"进行中"} · 固定 {plan.count} 件 · {plan.input.publicationMode==="platform_draft"?draftLabel:"按原生平台方式提交"}</p><p className="break-all text-xs text-muted-foreground">规则：标准适配 · 智能体：{plan.input.titleTemplateId?`${plan.input.titleTemplateId} v${plan.input.titleTemplateRevision}`:"未启用"}</p><div className="flex flex-wrap gap-3">{!plan.cancelled?<Button variant="outline" disabled={blocked||busy} onClick={()=>void command.execute("cancel-upload-plan",{planId:plan.id,expectedRevision:plan.revision})}>停止后续步骤</Button>:null}<Button asChild variant="outline"><Link href={listingStageHref("missing",context)}>补全原计划资料</Link></Button><Button asChild variant="outline"><Link href={listingStageHref("review",context)}>审核原计划建议</Link></Button></div></>:<p role="status" className="text-sm">正在读取原计划…</p>}
+  {plan?<><p className="break-all text-xs text-muted-foreground">计划 {plan.id} · 修订 {plan.revision} · {plan.cancelled?"后续步骤已停止":"进行中"} · 固定 {plan.count} 件 · {plan.input.publicationMode==="platform_draft"?draftLabel:"按原生平台方式提交"}</p><p className="break-all text-xs text-muted-foreground">规则：标准适配 · 智能体：{plan.input.titleTemplateId?`${plan.input.titleTemplateId} v${plan.input.titleTemplateRevision}`:"未启用"}</p><div className="flex flex-wrap gap-3">{!plan.cancelled?<Button variant="outline" disabled={blocked||busy} onClick={()=>void command.execute("cancel-upload-plan",{planId:plan.id,expectedRevision:plan.revision})}>停止后续步骤</Button>:null}<Button asChild variant="outline"><Link href={listingStageHref("missing",context)}>补全原计划资料</Link></Button><Button asChild variant="outline"><Link href={listingStageHref("review",context)}>审核原计划建议</Link></Button></div></>:error?null:<p role="status" className="text-sm">正在读取原计划…</p>}
   {confirm&&preview?<CollectionDialog title={isShopify?"核对 Shopify 上传资料":"确认继续上传"} onClose={()=>setConfirm(false)}>{isShopify?<>
    <p className="break-all text-sm">目标店铺：{storeName??"Shopify"}{shopify?`（${shopify.shopDomain}）`:""}</p>
    <p className="text-sm text-muted-foreground">确认后在 Shopify 创建商品草稿，商品会保留在店铺后台。</p>
