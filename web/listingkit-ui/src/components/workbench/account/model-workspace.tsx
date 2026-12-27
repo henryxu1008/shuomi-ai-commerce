@@ -66,12 +66,17 @@ export function countableImageChoice(choice:{selected?:unknown;option?:unknown})
 
 export function purposeUnconfigured(row:ModelPurposeRow) {
  if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>!item.current);
- return !row.specified&&!row.current&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation;
+ // A general text default can be returned for reference even when it cannot serve commerce.
+ return !row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation&&
+  (!row.current||row.purpose==="commerce.goal.decision"&&!row.current.ready);
+}
+export function purposeFollowsDefault(row:ModelPurposeRow) {
+ return row.purpose!=="image.generation.default"&&!row.specified&&!!row.current&&!purposeUnconfigured(row);
 }
 export function purposeNeedsAttention(row:ModelPurposeRow,sharedChat:boolean) {
  if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>item.current&&!item.current.ready);
  return !!row.artworkNeedsConfirmation||!!row.combinedNeedsConfirmation||
-  !!row.current&&(!row.current.ready||sharedChat&&row.purpose==="aiworkbench_chat_plan"&&!row.current.plainChatReady);
+  !!row.current&&!purposeUnconfigured(row)&&(!row.current.ready||sharedChat&&row.purpose==="aiworkbench_chat_plan"&&!row.current.plainChatReady);
 }
 
 type PurposeScope = {
@@ -110,7 +115,7 @@ export function PurposeShortcut({scope,text,image,category,plainChat,imageDefaul
  const generation=rows.find(row=>row.purpose==="image.generation.default"&&!row.specified);
  const total=rows.length+selections.length+Number(!!separate);
  const unconfigured=rows.filter(row=>row!==generation&&purposeUnconfigured(row)).length+Number(!!separate&&!override);
- const follow=rows.filter(row=>row!==generation&&!row.specified&&!!row.current).length+selections.filter(row=>!row.selected).length;
+ const follow=rows.filter(purposeFollowsDefault).length+selections.filter(row=>!row.selected).length;
  const attention=rows.filter(row=>purposeNeedsAttention(row,!!plainChat&&!override)).length+
   selections.filter(row=>row.unavailable).length+Number(!!separate&&!!override&&!override.ready);
  const loaded=(!usePurposes||normal.isSuccess&&!normal.isFetching)&&(!useImages||images.isSuccess&&!images.isFetching)&&
