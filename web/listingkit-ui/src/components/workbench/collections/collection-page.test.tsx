@@ -642,3 +642,14 @@ it("reaches saved batches and collected items after the first page without mount
  expect(await screen.findByRole("link",{name:"第 51 条已保存资料"})).toBeVisible();
  expect(container.querySelector('img,[src*="image-proxy"]')).toBeNull();
 });
+
+it("opens a source-restricted selection even if a template blocks whole-batch transfer",async()=>{
+ state.context.permissions=["workbench.collection.read","workbench.supply.manage"];
+ state.list.mockResolvedValue({items:[{id:"550e8400-e29b-41d4-a716-446655440000",name:"混合批次",kind:"own",supplyTransferSupported:false,selectableSourceKinds:["own"],revision:2,count:2,createdAt:"2026-10-08T00:00:00Z"}],total:1});
+ state.items.mockResolvedValue({items:[],total:0});
+ render(<CollectionPage supplyAvailable/>);
+ await userEvent.click(await screen.findByRole("button",{name:"转入待上传"}));
+ expect(await screen.findByLabelText("选择本批商品")).toBeChecked();
+ expect(screen.getByRole("button",{name:"确认加入所选商品"})).toBeDisabled();
+ expect(state.supplyWrite).not.toHaveBeenCalled();
+});

@@ -154,7 +154,7 @@ export type ColorSplitPlan=z.infer<typeof colorSplitPlanSchema>;
 export type ColorSplitReceipt=z.infer<typeof colorSplitReceiptSchema>;
 export function matchesColorSplitReceipt(value:unknown,plan:unknown){const v=colorSplitReceiptSchema.safeParse(value),p=colorSplitPlanSchema.safeParse(plan);return !!(v.success&&p.success&&v.data.familyId===p.data.familyId&&v.data.records.every(r=>r.revision===1&&p.data.groups.some(g=>g.input.targetId===r.targetId&&JSON.stringify(g.input)===JSON.stringify(r.input))));}
 
-export const transferInputSchema=z.object({batchId:collectionID,expectedRevision:revision,itemIds:z.array(collectionID).max(1000).optional()}).strict();
+export const transferInputSchema=z.object({batchId:collectionID,expectedRevision:revision,itemIds:z.array(collectionID).min(1).max(1000).optional()}).strict();
 export const transferReceiptSchema=z.object({preparation:preparationSchema,replayed:z.boolean()});
 const sourceSelectionShape=z.object({itemId:collectionID,originalPublicationId:text(128).min(1),originalSnapshotVersion:version,effectiveCatalogVersion:version,applyReceiptId:collectionID.optional(),targetPlatform:z.enum(["shein","temu","tiktokshop","walmart","product"])}).strict();
 function isOriginalSelection(v:z.infer<typeof sourceSelectionShape>){

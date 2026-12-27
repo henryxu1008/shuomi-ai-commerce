@@ -627,3 +627,12 @@ it("switches independently between verified previews in one gallery without send
  expect(screen.getByAltText("参考原图")).toBeVisible();
  expect(posts).toEqual([]);
 });
+
+it("pins just the chosen original when another source blocks whole-batch transfer",async()=>{
+ f.batch.mockResolvedValue({id:batchId,revision:1,count:2,supplyTransferSupported:false,selectableSourceKinds:["own"]});
+ f.receipt.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404)).mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
+ open();
+ await click("准备补图方案");
+ await waitFor(()=>expect(f.execute).toHaveBeenCalledWith("transfer",{batchId,expectedRevision:1,itemIds:[itemId]},scene.transferKey,true));
+ expect(posts).not.toContain("confirm");
+});

@@ -12,7 +12,7 @@ const fixture = vi.hoisted(()=>{
   return {
     scope:{userId:"user",organizationId:"company"},source,sourceId,storeId,itemId,preparationId,taskId,reviewId,receiptId,conversationId,
     detail:{source,product:{title:"Thermos",variants:[]}},
-    item:{id:itemId,title:"Thermos",source:original},
+    item:{id:itemId,batchId:id("12"),revision:2,title:"Thermos",source:original}, batch:vi.fn(),
     pending:false, canManage:true, sourceLookup:vi.fn(), afterTransfer:vi.fn(), navigate:vi.fn(), listingReference:vi.fn(), lookup:vi.fn(), confirm:vi.fn(), readDraft:vi.fn(), readDraftStatus:vi.fn(), readTarget:vi.fn(), readReview:vi.fn(), operation:vi.fn(), title:vi.fn(), subject:vi.fn(),
   };
 });
@@ -33,7 +33,7 @@ vi.mock("@/lib/api/supply-chain",()=>({
   readShopifyDelivery:async()=>({enabled:false}),previewShopifyChannel:vi.fn(),confirmShopifyChannel:fixture.confirm,
 }));
 vi.mock("@/lib/api/product-title-review-client",()=>({fetchProductTitleProposal:fixture.readReview}));
-vi.mock("@/lib/api/product-collection",()=>({readCollectionItem:()=>Promise.resolve({item:fixture.item})}));
+vi.mock("@/lib/api/product-collection",()=>({readCollectionItem:()=>Promise.resolve({item:fixture.item}),readCollectionBatch:fixture.batch}));
 vi.mock("@/lib/api/ai-workbench",()=>({requestAIWorkbench:(input:{route:string})=>
   input.route==="subject-read"?fixture.subject()??Promise.resolve({subject:{kind:"own_product",id:fixture.itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}):
   input.route.startsWith("listing-reference") ? fixture.listingReference(input) : Promise.resolve({task:{
@@ -493,4 +493,14 @@ it("ignores a late listing title after another intake selection",async()=>{
   current=false;
   await act(async()=>finish({subject:{kind:"own_product",id:itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}));
   expect(fixture.title).not.toHaveBeenCalled();
+});
+
+it("uses just the selected own product in a batch containing a template",async()=>{
+  const batchId=fixture.item.batchId;
+  fixture.listingReference.mockResolvedValue({reference:{itemId,storeId},revision:1});
+  fixture.batch.mockResolvedValue({id:batchId,count:2,revision:6,supplyTransferSupported:false,selectableSourceKinds:["own"]});
+  open();
+  await screen.findByText("Thermos");
+  fireEvent.click(await screen.findByRole("button",{name:"使用这件商品"}));
+  await waitFor(()=>expect(fixture.operation).toHaveBeenCalledExactlyOnceWith("transfer",{batchId,expectedRevision:6,itemIds:[itemId]}));
 });
