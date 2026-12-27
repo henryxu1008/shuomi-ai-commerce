@@ -19,6 +19,21 @@ type ProductLabel struct {
 	SKU   string `json:"sku,omitempty"`
 }
 
+// Some source platforms allow longer fields than the listing summary.
+// Keep usable fields intact without truncating identifiers.
+func productLabel(title, sku string) *ProductLabel {
+	if len(title) > 2000 {
+		title = ""
+	}
+	if len(sku) > 200 {
+		sku = ""
+	}
+	if title == "" && sku == "" {
+		return nil
+	}
+	return &ProductLabel{Title: title, SKU: sku}
+}
+
 type representativeReader interface {
 	ReadRepresentatives(context.Context, Scope, []ProductPick) (map[ProductPick]SourceItem, error)
 }
@@ -68,9 +83,13 @@ func (s *SourceSelector) ProductLabels(ctx context.Context, picks []ProductPick)
 	}
 	labels := make(map[ProductPick]*ProductLabel, len(rows))
 	err = s.visitRetained(ctx, scope, owner, snapshots, items, func(item SourceItem, snapshot catalog.PublishedSnapshot) {
-		label := &ProductLabel{Title: snapshot.Snapshot.Title}
+		var sku string
 		if variants := snapshot.Snapshot.Variants; len(variants) > 0 {
-			label.SKU = variants[0].SKU
+			sku = variants[0].SKU
+		}
+		label := productLabel(snapshot.Snapshot.Title, sku)
+		if label == nil {
+			return
 		}
 		for _, p := range bySource[item.ID] {
 			labels[p] = label

@@ -278,7 +278,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 						listingError(c, preparation.ErrInvalid)
 						return
 					}
-					output, err = app.UploadPlans.List(ctx, q)
+					var page collection.Page[preparation.UploadPlan]
+					page, err = app.UploadPlans.List(ctx, q)
+					if err == nil {
+						output = collection.Page[uploadPlanView]{Items: uploadPlanViews(ctx, app.Sources, page.Items), Total: page.Total, NextCursor: page.NextCursor}
+					}
 				case "upload-plan":
 					output, err = app.UploadPlans.Read(ctx, c.Param("plan_id"))
 				case "upload-plan-key":

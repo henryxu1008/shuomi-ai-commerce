@@ -24,3 +24,24 @@ func preparationViews(ctx context.Context, sources *preparation.SourceSelector, 
 	}
 	return views
 }
+
+type uploadPlanView struct {
+	preparation.UploadPlan
+	Product *preparation.ProductLabel `json:"product,omitempty"`
+}
+
+func uploadPlanViews(ctx context.Context, sources *preparation.SourceSelector, items []preparation.UploadPlan) []uploadPlanView {
+	picks := make([]preparation.ProductPick, len(items))
+	for i, plan := range items {
+		picks[i].PreparationID = plan.Input.PreparationID
+		if ids := plan.Input.SourceIDs; len(ids) > 0 {
+			picks[i].SourceID = ids[0]
+		}
+	}
+	labels := sources.ProductLabels(ctx, picks)
+	views := make([]uploadPlanView, len(items))
+	for i, plan := range items {
+		views[i] = uploadPlanView{UploadPlan: plan, Product: labels[picks[i]]}
+	}
+	return views
+}

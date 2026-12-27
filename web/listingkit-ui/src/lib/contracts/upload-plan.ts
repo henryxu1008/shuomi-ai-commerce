@@ -14,7 +14,7 @@ export const uploadPlanInputSchema=z.object({
  titleTemplateId:collectionID.optional(),titleTemplateRevision:version.optional(),titleQuoteHash:hash.optional(),titleModeRevision:z.string().regex(/^(0|[1-9][0-9]*)$/).optional(),
 }).strict().refine(v=>!!v.titleTemplateId===!!v.titleTemplateRevision&&!!v.titleTemplateId===!!v.titleQuoteHash&&!!v.titleTemplateId===(v.titleModeRevision!==undefined));
 export const uploadPlanSchema=z.object({cancelled:z.boolean().default(false),id:collectionID,input:uploadPlanInputSchema,storeBindingHash:hash,count:revision,revision,createdAt:z.iso.datetime({offset:true})});
-export const uploadPlanPageSchema=z.object({items:z.array(uploadPlanSchema).max(100),nextCursor:collectionID.optional()});
+export const uploadPlanPageSchema=z.object({items:z.array(uploadPlanSchema.extend({product:listingProductSchema.optional()})).max(100),nextCursor:collectionID.optional()});
 export const uploadPlanReceiptSchema=z.object({plan:uploadPlanSchema,replayed:z.boolean()});
 export const uploadPlanSelectionSchema=z.object({expectedRevision:revision,sourceIds:selection}).strict();
 export const uploadPlanContinueSchema=z.object({expectedRevision:revision,previewHash:hash,initialInventoryHash:hash.optional(),sourceIds:selection}).strict();

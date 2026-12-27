@@ -5,6 +5,7 @@ import {ExecutionModelSummary} from "../agents/execution-model-summary";
 import {formatMicropoints} from "@/lib/contracts/ai-points";
 import {ListingConfiguration,ListingConfigurationStep,ListingContinuationNotice} from "./listing-configuration";
 import {UploadPlanPanel} from "./upload-plan-panel";
+import {productName} from "./listing-product-name";
 import {uploadPlanReceiptSchema,uploadPlanAdvanceSchema,type UploadPlan} from "@/lib/contracts/upload-plan";
 import {listingStageHref,sheinDraftPreparationHref} from "@/lib/workbench/listing-navigation";
 import { ListingStagePage } from "./listing-stage-page";
@@ -119,11 +120,6 @@ async function readListingDetail(scope:SupplyScope,id:string,storeId:string,prep
 function scopeChanged(e:unknown){
  return supplyAccessChanged(e)||codeOf(e)==="REVISION_CONFLICT";
 }
-function productName({product,count}:SupplyPreparation){
- const title=product?.title.trim(),sku=product?.sku?.trim();
- const name=[title,sku].filter(Boolean).join(" · ");
- return name&&count>1?name+" 等 "+count+" 件":name;
-}
 function listingStore(store:WorkbenchStore,amazonAvailable:boolean){
  return store.recordStatus==="active"&&store.platform!=="googlemerchant"&&store.platform!=="metacatalog"&&(amazonAvailable||store.platform!=="amazon");
 }
@@ -131,8 +127,10 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const [planId,setPlanId]=useState(initialPlan??""),[newPlanId,setNewPlanId]=useState("");
  const [sourceMaterialsID,setSourceMaterialsID]=useState("");
  const [batchPicker,setBatchPicker]=useState(false);
- const context=useWorkbenchContext();const [preparationId,setPreparationId]=useState(initialPreparation??"");const [preparation,setPreparation]=useState<SupplyPreparation>();
- const [prepError,setPrepError]=useState<string>();
+ const context=useWorkbenchContext();const [preparationId,setPreparationId]=useState(initialPreparation??"");const [storedPreparation,setPreparation]=useState<SupplyPreparation>();
+ const preparation=storedPreparation?.id===preparationId?storedPreparation:undefined;
+ const batchRequest=useRef<AbortController|null>(null);
+ const [prepError,setPrepError]=useState<{code:string;denied:boolean}>();
  const [preparations,setPreparations]=useState<SupplyPreparation[]>([]),[prepNext,setPrepNext]=useState<string>(),[prepAfter,setPrepAfter]=useState<string>(),[prepLoadedKey,setPrepLoadedKey]=useState("");
  const [storeId,setStoreId]=useState(initialStore??""),[directory,setDirectory]=useState<WorkbenchStore[]|null>(),[storePage,setStorePage]=useState(1),[storeTotal,setStoreTotal]=useState(0);
  const detailRequest=useRef<AbortController|null>(null);
@@ -204,21 +202,24 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  },()=>setSaved(n=>n+1));
  const canManage=context.permissions.includes("workbench.supply.manage"),canSubmit=context.permissions.includes("workbench.listing.submit"),canReadStores=context.permissions.includes("workbench.store.read");
  const selectionBlocked=supply.busy||!!supply.pending||!supply.ready||!!context.pendingCollectionIntent||controlBusy;
- const blocked=!!pageError||!canManage||selectionBlocked;
+ const blocked=!!pageError||!!prepError?.denied||!canManage||selectionBlocked;
  const showRepairFeedback=canManage&&(editor?.repairOnly||isWalmartRepairSave(supply.pending,storeId));
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!controlBusy),[context,controlBusy]);
  useEffect(()=>{const c=new AbortController();let live=true;
+  batchRequest.current=c;
   const request=preparationId&&!batchPicker?readSupplyPreparation(scope,preparationId,c.signal):listSupplyPreparations(scope,{after:prepAfter,limit:50},c.signal);
   void request.then(value=>{
-   if(!live)return;
+   if(!live||c.signal.aborted)return;
    if("items" in value){setPreparations(value.items);setPrepNext(value.nextCursor)}else setPreparation(value);
    setPrepError(undefined);
   }).catch(e=>{
-   if(!live)return;
+   if(!live||c.signal.aborted)return;
    if(preparationId&&!batchPicker)setPreparation(undefined);
    else {setPreparations([]);setPrepNext(undefined)}
-   setPrepError(codeOf(e));
-  }).finally(()=>{if(live)setPrepLoadedKey(JSON.stringify([preparationId,prepAfter,reload,batchPicker]))});
+   const denied=supplyAccessChanged(e);
+   if(denied){setPreparation(undefined);setChoices(new Map())}
+   setPrepError({code:codeOf(e),denied});
+  }).finally(()=>{if(live&&!c.signal.aborted)setPrepLoadedKey(JSON.stringify([preparationId,prepAfter,reload,batchPicker]))});
   return()=>{live=false;c.abort()};
  },[scope,preparationId,prepAfter,reload,batchPicker]);
  useEffect(()=>{if(!canReadStores)return;const c=new AbortController();let live=true;
@@ -254,7 +255,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
       return {summary,full:{detail,amazonResult}};
     }));
    if(live){setRows(values);setStagePage(facts);setTotal(page.total);setNext(page.nextCursor);setPageError(undefined);setError(undefined)}
-  }).catch(e=>{if(live){setPageError(codeOf(e));setStagePage(undefined);setNext(undefined);setTotal(0);setRows([]);if(scopeChanged(e))setChoices(new Map())}})
+  }).catch(e=>{if(live){setPageError(codeOf(e));setStagePage(undefined);setNext(undefined);setTotal(0);setRows([]);if(scopeChanged(e)){invalidateBatches();setChoices(new Map())}}})
    .finally(()=>{if(live)setLoadedKey(rowsKey)});
   return()=>{
    live=false;c.abort();
@@ -271,7 +272,12 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  },[scope,operationId,preparationId,storeId,itemAfter,reload,saved]);
  function saveSelection(batch:string,store:string){const url=new URL(window.location.href);for(const [key,value] of [["preparation",batch],["store",store]]){if(value)url.searchParams.set(key,value);else url.searchParams.delete(key)}url.searchParams.delete("operation");window.history.replaceState(null,"",url);}
  function choosePreparation(id:string){if(!id)setPageError(undefined);newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();setOperations([]);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
+ function invalidateBatches(){
+  batchRequest.current?.abort();
+  setPreparation(undefined);setPreparations([]);setPrepNext(undefined);setPrepLoadedKey("");
+ }
  function chooseStore(id:string){
+  if(pageError)setReload(n=>n+1);
   setLoadedKey("");setPageError(undefined);
   const platform=stores.find(store=>store.id===id)?.platform;
   setOffPageStore(undefined);setFailedStore("");
@@ -281,7 +287,12 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   }else setNotice("");
   newPlan();setPublicationMode("platform");setAgentEnabled(false);setTitleChoice(undefined);saveSelection(preparationId,id);setStoreId(id);setOperations([]);setAfter(undefined);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
 
- function loadPlan(p:UploadPlan){clearChoices();setConfiguration(false);setPreparationId(p.input.preparationId);setStoreId(p.input.storeId);savePlanSelection(p);}
+ function loadPlan(p:UploadPlan){
+  if(p.input.preparationId!==preparationId||p.input.storeId!==storeId){
+   setAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);
+  }
+  clearChoices();setConfiguration(false);setPreparationId(p.input.preparationId);setStoreId(p.input.storeId);savePlanSelection(p);
+ }
  function newPlan(){setPlanId("");setNewPlanId("");setRepairHandoff(undefined);const url=new URL(window.location.href);url.searchParams.delete("plan");window.history.replaceState(null,"",url);setConfiguration(true);}
  function createPlan(whole:boolean){if(amazonStore||readOnly||!preparation||!selectedStore||blocked||planId||whole&&incomplete||!whole&&!selected.size||agentEnabled&&!validTitle||isShopify&&(whole||selected.size!==1))return;void supply.execute("create-upload-plan",{preparationId:preparation.id,expectedRevision:preparation.revision,storeId,rule:"standard",publicationMode:selectedStore?.platform==="shopify"?"platform_draft":publicationMode,...!whole?{sourceIds:Array.from(selected)}:{},...agentEnabled&&validTitle?{titleTemplateId:validTitle.templateId,titleTemplateRevision:validTitle.revision,titleQuoteHash:validTitle.quoteHash,titleModeRevision:validTitle.modeRevision}:{}});}
  async function openItem(id:string,mode:"edit"|"result"|"plan",expected?:SupplySourceSummary){
@@ -300,7 +311,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   }catch(e){
    if(request.signal.aborted)return;
    if(scopeChanged(e)){
-    setPageError(codeOf(e));clearChoices();setStagePage(undefined);setTotal(0);setNext(undefined);setRows([]);
+    invalidateBatches();setPageError(codeOf(e));clearChoices();setStagePage(undefined);setTotal(0);setNext(undefined);setRows([]);
     setEditor(undefined);setUploaded(undefined);setReview(undefined);setBulkReview(undefined);
    }else if(expected){
     setRows(items=>items.map(row=>row.summary.source.id===id?{...row,full:undefined,failed:true}:row));
@@ -326,7 +337,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const batchName=preparation?(productName(preparation)||preparation.name):undefined;
  const batchSelection=<div className="space-y-3">
   {prepLoadedKey!==JSON.stringify([preparationId,prepAfter,reload,batchPicker])?<p>正在读取批次</p>:
-   prepError?<p role="alert" className="text-sm text-destructive">{errorMessage(prepError)}</p>:
+   prepError?<p role="alert" className="text-sm text-destructive">{errorMessage(prepError.code)}</p>:
    preparations.length?preparations.map(p=>{
     const product=productName(p);
     return <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-4">
@@ -349,7 +360,9 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    {(directory===null||storeId&&failedStore===storeId&&!selectedStore)?<p role="alert">无法核对目标店铺，请刷新重试，或确认店铺状态和查看权限。</p>:null}
    {!readOnly||showRepairFeedback||supply.pending?.route==="resolve-upload"?<ListingCommandFeedback state={supply}/>:supply.pending?<p className="text-sm"><Link href={listingStageHref("waiting",{preparation:preparationId,store:storeId,plan:planId})}>回到原上传计划核实待确认操作</Link></p>:null}{pageError||error?<Card role="alert" className="p-4 text-sm text-destructive">{errorMessage(pageError||error!)}</Card>:null}{notice?<p role="status" className="text-sm text-success-foreground">{notice}</p>:null}
    {repairHandoff?<Button asChild variant="outline"><Link href={repairHandoff} prefetch={false}>去待上传核对修复版</Link></Button>:null}
-  {!readOnly&&!amazonStore?<UploadPlanPanel scope={scope} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openItem(id,"plan")} onOperation={id=>{setOperationId(id);setItemAfter(undefined)}} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
+  {!readOnly&&!amazonStore?<UploadPlanPanel key={planId} scope={scope}
+   stores={canReadStores?stores:[]} historyBlocked={!!pageError||!!prepError?.denied}
+   onNew={tab==="全部"||tab==="待上传"?()=>{newPlan();if(!preparationId)setBatchPicker(true)}:undefined} storePlatform={selectedStore?.platform} storeName={selectedStore?.name} planId={planId} autoPreview={newPlanId} reload={reload+saved} command={supply} blocked={blocked} canSubmit={canSubmit} onOpen={id=>{setPlanId(id);setNewPlanId("")}} onLoaded={loadPlan} onItem={id=>void openItem(id,"plan")} onOperation={id=>{setOperationId(id);setItemAfter(undefined)}} onReview={(source,op)=>void openPlanReview(source,op)}/>:null}
   {configuration&&!readOnly?<><ListingConfiguration>
     <ListingConfigurationStep step={1} description="从我的数据选择采集批次或自有商品。"><p className="break-words">{batchName??"请选择商品"}</p>{preparation?<p>完整批次 {preparation.count} 件</p>:null}<Button variant="outline" disabled={selectionBlocked} onClick={()=>setBatchPicker(true)}>{preparationId?"更换商品批次":"选择商品"}</Button><p>{isShopify?"在商品列表中选择一件商品。":"固定本次所选成员，原始商品资料不变。也可在列表勾选商品后创建所选计划。"}</p></ListingConfigurationStep>
     <ListingConfigurationStep step={2} description="先确定平台、站点及经营模式，再校验资料。"><p aria-label="当前目标平台" className="rounded-lg bg-muted px-3 py-2 text-sm">{platformLabel}</p><label className="grid gap-2 text-sm">目标店铺<Select value={storeId} disabled={!canReadStores||blocked||!!planId} onChange={e=>chooseStore(e.target.value)}><option value="">选择店铺</option>{stores.map(s=><option key={s.id} value={s.id}>{storeTargetLabel(s)} · {storeTargetStatus(s)}</option>)}</Select></label>{!canReadStores?<p className="text-xs text-warning-foreground">需要店铺查看权限。</p>:null}{storeTotal>100?<Pager next={storePage*100<storeTotal?"next":undefined} after={storePage>1?"previous":undefined} onNext={()=>changeStorePage(storePage+1)} onFirst={()=>changeStorePage(1)}/>:null}<p className="mt-auto text-xs text-muted-foreground">已保存计划固定目标店铺，更换目标请新建计划。</p></ListingConfigurationStep>
@@ -360,7 +373,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   </ListingConfiguration><ListingContinuationNotice/></>:null}
   {batchPicker?<CollectionDialog title="选择商品批次" onClose={()=>setBatchPicker(false)}>{batchSelection}</CollectionDialog>:null}
   {!preparationId&&(!configuration||readOnly)?<Card className="space-y-4 p-5"><h2>选择商品批次</h2>{batchSelection}</Card>:null}
-  {preparationId&&!batchPicker&&prepError?<p role="alert" className="text-sm text-destructive">{errorMessage(prepError)}</p>:null}
+  {preparationId&&!batchPicker&&prepError?<p role="alert" className="text-sm text-destructive">{errorMessage(prepError.code)}</p>:null}
   {preparationId?<>
    {!readOnly&&!amazonStore?<div className="flex flex-wrap justify-between gap-3"><div className="flex gap-2"><Button size="sm" variant={configuration?"default":"outline"} disabled={blocked} onClick={()=>{if(planId)newPlan();else setConfiguration(true)}}>{planId?"新建计划":"上传配置"}</Button><Button size="sm" variant={!configuration?"default":"outline"} onClick={()=>setConfiguration(false)}>商品列表</Button></div></div>:null}
    {(!configuration||readOnly)?<Card className="flex flex-wrap items-end gap-4 p-4"><div className="mr-auto"><p className="break-words text-sm font-medium">{batchName??(prepError?"批次暂不可读":"正在读取批次")}</p>{preparation?<p className="mt-1 text-xs text-muted-foreground">完整批次 {preparation.count} 件</p>:null}<Button variant="ghost" size="sm" onClick={()=>choosePreparation("")}>更换批次</Button></div><label className="grid min-w-48 gap-2 text-sm">目标店铺<Select value={storeId} disabled={!canReadStores||supply.busy||controlBusy} onChange={e=>chooseStore(e.target.value)}><option value="">选择店铺</option>{stores.map(s=><option key={s.id} value={s.id}>{storeTargetLabel(s)}</option>)}</Select></label></Card>:null}
