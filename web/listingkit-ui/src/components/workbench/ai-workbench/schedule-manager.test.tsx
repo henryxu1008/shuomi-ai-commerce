@@ -362,7 +362,7 @@ it("quotes Beijing wall time during a local DST gap and drops a hidden daily cut
  expect(screen.getByLabelText("截止时间（可选，北京时间）")).toHaveValue("2027-03-12T08:00");
 });
 it("shows an existing one-off deadline and keeps both original instants when requoting",async()=>{
- const rule={...dailyPlan.rule,frequency:"once" as const,hour:0,atUtc:"2027-11-07T09:30:25.123Z",untilUtc:"2027-11-07T10:00:02Z"};
+ const rule={...dailyPlan.rule,frequency:"once" as const,hour:0,atUtc:"2027-11-07T09:30:25Z",untilUtc:"2027-11-07T10:00:02.123Z"};
  request.mockImplementation(async input=>({...dailyPlan,...input.body,consumedOccurrences:"0",confirmation:"a".repeat(64),nextAt:rule.atUtc}) as never);
  render(<QueryClientProvider client={new QueryClient()}><ScheduleForm scope={scope} authorizationKey="roles" plan={{...dailyPlan,consumedOccurrences:"0",maxOccurrences:"1",rule}} disabled={false} onSave={vi.fn()} onCancel={vi.fn()}/></QueryClientProvider>);
  expect(screen.getByLabelText(/执行日期与时间/)).toHaveValue("2027-11-07T17:30");
