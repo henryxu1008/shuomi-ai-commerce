@@ -86,3 +86,11 @@ it.each([
  vi.stubGlobal("fetch",vi.fn(async()=>Response.json(reply)));
  expect((await loadCapabilities(query)).status).toBe(502);
 });
+
+it("keeps single-store rule access distinct from store detail and paged picker access",async()=>{
+ vi.stubEnv("LISTINGKIT_SERVICE_API_BASE","http://localhost:8085/api/v1");
+ const reply={...capabilities,access:{...capabilities.access,storesRead:false,adviceRead:true}};
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(reply)));
+ expect(await (await loadCapabilities("?storeId="+id)).json()).toEqual(reply);
+ expect((await loadCapabilities("?storePage=1")).status).toBe(502);
+});

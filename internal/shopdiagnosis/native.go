@@ -65,7 +65,7 @@ func (r NativeReader) currentStore(ctx context.Context, id agent.ExecutionIdenti
 	if err != nil {
 		return c.StoreReference{}, err
 	}
-	if store.ID != storeID {
+	if store.ID != storeID || store.Status != "active" {
 		return c.StoreReference{}, c.ErrForbidden
 	}
 	return store, nil
@@ -78,9 +78,6 @@ func (r NativeReader) Read(ctx context.Context, id agent.ExecutionIdentity, stor
 	store, e := r.currentStore(ctx, id, storeID)
 	if e != nil {
 		return out, e
-	}
-	if store.Status != "active" {
-		return out, c.ErrForbidden
 	}
 	out.Store = store
 	scope := c.Scope{OrganizationID: id.OrganizationID, ActorID: id.ActorID}

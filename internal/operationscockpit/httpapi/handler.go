@@ -438,7 +438,10 @@ func (h *Handler) capabilities(g *gin.Context, scope c.Scope, access c.Access) {
 		failure(g, c.ErrInvalid)
 		return
 	}
-	if len(ids)+len(pages) > 0 && !access.StoresRead {
+	// A rule link needs the original store directory permission and its own
+	// module, never financial detail permission. The picker remains restricted.
+	if len(pages) != 0 && !access.StoresRead ||
+		len(ids) != 0 && !access.StoresRead && !access.AlertsRead && !access.AdviceRead {
 		failure(g, c.ErrForbidden)
 		return
 	}

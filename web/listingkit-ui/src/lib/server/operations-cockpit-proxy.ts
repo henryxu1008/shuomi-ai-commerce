@@ -51,7 +51,8 @@ export async function proxyCockpit(request: Request, token: string, userId: stri
   if (!write) {
    if (path === "capabilities") {
     const { access, stores, nextStorePage } = parsed.data as CockpitCapabilities;
-    if ((storeId || page) && !access.storesRead ||
+    if (page && !access.storesRead ||
+        storeId && !access.storesRead && !access.alertsRead && !access.adviceRead ||
         storeId && (stores.length !== 1 || stores[0].id !== storeId) ||
         page && stores.length > 100 ||
         nextStorePage !== undefined && (!page || nextStorePage !== Number(page) + 1)) throw new Error();

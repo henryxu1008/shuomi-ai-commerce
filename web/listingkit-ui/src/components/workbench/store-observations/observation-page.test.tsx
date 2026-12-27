@@ -254,7 +254,7 @@ it("shows the selected shop and actual product status counts in the read-only vi
   expect(within(sync).getByRole("combobox", { name: "店铺" })).toHaveValue(id);
   expect(within(sync).getByRole("button", { name: "同步商品" })).toBeDisabled();
   const overview = screen.getByRole("region", { name: "商品概览" });
-  expect(within(overview).getByText("状态待核实").nextElementSibling).toHaveTextContent("1");
+  await waitFor(()=>expect(within(overview).getByText("状态待核实").nextElementSibling).toHaveTextContent("1"));
   expect(within(overview).queryByText("审核中")).not.toBeInTheDocument();
   expect(fetcher.mock.calls.some(([path]) => path.includes("storeId=" + id))).toBe(true);
   expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
@@ -769,4 +769,27 @@ it("blocks a platform-wide sync if the five-page directory changes during enumer
   renderPage();
   await screen.findByText(/店铺列表暂不可用/);
   expect(screen.getByRole("button",{name:"同步商品"})).toBeDisabled();
+});
+
+it("drops the previous list and open detail after an off-page store recheck fails",async()=>{
+  const first=directoryPage(1);
+  first.items[0]=lastShop;
+  vi.mocked(listWorkbenchStores).mockResolvedValueOnce(first).mockResolvedValueOnce(directoryPage(2));
+  vi.mocked(getWorkbenchStore).mockRejectedValueOnce(new Error("forbidden"));
+  const fetcher=baseFetch(), original=fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((path:string,init?:RequestInit)=>path.includes("/records/")?
+    Promise.resolve(Response.json({organizationId:"org-a",userId:"actor-a",data:record})):original(path,init));
+  vi.stubGlobal("fetch",fetcher);
+  const user=userEvent.setup();
+  renderPage();
+  await screen.findByRole("option",{name:lastShop.name});
+  await user.selectOptions(screen.getByLabelText("店铺"),id);
+  await user.click(await screen.findByRole("button",{name:"查看详情"}));
+  await screen.findByRole("dialog");
+  await user.click(screen.getByRole("button",{name:"下一页店铺"}));
+  await screen.findByText(/指定店铺暂不可用/);
+  expect(screen.queryAllByText("Sample Shoe")).toHaveLength(0);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"同步商品"})).toBeDisabled();
+  expect(fetcher.mock.calls.some(([path])=>path.includes("/products?")&&!path.includes("storeId="+id))).toBe(false);
 });

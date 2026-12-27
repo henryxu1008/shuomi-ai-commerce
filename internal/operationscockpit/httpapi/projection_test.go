@@ -21,6 +21,7 @@ type projectionFixture struct {
 	reads          int
 	directoryReads int
 	lookup         func(string) (c.StoreReference, error)
+	access         *c.Access
 }
 
 func (r *projectionFixture) Snapshot(_ context.Context, _ c.Scope, q c.Query) (c.Snapshot, error) {
@@ -31,6 +32,10 @@ func (r *projectionFixture) Snapshot(_ context.Context, _ c.Scope, q c.Query) (c
 		var n int
 		fmt.Sscanf(id, "123e4567-e89b-42d3-a456-%012d", &n)
 		s.Stores[id] = c.StoreAggregate{StoreID: id, Period: q.Period, Complete: n >= 35, Totals: c.Totals{Procurement: 100, NetProfit: -100}}
+	}
+	// The persistence owner omits the goal and evaluation without GoalsRead.
+	if r.access != nil && !r.access.GoalsRead {
+		return s, nil
 	}
 	s.Goal = &c.GoalVersion{ID: r.stores[0].ID, Revision: 1, Config: c.GoalConfig{StoreIDs: []string{r.stores[0].ID}, Frequency: "month", Period: c.Period{Start: "2026-10-01", End: "2026-10-31"}, Profit: 10000, NormalBPS: 9000, AttentionBPS: 7000}}
 	s.Evaluation = &c.GoalEvaluation{State: "abnormal", Through: "2026-10-09"}
@@ -80,6 +85,9 @@ func projectionRouter(t *testing.T) (*gin.Engine, *projectionFixture) {
 		r.stores = append(r.stores, c.StoreReference{ID: fmt.Sprintf("123e4567-e89b-42d3-a456-%012d", i), Name: fmt.Sprintf("店铺-%02d", i), Platform: platform, Region: region})
 	}
 	h := &Handler{Repository: r, Bind: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }, Scope: func(context.Context) (c.Scope, error) { return c.Scope{}, nil }, Current: func(context.Context, c.Scope) (c.Access, error) {
+		if r.access != nil {
+			return *r.access, nil
+		}
 		return c.Access{StoresRead: true, AlertsRead: true, AdviceRead: true, GoalsRead: true}, nil
 	}, Directory: r, Revalidate: func(context.Context, c.Scope, []string) error { return nil }}
 	routes, err := BuildRoutes(h)
@@ -251,6 +259,31 @@ func TestExactStoreReferenceIsRecheckedAndNeverExpandsToDirectory(t *testing.T) 
 		w := projectionGET(router, "/capabilities?"+query)
 		if w.Code != 400 || r.directoryReads != 0 {
 			t.Fatalf("invalid selection %q yielded %d", query, w.Code)
+		}
+	}
+}
+
+func TestSingleStoreRuleLinksStillRequireTheirOwnModuleAndStoreGrant(t *testing.T) {
+	for _, module := range []string{"alerts", "advice"} {
+		router, r := projectionRouter(t)
+		r.access = &c.Access{AlertsRead: module == "alerts", AdviceRead: module == "advice"}
+		for n := len(r.stores); n < 501; n++ {
+			r.stores = append(r.stores, c.StoreReference{ID: fmt.Sprintf("123e4567-e89b-42d3-a456-%012d", n), Name: "rule store", Platform: "shein", Region: "US", Status: "active"})
+		}
+		id := r.stores[500].ID
+		for _, tc := range []struct {
+			path   string
+			status int
+		}{
+			{"/capabilities?storeId=" + id, 200},
+			{"/" + module + "?" + projectionPeriod + "&storeId=" + id, 200},
+			{"/stores/" + id + "?" + projectionPeriod, 403},
+			{"/capabilities?storePage=1", 403},
+			{"/capabilities?storeId=123e4567-e89b-42d3-a456-000000009999", 403},
+		} {
+			if w := projectionGET(router, tc.path); w.Code != tc.status || r.directoryReads != 0 {
+				t.Fatalf("%s %s got status %d directory reads %d", module, tc.path, w.Code, r.directoryReads)
+			}
 		}
 	}
 }

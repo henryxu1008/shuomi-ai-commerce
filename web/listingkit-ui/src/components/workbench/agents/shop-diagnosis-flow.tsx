@@ -209,10 +209,9 @@ function ScopedShopDiagnosisFlow({
     saved.input.expectedModeRevision === saved.prepared.modeRevision &&
     saved.prepared.modeRevision === currentMode.revision;
   const canAnalyze = canRead && entry.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
-  const originalRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
+  const receivedRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
     ? run.data : undefined;
-  const showDetails = !actions.current || actions.canStart || !!originalRun;
-  const resumeRef = originalRun?.inspection?.ref;
+  const resumeRef = receivedRun?.inspection?.ref;
   const shops = useQuery({
     queryKey: [...keys, "shops", shopPage, nonce],
     staleTime: 0, gcTime: 0, retry: false,
@@ -247,12 +246,15 @@ function ScopedShopDiagnosisFlow({
       startDate,
       endDate,
     }).success && !!accessibleShop(selected);
+  const resumeShop = accessibleShop(resumeRef?.StoreID);
+  const originalRun = page && (!resumeRef || resumeShop) ? receivedRun : undefined;
+  const showDetails = !actions.current || actions.canStart || !!originalRun;
   const pendingShop = accessibleShop(waiting?.body.storeId);
   const preparedShop = accessibleShop(saved?.input.storeId);
   const showPreparation = saved && preparedShop && !waiting &&
     (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, saved.prepared)));
   const canStart = !!showPreparation && canAnalyze && actions.canStart && preparedFactsMatch && preparedModeMatch;
-  const resumeShop = accessibleShop(resumeRef?.StoreID);
+
   const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
     originalRun.canResume === true && originalRun.usageStatus === "observed" &&
     originalRun.modeRevision === currentMode?.revision && originalRun.executionMode === currentMode?.mode &&
@@ -675,6 +677,8 @@ function ScopedShopDiagnosisFlow({
         </section>
       ) : null}
       {busy ? <p role="status">正在处理原请求…</p> : null}
+      {receivedRun && !originalRun && !shops.isFetching && !checked.some(q => q.isFetching) &&
+        <p role="alert">暂时无法核实原店铺的读取权限，已隐藏诊断内容。</p>}
       {display ? <FactTable inspection={display} /> : null}
       {run.data && originalRun ? (
         <section className="space-y-3">

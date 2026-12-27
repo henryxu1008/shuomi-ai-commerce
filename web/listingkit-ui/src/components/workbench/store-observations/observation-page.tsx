@@ -251,9 +251,11 @@ function ScopedPage({
   if (keyword) params.set("keyword", keyword);
   if (after) params.set("after", after);
   if (partial && store) params.set("syncId", partial);
-  const canReadList = caps.isSuccess && caps.data.available && (!!store || !needsStore && !stores.isPending);
+  const canReadList = caps.isSuccess && caps.data.available &&
+    (store ? !!selectedShop : !needsStore && !stores.isPending);
   const list = useQuery({
-    queryKey: [...prefix, "list", params.toString(), permissions],
+    queryKey: [...prefix, "list", params.toString(), permissions, storePage],
+    staleTime: 0, gcTime: 0,
     enabled: canReadList,
     queryFn: ({ signal }) =>
       observationRequest(
@@ -653,6 +655,10 @@ function ScopedPage({
         <ConsoleState kind="unavailable" title="平台同步暂未开放">
           当前实例尚未完成商品和订单同步接线。
         </ConsoleState>
+      ) : store && !selectedShop ? (
+        !stores.isFetching && direct.isError
+          ? <ConsoleState kind="unavailable" title="无法读取当前店铺的记录"><Button onClick={() => void direct.refetch()}>重新核对店铺</Button></ConsoleState>
+          : <ConsoleState kind="loading" title="正在核实所选店铺…" />
       ) : stores.data?.paged && !store ? (
         <ConsoleState kind="empty" title="请先选择一家店铺">店铺超过 500 家，请翻页选店后查看。当前页不会作为全部店铺同步。</ConsoleState>
       ) : singleStoreOrder && !store ? (
@@ -794,12 +800,14 @@ function ScopedPage({
           </div>
         </>
       ) : null}
-      {selected && caps.data?.available && !caps.isError && (!historyReadOnly || (kind === "products" && data?.items.includes(selected))) ? (
+      {selected && data?.items.some(item => item.id === selected.id && item.storeId === selected.storeId && item.syncId === selected.syncId)
+          && (!historyReadOnly || (kind === "products" && data.items.includes(selected))) ? (
         <Detail
           key={`${selected.storeId}:${selected.syncId}:${selected.id}`}
           kind={kind}
           scope={scope}
           selected={selected}
+          readKey={[...prefix, "detail", permissions, storePage]}
           historyReadOnly={historyReadOnly}
           close={() => setSelected(null)}
         />
@@ -1050,12 +1058,14 @@ function Detail({
   kind,
   scope,
   selected,
+  readKey,
   historyReadOnly,
   close,
 }: {
   kind: ObservationKind;
   scope: ObservationScope;
   selected: ObservationRecord;
+  readKey: readonly unknown[];
   historyReadOnly: boolean;
   close: () => void;
 }) {
@@ -1064,17 +1074,14 @@ function Detail({
   const [copied, setCopied] = useState(false);
   const base = `${kind}/stores/${selected.storeId}/syncs/${selected.syncId}/records/${encodeURIComponent(selected.id)}`;
   const prefix = [
-    "store-observations",
-    scope.organizationId,
-    scope.userId,
-    kind,
-    "detail",
+    ...readKey,
     selected.storeId,
     selected.syncId,
     selected.id,
   ];
   const detail = useQuery({
     queryKey: [...prefix, historyReadOnly],
+    staleTime: 0, gcTime: 0,
     enabled: !historyReadOnly,
     placeholderData: historyReadOnly ? selected : undefined,
     queryFn: ({ signal }) =>
@@ -1089,6 +1096,7 @@ function Detail({
     : (trackable[0]?.id ?? "");
   const tracks = useQuery({
     queryKey: [...prefix, "tracks", packageID],
+    staleTime: 0, gcTime: 0,
     enabled:
       !historyReadOnly && kind === "orders" &&
       Boolean(packageID) &&

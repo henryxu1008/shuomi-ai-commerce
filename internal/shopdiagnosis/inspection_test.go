@@ -194,3 +194,16 @@ func TestDiagnosisSingleShopBeyondDirectoryLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestProtectedDiagnosisHistoryRequiresTheOriginalActiveStore(t *testing.T) {
+	f, i := fixture()
+	b, _, err := i.Prepare(context.Background(), contextID, shopID, testPeriod)
+	require.NoError(t, err)
+	_, err = i.AuthorizeHistory(context.Background(), b)
+	require.NoError(t, err)
+	f.storeStatus = "disabled"
+	_, err = i.AuthorizeHistory(context.Background(), b)
+	require.ErrorIs(t, err, c.ErrForbidden)
+	require.Equal(t, 1, f.reads)
+	require.Zero(t, f.observations)
+}

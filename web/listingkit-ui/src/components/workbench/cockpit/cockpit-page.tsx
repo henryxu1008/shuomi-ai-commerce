@@ -232,8 +232,8 @@ type CockpitProps = { mode: Mode; scope: CockpitScope; authority: string };
 function CockpitLocation(props: CockpitProps) {
  const search = useSearchParams()?.toString() ?? "";
  const linked = new URLSearchParams(search);
- const ids = props.mode === "stores" ? linked.getAll("storeId") : [];
- if (new Set(ids).size !== ids.length || ids.some(id => !cockpitID.safeParse(id).success)) {
+ const ids = ["stores", "alerts", "advice"].includes(props.mode) ? linked.getAll("storeId") : [];
+ if (props.mode !== "stores" && ids.length > 1 || new Set(ids).size !== ids.length || ids.some(id => !cockpitID.safeParse(id).success)) {
   return cockpitStatus(props.mode, <ConsoleState kind="unavailable" title="店铺范围无效，请重新选择店铺" />);
  }
  const path = ids.length === 1 ? "capabilities?storeId=" + ids[0] : "capabilities";
@@ -250,6 +250,10 @@ function ScopedCockpit({ mode, scope, authority, path, linked }: CockpitProps & 
  if (capabilities.isPending || !capabilities.isFetchedAfterMount) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在读取店铺与当前权限" />);
  if (capabilities.error) return cockpitStatus(mode, <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>);
  if (!capabilities.data) return null;
+ const access = capabilities.data.access;
+ if (mode === "stores" && !access.storesRead || mode === "alerts" && !access.alertsRead || mode === "advice" && !access.adviceRead) {
+  return cockpitStatus(mode, <ConsoleState kind="unavailable" title="当前经营模块的读取权限已变化，请确认权限" />);
+ }
  const renderPage = (body: ReactNode, action?: ReactNode, goals?:GoalData) => <CockpitFrame mode={mode} actions={<><Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId] })}>刷新数据</Button>{action}</>}>
   {goals && <CommandFeedback commands={commands} goals={goals}/>}
   {mode!=="goals" && mode!=="settings" && capabilities.data?.access.goalsRead &&
@@ -261,11 +265,11 @@ function ScopedCockpit({ mode, scope, authority, path, linked }: CockpitProps & 
    ? <Goals mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} renderPage={renderPage} />
    : renderPage(mode === "stores"
     ? <Matrix key={JSON.stringify([linked.toString(),capabilities.data.stores.map(store=>store.id)])} scope={scope} authority={authority} capabilities={capabilities.data} commands={commands} linked={linked} />
-    : <Rules key={linked.toString()} mode={mode} scope={scope} capabilities={capabilities.data} linked={linked} />);
+    : <Rules key={linked.toString()} mode={mode} authority={authority} scope={scope} capabilities={capabilities.data} linked={linked} />);
 }
-function useCockpitGoal(scope: CockpitScope, today: string, enabled = true) {
+function useCockpitGoal(scope: CockpitScope, today: string, enabled = true, authority?: string) {
  return useQuery({
-  queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals", today],
+  queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "goals", today, authority],
   queryFn: ({ signal }) => cockpitRequest(scope, "goals?" + periodQuery(lastPeriod(today)), cockpitGoals, { signal }),
   enabled,
   retry: false, staleTime: 0, gcTime: 0,
@@ -475,7 +479,7 @@ function Matrix({ scope, capabilities, commands, linked, authority }: { authorit
  function restartList() { setPage(1); setCompare(false); if (!singleStore) setLinkedStores([]); setStoreId(""); }
  function filter(action:()=>void) { action(); restartList(); setSelected([]); }
  function removeSelection(id:string) { setCompare(false); setSelected(current => current.filter(value => value !== id)); }
- const { data } = matrix;
+ const data = matrix.isSuccess ? matrix.data : undefined;
  const states = data?.states;
  const completeStores = states ? states.loss + states.break_even + states.recorded_complete : 0;
  const detailTrigger = useRef<HTMLButtonElement | null>(null);
@@ -559,6 +563,7 @@ function Matrix({ scope, capabilities, commands, linked, authority }: { authorit
    key={storeId + period.startDate + period.endDate}
    scope={scope}
    storeId={storeId}
+   authority={authority}
    storeHint={capabilities.stores.find(store => store.id === storeId)}
    period={period}
    today={capabilities.today}
@@ -570,9 +575,10 @@ function Matrix({ scope, capabilities, commands, linked, authority }: { authorit
   />}
  </>;
 }
-function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, canWrite, commands, returnFocusRef, close }: {
+function StoreDetail({ scope, authority, storeId, storeHint, period, today, canReadGoal, canWrite, commands, returnFocusRef, close }: {
  scope: CockpitScope;
  storeId: string;
+ authority: string;
  storeHint?: CockpitCapabilities["stores"][number];
  period: Period;
  today: string;
@@ -583,11 +589,11 @@ function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, ca
  close: () => void;
 }) {
  const [recordPage, setRecordPage] = useState(1), [edit, setEdit] = useState<CockpitRecord | null>(null), [form, setForm] = useState(false), [formReceipt, setFormReceipt] = useState(commands.lastSaved), [historyID, setHistoryID] = useState(""), [before, setBefore] = useState("");
- const detail = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "store", storeId, period], queryFn: ({ signal }) => cockpitRequest(scope, `stores/${storeId}?${periodQuery(period)}`, cockpitDetail, { signal }), retry: false });
- const records = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "facts", storeId, recordPage], queryFn: ({ signal }) => cockpitRequest(scope, `facts?storeId=${storeId}&page=${recordPage}`, z.array(cockpitRecord).max(50), { signal }), retry: false });
- const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "fact-history", historyID, before], queryFn: ({ signal }) => cockpitRequest(scope, `facts/${historyID}/history${before ? "?beforeRevision=" + before : ""}`, z.array(cockpitRecord).max(20), { signal }), retry: false, enabled: !!historyID });
- const goals = useCockpitGoal(scope, today, canReadGoal);
- const store = detail.data?.store ?? storeHint;
+ const detail = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "store", storeId, period, authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, `stores/${storeId}?${periodQuery(period)}`, cockpitDetail, { signal }), retry: false });
+ const records = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "facts", storeId, recordPage, authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, `facts?storeId=${storeId}&page=${recordPage}`, z.array(cockpitRecord).max(50), { signal }), retry: false });
+ const history = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "fact-history", historyID, before, authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, `facts/${historyID}/history${before ? "?beforeRevision=" + before : ""}`, z.array(cockpitRecord).max(20), { signal }), retry: false, enabled: !!historyID });
+ const goals = useCockpitGoal(scope, today, canReadGoal, authority);
+ const store = detail.isError ? undefined : detail.data?.store ?? storeHint;
  const aggregate = detail.data?.aggregate;
  const totals = aggregate?.totals;
  const amount = (value: number) => aggregate?.records.length ? moneyText(value) : "—";
@@ -647,7 +653,7 @@ function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, ca
      {aggregate.excluded.length > 0 && <p>跨所选期间未计入 {aggregate.excluded.map(r => `${r.period.startDate} 至 ${r.period.endDate}（V${r.revision}）`).join("、")}</p>}
     </details>
    </>}
-   <section className={styles.storeAnalysisRecords} aria-label="当前已保存记录">
+   {!detail.isError && <section className={styles.storeAnalysisRecords} aria-label="当前已保存记录">
     <header className={styles.storeAnalysisRecordHeader}>
      <div><h3>当前已保存记录</h3><p>按录入区间显示，包含所选期间之外的记录。修正会保留旧版本。</p></div>
      {canWrite && <Button size="sm" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(null); setFormReceipt(commands.lastSaved); setForm(true); }}>录入经营数据</Button>}
@@ -656,8 +662,8 @@ function StoreDetail({ scope, storeId, storeHint, period, today, canReadGoal, ca
   {formOpen && <FactForm key={edit?.id + ":" + edit?.revision + ":" + commands.lastSaved?.commandId} record={edit} storeId={storeId} period={period} today={today} commands={commands} close={() => setForm(false)} />}
   {records.isPending ? <p>正在读取记录…</p> : records.error ? <p role="alert">{cockpitErrorText(records.error)}</p> : !records.data?.length ? <p>暂无已保存记录。</p> : records.data.map(record => <div className={styles.version} key={record.id}><div><strong>{record.period.startDate} 至 {record.period.endDate} · V{record.revision}</strong><p>收入 {moneyText(record.amounts.revenue)}，退款 {moneyText(record.amounts.refunds)}；录入人 {record.updatedBy}</p><small>{record.updatedAt}</small></div><div className={styles.inline}>{canWrite && <Button variant="outline" disabled={commands.busy || !!commands.pending.command} onClick={() => { setEdit(record); setFormReceipt(commands.lastSaved); setForm(true); }}>修正</Button>}<Button variant="outline" onClick={() => { setHistoryID(record.id); setBefore(""); }}>历史</Button></div></div>)}{(recordPage > 1 || (records.data?.length ?? 0) >= 50) && <div className={styles.pagination}><span>记录第{recordPage}页</span><Button variant="outline" disabled={recordPage === 1} onClick={() => setRecordPage(recordPage - 1)}>上一页</Button><Button variant="outline" disabled={!records.data || records.data.length < 50} onClick={() => setRecordPage(recordPage + 1)}>下一页</Button></div>}
   {historyID && <div className={styles.history}><h3>历史版本</h3><Button variant="outline" onClick={() => setHistoryID("")}>收起</Button>{history.isPending ? <p>正在读取历史…</p> : history.error ? <p role="alert">{cockpitErrorText(history.error)}</p> : history.data?.map(v => <div key={v.revision}><strong>V{v.revision} · {v.period.startDate} 至 {v.period.endDate}</strong><p>{fields.map((key, i) => `${labels[i]} ${moneyText(v.amounts[key])}`).join("；")}</p><p>{v.note || "无备注"} · {v.updatedBy} · {v.updatedAt}</p></div>)}{history.data?.length === 20 && <Button variant="outline" onClick={() => setBefore(history.data!.at(-1)!.revision)}>更早版本</Button>}</div>}
-   </section>
-   {detail.data && <footer className={styles.storeAnalysisFooter}>数据读取时间 {detail.data.capturedAt}</footer>}
+   </section>}
+   {detail.isSuccess && <footer className={styles.storeAnalysisFooter}>数据读取时间 {detail.data.capturedAt}</footer>}
   </ResourceDialog>
  );
 }
@@ -746,10 +752,10 @@ function OrderExceptionSummary({ coverage, stores, storeId }: {
  );
 }
 
-function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice"; scope: CockpitScope; capabilities: CockpitCapabilities; linked: URLSearchParams }) {
+function Rules({ mode, scope, authority, capabilities, linked }: { authority: string; mode: "alerts" | "advice"; scope: CockpitScope; capabilities: CockpitCapabilities; linked: URLSearchParams }) {
  const [period, setPeriod] = useState(()=>linkedPeriod(capabilities.today, linked)), [page, setPage] = useState(1), [level, setLevel] = useState(()=>["critical","attention","data"].includes(linked.get("level")??"")?linked.get("level")!:""), [kind, setKind] = useState(()=>["period_loss","goal_assessment","data_missing"].includes(linked.get("kind")??"")?linked.get("kind")!:""), [storeId, setStoreId] = useState(()=>linked.get("storeId")??""), [search,setSearch]=useState(""), [selected, setSelected] = useState(()=>linked.get("ruleId")?.slice(0,250)??"");
  const query = new URLSearchParams({ ...period, page: String(page), level, kind, search }); if (storeId) query.append("storeId", storeId);
- const rules = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, mode, query.toString()], queryFn: ({ signal }) => cockpitRequest(scope, mode + "?" + query, cockpitRules, { signal }), retry: false });
+ const rules = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, mode, query.toString(), authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, mode + "?" + query, cockpitRules, { signal }), retry: false });
  const matchedRule = rules.data?.rules.find(rule => rule.id === selected);
  const current = matchedRule ?? rules.data?.rules[0];
  function update(action: () => void) { action(); setPage(1); setSelected(""); }
@@ -759,11 +765,13 @@ function Rules({ mode, scope, capabilities, linked }: { mode: "alerts" | "advice
   return "/workbench/overview/" + target + "?" + params;
  }
  const searchControl = <label className={styles.search}>{mode === "alerts" ? "搜索预警或店铺" : "搜索建议或店铺"}<Input value={search} maxLength={100} placeholder="输入标题或店铺" onChange={event => update(() => setSearch(event.target.value))}/></label>;
+ const scopedLink = linked.has("storeId");
  const toolbar = <PeriodToolbar today={capabilities.today} period={period} setPeriod={p => update(() => setPeriod(p))} searchControl={searchControl}>
-  <label>店铺<select value={storeId} onChange={event => update(() => setStoreId(event.target.value))}><option value="">全部当前授权店铺</option>{capabilities.stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
+  {scopedLink ? <p>当前只显示 {capabilities.stores[0]?.name} · <Link href={`/workbench/overview/${mode}?` + periodQuery(period)}>查看全部店铺</Link></p> :
+  <label>店铺<select value={storeId} onChange={event => update(() => setStoreId(event.target.value))}><option value="">全部当前授权店铺</option>{capabilities.stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>}
   <label>等级<select value={level} onChange={event => update(() => setLevel(event.target.value))}><option value="">全部等级</option><option value="critical">目标异常</option><option value="attention">需关注</option><option value="data">数据提醒</option></select></label>
   <label>类型<select value={kind} onChange={event => update(() => setKind(event.target.value))}><option value="">全部类型</option><option value="period_loss">经营亏损</option><option value="goal_assessment">目标评判</option><option value="data_missing">录入缺失</option></select></label>
-  <Button variant="outline" onClick={() => update(() => {setStoreId("");setKind("");setLevel("");setSearch("");})}>重置</Button>
+  <Button variant="outline" onClick={() => update(() => {if(!scopedLink)setStoreId("");setKind("");setLevel("");setSearch("");})}>重置</Button>
  </PeriodToolbar>;
  const data = rules.data;
  const pagination = data && <div className={styles.pagination}><span>共 {data.total} 条 · 第 {page} 页</span>
