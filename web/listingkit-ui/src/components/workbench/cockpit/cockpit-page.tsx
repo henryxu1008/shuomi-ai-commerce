@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cockpitRequest, cockpitErrorText, CockpitError, type CockpitScope } from "@/lib/api/operations-cockpit";
-import { cockpitCapabilities, cockpitDetail, cockpitEndpoint, cockpitGoal, cockpitGoals, cockpitHead, cockpitMatrix, cockpitRecord, cockpitReceipt, cockpitRules, centsInput, moneyCents, moneyText, ratioText, type CockpitCapabilities, type CockpitGoalConfig, type CockpitRecord, type CockpitRule } from "@/lib/contracts/operations-cockpit";
+import { cockpitID, cockpitCapabilities, cockpitDetail, cockpitEndpoint, cockpitGoal, cockpitGoals, cockpitHead, cockpitMatrix, cockpitRecord, cockpitReceipt, cockpitRules, centsInput, moneyCents, moneyText, ratioText, type CockpitCapabilities, type CockpitGoalConfig, type CockpitRecord, type CockpitRule } from "@/lib/contracts/operations-cockpit";
 import styles from "./cockpit.module.css";
 
 type Mode = "goals" | "settings" | "stores" | "alerts" | "advice";
@@ -223,11 +223,29 @@ export function CockpitPage({ mode }: { mode: Mode }) {
  if (!context.operationsCockpitAvailable) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="当前实例尚未开放运营驾驶舱" />);
  if (!context.permissions.includes(`workbench.cockpit.${moduleName}.read`)) return cockpitStatus(mode, <ConsoleState kind="unavailable" title="请申请该经营模块的访问权限" />);
  const scope = { userId: context.user.id, organizationId: context.effectiveOrganization.id };
- return <ScopedCockpit key={JSON.stringify([scope, mode, context.effectiveMemberId, context.permissions])} mode={mode} scope={scope} />;
+ const authority = JSON.stringify([scope, mode, context.effectiveMemberId, context.permissions]);
+ return <Suspense fallback={<ConsoleState kind="loading" title="正在读取经营范围" />}>
+  <CockpitLocation key={authority} authority={authority} mode={mode} scope={scope} />
+ </Suspense>;
 }
-function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
+type CockpitProps = { mode: Mode; scope: CockpitScope; authority: string };
+function CockpitLocation(props: CockpitProps) {
+ const search = useSearchParams()?.toString() ?? "";
+ const linked = new URLSearchParams(search);
+ const ids = props.mode === "stores" ? linked.getAll("storeId") : [];
+ if (new Set(ids).size !== ids.length || ids.some(id => !cockpitID.safeParse(id).success)) {
+  return cockpitStatus(props.mode, <ConsoleState kind="unavailable" title="店铺范围无效，请重新选择店铺" />);
+ }
+ const path = ids.length === 1 ? "capabilities?storeId=" + ids[0] : "capabilities";
+ return <ScopedCockpit key={path} {...props} path={path} linked={linked} />;
+}
+function ScopedCockpit({ mode, scope, authority, path, linked }: CockpitProps & {path: string; linked: URLSearchParams}) {
  const client = useQueryClient();
- const capabilities = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "capabilities"], queryFn: ({ signal }) => cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }), retry: false, staleTime:0, gcTime:0 });
+ const capabilities = useQuery({
+  queryKey: ["operations-cockpit", scope.userId, scope.organizationId, path, authority],
+  queryFn: ({ signal }) => cockpitRequest(scope, path, cockpitCapabilities, { signal }),
+  retry: false, staleTime: 0, gcTime: 0,
+ });
  const commands=useCommands(scope,mode==="stores"?"facts":"goals",capabilities.isFetching||capabilities.error?undefined:capabilities.data);
  if (capabilities.isPending || !capabilities.isFetchedAfterMount) return cockpitStatus(mode, <ConsoleState kind="loading" title="正在读取店铺与当前权限" />);
  if (capabilities.error) return cockpitStatus(mode, <ConsoleState kind="error" title={cockpitErrorText(capabilities.error)}><Button onClick={() => void capabilities.refetch()}>重新读取</Button></ConsoleState>);
@@ -241,18 +259,9 @@ function ScopedCockpit({ mode, scope }: { mode: Mode; scope: CockpitScope }) {
  </CockpitFrame>;
  return mode === "goals" || mode === "settings"
    ? <Goals mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} renderPage={renderPage} />
-   : renderPage(<Suspense fallback={<ConsoleState kind="loading" title="正在读取经营范围" />}>
-      <LinkedCockpit mode={mode} scope={scope} capabilities={capabilities.data} commands={commands} />
-     </Suspense>);
-}
-function LinkedCockpit({ mode, scope, capabilities, commands }: {
- mode: "stores" | "alerts" | "advice"; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands;
-}) {
- const search = useSearchParams()?.toString() ?? "";
- const linked = new URLSearchParams(search);
- return mode === "stores"
-  ? <Matrix key={JSON.stringify([search,capabilities.stores.map(store=>store.id)])} scope={scope} capabilities={capabilities} commands={commands} linked={linked} />
-  : <Rules key={search} mode={mode} scope={scope} capabilities={capabilities} linked={linked} />;
+   : renderPage(mode === "stores"
+    ? <Matrix key={JSON.stringify([linked.toString(),capabilities.data.stores.map(store=>store.id)])} scope={scope} authority={authority} capabilities={capabilities.data} commands={commands} linked={linked} />
+    : <Rules key={linked.toString()} mode={mode} scope={scope} capabilities={capabilities.data} linked={linked} />);
 }
 function useCockpitGoal(scope: CockpitScope, today: string, enabled = true) {
  return useQuery({
@@ -454,15 +463,16 @@ function PeriodToolbar({ period, setPeriod, today, searchControl, children }: { 
   {(custom || active < 0) && <div className={styles.inline}><label>开始日期<Input type="date" max={period.endDate} value={period.startDate} onChange={e => setPeriod({ ...period, startDate: e.target.value })} /></label><label>结束日期<Input type="date" min={period.startDate} max={addDays(today,-1)} value={period.endDate} onChange={e => setPeriod({ ...period, endDate: e.target.value })} /></label></div>}
  </Card>;
 }
-function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; linked: URLSearchParams }) {
+function Matrix({ scope, capabilities, commands, linked, authority }: { authority: string; scope: CockpitScope; capabilities: CockpitCapabilities; commands: Commands; linked: URLSearchParams }) {
  const [period, setPeriod] = useState(()=>linkedPeriod(capabilities.today, linked)), [page, setPage] = useState(1), [search, setSearch] = useState(""), [state, setState] = useState(""), [platform,setPlatform]=useState(""),[region,setRegion]=useState(""), [selected, setSelected] = useState<string[]>([]), [compare, setCompare] = useState(false);
  const [linkedStores,setLinkedStores]=useState(()=>linked.getAll("storeId"));
  const [storeId,setStoreId]=useState(()=>linkedStores.length===1?linkedStores[0]:"");
  const query = new URLSearchParams({ ...period, page: String(page), search, state, platform, region, sort: "profit" });
  (compare ? selected : linkedStores).forEach(id => query.append("storeId", id));
- const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString()], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
+ const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString(), authority], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
  function changePeriod(p: Period) { setPeriod(p); setPage(1); setCompare(false); setSelected([]); }
- function restartList() { setPage(1); setCompare(false); setLinkedStores([]); setStoreId(""); }
+ const singleStore = linkedStores.length === 1;
+ function restartList() { setPage(1); setCompare(false); if (!singleStore) setLinkedStores([]); setStoreId(""); }
  function filter(action:()=>void) { action(); restartList(); setSelected([]); }
  function removeSelection(id:string) { setCompare(false); setSelected(current => current.filter(value => value !== id)); }
  const { data } = matrix;
@@ -471,6 +481,7 @@ function Matrix({ scope, capabilities, commands, linked }: { scope: CockpitScope
  const detailTrigger = useRef<HTMLButtonElement | null>(null);
 
  return <>
+  {singleStore && <p>当前只显示 {capabilities.stores[0]?.name} · <Link href={"/workbench/overview/stores?" + periodQuery(period)}>查看全部店铺</Link></p>}
   {!storeId && <CommandFeedback commands={commands} />}
   {states && <div className={styles.alertStats} aria-label="店铺经营统计">
    <CockpitMetric label="当前授权店铺" value={Object.values(states).reduce((sum, value) => sum + value, 0)} note="所选平台与站点" tone="info" />

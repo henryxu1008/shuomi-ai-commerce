@@ -16,9 +16,11 @@ import (
 
 type projectionFixture struct {
 	c.Repository
-	stores []c.StoreReference
-	query  c.Query
-	reads  int
+	stores         []c.StoreReference
+	query          c.Query
+	reads          int
+	directoryReads int
+	lookup         func(string) (c.StoreReference, error)
 }
 
 func (r *projectionFixture) Snapshot(_ context.Context, _ c.Scope, q c.Query) (c.Snapshot, error) {
@@ -33,6 +35,34 @@ func (r *projectionFixture) Snapshot(_ context.Context, _ c.Scope, q c.Query) (c
 	s.Goal = &c.GoalVersion{ID: r.stores[0].ID, Revision: 1, Config: c.GoalConfig{StoreIDs: []string{r.stores[0].ID}, Frequency: "month", Period: c.Period{Start: "2026-10-01", End: "2026-10-31"}, Profit: 10000, NormalBPS: 9000, AttentionBPS: 7000}}
 	s.Evaluation = &c.GoalEvaluation{State: "abnormal", Through: "2026-10-09"}
 	return s, nil
+}
+
+func (r *projectionFixture) ListStores(context.Context, c.Scope) ([]c.StoreReference, error) {
+	r.directoryReads++
+	if len(r.stores) > 500 {
+		return nil, c.ErrInvalid
+	}
+	return r.stores, nil
+}
+func (r *projectionFixture) GetStore(_ context.Context, _ c.Scope, id string) (c.StoreReference, error) {
+	if r.lookup != nil {
+		return r.lookup(id)
+	}
+	for _, store := range r.stores {
+		if store.ID == id {
+			return store, nil
+		}
+	}
+	return c.StoreReference{}, c.ErrForbidden
+}
+func (r *projectionFixture) StorePage(_ context.Context, _ c.Scope, page int) ([]c.StoreReference, int, error) {
+	start := min(len(r.stores), (page-1)*100)
+	end := min(len(r.stores), start+100)
+	next := 0
+	if end < len(r.stores) {
+		next = page + 1
+	}
+	return r.stores[start:end], next, nil
 }
 
 func projectionRouter(t *testing.T) (*gin.Engine, *projectionFixture) {
@@ -51,7 +81,7 @@ func projectionRouter(t *testing.T) (*gin.Engine, *projectionFixture) {
 	}
 	h := &Handler{Repository: r, Bind: func(ctx context.Context, _ string) (context.Context, error) { return ctx, nil }, Scope: func(context.Context) (c.Scope, error) { return c.Scope{}, nil }, Current: func(context.Context, c.Scope) (c.Access, error) {
 		return c.Access{StoresRead: true, AlertsRead: true, AdviceRead: true, GoalsRead: true}, nil
-	}, Directory: func(context.Context, c.Scope) ([]c.StoreReference, error) { return r.stores, nil }, Revalidate: func(context.Context, c.Scope, []string) error { return nil }}
+	}, Directory: r, Revalidate: func(context.Context, c.Scope, []string) error { return nil }}
 	routes, err := BuildRoutes(h)
 	if err != nil {
 		t.Fatal(err)
@@ -164,5 +194,63 @@ func TestProjectionRejectsAmbiguousOrUnboundedFilters(t *testing.T) {
 	w := projectionGET(router, "/alerts?"+projectionPeriod+"&search="+url.QueryEscape(strings.Repeat("中", 100)))
 	if w.Code != 200 {
 		t.Fatalf("valid unicode bound rejected: %d", w.Code)
+	}
+}
+
+func TestSingleStoreProjectionBeyondDirectoryLimit(t *testing.T) {
+	for _, route := range []string{"capabilities", "detail", "matrix", "page"} {
+		t.Run(route, func(t *testing.T) {
+			router, r := projectionRouter(t)
+			for n := len(r.stores); n < 501; n++ {
+				r.stores = append(r.stores, c.StoreReference{ID: fmt.Sprintf("123e4567-e89b-42d3-a456-%012d", n), Name: fmt.Sprintf("shop-%d", n+1), Platform: "shein", Region: "US", Status: "active"})
+			}
+			selected := r.stores[500]
+			path := map[string]string{
+				"capabilities": "/capabilities?storeId=" + selected.ID,
+				"detail":       "/stores/" + selected.ID + "?" + projectionPeriod,
+				"matrix":       "/stores?" + projectionPeriod + "&storeId=" + selected.ID,
+				"page":         "/capabilities?storePage=6",
+			}[route]
+			w := projectionGET(router, path)
+			if w.Code != 200 || r.directoryReads != 0 || !strings.Contains(w.Body.String(), selected.Name) || strings.Contains(w.Body.String(), r.stores[0].Name) {
+				t.Fatalf("wanted only shop 501, status=%d lists=%d body=%s", w.Code, r.directoryReads, w.Body.String())
+			}
+			if r.reads > 0 && (len(r.query.StoreIDs) != 1 || r.query.StoreIDs[0] != selected.ID) {
+				t.Fatal("snapshot escaped selected store")
+			}
+			if w := projectionGET(router, "/capabilities"); w.Code == 200 {
+				t.Fatal("all stores must keep the original cap")
+			}
+		})
+	}
+}
+
+func TestExactStoreReferenceIsRecheckedAndNeverExpandsToDirectory(t *testing.T) {
+	for _, route := range []string{"capabilities", "detail", "matrix"} {
+		t.Run(route, func(t *testing.T) {
+			router, r := projectionRouter(t)
+			store := r.stores[0]
+			path := map[string]string{"capabilities": "/capabilities?storeId=" + store.ID, "detail": "/stores/" + store.ID + "?" + projectionPeriod, "matrix": "/stores?" + projectionPeriod + "&storeId=" + store.ID}[route]
+			lookups := 0
+			r.lookup = func(id string) (c.StoreReference, error) {
+				lookups++
+				if lookups > 1 {
+					return c.StoreReference{}, c.ErrForbidden
+				}
+				return store, nil
+			}
+			w := projectionGET(router, path)
+			if w.Code != 403 || strings.Contains(w.Body.String(), store.Name) || r.directoryReads != 0 || lookups != 2 {
+				t.Fatalf("revocation not honored: code %d body %s reads %d", w.Code, w.Body.String(), lookups)
+			}
+		})
+	}
+	router, r := projectionRouter(t)
+	id := r.stores[0].ID
+	for _, query := range []string{"storeId=", "storeId=bad", "storePage=0", "storePage=01", "storePage=10001", "storePage=1&storePage=2", "storeId=" + id + "&storePage=1", "storeId=" + id + "&storeId=" + id} {
+		w := projectionGET(router, "/capabilities?"+query)
+		if w.Code != 400 || r.directoryReads != 0 {
+			t.Fatalf("invalid selection %q yielded %d", query, w.Code)
+		}
 	}
 }

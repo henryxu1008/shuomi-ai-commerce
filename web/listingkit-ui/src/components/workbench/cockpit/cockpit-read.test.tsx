@@ -251,3 +251,37 @@ it("unreadable existing goal is never presented as an unconfigured goal",async()
  expect(screen.getByText("版本记录不可读取，原目标仍保留。")).toBeVisible();
  expect(screen.getByRole("link",{name:"维护经营目标"})).toHaveAttribute("href","/workbench/overview/goals/settings");
 });
+
+it("opens the requested store even when the whole directory exceeds 500, and keeps its scope while searching", async () => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ route.search = `storeId=${id}`;
+ const paths: string[] = [];
+ vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+  paths.push(url);
+  if (url.endsWith("capabilities")) return Response.json({code:"INVALID_REQUEST"}, {status:400});
+  if (url.endsWith("capabilities?storeId=" + id)) return Response.json(caps);
+  if (url.includes("/facts?")) return Response.json([]);
+  if (url.includes(`/stores/${id}?`)) return Response.json({
+   store: caps.stores[0], growth: null, capturedAt: rules.capturedAt,
+   aggregate: { storeId:id, period:{startDate:"2026-10-03",endDate:"2026-10-09"}, complete:false, totals, gaps:[], records:[], excluded:[] },
+  });
+  return Response.json(matrix);
+ }));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores" /></QueryClientProvider>);
+ const dialog = await screen.findByRole("dialog", { name: "真实店铺 · 经营分析" });
+ fireEvent(dialog, new Event("cancel", { cancelable: true }));
+ fireEvent.change(screen.getByLabelText("搜索店铺"), {target:{value:"US"}});
+ await waitFor(()=>expect(paths.some(path=>path.includes("search=US"))).toBe(true));
+ expect(paths.filter(path=>path.includes("capabilities"))).toEqual(["/api/operations-cockpit/capabilities?storeId="+id]);
+ expect(paths.filter(path=>path.includes("/stores?")).every(path=>new URL(path,"https://app.test").searchParams.get("storeId")===id)).toBe(true);
+ expect(screen.getByRole("link",{name:"查看全部店铺"})).toHaveAttribute("href",expect.stringContaining("/workbench/overview/stores?startDate="));
+});
+
+it.each(["storeId=", "storeId=bad", `storeId=${id}&storeId=${id}`])("does not open all stores for a malformed link %s", async search => {
+ context.permissions = ["workbench.cockpit.stores.read"];
+ route.search = search;
+ vi.stubGlobal("fetch",vi.fn(async()=>Response.json(caps)));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores" /></QueryClientProvider>);
+ expect(await screen.findByText(/店铺范围无效/)).toBeVisible();
+ expect(fetch).not.toHaveBeenCalled();
+});

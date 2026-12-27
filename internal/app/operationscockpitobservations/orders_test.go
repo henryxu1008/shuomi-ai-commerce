@@ -27,7 +27,7 @@ func (r *savedRepo) List(_ context.Context, _ string, q o.Query) (o.Result, erro
 
 type savedDirectory struct{}
 
-func (savedDirectory) ListStores(context.Context, o.Scope, o.Kind, string) ([]string, error) {
+func (savedDirectory) ListStores(context.Context, o.Scope, o.Kind, o.DirectoryFilter) ([]string, error) {
 	return []string{storeID}, nil
 }
 

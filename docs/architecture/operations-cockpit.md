@@ -58,7 +58,7 @@ Domain不importGin/GORM/app/SDK。Repository只访问自己的schema，当前Sto
 
 ## 指定店铺与大店群读取（#2489）
 
-Independent Architecture · 专项设计待独立复核。
+Independent Architecture · 专项设计已由独立 scope 子代理复核（`0a7054ada803db7132533af2c7a315807ca602d6`），结论为 IMPLEMENTATION_READY。
 
 一次只看一家店时，可见目录中其他店的数量不能阻止读取这家店。本节只细化店铺引用的读取、选店分页和三项首页多店汇总的传输。用户授权的边界为现有单店功能及最多 500 店的原汇总，原资金、权限、平台绑定、模型与副作用合同保持不变。
 

@@ -29,7 +29,7 @@ type amountDirectory struct {
 	err error
 }
 
-func (d *amountDirectory) ListStores(context.Context, Scope, Kind, string) ([]string, error) {
+func (d *amountDirectory) ListStores(context.Context, Scope, Kind, DirectoryFilter) ([]string, error) {
 	return d.ids, d.err
 }
 func amountFixture(t *testing.T) (*Service, *amountRepo, *serviceAccess, *serviceMerchant, OrderAmountQuery) {

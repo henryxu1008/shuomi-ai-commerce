@@ -63,7 +63,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url, init) => {
       const path = String(url);
-      if (path.endsWith("/operations-cockpit/capabilities"))
+      if (path.includes("/operations-cockpit/capabilities?"))
         return Response.json({
           access: {
             goalsRead: false,
@@ -831,4 +831,33 @@ it("rechecks the original diagnosis on a failed lookup before allowing an unstar
  fireEvent.click(clear);
  expect(JSON.stringify(localStorage)).not.toContain(writes[1].key);
  expect(writes).toHaveLength(2);
+});
+
+it("selects store 501 on page six and retains only the authorized selection when paging back", async () => {
+  const original = fetch;
+  const requests: string[] = [];
+  vi.stubGlobal("fetch",vi.fn(async (url, init) => {
+    const path = String(url);
+    if (!path.includes("/operations-cockpit/capabilities")) return original(url, init);
+    requests.push(path);
+    const page = Number(new URL(path,"https://app.test").searchParams.get("storePage"));
+    const result = await (await original("/operations-cockpit/capabilities?storePage=6")).json();
+    if (!page || page === 6) return Response.json(result);
+    return Response.json({...result,nextStorePage:page+1, stores:Array.from({length:100},(_,i)=>({
+      ...result.stores[0], id:"88888888-8888-4888-8888-"+String(page*100+i).padStart(12,"0"), name:"其他店 "+i,
+    }))});
+  }));
+  show();
+  for(let page=1;page<=5;page++){
+    const next = await screen.findByRole("button",{name:"下一页店铺"});
+    await waitFor(()=>expect(next).toBeEnabled());
+    fireEvent.click(next);
+  }
+  await screen.findByRole("option",{name:/测试店铺/});
+  fireEvent.change(screen.getByLabelText("店铺"),{target:{value:id}});
+  fireEvent.click(screen.getByRole("button",{name:"上一页店铺"}));
+  await waitFor(()=>expect(requests.at(-1)).toContain("capabilities?storeId="+id));
+  await waitFor(()=>expect(screen.getByLabelText("店铺")).toHaveValue(id));
+  expect(requests.some(path=>path.endsWith("capabilities"))).toBe(false);
+  expect(writes).toHaveLength(0);
 });

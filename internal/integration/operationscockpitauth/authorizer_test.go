@@ -19,8 +19,9 @@ import (
 )
 
 type resolverFixture struct {
-	id    authidentity.AuthenticatedIdentity
-	calls int
+	id            authidentity.AuthenticatedIdentity
+	calls         int
+	beforeResolve func(int)
 }
 
 type roleModulesFixture map[string]map[string][]string
@@ -108,6 +109,95 @@ func TestCockpitConfiguredAdminUsesNativeScopedStoreAccess(t *testing.T) {
 			}
 		})
 	}
+	t.Run("last page, member grant and withdrawal", func(t *testing.T) {
+		// Make the original store the oldest visible one for the administrator.
+		now := time.Now().UTC().Add(time.Second)
+		for i := 0; i < 500; i++ {
+			id := uuid.NewString()
+			shop, e := storecenter.NewStore(storecenter.CreateStoreInput{ID: id, OrganizationID: scope.OrganizationID, ActorSubject: "fixture-owner", Name: id, Platform: "shein", Region: "SG", CreateIdempotencyKey: uuid.NewString(), OccurredAt: now})
+			require.NoError(t, e)
+			_, _, e = records.CreateOrReplay(ctx, scope.OrganizationID, shop)
+			require.NoError(t, e)
+		}
+		bind := func(admins []string) (*Authorizer, context.Context) {
+			policy, e := authz.NewListingKitAuthorizer(admins, nil)
+			require.NoError(t, e)
+			policy.SetRolePolicyReader(modules)
+			a, e := New(resolver, policy, db)
+			require.NoError(t, e)
+			bound, e := a.Bind(ctx, "Bearer fixture-token")
+			require.NoError(t, e)
+			return a, bound
+		}
+		admin, bound := bind([]string{identity.UserID})
+		_, err := admin.ListStores(bound, scope)
+		require.ErrorIs(t, err, c.ErrInvalid)
+		first, next, err := admin.StorePage(bound, scope, 1)
+		require.NoError(t, err)
+		require.Len(t, first, 100)
+		require.Equal(t, 2, next)
+		last, next, err := admin.StorePage(bound, scope, 6)
+		require.NoError(t, err)
+		require.Len(t, last, 1)
+		require.Zero(t, next)
+		id := storeIDs["org-a"]
+		require.Equal(t, id, last[0].ID)
+		_, err = admin.GetStore(bound, scope, storeIDs["org-b"])
+		require.ErrorIs(t, err, c.ErrForbidden)
+		current, err := admin.stores(bound, scope, db)
+		require.NoError(t, err)
+		member, memberCtx := bind(nil)
+		_, err = member.GetStore(memberCtx, scope, id)
+		require.ErrorIs(t, err, c.ErrForbidden)
+		grant := storecenter.MemberStoreGrantCommand{OrganizationID: scope.OrganizationID, StoreID: id, OperationID: uuid.NewString(), MemberID: identity.EffectiveMemberID, Active: true}
+		require.ErrorIs(t, current.SetMemberGrant(bound, grant), storecenter.ErrNotFound, "the Cockpit reader cannot grant access")
+		writer, err := storecenter.NewMemberScopedStoreRepository(db, memberAuthorization{storecenter.StoreMemberAccess{OrganizationID: scope.OrganizationID, ActorID: "fixture-admin", MemberID: "admin-member", Administrator: true, CanWrite: true}})
+		require.NoError(t, err)
+		require.NoError(t, writer.SetMemberGrant(bound, grant))
+		ref, err := member.GetStore(memberCtx, scope, id)
+		require.NoError(t, err)
+		require.Equal(t, last[0], ref)
+		grant.OperationID = uuid.NewString()
+		grant.ExpectedVersion = 1
+		grant.Active = false
+		require.NoError(t, writer.SetMemberGrant(bound, grant))
+		_, err = member.GetStore(memberCtx, scope, id)
+		require.ErrorIs(t, err, c.ErrForbidden)
+		shops, _, err := member.StorePage(memberCtx, scope, 1)
+		require.NoError(t, err)
+		require.Empty(t, shops)
+		t.Run("the page is rechecked as a page", func(t *testing.T) {
+			var reads int
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count-store-queries", func(tx *gorm.DB) {
+				if tx.Statement.Table == "workbench_stores" {
+					reads++
+				}
+			}))
+			defer db.Callback().Query().Remove("test:count-store-queries")
+			_, _, err := admin.StorePage(bound, scope, 1)
+			require.NoError(t, err)
+			require.LessOrEqual(t, reads, 4, "at most two counts and two bounded reads, independent of page size")
+		})
+		t.Run("status changed before page recheck", func(t *testing.T) {
+			second := resolver.calls + 2
+			resolver.beforeResolve = func(call int) {
+				if call == second {
+					update := db.Exec("UPDATE workbench_stores SET record_status='disabled', version=version+1 WHERE id = ?", id)
+					require.NoError(t, update.Error)
+					require.EqualValues(t, 1, update.RowsAffected)
+					changed, e := records.Get(bound, scope.OrganizationID, id)
+					require.NoError(t, e)
+					require.Equal(t, storecenter.RecordStatusDisabled, changed.RecordStatus())
+				}
+			}
+			defer func() { resolver.beforeResolve = nil }()
+			rows, next, err := admin.StorePage(bound, scope, 6)
+			require.Equal(t, second, resolver.calls)
+			require.ErrorIs(t, err, c.ErrForbidden)
+			require.Empty(t, rows)
+			require.Zero(t, next)
+		})
+	})
 }
 
 func (r *resolverFixture) Resolve(_ context.Context, policy httproute.OrganizationAccessPolicy, input workbenchcontext.ResolveInput) (authidentity.AuthenticatedIdentity, error) {
@@ -115,6 +205,9 @@ func (r *resolverFixture) Resolve(_ context.Context, policy httproute.Organizati
 		return r.id, errors.New("fresh boundary absent")
 	}
 	r.calls++
+	if r.beforeResolve != nil {
+		r.beforeResolve(r.calls)
+	}
 	return r.id, nil
 }
 func TestCockpitEveryReadUsesFreshOriginalMembership(t *testing.T) {

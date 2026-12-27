@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StrictMode } from "react";
 const context = vi.hoisted(() => ({
   user: { id: "actor-a" },
+  effectiveMemberId: "member-a",
   effectiveOrganization: { id: "org-a", name: "企业 A" },
   permissions: [
     "workbench.store.products.read",
@@ -20,6 +21,7 @@ vi.mock("@/components/providers/workbench-context-provider", () => ({
 }));
 vi.mock("@/lib/api/workbench-stores", async original => ({
   ...await original<typeof import("@/lib/api/workbench-stores")>(),
+  getWorkbenchStore: vi.fn(),
   listWorkbenchStores: vi
     .fn()
     .mockResolvedValue({ items: [], pagination: { total: 0 } }),
@@ -27,7 +29,7 @@ vi.mock("@/lib/api/workbench-stores", async original => ({
 const route = vi.hoisted(() => ({ search: "" }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(route.search) }));
 import { ObservationPage } from "./observation-page";
-import { listWorkbenchStores } from "@/lib/api/workbench-stores";
+import { getWorkbenchStore, listWorkbenchStores } from "@/lib/api/workbench-stores";
 const id = "d6f6ca0a-27e2-4c4a-b1aa-4505110ae635";
 const record = {
   storeId: id,
@@ -417,8 +419,8 @@ it.each([
   const view = renderPage();
   await screen.findByRole("button", { name: "继续同步" });
   failed = true;
-  await view.client.refetchQueries({ queryKey: ["store-observations", "org-a", "actor-a", "products", "command", id] });
-  expect(view.client.getQueryData(["store-observations", "org-a", "actor-a", "products", "command", id])).toEqual(receipt);
+  await view.client.refetchQueries({ queryKey: ["store-observations", "org-a", "actor-a", "products", "member-a", "command", id, context.permissions] });
+  expect(view.client.getQueryData(["store-observations", "org-a", "actor-a", "products", "member-a", "command", id, context.permissions])).toEqual(receipt);
   if (status === 503) {
     expect(screen.getByRole("button", { name: "继续同步" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "清除此页同步记录" })).not.toBeInTheDocument();
@@ -654,7 +656,7 @@ it("does not advertise order synchronization before its capability is known", ()
 it("isolates historical reads from prior full-mode capabilities, data and commands", async () => {
   context.storeObservationsHistoryReadOnly = true;
   const client = new QueryClient({defaultOptions:{queries:{retry:false,staleTime:Infinity}}});
-  const prefix = ["store-observations","org-a","actor-a","products"];
+  const prefix = ["store-observations","org-a","actor-a","products","member-a"];
   const fullCaps = { available:true,runtimeReady:true,providerConfigured:true,canSync:true,kind:"products",site:"store-native",platformUrl:"" };
   const summary = {total:1,active:0,offShelf:0,today:0,todayUnknown:0,pending:0,transit:0,exceptional:0,unknown:0};
   const old = {...record,product:{...record.product,skcs:[{...record.product.skcs[0],title:"FULL cache only"}]}};
@@ -678,4 +680,93 @@ it("isolates historical reads from prior full-mode capabilities, data and comman
   expect(screen.queryByRole("button",{name:/同步|回执|物流/})).not.toBeInTheDocument();
   expect(reads.mock.calls.map(([path])=>path)).toEqual(["/api/workbench/store-observations/products/capabilities","/api/workbench/store-observations/products?limit=20"]);
   expect(sessionStorage.getItem("store-observations:org-a:actor-a:products")).toBe(saved);
+});
+
+const lastShop = {
+  id, name: "最后一家店", platform: "shein", region: "US", externalStoreId: "",
+  recordStatus: "active", serviceStatus: "active", connectionStatus: "connected", version: 1,
+  serviceStartedAt: record.observedAt, serviceExpiresAt: "2026-11-01T01:00:00Z",
+  createdAt: record.observedAt, updatedAt: record.observedAt,
+} as const;
+function directoryPage(page: number, total = 501) {
+  const items = Array.from({length: Math.min(100,total-(page-1)*100)}, (_,index) => page===6 ? lastShop : {
+    ...lastShop, name: "第一批 "+index, id: "88888888-8888-4888-8888-"+String(page*100+index).padStart(12,"0"),
+  });
+  return {items, pagination:{total, page, pageSize:100}};
+}
+it("never syncs an oversized directory or a visible page as the full selection; sends only store 501",async()=>{
+  for(let page=1;page<=6;page++) vi.mocked(listWorkbenchStores).mockResolvedValueOnce(directoryPage(page));
+  const fetcher = baseFetch();
+  vi.stubGlobal("fetch",fetcher);
+  const user=userEvent.setup();
+  renderPage();
+  const sync = await screen.findByRole("button",{name:"同步商品"});
+  await screen.findByText(/超过 500 家/);
+  expect(sync).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText("平台"),"shein");
+  for(let page=1;page<=5;page++) {
+    const next=await screen.findByRole("button",{name:"下一页店铺"});
+    await waitFor(()=>expect(next).toBeEnabled());
+    expect(sync).toBeDisabled();
+    await user.click(next);
+  }
+  await screen.findByRole("option",{name:lastShop.name});
+  expect(sync).toBeDisabled();
+  expect(fetcher.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(0);
+  await user.selectOptions(screen.getByLabelText("店铺"),id);
+  await waitFor(()=>expect(sync).toBeEnabled());
+  await user.click(sync);
+  const writes=()=>fetcher.mock.calls.filter(([,init])=>init?.method==="POST");
+  await waitFor(()=>expect(writes()).toHaveLength(1));
+  expect(JSON.parse(writes()[0][1].body).stores).toEqual([id]);
+});
+it.each(["?storeId=", "?storeId=bad", "?storeId="+id+"&storeId="+id])("does not widen an invalid single-store link %s",async search=>{
+  route.search=search;
+  vi.stubGlobal("fetch",baseFetch());
+  renderPage("orders");
+  expect(await screen.findByText(/店铺范围无效/)).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
+it.each(["active","disabled"] as const)("checks the selected shop off-page before enabling sync (%s)",async recordStatus=>{
+  route.search="?storeId="+id;
+  vi.mocked(listWorkbenchStores).mockResolvedValueOnce(directoryPage(1));
+  vi.mocked(getWorkbenchStore).mockResolvedValueOnce({...lastShop, recordStatus});
+  const fetcher = baseFetch();
+  vi.stubGlobal("fetch",fetcher);
+  renderPage();
+  await waitFor(()=>expect(getWorkbenchStore).toHaveBeenCalledWith(id,"org-a",expect.anything()));
+  const button = await screen.findByRole("button",{name:"同步商品"});
+  if(recordStatus==="active"){
+    expect(await screen.findByRole("option",{name:lastShop.name})).toBeInTheDocument();
+    expect(screen.getByLabelText("店铺")).toHaveValue(id);
+    expect(button).toBeEnabled();
+  }else{
+    await screen.findByText(/指定店铺暂不可用/);
+    expect(button).toBeDisabled();
+  }
+  expect(fetcher.mock.calls.some(([path])=>path.includes("/products?")&&!path.includes("storeId="+id))).toBe(false);
+  expect(fetcher.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it("uses all five authorized pages for a bounded platform sync, not just the first or last page",async()=>{
+  const pages = [1,2,3,4,5].map(page=>directoryPage(page,500));
+  for(const page of pages) vi.mocked(listWorkbenchStores).mockResolvedValueOnce(page);
+  const fetcher = baseFetch();
+  vi.stubGlobal("fetch",fetcher);
+  const user=userEvent.setup();
+  renderPage();
+  await user.selectOptions(await screen.findByLabelText("平台"),"shein");
+  const sync = await screen.findByRole("button",{name:"同步商品"});
+  await waitFor(()=>expect(sync).toBeEnabled());
+  await user.click(sync);
+  const calls = ()=>fetcher.mock.calls.filter(([,init])=>init?.method==="POST");
+  await waitFor(()=>expect(calls()).toHaveLength(1));
+  expect(JSON.parse(calls()[0][1].body).stores).toEqual(pages.flatMap(page=>page.items.map(shop=>shop.id)));
+});
+it("blocks a platform-wide sync if the five-page directory changes during enumeration",async()=>{
+  vi.mocked(listWorkbenchStores).mockResolvedValueOnce(directoryPage(1,500)).mockResolvedValueOnce(directoryPage(2,499));
+  vi.stubGlobal("fetch",baseFetch());
+  renderPage();
+  await screen.findByText(/店铺列表暂不可用/);
+  expect(screen.getByRole("button",{name:"同步商品"})).toBeDisabled();
 });
