@@ -11,10 +11,10 @@ import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channel
 import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
-import {ModelAbilities} from "./model-abilities";
+import {ModelAbilities,testBudget} from "./model-abilities";
 import {EnterpriseTextChoice,ProviderContentDefault} from "./model-channel-configuration";
 import {ModelCategoryFilter,abilityLabel,matchesCategory,type ModelCategory} from "./model-category";
-import {PlatformTextTest} from "./platform-text-test";
+import {PlatformTextTest,type TestStep} from "./platform-text-test";
 import styles from "./model-route-pricing.module.css";
 
 export const ProviderSelectionAvailability=createContext<{text:boolean;purposes:boolean}|undefined>(undefined);
@@ -74,29 +74,28 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
   {onCategoryChange&&<ModelCategoryFilter value={category} onChange={onCategoryChange} items={found.map(item=>item.abilities)}/>}
   {!!models.length&&!matching.length&&<p role="status">{search.trim()?"没有匹配的型号。":"该分类暂无已添加型号。"}</p>}
   {matching.map(item=>{
-   const terms="测试会请模型回复 OK，核对文字回复和用量。";
+   const terms="测试会请模型回复 OK，核对文字回复和用量。"+testBudget(provider,connection.provider);
    const origin={connectionId,model:item.model,version:item.version,commerce:false};
    const canTestCommerce=commerceActionTestEnabled&&(!item.abilities?.length||matchesCategory(item.abilities,"text"));
+   const commerceStep:TestStep|undefined=canTestCommerce?{ability:"commerce-action-v2",
+    terms:"仅发送固定合成测试，不执行任何业务工具。"+testBudget(provider),verified:!!item.commerceActionCurrent}:undefined;
    const strictControls=<div className={styles.sectionHeader}>
      <div><strong>共用 Chat · 普通聊天和经营任务</strong>
       <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"需要验证模型能否按要求选择工具，仅通过文字回复测试还不够。"}</p></div>
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canUsePurpose&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item,true)}>配置经营用途</Link></Button>}
-      <PlatformTextTest owner="enterprise" ability="commerce-action-v2" preferPriorCommerceHistory scope={scope} member={member} connectionId={connectionId}
-       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable}
-       terms="仅发送固定合成测试，不执行任何业务工具。" onVerified={refresh}/>
+      {commerceActionTestOnly&&commerceStep&&<PlatformTextTest owner="enterprise" steps={[commerceStep]} scope={scope} member={member} connectionId={connectionId}
+       revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onVerified={refresh}/>}
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>
-     <p>{item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??"文字回复待测试"}</p>
+     <p>{item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
       {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
        providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}
       {item.ready&&canUsePurpose&&<Button variant="outline" size="sm" asChild>
        <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item)}>按业务选用</Link>
       </Button>}
-      {!unavailable&&!notice&&<PlatformTextTest owner="enterprise" scope={scope} member={member} connectionId={connectionId}
-       revision={revision} model={item.model} modelVersion={item.version} terms={terms} disabled={disabled} onVerified={refresh}/>}
      </div>
     </div>;
    return <article className={styles.history} key={item.model} aria-label={item.model}>
@@ -106,7 +105,8 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
     {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
      <ModelAbilities owner="enterprise" canChoose={canUsePurpose} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
-      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
+      textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={refresh}
+      model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}
    </article>;
   })}
  </section>;

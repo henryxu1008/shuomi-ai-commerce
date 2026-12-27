@@ -524,6 +524,11 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NoError(t, f.platform.RefreshEnterprisePrices(ctx))
 		_, e = repo.Current(ctx, d.PlatformChannelScope(bid))
 		require.ErrorIs(t, e, d.ErrNotFound)
+		// Keep a second tab's valid offer for the later key-rotation check.
+		oldKey := uuid.NewString()
+		old, err := f.platform.PlatformTextTest(ctx, op, bid, model, oldKey, false, nil, auth)
+		require.NoError(t, err)
+		require.NotNil(t, old.Offer)
 		test("automatic")
 		get := func() d.Revision {
 			r, e := repo.Current(ctx, d.PlatformChannelScope(bid))
@@ -554,9 +559,12 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		}
 		granted, e := grant(org)
 		require.NoError(t, e)
-		test("automatic")
+		again, err := f.platform.PlatformTextTest(ctx, op, bid, model, uuid.NewString(), false, nil, auth)
+		require.NoError(t, err)
+		require.Equal(t, "already-verified", again.Reason)
+		require.Nil(t, again.Offer)
 		require.Equal(t, granted.ID, get().ID)
-		require.Equal(t, 3, sends)
+		require.Equal(t, 2, sends)
 		choose(string(chat))
 		choose(d.ProductTitlePurpose)
 		checkStoreIntent(t)
@@ -604,10 +612,6 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.NotEqual(t, profiles[2].CostPricingVersion, fresh.Profile.CostPricingVersion)
 		require.Equal(t, profiles[2].OfficialTariff, fresh.Profile.OfficialTariff)
 		t.Run("rotate", func(t *testing.T) {
-			oldKey := uuid.NewString()
-			old, err := f.platform.PlatformTextTest(ctx, op, bid, model, oldKey, false, nil, auth)
-			require.NoError(t, err)
-			require.NotNil(t, old.Offer)
 			rotated, err := active.Publish(ctx, cred.PlatformOwner, op.Actor, bid, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: old.CredentialRevision, APIKey: "synthetic-rotated-bailian"})
 			require.NoError(t, err)
 			in.ExpectedConnectionRevision = rotated.Connection.Revision
@@ -634,14 +638,14 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 				return res
 			}
 			require.Equal(t, "account-changed", submit(oldKey, old).Reason)
-			require.Equal(t, 3, sends)
+			require.Equal(t, 2, sends)
 			_, err = resolver.Resolve(ctx, plainReplyRoute(org))
 			require.Error(t, err, "a quote alone must not reauthorize enterprise usage")
 			res := submit(key, next)
 			require.Equal(t, "verified", res.Status)
 			require.Equal(t, "automatic", res.EnterprisePrice)
 			require.Equal(t, "verified", submit(key, next).Status)
-			require.Equal(t, 4, sends)
+			require.Equal(t, 3, sends)
 			rates, err := f.prices.Current(ctx)
 			require.NoError(t, err)
 			row := rates.Payload.PlatformPrices.Automatic[0]

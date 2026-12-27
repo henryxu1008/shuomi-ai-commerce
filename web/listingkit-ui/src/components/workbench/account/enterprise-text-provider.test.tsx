@@ -181,7 +181,7 @@ it("uses the same ability counts and list on commerce accounts, narrows search a
  expect(read.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
-it.each([true,false])("filters enterprise account and model detail by ability, including the direct model page (directory %s)",async directory=>{
+it.each([true,false])("filters the enterprise detail cards while keeping the complete model test plan (directory %s)",async directory=>{
  const client=new QueryClient();clients.push(client);
  const user=userEvent.setup(),next="future-mixed",unknown="future-other",version="version-3";
  const models=[{...entry,abilities:["text"]},{...entry,model:unknown,version:"version-2",abilities:[]},
@@ -199,14 +199,16 @@ it.each([true,false])("filters enterprise account and model detail by ability, i
   blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
  await user.click(await screen.findByRole("button",{name:/^图片编辑/}));
  if(directory)await user.click(screen.getByRole("button",{name:/OpenAI 官方/}));
- expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
- expect(screen.queryByRole("button",{name:"测试图片生成"})).toBeNull();
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/回复 OK.*生成 1 张测试图.*编辑 1 张测试图/);
+ expect(screen.getByRole("region",{name:"图片编辑"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"图片生成"})).toBeNull();
  expect(screen.queryByRole("article",{name:model})).toBeNull();
  expect(screen.queryByRole("article",{name:unknown})).toBeNull();
  await user.click(screen.getByRole("button",{name:/^图片生成/}));
- expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
- expect(screen.queryByRole("button",{name:"测试图片编辑"})).toBeNull();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/回复 OK.*生成 1 张测试图.*编辑 1 张测试图/);
+ expect(screen.getByRole("region",{name:"图片生成"})).toBeVisible();
+ expect(screen.queryByRole("region",{name:"图片编辑"})).toBeNull();
  await user.click(screen.getByRole("button",{name:/^类型待确认/}));
  expect(await screen.findByRole("article",{name:unknown})).toBeVisible();
  expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
@@ -237,16 +239,16 @@ it("keeps a pending editing receipt bound to its own ability and account across 
   render(<QueryClientProvider client={client}><ManagedModelChannels scope={scope} memberId={memberId} testMemberId={memberId}
    providerWorkspace activeChannelId={connectionId} blocked={false} onSaved={vi.fn()} onCredentials={vi.fn()}/></QueryClientProvider>);
   await user.click(await screen.findByRole("button",{name:"图片生成"}));
-  expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeVisible();
-  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  expect(await screen.findByRole("button",{name:"查看测试结果"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
   await user.click(screen.getByRole("button",{name:"图片编辑"}));
-  expect(await screen.findByRole("button",{name:"查看图片编辑测试结果"})).toBeVisible();
+  expect(await screen.findByRole("button",{name:"查看测试结果"})).toBeVisible();
   const selector=screen.getByRole("combobox",{name:"选择企业渠道"});
   await user.selectOptions(selector,other);
-  expect(await screen.findByRole("button",{name:"测试图片编辑"})).toBeVisible();
-  expect(screen.queryByRole("button",{name:"查看图片编辑测试结果"})).toBeNull();
+  expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+  expect(screen.queryByRole("button",{name:"查看测试结果"})).toBeNull();
   await user.selectOptions(selector,connectionId);
-  const recover=await screen.findByRole("button",{name:"查看图片编辑测试结果"});
+  const recover=await screen.findByRole("button",{name:"查看测试结果"});
   expect(requests.filter(url=>url.includes("text-test"))).toEqual([]);
   await user.click(recover);
   expect(await screen.findByText(/暂未查到原请求/)).toBeVisible();
@@ -350,11 +352,11 @@ it("does not offer enterprise paid testing to an operator without the connection
 it("uses a dedicated vision receipt on the enterprise account, without any platform grant",async()=>{
  const {user,calls,base}=setup({vision:true,unknown:true});
  await user.click(await screen.findByRole("button",{name:"OpenAI 官方"}));
- const test=await screen.findByRole("button",{name:"测试看图理解"});
+ const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/识别 1 张测试图/);
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(test).not.toHaveAccessibleDescription(/回复 OK/);
  await user.click(test);
- await user.click(await screen.findByRole("button",{name:"查看看图理解测试结果"}));
+ await user.click(await screen.findByRole("button",{name:"查看测试结果"}));
  expect(await screen.findByText(/测试成功.*看图理解/)).toBeVisible();
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(calls.filter(url=>url===base+"/text-test")).toHaveLength(1);

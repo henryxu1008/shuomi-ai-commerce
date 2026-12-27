@@ -447,7 +447,10 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	require.NotContains(t, revoked(200, actor.Organization, "GET", "", "", nil), `"commerceActionTestEnabled"`)
 	legacyDirectory := map[string]any{"expectedMemberId": actor.Member, "expectedRevision": "1"}
 	request(200, actor.Organization, "POST", path+"/text-directory", "", legacyDirectory)
-	test(second, "verified")
+	// An overlapping enrollment cannot cause a second charge for an
+	// already current receipt on the same protocol and registered key.
+	skipped := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+second, "", nil)
+	require.Contains(t, skipped, "already-verified")
 	chooseReady(second, 128000)
 	setupOverlap(false)
 	keyReads := secrets.reads.Load()
@@ -488,18 +491,21 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	test(second, "verified")
 	chooseReady(second, 128000)
 	mode = "missing-usage"
+	// Changed public documentation invalidates the previous capacity.
+	priceMode = "changed"
+	setupOverlap(false)
 	unknown := test(second, "unknown")
 	require.Nil(t, unknown.Usage)
 	pending(second, "MODEL_EVIDENCE_MISSING")
 	assertExecutionAbsent(actor.Organization)
-	require.Equal(t, 8, sends)
-	require.Equal(t, 8, count)
+	require.Equal(t, 7, sends)
+	require.Equal(t, 7, count)
 	// Another authenticated enterprise may manage its own accounts, not
 	// this account or its receipt. No credential or model dispatch is read.
 	other := actor
 	other.Organization, other.Member = "other-enterprise", "other-member"
 	otherRequest := newOwnedTextHTTPClient(t, f, other, true)
 	otherRequest(404, other.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
-	require.Equal(t, 8, sends)
-	require.EqualValues(t, 11, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
+	require.Equal(t, 7, sends)
+	require.EqualValues(t, 10, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
 }

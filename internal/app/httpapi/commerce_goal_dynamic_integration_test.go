@@ -260,6 +260,8 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			require.Equal(t, old.BoundEvidenceVersion, still.BoundEvidenceVersion)
 			invalidUpgrade.Store(false)
 			qualify(ai.CommerceActionTestAbilityV2, "verified")
+			again := request(200, x.org, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbilityV2+"&offerKey="+uuid.NewString()+"&model="+x.model, "", nil)
+			require.Contains(t, again, "already-verified")
 			upgraded, after, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
 			require.NoError(t, e)
 			require.True(t, upgraded.Ready)

@@ -260,7 +260,14 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 					want = "pending"
 				}
 				require.Equal(t, want, v.EnterprisePrice, "%+v", v)
-				v.EnterprisePrice = "" // the original receipt does not run price maintenance
+				if want == "automatic" {
+					require.NotEmpty(t, v.NextModelVersion)
+					require.NotEqual(t, v.ModelVersion, v.NextModelVersion)
+				} else {
+					require.Empty(t, v.NextModelVersion)
+				}
+				v.NextModelVersion = "" // A replay is never a continuation grant.
+				v.EnterprisePrice = ""  // the original receipt does not run price maintenance
 			}
 		}
 		after := calls.Load()
@@ -360,7 +367,14 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 	require.Equal(t, "verified", old.Status)
 	require.EqualValues(t, 28, old.CostMicros)
 	offline.Store(false)
-	start(connA, "future-openai")
+	_, skipped := act(connA, "future-openai", uuid.NewString(), nil, false)
+	require.Equal(t, "already-verified", skipped.Reason)
+	require.Nil(t, skipped.Offer)
+	require.Nil(t, skipped.Usage)
+	require.Zero(t, skipped.CostMicros)
+	info, err := f.platform.AccountAbilities(ctx, deployment.Operator, connA, "future-openai", false, allow)
+	require.NoError(t, err)
+	require.True(t, info.TextVerified, "current successful receipt with no enterprise grant")
 	start(connB, "future-bailian")
 	start(connA, ai.OpenAIFixedMiniDiagnosticModel)
 	if automatic {
@@ -376,20 +390,25 @@ func runOneClickPlatformTextModels(t *testing.T, automatic, rollback bool) {
 	}
 	legacyCode, _ := hit(ctx, "POST", "/platform-channels/"+connA+"/openai-fixed-mini-diagnostic", uuid.NewString(), map[string]string{"expectedMemberId": member})
 	require.Equal(t, http.StatusConflict, legacyCode)
-	require.EqualValues(t, 8, calls.Load())
+	require.EqualValues(t, 6, calls.Load())
+	// A new policy invalidates the old proof. Preserve separate coverage
+	// of a paid malformed reply and the same-payer budget guard.
+	deployment.Version = "test-prices-2"
+	f.platform.TextTests, err = qualified.NewTextTests(deployment, ledger, f.channels, transport, docs)
+	require.NoError(t, err)
 	malformed.Store(true)
 	start(connA, "future-openai")
-	require.EqualValues(t, 10, calls.Load())
+	require.EqualValues(t, 8, calls.Load())
 	key := uuid.NewString()
 	_, v := act(connA, "future-openai", key, nil, false)
 	require.NotNil(t, v.Offer)
 	_, v = act(connA, "future-openai", key, &qualified.FixedMiniInput{PlatformOpenAITextProbeInput: qualified.PlatformOpenAITextProbeInput{Model: v.Model, ModelVersion: v.ModelVersion, CredentialRevision: v.CredentialRevision, OfferID: v.Offer.ID}, QuoteToken: v.Offer.QuoteToken}, false)
 	require.Equal(t, "prior-test-awaits-verification", v.Reason)
-	require.EqualValues(t, 10, calls.Load())
+	require.EqualValues(t, 8, calls.Load())
 	loader.grants = nil
 	code, _ := act(connA, "future-openai", uuid.NewString(), nil, false)
 	require.NotEqual(t, 200, code)
-	require.EqualValues(t, 10, calls.Load())
+	require.EqualValues(t, 8, calls.Load())
 }
 
 func officialPricingFixture(t *testing.T, r *http.Request) string {

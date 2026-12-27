@@ -20,7 +20,7 @@ const item=z.strictObject({
   !row.inputText&&!row.outputText&&(!row.imageTokens||row.currency==="USD"&&!row.imageMicros)));
 export const abilitiesReply=z.strictObject({
  organizationId:routeFact,actorId:routeFact,memberId:routeFact,connectionId:directoryConnectionID,
- model:platformTextModelId,revision:routeFact,credentialRevision,modelVersion:routeFact,text:z.boolean(),
+ model:platformTextModelId,revision:routeFact,credentialRevision,modelVersion:routeFact,text:z.boolean(),textVerified:z.literal(true).optional(),
  availableOrganizations:organizations.optional(),priceUnavailable:z.literal(true).optional(),
  abilities:z.array(item).max(3).refine(rows=>new Set(rows.map(r=>r.ability)).size===rows.length),
 });
