@@ -17,6 +17,7 @@ import (
 	coreconfig "github.com/henryxu1008/shuomi-ai-commerce/internal/config"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/shein"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
@@ -107,9 +108,13 @@ func TestDraftCoexistenceRetainedCopy(t *testing.T) {
 	savedStore, err := storeRepo.Get(actor, scope.OrganizationID, cfg.StoreID)
 	require.NoError(t, err)
 	policy := cfg.Runtime.ControlledLocalDraft.Policy()
-	module, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: policy, AssetDB: assets}, deps, permissions, cfg.Runtime.SupplyMarket != nil, false, true, true, true, false)
+	productCapabilities := acquisitionstore.RuntimeCapabilities{
+		Collections: true, SupplyChain: true, SupplyMarket: cfg.Runtime.SupplyMarket != nil,
+		ImageSets: true, AcquisitionPlans: true, CompletionDrafts: true,
+	}
+	module, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: policy, AssetDB: assets}, deps, permissions, productCapabilities)
 	require.NoError(t, err)
-	core, err := buildNativeDraftReadCore(actor, product, deps, permissions, nil, cfg.Runtime.SupplyMarket != nil, false, true, true, true, false)
+	core, err := buildNativeDraftReadCore(actor, product, deps, permissions, nil, productCapabilities)
 	require.NoError(t, err)
 	localBefore, err := module.app.ReadTarget(actor, policy.Binding.SourceID, cfg.StoreID)
 	require.NoError(t, err)
@@ -183,7 +188,7 @@ func TestDraftCoexistenceRetainedCopy(t *testing.T) {
 	full, err := buildListingModule(actor, product, stores, ListingDependencies{AssetDB: assets, Starter: coexistNoWorker{}, Worker: &lifecycle, localDraftPolicy: &policy, NewWorker: func(a *listingapp.OperationActivities) (listingapp.OperationWorker, error) {
 		activities = a
 		return lifecycle, nil
-	}}, deps, permissions, apps, coreCfg, nil, storecenter.RuntimeCapabilities{Observations: cfg.Runtime.StoreCenter.Observations != nil, OperationsCockpit: cfg.Runtime.StoreCenter.OperationsCockpit}, cfg.Runtime.SupplyMarket != nil, false, true, true, true, false)
+	}}, deps, permissions, apps, coreCfg, nil, storecenter.RuntimeCapabilities{Observations: cfg.Runtime.StoreCenter.Observations != nil, OperationsCockpit: cfg.Runtime.StoreCenter.OperationsCockpit}, productCapabilities)
 	require.NoError(t, err)
 	require.NotNil(t, activities)
 	require.NotEqual(t, module.Name(), full.Name())
@@ -489,7 +494,9 @@ func runCoexistenceAssertions(t *testing.T, ctx context.Context, dir string, pro
 	permissions.SetRolePolicyReader(acquisitionCurrentPolicies{})
 	resolver := workbenchcontext.NewResolver(grants, "project", "v1", nil)
 	deps := routeAuthDependencies{workbenchVerifier: titleVerifier{}, organizationResolver: resolver, authorizer: permissions, auditRecorder: workbenchcontext.NewStructuredAuditRecorder(logrus.New())}
-	disabled, err := buildControlledLocalDraftModule(ctx, product, stores, ControlledLocalDraftDependencies{Policy: p, AssetDB: assets}, deps, permissions, true, false, true, true, true, false)
+	disabled, err := buildControlledLocalDraftModule(ctx, product, stores, ControlledLocalDraftDependencies{Policy: p, AssetDB: assets}, deps, permissions, acquisitionstore.RuntimeCapabilities{
+		Collections: true, SupplyChain: true, SupplyMarket: true, ImageSets: true, AcquisitionPlans: true, CompletionDrafts: true,
+	})
 	require.NoError(t, err)
 	require.Nil(t, disabled.app.Targets)
 	require.Nil(t, disabled.app.Rules)

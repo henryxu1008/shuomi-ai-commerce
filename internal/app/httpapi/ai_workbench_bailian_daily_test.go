@@ -929,7 +929,7 @@ func testBailianDailyWorkbench(t *testing.T, actor context.Context, server *http
 	})
 	require.NoError(t, err)
 	directPath := "/api/v1/workbench/collections/items/" + selected.Subject.ID + "/content-agent/runs"
-	code, raw, err := acquisitionHTTPRequest(server, "POST", directPath, "admin", "B", directKey, string(directBody))
+	code, raw, err := acquisitionHTTPRequest(server, "POST", directPath, "admin", "B", directKey, previewAgentStart(t, server, directPath, string(directBody)))
 	require.NoError(t, err)
 	require.Equal(t, 409, code, string(raw))
 	require.JSONEq(t, `{"code":"CONTENT_INPUT_TOO_LARGE"}`, string(raw))

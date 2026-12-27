@@ -5,7 +5,7 @@ import { ProductAgentPanel } from "./product-agent-panel";
 import { ProductAgentError } from "@/lib/api/product-agent";
 const fixture = vi.hoisted(() => ({ read: vi.fn(), start: vi.fn(), context: { user: { id: "actor" }, effectiveOrganization: { id: "org" }, roles: [], permissions: ["local_agent.write","workbench.agent.use"], registerOrganizationSwitchGuard: () => () => {} } }));
 vi.mock("@/lib/api/agent-configuration", async original => ({ ...await original<typeof import("@/lib/api/agent-configuration")>(), configurationRequest: fixture.read }));
-vi.mock("@/lib/api/product-agent", async original => ({ ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: fixture.start }));
+vi.mock("@/lib/api/product-agent", async original => ({ ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: fixture.start, previewProductAgent: async()=>({modelId:"text",billingMode:"usage_only",digest:"d".repeat(64)}) }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => fixture.context }));
 vi.mock("./title-agent-templates", () => ({ TitleAgentTemplates: ({ onReady }: { onReady: (ready: boolean) => void }) => { useEffect(() => onReady(true), [onReady]); return null; } }));
@@ -48,11 +48,12 @@ it.each(["updated", "unavailable"])("reconfirms only after a fresh mode read is 
   }
   await act(async () => complete({ ...mode, mode: "full_access", revision: "1" }));
   expect(screen.getByText(/完全访问 · 配置版本 1/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "确认生成" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "确认生成" }));
   await screen.findByRole("alert");
   expect(fixture.start).toHaveBeenCalledTimes(2);
-  expect(fixture.start.mock.calls[0][10]).toBe("0");
-  expect(fixture.start.mock.calls[1][10]).toBe("1");
+  expect(fixture.start.mock.calls[0][5].start.expectedModeRevision).toBe("0");
+  expect(fixture.start.mock.calls[1][5].start.expectedModeRevision).toBe("1");
   expect(fixture.start.mock.calls[1][2]).not.toBe(fixture.start.mock.calls[0][2]);
   expect(new URL(window.location.href).searchParams.get("agent_mode_revision")).toBe("1");
   expect(screen.queryByRole("button", { name: "重新确认配置" })).not.toBeInTheDocument();

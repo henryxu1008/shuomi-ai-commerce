@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	reporthttp "github.com/henryxu1008/shuomi-ai-commerce/internal/reportcenter/httpapi"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -64,86 +65,60 @@ func TestOfflineWireVersionIsExactAndCanonical(t *testing.T) {
 }
 
 func TestOfflineRecordCapabilityIsExplicitForEveryProductConsumer(t *testing.T) {
-	cap, _, err := collectionAcquisitionOptions([]bool{true, false, false, false, false, false, false, true})
-	require.NoError(t, err)
-	require.True(t, cap.OfflineRecords)
-	require.True(t, cap.Collections)
-	require.False(t, cap.SupplyChain)
-	_, _, err = collectionAcquisitionOptions([]bool{false, false, false, false, false, false, false, true})
-	require.Error(t, err)
-	require.False(t, cap.AdoptedSheinDrafts)
-	// The 11th/12th slots are explicit Walmart and POD catalog opt-ins.
-	// Even a false unknown trailing slot must fail.
-	for _, unknown := range [][]bool{{false, false}, {true, false}, {false, false, false}} {
-		options := append([]bool{true, true, false, false, false, false, false, true, false, false, true}, unknown...)
-		_, _, err = collectionAcquisitionOptions(options)
-		require.Error(t, err, "reject unrecognized trailing capabilities")
-	}
+	var o currentApplicationOptions
+	WithSheinOfflineRecords(&gorm.DB{})(&o)
+	require.Error(t, o.acquisitionCapabilities().Validate())
+	WithProductCollections()(&o)
+	got := o.acquisitionCapabilities()
+	require.NoError(t, got.Validate())
+	require.Equal(t, acquisitionstore.RuntimeCapabilities{Collections: true, OfflineRecords: true}, got)
 }
 
 func TestWalmartReuseDraftCapabilityIsExplicitAndRequiresFullSupply(t *testing.T) {
-	options := []bool{true, true, false, false, false, false, false, true, false, true}
-	legacy, _, err := collectionAcquisitionOptions(options)
-	require.NoError(t, err)
-	require.True(t, legacy.OfflineRecords)
-	require.True(t, legacy.AdoptedSheinDrafts)
-	require.False(t, legacy.WalmartReuseDrafts, "omission cannot enable a new capability")
-	off, _, err := collectionAcquisitionOptions(append(options, false))
-	require.NoError(t, err)
-	require.Equal(t, legacy, off, "explicit off preserves every existing slot")
-	on, _, err := collectionAcquisitionOptions(append(options, true))
-	require.NoError(t, err)
-	legacy.WalmartReuseDrafts = true
-	require.Equal(t, legacy, on, "explicit on changes only the declared Walmart slot")
-	options = []bool{true, true, false, false, false, false, false, false, false, false, true}
-	options[1] = false
-	_, _, err = collectionAcquisitionOptions(options)
-	require.Error(t, err, "Walmart draft storage requires Supply")
-	options[0], options[1] = false, true
-	_, _, err = collectionAcquisitionOptions(options)
-	require.Error(t, err, "Walmart draft storage does not bypass Collection admission")
+	o := currentApplicationOptions{productCollections: 1, listings: 1, offlineRecords: 1, adoptedSheinDrafts: true}
+	before := o.acquisitionCapabilities()
+	require.NoError(t, before.Validate())
+	require.False(t, before.WalmartReuseDrafts)
+	WithWalmartReuseDrafts()(&o)
+	enabled := o.acquisitionCapabilities()
+	require.NoError(t, enabled.Validate())
+	before.WalmartReuseDrafts = true
+	require.Equal(t, before, enabled)
+	require.Error(t, (acquisitionstore.RuntimeCapabilities{Collections: true, WalmartReuseDrafts: true}).Validate())
+	require.Error(t, (acquisitionstore.RuntimeCapabilities{SupplyChain: true, WalmartReuseDrafts: true}).Validate())
 }
 
-func TestSupplyMarketPreservesCollectionCapabilityPositions(t *testing.T) {
-	// The Market composition inserts Market/POD without changing the
-	// pre-existing Supply, Image, Plans, Drafts, Offline, Shopify or SHEIN slots.
-	legacy := []bool{true, false, true, false, true, false, true}
-	positions, err := supplyMarketCollectionFeatures(legacy, true)
-	require.NoError(t, err)
-	require.Equal(t, []bool{true, true, true, false, true, false, true, false, true}, positions)
-	legacyCaps, _, err := collectionAcquisitionOptions(append([]bool{true}, positions...))
-	require.NoError(t, err)
-	require.False(t, legacyCaps.WalmartReuseDrafts)
-	for _, enabled := range []bool{false, true} {
-		extended, err := supplyMarketCollectionFeatures(append(legacy, enabled), true)
-		require.NoError(t, err)
-		require.Equal(t, append(positions, enabled), extended)
-		got, _, err := collectionAcquisitionOptions(append([]bool{true}, extended...))
-		require.NoError(t, err)
-		want := legacyCaps
-		want.WalmartReuseDrafts = enabled
-		require.Equal(t, want, got)
+func TestSupplyMarketPreservesIndependentProductCapabilities(t *testing.T) {
+	o := currentApplicationOptions{productCollections: 1, listings: 1, supplyMarkets: 1, pods: 1,
+		acquisitionPlans: 1, offlineRecords: 1, adoptedSheinDrafts: true}
+	got := o.acquisitionCapabilities()
+	require.NoError(t, got.Validate())
+	require.Equal(t, acquisitionstore.RuntimeCapabilities{
+		Collections: true, SupplyChain: true, SupplyMarket: true, POD: true,
+		AcquisitionPlans: true, OfflineRecords: true, AdoptedSheinDrafts: true,
+	}, got)
+	require.Len(t, collectionPublicationOptions(got), 1)
+	require.Error(t, (acquisitionstore.RuntimeCapabilities{Collections: true, PODCatalog: true}).Validate())
+}
+
+func TestDraftModesNeedTheSupplyPoolWithoutEnablingFullListingRoutes(t *testing.T) {
+	for _, o := range []currentApplicationOptions{
+		{productCollections: 1, privateDraftTrials: 1},
+		{productCollections: 1, controlledLocalDrafts: 1},
+	} {
+		require.Equal(t, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true}, o.acquisitionCapabilities())
+		full, _ := o.listingRouteFeatures()
+		require.False(t, full)
 	}
-	withCatalog, err := supplyMarketCollectionFeatures(append(legacy, false, true), true)
-	require.NoError(t, err)
-	got, _, err := collectionAcquisitionOptions(append([]bool{true}, withCatalog...))
-	require.NoError(t, err)
-	want := legacyCaps
-	want.PODCatalog = true
-	require.Equal(t, want, got)
-	_, err = supplyMarketCollectionFeatures(append(legacy, false, false, false), true)
-	require.Error(t, err, "unknown trailing position is not forwarded")
 }
 
 func TestAdoptedSheinDraftCapabilityRequiresCollectionAndPreservesOfflineRecords(t *testing.T) {
-	options := []bool{true, false, false, false, false, false, false, true, false, true}
-	capability, _, err := collectionAcquisitionOptions(options)
-	require.NoError(t, err)
-	require.True(t, capability.AdoptedSheinDrafts)
-	require.True(t, capability.OfflineRecords)
-	require.False(t, capability.SupplyChain)
-	options[0] = false
-	options[7] = false
-	_, _, err = collectionAcquisitionOptions(options)
-	require.Error(t, err)
+	var o currentApplicationOptions
+	WithAdoptedSheinDrafts()(&o)
+	require.Error(t, o.acquisitionCapabilities().Validate())
+	WithProductCollections()(&o)
+	WithSheinOfflineRecords(&gorm.DB{})(&o)
+	got := o.acquisitionCapabilities()
+	require.NoError(t, got.Validate())
+	require.Equal(t, acquisitionstore.RuntimeCapabilities{Collections: true, AdoptedSheinDrafts: true, OfflineRecords: true}, got)
 }

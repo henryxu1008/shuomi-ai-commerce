@@ -18,6 +18,7 @@ import (
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
 	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
@@ -90,7 +91,7 @@ func (s listingModule) Register(r *modulecontract.Registry) error {
 	return nil
 }
 
-func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d ListingDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, apps *storeapp.OfficialApplicationRegistry, cfg *config.Config, productAgent *productAgentApplication, capabilities storecenter.RuntimeCapabilities, marketPOD ...bool) (listingModule, error) {
+func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d ListingDependencies, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, apps *storeapp.OfficialApplicationRegistry, cfg *config.Config, productAgent *productAgentApplication, capabilities storecenter.RuntimeCapabilities, productCapabilities acquisitionstore.RuntimeCapabilities) (listingModule, error) {
 	var empty listingModule
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
 	if !ok || resolver == nil || permissions == nil || d.AssetDB == nil || apps == nil || productDB == nil || storeDB == nil || cfg == nil || cfg.ListingKit.Zitadel.TenantDirectoryToken == "" {
@@ -122,7 +123,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	if err := storecenter.VerifyRuntimePermissionsForCapabilities(ctx, storeDB, capabilities); err != nil {
 		return empty, err
 	}
-	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, marketPOD...)
+	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, nil, productCapabilities)
 	if err != nil {
 		return empty, err
 	}
@@ -178,7 +179,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 	}
 	imageProbe := listingapp.NewPublicImageProbe()
 	var completionVersions record.TargetCompletionVersionReader
-	if len(marketPOD) > 4 && marketPOD[4] {
+	if productCapabilities.CompletionDrafts {
 		versions, e := completionstore.NewRepository(ctx, productDB)
 		if e != nil {
 			return empty, e

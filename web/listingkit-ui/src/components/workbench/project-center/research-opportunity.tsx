@@ -11,7 +11,7 @@ import {dataRequest} from "@/lib/api/data-services";
 import {researchRequest} from "@/lib/api/market-research";
 import {readCollectionBatch} from "@/lib/api/product-collection";
 import type {ProjectScope} from "@/lib/api/project-center";
-import {verifyResearchHandoff} from "@/lib/api/research-handoff";
+import {HandoffChanged,handoffMessage,verifyResearchHandoff} from "@/lib/api/research-handoff";
 import {jobSchema} from "@/lib/contracts/data-services";
 import {researchFixtureStatus,researchPaginationFixtureStatus,type ResearchCandidate} from "@/lib/contracts/market-research";
 import {researchAnalysisInput,type ResearchInspection} from "@/lib/contracts/research-analysis";
@@ -160,18 +160,18 @@ function OpportunityEditor({scope,store,draft,selected,after,blocked}:{
         readCollectionBatch(scope,base.job.batchId,AbortSignal.any([controller.signal,AbortSignal.timeout(10_000)])),
       ]);
       if (controller.signal.aborted || store.getSnapshot()!==base) return;
-      if (batch.id!==base.job.batchId || batch.archivedAt) throw new Error("Batch changed");
+      if (batch.id!==base.job.batchId || batch.archivedAt) throw new HandoffChanged();
       setInspected({signature,inspection:result});
       if (confirm) {
         if (!opportunityPriceRange(result.candidates,representative) || !requirements.use.trim() || !requirements.specs.length ||
             requirements.specs.some(spec=>!spec.required.trim())) throw new Error("Insufficient evidence");
         if (store.replace(base,next)) router.push("/workbench/supply/selection/"+base.projectId+"?handoff="+handoffToken(next));
       }
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted && store.getSnapshot()===base) {
         if (confirm && base.confirmed) store.start(base.scope,base.projectId,base.job);
         setInspected(null);
-        setError("暂时无法确认这批原件或商品要求。请核对权限、所选原版与缺项。");
+        setError(handoffMessage(error));
       }
     } finally {
       if (read.current===controller) {

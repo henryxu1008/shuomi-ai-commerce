@@ -31,7 +31,9 @@ type scheduledInput struct {
 }
 
 type scheduledQuote struct {
-	ConsumedOccurrences    string `json:"consumedOccurrences,omitempty"`
+	ModelID                string                        `json:"modelId,omitempty"`
+	BillingMode            aicapability.ModelBillingMode `json:"billingMode,omitempty"`
+	ConsumedOccurrences    string                        `json:"consumedOccurrences,omitempty"`
 	source                 *aiworkbench.ScheduledPlan
 	StoreName              string                       `json:"storeName,omitempty"`
 	Kind                   string                       `json:"kind,omitempty"`
@@ -188,7 +190,8 @@ func (a *aiWorkbenchApplication) quoteScheduled(ctx context.Context, owner aiwor
 		return scheduledQuote{}, p, budget, err
 	}
 	total, _ := budget.TotalUpperBoundMicros()
-	q := scheduledQuote{Confirmation: scheduledQuoteConfirmation(p, input.Rule, budget), Selection: p.Selection(), GoalSummary: p.GoalSummary, Rule: input.Rule, MaxOccurrences: input.MaxOccurrences, Unit: budget.Unit, PerRunUpperBoundMicros: strconv.FormatUint(budget.PerRunUpperBoundMicros, 10), TotalUpperBoundMicros: strconv.FormatUint(total, 10), NextAt: next, ExecutionMode: mode}
+	q := scheduledQuote{ModelID: profile.ModelID, BillingMode: productModelBilling(profile),
+		Confirmation: scheduledQuoteConfirmation(p, input.Rule, budget), Selection: p.Selection(), GoalSummary: p.GoalSummary, Rule: input.Rule, MaxOccurrences: input.MaxOccurrences, Unit: budget.Unit, PerRunUpperBoundMicros: strconv.FormatUint(budget.PerRunUpperBoundMicros, 10), TotalUpperBoundMicros: strconv.FormatUint(total, 10), NextAt: next, ExecutionMode: mode}
 	return scheduledSourceConfirmation(q, input, source), p, budget, nil
 }
 
