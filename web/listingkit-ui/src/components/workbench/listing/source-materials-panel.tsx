@@ -21,7 +21,7 @@ export function SourceMaterialsPanel({ scope, sourceId, onClose }: { scope: Supp
   const context = useWorkbenchContext();
   if (context.isSwitching || context.isLoading || context.user?.id !== scope.userId || context.effectiveOrganization?.id !== scope.organizationId || context.error || context.blockingError || context.selectionRequired) return null;
   if (!context.permissions.includes("workbench.supply.manage")) return <CollectionDialog title="来源素材与资料检查" onClose={onClose}><p role="alert">当前身份没有来源素材权限。</p></CollectionDialog>;
-  return <CollectionDialog title="来源素材与资料检查" onClose={onClose} className="max-w-2xl rounded-2xl"><ScopedSourceMaterials key={`${scope.userId}:${scope.organizationId}:${sourceId}`} scope={scope} sourceId={sourceId} /></CollectionDialog>;
+  return <CollectionDialog title="来源素材与资料检查" onClose={onClose} className="max-w-2xl rounded-2xl"><ScopedSourceMaterials key={JSON.stringify([scope.userId, scope.organizationId, context.effectiveMemberId, context.permissions, sourceId])} scope={scope} sourceId={sourceId} /></CollectionDialog>;
 }
 
 function ScopedSourceMaterials({ scope, sourceId }: { scope: SupplyScope; sourceId: string }) {
