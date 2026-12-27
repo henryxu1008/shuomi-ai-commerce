@@ -37,6 +37,37 @@ const clicks=(suffix:string)=>fetch.mock.calls.filter(([url])=>String(url).endsW
 const prepare=()=>screen.getByRole("button",{name:"核对所选图片"});
 const verify=()=>screen.getByRole("button",{name:"核实原请求"});
 const send=()=>screen.getByRole("button",{name:"发送所选图片并检查"});
+it.each(["sources","recent"])("retries only the failed supply %s read without losing the original confirmation",async failed=>{
+ const supplyBase=`/api/workbench/supply-preparations/sources/${id}/images/analysis`;
+ const marker=JSON.stringify({key,uncertain:true,followUp:"confirm"});
+ const supplySlot=`product-image-analysis:actor:B:supply:${id}`;
+ localStorage.setItem(supplySlot,marker);
+ let unavailable=true;
+ fetch.mockImplementation(async(input)=>{
+  const isHistory=String(input).endsWith("/runs");
+  if(unavailable&&isHistory===(failed==="recent"))return Response.json({code:"DEPENDENCY_UNAVAILABLE"},{status:503});
+  const binding={contextKind:"collection",contextId:id};
+  return Response.json(isHistory?{...binding,items:[],nextCursor:""}:{...binding,productKey:"p",catalogVersion:"1",publicationId:"pub",
+   ready:true,reason:"",inventoryStatus:"NOT_READY",inventoryDigest:"",choices:[{kind:"source",id:"img",url:"https://images.test/1.png"}]});
+ });
+ render(<ProductImageAnalysisPanel kind="supply" contextId={id}/>);
+ const retry=await screen.findByRole("button",{name:failed==="sources"?"重新读取图片来源":"重新读取检查历史"});
+ expect(screen.queryByText("正在读取图片来源")).toBeNull();
+ expect(screen.getByRole("alert")).toHaveTextContent(failed==="sources"?"图片来源":"检查历史");
+ if(failed==="sources")expect(screen.getByText(/暂无已开始的检查/)).toBeVisible();
+ else expect(screen.getByLabelText("待检查图片")).toBeDisabled();
+ unavailable=false;
+ fireEvent.click(retry);
+ await waitFor(()=>expect(screen.queryByRole("alert")).toBeNull());
+ expect(await screen.findByLabelText("待检查图片")).toBeDisabled();
+ expect(await screen.findByText(/暂无已开始的检查/)).toBeVisible();
+ expect(clicks(supplyBase)).toHaveLength(failed==="sources"?2:1);
+ expect(clicks(supplyBase+"/runs")).toHaveLength(failed==="recent"?2:1);
+ expect(fetch.mock.calls.map(([,init])=>init.method)).toEqual(["GET","GET","GET"]);
+ expect(localStorage.getItem(supplySlot)).toBe(marker);
+ expect(verify()).toBeEnabled();
+});
+
 async function prepareImage(){
  const page=render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
  fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});
@@ -210,6 +241,27 @@ it("allows a new preparation after a proven initial rejection",async()=>{
  render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);fireEvent.change(await screen.findByLabelText("待检查图片"),{target:{value:"source:img"}});fireEvent.click(screen.getByRole("button",{name:"核对所选图片"}));await screen.findByRole("alert");expect(screen.getByRole("button",{name:"核对所选图片"})).not.toBeDisabled();
 });
 
+it("drops unreadable history and restarts at the first page after a denied cursor",async()=>{
+ const original=fetch.getMockImplementation()! as (input:unknown,init:RequestInit)=>Promise<Response>;
+ let firstPages=0;
+ fetch.mockImplementation(async(input,init)=>{
+  if(String(input).endsWith("/runs?cursor="+id))return Response.json({code:"FORBIDDEN"},{status:403});
+  if(!String(input).endsWith("/runs"))return original(input,init);
+  firstPages++;
+  return Response.json({contextId:id,contextKind:"acquisition",nextCursor:firstPages===1?id:"",items:[
+   {requestKey:firstPages===1?id:key,runId:id,operationId:id,contextKind:"acquisition",productKey:"p",targetPlatform:"product",phase:"stopped",revision:"1",startedAt:"2026-12-10T00:00:00Z"},
+  ]});
+ });
+ render(<ProductImageAnalysisPanel kind="acquisition" contextId={id}/>);
+ fireEvent.click(await screen.findByRole("button",{name:"更早记录"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("无权读取检查历史");
+ expect(screen.queryByRole("button",{name:/查看原检查/})).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"重新读取检查历史"}));
+ expect(await screen.findByRole("button",{name:/查看原检查/})).toHaveTextContent(key);
+ expect(clicks(base)).toHaveLength(1);
+ expect(firstPages).toBe(2);
+});
+
 it.each([200,403])("only reads history without replacing an unrelated unresolved confirmation (%s)",async status=>{
  const active=JSON.stringify({key,uncertain:true,followUp:"confirm"});
  localStorage.setItem(slot,active);
@@ -226,7 +278,7 @@ it.each([200,403])("only reads history without replacing an unrelated unresolved
  fireEvent.click(await screen.findByRole("button",{name:"查看原检查 · "+id}));
  await screen.findByText(status===403?"当前身份无权执行此操作。":"早前的检查");
  expect(localStorage.getItem(slot)).toBe(active);
- expect(prepare()).toBeDisabled();
+ expect(await screen.findByRole("button",{name:"核对所选图片"})).toBeDisabled();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
