@@ -18,7 +18,7 @@ const panel = vi.hoisted(() => ({
 vi.mock("next/navigation", () => ({ useSearchParams: () => panel.params }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => panel.context }));
 vi.mock("@/lib/api/product-agent", async (original) => ({
-  ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: panel.start,
+  ...await original<typeof import("@/lib/api/product-agent")>(), requestProductAgent: panel.start, previewProductAgent: async()=>({modelId:"text",billingMode:"usage_only",digest:"d".repeat(64)}),
 }));
 vi.mock("../agents/agent-configuration-hooks", () => ({ useConfigurationRead: () => ({
   data: { subject: { kind: "registered_agent", id: "product.title.agent" }, mode: "default", revision: "0" },

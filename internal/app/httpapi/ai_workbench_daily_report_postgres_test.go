@@ -219,6 +219,8 @@ func TestScheduledDailyReportHTTPAndRecovery(t *testing.T) {
 	var quote scheduledQuote
 	require.NoError(t, json.Unmarshal(request("POST", workbenchScheduleBase+"/quote", "", input, 200), &quote))
 	require.Equal(t, "none", quote.Unit)
+	require.Empty(t, quote.ModelID)
+	require.Empty(t, quote.BillingMode)
 	require.Nil(t, quote.Selection)
 	input.Confirmation = quote.Confirmation
 	key := uuid.NewString()

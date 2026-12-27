@@ -9,7 +9,7 @@ import { hasValidStoreServiceFacts, workbenchStorePlatformSchema, workbenchStore
 import { planPath, planMethods, planRequestSchema, planResponseSchema, type PlanRoute } from "@/lib/contracts/acquisition-plan";
 import {officialConnectionViewSchema,officialConnectionBeginSchema,officialConnectionCompleteSchema,officialConnectionQuerySchema,officialConnectionRefreshSchema,officialApplicationListSchema,officialConnectionStartSchema,officialConnectionInstallSchema} from "@/lib/contracts/store-connection";
 import { BROWSER_CAPTURE_MAX_BYTES, browserCaptureSchema } from "@/lib/contracts/browser-capture";
-import {agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
+import {agentModelPreviewPath,agentModelInputSchema,agentModelPreviewSchema,agentEmptyRequestSchema,agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema,ownContentSourceSchema,ownAgentPath,agentResumeRequestSchema,agentResultSchema,contentAgentResultSchema,agentReviewLinkSchema,agentPath} from "@/lib/contracts/product-agent";
 import {deliveryQuery,matchesDeliveryQuery,messageDeliveryView,chatListingReferenceVersion,shopifyChannelRecoveryConfirmation} from "@/lib/contracts/shopify-channel";
 import { createHash } from "node:crypto";
 import { galleryArchiveName, galleryConfirm, gallerySave, galleryDigest, galleryFileLimit, galleryFilename, galleryPhotoFrame, galleryPhotoFrameHeader, galleryPreview, galleryRole, gallerySelection, galleryStoryboardConfirm, galleryZipLimit } from "@/lib/contracts/chat-gallery";
@@ -75,6 +75,7 @@ export type WorkbenchResponseContract =
   | `collection-${CollectionRoute}`
   | `supply-${SupplyRoute}`
   | `ai-${AIWorkbenchRoute}`
+  | "product-agent-model-preview"
   | "product-agent-result"
   | `product-agent-image-analysis-${AnalysisRoute}`
   | "product-agent-source"
@@ -107,6 +108,7 @@ type WorkbenchRequestContract =
   | `collection-${CollectionRoute}`
   | `supply-${SupplyRoute}`
   | `ai-${AIWorkbenchRoute}`
+  | "product-agent-model-preview"
   | "product-agent-start"
   | `product-agent-image-analysis-${AnalysisRoute}`
   | "product-agent-read"
@@ -387,6 +389,7 @@ const workbenchRouteAllowlist = [
   routeDefinition("POST", "product-acquisition-create", "product-acquisition", (path) =>
     exactPath(path, "sourcing", "1688", "acquisitions") ? "sourcing/1688/acquisitions" : null),
   ...Object.entries(planMethods).map(([action,method])=>routeDefinition(method,`product-acquisition-plan-${action as PlanRoute}`,`product-acquisition-plan-${action as PlanRoute}`,path=>planPath(method,path)===action?path.join("/"):null)),
+  routeDefinition("POST","product-agent-model-preview","product-agent-model-preview",agentModelPreviewPath),
   routeDefinition("POST","product-agent-start","product-agent-result",path=>path.length===6?agentPath(path,"product-agent"):null),
   routeDefinition("GET","product-agent-read","product-agent-result",path=>path.length===7?agentPath(path,"product-agent"):null),
   routeDefinition("POST","product-agent-resume","product-agent-result",path=>path.length===8&&path[7]==="resume"?agentPath(path,"product-agent"):null),
@@ -934,6 +937,7 @@ export async function buildWorkbenchUpstreamRequest(
         const valid=(route.requestContract === "store-connection-refresh" ? officialConnectionRefreshSchema:route.requestContract === "store-connection-query" ? officialConnectionQuerySchema:route.requestContract === "store-connection-token" ? officialConnectionInstallSchema:officialConnectionCompleteSchema).safeParse(parsed?.payload);
         if(!parsed||!valid.success)return protocolError(400,"INVALID_REQUEST","Request is invalid");body=JSON.stringify(valid.data);headers.set("Content-Type","application/json");break;
       }
+      case "product-agent-model-preview":
       case "product-agent-start":
       case "product-agent-read":
       case "product-agent-resume":
@@ -946,7 +950,12 @@ export async function buildWorkbenchUpstreamRequest(
         if(request.headers.get("content-type")!=="application/json" || request.headers.has("content-encoding"))return protocolError(400,"INVALID_REQUEST","Invalid content type");
         const raw=await readRequestBody(request,16384,"INPUT_TOO_LARGE");if(raw instanceof Response)return raw;
         const parsed=parseJSONBody(raw);
-        const valid=(route.requestContract==="product-agent-start"?(ownAgentPath(path)?ownContentStartRequestSchema:path[4]==="content-agent"?contentAgentStartRequestSchema:agentStartRequestSchema):route.requestContract==="product-agent-resume"?agentResumeRequestSchema:agentEmptyRequestSchema).safeParse(parsed?.payload);
+        const preview = route.requestContract === "product-agent-model-preview";
+        if (preview && request.headers.has("Idempotency-Key")) return protocolError(400,"INVALID_REQUEST","Unexpected request key");
+        const schema = preview ? agentModelInputSchema(path[0]==="collections",path[4]==="content-agent")
+          : route.requestContract==="product-agent-start" ? (ownAgentPath(path)?ownContentStartRequestSchema:path[4]==="content-agent"?contentAgentStartRequestSchema:agentStartRequestSchema)
+          : route.requestContract==="product-agent-resume" ? agentResumeRequestSchema : agentEmptyRequestSchema;
+        const valid = schema.safeParse(parsed?.payload);
         if(!parsed || !valid.success)return protocolError(400,"INVALID_REQUEST","Invalid Agent request");
         if(route.requestContract==="product-agent-start") {const key=request.headers.get("Idempotency-Key")??"";if(!isAcquisitionUUID(key))return protocolError(400,"INVALID_REQUEST","Invalid request key");headers.set("Idempotency-Key",key);}
         body=JSON.stringify(valid.data);headers.set("Content-Type","application/json");break;
@@ -1286,6 +1295,7 @@ export async function buildWorkbenchUpstreamRequest(
       route.requestContract === "collection-detail" || route.requestContract === "collection-batch" ? path[2] :
       route.requestContract === "collection-history" ? path[2] :
       route.requestContract === "collection-history-detail" || route.requestContract === "collection-adopted-shein-preview" || route.requestContract === "collection-adopted-shein-draft" || route.requestContract === "collection-save-adopted-shein-draft" ? `${path[2]}:${path[4]}` :
+      route.requestContract === "product-agent-model-preview" ? undefined :
       route.requestContract.startsWith("product-agent-") ? (ownAgentPath(path)?path[5]??request.headers.get("Idempotency-Key")??undefined:path[6]??request.headers.get("Idempotency-Key")??undefined) :
       (route.requestContract === "acquisition-image-candidates") ? path[3] :
       (route.requestContract === "acquisition-image-read" || route.requestContract === "acquisition-image-approve") ? path[6] :
@@ -1308,7 +1318,7 @@ export async function buildWorkbenchUpstreamRequest(
       (route.requestContract.startsWith("ai-") && request.method!=="GET" && route.requestContract!=="ai-chat-gallery-preview" && route.requestContract!=="ai-schedule-quote" && route.requestContract!=="ai-schedule-receipt" && route.requestContract!=="ai-task-review-receipt" && route.requestContract!=="ai-task-restore-copy-receipt" && route.requestContract!=="ai-message-listing-delivery") ||
       (route.requestContract.startsWith("store-connection-") && route.requestContract !== "store-connection-read" && route.requestContract !== "store-connection-applications") ||
       route.requestContract.startsWith("store-service-") ||
-      (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read")) ||
+      (route.requestContract.startsWith("product-agent-") && (analysisContract?request.method==="POST":route.requestContract!=="product-agent-read" && route.requestContract!=="product-agent-model-preview")) ||
       route.requestContract === "browser-capture-create" ||
       route.requestContract === "browser-capture-verify" ||
       route.requestContract === "browser-capture-by-key" ||
@@ -1616,7 +1626,7 @@ export async function buildWorkbenchBrowserResponse(
         if(upstream.status!==200||!checked.success||!expected.success||!analysisMatches(checked.data,expected.data))return invalid();
         return new NextResponse(JSON.stringify(checked.data),{status:200,headers:safeJSONHeaders()});
       }
-      const checked=(contract==="product-agent-source"?ownContentSourceSchema:contract==="product-agent-review"?agentReviewLinkSchema:contract==="product-agent-content-result"?contentAgentResultSchema:agentResultSchema).safeParse(payload);
+      const checked=(contract==="product-agent-model-preview"?agentModelPreviewSchema:contract==="product-agent-source"?ownContentSourceSchema:contract==="product-agent-review"?agentReviewLinkSchema:contract==="product-agent-content-result"?contentAgentResultSchema:agentResultSchema).safeParse(payload);
       if(upstream.status!==200 || !checked.success || (expectedStoreId!==undefined && !("requestKey" in checked.data && checked.data.requestKey===expectedStoreId)))return invalid();
       return new NextResponse(JSON.stringify(checked.data),{status:200,headers:safeJSONHeaders()});
     }

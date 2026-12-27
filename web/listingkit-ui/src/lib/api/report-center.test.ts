@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { reportResultSchema, reviewLocator, sourceRef, sourceHref, reportEndpoint, reportTargetQuery } from "@/lib/contracts/report-center";
+import { reportResultSchema, reviewLocator, sourceRef, sourceHref, reportEndpoint, reportSourceQuery } from "@/lib/contracts/report-center";
 import { readReportIntent, reportRequest, writeReportIntent } from "./report-center";
 const scope = { userId: "actor-a", organizationId: "org-a" };
 const intent = { operation: "save" as const, key: "1510eced-9831-49de-a28c-098cb16deba1", source: { kind: "TITLE_REVIEW" as const, id: "1510eced-9831-49de-a28c-098cb16deba2", version: "1:pending" } };
@@ -21,11 +21,20 @@ it("keeps native saved material separate from the old diagnostic and recovers it
   expect(readReportIntent(scope)?.operation === "save" && readReportIntent(scope)).toMatchObject({ source: ref });
   expect(readReportIntent({ ...scope, organizationId: "other" })).toBeNull();
 });
+it("recognizes only an exact versioned title report reference",()=>{
+ const query={sourceKind:"TITLE_REVIEW",sourceId:intent.source.id,version:"9007199254740993:accepted"};
+ expect(reportSourceQuery(query)).toEqual({kind:query.sourceKind,id:query.sourceId,version:query.version});
+ for(const bad of [{...query,sourceId:[query.sourceId]},{...query,version:[query.version]},{...query,version:undefined},
+  {...query,version:"0:pending"},{...query,version:"2:invalid"},{...query,reportId:intent.key},{...query,body:"{}"},
+  {...query,sourceKind:"SHEIN_TARGET_RECORD"},{...query,sourceKind:"SHEIN_RECORD"}])expect(reportSourceQuery(bad)).toBeNull();
+});
+
 it("allows only a kind-qualified exact native locator, never client versions, body or repeated query values", () => {
-  expect(reportTargetQuery({})).toBeUndefined();
+  expect(reportSourceQuery({})).toBeUndefined();
   const query = { sourceKind: "SHEIN_TARGET_RECORD", sourceId: intent.source.id };
-  expect(reportTargetQuery(query)).toBe(intent.source.id);
-  for (const invalid of [{ ...query, sourceKind: "SHEIN_RECORD" }, { ...query, sourceId: [intent.source.id] }, { ...query, version: "sha256:" + "b".repeat(64) }, { ...query, body: "{}" }, { ...query, sourceId: "https://other.invalid" }]) expect(reportTargetQuery(invalid)).toBeNull();
+  expect(reportSourceQuery(query)).toEqual({kind:"SHEIN_TARGET_RECORD",id:intent.source.id});
+  expect(reportSourceQuery({...query,sourceKind:"SHEIN_RECORD"})).toEqual({kind:"SHEIN_RECORD",id:intent.source.id});
+  for (const invalid of [{ ...query, sourceKind: "other" }, { ...query, sourceId: [intent.source.id] }, { ...query, version: "sha256:" + "b".repeat(64) }, { ...query, body: "{}" }, { ...query, sourceId: "https://other.invalid" }]) expect(reportSourceQuery(invalid)).toBeNull();
 });
 it("uses only an exact current-app Review locator without accepting client content or version", () => {
   const origin = "http://localhost:3000", path = `/workbench/ai/tasks/pending/other?proposal_id=${intent.source.id}`;
