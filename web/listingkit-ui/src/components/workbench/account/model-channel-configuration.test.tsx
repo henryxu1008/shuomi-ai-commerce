@@ -1248,7 +1248,7 @@ it("separates clearing a stale shared Chat selection from picking a disabled mod
  const unavailable={...a,source:"enterprise",model:"stale-model",ready:false,quote:undefined,reason:"OPEN_CONSUMER_MISSING"};
  const ready={...b,source:"enterprise",billingMode:"usage_only",model:"new-model",configurationOnly:true};
  const rows=[{purpose,category:"text",specified:true,current:unavailable,default:unavailable}];
- const fetch=vi.fn(async(url:string,_init?:RequestInit)=>Response.json({organizationId:scope.organizationId,
+ const fetch=vi.fn<(url:string,init?:RequestInit)=>Promise<Response>>(async url=>Response.json({organizationId:scope.organizationId,
   view:{revision:"r1",rows,options:url.endsWith("/options/"+purpose)?[unavailable,ready]:[]}}));
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false}
@@ -1270,7 +1270,7 @@ it("separates clearing a stale shared Chat selection from picking a disabled mod
  await user.click(screen.getByRole("button",{name:/取消共用模型 · Chat/}));
  expect(await screen.findByRole("radio",{name:/取消共用模型/})).toBeChecked();
  expect(screen.getByText(/普通聊天恢复原设置，经营任务暂停/)).toBeVisible();
- expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ expect(fetch.mock.calls.every(([,init])=>(init?.method??"GET")==="GET")).toBe(true);
  client.clear();
 });
 
