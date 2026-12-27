@@ -107,6 +107,12 @@ export function WalletTopUpEntry({
     () => "__loading__",
   );
   const pending = readPending(raw);
+  const [receipt, setReceipt] = useState<{scope: string; intent: Pending} | null>(null);
+  const orderId = pending?.orderId ?? (
+    pending && receipt?.scope === storageKey(userId, organizationId) &&
+    receipt.intent.key === pending.key && receipt.intent.amount === pending.amount &&
+    receipt.intent.provider === pending.provider ? receipt.intent.orderId : undefined
+  );
   const storageReady = raw !== "__loading__" && (!raw || !!pending);
   const options = useQuery({
     queryKey: ["workbench", organizationId, "wallet-topup-options", userId],
@@ -135,7 +141,7 @@ export function WalletTopUpEntry({
     ? { provider: selectedChannel.provider, amount: minor }
     : null;
   async function submit(original?: Pending) {
-    if (inFlight.current || !allowed || !storageReady || (pending && !original)) return;
+    if (inFlight.current || !allowed || !storageReady || orderId || (pending && !original)) return;
     const intent = original ?? (draft && { ...draft, key: crypto.randomUUID() });
     if (!intent) return;
     try {
@@ -159,7 +165,15 @@ export function WalletTopUpEntry({
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      persist(userId, organizationId, { ...intent, orderId: order.order_id });
+      const received = { ...intent, orderId: order.order_id };
+      try {
+        persist(userId, organizationId, received);
+      } catch {
+        setReceipt({ scope: storageKey(userId, organizationId), intent: received });
+        dialog.current?.close();
+        setMessage("已取得充值订单号，浏览器未能保存。请查询原订单，勿重新创建。");
+        return;
+      }
       dialog.current?.close();
       router.push(
         `/workbench/plans/orders/${encodeURIComponent(order.order_id)}`,
@@ -225,9 +239,9 @@ export function WalletTopUpEntry({
             有一笔充值待确认：¥{topUpMoney(pending.amount)} ·{" "}
             {pending.provider === "ALIPAY" ? "支付宝" : "微信支付"}
           </p>
-          {pending.orderId ? (
+          {orderId ? (
             <Link
-              href={`/workbench/plans/orders/${encodeURIComponent(pending.orderId)}`}
+              href={`/workbench/plans/orders/${encodeURIComponent(orderId)}`}
               prefetch={false}
             >
               查询原订单

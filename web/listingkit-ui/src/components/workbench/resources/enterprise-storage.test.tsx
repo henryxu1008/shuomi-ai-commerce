@@ -51,6 +51,27 @@ it.each([["4294967296","1073741824","0","已达到当前容量"],["4026531840","
 });
 afterEach(()=>{cleanup();client.clear();sessionStorage.clear()});
 function show(canPurchase=true){return render(<QueryClientProvider client={client}><EnterpriseStorage userId="actor" organizationId="org" scope="current" sequence={0} canPurchase={canPurchase}/></QueryClientProvider>)}
+it.each(["RECONCILIATION_REQUIRED","FULFILLED","CANCELLED"])("keeps the %s storage order read-only if the browser cannot update the intent",async status=>{
+  const pendingKey = 'storage-purchase.pending:["actor","org"]';
+  sessionStorage.setItem(pendingKey,JSON.stringify({offerId:"storage-offer",quoteId:"quote",key:crypto.randomUUID()}));
+  api.createStorageOrder.mockResolvedValue({order_id:"order",status});
+  api.readStorageOrder.mockResolvedValue({order_id:"order",status:"FULFILLED"});
+  show();
+  const resume = await screen.findByRole("button",{name:"按原报价继续购买"});
+  const spy = vi.spyOn(Storage.prototype, status==="RECONCILIATION_REQUIRED" ? "setItem" : "removeItem")
+    .mockImplementationOnce(()=>{throw new DOMException("unavailable")});
+  try {
+    fireEvent.click(resume);
+    const query = await screen.findByRole("button",{name:"查询原订单"});
+    expect(screen.queryByRole("button",{name:"按原报价继续购买"})).toBeNull();
+    fireEvent.click(query);
+    await waitFor(()=>expect(api.readStorageOrder).toHaveBeenCalledTimes(1));
+    expect(api.readStorageOrder.mock.calls[0].slice(0,3)).toEqual(["actor","org","order"]);
+    expect(api.createStorageOrder).toHaveBeenCalledTimes(1);
+  } finally {
+    spy.mockRestore();
+  }
+});
 it("reads an existing pending order after purchase permission is revoked",async()=>{
  sessionStorage.setItem('storage-purchase.pending:["actor","org"]',JSON.stringify({offerId:"storage-offer",quoteId:"quote",key:crypto.randomUUID(),orderId:"order"}));
  api.readStorageOrder.mockResolvedValue({order_id:"order",status:"FULFILLED"});show(false);

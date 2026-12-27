@@ -47,11 +47,16 @@ function subscribe(callback: () => void) {
     window.removeEventListener("storage", callback);
   };
 }
-export function readPending(raw: string) {
+export function readPending(raw: string, receipt: Pending | null = null) {
   try {
     if (!raw) return { value: null, invalid: false };
     const v = pendingSchema.safeParse(JSON.parse(raw));
-    return { value: v.success ? v.data : null, invalid: !v.success };
+    if (!v.success) return { value: null, invalid: true };
+    // A failed browser write must not turn a known order back into a create action.
+    const intent = v.data;
+    const received = !intent.orderId && receipt && receipt.key === intent.key &&
+      receipt.quoteId === intent.quoteId && receipt.offerId === intent.offerId;
+    return { value: received ? receipt : intent, invalid: false };
   } catch {
     return { value: null, invalid: true };
   }
@@ -132,7 +137,8 @@ function ScopedPurchase({
     },
     () => "__loading__",
   );
-  const pending = readPending(raw);
+  const [receipt, setReceipt] = useState<Pending | null>(null);
+  const pending = readPending(raw, receipt);
   const ready = raw !== "__loading__" && !pending.invalid;
   const [quote, setQuote] = useState<ResourceQuote | null>(null);
   const [selected, setSelected] = useState<ResourceOffer | null>(null);
@@ -265,7 +271,12 @@ function ScopedPurchase({
       (intent.orderId && result.order_id !== intent.orderId)
     )
       throw { code: "INVALID_UPSTREAM_RESPONSE" };
-    if (!persist({ ...intent, orderId: result.order_id })) return;
+    const received = { ...intent, orderId: result.order_id };
+    if (!intent.orderId && !persist(received)) {
+      setReceipt(received);
+      setMessage("已取得订单号，浏览器未能保存。请查询原订单，勿重新购买。");
+      return;
+    }
     setOrder(result);
     setQuote(null);
     setSelected(null);
