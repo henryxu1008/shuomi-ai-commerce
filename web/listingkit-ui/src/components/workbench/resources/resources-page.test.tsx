@@ -6,14 +6,14 @@ import { commercialOverviewFixture } from "@/test/fixtures/commercial-overview";
 import { commercialResourcesFixture } from "@/test/fixtures/commercial-resources";
 import { ResourcesPage } from "./resources-page";
 
-const state = vi.hoisted(() => ({ context: {} as Record<string, unknown>, read: vi.fn(), resources: vi.fn(), stores: vi.fn(), pointLimits: vi.fn() }));
+const state = vi.hoisted(() => ({ context: {} as Record<string, unknown>, read: vi.fn(), resources: vi.fn(), stores: vi.fn(), pointLimits: vi.fn(), directory: vi.fn(), save: vi.fn() }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => state.context }));
 vi.mock("@/lib/api/commercial", async original => ({ ...await original<typeof import("@/lib/api/commercial")>(), getCommercialOverview: state.read }));
 vi.mock("@/lib/api/commercial-billing", async original => ({ ...await original<typeof import("@/lib/api/commercial-billing")>(), getCommercialResources: state.resources }));
-vi.mock("@/lib/api/member-ai-point-limits", async original => ({ ...await original<typeof import("@/lib/api/member-ai-point-limits")>(), getMemberAIPointLimits: state.pointLimits }));
+vi.mock("@/lib/api/member-ai-point-limits", async original => ({ ...await original<typeof import("@/lib/api/member-ai-point-limits")>(), getMemberAIPointLimits: state.pointLimits, setMemberAIPointLimit: state.save }));
 vi.mock("@/lib/api/workbench-stores", async original => ({ ...await original<typeof import("@/lib/api/workbench-stores")>(), listWorkbenchStores: state.stores }));
 vi.mock("@/lib/api/storage-capacity", async original => ({ ...await original<typeof import("@/lib/api/storage-capacity")>(), getStorageSummary: vi.fn().mockImplementation((_user,org)=>Promise.resolve({organization_id:org,summary:{more_lots:false,base_bytes:"5368709120",quota_bytes:"5368709120",occupied_bytes:"0",reserved_bytes:"0",remaining_bytes:"5368709120",overage_bytes:"0",categories:{},active_lots:[],observed_at:"2026-10-12T00:00:00Z"}})),getStorageOffers:vi.fn().mockImplementation((_user,org)=>Promise.resolve({organization_id:org,items:[]})) }));
-vi.mock("@/lib/api/member-resources",async original=>({...await original<typeof import("@/lib/api/member-resources")>(),getMemberResources:vi.fn().mockImplementation((scope:{expectedOrganizationId:string})=>Promise.resolve({schemaVersion:"member-resource-directory-v1",organizationId:scope.expectedOrganizationId,observedAt:"2026-09-29T00:00:00Z",members:[]}))}));
+vi.mock("@/lib/api/member-resources",async original=>({...await original<typeof import("@/lib/api/member-resources")>(),getMemberResources:state.directory}));
 let client: QueryClient;
 const tree = () => <QueryClientProvider client={client}><ResourcesPage /></QueryClientProvider>;
 beforeEach(() => {
@@ -21,6 +21,8 @@ beforeEach(() => {
   state.read.mockReset().mockResolvedValue(commercialOverviewFixture());
   state.resources.mockReset().mockImplementation((_user, org) => Promise.resolve(commercialResourcesFixture(org)));
   state.stores.mockReset().mockResolvedValue({ items: [], pagination: { total: 37, page: 1, pageSize: 1 } });
+  state.directory.mockReset().mockImplementation((scope:{expectedOrganizationId:string})=>Promise.resolve({schemaVersion:"member-resource-directory-v1",organizationId:scope.expectedOrganizationId,observedAt:"2026-09-29T00:00:00Z",members:[]}));
+  state.save.mockReset();
   state.pointLimits.mockReset().mockImplementation((scope: { expectedOrganizationId: string }) => ({ schemaVersion: "member-ai-point-monthly-limit-v1", organizationId: scope.expectedOrganizationId, resourceType: "ai_point", timezone: "UTC", members: [] }));
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
@@ -47,12 +49,74 @@ it("groups enterprise balances, member allowances and store tools with working e
   expect(screen.queryByRole("link", { name: "管理资源与额度" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "管理店铺服务" })).not.toBeInTheDocument();
 });
+function membersWithSameName() {
+  const position = {free:"5",reserved:"1",consumed:"3",version:"1",recorded:true};
+  const members = ["first","second","inactive"].map(account=>({
+    memberId:`identity-${account}-7`, userId:`user-${account}`, displayName:"张琳", loginName:`${account}@example.test`, roles:["listingkit_operator"],
+    state:account==="inactive"?"disabled":"active", storeCount:"1", periods:position, dataRows:position,
+  }));
+  state.directory.mockResolvedValue({schemaVersion:"member-resource-directory-v1",observedAt:"2026-10-10T00:00:00Z",organizationId:"org-B",members});
+  state.pointLimits.mockResolvedValue({organizationId:"org-B", members:members.slice(0,2).reverse().map((m,i)=>({
+    ...m,configured:i===0,monthlyLimit:i?"0":"25",reserved:i?"0":"2",consumed:i?"0":"3",remaining:i?"0":"20",
+    version:i?"0":"9",monthStart:"2026-10-01T00:00:00Z",monthEnd:"2026-11-01T00:00:00Z",
+  }))});
+}
+it("filters balances and limits once by account or id and keeps exact saves and drafts separate",async()=>{
+ membersWithSameName();
+ state.context.permissions=["workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read"];
+ const view=render(tree());
+ const limits=within(screen.getByRole("region",{name:"成员 AI 点数月度上限"}));
+ const resources=within(screen.getByRole("region",{name:"成员资源目录"}));
+ const search=screen.getByRole("textbox",{name:"搜索成员"});
+ await limits.findByText("25 / 月");
+ await userEvent.type(search,"SECOND@");
+ expect(resources.getAllByRole("row")).toHaveLength(2);
+ expect(limits.getAllByRole("row")).toHaveLength(2);
+ expect(limits.getByText(/已消费 3 · 预留 2/)).toBeVisible();
+ const target=limits.getByRole("textbox",{name:/second@example.test/});
+ await userEvent.clear(target);await userEvent.type(target,"40");
+ await userEvent.clear(search);await userEvent.type(search,"identity-first-7");
+ expect(limits.getByText("未分配，不能消费")).toBeVisible();
+ expect(limits.getByRole("textbox",{name:/first@example.test/})).toHaveValue("");
+ await userEvent.clear(search);await userEvent.type(search,"second@");
+ expect(limits.getByRole("textbox")).toHaveValue("40");
+ expect(state.directory).toHaveBeenCalledOnce();expect(state.pointLimits).toHaveBeenCalledOnce();
+ expect(state.save).not.toHaveBeenCalled();
+ await userEvent.click(limits.getByRole("button",{name:"保存上限"}));
+ expect(state.save).toHaveBeenCalledWith({expectedUserId:"actor",expectedOrganizationId:"org-B"},"identity-second-7","40","9",expect.any(String));
+ expect(state.directory).toHaveBeenCalledOnce();
+ await waitFor(()=>expect(state.pointLimits).toHaveBeenCalledTimes(2));
+ state.context.permissions=["workbench.organization_member.read"];view.rerender(tree());
+ expect(screen.getByRole("textbox",{name:"搜索成员"})).toHaveValue("");
+ const readOnly=within(screen.getByRole("region",{name:"成员 AI 点数月度上限"}));
+ expect(await readOnly.findByText("25 / 月")).toBeVisible();
+ expect(readOnly.queryByRole("textbox")).toBeNull();
+});
+it("respects the active-only limits service and keeps an independent read when balances fail",async()=>{
+ membersWithSameName();
+ render(tree());
+ const limits=within(screen.getByRole("region",{name:"成员 AI 点数月度上限"}));
+ await limits.findByText("25 / 月");
+ await userEvent.selectOptions(screen.getByLabelText("成员状态"),"inactive");
+ expect(screen.getByText("inactive@example.test")).toBeVisible();
+ expect(limits.queryByText("25 / 月")).toBeNull();
+ expect(limits.getByText(/仅有效成员/)).toBeVisible();
+ await userEvent.selectOptions(screen.getByLabelText("成员状态"),"active");
+ await userEvent.type(screen.getByLabelText("搜索成员"),"inactive@");
+ expect(limits.getByText(/没有匹配/)).toBeVisible();
+ state.directory.mockRejectedValue(new Error("unavailable"));
+ await userEvent.click(screen.getByRole("button",{name:"刷新成员资源"}));
+ await userEvent.clear(screen.getByLabelText("搜索成员"));
+ expect(limits.getByText("25 / 月")).toBeVisible();
+ expect(limits.queryByRole("button",{name:"保存上限"})).toBeNull();
+ expect(state.save).not.toHaveBeenCalled();
+});
 it("uses effective member management permission for a configured administrator",async()=>{
  state.context.roles=["configured-protected-admin"];state.context.permissions=["workbench.organization_member.read","workbench.organization_member.manage","workbench.commercial.read"];
- state.pointLimits.mockResolvedValue({organizationId:"org-B",members:[{unitVersion:"ai-micropoint-v1",memberId:"grant",displayName:"成员甲",roles:[],configured:true,monthlyLimit:"25",consumed:"3",reserved:"2",remaining:"20",version:"1",monthStart:"2026-10-01T00:00:00Z",monthEnd:"2026-11-01T00:00:00Z"}]});
- const view=render(tree());expect(await screen.findByLabelText("成员甲 AI 点数月度上限")).toBeEnabled();
+ state.pointLimits.mockResolvedValue({organizationId:"org-B",members:[{unitVersion:"ai-micropoint-v1",memberId:"grant",displayName:"成员甲",loginName:"admin@example.test",roles:[],configured:true,monthlyLimit:"25",consumed:"3",reserved:"2",remaining:"20",version:"1",monthStart:"2026-10-01T00:00:00Z",monthEnd:"2026-11-01T00:00:00Z"}]});
+ const view=render(tree());expect(await screen.findByLabelText("成员甲 · admin@example.test AI 点数月度上限")).toBeEnabled();
  state.context.permissions=["workbench.organization_member.read"];view.rerender(tree());
- expect(screen.queryByLabelText("成员甲 AI 点数月度上限")).not.toBeInTheDocument();
+ expect(screen.queryByLabelText("成员甲 · admin@example.test AI 点数月度上限")).not.toBeInTheDocument();
 });
 
 it.each([false,undefined])("hides storage when the deployment does not advertise availability (%s)",async available=>{

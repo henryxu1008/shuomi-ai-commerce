@@ -41,8 +41,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/materials"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent/scriptcompute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing/tools/sourceevidenceinspect"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	skillhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/skill/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -114,6 +118,36 @@ func TestProductAgentUsagePending(t *testing.T) {
 	require.True(t, productAgentUsagePending(agent.State{Phase: agent.Running}))
 	require.True(t, productAgentUsagePending(agent.State{PendingInvocationID: "unresolved"}))
 	require.False(t, productAgentUsagePending(agent.State{Phase: agent.Stopped}))
+}
+
+// Use the public preview just as a member would. Do not synthesize a server
+// digest or pass a provider, connection or model as a routing instruction.
+func previewAgentStart(t *testing.T, server *httptest.Server, path, body string) string {
+	t.Helper()
+	var start map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(body), &start))
+	request := map[string]json.RawMessage{}
+	for _, field := range []string{"expectedModeRevision", "targetPlatform", "contentSelection", "ownSource"} {
+		if value, ok := start[field]; ok {
+			request[field] = value
+		}
+	}
+	encoded, err := json.Marshal(request)
+	require.NoError(t, err)
+	status, raw, err := acquisitionHTTPRequest(server, http.MethodPost, path+"/model-preview", "admin", "B", "", string(encoded))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var preview map[string]string
+	require.NoError(t, json.Unmarshal(raw, &preview))
+	require.Len(t, preview, 3, "only the selected model, billing mode and precondition are public")
+	require.NotEmpty(t, preview["modelId"])
+	require.Contains(t, []string{"platform_points", "usage_only"}, preview["billingMode"])
+	require.Len(t, preview["digest"], 64)
+	start["expectedModelDigest"], err = json.Marshal(preview["digest"])
+	require.NoError(t, err)
+	encoded, err = json.Marshal(start)
+	require.NoError(t, err)
+	return string(encoded)
 }
 
 func requireMissingAgentStart(t *testing.T, server *httptest.Server, path, key string) {
@@ -232,7 +266,6 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	mode, storeBudgetFixture := strings.CutSuffix(mode, " store route budget")
 	mode, chatImageBudgetFixture := strings.CutSuffix(mode, " image question budget")
 	unpriceableCache := mode == "missing cache count" || mode == "cache without rate"
-	directOwnTitle := mode == "own content default"
 	managedCompatible := mode == "content flow chat managed-compatible"
 	platformRuntime := mode == "full runtime content flow chat platform-mini"
 	nativeBailianDiagnostics := strings.HasPrefix(t.Name(), "TestNativeBailianTitleDiagnosticsUsesWorkbenchAndDirectLedger")
@@ -274,8 +307,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	if frozenTitleOnly || frozenReviewTitleOnly || frozenExistingReviewTitleOnly {
 		mode = "content flow"
 	}
-	contentTitleOnly := strings.HasPrefix(mode, "title-only ")
-	mode = strings.TrimPrefix(mode, "title-only ")
+	mode, contentTitleOnly := strings.CutPrefix(mode, "title-only ")
+	directOwnTitle := mode == "own content default"
 	withSkill := strings.Contains(mode, "skill ")
 	mode = strings.Replace(mode, "skill ", "", 1)
 	withScript := strings.Contains(mode, "script ")
@@ -1444,7 +1477,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 			key := uuid.NewString()
 			path := productAcquisitionBase + "/" + op.OperationID + "/content-agent/runs"
 			before := calls.Load()
-			code, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, `{"expectedModeRevision":"`+modeRevision+`","targetPlatform":"product","manualReviewOnly":true,"contentSelection":{"targetLanguage":"en","title":true,"sellingPoints":true}}`)
+			translationStart := previewAgentStart(t, server, path, `{"expectedModeRevision":"`+modeRevision+`","targetPlatform":"product","manualReviewOnly":true,"contentSelection":{"targetLanguage":"en","title":true,"sellingPoints":true}}`)
+			code, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, translationStart)
 			require.NoError(t, e)
 			if selectedMode != "default" {
 				require.Contains(t, []int{403, 409}, code, string(raw))
@@ -1460,6 +1494,13 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Nil(t, result["policyAdoption"])
 				require.Nil(t, result["reviewId"], "manual result must not auto-create/adopt a Review")
 				require.Greater(t, calls.Load(), before)
+				paid := calls.Load()
+				ordinary := strings.Replace(translationStart, `"manualReviewOnly":true,`, "", 1)
+				require.NotEqual(t, translationStart, ordinary)
+				code, raw, e = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, ordinary)
+				require.NoError(t, e)
+				require.Equal(t, http.StatusConflict, code, string(raw))
+				require.Equal(t, paid, calls.Load())
 				testConfirmedImageTextOwner(t, contentApp, server, path, key, &calls)
 			}
 			return
@@ -1500,7 +1541,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		key := uuid.NewString()
 		path := productAcquisitionBase + "/" + op.OperationID + "/content-agent/runs"
 		requireMissingAgentStart(t, server, path, key)
-		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, `{"expectedModeRevision":"`+modeRevision+`","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true,"description":true,"sellingPoints":true,"seoKeywords":true}}`)
+		contentStart := previewAgentStart(t, server, path, `{"expectedModeRevision":"`+modeRevision+`","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true,"description":true,"sellingPoints":true,"seoKeywords":true}}`)
+		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, contentStart)
 		require.NoError(t, err)
 		require.Equal(t, 200, code, string(raw))
 		var result productAgentResultDTO
@@ -1702,7 +1744,8 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.NoError(t, json.Unmarshal(raw, &original))
 				require.Equal(t, "1", original.CatalogVersion, "history retains the original frozen base")
 				require.Equal(t, before, calls.Load())
-				code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), `{"expectedModeRevision":"0","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true,"description":true,"sellingPoints":true,"seoKeywords":true}}`)
+				nextStart := previewAgentStart(t, server, path, `{"expectedModeRevision":"0","targetPlatform":"product","contentSelection":{"targetLanguage":"en-US","title":true,"description":true,"sellingPoints":true,"seoKeywords":true}}`)
+				code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), nextStart)
 				require.NoError(t, err)
 				require.Equal(t, 200, code, string(raw))
 				var subsequent productAgentResultDTO
@@ -1726,7 +1769,10 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		parent := module.(productAgentModule).application
 		require.NotNil(t, parent.content)
 		require.Equal(t, agentconfig.ContentAgentID, parent.content.definition.ID)
-		require.Len(t, parent.content.definition.AllowedTools, 2)
+		// Only the fixed postprocessing step can use the script tool.
+		modelTools := []commercetool.ToolRef{canonicalinspect.Definition().Ref, sourceevidenceinspect.Definition().Ref}
+		require.ElementsMatch(t, modelTools, contentagent.ModelTools())
+		require.ElementsMatch(t, append(modelTools, scriptcompute.Definition().Ref), parent.content.definition.AllowedTools)
 		require.Equal(t, parent.store, parent.content.store)
 		require.Equal(t, parent.configuration, parent.content.configuration)
 		require.Equal(t, parent.reviews, parent.content.reviews)
@@ -1762,17 +1808,22 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 	var originalBundle struct{ ID, Digest string }
 	if kf != nil {
 		startBody = `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"` + kf.base.ID + `"}}`
+	}
+	startBody = previewAgentStart(t, server, path, startBody)
+	if kf != nil {
 		for _, body := range []string{`{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":null}`, `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"` + kf.base.ID + `","revisionId":"` + kf.source.CurrentReadableRevision.ID + `"}}`} {
 			code, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), body)
 			require.NoError(t, e)
 			require.Equal(t, 400, code, string(raw))
 		}
 		oversizedKey := uuid.NewString()
-		code, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", oversizedKey, `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"`+kf.oversizedBase()+`"}}`)
+		tooLarge := previewAgentStart(t, server, path, `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"`+kf.oversizedBase()+`"}}`)
+		code, raw, e := acquisitionHTTPRequest(server, "POST", path, "admin", "B", oversizedKey, tooLarge)
 		require.NoError(t, e)
 		require.Equal(t, 409, code, string(raw))
 		require.Contains(t, string(raw), knowledge.ErrContextTooLarge.Error())
-		code, raw, e = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"`+kf.escapedBase()+`"}}`)
+		escaped := previewAgentStart(t, server, path, `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"`+kf.escapedBase()+`"}}`)
+		code, raw, e = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), escaped)
 		require.NoError(t, e)
 		require.Equal(t, 409, code, string(raw))
 		require.Contains(t, string(raw), knowledge.ErrContextTooLarge.Error(), "JSON re-escaping must reject before Agent Claim")
@@ -1915,9 +1966,12 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		require.Equal(t, 200, code, string(raw))
 		require.Contains(t, string(raw), result.RunID)
 		require.EqualValues(t, 4, calls.Load())
-		code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), startBody)
+		newKey := uuid.NewString()
+		code, raw, err = acquisitionHTTPRequest(server, "POST", path, "admin", "B", newKey, startBody)
 		require.NoError(t, err)
-		require.Equal(t, 503, code, string(raw), "new work cannot select the disabled model route")
+		require.Equal(t, http.StatusPreconditionRequired, code, string(raw))
+		require.JSONEq(t, `{"code":"PRECONDITION_REQUIRED"}`, string(raw))
+		requireMissingAgentStart(t, server, path, newKey)
 		require.EqualValues(t, 4, calls.Load())
 		application := module.(productAgentModule).application
 		recent, _, recentErr := configuration.Recent(context.Background(), agent.Scope{OrganizationID: "B", ActorID: "admin"}, "member-B-admin", "product.title.agent", "", 20, application.store, func(b agent.Binding) error { require.Equal(t, op.ProductKey, b.ProductKey); return nil })
@@ -2116,6 +2170,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		kf.addSource(unclaimedBase.Base.ID, "Never dispatched", "")
 		unclaimedKey := uuid.NewString()
 		unclaimedBody := `{"expectedModeRevision":"0","targetPlatform":"shein","knowledgeSelection":{"knowledgeBaseId":"` + unclaimedBase.Base.ID + `"}}`
+		unclaimedBody = previewAgentStart(t, reopened, path, unclaimedBody)
 		var failUnclaimed atomic.Bool
 		failUnclaimed.Store(true)
 		require.NoError(t, f.owner.Callback().Create().Before("gorm:create").Register("test-disable-unclaimed", func(tx *gorm.DB) {

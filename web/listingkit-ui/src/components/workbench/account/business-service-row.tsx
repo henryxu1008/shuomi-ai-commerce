@@ -16,10 +16,12 @@ export function businessFeeLabel(model?:FeeFact) {
  return "费用待确认";
 }
 
-export function SourceChoiceGroups({options,render}:{options:ModelOption[];render:(option:ModelOption)=>ReactNode}) {
+export function SourceChoiceGroups({options,render,preferred}:{options:ModelOption[];preferred?:ModelOption;render:(option:ModelOption)=>ReactNode}) {
  const groups=[{source:"platform",label:"平台已开放"},{source:"enterprise",label:"企业自有"},{source:undefined,label:"来源待确认"}] as const;
- return <div className={styles.sourceGroups}>{groups.flatMap(({source,label})=>{
+ const ordered=preferred?[...groups].sort((a,b)=>Number(b.source===preferred.source)-Number(a.source===preferred.source)):groups;
+ return <div className={styles.sourceGroups}>{ordered.flatMap(({source,label})=>{
   const items=options.filter(option=>option.source===source);
+  if(preferred)items.sort((a,b)=>Number(b===preferred)-Number(a===preferred));
   return source===undefined&&!items.length?[]:[<section key={label} aria-label={label}>
    <h4>{label}</h4>
    {items.length?items.map(render):<p>没有匹配的型号。</p>}

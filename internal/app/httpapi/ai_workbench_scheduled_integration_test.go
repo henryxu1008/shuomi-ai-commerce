@@ -93,6 +93,8 @@ func testScheduleExistingChatProposal(t *testing.T, ctx context.Context, f *acqu
 	quoted, replanned, _, quoteErr := w.quoteScheduled(ctx, owner, quoteInput)
 	require.NoError(t, quoteErr)
 	require.Equal(t, p.WorkbenchContextRef, replanned.WorkbenchContextRef)
+	require.Equal(t, profile.ModelID, quoted.ModelID)
+	require.Equal(t, aicapability.ModelPlatformPoints, quoted.BillingMode)
 	require.Equal(t, "1", quoted.ConsumedOccurrences)
 	quoteInput.ScheduleID = ""
 	quoteInput.ExpectedRevision = ""
