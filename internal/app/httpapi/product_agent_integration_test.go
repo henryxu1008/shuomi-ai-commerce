@@ -41,8 +41,12 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/ledger/orgresource"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/materials"
 	productasset "github.com/henryxu1008/shuomi-ai-commerce/internal/product/asset"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog/tools/canonicalinspect"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/contentagent/scriptcompute"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/sourcing/tools/sourceevidenceinspect"
 	skill "github.com/henryxu1008/shuomi-ai-commerce/internal/skill"
 	skillhttp "github.com/henryxu1008/shuomi-ai-commerce/internal/skill/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/workbenchcontext"
@@ -1765,7 +1769,10 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		parent := module.(productAgentModule).application
 		require.NotNil(t, parent.content)
 		require.Equal(t, agentconfig.ContentAgentID, parent.content.definition.ID)
-		require.Len(t, parent.content.definition.AllowedTools, 2)
+		// Only the fixed postprocessing step can use the script tool.
+		modelTools := []commercetool.ToolRef{canonicalinspect.Definition().Ref, sourceevidenceinspect.Definition().Ref}
+		require.ElementsMatch(t, modelTools, contentagent.ModelTools())
+		require.ElementsMatch(t, append(modelTools, scriptcompute.Definition().Ref), parent.content.definition.AllowedTools)
 		require.Equal(t, parent.store, parent.content.store)
 		require.Equal(t, parent.configuration, parent.content.configuration)
 		require.Equal(t, parent.reviews, parent.content.reviews)
