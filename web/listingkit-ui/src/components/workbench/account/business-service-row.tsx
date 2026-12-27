@@ -16,15 +16,26 @@ export function businessFeeLabel(model?:FeeFact) {
  return "费用待确认";
 }
 
-export function SourceChoiceGroups({options,render,preferred}:{options:ModelOption[];preferred?:ModelOption;render:(option:ModelOption)=>ReactNode}) {
+function emptySource(source:ChoiceSource,forDefault:boolean) {
+ if(source==="enterprise")return forDefault?
+  "当前没有可设为企业默认的自有型号。请在自有型号中核对文字测试和适用范围。":
+  "此用途暂无自有型号。请在自有型号中核对对应能力的测试结果和适用范围。";
+ return forDefault?
+  "当前没有可设为企业默认的平台型号。仅支持部分用途的型号可按业务选用，或联系平台管理员核对开放范围。":
+  "此用途暂无平台型号。请改选自有型号，或联系平台管理员核对该用途和企业开放范围。";
+}
+
+export function SourceChoiceGroups({options,render,preferred,filtering,forDefault=false}:{
+ options:ModelOption[];preferred?:ModelOption;filtering:boolean;forDefault?:boolean;render:(option:ModelOption)=>ReactNode;
+}) {
  const groups=[{source:"platform",label:"平台已开放"},{source:"enterprise",label:"企业自有"},{source:undefined,label:"来源待确认"}] as const;
  const ordered=preferred?[...groups].sort((a,b)=>Number(b.source===preferred.source)-Number(a.source===preferred.source)):groups;
  return <div className={styles.sourceGroups}>{ordered.flatMap(({source,label})=>{
   const items=options.filter(option=>option.source===source);
   if(preferred)items.sort((a,b)=>Number(b===preferred)-Number(a===preferred));
-  return source===undefined&&!items.length?[]:[<section key={label} aria-label={label}>
+  return !items.length&&(source===undefined||filtering)?[]:[<section key={label} aria-label={label}>
    <h4>{label}</h4>
-   {items.length?items.map(render):<p>没有匹配的型号。</p>}
+   {items.length?items.map(render):<p>{emptySource(source,forDefault)}</p>}
   </section>];
  })}</div>;
 }
