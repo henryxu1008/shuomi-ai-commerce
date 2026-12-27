@@ -229,11 +229,7 @@ func TestStoppedPreflightIsRecordedOnlyByTheCurrentDispatcher(t *testing.T) {
 			service, erp, merchant := executionFixture()
 			id := erp.original.Operation
 			if cause == "delivery changed" {
-				erp.delivery = sf.Delivery{Name: "note", PackageID: "package"}
-				sel := sf.Selection{Purpose: "consumer_tracking", Delivery: erp.delivery.Name, Demand: erp.original.Target}
-				plan, _ := merchant.Build(t.Context(), merchant.source, erp.delivery, sel)
-				erp.original.Input = Prepared{Purpose: sel.Purpose, Demand: sel.Demand, Delivery: sel.Delivery, Selection: sel, Data: plan.Body, Version: preparedVersion(merchant.source, erp.delivery, sel, plan)}
-				erp.original.Revision = erp.original.Input.Version
+				prepareDelivery(t, erp, merchant, "consumer_tracking")
 			}
 			erp.onMarker = func() {
 				switch cause {
@@ -400,6 +396,70 @@ func TestDispatchRequiresConfirmedVersionAndThisWorkersClaim(t *testing.T) {
 				require.NoError(t, s.Run(t.Context(), "site", "org", e.original.Operation))
 				require.Zero(t, m.sends)
 			}
+		})
+	}
+}
+
+func prepareDelivery(t *testing.T, erp *executionERP, merchant *executionMerchant, purpose string) {
+	t.Helper()
+	erp.delivery = sf.Delivery{Name: "note", PackageID: "package"}
+	sel := sf.Selection{Purpose: purpose, Delivery: erp.delivery.Name, Demand: erp.original.Target}
+	plan, _ := merchant.Build(t.Context(), merchant.source, erp.delivery, sel)
+	erp.original.Input = Prepared{Purpose: sel.Purpose, Demand: sel.Demand, Delivery: sel.Delivery, Selection: sel, Data: plan.Body, Version: preparedVersion(merchant.source, erp.delivery, sel, plan)}
+	erp.original.Revision = erp.original.Input.Version
+}
+
+func TestDispatchReauthorizesEveryDeliveryRead(t *testing.T) {
+	for _, purpose := range []string{"consumer_tracking", "supply_shipping"} {
+		for _, when := range []string{"before claim", "after marker"} {
+			t.Run(purpose+"/"+when, func(t *testing.T) {
+				s, e, m := executionFixture()
+				prepareDelivery(t, e, m, purpose)
+				wantReads, stage := 0, "CONFIRMED"
+				if when == "after marker" {
+					wantReads, stage = 1, "DISPATCHING"
+					e.onMarker = func() { m.denied = true }
+				} else {
+					m.denied = true
+				}
+				require.ErrorIs(t, s.Run(t.Context(), "site", "org", e.original.Operation), f.ErrForbidden)
+				reads := 0
+				for _, command := range e.commands {
+					if command == "delivery_details" {
+						reads++
+					}
+				}
+				require.Equal(t, wantReads, reads, "delivery details were read outside the active grant")
+				require.Equal(t, stage, e.original.Stage)
+				require.Nil(t, e.recorded)
+				require.Zero(t, m.sends)
+			})
+		}
+	}
+}
+
+func TestConfirmRechecksAfterSourceAndPlan(t *testing.T) {
+	for _, when := range []string{"after source", "after build"} {
+		t.Run(when, func(t *testing.T) {
+			s, e, m := executionFixture()
+			e.original.Stage = "PREPARED"
+			scope := f.Scope{OrganizationID: "org", ActorID: "actor", MemberID: "member"}
+			payload, err := json.Marshal(map[string]string{"operation": e.original.Operation, "version": e.original.Revision})
+			require.NoError(t, err)
+			in := Input{Action: "confirm", Kind: e.original.Source.Kind, Store: e.original.Source.Store, SourceID: e.original.Source.ID, Payload: payload}
+			command := f.Command{Command: in.Action, Payload: payload, Organization: scope.OrganizationID, Actor: scope.ActorID, Member: scope.MemberID, Binding: m.BindingDigest(), Store: in.Store, SourceKind: in.Kind, SourceID: in.SourceID}
+			if when == "after source" {
+				m.denied = true
+			} else {
+				m.build = func(sf.Source) error { m.denied = true; return nil }
+			}
+			_, err = s.platformCommand(t.Context(), scope, in, command, m, m.source)
+			require.ErrorIs(t, err, f.ErrForbidden)
+			if when == "after source" {
+				require.Empty(t, e.commands)
+			}
+			require.Equal(t, "PREPARED", e.original.Stage)
+			require.NotContains(t, e.commands, "confirm")
 		})
 	}
 }

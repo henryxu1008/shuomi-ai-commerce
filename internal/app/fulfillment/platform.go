@@ -76,10 +76,13 @@ func checkedTransition(raw json.RawMessage, original Loaded, stage string) (f.Re
 	return result, nil
 }
 
-func readDispatchDelivery(ctx context.Context, erp f.ERP, base f.Command, selection sf.Selection) (sf.Delivery, error) {
+func readDispatchDelivery(ctx context.Context, erp f.ERP, base f.Command, merchant Merchant, selection sf.Selection) (sf.Delivery, error) {
 	var delivery sf.Delivery
 	if selection.Purpose != "consumer_tracking" && selection.Purpose != "supply_shipping" {
 		return delivery, nil
+	}
+	if err := merchant.Check(ctx); err != nil {
+		return delivery, err
 	}
 	raw, err := native(ctx, erp, base, "delivery_details", map[string]any{"demand": selection.Demand, "delivery": selection.Delivery})
 	if err != nil {
@@ -109,7 +112,7 @@ func (s *Service) freeze(ctx context.Context, erp f.ERP, base f.Command, merchan
 	if err := eligibleSource(source, time.Now()); err != nil {
 		return Prepared{}, err
 	}
-	delivery, err := readDispatchDelivery(ctx, erp, base, selection)
+	delivery, err := readDispatchDelivery(ctx, erp, base, merchant, selection)
 	if err != nil {
 		return Prepared{}, err
 	}
@@ -152,6 +155,9 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 		if err = merchant.Check(ctx); err != nil {
 			return nil, err
 		}
+		if err = eligibleSource(source, time.Now()); err != nil {
+			return nil, err
+		}
 		return erp.Execute(ctx, base)
 	}
 	var transition struct {
@@ -160,6 +166,9 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 	}
 	if decode(in.Payload, &transition) != nil || uuid.Validate(transition.Operation) != nil {
 		return nil, f.ErrInvalid
+	}
+	if err := merchant.Check(ctx); err != nil {
+		return nil, err
 	}
 	original, err := load(ctx, erp, base, transition.Operation)
 	if err != nil {
@@ -179,8 +188,11 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 		if original.Revision != original.Input.Version || prepared.Version != original.Input.Version || !bytes.Equal(prepared.Data, original.Input.Data) {
 			return nil, f.ErrConflict
 		}
-		if in.Action != "confirm" {
-			return nil, f.ErrConflict
+		if err = merchant.Check(ctx); err != nil {
+			return nil, err
+		}
+		if err = eligibleSource(source, time.Now()); err != nil {
+			return nil, err
 		}
 		raw, err := erp.Execute(ctx, base)
 		if err != nil {
@@ -194,6 +206,9 @@ func (s *Service) platformCommand(ctx context.Context, scope f.Scope, in Input, 
 	if original.Stage == "CONFIRMED" {
 		if s.Starter == nil || s.Aliases[scope.OrganizationID] == "" {
 			return nil, f.ErrUnavailable
+		}
+		if err = merchant.Check(ctx); err != nil {
+			return nil, err
 		}
 		if err = s.Starter.Ensure(ctx, s.Aliases[scope.OrganizationID], scope.OrganizationID, original.Operation); err != nil {
 			return nil, err
@@ -287,7 +302,7 @@ func (s *Service) Run(ctx context.Context, alias, org, id string) error {
 }
 
 func finalDispatchPlan(ctx context.Context, erp f.ERP, base f.Command, merchant ExecutionMerchant, prepared Prepared) (sf.Plan, error) {
-	delivery, err := readDispatchDelivery(ctx, erp, base, prepared.Selection)
+	delivery, err := readDispatchDelivery(ctx, erp, base, merchant, prepared.Selection)
 	if err != nil {
 		return sf.Plan{}, err
 	}
