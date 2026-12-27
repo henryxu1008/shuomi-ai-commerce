@@ -80,9 +80,10 @@ func (a *operationExecutionAuth) AuthorizeExecution(context.Context, collection.
 	return nil
 }
 
-func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing.T) {
+func preparationTestDB(t *testing.T) (context.Context, *gorm.DB) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	container, err := tcpostgres.Run(ctx, "postgres:16-alpine", tcpostgres.WithDatabase("preparation605"), tcpostgres.WithUsername("preparation_owner"), tcpostgres.WithPassword("isolated-preparation-test"), tcpostgres.BasicWaitStrategies())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, container.Terminate(context.Background())) })
@@ -96,18 +97,15 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 	require.NoError(t, catalogstore.AutoMigrate(db))
 	require.NoError(t, collectionstore.InstallSchema(db))
 	require.NoError(t, InstallSchema(db))
-	collectionRepo, err := collectionstore.NewRepository(ctx, db, func(*gorm.DB) (collectionstore.OwnPublisher, error) { return nil, collection.ErrUnavailable })
-	require.NoError(t, err)
-	scope := collection.Scope{"org-a", "actor-a", "member-a"}
-	authority := fixedAuth{scope}
-	collections, err := collection.NewService(collectionRepo, authority, unusedSources{})
-	require.NoError(t, err)
-	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute)})
+	return ctx, db
+}
+
+func seedPreparationBatch(t *testing.T, db *gorm.DB, scope collection.Scope, size int) (string, []string) {
+	t.Helper()
 	batchID := uuid.NewString()
 	require.NoError(t, db.Exec("INSERT INTO product_collection_batches(organization_id,actor_id,member_id,id,name,kind,revision,created_at) VALUES(?,?,?,?,?,'manual',1,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, batchID, "待适配的完整批次").Error)
 	var chosen []string
-	// 205 immutable source references: a UI page of 100 must not truncate transfer.
-	for index := 0; index < 205; index++ {
+	for index := 0; index < size; index++ {
 		itemID, publication, product := uuid.NewString(), uuid.NewString(), uuid.NewString()
 		chosen = append(chosen, itemID)
 		snapshotJSON := []byte(`{"title":"商品","variants":[{"sku":"SKU-SECOND-PAGE"}]}`)
@@ -115,6 +113,20 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		require.NoError(t, db.Create(&catalogstore.SnapshotVersionRecord{TenantID: scope.OrganizationID, ProductKey: product, Version: 1, PublicationID: publication, PayloadHash: hex.EncodeToString(hash[:]), SnapshotJSON: snapshotJSON}).Error)
 		require.NoError(t, db.Exec("INSERT INTO product_collection_items(organization_id,actor_id,member_id,id,batch_id,product_key,publication_id,original_version,source_kind,source_operation_id,revision,created_at) VALUES(?,?,?,?,?,?,?,1,'own','',1,now())", scope.OrganizationID, scope.ActorID, scope.MemberID, itemID, batchID, product, publication).Error)
 	}
+	return batchID, chosen
+}
+
+func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing.T) {
+	ctx, db := preparationTestDB(t)
+	collectionRepo, err := collectionstore.NewRepository(ctx, db, func(*gorm.DB) (collectionstore.OwnPublisher, error) { return nil, collection.ErrUnavailable })
+	require.NoError(t, err)
+	scope := collection.Scope{"org-a", "actor-a", "member-a"}
+	authority := fixedAuth{scope}
+	collections, err := collection.NewService(collectionRepo, authority, unusedSources{})
+	require.NoError(t, err)
+	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute)})
+	// 205 immutable source references: a UI page of 100 must not truncate transfer.
+	batchID, chosen := seedPreparationBatch(t, db, scope, 205)
 	repository, err := NewRepository(ctx, db)
 	require.NoError(t, err)
 	service, err := preparation.NewService(repository, collections, authority)
