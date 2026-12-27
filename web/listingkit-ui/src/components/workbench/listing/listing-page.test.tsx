@@ -8,12 +8,12 @@ import {sheinImportFixture} from "@/test/shein-import-fixture";
 import ListingStage from "@/app/workbench/listing/[stage]/page";
 vi.mock("next/server",()=>({connection:vi.fn()}));
 const mediaPreview=vi.hoisted(()=>vi.fn());
-const state=vi.hoisted(()=>({context:{} as Record<string,unknown>,preparation:vi.fn(),preparations:vi.fn(),stages:vi.fn(),sources:vi.fn(),history:vi.fn(),stores:vi.fn(),options:vi.fn(),write:vi.fn(),detail:vi.fn(),target:vi.fn(),publication:vi.fn(),operation:vi.fn(),items:vi.fn(),attempt:vi.fn(),record:vi.fn(),plans:vi.fn(),plan:vi.fn(),preview:vi.fn(),rules:vi.fn(),completion:vi.fn()}));
+const state=vi.hoisted(()=>({context:{} as Record<string,unknown>,preparation:vi.fn(),preparations:vi.fn(),stages:vi.fn(),sources:vi.fn(),history:vi.fn(),stores:vi.fn(),storeById:vi.fn(),options:vi.fn(),write:vi.fn(),detail:vi.fn(),target:vi.fn(),publication:vi.fn(),operation:vi.fn(),items:vi.fn(),attempt:vi.fn(),record:vi.fn(),plans:vi.fn(),plan:vi.fn(),preview:vi.fn(),rules:vi.fn(),completion:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>state.context}));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),readSupplyPreparation:state.preparation,listSupplyPreparations:state.preparations,listSupplyStages:state.stages,listSupplySources:state.sources,listSupplyOperations:state.history,supplyCommand:state.write,readSupplyOptimizationOptions:state.options,readSupplySource:state.detail,readSupplyTarget:state.target,readSupplySavedTarget:state.target,readSupplyPublication:state.publication,readSupplyOperation:state.operation,listSupplyOperationItems:state.items,readSupplyUploadAttempt:state.attempt,readSupplyRecord:state.record,listUploadPlans:state.plans,readUploadPlan:state.plan,previewUploadPlan:state.preview,supplyRules:state.rules,readSupplyCompletionDraft:state.completion,supplyInventory:vi.fn().mockResolvedValue({assets:[]}),previewShopifyDraftMedia:mediaPreview}));
 vi.mock("./temu-target-editor",()=>({TemuTargetEditor:({existing}:{existing?:{temu:{mode:string}}})=><p>TEMU 原生资料 {existing?.temu.mode}</p>}));
 vi.mock("./bulk-review-panel",()=>({BulkListingReviewPanel:({items}:{items:unknown[]})=><p>实际批量提案 {items.length} 件</p>}));
-vi.mock("@/lib/api/workbench-stores",async original=>({...await original<typeof import("@/lib/api/workbench-stores")>(),listWorkbenchStores:state.stores}));
+vi.mock("@/lib/api/workbench-stores",async original=>({...await original<typeof import("@/lib/api/workbench-stores")>(),listWorkbenchStores:state.stores,getWorkbenchStore:state.storeById}));
 const prep="11111111-1111-4111-8111-111111111111",store="22222222-2222-4222-8222-222222222222",source="33333333-3333-4333-8333-333333333333";
 const mediaTrialTarget={sourceId:source,storeId:store,product:"10427342880930"};
 beforeEach(()=>{
@@ -26,6 +26,7 @@ beforeEach(()=>{
  state.preparations.mockReset().mockResolvedValue({items:[{id:prep,name:"完整批次",count:205,createdAt:"2026-10-08T00:00:00Z"}],total:1});
  state.preparation.mockReset().mockResolvedValue({id:prep,sourceBatchId:prep,sourceRevision:1,name:"完整批次",count:205,revision:1,createdAt:"2026-10-08T00:00:00Z"});
  state.sources.mockReset().mockResolvedValue({items:[],total:205,nextCursor:source});state.history.mockReset().mockResolvedValue({items:[],total:0});state.write.mockReset().mockResolvedValue({operation:{id:source,input:{preparationId:prep,expectedRevision:1,storeId:store,action:"adapt"},count:205,completed:0,status:"pending",execution:"started",createdAt:"2026-10-08T00:00:00Z"},replayed:false});
+ state.storeById.mockReset().mockRejectedValue(new Error('unavailable'));
  state.stores.mockReset().mockResolvedValue({items:[{id:store,name:"美国试用店铺",platform:"shein",recordStatus:"active",connectionStatus:"connected",serviceStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
 });afterEach(cleanup);
 it("previews the fixed draft with the existing media panel and no listing or store lists", async () => {
@@ -87,6 +88,148 @@ it.each([["missing","待补全"],["uploaded","已上传"]] as const)("keeps plat
   ...(stage==="missing"?{mode:"platform"}:{}),
  });
 });
+it("lets the user switch to a readable batch after leaving a denied batch",async()=>{
+ const other=crypto.randomUUID();
+ state.preparations.mockResolvedValue({items:[{id:other,name:"可用批次",count:1,createdAt:"2026-10-08T00:00:00Z"}],total:1});
+ state.stages.mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await screen.findByText("当前权限不足。");
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeDisabled();
+ await userEvent.click(screen.getByRole("button",{name:"商品列表"}));
+ await userEvent.click(screen.getByRole("button",{name:"更换批次"}));
+ const pick=await screen.findByRole("button",{name:"选择商品"});
+ expect(pick).toBeEnabled();
+ state.preparation.mockResolvedValue({id:other,name:"可用批次",count:1,revision:1});
+ await userEvent.click(pick);
+ await userEvent.click(await screen.findByRole("button",{name:"选择批次"}));
+ await waitFor(()=>expect(state.stages.mock.calls.at(-1)?.[1]).toBe(other));
+ expect(screen.queryByText("当前权限不足。")).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it.each(["source","stage"])("drops a revoked %s choice even when the batch finishes loading later",async route=>{
+ const row={id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version:"1"}};
+ state.sources.mockResolvedValue({items:[{id:source}],total:1});
+ state.detail.mockResolvedValue({source:row,product:{title:"原权限商品"},images:[]});
+ state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting",summary:{title:"原权限商品",source:row}}],total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue({sourceId:source,storeId:store});
+ render(<ListingPage initialPreparation={prep} initialStore={route==="stage"?store:undefined}/>);
+ await userEvent.click(await screen.findByLabelText("选择 原权限商品"));
+ let finish!:()=>void;
+ state.preparation.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({id:prep,name:"重新读取的批次",count:1,revision:1})}));
+ (route==="stage"?state.stages:state.detail).mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ await act(async()=>finish());
+ expect(screen.queryByText(/原权限商品/)).toBeNull();
+ expect(screen.getByText("当前权限不足。")).toBeVisible();
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ expect(await screen.findByLabelText("选择 原权限商品")).not.toBeChecked();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it.each(["same","changed","missing"])("rechecks the original selection when the first store is chosen (%s)",async scenario=>{
+ const detail = (version:string)=>({source:{id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version}},product:{title:"选中的商品"},images:[]});
+ state.sources.mockResolvedValue({items:[{id:source}],total:1});
+ state.stages.mockResolvedValue({items:scenario==="missing"?[]:[{sourceId:source,stage:"waiting"}],total:scenario==="missing"?0:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.detail.mockResolvedValueOnce(detail("1")).mockResolvedValue(detail(scenario==="changed"?"2":"1"));
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue({sourceId:source,storeId:store});
+ render(<ListingPage initialPreparation={prep}/>);
+ await userEvent.click(await screen.findByLabelText("选择 选中的商品"));
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),store);
+ await waitFor(()=>expect(state.stages).toHaveBeenCalled());
+ if(scenario==="same"){
+   expect(await screen.findByLabelText("选择 选中的商品")).toBeChecked();
+   expect(screen.getByText("已应用当前店铺的标准适配规则")).toBeVisible();
+   await userEvent.click(screen.getByRole("button",{name:"查看规则"}));
+   expect(screen.getByRole("dialog",{name:"标准适配规则"})).toBeVisible();
+   await userEvent.keyboard("{Escape}");
+   expect(state.write).not.toHaveBeenCalled();
+   await userEvent.click(screen.getByRole("button",{name:"预览所选 1 件"}));
+   await waitFor(()=>expect(state.write).toHaveBeenCalledOnce());
+   expect(state.write.mock.calls[0][0]).toMatchObject({route:"create-upload-plan",command:{sourceIds:[source],storeId:store,rule:"standard",expectedRevision:1}});
+ }else{
+   expect(await screen.findByText(/本页无法核对.*选中的商品/)).toBeVisible();
+   expect(screen.queryByRole("button",{name:"预览所选 1 件"})).toBeNull();
+   expect(state.write).not.toHaveBeenCalled();
+ }
+});
+
+it.each(["selected","linked"])("keeps a %s store outside the current directory page for preview",async scenario=>{
+ const other={id:crypto.randomUUID(),name:"其他店铺",platform:"temu",recordStatus:"active"};
+ const original={id:store,name:"原目标",platform:"shein",recordStatus:"active"};
+ state.stores.mockImplementation(async({page})=>({items:[page===1&&scenario==="selected"?original:other],pagination:{page,pageSize:100,total:101}}));
+ state.storeById.mockResolvedValue(original);
+ state.stages.mockResolvedValue({items:[],total:0,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ render(<ListingPage initialPreparation={prep} initialStore={scenario==="linked"?store:undefined} initialStage="waiting"/>);
+ if(scenario==="selected"){
+  await screen.findByRole("option",{name:/原目标/});
+  await userEvent.selectOptions(screen.getByLabelText("目标店铺"),store);
+  await userEvent.click(screen.getByRole("button",{name:"下一页"}));
+ }else{
+  await waitFor(()=>expect(state.storeById).toHaveBeenCalledWith(store,"org-a"));
+ }
+ await screen.findByRole("option",{name:/其他店铺/});
+ await waitFor(()=>expect(screen.getByLabelText("目标店铺")).toHaveValue(store));
+ expect(screen.getByLabelText("当前目标平台")).toHaveTextContent("SHEIN");
+ expect(state.storeById).toHaveBeenCalledTimes(scenario==="selected"?0:1);
+ await userEvent.click(screen.getByRole("button",{name:"预览整批上传"}));
+ await waitFor(()=>expect(state.write).toHaveBeenCalledOnce());
+ expect(state.write.mock.calls[0][0].command.storeId).toBe(store);
+});
+it.each(["directory","target"])("retries the failed %s read on refresh without changing the linked target",async failure=>{
+ const target={id:store,name:"恢复目标",platform:"shein",recordStatus:"active"};
+ const page={items:failure==="directory"?[target]:[],pagination:{page:1,pageSize:100,total:101}};
+ state.stores.mockResolvedValue(page);
+ if(failure==="directory")state.stores.mockRejectedValueOnce(new Error("unavailable"));
+ else state.storeById.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(target);
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await screen.findByText(/无法核对目标店铺/);
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeDisabled();
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ await screen.findByRole("option",{name:/恢复目标/});
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(store);
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeEnabled();
+ expect(screen.queryByText(/无法核对目标店铺/)).toBeNull();
+ expect(state.stores).toHaveBeenCalledTimes(2);
+ expect(state.storeById).toHaveBeenCalledTimes(failure==="directory"?0:2);
+ expect(state.write).not.toHaveBeenCalled();
+});
+it("ignores an off-page target read that completes after switching stores",async()=>{
+ const next=crypto.randomUUID();
+ state.stores.mockResolvedValue({items:[{id:next,name:"新目标",platform:"temu",recordStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
+ let finish!:()=>void;
+ state.storeById.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({id:store,name:"旧目标",platform:"shopify",recordStatus:"active"})}));
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await waitFor(()=>expect(state.storeById).toHaveBeenCalledOnce());
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),next);
+ await act(async()=>finish());
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(next);
+ expect(screen.getByLabelText("当前目标平台")).toHaveTextContent("TEMU");
+ expect(screen.queryByRole("option",{name:/旧目标/})).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it.each(["disabled","different","excluded","denied"])("does not preview an unavailable linked store (%s)",async scenario=>{
+ const other=crypto.randomUUID();
+ state.stores.mockResolvedValue({items:[],pagination:{page:1,pageSize:100,total:0}});
+ if(scenario!=="denied")state.storeById.mockResolvedValue({id:scenario==="different"?other:store,name:"不可用目标",platform:scenario==="excluded"?"googlemerchant":"shein",recordStatus:scenario==="disabled"?"disabled":"active"});
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ expect(await screen.findByText(/无法核对目标店铺/)).toBeVisible();
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeDisabled();
+ expect(screen.queryByText(/不可用目标/)).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
+it("requires a fresh choice when switching from one selected store to another",async()=>{
+ const other="44444444-4444-4444-8444-444444444444";
+ state.stores.mockResolvedValue({items:[store,other].map(id=>({id,name:id,platform:"shein",recordStatus:"active"})),pagination:{page:1,pageSize:100,total:2}});
+ state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting"}],total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ state.detail.mockResolvedValue({source:{id:source,source:{kind:"own",productKey:"product",version:"1"}},product:{title:"原店商品"},images:[]});
+ state.target.mockResolvedValue(undefined);state.publication.mockResolvedValue(undefined);
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await userEvent.click(await screen.findByLabelText("选择 原店商品"));
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),other);
+ expect(await screen.findByLabelText("选择 原店商品")).not.toBeChecked();
+ expect(screen.getByText(/目标店铺已更换/)).toBeInTheDocument();
+ expect(state.write).not.toHaveBeenCalled();
+});
+
 it("opens existing unbound drafts from the listing tabs before a store is selected",async()=>{
  render(<ListingPage initialPreparation={prep} initialStage="waiting" completionAvailable/>);
  await screen.findByText("完整批次 205 件");
@@ -381,7 +524,7 @@ it("retains confirmed UNKNOWN readback across progress refresh while other items
 
 it("shows four configuration steps before a batch is selected",async()=>{
  render(<ListingPage initialStage="waiting"/>);
- for(const name of ["1. 选择商品","2. 选择目标店铺","3. 配置规则与智能体","4. 确认提交"]){
+ for(const name of ["1. 选择商品","2. 选择目标店铺","3. 适配规则与智能体","4. 确认提交"]){
   expect(screen.getByRole("heading",{name})).toBeInTheDocument();
  }
  expect(screen.getByRole("button",{name:"选择商品"})).toBeEnabled();
@@ -398,7 +541,7 @@ it("shows four configuration steps in product/store/rules/confirmation order",as
  await screen.findByText("完整批次");
  const titles=screen.getAllByRole("heading",{level:2}).map(v=>v.textContent);
  expect(titles).toContain("2. 选择目标店铺");
- expect(titles).toContain("3. 配置规则与智能体");
+ expect(titles).toContain("3. 适配规则与智能体");
  expect(titles).toContain("4. 确认提交");
  expect(screen.queryByRole("tab",{name:/已适配/})).not.toBeInTheDocument();
 });

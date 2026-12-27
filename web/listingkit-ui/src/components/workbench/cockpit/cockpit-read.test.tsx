@@ -31,6 +31,36 @@ beforeEach(()=>{
  HTMLDialogElement.prototype.showModal = function () { this.open = true; this.querySelector("button")?.focus(); };
  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
+it("keeps selected stores across name searches, allows removal, and rechecks both stores for comparison",async()=>{
+ const second={...caps.stores[0],id:"123e4567-e89b-42d3-a456-426614174001",name:"第二店"};
+ const requests:URLSearchParams[]=[];
+ context.permissions=["workbench.cockpit.stores.read"];
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>{
+   if(url.endsWith("capabilities"))return Response.json({...caps,stores:[caps.stores[0],second]});
+   const params=new URL(url,"https://app.test").searchParams;
+   requests.push(params);
+   const stores=params.get("search")?[second]:[caps.stores[0],second];
+   return Response.json({...matrix,rows:stores.map(store=>({...matrix.rows[0],store}))});
+ }));
+ render(<QueryClientProvider client={client()}><CockpitPage mode="stores"/></QueryClientProvider>);
+ fireEvent.click(await screen.findByLabelText("选择真实店铺"));
+ fireEvent.change(screen.getByLabelText("搜索店铺"),{target:{value:"第二"}});
+ await waitFor(()=>expect(screen.queryByLabelText("选择真实店铺")).toBeNull());
+ fireEvent.click(await screen.findByLabelText("选择第二店"));
+ const compare = screen.getByRole("button",{name:"开始对比"});
+ expect(compare).toBeEnabled();
+ expect(requests.at(-1)?.getAll("storeId")).toEqual([]);
+ fireEvent.click(compare);
+ await screen.findByText("已选店铺同周期比较");
+ expect(requests.at(-1)?.getAll("storeId")).toEqual([id,second.id]);
+ expect(requests.at(-1)?.get("search")).toBe("");
+ fireEvent.click(screen.getByRole("button",{name:"移除真实店铺"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"开始对比"})).toBeDisabled());
+ expect(screen.getByLabelText("选择第二店")).toBeChecked();
+ fireEvent.click(screen.getByRole("button",{name:"重置"}));
+ await waitFor(()=>expect(screen.getByLabelText("选择第二店")).not.toBeChecked());
+});
+
 it("preserves every linked store in the matrix and never opens an arbitrary first-store detail",async()=>{
  const other="123e4567-e89b-42d3-a456-426614174001";
  route.search = `storeId=${id}&storeId=${other}&startDate=2026-09-01&endDate=2026-09-30`;
