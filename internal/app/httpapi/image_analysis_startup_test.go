@@ -21,6 +21,12 @@ func TestImageAnalysisAssemblyWithHistoryOnly(t *testing.T) {
 		config: ProductAgentDependencies{AssetDB: db}, snapshots: snapshots,
 		authorizer: authorizer, store: &agentstore.Store{},
 	}
+	t.Run("content only with image configuration", func(t *testing.T) {
+		limited := &productAgentApplication{config: ProductAgentDependencies{ContentOnly: true, ContentImageConfigurationOnly: true}}
+		analysis, err := buildImageAnalysisApplication(limited, nil, &FullImageSetDependencies{AssetDB: db}, nil)
+		require.NoError(t, err)
+		require.Nil(t, analysis)
+	})
 	t.Run("history only", func(t *testing.T) {
 		analysis, err := buildImageAnalysisApplication(parent, nil, &FullImageSetDependencies{AssetDB: db}, nil)
 		require.NoError(t, err)
