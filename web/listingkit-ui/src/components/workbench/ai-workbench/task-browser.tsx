@@ -51,8 +51,8 @@ function recordStatus(row: Row) {
   return row.available ? row.label ?? taskState[row.state ?? ""] ?? "状态未知" : "状态暂不可用";
 }
 
-export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
-  scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
+export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, productReviewAvailable, titleReportAvailable, sheinRecordsAvailable, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
+  scope: AIScope; authorizationKey: string; mode: TaskMode; tasksAvailable: boolean; productReviewAvailable: boolean; titleReportAvailable?:boolean; sheinRecordsAvailable: boolean; nativeRunsAvailable?:boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
 }) {
   const context = useWorkbenchContext(), client = useQueryClient();
   const [schedulesView,setSchedulesView]=useState(false);
@@ -172,7 +172,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     void client.invalidateQueries({queryKey:["ai-task",scope.userId,scope.organizationId,authorizationKey,selection.id]});
     if (reviewRef) void client.invalidateQueries({queryKey:["workbench",JSON.stringify([scope,authorizationKey]),"title-proposal",reviewRef]});
   }
-  const renderReview = (id: string) => <ProposalSession key={id} proposalId={id} organizationId={scope.organizationId} scope={JSON.stringify([scope,authorizationKey])}
+  const renderReview = (id: string) => <ProposalSession key={id} titleReportAvailable={titleReportAvailable && !reviews.data?.items.some(p=>p.proposal_id===id && p.workbench_scoped)} proposalId={id} organizationId={scope.organizationId} scope={JSON.stringify([scope,authorizationKey])}
     userId={scope.userId} roles={context.roles} permissions={context.permissions} onLocked={setReviewLocked} interactionLocked={taskLocked}
     onDenied={error=>{setReviewLocked(false);setAccessError(error);if(!taskLocked)setSelection(undefined);}} onChanged={reviewChanged} />;
   const canChat = tasksAvailable && context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true && context.aiWorkbenchPlanningReadiness === "AVAILABLE";

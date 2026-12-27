@@ -10,8 +10,8 @@ import { filters, type TaskMode } from "./task-presentation";
 import {canDiscoverNativeRuns} from "./native-run-records";
 import type {NativeRunDestinations} from "@/lib/agent-run-destination";
 
-export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable = false, sheinRecordsAvailable = false, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
-  mode?: TaskMode; taskId?: string; productReviewAvailable?: boolean; sheinRecordsAvailable?: boolean; nativeRunsAvailable?: boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
+export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable = false, titleReportAvailable = false, sheinRecordsAvailable = false, nativeRunsAvailable = false, nativeRunDestinations, initialProposalId }: {
+  mode?: TaskMode; taskId?: string; productReviewAvailable?: boolean; titleReportAvailable?:boolean; sheinRecordsAvailable?: boolean; nativeRunsAvailable?: boolean; nativeRunDestinations?:NativeRunDestinations; initialProposalId?: string;
 }) {
   const context = useWorkbenchContext();
   const scope = context.user && context.effectiveOrganization && !context.isLoading && !context.selectionRequired && !context.isSwitching && !context.error && !context.blockingError
@@ -34,6 +34,6 @@ export function BusinessTaskPage({ mode = "all", taskId, productReviewAvailable 
   return <TaskBrowser key={identity + mode} scope={scope} authorizationKey={authorizationKey} mode={mode}
     nativeRunDestinations={nativeRunDestinations}
     nativeRunsAvailable={nativeRunsAvailable && canDiscoverNativeRuns(context.permissions)}
-    tasksAvailable={tasksAvailable} productReviewAvailable={productReviewAvailable} sheinRecordsAvailable={sheinRecordsAvailable}
+    tasksAvailable={tasksAvailable} productReviewAvailable={productReviewAvailable} titleReportAvailable={titleReportAvailable} sheinRecordsAvailable={sheinRecordsAvailable}
     initialProposalId={entry.scope === identity ? entry.id : undefined} />;
 }
