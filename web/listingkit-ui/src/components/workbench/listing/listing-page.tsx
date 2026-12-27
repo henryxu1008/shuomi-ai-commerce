@@ -240,7 +240,12 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    if(live){setRows(values);setStagePage(facts);setTotal(page.total);setNext(page.nextCursor);setPageError(undefined);setError(undefined)}
   }).catch(e=>{if(live){setPageError(codeOf(e));setStagePage(undefined);setNext(undefined);setTotal(0);setRows([]);if(scopeChanged(e))setChoices(new Map())}})
    .finally(()=>{if(live)setLoadedKey(rowsKey)});
-  return()=>{live=false;c.abort();detailRequest.current?.abort()};
+  return()=>{
+   live=false;c.abort();
+   detailRequest.current?.abort();
+   detailRequest.current=null;
+   setReading(undefined);
+  };
  },[scope,preparationId,storeId,after,tab,keyword,sourceKind,planId,amazonStore,rowsKey]);
  useEffect(()=>{if(!preparationId||!storeId||amazonStore)return;const c=new AbortController();let live=true;
   void listSupplyOperations(scope,preparationId,storeId,{after:historyAfter,limit:20},c.signal).then(page=>{if(live){setOperations(page.items);setHistoryNext(page.nextCursor)}}).catch(e=>{if(live)setError(codeOf(e))});return()=>{live=false;c.abort()};
@@ -283,7 +288,12 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
    }else if(expected){
     setRows(items=>items.map(row=>row.summary.source.id===id?{...row,full:undefined,failed:true}:row));
    }else setError(codeOf(e));
-  }finally{if(!request.signal.aborted)setReading(undefined)}
+  }finally{
+   if(detailRequest.current===request){
+    detailRequest.current=null;
+    setReading(undefined);
+   }
+  }
  }
  async function openPlanReview(source:string,operation:string){const selection=selectionRef.current;try{const page=await listSupplyOperationItems(scope,operation,{limit:100});const item=page.items.find(i=>i.sourceId===source);if(!item||item.status!=="review")throw new Error("review");if(selectionRef.current!==selection)return;setReview(item);}catch(e){setError(codeOf(e))}}
  async function control(action:"ensure"|"cancel"){if(!operation||blocked)return;setControlBusy(true);const c=new AbortController();controlRequest.current=c;try{const value=await controlSupplyOperation(scope,operation.id,action,c.signal);if(!c.signal.aborted){setOperation(value);setReload(n=>n+1)}}catch(e){if(!c.signal.aborted)setError(codeOf(e))}finally{if(!c.signal.aborted)setControlBusy(false)}}

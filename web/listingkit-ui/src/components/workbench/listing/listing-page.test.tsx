@@ -190,6 +190,38 @@ it.each([["DEPENDENCY_UNAVAILABLE",503],["OUTCOME_UNKNOWN",409],["NOT_READY",409
  expect(state.write).not.toHaveBeenCalled();
 });
 
+it("reopens a cancelled detail after paging back and ignores the late first response",async()=>{
+ const summary=sourceSummary("第一页商品"),other=crypto.randomUUID();
+ state.stages.mockImplementation(async(_scope,_prep,_store,_stage,{after})=>({
+  items:[{sourceId:after?other:source,stage:"waiting",summary:after?sourceSummary("第二页商品",other):summary}],
+  total:2,batchTotal:2,counts:{all:2,waiting:2,missing:0,ready:0,review:0,uploaded:0},nextCursor:after?undefined:source,
+ }));
+ const finish:Array<()=>void>=[];
+ state.detail.mockImplementation(()=>new Promise(resolve=>finish.push(()=>resolve({source:summary.source,product:{title:summary.title},images:[]}))));
+ state.target.mockResolvedValue(undefined);
+ state.publication.mockResolvedValue({sourceId:source,storeId:store});
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ const detailButton=()=>screen.getByRole("button",{name:"查看资料与结果"});
+ await screen.findByText("第一页商品");
+ await userEvent.click(detailButton());
+ expect(detailButton()).toBeDisabled();
+ await userEvent.click(screen.getByRole("button",{name:"下一页"}));
+ await screen.findByText("第二页商品");
+ expect(state.detail.mock.calls[0][2].aborted).toBe(true);
+ await userEvent.click(screen.getByRole("button",{name:"回到首页"}));
+ await screen.findByText("第一页商品");
+ expect(detailButton()).toBeEnabled();
+ expect(screen.getByRole("button",{name:"查看 / 补全"})).toBeEnabled();
+ await userEvent.click(detailButton());
+ await act(async()=>finish[0]());
+ expect(detailButton()).toBeDisabled();
+ expect(screen.getByText(/正在核对商品资料/)).toBeVisible();
+ await act(async()=>finish[1]());
+ expect(await screen.findByText(/未查到已保存的平台资料或发布回执/)).toBeVisible();
+ expect(state.detail).toHaveBeenCalledTimes(2);
+ expect(state.write).not.toHaveBeenCalled();
+});
+
 it("distinguishes a verified empty result from a failed read",async()=>{
  const summary=sourceSummary("无回执商品");
  state.stages.mockResolvedValue({items:[{sourceId:source,stage:"waiting",summary}],total:1,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
