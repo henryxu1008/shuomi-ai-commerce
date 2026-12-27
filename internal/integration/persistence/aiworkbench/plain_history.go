@@ -30,20 +30,23 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 
 // VerifiedPlainReply reads one committed turn for the original Chat owner.
 // A completed agent run alone does not prove that CompletePlan succeeded.
-func (s *Store) VerifiedPlainReply(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (aiworkbench.PlanningCommand, string, string, PlainHint, error) {
+func (s *Store) VerifiedPlainReply(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (aiworkbench.PlanningCommand, string, aiworkbench.PlanTerminal, error) {
 	var pair plainPair
 	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.user_message_id=?", user).Take(&pair).Error; err == nil {
 		cmd, hint, err := pair.verified()
 		if err == nil && cmd.UserMessageID == user && cmd.AssistantMessageID != "" && cmd.CommittedAt != nil && !cmd.CommittedAt.IsZero() {
-			if pair.ReplyText == aiworkbench.CommerceLongReplyContent {
-				if _, _, ok := pair.commerceReference(cmd.AssistantMessageID, aiworkbench.CommerceLongReplyContent); !ok {
-					return aiworkbench.PlanningCommand{}, "", "", PlainHint{}, aiworkbench.ErrUnavailable
-				}
+			// A literal short reply may have the same text as a reference.
+			// Recover the reference bit from the original verified digest.
+			terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: pair.ReplyText, ListingSuggested: hint.Listing, RevisionHint: hint.Revision}
+			if cmd.TerminalDigest != digest(terminal) {
+				terminal.CommerceGoalRef = true
 			}
-			return cmd, pair.UserText, pair.ReplyText, hint, nil
+			if cmd.TerminalDigest == digest(terminal) {
+				return cmd, pair.UserText, terminal, nil
+			}
 		}
 	}
-	return aiworkbench.PlanningCommand{}, "", "", PlainHint{}, aiworkbench.ErrUnavailable
+	return aiworkbench.PlanningCommand{}, "", aiworkbench.PlanTerminal{}, aiworkbench.ErrUnavailable
 }
 
 // CommerceGoalOrigin verifies that this exact assistant placeholder was committed

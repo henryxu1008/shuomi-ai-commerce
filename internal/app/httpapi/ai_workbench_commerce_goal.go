@@ -145,7 +145,7 @@ func (a *aiWorkbenchApplication) confirmChatReply(ctx context.Context, f aicapab
 func (a *aiWorkbenchApplication) verifyDeliveredReply(ctx context.Context, run agent.Record, f aicapability.InvocationRecord) error {
 	b := run.State.Request.Binding
 	scope := aiworkbench.Scope{OrganizationID: f.TenantID, ActorID: f.UserID}
-	c, user, reply, hint, err := a.store.VerifiedPlainReply(ctx, scope, b.MessageGoal.ConversationID, b.ContextID, f.MemberID)
+	c, user, delivered, err := a.store.VerifiedPlainReply(ctx, scope, b.MessageGoal.ConversationID, b.ContextID, f.MemberID)
 	if err != nil || c.Scope != scope || c.MemberID != f.MemberID || c.State != aiworkbench.PlanningComplete || c.WorkScope.PlainReply != aiworkbench.PlainReplyVersion {
 		return aiworkbench.ErrUnavailable
 	}
@@ -167,7 +167,7 @@ func (a *aiWorkbenchApplication) verifyDeliveredReply(ctx context.Context, run a
 		return aiworkbench.ErrUnavailable
 	}
 	terminal, err := commercePlainTerminal(p, run, result)
-	if err != nil || terminal.AssistantText != reply || terminal.ListingSuggested != hint.Listing || terminal.RevisionHint != hint.Revision {
+	if err != nil || terminal != delivered {
 		return aiworkbench.ErrUnavailable
 	}
 	return nil
