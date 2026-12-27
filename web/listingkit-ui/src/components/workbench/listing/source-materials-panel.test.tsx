@@ -65,7 +65,7 @@ it("retains the original key and selection across close/reopen and explicitly re
   expect(screen.getByRole("checkbox", { name: "使用来源图 1" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "使用来源图 1" })).toBeDisabled();
   expect(screen.queryByText("图片已确认，资料仍待处理")).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: "核实原确认" }));
+  await userEvent.click(screen.getByRole("button", { name: "按原请求确认图片" }));
   await waitFor(() => expect(state.verify).toHaveBeenCalledOnce());
   expect(state.verify.mock.calls[0][0]).toEqual(original);
   expect(state.write).toHaveBeenCalledOnce();
