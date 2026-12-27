@@ -12,7 +12,7 @@ import (
 )
 
 type stageFactsFixture struct {
-	preparation.StageFactsReader
+	StageFactsReader
 	item preparation.OperationItem
 }
 

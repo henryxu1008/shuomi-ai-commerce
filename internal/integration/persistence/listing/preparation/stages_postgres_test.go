@@ -79,7 +79,7 @@ func TestStagePageReadCostAndCounts(t *testing.T) {
 	selector, err := preparation.NewSourceSelector(service, collections, repo, snapshots)
 	require.NoError(t, err)
 	merchant := storecenter.ProductMerchantBinding{OrganizationID: scope.OrganizationID, StoreID: uuid.NewString(), Platform: storecenter.PlatformShein, Site: "shein-us", StoreVersion: 1, ConnectionRevision: 1, ApplicationRevision: "v1:self_operated", ApplicationID: "app-a", ApplicationType: storecenter.ApplicationSelfOperated, SupplierIdentityHash: collection.Digest("merchant")}
-	app := listingapp.Application{Preparations: service, Sources: selector, Authorization: auth, StageProjection: listingapp.ReviewProjection{Facts: repo}, TargetMerchants: stageMerchantFixture{binding: merchant}}
+	app := listingapp.Application{Preparations: service, Sources: selector, Authorization: auth, StageProjection: listingapp.ReviewProjection{Facts: stageFactsFixture{repo}}, TargetMerchants: stageMerchantFixture{binding: merchant}}
 	actor := authidentity.WithAuthenticatedIdentity(ctx, authidentity.AuthenticatedIdentity{TenantID: scope.OrganizationID, EffectiveOrganizationID: scope.OrganizationID, UserID: scope.ActorID, EffectiveMemberID: scope.MemberID, TokenExpiresAt: time.Now().Add(time.Minute)})
 	for _, size := range []int{20, 200, 1000} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -410,4 +410,21 @@ func testStageReviewPages(t *testing.T, ctx context.Context, db *gorm.DB, scope 
 	checkClosed()
 	// An unselected source never forces an unrelated review read.
 	require.EqualValues(t, 3, read("all", "", 20, plan).Total)
+}
+
+// Bind Product Review to the exact read-only transaction that owns the
+// cursor. No connection or transaction is exposed to the domain layer.
+type stageFactsFixture struct{ *Repository }
+
+func (s stageFactsFixture) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, visit listingapp.StageReviewVisitor) (preparation.StageWindow, error) {
+	return s.Repository.ReadStageWindow(ctx, scope, q, func(tx *gorm.DB, batch []preparation.SourceStageFacts, refs []string) error {
+		if visit == nil {
+			return preparation.ErrUnavailable
+		}
+		records, err := reviewstore.ReadOwnedBatch(ctx, tx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, refs)
+		if err != nil {
+			return preparation.ErrUnavailable
+		}
+		return visit(batch, records)
+	})
 }

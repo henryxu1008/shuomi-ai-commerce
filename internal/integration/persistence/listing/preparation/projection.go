@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	reviewstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/review"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"strings"
 	"unicode"
 
@@ -144,7 +142,7 @@ func (r *Repository) stageFacts(ctx context.Context, scope preparation.Scope, q 
 // Counts, cursor membership and page candidates share a single statement.
 // A rejected proposal falls back to the underlying stage, so defer those
 // candidates to Product Review rather than trusting an operation's status.
-func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, visit preparation.StageReviewVisitor) (preparation.StageWindow, error) {
+func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scope, q preparation.StageQuery, visit func(*gorm.DB, []preparation.SourceStageFacts, []string) error) (preparation.StageWindow, error) {
 	var out preparation.StageWindow
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		facts, err := (&Repository{db: tx}).stageFacts(ctx, scope, q)
@@ -212,11 +210,7 @@ func (r *Repository) ReadStageWindow(ctx context.Context, scope preparation.Scop
 			if visit == nil || int64(len(batch)) > deferred {
 				return preparation.ErrUnavailable
 			}
-			records, err := reviewstore.ReadOwnedBatch(ctx, tx, review.Scope{Org: scope.OrganizationID, Actor: scope.ActorID}, refs)
-			if err != nil {
-				return preparation.ErrUnavailable
-			}
-			if err = visit(batch, records); err != nil {
+			if err = visit(tx, batch, refs); err != nil {
 				return err
 			}
 			deferred -= int64(len(batch))

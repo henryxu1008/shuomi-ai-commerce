@@ -16,8 +16,17 @@ import (
 type StageReviewReader interface {
 	Read(context.Context, review.Scope, string) (review.Record, error)
 }
+
+// The application joins the two owner ports. Persistence only supplies
+// a bounded cursor and the composition root binds the same read snapshot.
+type StageReviewVisitor func([]preparation.SourceStageFacts, map[string]review.Record) error
+type StageFactsReader interface {
+	ReadStageWindow(context.Context, preparation.Scope, preparation.StageQuery, StageReviewVisitor) (preparation.StageWindow, error)
+	LatestOptimization(context.Context, preparation.Scope, string, string) (preparation.OperationItem, error)
+}
+
 type ReviewProjection struct {
-	Facts   preparation.StageFactsReader
+	Facts   StageFactsReader
 	Reviews StageReviewReader
 }
 

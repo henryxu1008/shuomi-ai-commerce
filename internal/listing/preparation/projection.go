@@ -1,11 +1,9 @@
 package preparation
 
 import (
-	"context"
 	"slices"
 
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 )
 
 // StageQuery fixes the original source selection before counting. The listing
@@ -64,13 +62,4 @@ type SourceStageFacts struct {
 	PublishedRecordID       string
 	OptimizationOperationID string
 	Optimization            OperationItem
-}
-
-// The visitor receives one bounded batch of original items and their
-// owner-validated proposals from the same read-only snapshot.
-type StageReviewVisitor func([]SourceStageFacts, map[string]review.Record) error
-
-type StageFactsReader interface {
-	ReadStageWindow(context.Context, Scope, StageQuery, StageReviewVisitor) (StageWindow, error)
-	LatestOptimization(context.Context, Scope, string, string) (OperationItem, error)
 }

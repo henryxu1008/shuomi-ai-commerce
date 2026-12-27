@@ -286,7 +286,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 		require.NoError(t, err)
 		app := listingapp.Application{
 			Sources:      selector,
-			Preparations: service, Authorization: authority, StageProjection: listingapp.ReviewProjection{Facts: repository},
+			Preparations: service, Authorization: authority, StageProjection: listingapp.ReviewProjection{Facts: stageFactsFixture{repository}},
 			TargetMerchants: stageMerchantFixture{binding: binding},
 		}
 		page, err := app.Stages(actor, receipt.Preparation.ID, replacement, "uploaded", collection.Query{Limit: 20}, "")
