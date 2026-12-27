@@ -571,6 +571,31 @@ it("shows the requested review list without requiring the publishing configurati
  expect(screen.getByRole("link",{name:/^待审核/})).toHaveAttribute("aria-current","page");expect(screen.queryByText("发布配置流程")).not.toBeInTheDocument();
 });
 
+it.each(["missing","review","uploaded"] as const)("waits for a target store before counting %s and discards the result on deselection",async stage=>{
+ state.preparation.mockResolvedValue({id:prep,name:"完整批次",count:1});
+ state.sources.mockResolvedValue({items:[],total:1});
+ state.stages.mockResolvedValue({items:[],total:0,batchTotal:1,counts:{all:1,waiting:1,missing:0,ready:0,review:0,uploaded:0}});
+ render(<ListingPage initialPreparation={prep} initialStage={stage}/>);
+ const prompt="请选择目标店铺后查看此阶段的商品。";
+ const empty="完整批次中没有符合此阶段及搜索条件的商品。";
+ await screen.findByText("完整批次 1 件");
+ expect(screen.getByText(prompt)).toBeVisible();
+ expect(screen.queryByText(/筛选结果/)).toBeNull();
+ expect(screen.queryByText(empty)).toBeNull();
+ expect(state.sources).not.toHaveBeenCalled();
+ expect(state.stages).not.toHaveBeenCalled();
+ await screen.findByRole("option",{name:/美国试用店铺/});
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),store);
+ expect(await screen.findByText(empty)).toBeVisible();
+ expect(screen.getByText("完整批次 1 件，筛选结果 0 件。")).toBeVisible();
+ expect(state.stages.mock.calls[0].slice(1,4)).toEqual([prep,store,stage]);
+ await userEvent.selectOptions(screen.getByLabelText("目标店铺"),"");
+ expect(screen.getByText(prompt)).toBeVisible();
+ expect(screen.queryByText(/筛选结果/)).toBeNull();
+ expect(screen.queryByText(empty)).toBeNull();
+ expect(state.sources).not.toHaveBeenCalled();
+});
+
 it("shows the current stage and returns to the same batch and store", async () => {
  render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="review" />);
  await screen.findByText("完整批次");
