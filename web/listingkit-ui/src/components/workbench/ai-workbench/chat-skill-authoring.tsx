@@ -17,7 +17,7 @@ import { AccountDialog } from "../account/account-dialog";
 import styles from "./chat-skill-authoring.module.css";
 import type {SkillCategory} from "../skills/skill-library-page";
 import type {SkillVersion} from "@/lib/contracts/skill";
-import {ChatLibrarySkillOptions} from "./chat-library-skill";
+import {ChatLibrarySkillOptions,matchesSkill} from "./chat-library-skill";
 
 function useCatalog(scope: AIScope, authorizationKey: string, enabled: boolean) {
   return useQuery({
@@ -62,20 +62,29 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
   const selectingSkills=open&&!resources?.skillConflict&&(!resources||tab==="skills");
   const title=resources?"资源与能力":"选择技能";
   const [category,setCategory]=useState<"all"|SkillCategory>("all");
+  const [query,setQuery]=useState("");
+  const search=query.trim().toLocaleLowerCase();
+  const mine=category==="all"||category==="mine";
   const official=category==="all"||category==="official";
   const catalog = useCatalog(scope, authorizationKey, selectingSkills && Boolean(onSelect));
   const trigger = useRef<HTMLButtonElement>(null);
   const skill = catalog.isSuccess ? catalog.data.skill : null;
+  const textReady=catalog.isSuccess&&!catalog.isFetching&&catalog.data.textReady;
   const personal = useInfiniteQuery({
     queryKey: ["chat-personal-text-skills", scope.userId, scope.organizationId, authorizationKey],
-    enabled: selectingSkills && Boolean(onUseTextSkill && catalog.data?.textReady),
+    enabled: selectingSkills && mine && Boolean(onUseTextSkill && textReady),
     initialPageParam: "",
     queryFn: ({ pageParam, signal }) => skillRequest(scope, "personal?limit=50" + (pageParam ? "&cursor=" + encodeURIComponent(pageParam) : ""), skillPageSchema, {signal}),
     getNextPageParam: page => page.nextCursor || undefined,
     retry: false,
   });
+  const textSkills=personal.isSuccess&&!personal.isRefetching?
+    personal.data.pages.flatMap(page=>page.items).filter(({canUse,version:v})=>
+      canUse&&v.visibility==="PRIVATE"&&v.state==="ENABLED"&&v.skill.owner.kind==="USER"&&v.skill.owner.id===scope.userId&&
+      v.package.target==="chat-text"&&matchesSkill(v,search)):[];
+
   return <>
-    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
+    <Button ref={trigger} variant="outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={open} onClick={() => {setTab("data");setQuery("");setOpen(true)}}><Layers3 aria-hidden/>{title}</Button>
     {open ? <AccountDialog title={title} drawer className={styles.skillDrawer} onClose={() => {if(!resources?.checking)setOpen(false)}} returnFocusRef={trigger}>
       <div className={styles.drawerContent}>
         {resources&&<div role="group" aria-label="资源分类" className="flex flex-wrap gap-2">
@@ -100,18 +109,30 @@ export function ChatSkillDrawer({ resources,scope, authorizationKey, disabled, o
             <ChevronRight size={16} aria-hidden="true" />
           </Button>{!catalog.data?.ready && <p role="status">当前企业的技能创作模型尚未就绪。</p>}</>
           : <p>当前没有可用的创作技能。</p>}</>}
-        {(category==="all"||category==="mine") && onUseTextSkill && catalog.data?.textReady && <section aria-label="我的文字技能">
+        {(onSelectLibrary||onUseTextSkill)&&<>
+          <label className={styles.field}>查找已有技能<Input value={query} type="search" maxLength={100} onChange={e=>setQuery(e.target.value)} placeholder="按技能名称或用途查找"/></label>
+          <p className={styles.drawerIntro}>只显示当前可用的版本。商品技能还需获得企业使用许可。</p>
+        </>}
+        {mine&&!onUseTextSkill&&onSelectLibrary&&<p className={styles.drawerIntro}>
+          个人文字技能请在未关联商品、店铺或项目的普通会话中选择。
+          <Button asChild variant="link"><Link prefetch={false} href="/workbench/ai/chat/recent">前往最近会话</Link></Button>
+        </p>}
+        {mine && onUseTextSkill && textReady && <section aria-label="我的文字技能">
           <h3>我的文字技能</h3>
-          {personal.isPending ? <p role="status">正在读取我的技能…</p> : null}
+          {personal.isPending||personal.isRefetching ? <p role="status">正在读取我的技能…</p> : null}
           {personal.isError ? <Button variant="outline" onClick={() => void personal.refetch()}>重新读取我的技能</Button> : null}
-          {personal.isSuccess && !personal.hasNextPage && !personal.data.pages.some(page => page.items.some(item => item.canUse && item.version.visibility === "PRIVATE" && item.version.package.target === "chat-text")) && <p>还没有可以选用的文字技能。</p>}
-          {personal.data?.pages.flatMap(page => page.items).filter(item => item.canUse && item.version.visibility === "PRIVATE" && item.version.package.target === "chat-text").map(({version}) => {
+          {personal.isSuccess&&!personal.isRefetching&&!textSkills.length&&
+            <p>{search?"已加载的文字技能中没有匹配项。":personal.hasNextPage?"本页暂无可用的文字技能。":"还没有可以选用的文字技能。"}</p>}
+          {textSkills.map(({version}) => {
             const name = version.package.displayName || version.package.name;
             return <Button className={styles.skillChoice} variant="outline" key={version.skill.id} onClick={() => {onUseTextSkill({id:version.skill.id, version:version.version, digest:version.package.digest, name}); setOpen(false);}}>{name}</Button>;
           })}
-          {personal.hasNextPage && <Button variant="outline" disabled={personal.isFetchingNextPage} onClick={() => void personal.fetchNextPage()}>加载更多技能</Button>}
+          {personal.isSuccess&&personal.hasNextPage&&<>
+            <p className={styles.drawerIntro}>仅搜索已加载的文字技能，可继续加载。</p>
+            <Button variant="outline" disabled={personal.isFetching} onClick={() => void personal.fetchNextPage()}>加载更多技能</Button>
+          </>}
         </section>}
-        {onSelectLibrary && <ChatLibrarySkillOptions category={category} scope={scope} authorizationKey={authorizationKey} onSelect={v=>{onSelectLibrary(v);setOpen(false);}}/>}
+        {onSelectLibrary && <ChatLibrarySkillOptions category={category} search={search} scope={scope} authorizationKey={authorizationKey} onSelect={v=>{onSelectLibrary(v);setOpen(false);}}/>}
         <div className={styles.drawerFooter}>
           {onResume && <Button variant="outline" onClick={() => { onResume(); setOpen(false); }}>查看本会话的标题技能草稿</Button>}
           {onResumeText && <Button variant="outline" onClick={() => {onResumeText(); setOpen(false);}}>查看本会话的文字技能草稿</Button>}
@@ -133,6 +154,16 @@ function authoringError(error:unknown){
  return "本次操作暂未确认，请核实原请求。";
 }
 export type ChatSkillRevision={skill:{version:1|2;digest:string};revision:{root:string;baseRevision:string;snapshot:AITitleSkillDraft}};
+
+// A history item already has a generation. A missing lookup can never stand
+// in for that item, nor does history hold a request that can be started.
+async function checkExistingGeneration(scope:AIScope,conversation:string,job:AISkillAuthoringJob,signal:AbortSignal){
+ const key=job.generationKey??job.key;
+ const result=await requestAIWorkbench({route:"skill-authoring-recover-generation",method:"POST",scope,
+  path:`chat/conversations/${conversation}/skill-authoring/${key}/recover-generation`,signal});
+ if("missing" in result||(result.generationKey??result.key)!==key)throw new AIWorkbenchError("NOT_FOUND");
+ return result;
+}
 
 export function TitleSkillDraftFields({draft,disabled,editable,onChange}:{draft:AITitleSkillDraft;disabled?:boolean;editable:boolean;onChange:(draft:AITitleSkillDraft)=>void}){
  return <>
@@ -164,8 +195,7 @@ export function ChatSkillTurn({scope,authorizationKey,conversation,turnKey,readO
    }else if(!readOnly&&job&&(job.state==="UNKNOWN"||job.state==="READY"&&job.billing!=="pending")){
     // The original draft owner can reconcile a late settlement without
     // binding a child or dispatching a model. Never replay the composer here.
-    await requestAIWorkbench({route:"skill-authoring-recover-generation",method:"POST",scope,
-     path:`chat/conversations/${conversation}/skill-authoring/${job.generationKey??job.key}/recover-generation`,signal:controller.signal});
+    await checkExistingGeneration(scope,conversation,job,controller.signal);
    }
    if(!controller.signal.aborted)await result.refetch();
   }
@@ -294,7 +324,7 @@ export function ChatSkillAuthoring({scope,authorizationKey,conversation,initialJ
    <p role="status">{job.superseded?"这次修改未覆盖当前草稿。":generationStatus[job.state]}</p>
    {job.billing === "usage_only" && <p>{ownedModelUsageNotice}</p>}
    {reviewSave&&draft&&<UnappliedDraft draft={draft} busy={busy} onClear={()=>display(job)}/>}
-   {!readOnly&&(job.state==="READY"||job.state==="UNKNOWN")&&!initialJob?<Button variant="outline" disabled={busy} onClick={()=>void perform(signal=>requestAIWorkbench({route:"skill-authoring-recover-generation",method:"POST",scope,path:path+"/"+(job.generationKey??job.key)+"/recover-generation",signal}))}>核实原生成请求</Button>:null}
+   {!readOnly&&(job.state==="READY"||job.state==="UNKNOWN")&&!initialJob?<Button variant="outline" disabled={busy} onClick={()=>void perform(signal=>checkExistingGeneration(scope,conversation,job,signal))}>核实原生成请求</Button>:null}
    {job.savedSkillId?<p className={styles.savedNotice}>已保存到我的技能。 <Link href={"/workbench/agents/skills/mine?skillId="+job.savedSkillId}>查看我的技能</Link></p>:!readOnly&&(saveCheck||job.savePending)?<Button variant="outline" disabled={busy} onClick={()=>void perform(signal=>requestAIWorkbench({route:"skill-authoring-save-recover",method:"POST",scope,path:path+"/"+job.key+"/recover-save",signal}),"recover-save")}>核实原保存</Button>:draft&&<div className={styles.draftEditor}>
     <TitleSkillDraftFields draft={draft} disabled={busy} editable={editable} onChange={updateDraft}/>
     {stale&&edited?<p role="status">当前草稿已更新，你的人工编辑仍保留。 <Button variant="outline" disabled={busy} onClick={()=>{if(latest)display(latest);}}>使用最新草稿并替换当前编辑</Button></p>:null}
@@ -334,6 +364,7 @@ const generalGenerationStatus = {
 
 function generalAuthoringError(error: unknown) {
   const code = error instanceof AIWorkbenchError ? error.code : "";
+  if (code === "NOT_FOUND") return "暂时无法核实原请求，请检查会话和权限后重试。";
   if (code === "PROPOSAL_STALE") return "原生成请求已失效，请重新发起。";
   if (code === "INVALID_REQUEST") return "请检查填写内容和格式后重试。";
   if (code === "IDEMPOTENCY_CONFLICT") return "草稿已在其他页面更新或保存，请读取原结果。";
@@ -370,7 +401,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   const pointer = "ai-workbench:skill-generation:" + JSON.stringify([scope.userId, scope.organizationId, memberId, conversation]);
   const [requirement, setRequirement] = useState(initialRequirement);
   const [revisionRequest, setRevisionRequest] = useState("");
-  const [canContinue, setCanContinue] = useState(false);
+  const [missing, setMissing] = useState<{request: PendingGeneration; pointer: string; authorizationKey: string}>();
   const [original, setOriginal] = useState<PendingGeneration>();
   const [pointerReady, setPointerReady] = useState(false);
   const [job, setJob] = useState<AISkillAuthoringJob & {confirmedName?: string}>();
@@ -392,17 +423,20 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     let live = true;
     queueMicrotask(() => {
       if (!live) return;
+      setMissing(undefined);
+      setBusy(false);
       try { setOriginal(readGenerationPointer(pointer)); }
       catch { setNotice("当前浏览器无法读取原生成请求。"); }
       setPointerReady(true);
     });
     return () => { live = false; action.current?.abort(); };
-  }, [pointer]);
+  }, [pointer, authorizationKey]);
 
   const pending = useMemo(() => original ?? (job?.state === "READY" ? {key: job.generationKey ?? job.key} : undefined), [original, job]);
   const unapplied = reviewSave ? draft : original?.editsToReview ? original.input?.snapshot : undefined;
   const continuationId = useId();
-  const continuation = canContinue && !unapplied ? original?.input : undefined;
+  const continuation = missing && missing.request === original && missing.pointer === pointer &&
+    missing.authorizationKey === authorizationKey && !unapplied ? original?.input : undefined;
   const originalPurpose = continuation?.skillVersion === generalAuthoringVersion ? "通用文字技能" : "商品标题技能";
   const originalDraft = continuation?.snapshot;
   const recheck = unapplied ? undefined : pending ?? (job?.state === "UNKNOWN" ? {key: job.generationKey ?? job.key} : undefined);
@@ -434,7 +468,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
   function clearGeneration(key: string) {
     try { if (readGenerationPointer(pointer)?.key === key) sessionStorage.removeItem(pointer); } catch { /* original server result remains readable */ }
     setOriginal(current => current?.key === key ? undefined : current);
-    setCanContinue(false);
+    setMissing(undefined);
   }
 
   function displayJob(result: AISkillAuthoringJob, request?: PendingGeneration, confirmedName?: string) {
@@ -499,19 +533,30 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
 
   function generate(request: PendingGeneration, start = false) {
     void perform(async signal => {
-      setCanContinue(false);
+      setMissing(undefined);
+      const unchanged = () => {
+        const retained = readGenerationPointer(pointer);
+        const expected = aiAuthoringStart.safeParse(request.input);
+        return retained?.key === request.key && !retained.editsToReview &&
+          expected.success && JSON.stringify(retained.input) === JSON.stringify(expected.data);
+      };
+      if (request.input && !unchanged()) throw new AIWorkbenchError("IDEMPOTENCY_CONFLICT");
       const endpoint = path + "/" + request.key;
       const result = start && request.input
         ? await requestAIWorkbench({route: "skill-authoring-start", method: "POST", scope, path: endpoint + "/start", signal,
             body: request.input, key: request.key})
         : await requestAIWorkbench({route: "skill-authoring-recover-generation", method: "POST", scope, path: endpoint + "/recover-generation", signal});
-      if (!signal.aborted) {displayJob(result, request); void list.refetch();}
+      if (signal.aborted) return;
+      if ("missing" in result) {
+        if (start || !request.input || result.generationKey !== request.key || !unchanged()) throw new AIWorkbenchError("NOT_FOUND");
+        setMissing({request, pointer, authorizationKey});
+        return;
+      }
+      if ((result.generationKey ?? result.key) !== request.key) throw new AIWorkbenchError("IDEMPOTENCY_CONFLICT");
+      displayJob(result, request);
+      void list.refetch();
     }, error => {
       if (!(error instanceof AIWorkbenchError)) return;
-      if (!start && error.code === "NOT_FOUND" && request.input) {
-        setCanContinue(true);
-        setNotice("暂未查到原生成记录。可以继续原请求。");
-      }
       if (error.code === "PROPOSAL_STALE" || start && error.code === "INVALID_REQUEST") {
         clearGeneration(request.key);
         void catalog.refetch();
@@ -575,6 +620,7 @@ export function GeneralSkillAuthoring({ scope, memberId, authorizationKey, conve
     {recheck && <Button variant="outline" disabled={busy} onClick={() => generate(recheck)}>核实原生成请求</Button>}
     {continuation && original && <>
       <div id={continuationId} className="space-y-2 wrap-anywhere">
+        <p>暂未查到原生成记录。可以继续原请求。</p>
         <p>{originalDraft ? "修改" : "创建"}{originalPurpose} · 官方 v{continuation.skillVersion}</p>
         {originalDraft && <p>将使用原草稿「{originalDraft.displayName || originalDraft.name}」及提交时的编辑{originalDraft.script ? "，包括 Python 代码" : ""}。</p>}
         <p className="whitespace-pre-wrap">{originalDraft ? "原修改要求" : "原需求"}：{continuation.requirement}</p>

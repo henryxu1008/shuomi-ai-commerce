@@ -26,4 +26,3 @@ export const assessmentView=z.strictObject({id:collectionID,candidateRevision:re
 export const assessmentPage=z.strictObject({items:z.array(assessmentView).max(5),nextBefore:revision.optional()});
 export type AssessmentView=z.infer<typeof assessmentView>;
 export type AssessmentRef=z.infer<typeof assessmentRef>;
-export type AssessmentSupplierRef=z.infer<typeof assessmentSupplierRef>;

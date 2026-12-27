@@ -4,7 +4,7 @@ import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
 import { galleryResponses, galleryRole, galleryRoles, type GalleryRoute } from "./chat-gallery";
-import {productContentPurpose} from "./model-route-pricing";
+import {executionModelSchema,productContentPurpose} from "./model-route-pricing";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
@@ -282,7 +282,10 @@ const task = z.object({
  if(subject.kind!==binding.ContextKind||subject.id!==binding.ContextID||subject.catalogVersion!==binding.CatalogVersion||subject.publicationId!==binding.PublicationID||!sameContentSelection(parameters,proof.execution.ContentSelection))context.addIssue({code:"custom",message:"Policy proof must match frozen content intent"});}
 });
 const scopedCreateBody = z.strictObject({ favorite: z.boolean().optional(), scopeSelection:workScopeSelection,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/) });
-export const aiCreateBody = z.union([scopedCreateBody,z.strictObject({favorite:z.boolean().optional()})]);
+const titleCreateBody = z.strictObject({favorite:z.boolean().optional()});
+export const aiCreateBody = z.union([scopedCreateBody,titleCreateBody]);
+const receiptCheck = {receiptOnly:z.literal(true)};
+export const aiCreateRequest = z.union([aiCreateBody,scopedCreateBody.extend(receiptCheck),titleCreateBody.extend(receiptCheck)]);
 export const aiStoreChoice = z.discriminatedUnion("kind",[z.strictObject({kind:z.literal("none")}),z.strictObject({kind:z.literal("store"),storeId:id,scopeConfirmation:z.string().regex(/^[a-f0-9]{64}$/),connectionVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)})]);
 const aiTitleMessageBody = z.strictObject({
   content: z.string().min(1).refine(v => new TextEncoder().encode(v).length <= 8192), operationId: id,
@@ -379,7 +382,7 @@ const schedulePlan=z.object({deleted:z.boolean(),storeName:z.string().optional()
 const validScheduleBudget=(v:{kind?:string;unit:string;perRunUpperBoundMicros:string;totalUpperBoundMicros:string;maxOccurrences:string})=>v.kind==="store.operating-daily-report"?v.unit==="none"&&v.perRunUpperBoundMicros==="0"&&v.totalUpperBoundMicros==="0":v.unit==="ai-micropoint-v1"&&BigInt(v.perRunUpperBoundMicros)>0&&BigInt(v.totalUpperBoundMicros)===BigInt(v.maxOccurrences)*BigInt(v.perRunUpperBoundMicros);
 export type AIScheduledPlan=z.infer<typeof schedulePlan>;
 export type AIScheduleInput=z.infer<typeof aiScheduleInput>;
-const scheduleQuote=z.object({consumedOccurrences:decimal.optional(),storeName:z.string().optional(),confirmation:z.string().regex(/^[a-f0-9]{64}$/),kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string(),rule:aiScheduleRule,...scheduleBudget,nextAt:timestamp,executionMode:z.enum(["default","read_only"]).optional()});
+const scheduleQuote=z.object({modelId:executionModelSchema.shape.modelId.optional(),billingMode:z.literal("platform_points").optional(),consumedOccurrences:decimal.optional(),storeName:z.string().optional(),confirmation:z.string().regex(/^[a-f0-9]{64}$/),kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string(),rule:aiScheduleRule,...scheduleBudget,nextAt:timestamp,executionMode:z.enum(["default","read_only"]).optional()});
 export type AIScheduleQuote=z.infer<typeof scheduleQuote>;
 const scheduledSave=z.object({plan:schedulePlan.refine(validScheduleBudget),planSaved:z.literal(true)});
 
@@ -626,7 +629,7 @@ export const aiResponseSchemas = {
  "skill-authoring-catalog": authoringCatalog,
  "skill-authoring-list": z.strictObject({drafts: z.array(authoringJob).max(8), next:z.string().refine(value => value === "" || isAcquisitionUUID(value))}),
  "skill-authoring-start": authoringJob,
- "skill-authoring-recover-generation": authoringJob,
+ "skill-authoring-recover-generation": z.union([authoringJob,z.strictObject({missing:z.literal(true),generationKey:id})]),
  "skill-authoring-validate": z.strictObject({valid: z.literal(true)}),
  "skill-authoring-save": authoringJob,
  "skill-authoring-save-package": authoringJob,
@@ -636,7 +639,7 @@ export const aiResponseSchemas = {
  "schedule-read":z.object({plan:schedulePlan.refine(validScheduleBudget)}),
  "schedule-history":z.object({occurrences:z.array(z.object({id,scheduledAt:timestamp,planRevision:positiveDecimal,state:z.enum(["CLAIMED","DISPATCHED","SKIPPED","BLOCKED","UNKNOWN","RECONCILED"]),reason:z.string().optional(),businessTaskId:id.optional(),reportId:id.optional()})),next:z.string()}),
  "schedule-receipt":scheduleReceipt,
- "schedule-quote":scheduleQuote.refine(v=>validScheduleBudget(v)&&(v.kind==="store.operating-daily-report"?!!v.report&&!v.selection&&!v.executionMode:!!v.selection&&!!v.executionMode)),"schedule-create":scheduledSave,"schedule-edit":scheduledSave,"schedule-pause":scheduledSave,"schedule-resume":scheduledSave,"schedule-close":scheduledSave,"schedule-delete":scheduledSave,
+ "schedule-quote":scheduleQuote.refine(v=>validScheduleBudget(v)&&(v.kind==="store.operating-daily-report"?!!v.report&&!v.selection&&!v.executionMode&&!v.modelId&&!v.billingMode:!!v.selection&&!!v.executionMode&&!!v.modelId&&!!v.billingMode)),"schedule-create":scheduledSave,"schedule-edit":scheduledSave,"schedule-pause":scheduledSave,"schedule-resume":scheduledSave,"schedule-close":scheduledSave,"schedule-delete":scheduledSave,
  "task-cockpit-metrics": taskMetrics,
  "scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
  "task-scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
@@ -645,7 +648,10 @@ export const aiResponseSchemas = {
    contentFacts:z.strictObject({titlePresent:z.boolean(),descriptionPresent:z.boolean(),sellingPointCount:z.number().int().nonnegative().safe()}).optional(),
  }).refine(read=>read.subject.kind==="own_product" || read.contentFacts===undefined && read.gapWorkState===undefined),
     "conversation-list": z.object({ conversations: z.array(conversation), next: z.string() }),
-    "conversation-create": z.object({ conversation, replay: z.boolean() }),
+    "conversation-create": z.union([
+      z.object({conversation,replay:z.boolean()}),
+      z.strictObject({receiptOnly:z.literal(true),conversation:z.null(),replay:z.literal(false)}),
+    ]),
     "shop-title-receipts": z.strictObject({
       receipts:z.array(shopTitleReceipt).max(6).refine(rows=>new Set(rows.map(row=>row.taskId)).size===rows.length),
     }),

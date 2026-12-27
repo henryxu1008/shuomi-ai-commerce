@@ -3,7 +3,7 @@ import Link from "next/link";
 import {factLabel,savedFactValue} from "@/lib/contracts/product-selection-fact-label";
 export {factLabel,savedFactValue} from "@/lib/contracts/product-selection-fact-label";
 import { analysisStopMessage, canLeaveResumeVerification, canRetryResume, matchesDecisionRequest, ownedDecisionUsage } from "@/lib/contracts/product-selection";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -47,25 +47,29 @@ import { executionModeViewSchema } from "@/lib/contracts/execution-mode";
 import { CollectionPicker } from "../pod/collection-picker";
 import { CollectionProductImage } from "../collections/collection-product-image";
 import productGrid from "../collections/product-grid.module.css";
-import { preparedRunActions } from "./prepared-run";
+import { decisionAccess, decisionAccessDenied, preparedRunActions } from "./prepared-run";
 import { useResourcePending } from "../resources/resource-pending";
 import { configurationError } from "./agent-configuration-hooks";
 import { executionModeLabels } from "./execution-mode-settings";
 import styles from "./agents.module.css";
 
-export function ProductSelectionFlow({
-  scope,
-  entry,
-  nonce,
-  initialItems = [],
-  productLayout,
-}: {
+type ProductSelectionProps = {
   scope: ConfigurationScope;
   entry?: CatalogEntry;
   nonce: number;
   initialItems?: CollectionItem[];
   productLayout?: "grid";
-}) {
+};
+
+export function ProductSelectionFlow(props: ProductSelectionProps) {
+  const access = decisionAccess(props.scope, useWorkbenchContext(), "products");
+  if (!access.canInspect) return <p role="status">请确认当前身份、智能体使用和商品读取权限。</p>;
+  return <ScopedProductSelectionFlow key={access.authority} {...props} {...access}/>;
+}
+
+function ScopedProductSelectionFlow({
+  scope, entry, nonce, initialItems = [], productLayout, authority, canRead,
+}: ProductSelectionProps & {authority: string; canRead: boolean}) {
   const context = useWorkbenchContext();
   const queries = useQueryClient();
   const pending = useResourcePending(
@@ -124,7 +128,7 @@ export function ProductSelectionFlow({
       cacheFailed = true;
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -136,7 +140,7 @@ export function ProductSelectionFlow({
     () => register(() => !flight.current && !pending.command && !pending.error),
     [register, pending.command, pending.error],
   );
-  const keys = ["product-selection", scope.userId, scope.organizationId, context.effectiveMemberId];
+  const keys = ["product-selection", authority];
   const mode = useQuery({
     queryKey: [...keys, "mode", nonce],
     queryFn: ({ signal }) =>
@@ -146,7 +150,7 @@ export function ProductSelectionFlow({
         executionModeViewSchema,
         { signal },
       ),
-    enabled: !!entry && entry.agent.activation !== "NOT_ENABLED",
+    enabled: canRead && !!entry && entry.agent.activation !== "NOT_ENABLED",
   });
   const recent = useQuery({
     queryKey: [...keys, "recent", after, nonce],
@@ -158,7 +162,8 @@ export function ProductSelectionFlow({
         selectionRecentSchema,
         { signal },
       ),
-    enabled: !entry || entry.canReadRuns,
+    enabled: canRead && (!entry || entry.canReadRuns),
+    staleTime: 0, gcTime: 0,
     retry:false,
   });
   // Reopening a tab must reauthorize the member and every original source.
@@ -166,14 +171,14 @@ export function ProductSelectionFlow({
   const restored = useQuery({
     queryKey: [...keys, "receipt", cached?.input.contextId, cached?.input.requestKey],
     queryFn: ({signal}) => readSelectionPreparation(scope,cached!.input.contextId,cached!.input.requestKey,signal),
-    enabled: !!cached,
+    enabled: canRead && !!cached,
     retry:false,
-    staleTime: Infinity,
+    staleTime: 0,
     gcTime:0,
   });
   const waiting = entry && pending.command?.kind === "prepare" ? pending.command : null;
   const decision = entry && pending.command?.kind !== "prepare" ? pending.command : null;
-  const saved = cached && restored.data && !restored.error && !waiting &&
+  const saved = cached && restored.isSuccess && !restored.isFetching && !waiting &&
     matchesSelectionInput(cached.input, restored.data.input) &&
     (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, restored.data)))
     ? {input:cached.input, prepared:restored.data} : undefined;
@@ -188,10 +193,11 @@ export function ProductSelectionFlow({
         throw new MarketAPIError("OUTCOME_UNKNOWN", 502);
       return result;
     },
-    enabled: !!currentPointer,
+    enabled: canRead && !!currentPointer,
     staleTime: 0,
     retry:false,
-    refetchInterval: (q) => (q.state.data?.phase === "running" ? 3000 : false),
+    // A denial stops polling, but reopening the original request can recheck access.
+    refetchInterval: (q) => q.state.data?.phase === "running" && !decisionAccessDenied(q.state.error) ? 3000 : false,
     refetchIntervalInBackground: false,
   });
   const actions = preparedRunActions(saved?.prepared, currentPointer, run);
@@ -207,9 +213,9 @@ export function ProductSelectionFlow({
   const preparedFactsMatch = !!saved && matchesFacts(facts, saved.input.candidates);
   const currentMode = !mode.error && !mode.isFetching ? mode.data : undefined;
   const preparedModeMatch = !!saved && saved.prepared.modeRevision === currentMode?.revision;
-  const canAnalyze = !!entry?.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
+  const canAnalyze = canRead && !!entry?.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
   const canStart = canAnalyze && !restored.isFetching && actions.canStart && preparedFactsMatch && preparedModeMatch;
-  const originalRun = run.data && !run.error && (!decision || matchesDecisionRequest(decision, run.data))
+  const originalRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
     ? run.data : undefined;
   const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
     originalRun.canResume === true && (originalRun.usageStatus === "observed" || originalRun.usageStatus === "not_sent") &&
@@ -221,7 +227,7 @@ export function ProductSelectionFlow({
   const prior = useQuery({
     queryKey: [...keys, "receipt", earlyResume?.contextId, earlyResume?.key],
     queryFn: ({signal}) => readSelectionPreparation(scope, earlyResume!.contextId, earlyResume!.key, signal),
-    enabled: !!earlyResume, retry: false, gcTime: 0,
+    enabled: !!earlyResume, retry: false, staleTime: 0, gcTime: 0,
   });
   const resumeInput = earlyResume && prior.data && !prior.error && !prior.isFetching &&
     matchesDecisionRequest(earlyResume, prior.data) && prior.data.billingMode === "usage_only" &&
@@ -250,7 +256,7 @@ export function ProductSelectionFlow({
       pending.clear(waiting);
       return data;
     },
-    enabled:!!waiting && !busy && !conflictingPreparation,
+    enabled:canRead && !!waiting && !busy && !conflictingPreparation,
     retry:false,
     gcTime:0,
     refetchOnWindowFocus:false,
@@ -337,7 +343,7 @@ export function ProductSelectionFlow({
             result,
           );
           pending.clear(intent);
-          await recent.refetch();
+          if (entry.canReadRuns) await recent.refetch();
         }
       }
     } catch (e) {
@@ -420,6 +426,8 @@ export function ProductSelectionFlow({
     !locked &&
     !saved &&
     selectedFactsMatch && goalCheck.success;
+  if (!canRead && (pending.command || cached || !entry)) return <p role="status">当前身份无法读取选品运行，请重新确认权限。</p>;
+  const showPreparation = saved && (!actions.current || actions.canStart || !!originalRun);
   return (
     <Card className={styles.panel}>
       {entry ? <><h2>选品对比</h2>
@@ -478,10 +486,11 @@ export function ProductSelectionFlow({
       {!textReady && factsReady ? (
         <p>AI 分析需要当前企业的独立模型配置；可以先读取候选事实。</p>
       ) : null}
-      {!entry && saved ? <p>已找回原准备。比较目标为“{saved.input.goalSummary}”。本页仅供查看。</p> : null}
+      {!entry && showPreparation ? <p>已找回原准备。比较目标为“{saved.input.goalSummary}”。本页仅供查看。</p> : null}
       {entry && saved ? (
         <section className="space-y-3 rounded-xl border p-4">
-          <h3>确认本次分析</h3>
+          <h3>{showPreparation ? "确认本次分析" : "本次分析待核实"}</h3>
+          {showPreparation && <>
           <p>{saved.input.goalSummary}</p>
           <p>
             候选 {saved.input.candidates.length} 个 · 准备权限版本 {saved.prepared.modeRevision} · 当前模式{" "}
@@ -494,6 +503,7 @@ export function ProductSelectionFlow({
               {(saved.prepared.maximumCostMicros / 1000000).toFixed(6)}{" "}
               {saved.prepared.currency}</>}</p>
             {saved.prepared.billingMode==="platform_points" && saved.prepared.referencePriceVersion ? <p>参考价版本：{saved.prepared.referencePriceVersion}。估算不代表厂商最终账单。</p> : null}
+          </>}
           </>}
           <p>建议保存在原运行历史，所有模式均只分析，不采购或修改商品。</p>
           {!preparedModeMatch ? <p role="alert">权限模式已变化或待核对，请重新准备；原请求编号和运行保留。</p> : null}
@@ -695,7 +705,7 @@ export function ProductSelectionFlow({
         !(run.error instanceof MarketAPIError && run.error.status === 404) ? (
         <p role="alert">{configurationError(run.error)}</p>
       ) : null}
-      {!entry || entry.canReadRuns ? (
+      {canRead && (!entry || entry.canReadRuns) ? (
         <section className="space-y-2">
           <h3>本人对比历史</h3>
           {recent.error ? (

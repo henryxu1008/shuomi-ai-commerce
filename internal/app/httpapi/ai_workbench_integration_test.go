@@ -316,9 +316,15 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	server := httptest.NewServer(buildCurrentApplicationHTTPServer(routes, deps).Handler)
 	defer server.Close()
 
-	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), `{}`)
+	createKey := uuid.NewString()
+	code, raw, err := acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", createKey, `{"receiptOnly":true}`)
 	require.NoError(t, err)
 	require.Equal(t, 200, code, string(raw))
+	require.JSONEq(t, `{"receiptOnly":true,"conversation":null,"replay":false}`, string(raw))
+	code, raw, err = acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", createKey, `{}`)
+	require.NoError(t, err)
+	require.Equal(t, 200, code, string(raw))
+	require.Contains(t, string(raw), `"replay":false`)
 	var created struct {
 		Conversation struct {
 			ID string `json:"ID"`
@@ -326,6 +332,11 @@ func testAIWorkbenchOwners(t *testing.T, withKnowledge, googleTitle bool) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &created))
 	require.NotEmpty(t, created.Conversation.ID)
+	code, raw, err = acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", createKey, `{"receiptOnly":true}`)
+	require.NoError(t, err)
+	require.Equal(t, 200, code, string(raw))
+	require.Contains(t, string(raw), `"replay":true`)
+	require.Contains(t, string(raw), created.Conversation.ID)
 	code, raw, err = acquisitionHTTPRequest(server, "POST", workbenchChatBase, "admin", "B", uuid.NewString(), `{"favorite":true}`)
 	require.NoError(t, err)
 	require.Equal(t, 200, code, string(raw))

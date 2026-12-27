@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@/components/ui/button";
+import {ExecutionModelSummary} from "../agents/execution-model-summary";
 import {Input} from "@/components/ui/input";
 import {Select} from "@/components/ui/select";
 import {Textarea} from "@/components/ui/textarea";
@@ -17,6 +18,24 @@ import styles from "./schedules.module.css";
 export function schedulePoints(micros:string){const n=BigInt(micros),unit=BigInt(1000000);return `${n/unit}${n%unit?`.${String(n%unit).padStart(6,"0").replace(/0+$/,"")}`:""}`;}
 export function scheduleTime(at:string,zone:string){return new Intl.DateTimeFormat("zh-CN",{timeZone:zone,dateStyle:"medium",timeStyle:"short"}).format(new Date(at));}
 
+// Store the original instant until the input changes, including any sub-minute precision.
+function scheduleField(utc:string,report:boolean){
+ return utc?new Date(utc).toLocaleString("sv-SE",{timeZone:report?"Asia/Shanghai":undefined}).slice(0,16).replace(" ","T"):"";
+}
+function fieldInstant(value:string,report:boolean){
+ if(!value)return "";
+ // Daily reports use the same fixed UTC+8 business day for every browser.
+ const date=new Date(report?`${value}+08:00`:value);
+ return Number.isFinite(date.getTime())?date.toISOString():"";
+}
+function ReportTime({at}:{at:string}){
+ const local=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ return <>
+  <dd>北京时间 {scheduleTime(at,"Asia/Shanghai")}</dd>
+  {local!=="Asia/Shanghai"?<dd className={styles.hint}>本机时间 {new Intl.DateTimeFormat("zh-CN",{year:"numeric",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",timeZoneName:"shortOffset"}).format(new Date(at))}</dd>:null}
+ </>;
+}
+
 export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSave,onCancel,onStale,dailyReportEnabled=false}:{scope:AIScope;authorizationKey:string;dailyReportEnabled?:boolean;plan?:AIScheduledPlan;copyFrom?:AIScheduledPlan;disabled:boolean;onSave:(input:AIScheduleInput)=>Promise<void>;onCancel:()=>void;onStale?:()=>void}){
  const initial=plan??copyFrom;
  const kind=initial?.kind??(initial?"product.content.localize":"store.operating-daily-report");
@@ -25,18 +44,22 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
  const [subject,setSubject]=useState<AITaskSubject|null>(initial?.selection?.subject??null),[parameters,setParameters]=useState<ContentSelection>(initial?.selection?.parameters??{targetLanguage:"en-US",description:true});
  const [goal,setGoal]=useState(initial?.goalSummary??""),[frequency,setFrequency]=useState<"once"|"daily"|"weekly">(initial?.rule.frequency??"once");
  const [zone,setZone]=useState(initial?.rule.timeZone??Intl.DateTimeFormat().resolvedOptions().timeZone);
- const [at,setAt]=useState(plan?.rule.atUtc?new Date(plan.rule.atUtc).toLocaleString("sv-SE").slice(0,16).replace(" ","T"):""),[time,setTime]=useState(initial?`${String(initial.rule.hour).padStart(2,"0")}:${String(initial.rule.minute).padStart(2,"0")}`:"09:00"),[weekday,setWeekday]=useState(initial?.rule.weekday??1);
+ const [at,setAt]=useState(plan?.rule.atUtc??""),[time,setTime]=useState(initial?`${String(initial.rule.hour).padStart(2,"0")}:${String(initial.rule.minute).padStart(2,"0")}`:"09:00"),[weekday,setWeekday]=useState(initial?.rule.weekday??1);
  const [count,setCount]=useState(initial?.maxOccurrences??(report?"30":"1")),[until,setUntil]=useState(plan?.rule.untilUtc??"");
  const [quote,setQuote]=useState<{value:AIScheduleQuote;input:AIScheduleInput}>(),[quoting,setQuoting]=useState(false),[error,setError]=useState("");
  const abort=useRef<AbortController|null>(null);useEffect(()=>()=>abort.current?.abort(),[]);
  const revision=plan?.revision;useEffect(()=>{let active=true;queueMicrotask(()=>{if(active)setQuote(undefined)});return()=>{active=false}},[revision]);
  const locked=disabled||quoting;
+ const onceDeadline=report&&frequency==="once"&&plan?.rule.frequency==="once"&&!!plan.rule.untilUtc;
+ const cutoff=report&&frequency==="once"&&!onceDeadline?"":until;
+ const deadline=<label className={`${styles.field} ${styles.dateField}`}>{report?"截止时间（可选，北京时间）":"截止时间（可选，本机时区）"}<Input type="datetime-local" value={scheduleField(until,report)} onChange={event=>change(()=>setUntil(fieldInstant(event.target.value,report)))}/></label>;
  function change(update:()=>void){setQuote(undefined);setError("");update();}
  async function preview(){
   setError("");setQuote(undefined);
   try{
+   if(frequency==="once"&&!at){setError("请填写执行日期与时间。");return}
    const [hour,minute]=time.split(":").map(Number);
-   const rule={frequency,timeZone:report?"Asia/Shanghai":zone,hour:frequency==="once"?0:hour,minute:frequency==="once"?0:minute,weekday:frequency==="weekly"?weekday:0,...(frequency==="once"?{atUtc:new Date(at).toISOString()}:{}),...(until?{untilUtc:new Date(until).toISOString()}: {})};
+   const rule={frequency,timeZone:report?"Asia/Shanghai":zone,hour:frequency==="once"?0:hour,minute:frequency==="once"?0:minute,weekday:frequency==="weekly"?weekday:0,...(frequency==="once"?{atUtc:at}:{}),...(cutoff?{untilUtc:cutoff}: {})};
    const input=aiScheduleInput.parse({...(plan?{scheduleId:plan.id,expectedRevision:plan.revision}:copyFrom?{sourceScheduleId:copyFrom.id}:{}),...(report?{kind,report:{storeId,version:1,periodPolicy:"previous_natural_day",businessZone:"Asia/Shanghai"}}:{goalSummary:goal,selection:subject?{subject,capability:"product.content.localize",parameters}:undefined}),rule,maxOccurrences:frequency==="once"?"1":count});
    if(plan&&BigInt(input.maxOccurrences)<=BigInt(plan.consumedOccurrences)){setError(`次数上限需大于已执行的 ${plan.consumedOccurrences} 次，请调整后重新核对。`);return}
    const controller=new AbortController();abort.current=controller;setQuoting(true);
@@ -56,19 +79,22 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
    </>}
    <fieldset className={styles.formSection} disabled={locked}><legend>执行时间</legend><div className={styles.fields}>
     <label className={styles.field}>频率<Select value={frequency} onChange={event=>change(()=>setFrequency(event.target.value as typeof frequency))}><option value="once" disabled={!!plan&&plan.consumedOccurrences!=="0"}>仅一次</option><option value="daily">每天</option>{!report?<option value="weekly">每周</option>:null}</Select></label>
-    <label className={styles.field}>计划时区<Input value={report?"Asia/Shanghai":zone} disabled={report} placeholder="Asia/Shanghai" onChange={event=>change(()=>setZone(event.target.value))}/></label>
-    {frequency==="once"?<label className={`${styles.field} ${styles.dateField}`}>执行日期与时间（本机时区）<Input type="datetime-local" value={at} onChange={event=>change(()=>setAt(event.target.value))}/></label>:<>
-     <label className={styles.field}>执行时刻（计划时区）<Input type="time" value={time} onChange={event=>change(()=>setTime(event.target.value))}/></label>
+    {report?<p className={styles.hint}>日报按北京时间（UTC+8）执行</p>:<label className={styles.field}>计划时区<Input value={zone} placeholder="Asia/Shanghai" onChange={event=>change(()=>setZone(event.target.value))}/></label>}
+    {frequency==="once"?<>
+     <label className={`${styles.field} ${styles.dateField}`}>{report?"执行日期与时间（北京时间）":"执行日期与时间（本机时区）"}<Input type="datetime-local" value={scheduleField(at,report)} onChange={event=>change(()=>setAt(fieldInstant(event.target.value,report)))}/></label>
+     {onceDeadline?deadline:null}
+    </>:<>
+     <label className={styles.field}>{report?"执行时刻（北京时间）":"执行时刻（计划时区）"}<Input type="time" value={time} onChange={event=>change(()=>setTime(event.target.value))}/></label>
      {frequency==="weekly"?<label className={styles.field}>星期<Select value={weekday} onChange={event=>change(()=>setWeekday(Number(event.target.value)))}>{["日","一","二","三","四","五","六"].map((day,i)=><option value={i} key={i}>星期{day}</option>)}</Select></label>:null}
      {!report?<><label className={styles.field}>最多执行次数<Input inputMode="numeric" value={count} onChange={event=>change(()=>setCount(event.target.value))}/></label>
-     <label className={`${styles.field} ${styles.dateField}`}>截止时间（可选，本机时区）<Input type="datetime-local" value={until?new Date(until).toLocaleString("sv-SE").slice(0,16).replace(" ","T"):""} onChange={event=>change(()=>setUntil(event.target.value?new Date(event.target.value).toISOString():""))}/></label></>:null}
+     {deadline}</>:null}
     </>}
    </div></fieldset>
    {report&&frequency==="daily"?<fieldset className={styles.formSection} disabled={locked}><legend>执行期限</legend>
     <div className={styles.termChoices} role="group" aria-label="快速选择执行次数">{["7","30"].map(value=><Button key={value} type="button" variant="outline" aria-label={`最多${value}次`} aria-pressed={count===value} onClick={()=>change(()=>setCount(value))}>最多 {value} 次</Button>)}</div>
     <div className={styles.fields}>
      <label className={styles.field}>最多执行次数<Input inputMode="numeric" value={count} onChange={event=>change(()=>setCount(event.target.value))}/></label>
-     <label className={`${styles.field} ${styles.dateField}`}>截止时间（可选，本机时区）<Input type="datetime-local" value={until?new Date(until).toLocaleString("sv-SE").slice(0,16).replace(" ","T"):""} onChange={event=>change(()=>setUntil(event.target.value?new Date(event.target.value).toISOString():""))}/></label>
+     {deadline}
     </div><p className={styles.hint}>按实际启动次数计数，暂停和跳过不计次数。先达到次数上限或截止时间时结束</p>
    </fieldset>:null}
    {plan?<p className={styles.hint}>已执行 {plan.consumedOccurrences} 次，次数上限应大于已执行次数。{plan.state==="PAUSED"?"保存后仍保持暂停。":""}</p>:null}
@@ -80,8 +106,9 @@ export function ScheduleForm({scope,authorizationKey,plan,copyFrom,disabled,onSa
      <dl className={styles.confirmFacts}>
       <div><dt>业务</dt><dd>{report?"店铺经营日报":"商品内容"}</dd></div>
       <div><dt>{report?"报告店铺":"任务对象"}</dt><dd>{report?storeId?(storeId===initial?.report?.storeId&&initial.storeName?initial.storeName:"已选择店铺"):"待选择":subject?"已选择商品":"待选择"}</dd></div>
-      <div><dt>执行安排</dt><dd>{frequencyLabel}{frequency!=="once"&&time?` · ${time}`:""}</dd><dd className={styles.hint}>{report?"Asia/Shanghai":zone||"待填写时区"}</dd></div>
-      {report?<div><dt>执行期限</dt><dd>{frequency==="once"?"仅执行 1 次":`${plan?"总计最多执行":"最多执行"} ${count||"待填写"} 次`}</dd>{frequency==="daily"&&until?<dd className={styles.hint}>截止至 {scheduleTime(until,"Asia/Shanghai")}</dd>:null}</div>:null}
+      <div><dt>执行安排</dt><dd>{frequencyLabel}{frequency!=="once"&&time?` · ${time}`:""}</dd>{report&&frequency==="once"&&at?<ReportTime at={at}/>:<dd className={styles.hint}>{report?"北京时间":zone||"待填写时区"}</dd>}</div>
+      {report?<div><dt>执行期限</dt><dd>{frequency==="once"?"仅执行 1 次":`${plan?"总计最多执行":"最多执行"} ${count||"待填写"} 次`}</dd></div>:null}
+      {report&&cutoff?<div><dt>截止时间</dt><ReportTime at={cutoff}/></div>:null}
       <div className={styles.nextExecution}><dt>下一次执行</dt><dd>核对后显示</dd></div>
       <div><dt>{report?"计划状态":"执行预算"}</dt><dd>待核对</dd></div>
      </dl>
@@ -112,11 +139,13 @@ export function ScheduleQuoteSummary({value,report,editing}:{value:AIScheduleQuo
      <details className={styles.request}><summary>查看完整计划内容</summary><p>{value.storeName?`${value.storeName} · `:""}{value.goalSummary}</p></details>
      {value.selection?<p className={styles.hint}>{contentSelectionLabel(value.selection.parameters)}</p>:<p className={styles.hint}>统计 UTC+8 前一天的已保存资料；缺少数据时会明确说明，不会显示成零。</p>}
      {value.selection?<details className={styles.request}><summary>查看所选商品资料</summary><p>商品标识 {value.selection.subject.id}</p><p>资料版本 {value.selection.subject.catalogVersion}</p></details>:null}
+     {!report && value.modelId && value.billingMode && <ExecutionModelSummary model={{modelId:value.modelId,billingMode:value.billingMode}}/>}
      <dl className={styles.confirmFacts}>
-      <div><dt>执行安排</dt><dd>{schedule}</dd></div>
-      <div className={styles.nextExecution}><dt>下一次执行</dt><dd>{scheduleTime(value.nextAt,value.rule.timeZone)}</dd><dd className={styles.hint}>{value.rule.timeZone}</dd></div>
+      <div><dt>执行安排</dt><dd>{schedule}{report&&rule.frequency==="daily"?"（北京时间）":""}</dd></div>
+      <div className={styles.nextExecution}><dt>下一次执行</dt>{report?<ReportTime at={value.nextAt}/>:<><dd>{scheduleTime(value.nextAt,rule.timeZone)}</dd><dd className={styles.hint}>{rule.timeZone}</dd></>}</div>
       <div><dt>最多执行</dt><dd>{value.maxOccurrences} 次</dd>{editing?<dd className={styles.hint}>已执行 {quotedConsumed} 次，后续可执行 {remaining.toString()} 次</dd>:null}</div>
-      {report&&value.rule.frequency==="daily"?<div><dt>结束条件</dt>{value.rule.untilUtc?<><dd>截止至 {scheduleTime(value.rule.untilUtc,value.rule.timeZone)}</dd><dd className={styles.hint}>先达到次数上限或截止时间时结束</dd></>:<dd>执行到次数上限后结束</dd>}</div>:null}
+      {report&&rule.untilUtc?<div><dt>截止时间</dt><ReportTime at={rule.untilUtc}/>{rule.frequency==="daily"?<dd className={styles.hint}>先达到次数上限或截止时间时结束</dd>:null}</div>:null}
+      {report&&rule.frequency==="daily"&&!rule.untilUtc?<div><dt>结束条件</dt><dd>执行到次数上限后结束</dd></div>:null}
       {report?<div><dt>报告保存</dt><dd>每次执行自动保存一份个人报告</dd></div>:<>
        <div><dt>单次积分上限</dt><dd>{schedulePoints(value.perRunUpperBoundMicros)} AI 积分</dd></div>
        <div><dt>{editing?"后续执行积分上限":"整个计划积分上限"}</dt><dd>{schedulePoints(editing?futureUpperBound:value.totalUpperBoundMicros)} AI 积分</dd></div>

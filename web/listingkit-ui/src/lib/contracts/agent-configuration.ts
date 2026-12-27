@@ -160,4 +160,3 @@ export const recentRunsSchema = page(
 );
 export type CatalogEntry = z.infer<typeof catalogEntrySchema>;
 export type AgentTemplate = z.infer<typeof templateSchema>;
-export type TemplateRef = z.infer<typeof templateRefSchema>;

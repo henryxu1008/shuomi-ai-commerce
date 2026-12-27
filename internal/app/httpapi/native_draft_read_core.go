@@ -7,6 +7,7 @@ import (
 	officialstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/official"
 	prepstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/preparation"
 	recordstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/record"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	catalogstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
@@ -55,13 +56,13 @@ func composePreparationCore(ctx context.Context, db *gorm.DB, deps routeAuthDepe
 }
 
 // Both serving modes consume the same native, live-authorized read owners.
-func buildNativeDraftReadCore(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, constrain func(preparation.Authorizer) preparation.Authorizer, marketPOD ...bool) (nativeDraftReadCore, error) {
+func buildNativeDraftReadCore(ctx context.Context, db *gorm.DB, deps routeAuthDependencies, permissions *authz.ListingKitAuthorizer, constrain func(preparation.Authorizer) preparation.Authorizer, capability acquisitionstore.RuntimeCapabilities) (nativeDraftReadCore, error) {
 	var empty nativeDraftReadCore
 	resolver, ok := deps.organizationResolver.(*workbenchcontext.Resolver)
-	if !ok || resolver == nil || permissions == nil || db == nil {
+	if !ok || resolver == nil || permissions == nil || db == nil || !capability.SupplyChain {
 		return empty, preparation.ErrUnavailable
 	}
-	collections, err := buildProductCollectionService(ctx, db, deps, permissions, append([]bool{true}, marketPOD...)...)
+	collections, err := buildProductCollectionService(ctx, db, deps, permissions, capability)
 	if err != nil {
 		return empty, err
 	}

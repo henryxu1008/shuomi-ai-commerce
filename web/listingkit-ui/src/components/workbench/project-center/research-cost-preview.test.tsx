@@ -3,6 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ResearchCostPreview } from "./research-cost-preview";
 import {ResearchError} from "@/lib/api/market-research";
 
+import {useState,type ComponentProps} from "react";
+import {blankCostDraft} from "@/lib/workbench/research-cost-preview";
+
+function Preview({calculate}:Pick<ComponentProps<typeof ResearchCostPreview>,"calculate">) {
+  const [draft,setDraft]=useState(blankCostDraft);
+  const [error,setError]=useState("");
+  return <><ResearchCostPreview draft={draft} onEdit={setDraft} calculate={calculate}
+    onUnavailable={message=>{setDraft(blankCostDraft());setError(message)}}/>{error}</>;
+}
 afterEach(cleanup);
 
 function pendingRead() {
@@ -15,7 +24,7 @@ it("ignores a late read after editing and retains input after a transient read f
   const old = pendingRead();
   const calculate = vi.fn().mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error("unavailable"))
     .mockResolvedValueOnce({status:"INSUFFICIENT_INPUT",fields:["price"]});
-  render(<ResearchCostPreview calculate={calculate} />);
+  render(<Preview calculate={calculate} />);
   const price = screen.getByLabelText("假设售价（USD/件）");
   fireEvent.change(price, { target: { value: "30" } });
   fireEvent.click(screen.getByRole("button", { name: "查看参考试算" }));
@@ -31,7 +40,7 @@ it("ignores a late read after editing and retains input after a transient read f
 });
 
 it("clears the draft when evidence is no longer visible", async () => {
-  render(<ResearchCostPreview calculate={async () => {throw new Error("FORBIDDEN")}} />);
+  render(<Preview calculate={async () => {throw new Error("FORBIDDEN")}} />);
   const price = screen.getByLabelText("假设售价（USD/件）");
   fireEvent.change(price, { target: { value: "30" } });
   fireEvent.click(screen.getByRole("button", { name: "查看参考试算" }));
@@ -41,7 +50,7 @@ it("clears the draft when evidence is no longer visible", async () => {
 });
 
 it("requires new procurement amounts after the currency changes", () => {
-  render(<ResearchCostPreview calculate={async () => ({status:"INSUFFICIENT_INPUT",fields:["price"]})} />);
+  render(<Preview calculate={async () => ({status:"INSUFFICIENT_INPUT",fields:["price"]})} />);
   fireEvent.change(screen.getByLabelText("正常成交 采购与包装消耗（USD/件）"), { target: { value: "8" } });
   fireEvent.change(screen.getByLabelText("采购币种"), { target: { value: "CNY" } });
   expect(screen.getByLabelText("正常成交 采购与包装消耗（CNY/件）")).toHaveValue("");
@@ -50,7 +59,7 @@ it("requires new procurement amounts after the currency changes", () => {
 
 it("retains the whole draft when the server rejects a refund percentage",async()=>{
  const calculate=vi.fn().mockRejectedValue(new ResearchError("INVALID_REQUEST",400,["refundRate"]));
- render(<ResearchCostPreview calculate={calculate}/>);
+ render(<Preview calculate={calculate}/>);
  const channel=screen.getByLabelText("计划销售渠道"),refund=screen.getByLabelText("全额退款概率（%）");
  fireEvent.change(channel,{target:{value:"Amazon US"}});fireEvent.change(refund,{target:{value:"100.01"}});
  fireEvent.click(screen.getByRole("button",{name:"查看参考试算"}));

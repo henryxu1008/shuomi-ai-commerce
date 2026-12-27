@@ -85,14 +85,57 @@ it("rejects an approval receipt for a different original command key",async()=>{
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(reply({action_id:other,asset_ids:["source-image"]})));
  await expect(supplyCommand(approval)).rejects.toMatchObject({code:"OUTCOME_UNKNOWN"});
 });
-it("uses the original Review owner and retains its exact consent key for recovery",async()=>{
- const proposal={...titleProposalFixture(),proposal_id:id,owner:"actor",state:"accepted",revision:"2",input:{product_key:"product",base_version:"1"}};
- const review={...intent,route:"review-decision",command:{proposalId:id,sourceId:id,recordId:id,productKey:"product",baseVersion:"1",input:{action:"accept",expected_revision:"1"}}} as SupplyIntent;
- const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(reply(proposal)));vi.stubGlobal("fetch",fetcher);
+const originalReview = (apply=false):SupplyIntent=>({
+ ...intent, route:apply?"review-apply":"review-decision",
+ command:{proposalId:id,sourceId:id,recordId:other,productKey:"product",baseVersion:"1",input:apply?{expected_revision:"1"}:{action:"accept",expected_revision:"1"}},
+});
+const currentProposal={...titleProposalFixture(),proposal_id:id,owner:"actor",input:{product_key:"product",base_version:"1"}};
+
+it.each([false,true])("reads only the exact receipt and current proposal, even for an unsent review (apply=%s)",async apply=>{
+ const review=originalReview(apply);
+ const fetcher=vi.fn()
+  .mockResolvedValueOnce(reply({proposal_id:id,found:false}))
+  .mockResolvedValueOnce(reply({...currentProposal,state:apply?"accepted":"pending"}));
+ vi.stubGlobal("fetch",fetcher);
+ await expect(readSupplyCommand(review)).resolves.toMatchObject({found:false,proposal:{proposal_id:id,revision:"1"}});
+ const path=`/api/product/text-proposals/${id}`;
+ expect(fetcher.mock.calls.map(([url,opts])=>[url,opts.method??"GET"])).toEqual([
+  [path+(apply?"/apply/receipt":"/decisions/receipt"),"POST"],[path,"GET"],
+ ]);
+ expect(fetcher.mock.calls[0][1].headers["Idempotency-Key"]).toBe(id);
+ expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual((review.command as {input:unknown}).input);
+});
+
+it("keeps the write separate and reads current facts when a later revision exists",async()=>{
+ const review=originalReview();
+ const approved={...currentProposal,state:"accepted",revision:"2"};
+ const fetcher=vi.fn().mockResolvedValueOnce(reply(approved))
+  .mockResolvedValueOnce(reply({proposal_id:id,found:true}))
+  .mockResolvedValueOnce(reply({...currentProposal,revision:"3"}));
+ vi.stubGlobal("fetch",fetcher);
  await expect(supplyCommand(review)).resolves.toMatchObject({proposal_id:id,state:"accepted"});
- await expect(readSupplyCommand(review)).resolves.toMatchObject({proposal_id:id,state:"accepted"});
- expect(fetcher.mock.calls[0][0]).toBe(`/api/product/text-proposals/${id}/decisions`);
- expect(fetcher.mock.calls[1][1].headers["Idempotency-Key"]).toBe(id);
+ await expect(readSupplyCommand(review)).resolves.toMatchObject({found:true,proposal:{state:"pending",revision:"3"}});
+ const path=`/api/product/text-proposals/${id}`;
+ expect(fetcher.mock.calls.map(([url])=>url)).toEqual([path+"/decisions",path+"/decisions/receipt",path]);
+});
+
+it.each(["foreign","wrong-product","wrong-version","unavailable","missing-detail","old-detail","wrong-receipt"])("does not offer to retry on a %s result",async reason=>{
+ const fetcher=vi.fn().mockResolvedValueOnce(reply({proposal_id:reason==="wrong-receipt"?other:id,found:reason==="old-detail"}))
+  .mockResolvedValueOnce(["unavailable","missing-detail"].includes(reason)?new Response("{}",{status:reason==="missing-detail"?404:503}):reply({
+   ...currentProposal,owner:reason==="foreign"?"other":"actor",input:{product_key:reason==="wrong-product"?"different":"product",base_version:reason==="wrong-version"?"2":"1"},
+  }));
+ vi.stubGlobal("fetch",fetcher);
+ await expect(readSupplyCommand(originalReview())).rejects.toMatchObject({code:expect.not.stringMatching(/^NOT_FOUND$/)});
+ expect(fetcher.mock.calls[0][0]).toMatch(/decisions\/receipt$/);
+ expect(fetcher.mock.calls.length).toBe(reason==="wrong-receipt"?1:2);
+});
+
+it("never dispatches image adoption or upload resolution from a receipt read",async()=>{
+ const fetcher=vi.fn();vi.stubGlobal("fetch",fetcher);
+ const approval:SupplyIntent={...intent,route:"approve",command:{selection:{itemId:id,originalPublicationId:id,originalSnapshotVersion:"1",effectiveCatalogVersion:"1",targetPlatform:"shein"},images:[{id,role:"main"}],approved:[]}};
+ await expect(readSupplyCommand(approval)).rejects.toMatchObject({code:"INVALID_REQUEST"});
+ await expect(readSupplyCommand({...intent,route:"resolve-upload",command:{recordId:id,attemptId:other,spu:"spu-a"}})).rejects.toMatchObject({code:"INVALID_REQUEST"});
+ expect(fetcher).not.toHaveBeenCalled();
 });
 it("preserves an uncertain review result when the owner or baseline does not match",async()=>{
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(reply({...titleProposalFixture(),proposal_id:id,owner:"another",state:"accepted",revision:"2",input:{product_key:"product",base_version:"1"}})));
@@ -103,8 +146,8 @@ it("preserves an uncertain review result when the owner or baseline does not mat
 it("resolves the original upload with a readback request and preserves uncertain results",async()=>{
  const resolve:SupplyIntent={...intent,route:"resolve-upload",command:{recordId:id,attemptId:other,spu:"spu-a"}};
  const fetcher=vi.fn().mockImplementation(()=>Promise.resolve(reply({recordId:id,attemptId:other,status:"outcome_unknown",message:"待核实"})));vi.stubGlobal("fetch",fetcher);
- await expect(supplyCommand(resolve)).resolves.toMatchObject({status:"outcome_unknown"});await expect(readSupplyCommand(resolve)).resolves.toMatchObject({status:"outcome_unknown"});
- expect(fetcher.mock.calls[0][0]).toMatch(/uploads\/resolve$/);expect(fetcher.mock.calls[0][1].headers["Idempotency-Key"]).toBeUndefined();expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual(resolve.command);
+ await expect(supplyCommand(resolve)).resolves.toMatchObject({status:"outcome_unknown"});
+ expect(fetcher.mock.calls[0][0]).toMatch(/uploads\/resolve$/);expect(fetcher.mock.calls[0][1].headers["Idempotency-Key"]).toBeUndefined();expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual(resolve.command);
 });
 it("rejects a readback response for a different original attempt",async()=>{
  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(reply({recordId:id,attemptId:id,status:"outcome_unknown"})));

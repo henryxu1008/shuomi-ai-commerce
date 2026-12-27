@@ -740,7 +740,12 @@ func (a *aiWorkbenchApplication) handleSkillAuthoring(c *gin.Context, ctx contex
 	if action == "skill-authoring-start" {
 		row, err = a.startSkillAuthoring(c, ctx, scope, conversation, member)
 	} else if action == "skill-authoring-recover-generation" {
-		row, err = a.recoverSkillGeneration(c, ctx, scope, conversation, member)
+		var missing bool
+		row, missing, err = a.recoverSkillGeneration(c, ctx, scope, conversation, member)
+		if err == nil && missing {
+			workbenchReply(c, 200, gin.H{"missing": true, "generationKey": c.Param("authoring_key")})
+			return nil
+		}
 	} else {
 		row, err = a.store.AuthoringDraft(ctx, scope, conversation, c.Param("authoring_key"))
 	}
