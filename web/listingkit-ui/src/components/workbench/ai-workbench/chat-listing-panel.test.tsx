@@ -2,6 +2,8 @@ import {createRef} from "react";
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {SupplyAPIError} from "@/lib/api/supply-error";
+import {ChatShopifyResult} from "./chat-shopify-result";
+import {shopifyChannelResult} from "@/lib/contracts/shopify-channel";
 import {ChatListingPanel} from "./chat-listing-panel";
 
 const fixture = vi.hoisted(()=>{
@@ -493,4 +495,20 @@ it("ignores a late listing title after another intake selection",async()=>{
   current=false;
   await act(async()=>finish({subject:{kind:"own_product",id:itemId,catalogVersion:"3",publicationId:fixture.item.source.publicationId}}));
   expect(fixture.title).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true,true,"not_sent","已发布到在线商店","原渠道发布请求未发送。"],
+  [true,false,"succeeded","当前未发布到在线商店","原渠道发布请求已成功。"],
+  [false,false,"not_sent","店铺当前状态待核实","原渠道发布请求未发送。"],
+] as const)("separates observation and original publication receipt (%s, %s, %s)",(observed,published,publication,status,receipt)=>{
+  const channel=shopifyChannelResult.parse({sourceId,storeId,receiptId,productId:"gid://shopify/Product/55",
+    publicationId:"gid://shopify/Publication/77",activation:"succeeded",publication,observed,active:observed,published,canContinue:false});
+  const refresh=vi.fn();
+  render(<ChatShopifyResult channel={channel} awaitingPublish={false} busy={false} refresh={refresh}/>);
+  expect(screen.getByRole("status")).toHaveTextContent(status);
+  expect(screen.getByText(receipt)).toBeVisible();
+  expect(screen.queryByRole("button",{name:/继续发布|确认发布/})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
+  expect(refresh).toHaveBeenCalledTimes(1);
 });

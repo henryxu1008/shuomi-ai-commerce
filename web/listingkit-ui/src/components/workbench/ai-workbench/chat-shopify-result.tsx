@@ -17,9 +17,21 @@ type Props = {
   busy: boolean;
 };
 
+const publicationReceipts = {
+  claimed: "原渠道发布请求正在处理。",
+  outcome_unknown: "原渠道发布请求的结果待确认。",
+  succeeded: "原渠道发布请求已成功。",
+  failed_definitive: "原渠道发布请求失败。",
+  cancelled: "原渠道发布请求已取消。",
+  not_sent: "原渠道发布请求未发送。",
+} satisfies Record<NonNullable<Channel["publication"]>, string>;
+
 function headline({channel,awaitingPublish,loading,draft}:Props) {
   if (loading) return "正在查询发布状态…";
   if (channel?.published) return "已发布到在线商店";
+  if (channel?.publication && !channel.observed) return "店铺当前状态待核实";
+  if (channel?.publication && channel.observed && (channel.publication==="succeeded" || !channel.active))
+    return "当前未发布到在线商店";
   if (channel) {
     if (channel.observed && channel.active && !channel.publication && channel.canContinue && channel.continuation)
       return "商品已启用，待发布到在线商店";
@@ -56,6 +68,8 @@ export function ChatShopifyResult(props:Props) {
       <Icon className={complete?"size-5 shrink-0 text-emerald-600":"size-5 shrink-0 text-muted-foreground"} aria-hidden/>
       {headline(props)}
     </div>
+    {!loading && channel?.publication && !(channel.published && channel.publication==="succeeded") &&
+      <p>{publicationReceipts[channel.publication]}</p>}
     {!loading && !channel && !awaitingPublish && draft?.shopifyStatus?.status==="DRAFT" &&
       <p role="status">已向 Shopify 核对，商品仍为草稿。</p>}
     {saved && <div className="space-y-2">
