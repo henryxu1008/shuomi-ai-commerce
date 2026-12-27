@@ -5,7 +5,7 @@ import { requiresDraftPurpose,SupplyAPIError, supplyCommand, readSupplyCommand, 
 import { supplyReviewApplyCommandSchema, supplyReviewDecisionCommandSchema, type readSupplyReview } from "@/lib/api/supply-review-command";
 import type {ProductTitleProposal} from "@/lib/api/product-title-review";
 import {canRepeatReviewAction} from "../task-center/content-review-presentation";
-import { parseSupplyIntent } from "@/lib/api/supply-intent";
+import { loadSupplyIntent, parseSupplyIntent } from "@/lib/api/supply-intent";
 
 export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,intent:SupplyIntent)=>void,onUploadedOriginalsChanged?:(intent:SupplyIntent)=>void){
  const context=useWorkbenchContext();
@@ -40,9 +40,11 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
  async function dispatch(intent:SupplyIntent,verify:boolean){
   if(foreign||!alive.current||active.current||intent.userId!==scope.userId||intent.organizationId!==scope.organizationId)return;
   if(requiresDraftPurpose(intent)&&!verify)return;
-  if(pending&&(!recoveryAllowed||latest.current.pending!==intent||latest.current.scope!==recoveryScope))return;
+  if(latest.current.scope!==recoveryScope||latest.current.pending!==pending||pending&&(!recoveryAllowed||pending!==intent))return;
   setMissing(undefined);
-  if(!context.setPendingSupplyIntent(intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+  if(!context.setPendingSupplyIntent(intent,pending)){
+   setError(loadSupplyIntent()?"PENDING_CHANGED":"BROWSER_STORAGE_UNAVAILABLE");return;
+  }
   setBusy(true);setError(null);active.current=true;
   const controller=new AbortController();abort.current=controller;
   try{
@@ -61,13 +63,13 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
       return;
      }
      // A subsequent revision closes the old decision without reporting a successful write.
-     if(!context.setPendingSupplyIntent(null)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+     if(!context.setPendingSupplyIntent(null,intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
      setError("REVIEW_ADVANCED");
      return;
     }
     result=proposal;
    }
-   if(!context.setPendingSupplyIntent(null)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+   if(!context.setPendingSupplyIntent(null,intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
    saved.current(result,intent);
    return result;
   }catch(failure){
@@ -77,10 +79,10 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
    const adoptionEnded=failure instanceof SupplyAPIError&&failure.status===409&&code==="UPLOADED_ORIGINALS_CHANGED"&&
     intent.route==="approve"&&(intent.command as {uploadedOriginals?:true}).uploadedOriginals===true;
    if(adoptionEnded){
-    if(!context.setPendingSupplyIntent(null)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
+    if(!context.setPendingSupplyIntent(null,intent)){setError("BROWSER_STORAGE_UNAVAILABLE");return}
     originalsChanged.current?.(intent);
    }else if(!verify && failure instanceof SupplyAPIError && failure.status>=400 && failure.status<500 && code!=="OUTCOME_UNKNOWN"){
-    context.setPendingSupplyIntent(null);
+    context.setPendingSupplyIntent(null,intent);
    }
    setError(code);
   }finally{active.current=false;if(abort.current===controller)abort.current=null;if(alive.current)setBusy(false)}

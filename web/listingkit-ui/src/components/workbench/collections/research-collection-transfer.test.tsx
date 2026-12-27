@@ -83,8 +83,8 @@ const context={
   marketResearchAvailable:true,projectCenterAvailable:true,
   user:{id:scope.userId},effectiveOrganization:{id:scope.organizationId},effectiveMemberId:"member",permissions, collectionIntentReady:true,pendingCollectionIntent:null,supplyIntentReady:true,
   pendingSupplyIntent:null as SupplyIntent|null,registerOrganizationSwitchGuard:f.subscribe,
-  setPendingSupplyIntent(intent:SupplyIntent|null) {
-    if (!saveSupplyIntent(intent)) return false;
+  setPendingSupplyIntent(intent:SupplyIntent|null,expected:SupplyIntent|null=null) {
+    if (!saveSupplyIntent(intent,expected)) return false;
     context.pendingSupplyIntent=intent;
     return true;
   },

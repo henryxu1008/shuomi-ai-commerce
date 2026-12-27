@@ -452,7 +452,8 @@ it.each(["fresh","existing","different","busy","conflict","wrong product","wrong
     screenState.unmount();
     fixture.listingReference.mockResolvedValue({reference:{itemId,storeId},revision:8});
     render(panel);
-    expect(await screen.findByRole("button",{name:"使用这件商品"})).toBeEnabled();
+    expect(await screen.findByText("Thermos")).toBeVisible();
+    expect(screen.getByRole("button",{name:"使用这件商品"})).toBeEnabled();
   }else if(scenario==="existing")await screen.findByText("原商品资料");
   else expect(await screen.findByRole("alert")).toBeVisible();
   expect(fixture.listingReference.mock.calls.filter(([v])=>v.method==="PATCH")).toHaveLength(["fresh","conflict"].includes(scenario)?1:0);
