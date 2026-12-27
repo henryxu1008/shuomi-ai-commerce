@@ -440,7 +440,7 @@ func (o currentApplicationOptions) acquisitionCapabilities() acquisitionstore.Ru
 		AcquisitionPlans:    o.acquisitionPlans > 0,
 		CompletionDrafts:    o.listingCompletionDrafts > 0,
 		OfflineRecords:      o.offlineRecords > 0,
-		ShopifyChannelTrial: o.listing != nil && o.listing.ShopifyChannelWindow != nil,
+		ShopifyChannelTrial: o.listingRouteOptions().ShopifyChannel,
 		AdoptedSheinDrafts:  o.adoptedSheinDrafts,
 		WalmartReuseDrafts:  o.walmartReuseDrafts,
 		PODCatalog:          o.supplyMarket != nil && o.supplyMarket.CatalogProtection != nil,

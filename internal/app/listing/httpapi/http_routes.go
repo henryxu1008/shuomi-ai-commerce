@@ -74,17 +74,27 @@ func PrivateDraftReadRoutes(app *listingapp.Application, bind func(context.Conte
 	return out
 }
 
+// ListingRouteOptions describes optional Shopify operations. Admission uses the
+// configured capabilities, registration uses the services actually constructed.
+type ListingRouteOptions struct {
+	ShopifyChannel    bool
+	ShopifyMediaTrial bool
+}
+
 func ListingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error)) []httproute.Descriptor {
-	return listingRoutes(app, bind, app.ShopifyMediaConfirmationEnabled())
+	return listingRoutes(app, bind, ListingRouteOptions{
+		ShopifyChannel:    app != nil && app.ShopifyChannel != nil,
+		ShopifyMediaTrial: app.ShopifyMediaConfirmationEnabled(),
+	})
 }
 
 // ListingRouteContracts describes the mounted routes for admission checks that
 // do not have a live application to evaluate.
-func ListingRouteContracts(shopifyMediaTrial bool) []httproute.Descriptor {
-	return listingRoutes(nil, nil, shopifyMediaTrial)
+func ListingRouteContracts(options ListingRouteOptions) []httproute.Descriptor {
+	return listingRoutes(nil, nil, options)
 }
 
-func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), shopifyMediaConfirmation bool) []httproute.Descriptor {
+func listingRoutes(app *listingapp.Application, bind func(context.Context, string) (context.Context, error), options ListingRouteOptions) []httproute.Descriptor {
 	specs := []struct{ method, path, action, permission string }{
 		{"GET", "/collection-items/:item_id/walmart-us-drafts/:store_id", "walmart-copy-draft", preparation.PermissionRead},
 		{"POST", "/collection-items/:item_id/walmart-us-drafts/:store_id", "save-walmart-copy-draft", preparation.PermissionManage},
@@ -156,10 +166,10 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		if strings.HasPrefix(spec.path, "/amazon-listings/") && (app == nil || app.Amazon == nil) {
 			continue
 		}
-		if spec.action == "shopify-draft-media-confirm" && !shopifyMediaConfirmation {
+		if spec.action == "shopify-draft-media-confirm" && !options.ShopifyMediaTrial {
 			continue
 		}
-		if strings.HasPrefix(spec.path, "/shopify-channel/") && app != nil && app.ShopifyChannel == nil {
+		if strings.HasPrefix(spec.path, "/shopify-channel/") && !options.ShopifyChannel {
 			continue
 		}
 		budget := 20 * time.Second

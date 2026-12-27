@@ -254,6 +254,7 @@ func buildListingModule(ctx context.Context, productDB, storeDB *gorm.DB, d List
 		if !hasShopifyProducts {
 			return empty, preparation.ErrUnavailable
 		}
+		app.ReadShopifyDraftContent = shopifyProducts.AdoptedContent
 		currentShopifyContent = shopifyProducts.RequireCurrentShopifyContent
 	}
 	uploader, err := listingapp.NewUploadService(listingapp.UploadDependencies{ShopifyInventoryReady: func(ctx context.Context) error { return officialstore.VerifyShopifyChannelSchema(ctx, productDB) }, ShopifyCurrentContent: currentShopifyContent, ShopifyGeneratedImages: d.shopifyGeneratedImages, ShopifyManualImages: d.shopifyManualImages, Sources: sources, Products: effective, Assets: assets, Rules: rules, TemuRules: temuRules, TemuImages: imageProbe, TikTokRules: tiktokRules, TikTokImages: imageProbe, WalmartRules: walmartRules, WalmartImages: imageProbe, ShopifyStores: listingapp.OfficialShopifyExecutionStore{Access: access}, TikTokStores: listingapp.OfficialTikTokExecutionStore{Access: access}, WalmartStores: listingapp.OfficialWalmartExecutionStore{Access: access}, WalmartReadStores: walmartStores, Records: records, Authorization: executionAuth, Stores: listingapp.OfficialExecutionStore{Access: access}, TemuStores: listingapp.OfficialTemuExecutionStore{Access: access}, Images: imageProbe, Kernel: kernel, Intents: official, Receipts: official, ReviewGate: stageProjection.RequireUploadReady})
@@ -482,8 +483,8 @@ func (a googleListingStoreAccess) AuthorizeStoreMember(ctx context.Context, org 
 	return a.member.AuthorizeStoreMember(authidentity.WithAuthenticatedIdentity(ctx, identity), org)
 }
 
-func validateListingDescriptor(route httproute.Descriptor, shopifyMediaTrial bool) error {
-	for _, expected := range append(append(listinghttp.ListingRouteContracts(shopifyMediaTrial), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
+func validateListingDescriptor(route httproute.Descriptor, options listinghttp.ListingRouteOptions) error {
+	for _, expected := range append(append(listinghttp.ListingRouteContracts(options), listinghttp.SourceMaterialRoutes(nil, nil)...), listinghttp.GoogleRoutes(nil, nil)...) {
 		if route.Method == expected.Method && route.Path == expected.Path {
 			if route.Module != expected.Module || route.Permission != expected.Permission || route.AuthPolicy != expected.AuthPolicy || route.OrganizationAccessPolicy != expected.OrganizationAccessPolicy || route.OrganizationTargetResolver != nil || route.RequestTimeout != expected.RequestTimeout || route.RejectUnreadRequestBody != expected.RejectUnreadRequestBody || route.Handler == nil {
 				return errors.New("supply route loses live private source boundary")

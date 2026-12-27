@@ -268,7 +268,7 @@ for (const width of [1440,390]) {
         }
       }
       if(path===base+"/shopify-channel/result") return unavailable ? json({code:"DEPENDENCY_UNAVAILABLE"},502) :
-        json({sourceId,storeId,receiptId,productId,publicationId,active:true,observed:true,published:true,canContinue:false});
+        json({sourceId,storeId,receiptId,productId,publicationId,activation:"succeeded",publication:"not_sent",active:true,observed:true,published:true,canContinue:false});
       if(request.method()!=="GET") writes.push(path);
       if(path==="/api/workbench/context") return json({
         user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
@@ -324,6 +324,7 @@ for (const width of [1440,390]) {
     }
     const result=page.getByRole("region",{name:"刊登结果"});
     await expect(result.getByText("已发布到在线商店")).toBeVisible({timeout:15000});
+    await expect(result.getByText("原渠道发布请求未发送。")).toBeVisible();
     await expect(result.getByText(/目标市场.*配送/)).toBeVisible();
     await expect(result.getByText(/预期 34 件 · 店铺 33 件/)).toBeVisible();
     await expect(result.getByRole("link",{name:"查看 Shopify 后台"})).toBeVisible();
@@ -340,6 +341,7 @@ for (const width of [1440,390]) {
     unavailable=true;
     await result.getByRole("button",{name:"查看最新状态"}).click();
     await expect(result.getByText("发布结果待确认")).toBeVisible();
+    await expect(result.getByText("原渠道发布请求未发送。")).toHaveCount(0);
     await expect(result.getByText(/目标市场.*配送/)).toHaveCount(0);
     await expect(page.getByRole("link",{name:"查看发布结果"})).toHaveCount(0);
     expect(reads).toBe(2);
