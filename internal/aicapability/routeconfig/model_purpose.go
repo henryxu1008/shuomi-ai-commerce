@@ -329,6 +329,13 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 			return "", ErrNeedsConfiguration
 		}
 		evidence := *q.CommerceConfiguration
+		if platformCommerceBase(q) {
+			return sharedDigest(struct {
+				Org, Purpose, Profile, Bound, Proof string
+				Ref                                 ModelBindingReference
+				Plan                                ai.ModelProfile
+			}{q.OrganizationID, p, q.ProfileVersion, q.BoundEvidenceVersion, evidence.ReceiptProof, q.Reference, q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]})
+		}
 		if evidence.OriginWithoutCapacity {
 			return CommerceProtocolReceiptRevision(q.OrganizationID, q.Reference, evidence.ReceiptProof)
 		}

@@ -286,12 +286,18 @@ func dynamicResponsesWire(input aicapability.TextInputIdentity, quote aicapabili
 		return nil, nil
 	}
 	profile := input.Profile
+	model := profile.ModelID
+	if profile.CountedCommerceAction() {
+		// Keep the registration alias on the billing identity. Both provider
+		// requests must target the exact snapshot qualified by the strict test.
+		model = profile.OwnedCommerceAction.Capacity.Snapshot
+	}
 	request := responsesTextRequest(ComponentConfig{
 		commerceDecision:      input.Operation == aicapability.OperationCommerceGoalDecision,
 		explicitNoCache:       explicitCommerceNoCache(profile),
 		countedCommerceStream: countedCommerceStream(profile),
 		commerceSchema:        commerceWireSchema(input),
-		Adapter:               AdapterKind(profile.AdapterKind), ModelID: profile.ModelID, AdapterPolicyVersion: profile.AdapterPolicyVersion,
+		Adapter:               AdapterKind(profile.AdapterKind), ModelID: model, AdapterPolicyVersion: profile.AdapterPolicyVersion,
 		ProductPlanning: profile.UsesProductPlanning(), ProjectSellingPoints: profile.ProjectSellingPointsOperation(),
 		MaximumOutputTokens: int(quote.EffectiveBudget.OutputTokens),
 	}, wireSystem(input), input.Prompt)

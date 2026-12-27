@@ -19,16 +19,19 @@ import (
 type DirectoryHint = testrates.DirectoryHint
 
 type AccountAbilities struct {
-	TextVerified       bool             `json:"textVerified,omitempty"`
-	PriceUnavailable   bool             `json:"priceUnavailable,omitempty"`
-	ConnectionID       string           `json:"connectionId"`
-	Model              string           `json:"model"`
-	CredentialRevision int64            `json:"credentialRevision,string"`
-	ModelVersion       string           `json:"modelVersion"`
-	Revision           string           `json:"revision"`
-	Available          []string         `json:"availableOrganizations,omitempty"`
-	Text               bool             `json:"text"`
-	Abilities          []AccountAbility `json:"abilities"`
+	CommerceActionTestEnabled bool             `json:"commerceActionTestEnabled,omitempty"`
+	CommerceActionCurrent     bool             `json:"commerceActionCurrent,omitempty"`
+	CommerceDocumentsPending  bool             `json:"commerceDocumentsPending,omitempty"`
+	TextVerified              bool             `json:"textVerified,omitempty"`
+	PriceUnavailable          bool             `json:"priceUnavailable,omitempty"`
+	ConnectionID              string           `json:"connectionId"`
+	Model                     string           `json:"model"`
+	CredentialRevision        int64            `json:"credentialRevision,string"`
+	ModelVersion              string           `json:"modelVersion"`
+	Revision                  string           `json:"revision"`
+	Available                 []string         `json:"availableOrganizations,omitempty"`
+	Text                      bool             `json:"text"`
+	Abilities                 []AccountAbility `json:"abilities"`
 }
 
 // Directory metadata is a display hint, never test evidence. Keep all
@@ -311,6 +314,20 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 		v.TextVerified, err = s.testVerified(ctx, t, rate)
 		if err != nil {
 			return zero, err
+		}
+		if p.platformCommerceEnabled(t, s.Catalog.now()) && p.ownedCommerceProject == s.ProjectID {
+			v.CommerceActionTestEnabled = true
+			candidate := s.withAbility(t, ai.CommerceActionTestAbilityV2)
+			q, err := s.commerceTestQualification(ctx, candidate, "")
+			if err != nil {
+				return zero, err
+			}
+			v.CommerceActionCurrent = q.BoundEvidenceVersion != ""
+			v.CommerceDocumentsPending = v.CommerceActionCurrent
+			if q.Ready && q.CommerceConfiguration != nil {
+				_, _, available := s.Catalog.CommerceExecutionDocumentsCurrent(*q.CommerceConfiguration)
+				v.CommerceDocumentsPending = !available
+			}
 		}
 	}
 	if !live(ctx) {

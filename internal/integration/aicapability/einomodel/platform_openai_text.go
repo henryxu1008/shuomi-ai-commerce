@@ -56,9 +56,15 @@ func projectPlatformOpenAICount(w OpenAITextProbeWire) (OpenAISolCountWire, erro
 	return OpenAISolCountWire{Endpoint: OpenAISolCountEndpoint, Body: body, CountSHA: wireSHA(body), CreateSHA: w.digest}, nil
 }
 
-func (c GuardConfig) longCommerceRoute() bool {
-	return c.longCommerceReply && c.countedCommerceStream && c.ownedText && c.UsageOnly && c.operation == ai.OperationCommerceGoalDecision &&
+func (c GuardConfig) countedCommerceRoute() bool {
+	owned := c.ownedText && c.UsageOnly && !c.directSettlement
+	platform := !c.ownedText && !c.UsageOnly && c.directSettlement && c.commerceSchema == ai.CommerceDecisionSchemaV2
+	return c.countedCommerceStream && (owned || platform) && c.operation == ai.OperationCommerceGoalDecision &&
 		c.Adapter == AdapterOpenAIResponses && c.AdapterPolicyVersion == ai.PlatformOpenAITextPolicy && c.Endpoint == credential.OfficialOpenAIBaseURL && c.ModelID == c.ResponseModelID
+}
+
+func (c GuardConfig) longCommerceRoute() bool {
+	return c.longCommerceReply && c.countedCommerceRoute()
 }
 
 func validPlatformOpenAIConfig(c GuardConfig) bool {

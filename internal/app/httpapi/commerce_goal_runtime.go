@@ -187,11 +187,9 @@ func (a *aiWorkbenchApplication) retainedCommerceBlocksLegacy(ctx context.Contex
 	return selected || err != nil
 }
 
-// The current-message direct route is only admitted on the actual native
-// enterprise-owned configuration. Fixed platform/legacy permissions are not
-// inferred from the presence of a quote.
+// Only the counted purpose selected for the message can enter this route.
 func configuredCommerceProfile(p CommerceGoalProfile) bool {
-	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && p.Model.BillingMode == aicapability.ModelUsageOnly
+	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && (p.Model.BillingMode == aicapability.ModelUsageOnly || p.CredentialOwner == credential.PlatformOwner && p.Model.PlatformOpenAIText() && p.MaxMicropoints > 0)
 }
 
 func dynamicCommerceCommand(c aiworkbench.PlanningCommand) bool {

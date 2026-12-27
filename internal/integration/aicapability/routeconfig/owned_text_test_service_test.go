@@ -35,6 +35,45 @@ func TestOwnedTextTestQuoteIsolation(t *testing.T) {
 	require.Equal(t, "over-limit", why)
 }
 
+func TestCommerceQuoteSharesStrictProtocolAndSeparatesPayers(t *testing.T) {
+	op := PlatformOpenAITextProbeOperator{"ops", "project", "operator", "member"}
+	p := &TextTests{ownedCommerceProject: op.Project, cfg: TextTestConfig{OwnedText: true, UnifiedText: true, EnterpriseRates: true, OpenAIEnterpriseText: true, Version: "test", Operator: op, From: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour)}}
+	m := credential.Metadata{OrganizationID: credential.PlatformOwner, ConnectionID: ai.ScopedCommandID("uc-", "owner", "ops", "actor", "connection"), Provider: "openai", Channel: credential.OfficialOpenAIChannel, Region: "global", BaseURL: credential.OfficialOpenAIBaseURL, Revision: 1, KeyPresent: true, Enabled: true}
+	target := textTestTarget{meta: m.WithIdentity(), source: "registered-text", registeredScope: true, model: "future-text", version: "reg", registration: 1, enterpriseOpenAI: true, ability: ai.CommerceActionTestAbilityV2}
+	rate := testrates.Observation{Price: testrates.Price{Provider: "openai", Model: target.model, Snapshot: "future-text-snapshot", Input: 2000000, Output: 10000000, Cached: 200000}, EnterpriseMaxInput: 272000, Document: sha256.Sum256([]byte("synthetic")), Until: time.Now().Add(time.Minute)}
+	rate.ConfirmedSnapshot = rate.Snapshot
+	platform, why := p.quoteFor(target, "key", rate, op, false)
+	require.Empty(t, why)
+	require.EqualValues(t, 6656, platform.worst)
+	other := op
+	other.Member = "other"
+	_, why = p.quoteFor(target, "key", rate, other, false)
+	require.NotEmpty(t, why)
+	_, why = p.quoteFor(target, "key", rate, op, true)
+	require.NotEmpty(t, why)
+	company := target
+	company.meta.OrganizationID = "acme"
+	company.meta = company.meta.WithIdentity()
+	company.source = credential.OfficialMiniTemplate
+	other.Organization = "acme"
+	companyQuote, why := p.quoteFor(company, "key", rate, other, true)
+	require.Empty(t, why)
+	require.Equal(t, platform.wire.Digest(), companyQuote.wire.Digest())
+	require.NotEqual(t, platform.id, companyQuote.id)
+	_, why = p.quoteFor(company, "key", rate, op, false)
+	require.NotEmpty(t, why)
+	legacy := target
+	legacy.ability = ai.CommerceActionTestAbility
+	_, why = p.quoteFor(legacy, "key", rate, op, false)
+	require.NotEmpty(t, why)
+	rate.Output = 30000000
+	_, why = p.quoteFor(target, "key", rate, op, false)
+	require.Equal(t, "over-limit", why)
+	rate.ConfirmedSnapshot = ""
+	_, why = p.quoteFor(target, "key", rate, op, false)
+	require.Equal(t, "unsupported-protocol", why)
+}
+
 func TestOwnedTextTestBeijingRequiresExactWorkspaceAndSeparateEndpoint(t *testing.T) {
 	op := PlatformOpenAITextProbeOperator{"acme", "project", "actor", "member"}
 	p := &TextTests{cfg: TextTestConfig{OwnedText: true, UnifiedText: true, BailianEnterpriseText: true, Operator: op}}

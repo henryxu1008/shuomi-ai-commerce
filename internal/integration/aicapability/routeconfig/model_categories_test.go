@@ -174,12 +174,22 @@ Standard
 		require.EqualValues(t, 400000, observed.CommerceLimits.Context)
 		require.EqualValues(t, 750000, observed.Input)
 		require.Equal(t, 4, calls)
+		// The same anonymous verifier must work with the platform registration
+		// alone, without first opening the model or an enterprise credential.
+		warm.TextTests.cfg.OwnedText = false
+		warm.TextTests.rates = testrates.New(transport)
+		require.Equal(t, cred.PlatformOwner, warm.publicTargets(t.Context())["openai"]["shared-model"].meta.OrganizationID)
+		require.NoError(t, warm.refreshCapabilities(t.Context(), capabilityChecks{}))
+		_, ok = warm.TextTests.rates.CommerceObservation("shared-model", time.Now())
+		require.True(t, ok)
+		require.Equal(t, 8, calls, "image-only and unknown models are not separately requested")
 		// A withdrawn endpoint can disappear from the category result. A
 		// cold verifier must still learn that explicit change in the background.
 		removedResponses = true
 		warm.TextTests.rates = testrates.New(transport)
 		require.NoError(t, warm.refreshCapabilities(t.Context(), capabilityChecks{}))
 		require.True(t, warm.TextTests.rates.CommerceSnapshotChanged("shared-model", "shared-model", "shared-model-2026-01-01"))
+		warm.TextTests.cfg.OwnedText = true
 		removedResponses = false
 		warm.TextTests.ownedCommerceProject = ""
 		saved, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")

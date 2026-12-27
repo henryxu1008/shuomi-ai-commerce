@@ -156,9 +156,22 @@ func sameRoute(a, b QualifiedRoute) bool {
 	return subtle.ConstantTimeCompare(ah[:], bh[:]) == 1
 }
 
+func (r QualifiedRoute) countedCommerceOwner() bool {
+	if !r.Profile.CountedCommerceAction() || r.TextPurposeSpendLimits != r.Profile.PlatformTextLimits {
+		return false
+	}
+	switch r.Profile.BillingMode {
+	case aicapability.ModelUsageOnly:
+		return r.CredentialOwner == "" && r.Profile.OwnedEnterpriseText()
+	case aicapability.ModelPlatformPoints:
+		return r.CredentialOwner == credential.PlatformOwner && r.Profile.PlatformOpenAIText()
+	}
+	return false
+}
+
 func sameCountedCommerceMetadata(a, b QualifiedRoute) bool {
-	return a.CredentialOwner == "" && b.CredentialOwner == "" && a.Profile == b.Profile &&
-		a.Profile.CountedCommerceAction() && a.Endpoint == b.Endpoint && a.hasBoundEndpoint() && b.hasBoundEndpoint() &&
+	return a.countedCommerceOwner() && b.countedCommerceOwner() && a.CredentialOwner == b.CredentialOwner && a.Profile == b.Profile &&
+		a.Endpoint == b.Endpoint && a.hasBoundEndpoint() && b.hasBoundEndpoint() &&
 		a.ApprovedResponseWireDigest == b.ApprovedResponseWireDigest
 }
 
@@ -171,7 +184,7 @@ func (e *Executor) admittedCountedMetadata(ctx context.Context, in aicapability.
 		return QualifiedRoute{}, errors.Join(ErrNotDispatched, err)
 	}
 	route, err := e.ResolveCommerceMetadata(ctx, admissionMetadata(in))
-	if err != nil || route.APIKey != "" || route.CredentialOwner != "" || route.Profile != in.Profile || !route.hasBoundEndpoint() || route.TextPurposeSpendLimits != (aicapability.TextPurposeSpendLimits{}) {
+	if err != nil || route.APIKey != "" || !route.countedCommerceOwner() || route.Profile != in.Profile || !route.hasBoundEndpoint() {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil
@@ -230,7 +243,8 @@ func (e *Executor) admittedRoute(ctx context.Context, input aicapability.TextInp
 	} else if input.Profile.PlatformEnterpriseText() {
 		dynamic := input.Budget.AllocationVersion == aicapability.MiniTextAllocationV1
 		bounded := input.Profile.PlatformOpenAIText() || input.Profile.PlatformPresetText()
-		if !dynamic && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
+		counted := input.Profile.CountedCommerceAction() && input.Operation == aicapability.OperationCommerceGoalDecision && input.Budget.AllocationVersion == aicapability.CommerceCountedAllocationV1
+		if !dynamic && !counted && (input.ChatPlainReply || input.Budget != (aicapability.TextBudgetRequest{})) ||
 			bounded && (quote.EffectiveBudget.OutputTokens < 16 || input.Profile.PlatformTextLimits != route.TextPurposeSpendLimits) ||
 			dynamic && quote.EffectiveBudget.OutputTokens <= aicapability.BailianPlainChatVerificationOutputTolerance ||
 			input.TaskBudget != (aicapability.TextTaskBudget{}) && !input.TaskBudget.Covers(quote) ||
@@ -644,6 +658,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		MaximumOutputTokens: int(p.MaximumCompletionTokens), MaximumRequestBytes: int64(p.MaximumInputBytes),
 		MaximumResponseBytes: int64(p.MaximumOutputBytes), Timeout: p.DeadlineBound}
 	if counted {
+		guardCfg.ModelID = p.OwnedCommerceAction.Capacity.Snapshot
 		// The exact Responses Count/Create protocol can return the request's
 		// schema and metadata in its response envelope. Use the existing
 		// qualification transport's finite envelope ceiling, not the model's
@@ -710,7 +725,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	// prompt or a provider-chosen alias. No count is sent here.
 	var countWire OpenAISolCountWire
 	if counted {
-		if !commerce || !usageOnly || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+		if !commerce || !usageOnly && !commerceDirect || baseTransport == nil || !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
 			return TextOutput{}, ErrNotDispatched
 		}
 		raw, err := dynamicResponsesWire(input, quote)
@@ -793,7 +808,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 				}
 			}
 		}
-		if usageOnly {
+		if usageOnly || counted {
 			if err := e.AuthorizeInvocation(ctx, record); err != nil {
 				return ErrNotDispatched
 			}
@@ -858,6 +873,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 		record.Outcome = aicapability.InvocationFailed
 		record.FinishedAt = time.Now().UTC()
 		record.ErrorCode = "rejected_before_dispatch"
+		record.UsageKnown, record.EstimatedCostKnown = !usageOnly, !usageOnly
 		if e.terminal(ctx, record) != nil {
 			return TextOutput{}, ErrOutcomeUnknown
 		}
@@ -874,6 +890,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			return TextOutput{}, ErrNotDispatched
 		}
 		acquired, claimErr := commerceClaim.ClaimCommerceGoalInvocation(ctx, record, *input.CommerceTaskBudget)
+		if commerceDirect && !acquired && errors.Is(claimErr, aicapability.ErrSharedPlatformSendStopped) {
+			// A pre-insert payer denial has no dispatch to reconcile.
+			return TextOutput{}, errors.Join(ErrNotDispatched, claimErr)
+		}
 		if !acquired && aicapability.CategoryOf(claimErr) == aicapability.ErrorBudgetExceeded && errors.Is(claimErr, aicapability.ErrTextBudgetInsufficient) {
 			return TextOutput{}, errors.Join(ErrNotDispatched, claimErr)
 		}
@@ -897,7 +917,7 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 	componentConfig := ComponentConfig{explicitNoCache: guardCfg.explicitNoCache, countedCommerceStream: guardCfg.countedCommerceStream, commerceSchema: commerceWireSchema(input), commerceDecision: input.Operation == aicapability.OperationCommerceGoalDecision, Adapter: guardCfg.Adapter, Endpoint: route.Endpoint,
 		ThinkingMode: p.ThinkingMode,
 		ProviderID:   p.ProviderID, AdapterPolicyVersion: p.AdapterPolicyVersion,
-		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: p.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}
+		ProductPlanning: guardCfg.ProductPlanning, ProjectSellingPoints: guardCfg.ProjectSellingPoints, APIKey: route.APIKey, ModelID: guardCfg.ModelID, MaximumOutputTokens: guardCfg.MaximumOutputTokens}
 	component, err := NewComponent(ctx, componentConfig, guard)
 	if err != nil {
 		if counted {
@@ -993,6 +1013,18 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 					if err != nil || !sameRoute(route, current) || e.AuthorizeInvocation(active, record) != nil {
 						return false
 					}
+					if commerceDirect {
+						// Count exposes the same content as Create. Require the
+						// same original payer claim at both handoffs.
+						cleanup, commerceSpendError = beforeSend(active)
+						if commerceSpendError != nil {
+							return false
+						}
+						commerceSpendError = commerceOwner.CheckCommerceGoalSpend(active, record)
+						if commerceSpendError != nil {
+							return false
+						}
+					}
 					// Recheck the original authorization and exact current
 					// route after the invocation owner checked the claim.
 					if beforeReserve(active) != nil {
@@ -1001,6 +1033,10 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 					current, err = e.admitted(active, input, quote)
 					return err == nil && sameRoute(route, current) && dispatchContextActive(active) && p.OwnedCommerceAction.Capacity.CurrentAt(time.Now())
 				}, baseTransport, quote.EffectiveBudget.BillableInputTokens, func() { countAttempted = true })
+				if cleanup != nil {
+					cleanup()
+					cleanup = nil
+				}
 				if reason == "" && !dispatchContextActive(countCtx) {
 					reason = "input-count-unknown"
 				}

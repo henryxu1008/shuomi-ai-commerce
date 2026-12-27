@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"slices"
 	"strings"
 	"sync"
@@ -145,6 +146,20 @@ func (m *commerceDecisionModel) prepare(in agent.ModelInput) (ai.TextInputIdenti
 		}
 		input.Budget = ai.TextBudgetRequest{AllocationVersion: ai.CommerceCountedAllocationV1,
 			TokensRemaining: m.profile.Limits.Tokens - used.Tokens, ModelCallsRemaining: m.profile.Limits.ModelCalls - used.ModelCalls}
+		if input.Profile.BillingMode == ai.ModelPlatformPoints {
+			// The frozen grant is for this Run. Project only the unspent
+			// portion into the next quote. USD micros × frozen FX / 10,000
+			// gives micropoints. Round prior spend up for this bound only;
+			// settlement and the durable claim use actual usage partitions.
+			spent := new(big.Int).Mul(big.NewInt(used.CostMicros), big.NewInt(input.Profile.OfficialTariff.CNYMicrosPerCurrencyUnit))
+			spent.Add(spent, big.NewInt(9999)).Quo(spent, big.NewInt(10000))
+			if !spent.IsInt64() || spent.Int64() >= m.profile.MaxMicropoints || used.CostMicros >= m.profile.Limits.CostMicros {
+				return input, q, upper, ai.ErrTextBudgetInsufficient
+			}
+			input.CommerceTaskBudget.MaxCostMicros = m.profile.Limits.CostMicros
+			input.Budget.CostMicrosRemaining = m.profile.Limits.CostMicros - used.CostMicros
+			input.Budget.PointsRemaining = m.profile.MaxMicropoints - spent.Int64()
+		}
 	}
 	q, err = ai.QuoteText(input)
 	if err != nil {
@@ -212,9 +227,23 @@ func (m *commerceDecisionModel) Decide(ctx context.Context, in agent.ModelInput)
 	}
 	result.Usage = agent.ObservedUsage{Known: true, Tokens: int64(out.Usage.TotalTokens), UsageOnly: u.UsageOnly, Currency: q.Currency}
 	if !u.UsageOnly {
-		cost, err := i.Profile.CommerceObservedReferenceCost(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
-		if err != nil {
+		cost, costErr := i.Profile.CommerceObservedReferenceCost(int64(out.Usage.PromptTokens), int64(out.Usage.CompletionTokens))
+		if costErr != nil {
 			return agent.ModelResult{InvocationID: in.InvocationID}, governed.ErrOutcomeUnknown
+		}
+		if i.Profile.CountedCommerceAction() {
+			observed, rates := out.Usage.BillableUsage, i.Profile.OfficialTariff.Rates
+			if observed == nil || observed.InputText != int64(out.Usage.PromptTokens) || observed.OutputText != int64(out.Usage.CompletionTokens) {
+				return agent.ModelResult{InvocationID: in.InvocationID}, governed.ErrOutcomeUnknown
+			}
+			if _, e := i.Profile.OfficialTariff.SettlementMicropoints(*observed); e != nil {
+				return agent.ModelResult{InvocationID: in.InvocationID}, governed.ErrOutcomeUnknown
+			}
+			var ok bool
+			cost, ok = ai.TextTestCost(observed.InputText, observed.OutputText, observed.CachedInputText, rates.InputText, rates.OutputText, rates.CachedInputText)
+			if !ok {
+				return agent.ModelResult{InvocationID: in.InvocationID}, governed.ErrOutcomeUnknown
+			}
 		}
 		result.Usage.CostMicros = cost
 	}

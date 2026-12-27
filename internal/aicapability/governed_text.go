@@ -349,6 +349,14 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		// token/call allowance; the official capacity is already in Profile.
 		want := TextBudgetRequest{AllocationVersion: CommerceCountedAllocationV1,
 			TokensRemaining: i.Budget.TokensRemaining, ModelCallsRemaining: i.Budget.ModelCallsRemaining}
+		if p.BillingMode == ModelPlatformPoints {
+			want.CostMicrosRemaining, want.PointsRemaining = i.Budget.CostMicrosRemaining, i.Budget.PointsRemaining
+			if b == nil || want.CostMicrosRemaining <= 0 || want.CostMicrosRemaining > b.MaxCostMicros ||
+				want.PointsRemaining <= 0 || want.PointsRemaining > b.MaxMicropoints ||
+				!p.PlatformTextLimits.Covers(b.MaxCostMicros, b.MaxMicropoints) {
+				return TextQuote{}, ErrTextBudgetInsufficient
+			}
+		}
 		if !counted || !adaptive || i.Budget != want {
 			return TextQuote{}, ErrTextEnvelope
 		}
@@ -368,7 +376,8 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		i.System == "" || !utf8.ValidString(i.System) || !utf8.ValidString(i.Prompt) {
 		return TextQuote{}, ErrTextEnvelope
 	}
-	if counted && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) {
+	if counted && !p.OwnedCommerceAction.Capacity.CurrentAt(time.Now()) ||
+		(p.BillingMode == ModelPlatformPoints && counted) != (b.MaxCostMicros != 0) {
 		return TextQuote{}, ErrTextProfile
 	}
 	protocol, _ := CommerceProtocolForSchema(p.OutputSchemaVersion)
@@ -385,7 +394,8 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 		return TextQuote{}, ErrTextEnvelope
 	}
 	wireBound := int64(len(wire) + 1024)
-	if wireBound > int64(p.MaximumInputBytes) || wireBound > p.MaximumPromptTokens {
+	paidCounted := counted && p.BillingMode == ModelPlatformPoints
+	if wireBound > int64(p.MaximumInputBytes) || !paidCounted && wireBound > p.MaximumPromptTokens {
 		return TextQuote{}, ErrTextInputLimit
 	}
 	// Preserve historical zero-allocation quotes exactly. For the new
@@ -394,8 +404,17 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	// maximum before the already-frozen Create may be sent.
 	eff := EffectiveTextBudget{ContextInputTokens: p.MaximumPromptTokens, BillableInputTokens: p.MaximumPromptTokens, OutputTokens: p.MaximumCompletionTokens, WireBytes: wireBound}
 	if allocation != nil {
-		eff.ContextInputTokens, eff.BillableInputTokens = wireBound, wireBound
-		eff.OutputTokens = min(p.MaximumCompletionTokens, p.OwnedCommerceAction.Capacity.ContextTokens-wireBound, allocation.TokensRemaining-wireBound)
+		inputBound := wireBound
+		if paidCounted {
+			// Wire size bounds the serialized bytes, not token consumption.
+			// The authoritative count must fit this independent allowance.
+			inputBound = min(inputBound, p.MaximumPromptTokens, allocation.TokensRemaining-16)
+			if inputBound < 1 {
+				return TextQuote{}, ErrTextBudgetInsufficient
+			}
+		}
+		eff.ContextInputTokens, eff.BillableInputTokens = inputBound, inputBound
+		eff.OutputTokens = min(p.MaximumCompletionTokens, p.OwnedCommerceAction.Capacity.ContextTokens-inputBound, allocation.TokensRemaining-inputBound)
 		if eff.OutputTokens < 16 {
 			return TextQuote{}, ErrTextBudgetInsufficient
 		}
@@ -405,6 +424,20 @@ func quoteCommerceDecision(i TextInputIdentity) (TextQuote, error) {
 	if p.BillingMode == ModelPlatformPoints {
 		if !p.PlatformOpenAIText() || b.MaxMicropoints <= 0 || p.OfficialTariff.Rates.CachedInputText > p.OfficialTariff.Rates.InputText {
 			return TextQuote{}, ErrTextEnvelope
+		}
+		if counted {
+			if allocation == nil {
+				return TextQuote{}, ErrTextEnvelope
+			}
+			// Price only this round's frozen upper bound. The original grant
+			// covers the entire Run and the ledger rechecks the remaining balance.
+			eff.OutputTokens, q.MaximumCostMicros, eff.MaximumMicropoints, err = fitTextOutput(
+				16, eff.OutputTokens, eff.BillableInputTokens, *allocation, p.CostFor, p.OfficialTariff.ReserveTextMicropoints)
+			if err != nil {
+				return TextQuote{}, err
+			}
+			q.MaximumTokens, q.EffectiveBudget = eff.BillableInputTokens+eff.OutputTokens, eff
+			return q, nil
 		}
 		q.MaximumCostMicros, err = p.MaximumCost()
 		if err != nil {

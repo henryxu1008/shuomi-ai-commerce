@@ -556,8 +556,7 @@ func (g *GuardedClient) RoundTrip(req *http.Request) (*http.Response, error) {
 	if countedStream {
 		// The stream option is already part of the exact SDK Create digest;
 		// unlike ordinary preview, never append fields after Count/claim.
-		if g.cfg.operation != aicapability.OperationCommerceGoalDecision || !g.cfg.ownedText || !g.cfg.UsageOnly || g.cfg.Adapter != AdapterOpenAIResponses ||
-			g.cfg.AdapterPolicyVersion != aicapability.PlatformOpenAITextPolicy || g.cfg.approvedResponseWireDigest == "" || g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint {
+		if !g.cfg.countedCommerceRoute() || g.cfg.approvedResponseWireDigest == "" || g.endpoint.String() != aicapability.OfficialOpenAITextEndpoint {
 			return nil, ErrNotDispatched
 		}
 		req = req.Clone(req.Context())
