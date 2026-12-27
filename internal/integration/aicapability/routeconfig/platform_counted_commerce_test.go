@@ -50,8 +50,21 @@ func TestPlatformCountedCommerceRequiresCurrentOpenBaseAndReceipt(t *testing.T) 
 	s := &d.SharedModelService{Catalog: catalog, Repository: store}
 	scope := d.Scope{OrganizationID: "org", Capability: d.SharedModelCapability}
 	choice := *store.heads[scope].Payload.SharedModels
+	choice.Text = ref
+	store.put(scope, d.Payload{SharedModels: &choice})
+	view, err := s.ModelPurposes(ctx, "org", string(ai.OperationCommerceGoalDecision))
+	require.NoError(t, err)
+	require.Len(t, view.Rows, 1)
+	require.Nil(t, view.Rows[0].Current, "a generic text default must not select shared Chat")
+	_, _, err = s.CommerceDecisionRoute(ctx, "org")
+	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
 	choice.ModelPurposes = map[string]d.PurposeSelection{string(ai.OperationCommerceGoalDecision): {Reference: ref, Model: model.Model}}
 	store.put(scope, d.Payload{SharedModels: &choice})
+	view, err = s.ModelPurposes(ctx, "org", string(ai.OperationCommerceGoalDecision))
+	require.NoError(t, err)
+	require.NotNil(t, view.Rows[0].Current)
+	require.True(t, view.Rows[0].Current.Ready, view.Rows[0].Current.Reason)
+	require.Nil(t, view.Rows[0].Default)
 	route, rev, err := s.CommerceDecisionRoute(ctx, "org")
 	require.NoError(t, err, route.Reason)
 	require.NotEmpty(t, rev)
