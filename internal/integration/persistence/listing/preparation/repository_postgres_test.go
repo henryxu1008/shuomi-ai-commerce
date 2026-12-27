@@ -294,6 +294,23 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 			require.Positive(t, single)
 			t.Logf("SQL statements per stage page, 1 item %d, 20 items %d", single, many)
 			require.Equal(t, one.Items[0], first.Items[0])
+			// A whole batch and a plan limited to a different member need distinct labels.
+			batch := preparation.ProductPick{PreparationID: receipt.Preparation.ID}
+			picks := []preparation.ProductPick{batch}
+			for _, item := range first.Items {
+				picks = append(picks, preparation.ProductPick{PreparationID: batch.PreparationID, SourceID: item.SourceID})
+			}
+			counter.reads = 0
+			labels := selector.ProductLabels(actor, picks[:1])
+			require.Len(t, labels, 1)
+			require.Equal(t, "商品", labels[batch].Title)
+			require.Equal(t, "SKU-SECOND-PAGE", labels[batch].SKU)
+			labelReads := counter.reads
+			counter.reads = 0
+			require.Len(t, selector.ProductLabels(actor, picks), len(picks))
+			require.Equal(t, labelReads, counter.reads, "one page must not read labels per row")
+			t.Logf("SQL statements for labels, 1 pick %d, %d picks %d", labelReads, len(picks), counter.reads)
+			require.Empty(t, selector.ProductLabels(actor, []preparation.ProductPick{{PreparationID: uuid.NewString(), SourceID: picks[1].SourceID}}))
 			next, _ := read(20, first.NextCursor)
 			require.Equal(t, projected[20].SourceID, next.Items[0].SourceID)
 			summary := func(item listingapp.StageItem) map[string]any {
@@ -322,6 +339,10 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 			broken, _ := read(20, "")
 			require.Nil(t, summary(broken.Items[0]))
 			require.Equal(t, "商品", summary(broken.Items[1])["title"])
+			labels = selector.ProductLabels(actor, picks)
+			require.NotContains(t, labels, batch)
+			require.NotContains(t, labels, picks[1])
+			require.Contains(t, labels, picks[2])
 			require.NoError(t, db.Exec(stmt, originalHash, scope.OrganizationID, source.ProductKey).Error)
 
 			otherOwner, err := collection.NewService(collectionRepo, fixedAuth{collection.Scope{scope.OrganizationID, scope.ActorID, "different-member"}}, unusedSources{})
@@ -330,6 +351,7 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 			require.NoError(t, err)
 			_, err = app.Stages(actor, receipt.Preparation.ID, replacement, "all", collection.Query{Limit: 20}, "")
 			require.Error(t, err, "Supply read cannot substitute for this member's Data read")
+			require.Empty(t, app.Sources.ProductLabels(actor, picks))
 		})
 
 		// Rebinding this Workbench store cannot surface the former shop's draft.

@@ -169,20 +169,26 @@ func (s *SourceSelector) VisitPage(ctx context.Context, scope Scope, prepID stri
 	if len(items) != len(ids) {
 		return ErrForbidden
 	}
-	sources := make(map[catalog.SnapshotVersion][]SourceItem)
-	refs := make([]catalog.SnapshotVersion, 0, len(items))
 	for _, item := range items {
 		if !expected[item.ID] || item.PreparationID != prepID || !validRetainedSource(item) {
 			return ErrForbidden
 		}
 		delete(expected, item.ID)
+	}
+	return s.visitRetained(ctx, scope, owner, snapshots, items, visit)
+}
+
+func (s *SourceSelector) visitRetained(ctx context.Context, scope Scope, owner collection.AuthorizedOwner, snapshots catalog.SnapshotPageReader, items []SourceItem, visit func(SourceItem, catalog.PublishedSnapshot)) error {
+	sources := make(map[catalog.SnapshotVersion][]SourceItem)
+	refs := make([]catalog.SnapshotVersion, 0, len(items))
+	for _, item := range items {
 		ref := catalog.SnapshotVersion{ProductKey: item.Source.ProductKey, Version: item.Source.Version}
 		if len(sources[ref]) == 0 {
 			refs = append(refs, ref)
 		}
 		sources[ref] = append(sources[ref], item)
 	}
-	err = snapshots.VisitSnapshots(ctx, scope.OrganizationID, refs, func(snapshot catalog.PublishedSnapshot) error {
+	err := snapshots.VisitSnapshots(ctx, scope.OrganizationID, refs, func(snapshot catalog.PublishedSnapshot) error {
 		ref := catalog.SnapshotVersion{ProductKey: snapshot.Identity.ProductKey, Version: snapshot.Version}
 		if len(sources[ref]) == 0 {
 			return ErrForbidden

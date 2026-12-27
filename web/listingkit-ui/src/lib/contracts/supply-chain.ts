@@ -91,7 +91,7 @@ export const targetInputSchema=z.union([shopifyTargetInputSchema,shopifyRulesQue
 const officialMerchantSchema=z.object({organization_id:text(128),store_id:collectionID,site:z.literal("shein-us"),store_version:revision,connection_revision:revision,application_revision:text(128),application_id:text(128),application_type:applicationModeSchema,supplier_identity_hash:z.string().regex(/^[0-9a-f]{64}$/),service_expires_at:time});
 const localMerchantSchema=officialMerchantSchema.extend({platform:z.literal("shein"),connection_revision:z.literal(0),application_id:z.literal(""),application_revision:z.literal(""),application_type:z.literal("self_operated"),service_expires_at:z.literal("0001-01-01T00:00:00Z")}).strict();
 const merchantSchema=z.union([officialMerchantSchema,localMerchantSchema]);
-export const preparationSchema=z.object({id:collectionID,sourceBatchId:collectionID,sourceRevision:revision,name:text(200),count:integer,revision,createdAt:time});
+export const preparationSchema=z.object({id:collectionID,sourceBatchId:collectionID,sourceRevision:revision,name:text(200),count:integer,revision,createdAt:time,product:plans.listingProductSchema.optional()});
 const sourceSchema=z.object({id:collectionID,preparationId:collectionID,collectionItemId:collectionID,collectionRevision:revision,source:collectionItemSchema.shape.source});
 export const COMPLETION_MAX_BYTES=64*1024;
 export const completionInputSchema=z.object({sourceId:collectionID,expectedRevision:integer,content:completionContentSchema}).strict().refine(value=>completionPayloadBytes(value)<=COMPLETION_MAX_BYTES,"候选内容超过64KiB保存上限");

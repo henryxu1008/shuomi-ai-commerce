@@ -571,6 +571,35 @@ it("shows the requested review list without requiring the publishing configurati
  expect(screen.getByRole("link",{name:/^待审核/})).toHaveAttribute("aria-current","page");expect(screen.queryByText("发布配置流程")).not.toBeInTheDocument();
 });
 
+it("identifies same-name batches before selection and retains the chosen item's title without detail requests",async()=>{
+ const base={name:"自有商品库",count:1,createdAt:"2026-10-08T00:00:00Z",sourceBatchId:source,revision:1,sourceRevision:1};
+ const selected={...base,id:prep,product:{title:"蓝色水杯",sku:"BLUE-1"}};
+ state.preparations.mockResolvedValue({items:[{...base,id:source,product:{title:"红色水杯"}},selected,
+  {...base,id:store,product:{title:"",sku:"BAG-2"},count:3}],total:3});
+ state.preparation.mockResolvedValue(selected);
+ render(<ListingPage initialStage="waiting"/>);
+ await userEvent.click(screen.getByRole("button",{name:"选择商品"}));
+ expect(await screen.findByRole("heading",{name:"红色水杯"})).toBeVisible();
+ expect(screen.getByRole("heading",{name:/BAG-2 等 3 件/})).toBeVisible();
+ expect(state.detail).not.toHaveBeenCalled();
+ expect(state.sources).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button",{name:/选择批次.*蓝色水杯.*BLUE-1/}));
+ await waitFor(()=>expect(state.preparation.mock.calls.at(-1)?.[1]).toBe(prep));
+ expect((await screen.findAllByText(/蓝色水杯/))[0]).toBeVisible();
+ expect(screen.queryByText("红色水杯")).toBeNull();
+});
+
+it("does not show the previous page of product labels when a batch page fails",async()=>{
+ state.preparations.mockResolvedValue({items:[{id:prep,name:"上一页商品",count:1,createdAt:"2026-10-08T00:00:00Z"}],total:2,nextCursor:prep});
+ render(<ListingPage initialStage="uploaded"/>);
+ await screen.findByText("上一页商品");
+ state.preparations.mockRejectedValue(new SupplyAPIError("PERMISSION_DENIED",403));
+ await userEvent.click(screen.getByRole("button",{name:"下一页"}));
+ await screen.findByText("当前权限不足。");
+ expect(screen.queryByText("上一页商品")).toBeNull();
+ expect(screen.queryByText(/还没有商品批次/)).toBeNull();
+});
+
 it.each(["missing","review","uploaded"] as const)("waits for a target store before counting %s and discards the result on deselection",async stage=>{
  state.preparation.mockResolvedValue({id:prep,name:"完整批次",count:1});
  state.sources.mockResolvedValue({items:[],total:1});

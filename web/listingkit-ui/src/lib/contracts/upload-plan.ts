@@ -7,6 +7,7 @@ const revision=integer.positive();
 const version=z.string().regex(/^[1-9][0-9]*$/);
 const hash=z.string().regex(/^[a-f0-9]{64}$/);
 const selection=z.array(collectionID).min(1).max(1000).refine(v=>new Set(v).size===v.length).optional();
+export const listingProductSchema=z.object({title:z.string().max(2000),sku:z.string().max(200).optional()});
 export const uploadPlanInputSchema=z.object({
  preparationId:collectionID,expectedRevision:revision,storeId:collectionID,sourceIds:selection,
  rule:z.literal("standard"),publicationMode:z.enum(["platform","platform_draft"]),

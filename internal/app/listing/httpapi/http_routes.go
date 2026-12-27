@@ -430,7 +430,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				}
 				output, err = app.OptimizationOptions(ctx, q)
 			case "preparation":
-				output, err = app.Preparations.Read(ctx, c.Param("preparation_id"))
+				var item preparation.Preparation
+				item, err = app.Preparations.Read(ctx, c.Param("preparation_id"))
+				if err == nil {
+					output = preparationViews(ctx, app.Sources, []preparation.Preparation{item})[0]
+				}
 			case "stages":
 				values, e := url.ParseQuery(c.Request.URL.RawQuery)
 				if e != nil || len(values["storeId"]) != 1 || !collection.ValidID(values.Get("storeId")) || len(values["stage"]) != 1 || !validStage(values.Get("stage")) || len(values["planId"]) > 1 || values.Has("planId") && !collection.ValidID(values.Get("planId")) || len(values["sourceKind"]) > 1 || values.Has("sourceKind") && !collection.ValidSourceKind(values.Get("sourceKind")) {
@@ -475,7 +479,11 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				}
 				switch spec.action {
 				case "list":
-					output, err = app.Preparations.List(ctx, q)
+					var page collection.Page[preparation.Preparation]
+					page, err = app.Preparations.List(ctx, q)
+					if err == nil {
+						output = collection.Page[preparationView]{Items: preparationViews(ctx, app.Sources, page.Items), Total: page.Total, NextCursor: page.NextCursor}
+					}
 				case "sources":
 					output, err = app.Preparations.ListSources(ctx, c.Param("preparation_id"), q)
 				case "operation-items":
