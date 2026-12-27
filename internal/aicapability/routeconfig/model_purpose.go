@@ -314,11 +314,18 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 		if p != string(ai.OperationCommerceGoalDecision) || !q.CommerceConfiguration.Valid(time.Now()) {
 			return "", ErrNeedsConfiguration
 		}
+		evidence := *q.CommerceConfiguration
+		// An original protocol-only receipt never contained a dated capacity.
+		// Its later public refresh must not change a saved purpose or the
+		// route digest used to locate an actual delivered Chat reply.
+		if evidence.OriginWithoutCapacity {
+			evidence.Capacity = ai.CommerceModelCapacity{Version: evidence.Capacity.Version, PublicModel: evidence.Capacity.PublicModel, Snapshot: evidence.Capacity.Snapshot}
+		}
 		return sharedDigest(struct {
 			Org, Purpose string
 			Ref          ModelBindingReference
 			Evidence     CommerceActionConfiguration
-		}{q.OrganizationID, p, q.Reference, *q.CommerceConfiguration})
+		}{q.OrganizationID, p, q.Reference, evidence})
 	}
 	op := string(choiceOperation(p))
 	return sharedDigest(struct {

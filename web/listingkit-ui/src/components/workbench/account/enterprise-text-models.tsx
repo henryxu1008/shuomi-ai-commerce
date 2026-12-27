@@ -19,6 +19,17 @@ import styles from "./model-route-pricing.module.css";
 
 export const ProviderSelectionAvailability=createContext<{text:boolean;purposes:boolean}|undefined>(undefined);
 
+function commerceStatus(item:EnterpriseTextProvider["models"][number]){
+ if(item.commerceDocumentsPending)return item.commerceActionCurrent
+  ?"经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。"
+  :"原经营动作已验证，正在自动核对规格和费率。确认前暂停使用，商品录入仍需测试。";
+ if(item.commerceActionCurrent)return item.commerceCapacityVerified
+  ?"已通过经营动作测试（含商品录入）。"
+  :"经营动作已验证，规格和费率尚未确认。确认前暂停使用，无需重复测试。";
+ if(item.commerceActionVerified)return "已通过原经营动作测试，商品录入仍需测试。";
+ return "需要验证模型能否按要求选择工具，仅通过文字回复测试还不够。";
+}
+
 type Props={
  scope:ModelRouteScope;member:string;connection:ManagedConnection;provider:EnterpriseTextProvider;
  category?:ModelCategory;onCategoryChange?:(category:ModelCategory)=>void;
@@ -81,7 +92,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
     terms:"仅发送固定合成测试，不执行任何业务工具。"+testBudget(provider),verified:!!item.commerceActionCurrent}:undefined;
    const strictControls=<div className={styles.sectionHeader}>
      <div><strong>共用 Chat · 普通聊天和经营任务</strong>
-      <p>{item.commerceCapacityVerified?item.commerceActionCurrent?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。":item.commerceActionVerified?"经营动作协议已核实；容量与执行资格仍待核实。":"需要验证模型能否按要求选择工具，仅通过文字回复测试还不够。"}</p></div>
+      <p>{commerceStatus(item)}</p></div>
      <div className={styles.actions}>
       {item.commerceCapacityVerified&&canUsePurpose&&<Button variant="outline" size="sm" asChild><Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item,true)}>配置经营用途</Link></Button>}
       {commerceActionTestOnly&&commerceStep&&<PlatformTextTest owner="enterprise" steps={[commerceStep]} scope={scope} member={member} connectionId={connectionId}
@@ -89,7 +100,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>
-     <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
+     <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent&&item.commerceCapacityVerified&&!item.commerceDocumentsPending?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
       {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
        providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}

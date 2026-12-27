@@ -128,9 +128,29 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 			last = err
 			continue
 		}
-		for id := range changes {
-			next[capabilityKey{provider, id}] = now.Add(6 * time.Hour)
+		// Classification is deliberately isolated from executable terms.
+		// Only a current owned registration can warm the latter, via the same
+		// anonymous verifier as send preparation. No keys or test receipts.
+		docs, stop := context.WithTimeout(ctx, 90*time.Second)
+		for _, id := range ids {
+			h, changed := changes[id]
+			t := models[id]
+			// An explicitly withdrawn endpoint may no longer appear among
+			// classified results. Let the official document parser see it.
+			if (!changed || h.Text) && t.enterpriseOpenAI && s.OwnedCommerceActionEnabled(t.meta.OrganizationID) {
+				current := func(ctx context.Context) bool {
+					return s.OwnedCommerceActionEnabled(t.meta.OrganizationID) && allow(ctx, id)
+				}
+				s.TextTests.rates.RefreshCommerceDocuments(docs, id, current)
+				if _, ok := s.TextTests.rates.CommerceObservation(id, time.Now()); !ok {
+					continue // retry missing terms on the shorter interval
+				}
+			}
+			if changed {
+				next[capabilityKey{provider, id}] = now.Add(6 * time.Hour)
+			}
 		}
+		stop()
 	}
 	return last
 }

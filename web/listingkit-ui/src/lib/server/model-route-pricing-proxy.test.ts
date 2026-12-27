@@ -175,6 +175,36 @@ it("keeps large classified platform lists readable without lifting detail limits
  expect(data.channels[63].modelAbilities).toHaveLength(32);
 });
 
+it("keeps a verified enterprise test separate from selection and public document readiness",async()=>{
+ const organizationId="org-a",connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const channel={organizationId,connectionId,provider:"openai",channel:"openai-direct",region:"global",account:"default",
+  revision:"1",keyPresent:true,enabled:true,models:[],baseUrl:"https://api.openai.com/v1",
+  registration:{organizationId,connectionId,template:"openai-mini-v1",name:"OpenAI",revision:"1"}};
+ const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
+ const read=(model:object,provider:object={})=>{
+  const textProviders={[connectionId]:{currency:"USD",maxCostMicros:10000,revision:"draft",canRegister:true,commerceActionTestEnabled:true,
+   models:[{model:"future",version:"draft",credentialRevision:"1",ready:false,...model}],...provider}};
+  fetch.mockResolvedValueOnce(Response.json({organizationId,channels:[channel],bindings:[],bindingTemplates:[],
+   canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders}));
+  return proxyModelRoutePricing(request(undefined,{},"/managed-channels","GET"),"token","maintainer");
+ };
+ const pending={commerceActionVerified:true,commerceDocumentsPending:true},current={...pending,commerceActionCurrent:true};
+ for(const row of [pending,current,{...pending,commerceCapacityVerified:true},{...current,ready:true,textReplyReused:true}]){
+  const response=await read(row);
+  expect(response.status).toBe(200);
+  expect((await response.json()).textProviders[connectionId].models[0]).toMatchObject(row);
+ }
+ expect((await read(current,{commerceActionTestOnly:true})).status).toBe(200);
+ expect((await read(current,{commerceActionTestEnabled:undefined})).status).toBe(502);
+ for(const row of [{commerceDocumentsPending:true},{commerceActionCurrent:true},{commerceCapacityVerified:true},
+  {...pending,ready:true,textReplyReused:true},{...current,textReplyReused:true},{...current,commerceDocumentsPending:"yes"},
+  {...current,privateDetails:"hidden"}]){
+  const response=await read(row);
+  expect(response.status).toBe(502);
+  expect(await response.json()).toEqual({code:"UNAVAILABLE"});
+ }
+});
+
 it("reads a large managed channel list without lifting unrelated limits",async()=>{
  const organizationId="org-a",template="openai-mini-v1";
  const channels=Array.from({length:128},(_,i)=>{

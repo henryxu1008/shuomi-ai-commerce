@@ -25,13 +25,20 @@ func TestOwnedReplyOnlyBindsExactCurrentCommerceEvidence(t *testing.T) {
 	require.Equal(t, snapshot, p.ModelID)
 	require.Equal(t, q.Reference.ID, p.ClientName)
 	require.NotEmpty(t, p.RoutingPolicyVersion)
+	old := evidence
+	old.Capacity.ObservedAt, old.Capacity.ValidUntil = now-7*86400, now-6*86400
+	q.CommerceConfiguration = &old
+	aged, ok := ownedReplyProfile(t.Context(), target, q)
+	require.True(t, ok)
+	require.Equal(t, p.ClientName, aged.ClientName)
+	require.False(t, old.Capacity.CurrentAt(time.Now()))
 	for _, change := range []func(*d.CommerceActionConfiguration){
 		func(e *d.CommerceActionConfiguration) { e.RegistrationRevision++ },
 		func(e *d.CommerceActionConfiguration) { e.CredentialRevision++ },
 		func(e *d.CommerceActionConfiguration) { e.ModelVersion = "different" },
 		func(e *d.CommerceActionConfiguration) { e.SchemaVersion = "" },
 		func(e *d.CommerceActionConfiguration) { e.Capacity.Snapshot = "different" },
-		func(e *d.CommerceActionConfiguration) { e.Capacity.ValidUntil = now - 1 },
+		func(e *d.CommerceActionConfiguration) { e.Capacity.ObservedAt, e.Capacity.ValidUntil = now+60, now+120 },
 		func(e *d.CommerceActionConfiguration) { e.PriceMaxInput = 0 },
 	} {
 		other := evidence

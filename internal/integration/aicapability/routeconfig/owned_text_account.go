@@ -189,6 +189,7 @@ type OwnedTextModel struct {
 	Abilities                []string `json:"abilities,omitempty"`
 	CommerceActionVerified   bool     `json:"commerceActionVerified,omitempty"`
 	CommerceActionCurrent    bool     `json:"commerceActionCurrent,omitempty"`
+	CommerceDocumentsPending bool     `json:"commerceDocumentsPending,omitempty"`
 	CommerceCapacityVerified bool     `json:"commerceCapacityVerified,omitempty"`
 }
 type OwnedTextProvider struct {
@@ -229,7 +230,7 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 			model := OwnedTextModel{EnterpriseBailianModelDraft: m}
 			var known *d.ModelQualification
 			if commerce {
-				q, err := s.commerceActionConfiguration(ctx, a, m)
+				q, current, err := s.commerceActionSelection(ctx, a, m)
 				if err != nil {
 					return nil, err
 				}
@@ -238,7 +239,12 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 				known = &q
 				model.CommerceActionVerified = q.BoundEvidenceVersion != ""
 				model.CommerceCapacityVerified = q.Ready && q.CommerceConfiguration != nil
-				model.CommerceActionCurrent = model.CommerceCapacityVerified && q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2
+				model.CommerceActionCurrent = current
+				model.CommerceDocumentsPending = model.CommerceActionVerified
+				if model.CommerceCapacityVerified && (!current || q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2) {
+					_, _, available := s.Catalog.CommerceExecutionDocumentsCurrent(*q.CommerceConfiguration)
+					model.CommerceDocumentsPending = !available
+				}
 				if model.CommerceActionVerified && !legacy {
 					model.Abilities = []string{"text"}
 				}

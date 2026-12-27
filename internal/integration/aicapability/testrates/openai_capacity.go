@@ -1,6 +1,7 @@
 package testrates
 
 import (
+	"crypto/sha256"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,6 +12,58 @@ import (
 
 // These independently published limits are never a pricing tier.
 type OpenAIModelLimits struct{ Context, Input, Output int64 }
+
+type openAICard struct {
+	digest                                 [sha256.Size]byte
+	snapshot                               string
+	textUnsupported, structuredUnsupported bool
+}
+
+// Only explicit, unambiguous supplier statements on this exact model card
+// can contradict a prior test. A price or unrelated document edit cannot.
+func (md openAIDoc) commerceCard(slug string) openAICard {
+	snapshot, explicit, ok := md.modelSnapshotEvidence(slug, false, "text")
+	if !ok {
+		return openAICard{textUnsupported: md.excludesText(slug)}
+	}
+	var card openAICard
+	seen := false
+	if explicit && md.commerceListFacts(md.heading(2, "Model details"), []string{"snapshot"}, func(raw string) bool {
+		if seen || raw != "Default snapshot: `"+snapshot+"`" {
+			return false
+		}
+		seen = true
+		return true
+	}) && seen {
+		card.snapshot = snapshot
+	}
+	_, card.structuredUnsupported = md.structuredOutputs()
+	card.textUnsupported = md.endpointSupport("Responses", "`v1/responses`") == "Unsupported" && md.uniqueResponsesSection()
+	return card
+}
+
+// A malformed or unfamiliar card is not a withdrawal. Only an unambiguous
+// list of known non-text modalities on this exact model can rule out text.
+func (md openAIDoc) excludesText(slug string) bool {
+	details := md.modelDetails(slug)
+	for _, field := range []string{"Input modalities", "Output modalities"} {
+		values := strings.Split(details[field], ", ")
+		if slices.ContainsFunc(values, func(v string) bool { return v != "audio" && v != "image" && v != "video" }) {
+			continue
+		}
+		seen := false
+		if md.commerceListFacts(md.heading(2, "Model details"), []string{strings.ToLower(field)}, func(raw string) bool {
+			if seen || raw != field+": "+details[field] {
+				return false
+			}
+			seen = true
+			return true
+		}) && seen {
+			return true
+		}
+	}
+	return false
+}
 
 var modelLimitNumber = regexp.MustCompile(`^(?:[1-9][0-9]{0,8}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3})$`)
 
@@ -152,21 +205,31 @@ func (md openAIDoc) commerceModelLimits(slug, snapshot string) OpenAIModelLimits
 	}
 	// The original endpoint parser admitted the first exact table. Never let
 	// another relevant endpoint assertion after a lower heading contradict it.
-	if h := md.heading(2, "Endpoints"); h == nil || !commerceSectionBlocks(h, func(block ast.Node) bool {
-		return block == h.NextSibling() || !md.commerceMentions(block, "responses", "v1/responses")
-	}) {
+	if !md.uniqueResponsesSection() {
 		return zero
 	}
 	// An endpoint alone does not establish JSON schema support.
-
-	supported, ok := md.commerceFeatureCount("Supported features", []string{"structured", "json schema", "json-schema"}, "structured_outputs")
-	if !ok || supported != 1 {
-		return zero
-	}
-	if unsupported, valid := md.commerceFeatureCount("Unsupported features", []string{"structured", "json schema", "json-schema"}, "structured_outputs"); !valid || unsupported != 0 {
+	if supported, _ := md.structuredOutputs(); !supported {
 		return zero
 	}
 	return r
+}
+
+func (md openAIDoc) uniqueResponsesSection() bool {
+	h := md.heading(2, "Endpoints")
+	return h != nil && commerceSectionBlocks(h, func(block ast.Node) bool {
+		return block == h.NextSibling() || !md.commerceMentions(block, "responses", "v1/responses")
+	})
+}
+
+func (md openAIDoc) structuredOutputs() (supported, unsupported bool) {
+	markers := []string{"structured", "json schema", "json-schema"}
+	yes, validYes := md.commerceFeatureCount("Supported features", markers, "structured_outputs")
+	no, validNo := md.commerceFeatureCount("Unsupported features", markers, "structured_outputs")
+	if !validYes || !validNo {
+		return false, false
+	}
+	return yes == 1 && no == 0, no == 1 && yes == 0
 }
 
 func (md openAIDoc) commerceFeatureCount(title string, markers []string, feature string) (int, bool) {

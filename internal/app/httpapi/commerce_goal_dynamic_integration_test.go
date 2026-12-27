@@ -91,8 +91,8 @@ func (d duplicateDynamicGoalClaim) ClaimCommerceGoalInvocation(ctx context.Conte
 // governed strict action test and immutable PostgreSQL receipt, and existing
 // purpose selection; no old planning/content anchor is used.
 type dynamicDocumentWitness struct {
-	reads                atomic.Int32
-	unavailable, changed atomic.Bool
+	reads                               atomic.Int32
+	unavailable, changed, movedSnapshot atomic.Bool
 }
 
 func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant, witness ...*dynamicDocumentWitness) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
@@ -145,7 +145,11 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 				if len(witness) == 1 && witness[0].changed.Load() {
 					body += "\nVendor card changed.\n"
 				}
-				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+tenant.model+"-2026-01-01`")
+				snapshot := tenant.model + "-2026-01-01"
+				if len(witness) == 1 && witness[0].movedSnapshot.Load() {
+					snapshot = tenant.model + "-2026-03-01"
+				}
+				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+snapshot+"`")
 				body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
