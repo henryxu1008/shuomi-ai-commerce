@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AcquisitionAPIError, type AcquisitionOperation } from "@/lib/api/product-acquisition";
 import { AcquisitionPage } from "./acquisition-page";
+import { installCreationLocks } from "../resources/creation-lock.fixture";
 
 const calls = vi.hoisted(() => ({ acquire: vi.fn(), verify: vi.fn(), read: vi.fn(), readProduct: vi.fn(), context: {} as Record<string, unknown>, push: vi.fn(), params: new URLSearchParams() }));
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => calls.context }));
@@ -15,6 +16,7 @@ function deferred<T>() { let resolve!: (value: T) => void, reject!: (reason?: un
 function tree() { return <AcquisitionPage />; }
 
 beforeEach(() => {
+  installCreationLocks();
   calls.params = new URLSearchParams();
   calls.context = {
     user: { id: "actor-A" },
