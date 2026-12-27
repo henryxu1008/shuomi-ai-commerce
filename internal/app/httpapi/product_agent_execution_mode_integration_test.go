@@ -66,6 +66,8 @@ func testWorkbenchTitlePolicyRecovery(t *testing.T, value, operationID string, c
 	require.NoError(t, err)
 	require.Equal(t, "pending", view.State)
 	if changed {
+		path := productAcquisitionBase + "/" + operationID + "/product-agent/runs"
+		body := previewAgentStart(t, server, path, fmt.Sprintf(`{"expectedModeRevision":%q,"targetPlatform":"shein"}`, receipt.Revision))
 		a.policyAdoption = policy
 		revision, parseErr := agentconfig.ParseModeRevision(receipt.Revision)
 		require.NoError(t, parseErr)
@@ -73,8 +75,6 @@ func testWorkbenchTitlePolicyRecovery(t *testing.T, value, operationID string, c
 		require.NoError(t, err)
 		_, err = a.finishTitleCandidate(ctx, run)
 		require.ErrorIs(t, err, agentconfig.ErrChanged, "post-run adoption can reject changed configuration after the model and Review were saved")
-		path := productAcquisitionBase + "/" + operationID + "/product-agent/runs"
-		body := fmt.Sprintf(`{"expectedModeRevision":%q,"targetPlatform":"shein"}`, receipt.Revision)
 		code, raw, err := acquisitionHTTPRequest(server, "POST", path, "admin", "B", request.Key, body)
 		require.NoError(t, err)
 		require.Equal(t, 409, code, string(raw))
@@ -139,7 +139,7 @@ func testTitlePermissionMode(t *testing.T, value string, f *acquisitionHTTPFixtu
 	require.NoError(t, err)
 	key := uuid.NewString()
 	path := productAcquisitionBase + "/" + operationID + "/product-agent/runs"
-	body := `{"expectedModeRevision":"` + receipt.Revision + `","targetPlatform":"shein"}`
+	body := previewAgentStart(t, server, path, `{"expectedModeRevision":"`+receipt.Revision+`","targetPlatform":"shein"}`)
 	missingCode, missingRaw, missingErr := acquisitionHTTPRequest(server, "POST", path, "admin", "B", uuid.NewString(), `{"targetPlatform":"shein"}`)
 	require.NoError(t, missingErr)
 	require.Equal(t, 428, missingCode, string(missingRaw))

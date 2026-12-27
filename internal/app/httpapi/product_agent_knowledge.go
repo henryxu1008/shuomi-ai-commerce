@@ -22,16 +22,14 @@ import (
 )
 
 type productAgentRequestBody struct {
-	ManualReviewOnly     bool                             `json:"manualReviewOnly,omitempty"`
-	OwnSource            *ownSourceSelection              `json:"ownSource,omitempty"`
-	ContentSelection     *reviewproposal.ContentSelection `json:"contentSelection,omitempty"`
-	TemplateSelection    json.RawMessage                  `json:"templateSelection,omitempty"`
-	Revision             string                           `json:"revision,omitempty"`
-	Feedback             string                           `json:"feedback,omitempty"`
-	TargetPlatform       string                           `json:"targetPlatform,omitempty"`
-	KnowledgeSelection   json.RawMessage                  `json:"knowledgeSelection,omitempty"`
-	SkillSelection       json.RawMessage                  `json:"skillSelection,omitempty"`
-	ExpectedModeRevision string                           `json:"expectedModeRevision,omitempty"`
+	productModelInput
+	ExpectedModelDigest string          `json:"expectedModelDigest,omitempty"`
+	ManualReviewOnly    bool            `json:"manualReviewOnly,omitempty"`
+	TemplateSelection   json.RawMessage `json:"templateSelection,omitempty"`
+	Revision            string          `json:"revision,omitempty"`
+	Feedback            string          `json:"feedback,omitempty"`
+	KnowledgeSelection  json.RawMessage `json:"knowledgeSelection,omitempty"`
+	SkillSelection      json.RawMessage `json:"skillSelection,omitempty"`
 }
 
 type productSkillSelection struct {
@@ -110,17 +108,17 @@ func (a *productAgentApplication) startRequestWithProfile(ctx context.Context, b
 }
 
 func (a *productAgentApplication) startTextRequest(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, expectedProfile aicapability.ModelProfile, goalSummary, expectedModeRevision string, selection reviewproposal.ContentSelection) (agent.Request, error) {
-	return a.startTextRequestWithSkill(ctx, binding, key, baseID, expectedRevisionSet, template, expectedProfile, goalSummary, expectedModeRevision, selection, nil)
-}
-func (a *productAgentApplication) startTextRequestWithSkill(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, expectedProfile aicapability.ModelProfile, goalSummary, expectedModeRevision string, selection reviewproposal.ContentSelection, method *productSkillSelection, manualOnly ...bool) (agent.Request, error) {
 	approval := textExecutionApproval{Profile: expectedProfile, ModeRevision: expectedModeRevision}
-	return a.prepareTextRequest(ctx, binding, key, baseID, expectedRevisionSet, template, approval, goalSummary, selection, agent.WorkbenchContextRef{}, method, manualOnly...)
+	return a.prepareTextRequest(ctx, binding, key, baseID, expectedRevisionSet, template, approval, goalSummary, selection, agent.WorkbenchContextRef{}, nil)
 }
 
 type textExecutionApproval struct {
 	Profile      aicapability.ModelProfile
 	ModeRevision string
 	Activation   *agentconfig.ActivationPrecondition
+	// Set by interactive starts. Other consumers already bind their own
+	// approved profile through a frozen proposal or template quote.
+	ExpectedModelDigest *string
 }
 
 func (a *productAgentApplication) prepareTextRequest(ctx context.Context, binding agent.Binding, key, baseID, expectedRevisionSet string, template *agentconfig.TemplateRef, approval textExecutionApproval, goalSummary string, selection reviewproposal.ContentSelection, workbench agent.WorkbenchContextRef, method *productSkillSelection, manualOnly ...bool) (agent.Request, error) {
@@ -244,6 +242,10 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if expectedProfile.Validate() == nil && frozen.ExecutionModelProfile != expectedProfile {
 			return agent.Request{}, agentconfig.ErrConflict
 		}
+		if digest := approval.ExpectedModelDigest; digest != nil && *digest != "" &&
+			*digest != productModelDigest(identity, frozen.AgentID, frozen.ExpectedModeRevision, binding, selection, frozen.ExecutionModelProfile) {
+			return agent.Request{}, agentconfig.ErrConflict
+		}
 		if baseID != "" {
 			if a.context == nil {
 				return agent.Request{}, knowledge.ErrUnavailable
@@ -258,6 +260,9 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 			return agent.Request{}, err
 		}
 		return existing.State.Request, nil
+	}
+	if digest := approval.ExpectedModelDigest; digest != nil && *digest == "" {
+		return agent.Request{}, agentconfig.ErrPrecondition
 	}
 	if method != nil {
 		if a.skills == nil {
@@ -302,6 +307,10 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 	}
 	if content && (agentconfig.IsBailianContentPrompt(profile.PromptVersion) || profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) {
 		input.Request.PromptVersion = profile.PromptVersion
+	}
+	if digest := approval.ExpectedModelDigest; digest != nil &&
+		*digest != productModelDigest(identity, input.AgentID, input.ExpectedModeRevision, binding, selection, profile) {
+		return agent.Request{}, agentconfig.ErrChanged
 	}
 	input.ExecutionModelProfile = profile
 	snapshot, err := a.configuration.Prepare(ctx, input)

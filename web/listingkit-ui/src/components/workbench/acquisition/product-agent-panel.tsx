@@ -1,7 +1,7 @@
 "use client";
 import {ImageAdvicePanel} from "./image-advice-panel";
 import Link from "next/link";
-import {useProductStart,sameStart,type RetainedStart} from "./product-agent-start";
+import {useProductStart,useProductModelPreview,sameStart,type RetainedStart} from "./product-agent-start";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
@@ -10,11 +10,10 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { requestProductAgent, ProductAgentError } from "@/lib/api/product-agent";
 import { isAcquisitionUUID } from "@/lib/contracts/product-acquisition";
-import type { ProductAgentResult } from "@/lib/contracts/product-agent";
+import type { ProductAgentResult, ProductAgentStart } from "@/lib/contracts/product-agent";
 import { agentStartRequestSchema, contentAgentStartRequestSchema,ownContentStartRequestSchema,type OwnSourceSelection } from "@/lib/contracts/product-agent";
 import { contentSelectionSchema, contentSelectionLabel, type ContentSelection } from "@/lib/contracts/content-selection";
 import { ContentSelectionFields } from "../agents/content-selection-fields";
-import type { z } from "zod";
 import {TitleAgentTemplates} from "./title-agent-templates";
 import type {AgentTemplate} from "@/lib/contracts/agent-configuration";
 import { TitleAgentConfirmation } from "./title-agent-confirmation";
@@ -31,9 +30,9 @@ function awaitingReceipt(result:ProductAgentResult) {
         ["usage_unknown","model_outcome_unknown","execution_outcome_unknown"].includes(result.stopReason??"");
 }
 const reasons: Record<string, string> = { execution_outcome_unknown:"执行结果待核实，请保留本次编号，勿重新生成。", content_input_limit: contentInputLimit, budget_steps: "已达到步骤上限", budget_model_calls: "已达到模型调用上限", budget_tokens: "剩余 token 预算不足", budget_cost: "剩余费用预算不足", budget_runtime: "已达到运行时限", usage_unknown: "用量尚未确认，预留额度仍保留", model_outcome_unknown: "模型结果尚未确认，请勿重新生成", unauthorized: "当前权限不可用", dependency_unavailable: "模型配置、计费策略或依赖尚未就绪", invalid_model_output: "模型输出格式无效", repair_limit: "两次修复后仍未通过校验", audit_unavailable: "调用记录保存失败", tool_error: "工具处理失败，请查看本次执行状态" };
-const errors: Record<string, string> = { CONTENT_INPUT_TOO_LARGE: contentInputLimit, CONTENT_QUOTE_LIMIT: "本次预计费用超过任务预算，尚未开始生成。请由管理员核对预算后再试。", MANUAL_REVIEW_REQUIRED:"本次操作需要默认或只读模式，本次没有开始模型调用。",REQUEST_NOT_RETAINED:"原请求无法完整保留，本次未发送。", PRODUCT_AGENT_UNAVAILABLE: "当前企业尚未开放标题诊断，或文本模型配置尚未就绪。", OUTCOME_UNKNOWN: "请求结果尚未确认。请保留本次编号，读取当前结果，不要重新生成。", AGENT_CONFLICT: "运行状态已经变化，请读取当前结果。", CONFIGURATION_CHANGED:"配置准入已变化，请核实当前配置与原运行状态。",AGENT_DEFINITION_UNAVAILABLE:"当前执行引用的智能体版本不可用，请核实当前版本与原运行状态。",AGENT_NOT_ENABLED:"当前企业智能体已停用，请由管理员重新启用。",TEMPLATE_ARCHIVED:"所选模板已归档，请核实当前结果和模板。",IDEMPOTENCY_CONFLICT:"本次编号已绑定其他配置，请保留编号并读取当前结果。", FORBIDDEN: "当前身份没有操作权限。", ORGANIZATION_ACCESS_REVOKED: "当前企业权限已撤销。", DEPENDENCY_UNAVAILABLE: "暂时无法读取结果，请稍后用同一编号查询。" };
+const errors: Record<string, string> = { CONTENT_INPUT_TOO_LARGE: contentInputLimit, CONTENT_QUOTE_LIMIT: "本次预计费用超过任务预算，尚未开始生成。请由管理员核对预算后再试。", MANUAL_REVIEW_REQUIRED:"本次操作需要默认或只读模式，本次没有开始模型调用。",REQUEST_NOT_RETAINED:"原请求无法完整保留，本次未发送。", PRODUCT_AGENT_UNAVAILABLE: "当前企业尚未开放标题诊断，或文本模型配置尚未就绪。", OUTCOME_UNKNOWN: "请求结果尚未确认。请保留本次编号，读取当前结果，不要重新生成。", AGENT_CONFLICT: "运行状态已经变化，请读取当前结果。", CONFIGURATION_CHANGED:"模型、费用归属或执行配置已变化。",PRECONDITION_REQUIRED:"需要核对本次生成模型和费用归属。",AGENT_DEFINITION_UNAVAILABLE:"当前执行引用的智能体版本不可用，请核实当前版本与原运行状态。",AGENT_NOT_ENABLED:"当前企业智能体已停用，请由管理员重新启用。",TEMPLATE_ARCHIVED:"所选模板已归档，请核实当前结果和模板。",IDEMPOTENCY_CONFLICT:"本次编号已绑定其他配置，请保留编号并读取当前结果。", FORBIDDEN: "当前身份没有操作权限。", ORGANIZATION_ACCESS_REVOKED: "当前企业权限已撤销。", DEPENDENCY_UNAVAILABLE: "暂时无法读取结果，请稍后用同一编号查询。" };
 const knowledgeStartErrors:Record<string,string>={KNOWLEDGE_CONTEXT_TOO_LARGE:"所选知识完整内容超过输入上限，本次未启动。请缩小知识范围后重新确认。",KNOWLEDGE_NOT_READY:"所选知识没有完整可读版本，本次未启动。",KNOWLEDGE_DISABLED:"所选知识已停用，本次未启动。",KNOWLEDGE_NOT_FOUND:"所选知识当前不可用，本次未启动。",KNOWLEDGE_FORBIDDEN:"当前身份无权读取所选知识，本次未启动。"};
-export type StartIntent=(z.infer<typeof agentStartRequestSchema>|z.infer<typeof contentAgentStartRequestSchema>)&{ownSource?:OwnSourceSelection};
+export type StartIntent=ProductAgentStart;
 function restoredStart(params:{get:(name:string)=>string|null},userId:string,organizationId:string,content:boolean,own=false):StartIntent|null {
     if(!isAcquisitionUUID(params.get("agent_key")??"")||params.get("agent_actor")!==userId||params.get("agent_org")!==organizationId)return null;
     const baseId=params.get("agent_knowledge_base");
@@ -122,6 +121,15 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     const [confirming,setConfirming]=useState(!!imageTranslation&&!initialKey);
     const [missing,setMissing]=useState<number>();
     const canStart=context.permissions.includes("local_agent.write") && context.permissions.includes("workbench.agent.use");
+    const showConfirmation=confirming && canStart && !key && (!imageTranslation || executionMode.data?.mode==="default");
+    const mode=executionMode.data?.subject.id===agentId ? executionMode.data : undefined;
+    const modelPreview=useProductModelPreview({
+        userId, organizationId, operationId, catalogVersion, generation, nonce:modeNonce,
+        input:showConfirmation && mode ? {
+            targetPlatform:platform, expectedModeRevision:mode.revision,
+            contentSelection:content ? selection : undefined, ownSource,
+        } : undefined,
+    });
     const retained=imageTranslation?null:pending.command;
     if(!key&&retained&&retained.key===initialKey){
         setKey(retained.key);setIntent(retained.input);setPlatform(retained.input.targetPlatform);setConfirming(false);
@@ -162,7 +170,9 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     useLayoutEffect(() => { active.current = true; return () => { active.current = false; abort.current?.abort(); }; }, [generation]);
     useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
     async function requestRun(action: "start" | "read" | "resume" | "review", requestKey: string, signal: AbortSignal, start?: StartIntent | null) {
-        const next = await requestProductAgent(action, operationId, requestKey, { userId, organizationId }, signal, result?.revision, feedback, start?.targetPlatform??platform,start?.knowledgeSelection?.knowledgeBaseId,start?.templateSelection,start?.expectedModeRevision,start&&"contentSelection" in start?start.contentSelection:content?selection:undefined,kind,start&&"skillSelection" in start?start.skillSelection:undefined,ownSource?{source:(start as StartIntent|null)?.ownSource}:undefined,!!imageTranslation);
+        const next = await requestProductAgent(action, operationId, requestKey, {userId, organizationId}, signal, {
+            kind, own:!!ownSource, start, revision:result?.revision, feedback,
+        });
         // All result reads, including knowledge rechecks, stay bound to this run.
         const original = binding.current;
         if (!("proposalId" in next) && (next.productKey !== productKey || platform && next.targetPlatform !== platform ||
@@ -196,11 +206,11 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
         }
     }
     async function dispatch(action: "start" | "read" | "resume" | "review",knowledgeBaseId?:string,method?:SkillSelection) {
-        const start:StartIntent|null|undefined=action==="start"?intent??(ownSource?ownContentStartRequestSchema:content?contentAgentStartRequestSchema:agentStartRequestSchema).safeParse({expectedModeRevision:executionMode.data?.revision,targetPlatform:platform,...(imageTranslation?{manualReviewOnly:true}:{}),...(ownSource?{ownSource}:{}),...(template?{templateSelection:{templateId:template.templateId,revision:template.version}}:{}),...(knowledgeBaseId?{knowledgeSelection:{knowledgeBaseId}}:{}),...(content?{contentSelection:selection}:{}),...(method?{skillSelection:method}:{})}).data:null;
+        const start:StartIntent|null|undefined=action==="start"?intent??(ownSource?ownContentStartRequestSchema:content?contentAgentStartRequestSchema:agentStartRequestSchema).safeParse({expectedModeRevision:mode?.revision,expectedModelDigest:modelPreview?.digest,targetPlatform:platform,...(imageTranslation?{manualReviewOnly:true}:{}),...(ownSource?{ownSource}:{}),...(template?{templateSelection:{templateId:template.templateId,revision:template.version}}:{}),...(knowledgeBaseId?{knowledgeSelection:{knowledgeBaseId}}:{}),...(content?{contentSelection:selection}:{}),...(method?{skillSelection:method}:{})}).data:null;
         if (!active.current || action === "start" && !start)
             return;
         const freshStart=action==="start"&&!key;
-        if(freshStart&&!templateReady)return;
+        if(freshStart && (!templateReady || !modelPreview))return;
         const requestKey = key || crypto.randomUUID();
         let saved:RetainedStart|null=retained?.key===requestKey && bound?retained:null;
         if(start){
@@ -274,7 +284,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
                     setMissing(generation);return;
                 }
                 setFailure(error instanceof ProductAgentError ? error.code : "OUTCOME_UNKNOWN");
-                const rejected=action==="start"&&!result&&error instanceof ProductAgentError&&["CONFIGURATION_CHANGED","TEMPLATE_ARCHIVED","AGENT_NOT_ENABLED","AGENT_DEFINITION_UNAVAILABLE","SKILL_NOT_ENABLED","SKILL_FORBIDDEN","SKILL_NOT_FOUND","SKILL_IDEMPOTENCY_CONFLICT","MANUAL_REVIEW_REQUIRED","CONTENT_INPUT_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(error.code);
+                const rejected=action==="start"&&!result&&error instanceof ProductAgentError&&["CONFIGURATION_CHANGED","PRECONDITION_REQUIRED","TEMPLATE_ARCHIVED","AGENT_NOT_ENABLED","AGENT_DEFINITION_UNAVAILABLE","SKILL_NOT_ENABLED","SKILL_FORBIDDEN","SKILL_NOT_FOUND","SKILL_IDEMPOTENCY_CONFLICT","MANUAL_REVIEW_REQUIRED","CONTENT_INPUT_TOO_LARGE","CONTENT_QUOTE_LIMIT"].includes(error.code);
                 setReconfirmable(rejected);
                 if(rejected)release();
                 if(freshStart&&error instanceof ProductAgentError&&knowledgeStartErrors[error.code]){
@@ -376,7 +386,7 @@ function ScopedAgentPanel({ pending,userId, organizationId, operationId, product
     {retry&&<Button variant="outline" disabled={busy} onClick={()=>void execute("start")}>重试原启动</Button>}
   </>}</>}
   {imageTranslation&&executionMode.data&&executionMode.data.mode!=="default"&&<p role="status">图片文字翻译仅支持人工确认模式；当前模式不能开始翻译，可返回选择不加文字。</p>}
-  {confirming&&canStart&&!key&&(!imageTranslation||executionMode.data?.mode==="default")&&<TitleAgentConfirmation lockSkill={lockInitialSkill} initialSkill={initialSkill} key={authorizationKey} executionMode={executionMode.data?.subject.id===agentId?executionMode.data:undefined} contentSelection={content?selection:undefined} scope={{userId,organizationId}} organization={context.effectiveOrganization?.name||organizationId} platform={platform} template={template??undefined} knowledgeAvailable={knowledgeAvailable} knowledgeReadable={knowledgeReadable} onCancel={()=>setConfirming(false)} onConfirm={(baseId,method)=>{setConfirming(false);void execute("start",baseId,method)}}/>}
+  {showConfirmation&&<TitleAgentConfirmation modelPreview={modelPreview} onRetryModel={()=>setModeNonce(v=>v+1)} lockSkill={lockInitialSkill} initialSkill={initialSkill} key={authorizationKey} executionMode={mode} contentSelection={content?selection:undefined} scope={{userId,organizationId}} organization={context.effectiveOrganization?.name||organizationId} platform={platform} template={template??undefined} knowledgeAvailable={knowledgeAvailable} knowledgeReadable={knowledgeReadable} onCancel={()=>setConfirming(false)} onConfirm={(baseId,method)=>{setConfirming(false);void execute("start",baseId,method)}}/>}
   {result?<p>本次权限：{result.executionMode?`${executionModeLabels[result.executionMode]} · 模式版本 ${result.modeRevision}`:"历史记录未冻结权限模式，新采用不可用"}{result.policyAdoption?" · 已按策略采用，未逐项人工审阅":""}</p>:null}
   {busyNotice}
   {failureNotice}

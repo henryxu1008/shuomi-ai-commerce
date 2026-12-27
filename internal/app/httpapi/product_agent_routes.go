@@ -12,7 +12,6 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	confighttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig/httpapi"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
@@ -192,11 +191,11 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 	if own {
 		base = ownContentAgentBase
 	}
-	specs := []struct{ method, path, action string }{{"POST", base, "start"}, {"GET", base + "/:request_key", "read"}, {"POST", base + "/:request_key/resume", "resume"}, {"POST", base + "/:request_key/review", "review"}}
+	specs := []struct{ method, path, action string }{{"POST", base + productModelPreviewPath, "preview"}, {"POST", base, "start"}, {"GET", base + "/:request_key", "read"}, {"POST", base + "/:request_key/resume", "resume"}, {"POST", base + "/:request_key/review", "review"}}
 	var routes []httproute.Descriptor
 	for _, spec := range specs {
 		spec := spec
-		routes = append(routes, httproute.Descriptor{Method: spec.method, Path: spec.path, Module: "product-agent", Permission: authz.PermissionLocalAgentWrite, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: 2 * time.Minute, Handler: func(c *gin.Context) {
+		routes = append(routes, httproute.Descriptor{Method: spec.method, Path: spec.path, Module: "product-agent", Permission: authz.PermissionLocalAgentWrite, AuthPolicy: httproute.AuthPolicyVerifiedIdentity, OrganizationAccessPolicy: httproute.OrganizationAccessPolicyLiveWrite, RequestTimeout: productAgentRequestTimeout(spec.path), Handler: func(c *gin.Context) {
 			if a == nil {
 				writeProductAgentError(c, agent.ErrUnavailable)
 				return
@@ -214,7 +213,7 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 				}
 				key = values[0]
 			}
-			if !acquisitionHTTPUUID(operationID) || !acquisitionHTTPUUID(key) || c.Request.URL.RawQuery != "" {
+			if !acquisitionHTTPUUID(operationID) || spec.action != "preview" && !acquisitionHTTPUUID(key) || c.Request.URL.RawQuery != "" {
 				writeProductAgentError(c, agent.ErrInvalid)
 				return
 			}
@@ -233,6 +232,21 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 				writeProductAgentError(c, agentconfig.ErrForbidden)
 				return
 			}
+			if spec.action == "preview" {
+				var input productModelInput
+				if len(c.Request.Header.Values("Idempotency-Key")) != 0 || readAcquisitionImageJSON(c.Request, &input) != nil || !input.valid(content, own) {
+					writeProductAgentError(c, agent.ErrInvalid)
+					return
+				}
+				preview, err := a.previewModel(ctx, i, operationID, input)
+				if err != nil {
+					writeProductAgentError(c, err)
+					return
+				}
+				c.Header("Cache-Control", "no-store")
+				c.JSON(http.StatusOK, preview)
+				return
+			}
 			ctx, err = knowledgeRequestContext(ctx)
 			if err != nil {
 				writeProductAgentError(c, err)
@@ -245,16 +259,12 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					return
 				}
 			} else {
-				if err = readAcquisitionImageJSON(c.Request, &body); err != nil || (spec.action != "resume" && (body.Revision != "" || body.Feedback != "")) || (spec.action != "start" && (body.TargetPlatform != "" || body.ExpectedModeRevision != "")) {
+				if err = readAcquisitionImageJSON(c.Request, &body); err != nil || (spec.action != "resume" && (body.Revision != "" || body.Feedback != "")) || (spec.action != "start" && (body.productModelInput != (productModelInput{}) || body.ExpectedModelDigest != "")) {
 					writeProductAgentError(c, agent.ErrInvalid)
 					return
 				}
 			}
-			if body.ManualReviewOnly && (!content || spec.action != "start") || content && spec.action == "start" && (body.ContentSelection == nil || !body.ContentSelection.Valid() || body.ContentSelection.SellingPointsCount != 0) || (!content || spec.action != "start") && body.ContentSelection != nil {
-				writeProductAgentError(c, agent.ErrInvalid)
-				return
-			}
-			if (own && spec.action == "start") != (body.OwnSource != nil) {
+			if body.ManualReviewOnly && (!content || spec.action != "start") || spec.action == "start" && !body.valid(content, own) {
 				writeProductAgentError(c, agent.ErrInvalid)
 				return
 			}
@@ -298,12 +308,9 @@ func productAgentRoutesForSource(a *productAgentApplication, content, own bool) 
 					}
 				}
 				if err == nil {
+					approval := textExecutionApproval{ModeRevision: body.ExpectedModeRevision, ExpectedModelDigest: &body.ExpectedModelDigest}
 					var request agent.Request
-					if content {
-						request, err = a.startTextRequestWithSkill(ctx, binding, key, selection, "", template, aicapability.ModelProfile{}, "", body.ExpectedModeRevision, *body.ContentSelection, method, body.ManualReviewOnly)
-					} else {
-						request, err = a.startRequest(ctx, binding, key, selection, template, body.ExpectedModeRevision)
-					}
+					request, err = a.prepareTextRequest(ctx, binding, key, selection, "", template, approval, "", body.selection(), agent.WorkbenchContextRef{}, method, body.ManualReviewOnly)
 					if err == nil && !content && !agentconfig.CurrentTitleRequest(request.PolicyVersion, request.PromptVersion) {
 						// D2 permits original receipt replay only. Never hand an old
 						// request to the current runtime or reconstruct its result.

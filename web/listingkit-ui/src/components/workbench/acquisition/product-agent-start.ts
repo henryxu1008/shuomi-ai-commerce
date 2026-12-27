@@ -1,4 +1,7 @@
+import {useEffect, useMemo, useState} from "react";
 import {z} from "zod";
+import {previewProductAgent, type ProductModelInput} from "@/lib/api/product-agent";
+import type {AgentModelPreview} from "@/lib/contracts/product-agent";
 import {agentStartRequestSchema,contentAgentStartRequestSchema,ownContentStartRequestSchema} from "@/lib/contracts/product-agent";
 import {useResourcePending} from "../resources/resource-pending";
 
@@ -15,6 +18,39 @@ export function useProductStart(userId:string, organizationId:string, operationI
   // This slot is used only for the ordinary title/content form.
   return useResourcePending({expectedUserId:userId,expectedOrganizationId:organizationId},
     ["product-agent-start",source,operationId],retained,{storage:"local"});
+}
+
+// A new opening, permission change or field change invalidates the old
+// response during render, even if the previous request has not settled.
+export function useProductModelPreview({
+  userId, organizationId, operationId, catalogVersion, generation, nonce, input,
+}: {
+  userId:string; organizationId:string; operationId:string; catalogVersion:string;
+  generation:number; nonce:number; input?:ProductModelInput;
+}) {
+  const {targetPlatform, expectedModeRevision, contentSelection, ownSource} = input ?? {};
+  const ownVersion = ownSource?.catalogVersion, publicationId = ownSource?.publicationId;
+  const request = useMemo(() => targetPlatform && expectedModeRevision ? {
+    operationId, scope:{userId, organizationId}, catalogVersion, generation, nonce,
+    input:{
+      targetPlatform, expectedModeRevision,
+      ...(contentSelection ? {contentSelection} : {}),
+      ...(ownVersion && publicationId ? {ownSource:{catalogVersion:ownVersion, publicationId}} : {}),
+    },
+  } : null, [userId, organizationId, operationId, catalogVersion, generation, nonce,
+    targetPlatform, expectedModeRevision, contentSelection, ownVersion, publicationId]);
+  const [result,setResult] = useState<{request:typeof request; model:AgentModelPreview|null}>();
+  useEffect(() => {
+    if (!request) return;
+    const controller = new AbortController();
+    const finish = (model:AgentModelPreview|null) => {
+      if (!controller.signal.aborted) setResult({request, model});
+    };
+    previewProductAgent(request.operationId, request.scope, request.input, controller.signal)
+      .then(finish, () => finish(null));
+    return () => controller.abort();
+  }, [request]);
+  return request && request === result?.request ? result.model : undefined;
 }
 
 export function sameStart(a:unknown,b:unknown){
