@@ -322,7 +322,7 @@ it.each(["OUTCOME_UNKNOWN", "AGENT_CONFLICT"])("retains one request key after %s
     expect(screen.queryByRole("button", {name:"重新确认配置"})).toBeNull();
 });
 
-it.each(["CONFIGURATION_CHANGED", "TEMPLATE_ARCHIVED", "AGENT_NOT_ENABLED", "AGENT_DEFINITION_UNAVAILABLE"])("offers explicit new confirmation only after a zero-Claim Start rejection: %s", async code => {
+it.each(["PRECONDITION_REQUIRED","CONFIGURATION_CHANGED", "TEMPLATE_ARCHIVED", "AGENT_NOT_ENABLED", "AGENT_DEFINITION_UNAVAILABLE"])("offers explicit new confirmation only after a zero-Claim Start rejection: %s", async code => {
     fixture.request.mockRejectedValueOnce(new ProductAgentError(code)).mockRejectedValueOnce(new ProductAgentError("OUTCOME_UNKNOWN"));
     render(<ProductAgentPanel {...props}/>);
     fireEvent.change(screen.getByLabelText("素材查询平台"), { target: { value: "shein" } });
@@ -344,7 +344,7 @@ it.each(["CONFIGURATION_CHANGED", "TEMPLATE_ARCHIVED", "AGENT_NOT_ENABLED", "AGE
     expect(screen.queryByRole("button", {name:"重新确认配置"})).toBeNull();
 });
 
-it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("preserves an interrupted run after %s on Resume", async code => {
+it.each(["PRECONDITION_REQUIRED","CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("preserves an interrupted run after %s on Resume", async code => {
     fixture.request.mockResolvedValueOnce({runId:op,requestKey:op,operationId:op,productKey:"product",catalogVersion:"1",targetPlatform:"shein",phase:"interrupted",revision:"2",canResume:true,canSubmitReview:false,candidate:{Changes:[]},confidence:[],unresolved:[],steps:[],tokens:0,estimatedCostMicros:0,currency:"CNY",usageStatus:"observed"}).mockRejectedValueOnce(new ProductAgentError(code));
     render(<ProductAgentPanel {...props}/>);
     fireEvent.change(screen.getByLabelText("素材查询平台"), { target: { value: "shein" } });
@@ -359,7 +359,7 @@ it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE"])("preserves an
     expect(screen.queryByRole("button", {name:"重新确认配置"})).toBeNull();
 });
 
-it.each(["CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE", "CONTENT_QUOTE_LIMIT"])("allows reconfirmation after an original restored Start receives a definite zero-Claim response: %s", async code => {
+it.each(["PRECONDITION_REQUIRED","CONFIGURATION_CHANGED", "AGENT_DEFINITION_UNAVAILABLE", "CONTENT_QUOTE_LIMIT"])("allows reconfirmation after an original restored Start receives a definite zero-Claim response: %s", async code => {
     const first=await lostStart();
     fixture.request.mockClear();
     fixture.params = new URLSearchParams({agent_key:first[2],agent_mode_revision:"0",agent_platform:"shein",agent_actor:"actor",agent_org:"org"});

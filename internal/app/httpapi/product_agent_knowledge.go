@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/knowledge"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
@@ -212,6 +213,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 			input.Request.BudgetVersion = preview.budgetVersion
 		}
 	}
+	confirmed := approval.ExpectedModelDigest
 	existing, found, readErr := a.store.Lookup(ctx, input.Scope, binding, key)
 	if readErr != nil {
 		return agent.Request{}, readErr
@@ -242,8 +244,8 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		if expectedProfile.Validate() == nil && frozen.ExecutionModelProfile != expectedProfile {
 			return agent.Request{}, agentconfig.ErrConflict
 		}
-		if digest := approval.ExpectedModelDigest; digest != nil && *digest != "" &&
-			*digest != productModelDigest(identity, frozen.AgentID, frozen.ExpectedModeRevision, binding, selection, frozen.ExecutionModelProfile) {
+		if confirmed != nil && (frozen.Request.ManualReviewOnly != input.Request.ManualReviewOnly || *confirmed != "" &&
+			*confirmed != productModelDigest(identity, frozen.AgentID, frozen.ExpectedModeRevision, binding, selection, frozen.ExecutionModelProfile)) {
 			return agent.Request{}, agentconfig.ErrConflict
 		}
 		if baseID != "" {
@@ -261,7 +263,7 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		}
 		return existing.State.Request, nil
 	}
-	if digest := approval.ExpectedModelDigest; digest != nil && *digest == "" {
+	if confirmed != nil && *confirmed == "" {
 		return agent.Request{}, agentconfig.ErrPrecondition
 	}
 	if method != nil {
@@ -303,19 +305,28 @@ func (a *productAgentApplication) prepareTextRequest(ctx context.Context, bindin
 		}
 	}
 	if err != nil || profile.Validate() != nil || (expectedProfile.Validate() == nil && profile != expectedProfile) {
+		// This command has no claimed execution. If the selected account can
+		// no longer be used, the original preview cannot authorize a start.
+		if confirmed != nil && ctx.Err() == nil && (err == nil || errors.Is(err, governed.ErrNotDispatched) || errors.Is(err, agent.ErrUnavailable)) {
+			return agent.Request{}, agentconfig.ErrPrecondition
+		}
 		return agent.Request{}, agent.ErrUnavailable
 	}
 	if content && (agentconfig.IsBailianContentPrompt(profile.PromptVersion) || profile.ProjectSellingPointsOperation() == aicapability.OperationProductContentDecision) {
 		input.Request.PromptVersion = profile.PromptVersion
 	}
-	if digest := approval.ExpectedModelDigest; digest != nil &&
-		*digest != productModelDigest(identity, input.AgentID, input.ExpectedModeRevision, binding, selection, profile) {
+	if confirmed != nil &&
+		*confirmed != productModelDigest(identity, input.AgentID, input.ExpectedModeRevision, binding, selection, profile) {
 		return agent.Request{}, agentconfig.ErrChanged
 	}
 	input.ExecutionModelProfile = profile
 	snapshot, err := a.configuration.Prepare(ctx, input)
 	if err != nil {
 		return agent.Request{}, err
+	}
+	// Prepare may return a snapshot saved before the first Claim.
+	if confirmed != nil && snapshot.Request.ManualReviewOnly != input.Request.ManualReviewOnly {
+		return agent.Request{}, agentconfig.ErrConflict
 	}
 	request = snapshot.Request
 	request.ConfigurationSnapshotRef = agent.ConfigurationSnapshotRef{Kind: agentconfig.SnapshotKind, ID: snapshot.ID, Digest: snapshot.Digest}

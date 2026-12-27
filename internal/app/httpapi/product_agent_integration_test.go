@@ -1490,6 +1490,13 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 				require.Nil(t, result["policyAdoption"])
 				require.Nil(t, result["reviewId"], "manual result must not auto-create/adopt a Review")
 				require.Greater(t, calls.Load(), before)
+				paid := calls.Load()
+				ordinary := strings.Replace(translationStart, `"manualReviewOnly":true,`, "", 1)
+				require.NotEqual(t, translationStart, ordinary)
+				code, raw, e = acquisitionHTTPRequest(server, "POST", path, "admin", "B", key, ordinary)
+				require.NoError(t, e)
+				require.Equal(t, http.StatusConflict, code, string(raw))
+				require.Equal(t, paid, calls.Load())
 				testConfirmedImageTextOwner(t, contentApp, server, path, key, &calls)
 			}
 			return

@@ -568,7 +568,7 @@ func contentRunDiagnostics(s agent.State) []string {
 
 func writeProductAgentRunError(c *gin.Context, err error, runMayExist bool) {
 	// Preserve the original request key once an execution may have been claimed.
-	if runMayExist && (errors.Is(err, agentconfig.ErrChanged) || errors.Is(err, agentconfig.ErrNotEnabled) || errors.Is(err, agentconfig.ErrArchived) || errors.Is(err, agentconfig.ErrDefinition)) {
+	if runMayExist && (errors.Is(err, agentconfig.ErrPrecondition) || errors.Is(err, agentconfig.ErrChanged) || errors.Is(err, agentconfig.ErrNotEnabled) || errors.Is(err, agentconfig.ErrArchived) || errors.Is(err, agentconfig.ErrDefinition)) {
 		err = agent.ErrConflict
 	}
 	writeProductAgentError(c, err)
