@@ -136,6 +136,7 @@ func TestManagedAcquisitionTitleThroughChat(t *testing.T) {
 					require.NoError(t, json.Unmarshal(call("POST", chat+"/messages", uuid.NewString(), string(body)), &prepared))
 					require.True(t, prepared.Proposal.ExecutionAuthorized, prepared.Proposal.ModeUnavailableReason)
 					require.Equal(t, profile.ModelID, prepared.Proposal.ModelID)
+					require.Equal(t, scenario == "managed-mini", prepared.Proposal.UsageOnly, "show the payer of the frozen native title before dispatch")
 					require.Zero(t, calls.Load())
 					require.Equal(t, before, snapshotOwnedChannelPointLedger(t, f.owner))
 					confirm, key := chat+"/proposals/"+prepared.ProposalID+"/confirm", uuid.NewString()

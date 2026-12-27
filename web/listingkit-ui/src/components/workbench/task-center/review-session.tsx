@@ -1,5 +1,6 @@
 "use client";
 
+import { titleReportHref } from "@/lib/contracts/report-center";
 import { sheinDraftPreparationHref } from "@/lib/workbench/listing-navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -49,9 +50,10 @@ export type AppliedOwnCopy = AppliedOwnTitle | AppliedOwnDescription;
 type AppliedContentAction = (proposal: ProductContentProposal) => ReactNode;
 type AppliedCopyAction = (adopted: AppliedOwnCopy) => ReactNode;
 
-export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
+export function ProposalSession({ proposalId, organizationId, scope, userId, roles, permissions, onLocked, onDenied, onChanged, titleReportAvailable = false, interactionLocked = false, recoveryOnly = false, suspended=false, acceptsProposal, renderAppliedCopyAction, renderAppliedContentAction }: {
   proposalId: string; organizationId: string; scope: string; userId: string; roles: string[]; permissions:string[];
   onLocked: (locked: boolean) => void; onDenied: (error: unknown) => void; onChanged: (proposal: ProductTitleProposal) => void;
+  titleReportAvailable?:boolean;
   interactionLocked?: boolean;
   recoveryOnly?: boolean;
   suspended?: boolean;
@@ -202,6 +204,10 @@ export function ProposalSession({ proposalId, organizationId, scope, userId, rol
           const fresh = await fetchProductTitleProposal({ userId, organizationId, proposalId, signal });
           return fresh.revision === data.revision && (!acceptsProposal || acceptsProposal(fresh)) ? fresh.knowledge : undefined;
         }} />
+        {titleReportAvailable && !pending && !uncertain && !interactionLocked && !writeError &&
+          data.policy==="title-review-v1" && data.owner===userId &&
+          permissions.includes("workbench.report.read") && permissions.includes("workbench.report.manage") &&
+          <Button asChild variant="outline"><Link prefetch={false} href={titleReportHref(data.proposal_id,data.revision,data.state)}>保存为报告</Link></Button>}
         {!uncertain && !pending && !writeError ? <OwnProductApplyReturn proposal={data} organizationId={organizationId} userId={userId}
           canReadOwnProducts={permissions.includes("workbench.collection.read")}
           renderAppliedCopyAction={interactionLocked ? undefined : renderAppliedCopyAction}

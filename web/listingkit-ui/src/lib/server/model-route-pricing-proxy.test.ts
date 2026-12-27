@@ -717,8 +717,9 @@ it("projects and binds acquisition title approval receipts without exposing cred
 });
 
 it("reads unified title selections and validates the separate settings state only for the title row",async()=>{
- const purpose="product.title",row={purpose,category:"text",specified:true,separateTitleSettings:true};
  const reference={id:"model",version:"v1"},option={reference,category:"text",channel:"openai-direct",model:"title",ready:true,quote:"offer"};
+ const separateTitleSettings={optimization:{specified:true,current:option},generation:{specified:false}};
+ const purpose="product.title",row={purpose,category:"text",specified:true,separateTitleSettings};
  const fetch=vi.fn();vi.stubGlobal("fetch",fetch);
  const read=(path:string,reply:unknown)=>{
   fetch.mockResolvedValueOnce(Response.json(reply));
@@ -729,6 +730,8 @@ it("reads unified title selections and validates the separate settings state onl
  expect((await read(path,view([row]))).status).toBe(200);
  expect((await read(path+"/options/"+purpose,view([{...row,default:option}],[option]))).status).toBe(200);
  for(const invalid of [{...row,purpose:"product.content.title"},{...row,current:option},{...row,specified:false},
+  {...row,separateTitleSettings:{...separateTitleSettings,generation:{specified:true}}},
+  {...row,separateTitleSettings:{...separateTitleSettings,optimization:{specified:false}}},
   {...row,separateTitleSettings:undefined},{...row,category:"multimodal",specified:false,separateTitleSettings:undefined}]){
   expect((await read(path,view([invalid]))).ok).toBe(false);
  }

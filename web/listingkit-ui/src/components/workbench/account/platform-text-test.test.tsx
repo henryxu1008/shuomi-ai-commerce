@@ -196,6 +196,8 @@ it.each([false,true])("shows a commerce configuration link after the documented 
  expect(screen.queryByText(/经营任务尚未启用/)).toBeNull();
  expect(screen.getByText(current?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。")).toBeVisible();
  expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
+ const params=new URL(screen.getByRole("link",{name:"配置经营用途"}).getAttribute("href")!,location.href).searchParams;
+ expect(Object.fromEntries(params)).toMatchObject({org:scope.organizationId,providerChannel:connectionId,model:t.target.model,version:t.target.modelVersion,ability:"commerce"});
  expect(screen.queryByRole("link",{name:"业务选用"})).toBeNull();
  expect(t.calls).toHaveLength(0);
 });
