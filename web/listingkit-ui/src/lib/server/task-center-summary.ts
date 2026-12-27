@@ -1,6 +1,7 @@
 import {z} from "zod";
 import {readBoundedStrictJSON} from "@/lib/api/strict-json-response";
 import {parseWorkbenchContextPayload} from "@/lib/api/workbench-context";
+import {canReadBusinessTasks} from "@/lib/workbench/ai-workbench-entry";
 import {aiResponseSchemas} from "@/lib/contracts/ai-workbench";
 import {catalogPageSchema} from "@/lib/contracts/agent-configuration";
 import {isAcquisitionUUID} from "@/lib/contracts/product-acquisition";
@@ -37,7 +38,7 @@ export async function collectTaskSummary(request:Request,token:string,userId:str
   return readJSON(await buildWorkbenchBrowserResponse(response,built.responseContract,built.expectedStoreId,{signal:request.signal}));
  };
  const context=async()=>{const parsed=parseWorkbenchContextPayload(await work("context"));if(!parsed.success||parsed.data.user.id!==userId||parsed.data.effectiveOrganizationId!==org||parsed.data.selectionRequired)throw Error("context changed");return parsed.data};
- const signature=(value:Awaited<ReturnType<typeof context>>)=>{const selected=value.organizations.find(o=>o.id===org);return JSON.stringify([value.user.id,value.effectiveOrganizationId,value.effectiveMemberId,[...(selected?.permissions??[])].sort(),[...(selected?.roles??[])].sort(),value.aiWorkbenchAvailable])};
+ const signature=(value:Awaited<ReturnType<typeof context>>)=>{const selected=value.organizations.find(o=>o.id===org);return JSON.stringify([value.user.id,value.effectiveOrganizationId,value.effectiveMemberId,[...(selected?.permissions??[])].sort(),[...(selected?.roles??[])].sort(),value.aiWorkbenchAvailable,value.imageDeliveryTasksAvailable])};
  const config=async<T>(_:unknown,path:string,schema:z.ZodType<T>):Promise<T>=>{budget();return schema.parse(await readJSON(await proxyAgentConfiguration(child(`/api/workbench/agents/${path}`),token,userId)))};
  async function walk<T>(read:(cursor:string)=>Promise<{items:T[];next:string}>):Promise<T[]>{
   const out:T[]=[];const seen=new Set<string>();let cursor="";
@@ -47,8 +48,8 @@ export async function collectTaskSummary(request:Request,token:string,userId:str
  const failed=(reason:"unavailable"|"limit"|"changed")=>json(taskCenterSummarySchema.parse({status:"partial",counts:null,excluded:0,capturedAt:new Date().toISOString(),reasons:[reason]}));
  try{
   const before=await context();const permissions=before.organizations.find(o=>o.id===org)?.permissions??[];
-  const deployed=options??{tasks:before.aiWorkbenchAvailable===true,native:isAgentConfigurationAvailable(),reviews:configuredProductReviewOrigin()!==null};
-  const enabled={tasks:deployed.tasks&&permissions.includes("workbench.task.read"),native:deployed.native&&canDiscoverNativeRuns(permissions),reviews:deployed.reviews&&permissions.includes("local_agent.write")};
+  const deployed=options??{native:isAgentConfigurationAvailable(),reviews:configuredProductReviewOrigin()!==null};
+  const enabled={tasks:canReadBusinessTasks(options?{aiWorkbenchAvailable:options.tasks}:before,permissions),native:deployed.native&&canDiscoverNativeRuns(permissions),reviews:deployed.reviews&&permissions.includes("local_agent.write")};
   const tasks=enabled.tasks?await walk(async cursor=>{const q=new URLSearchParams(query);q.set("scopeKind",kind);q.set("limit","50");if(cursor)q.set("after",cursor);const page=aiResponseSchemas["task-list"].parse(await work(`tasks?${q}`));if(page.incomplete)throw Error("task coverage incomplete");return {items:page.tasks,next:page.next}}):[];
   const unscoped=kind==="all"||kind==="unrecorded";
   const reviews=enabled.reviews&&(unscoped||kind==="general")?await walk(async cursor=>{budget();const q=new URLSearchParams({view:"actionable",limit:"100"});if(cursor)q.set("cursor",cursor);const response=await proxyProductTitleReview(child(`/api/product/text-proposals?${q}`),token,{forwarded:false});const page=parseProductTitleProposalList(await readJSON(response));if(!page)throw Error("invalid review page");return {items:page.items,next:page.next_cursor??""}}):[];

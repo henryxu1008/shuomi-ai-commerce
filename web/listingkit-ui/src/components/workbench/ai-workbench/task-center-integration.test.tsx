@@ -26,7 +26,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
  calls.summary.mockReset().mockResolvedValue({status:"partial",counts:null,excluded:0,capturedAt:"2026-11-14T00:00:00Z",reasons:["unavailable"]});
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  calls.context = { user: { id: "owner" }, effectiveOrganization: { id: "200" }, roles: [], permissions: ["listingkit.admin.read", "listingkit.admin.write"], aiWorkbenchAvailable: false };
+  calls.context = { user: { id: "owner" }, effectiveOrganization: { id: "200" }, roles: [], permissions: ["listingkit.admin.read", "listingkit.admin.write", "workbench.task.read"], aiWorkbenchAvailable: false };
   calls.tasks.mockReset().mockImplementation(({route}) => Promise.resolve(route === "task-read" ? {task} : {tasks:[task],next:""}));
   calls.list.mockReset().mockResolvedValue({ schema_version: 1, coverage: "product-title-proposals-only", items: [{ proposal_id: proposal.proposal_id, product_key: "blue-cup", base_version: "1", proposal_revision: "1", state: "pending" }], next_cursor: null });
   calls.get.mockReset().mockResolvedValue(proposal); calls.decide.mockReset(); calls.apply.mockReset();
@@ -143,6 +143,27 @@ it("uses server totals independent of loaded rows and search",async()=>{
  expect(screen.getByText("37")).toBeVisible();expect(calls.summary).toHaveBeenCalledTimes(1);
  expect(await screen.findByText(/另有 2 条/)).toBeVisible();
 });
+it("does not fetch tasks on a review-only page without task read permission",async()=>{
+  calls.context.permissions=["local_agent.write"];
+  calls.context.imageDeliveryTasksAvailable=true;
+  render(tree());
+  await screen.findByRole("button",{name:/调整标准商品标题.*blue-cup/});
+  expect(calls.tasks).not.toHaveBeenCalled();
+});
+it("invalidates the active list and summary when the image task source is disabled",async()=>{
+  calls.context.aiWorkbenchAvailable=true;
+  calls.context.imageDeliveryTasksAvailable=true;
+  calls.summary.mockResolvedValue({status:"complete",counts:{WAITING_CONFIRMATION:37,RUNNING:0,COMPLETED:0,ERROR:0,PAUSED:0},excluded:0,capturedAt:"2026-11-14T00:00:00Z",reasons:[]});
+  const view=render(tree());
+  fireEvent.click(screen.getByText("任务统计和说明"));
+  await screen.findByText("37");
+  calls.context.imageDeliveryTasksAvailable=false;
+  calls.tasks.mockResolvedValue({tasks:[],next:""});
+  calls.summary.mockResolvedValue({status:"partial",counts:null,excluded:0,capturedAt:"2026-11-14T00:00:00Z",reasons:["changed"]});
+  view.rerender(tree());
+  expect(screen.queryByText("37")).toBeNull();
+  await waitFor(()=>expect(calls.tasks.mock.calls.filter(([r])=>r.route==="task-list")).toHaveLength(2));
+});
 it("opens the picture task list without enabling Chat or schedules", async () => {
   calls.context.imageDeliveryTasksAvailable = true;
   calls.tasks.mockImplementation(({ route }) => Promise.resolve(route === "task-list" ?
@@ -245,7 +266,7 @@ it("keeps another task visible and shows no action for a protected history recor
 });
 it("does not advertise approval for a completed or unprojectable task or a read-only reviewer", async () => {
   calls.context.aiWorkbenchAvailable = true;
-  calls.context.permissions = ["listingkit.admin.read"];
+  calls.context.permissions = ["listingkit.admin.read", "workbench.task.read"];
   const done={...task,id:"done",title:"已经应用",state:"COMPLETED",reviewState:"applied"};
   const hidden={...task,id:"hidden",title:"不可投影",projectionAvailable:false};
   calls.tasks.mockResolvedValue({tasks:[task,done,hidden],next:""});

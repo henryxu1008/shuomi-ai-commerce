@@ -67,3 +67,34 @@ it("only reads sources permitted to a viewer using production capability gates",
  vi.mocked(fetch).mockImplementation(async url=>Response.json(String(url).endsWith("context")?context(["workbench.task.read"]):{tasks:[task(1)],next:""}));
  const out=await (await collectTaskSummary(req(),"token","actor")).json();expect(out.status).toBe("complete");expect(out.counts.WAITING_CONFIRMATION).toBe(1);expect(mocks.review).not.toHaveBeenCalled();expect(mocks.config).not.toHaveBeenCalled();
 });
+
+const imageTask=()=>({...task(1),kind:"product.image.delivery",conversationId:"",proposalId:"",operationId:id(2),agentRunId:undefined});
+it.each([
+ [false,true,true,1],
+ [true,false,true,1],
+ [true,true,true,1],
+ [false,false,true,0],
+ [false,true,false,0],
+] as const)("reads the actual deployed task source once (chat %s, images %s, permitted %s)",async(chat,images,permitted,reads)=>{
+ const actor={...context(permitted?["workbench.task.read"]:[]),aiWorkbenchAvailable:chat,imageDeliveryTasksAvailable:images};
+ const item=images?imageTask():task(1);
+ vi.mocked(fetch).mockImplementation(async url=>Response.json(String(url).endsWith("/context")?actor:{tasks:[item],next:""}));
+ const out=await (await collectTaskSummary(req(),"token","actor")).json();
+ expect(out).toMatchObject({status:"complete",counts:{WAITING_CONFIRMATION:reads}});
+ expect(vi.mocked(fetch).mock.calls.filter(([url])=>String(url).includes("/tasks?"))).toHaveLength(reads);
+});
+it.each([false,true])("drops counts when image task availability changes during a read (chat %s)",async chat=>{
+ let contexts=0;
+ vi.mocked(fetch).mockImplementation(async url=>Response.json(String(url).endsWith("/context")?
+   {...context(["workbench.task.read"]),aiWorkbenchAvailable:chat,imageDeliveryTasksAvailable:++contexts===1}:
+   {tasks:[imageTask()],next:""}));
+ const out=await (await collectTaskSummary(req("scopeKind=unrecorded"),"token","actor")).json();
+ expect(out).toMatchObject({status:"partial",counts:null,reasons:["changed"]});
+});
+it("does not report an empty summary on an unreadable image-only source",async()=>{
+ vi.mocked(fetch).mockImplementation(async url=>String(url).endsWith("/context")?Response.json({
+  ...context(["workbench.task.read"]),aiWorkbenchAvailable:false,imageDeliveryTasksAvailable:true
+ }):Response.json({}, {status:403}));
+ const out=await (await collectTaskSummary(req(),"token","actor")).json();
+ expect(out).toMatchObject({status:"partial",counts:null,reasons:["unavailable"]});
+});
