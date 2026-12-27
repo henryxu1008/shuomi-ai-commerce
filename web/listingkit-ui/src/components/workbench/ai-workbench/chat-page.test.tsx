@@ -509,6 +509,7 @@ it("sends through the configured Harness once without a mode or expense prompt",
    throw Error("unexpected");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
+ expect(await screen.findByText(/最近六轮.*普通文字问答/)).toBeVisible();
  expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
  expect(screen.queryByLabelText("本次任务费用")).toBeNull();
  fireEvent.change(input,{target:{value:"你好"}});
@@ -528,6 +529,7 @@ it("does not replace a selected ordinary model with an old paid offer",async()=>
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
  expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
  expect(screen.getByText(/经营工具暂不可用/)).toBeVisible();
+ expect(screen.queryByText(/最近六轮.*普通文字问答/)).toBeNull();
  fireEvent.change(input,{target:{value:"普通话题"}});fireEvent.keyDown(input,{key:"Enter",keyCode:13});
  await waitFor(()=>expect(input).toHaveValue(""));
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST").map(([r])=>r.body)).toEqual([{content:"普通话题",plainReply:"chat-plain-reply-v2"}]);
@@ -1124,7 +1126,10 @@ it("restores the first Choice draft after invalid output and allows a fresh send
   expect(second.body).toEqual({content:"我有几个营业中的店铺"});
 });
 
-it("carries a selected store into the same new conversation without sending or querying business data",async()=>{
+it.each([false,true])("carries a selected store into the same new conversation without sending or querying business data (store routing %s)",async enabled=>{
+  fixture.context.aiWorkbenchStoreChoiceSelected=enabled;
+  fixture.context.aiWorkbenchChatTurnsReady=enabled;
+  fixture.context.aiWorkbenchChatIntentReadiness=enabled?"AVAILABLE":"UNAVAILABLE";
   fixture.context.aiWorkbenchExecutionKind="product.content.localize";
   const storeId="22222222-2222-4222-8222-222222222222",confirmation="b".repeat(64);
   fixture.connection.mockResolvedValue({connectionStatus:"connected",version:2,observedAt:"2026-11-14T00:00:00Z"});
@@ -1141,7 +1146,9 @@ it("carries a selected store into the same new conversation without sending or q
   fireEvent.click(screen.getByRole("button",{name:"确认关联"}));
   expect(screen.getByLabelText("需求")).toHaveValue("请处理这家店");
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route))).toBe(true);
-  fireEvent.click(screen.getByRole("button",{name:"开始对话"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
+  expect(screen.getByText(/进入对话后.*发送/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"开始对话"})).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"进入对话，保留草稿"}));await waitFor(()=>expect(fixture.push).toHaveBeenCalled());
   expect(JSON.parse(sessionStorage.getItem(`ai-workbench:store-choice:${JSON.stringify(["user-a","org-a",`conversation:${conversationId}`])}`)!)).toEqual({kind:"store",storeId,scopeConfirmation:confirmation,connectionVersion:2});
   expect(fixture.request.mock.calls.every(([v])=>["scope-options","image-question-readiness"].includes(v.route)||v.route==="conversation-create")).toBe(true);
 });

@@ -975,7 +975,7 @@ func (s *Store) appendUser(ctx context.Context, scope aiworkbench.Scope, convers
 			if !validName(member) || prepared.FrozenScope == nil || prepared.FrozenScope.MemberID != member || prepared.FrozenScope.Owner != scope {
 				return aiworkbench.ErrInvalid
 			}
-			prior, readErr := priorPlainHistory(tx, scope, conversationID, member, 1, message.Sequence, prepared.ModelProfile)
+			prior, readErr := priorPlainHistory(tx, scope, conversationID, member, 1, message.Sequence, prepared.ModelProfile, input.WorkScope())
 			if readErr != nil {
 				return readErr
 			}
@@ -1237,7 +1237,7 @@ func (s *Store) HistoryForCommand(ctx context.Context, scope aiworkbench.Scope, 
 		var user messageRow
 		err = s.db.WithContext(ctx).Where("organization_id = ? AND owner_user_id = ? AND conversation_id = ? AND id = ? AND sequence = ? AND author_kind = ? AND message_kind = ?", scope.OrganizationID, scope.ActorID, command.ConversationID, command.UserMessageID, command.SourceSequence, aiworkbench.AuthorUser, "TEXT").Take(&user).Error
 		if err == nil && command.WorkScope.PlainReply == aiworkbench.PlainReplyVersion {
-			history, err = priorPlainHistory(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.HistoryStartSequence, command.SourceSequence, command.ModelProfile)
+			history, err = priorPlainHistory(s.db.WithContext(ctx), scope, command.ConversationID, command.MemberID, command.WorkScope.HistoryStartSequence, command.SourceSequence, command.ModelProfile, command.WorkScope)
 		}
 		history = append(history, aiworkbench.Message{ID: user.ID, ConversationID: user.ConversationID, Sequence: user.Sequence, Author: aiworkbench.AuthorUser, Content: user.Content, CreatedAt: user.CreatedAt})
 		if command.WorkScope.PlainReply == aiworkbench.PlainReplyVersion && history[0].Sequence != command.WorkScope.HistoryStartSequence {
@@ -1378,6 +1378,9 @@ func (s *Store) CompletePlan(ctx context.Context, scope aiworkbench.Scope, key s
 			return aiworkbench.ErrIdempotencyConflict
 		}
 		selection := command(receipt).WorkScope
+		if terminal.DirectReplyBinding != "" && (terminal.CommerceGoalRef || terminal.DirectReplyBinding != command(receipt).DirectReplyBinding()) {
+			return aiworkbench.ErrInvalid
+		}
 		if terminal.CommerceGoalRef {
 			if profile, ok := aiworkbench.DecodeCommerceGoalProfile(command(receipt).ModelProfile); !ok || selection.PlainReply != aiworkbench.PlainReplyVersion || !profile.ValidReferenceContent(terminal.AssistantText) || terminal.RevisionHint != "" || terminal.ListingSuggested {
 				return aiworkbench.ErrInvalid

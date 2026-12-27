@@ -191,7 +191,7 @@ func (a *aiWorkbenchApplication) retainedCommerceBlocksLegacy(ctx context.Contex
 // enterprise-owned configuration. Fixed platform/legacy permissions are not
 // inferred from the presence of a quote.
 func configuredCommerceProfile(p CommerceGoalProfile) bool {
-	return p.Qualified() && p.TextOnly && p.Model.CountedCommerceAction() && p.Model.BillingMode == aicapability.ModelUsageOnly
+	return p.ConfiguredText()
 }
 
 func dynamicCommerceCommand(c aiworkbench.PlanningCommand) bool {

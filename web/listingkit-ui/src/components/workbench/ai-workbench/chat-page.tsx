@@ -384,6 +384,11 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
   const visibleSkill = projectSaveLocked || creation.projectId ? "create-project" : skill;
   const ordinaryEntry=mode==="new"&&directCompose&&scopeContext==="general"&&!planningProject&&!selectedOperationId&&
     !visibleSkill&&!creatorSelected&&!library.launch&&!prepareDescriptionPilot;
+  const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
+  const canTurn = !generalOnly && context.aiWorkbenchChatTurnsReady && context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
+  const startTurn = !explicitStore && !planningProject && !projectLaunch && canTurn;
+  const storeDraft = ordinaryEntry && storeState.choice?.kind==="store" && !startTurn && !createIntent && !hasProductPhotos && !composeImages.pictures.length;
+  const startLabel = storeDraft ? "进入对话，保留草稿" : "开始对话";
   const recoveringEmpty=!!createIntent&&createIntent.context==="general"&&typeof createIntent.draft==="string"&&!createIntent.draft.trim()&&!createIntent.turnKey&&
     !createIntent.imageDraft&&!createIntent.authoring&&!createIntent.projectTask&&!createIntent.planGeneration;
   async function create(textAuthoring?:AISkillAuthoringChoice,productStart=false,organize=false,resume=false) {
@@ -410,8 +415,6 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       setError("请取消所选技能或店铺，再发送图片提问。");return;
     }
     if(!createIntent&&imageDraft&&!composeImages.available){setError("当前企业的看图模型暂不可用，图片和需求已保留。");return;}
-    const canTurn=!generalOnly&&context.aiWorkbenchChatTurnsReady&&context.aiWorkbenchChatIntentReadiness==="AVAILABLE";
-    const explicitStore = context.aiWorkbenchStoreChoiceSelected && storeState.choice?.kind === "store" && !creatorSelected;
     const preferRetainedPlain = retainedCommercePreferred && contentCompose && !prepareDescriptionPilot &&
       selected?.scope.kind==="general" && scopeContext==="general" && !projectLaunch && !planningProject &&
       !productStart && !selectedOperationId && !storeId && !recheckStore && !textAuthoring && !creatorSelected &&
@@ -425,7 +428,7 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
       !visibleSkill&&!imageDraft&&!hasProductPhotos&&!explicitStore&&storeState.choice?.kind!=="store"&&!choiceIntent&&(!canTurn||preferRetainedPlain)
       ?context.effectiveMemberId:undefined;
     const intent:PendingCreate=createIntent??{key:crypto.randomUUID(),member:context.effectiveMemberId??undefined,body:selected?{scopeSelection:scopeSelection(selected),scopeConfirmation:selected.confirmation}:{},...(prepareDescriptionPilot ? {owner:scope} : directCompose?{draft:compose,context:scopeContext,owner:scope,...(generalOnly?{generalTextDraft:true as const}:{}),...(firstPlainMember?{firstPlain:{key:crypto.randomUUID(),member:firstPlainMember,configuredSend:true as const,...(preferRetainedPlain&&{requireCommerceRoute:true as const})}}:{}),...(planningProject && context.effectiveMemberId ? {planGeneration:{key:crypto.randomUUID(),member:context.effectiveMemberId}} : {}),
-      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&!explicitStore&&!planningProject&&!projectLaunch&&canTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
+      ...(projectLaunch?{projectTask:true as const}:{}),...(!planningProject&&!recheckStore&&storeState.choice?{storeChoice:storeState.choice}:{}),...(productStart?{}:imageDraft?{imageDraft,imageMember:context.effectiveMemberId}:choiceIntent?{turnKey:crypto.randomUUID(),choiceIntent:true as const}:!firstPlainMember&&startTurn&&!textAuthoring?{turnKey:crypto.randomUUID()}:{}),...(textAuthoring?{authoring:{version:textAuthoring.version,digest:textAuthoring.digest}}:creatorSelected?{creatorOnly:true as const}:{})}:{})};
     setCheckedCreate(undefined);setCreateIntent(intent);setCreating(true);setError("");
     const controller=new AbortController();abort.current=controller;
     let recorded=false;
@@ -775,13 +778,14 @@ function ChatCollection({ scope, authorizationKey, canUse, canPlan, planningRead
           {hasProductPhotos&&!createIntent&&<Button type="button" disabled={cannotOrganizeNew} aria-label="发送并整理商品" title="发送并整理商品" className={styles.send} onClick={()=>void create(undefined,true,true)}><ArrowUp aria-hidden/></Button>}
           {hasProductPhotos&&creating&&<p role="status">正在接收图片和资料，请稍候…</p>}
           {canUse && (!hasProductPhotos||createIntent) && (visibleSkill === "" || projectEntry && visibleSkill === "project-task" || createIntent) ? <Button ref={ordinaryStart} onClick={()=>void create(undefined,false,false,resumeCreate)}
-            className={!creating&&!createIntent&&!planningProject&&!projectLaunch?styles.send:undefined}
-            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?"开始对话":undefined}
-            aria-label={creating ? checkingCreate?"正在核对":createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : "开始对话"}
+            className={!creating&&!createIntent&&!planningProject&&!projectLaunch&&!storeDraft?styles.send:undefined}
+            title={!creating&&!createIntent&&!planningProject&&!projectLaunch?startLabel:undefined}
+            aria-label={creating ? checkingCreate?"正在核对":createIntent?.firstPlain?"正在发送首条消息":"正在创建" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : startLabel}
             disabled={incompatibleGeneralPending||creatorSelected&&!createIntent&&(context.aiWorkbenchChatIntentReadiness!=="AVAILABLE"||projectLaunch) || Boolean(library.launch||library.error)&&!createIntent || voiceActive || creating || composeImages.recoveryBlocked || composeImages.busy || composeImages.unsaved || projectSaveLocked || projectLaunch&&!createIntent&&!canExecuteProject || !createIntent && !recheckStore && !planningProject && !storeState.ready || planningProject && !createIntent && !planAvailability.data?.available || pendingChecked !== createStorageKey || !!pendingError || (!legacyCreate && (invalidContext || draftReady !== draftKey || !!draftError || !projectLaunch&&!createIntent?.projectTask&&!createIntent?.authoring&&!recoveringEmpty&&!(createIntent?.draft ?? compose).trim() || new TextEncoder().encode(createIntent?.draft ?? compose).length > 8192 || !!createIntent && createIntent.context !== scopeContext || !resolvedScope && !createIntent))}>
-            {creating ? checkingCreate?"正在核对…":createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : <ArrowUp aria-hidden/>}
+            {creating ? checkingCreate?"正在核对…":createIntent?.firstPlain?"正在发送首条消息…":"正在创建…" : createIntent ? recoveryLabel : planningProject ? "生成项目计划" : projectLaunch ? "开启项目会话" : storeDraft ? startLabel : <ArrowUp aria-hidden/>}
           </Button> : null}
         </div>
+        {storeDraft && !creating && <p className="text-xs text-muted-foreground">已选店铺。进入对话后，请核对草稿再点发送。</p>}
         {projectLaunch && !createIntent ? <p>{recheckStore?"开启会话后，请重新选择本次任务店铺。":"核对项目和关联店铺后开启会话。进入后再选择商品并生成方案。"}</p> : null}
         {projectCard}
       </> : <>
