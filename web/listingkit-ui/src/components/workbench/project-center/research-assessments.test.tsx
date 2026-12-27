@@ -1,5 +1,6 @@
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
+import {ResearchError} from "@/lib/api/market-research";
 import {ResearchAssessments} from "./research-assessments";
 import {blankCostDraft} from "@/lib/workbench/research-cost-preview";
 import type {ResearchCandidate} from "@/lib/contracts/market-research";
@@ -91,7 +92,7 @@ async function editor(manual="",late?:Promise<unknown>){
  const save=vi.fn(),choose=vi.fn();
  const supplies=[{reference:record,detail:{skuLabel:"规格A",quantity:20,status:"CONFIRMED"}},{reference:second,detail:{skuLabel:"规格B",quantity:8,status:"PENDING_REVIEW"}}];
  const preview=vi.fn(async()=>late??{result:saved.detail!.result});
- mocks.request.mockImplementation(async(_s,_p,_schema,signal,options)=>options?.supplier?{items:supplies}:options?.assessment?.preview?preview():{items:[]});
+ mocks.request.mockImplementation(async(_s,_p,_schema,signal,options)=>options?.supplier?{items:supplies,nextBefore:1}:options?.assessment?.preview?preview():{items:[]});
  render(<ResearchAssessments scope={scope} projectId={id} candidate={{...candidate,supplierReview:true}} disabled={false} canWrite onSave={save} onChoose={choose}/>);
  fireEvent.click(screen.getByRole("button",{name:"填写经营假设"}));
  await screen.findByRole("option",{name:/规格A/});
@@ -151,6 +152,39 @@ it("invalidates a pending preview when selecting a source even if the quantity a
  expect(calculate()).toBeDisabled();
  fireEvent.click(screen.getByRole("button",{name:"使用核对数量 20 件"}));
  expect(calculate()).toBeEnabled();
+});
+it.each(["重新读取评估","更早的货源核对"])("removes quoted quantity and save eligibility when %s loses access",async label=>{
+ const {quantity,select,calculate,submit,save}=await editor();
+ select(id);
+ fireEvent.click(calculate());await waitFor(()=>expect(submit()).toBeEnabled());
+ mocks.request.mockRejectedValueOnce(new ResearchError("FORBIDDEN",403));
+ fireEvent.click(screen.getByRole("button",{name:label}));
+ await waitFor(()=>expect(quantity()).toHaveValue(""));
+ expect(screen.getByLabelText(/本次明确引用的货源核对/)).toHaveValue("");
+ expect(screen.queryByText(/规格A|已引用的核对|资料仍有缺项/)).toBeNull();
+ expect(submit()).toBeDisabled();
+ expect(save).not.toHaveBeenCalled();
+});
+it("ignores an earlier supplier page if the assessment read subsequently loses access",async()=>{
+ const {select,quantity}=await editor();
+ select(id);
+ let resolve!:(page:unknown)=>void;
+ mocks.request.mockImplementationOnce(()=>new Promise(done=>{resolve=done}));
+ fireEvent.click(screen.getByRole("button",{name:"更早的货源核对"}));
+ await waitFor(()=>expect(resolve).toBeDefined());
+ mocks.request.mockRejectedValueOnce(new ResearchError("FORBIDDEN",403));
+ fireEvent.click(screen.getByRole("button",{name:"重新读取评估"}));
+ await screen.findByText(/暂时无法读取经营评估|已变化或暂不可读/);
+ await act(async()=>resolve({items:[{reference:record,detail:{skuLabel:"旧货源",quantity:20,status:"CONFIRMED"}}]}));
+ expect(screen.queryByRole("option",{name:/旧货源/})).toBeNull();
+ expect(quantity()).toHaveValue("");
+});
+it("retains manual assumptions when assessment history is temporarily unavailable",async()=>{
+ const {quantity}=await editor("13");
+ mocks.request.mockRejectedValueOnce(new ResearchError("DEPENDENCY_UNAVAILABLE",503));
+ fireEvent.click(screen.getByRole("button",{name:"重新读取评估"}));
+ await screen.findByText(/暂时无法读取经营评估/);
+ expect(quantity()).toHaveValue("13");
 });
 it("drops the saved quantity and supplier details after losing the original evidence",async()=>{
  const {quantity,select,calculate,submit}=await editor();

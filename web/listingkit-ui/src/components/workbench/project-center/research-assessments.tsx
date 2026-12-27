@@ -1,15 +1,25 @@
 "use client";
 
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useEffectEvent,useRef,useState} from "react";
 import {z} from "zod";
 import {Button} from "@/components/ui/button";
 import {Select} from "@/components/ui/select";
-import {researchRequest} from "@/lib/api/market-research";
+import {ResearchError,researchRequest} from "@/lib/api/market-research";
 import type {ProjectScope} from "@/lib/api/project-center";
 import {researchReceipt,supplierReviewPage,type ResearchCandidate,type ResearchCommand} from "@/lib/contracts/market-research";
 import {assessmentPage,assessmentView,assessmentPreview,type AssessmentRef,type AssessmentView} from "@/lib/contracts/research-assessment";
 import {blankCostDraft,costFields,type CostDraft} from "@/lib/workbench/research-cost-preview";
 import {ResearchCostPreview,PreviewResult,costFieldLabels} from "./research-cost-preview";
+
+function evidenceRead(group:AbortSignal){
+ const local=new AbortController();
+ return {signal:AbortSignal.any([local.signal,group]),abort:()=>local.abort()};
+}
+function lostEvidence(error:unknown){
+ return error instanceof ResearchError && (error.status===401 || error.status===403 ||
+  ["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED","REVISION_CONFLICT","NOT_FOUND","PROJECT_ARCHIVED"].includes(error.code));
+}
+const evidenceNotice="原商品资料已变化或暂不可读，请刷新商品资料后重新填写。";
 
 function supplierStatus(value:"CONFIRMED"|"PENDING_REVIEW"|"UNKNOWN"){
  return value==="CONFIRMED"?"已人工确认":value==="PENDING_REVIEW"?"待核对":"未引用货源";
@@ -35,30 +45,36 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
  const referenceKey=selectedRef?JSON.stringify([selectedRef.assessmentId,selectedRef.revision,selectedRef.contextHash,selectedRef.inputHash]):"";
  function sameRef(a:AssessmentRef,b:AssessmentRef){return a.assessmentId===b.assessmentId&&a.revision===b.revision&&a.contextHash===b.contextHash&&a.inputHash===b.inputHash}
  useEffect(()=>()=>flight.current?.abort(),[contextKey]);
+ const reads=useRef(new AbortController());
+ const withdrawn=useEffectEvent((error:unknown)=>{
+  if(!lostEvidence(error))return false;
+  clearEvidence(evidenceNotice);
+  return true;
+ });
  useEffect(()=>{
   if(!selectedRef)return;
   if(selected?.detail&&sameRef(selected.detail.ref,selectedRef)&&checkedRevision.current===candidate.revision)return;
-  const controller=new AbortController();
+  const controller=evidenceRead(reads.current.signal);
   void researchRequest(scope,projectId,assessmentView,controller.signal,{assessment:{candidate:candidate.id,id:selectedRef.assessmentId}}).then(exact=>{
    if(controller.signal.aborted)return;
    if(!exact.detail||exact.applicability!=="CURRENT"||!sameRef(exact.detail.ref,selectedRef)){setSelected(undefined);onChoose(undefined);setMessage("原依据暂不可读或已不适用于当前选择，未将它用于决定。");return}
    checkedRevision.current=candidate.revision;setSelected(exact);onChoose(exact.detail.ref);
-  }).catch(()=>{if(!controller.signal.aborted){setSelected(undefined);onChoose(undefined);setMessage("暂时无法核对选定的经营评估，未将它用于决定。");}});
+  }).catch(error=>{if(!controller.signal.aborted&&!withdrawn(error)){setSelected(undefined);onChoose(undefined);setMessage("暂时无法核对选定的经营评估，未将它用于决定。");}});
   return()=>controller.abort();
   // Revalidate the exact explicit choice after a technical revision; never choose latest.
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[contextKey,candidate.revision,referenceKey]);
  useEffect(()=>{
-  const controller=new AbortController();
-  void researchRequest(scope,projectId,assessmentPage,controller.signal,{assessment:{candidate:candidate.id,before}}).then(result=>{if(!controller.signal.aborted){setPage(result);setMessage("");}}).catch(()=>{if(!controller.signal.aborted){setPage({items:[]});setSelected(undefined);onChoose(undefined);setMessage("暂时无法读取经营评估，请重新读取。");}});
+  const controller=evidenceRead(reads.current.signal);
+  void researchRequest(scope,projectId,assessmentPage,controller.signal,{assessment:{candidate:candidate.id,before}}).then(result=>{if(!controller.signal.aborted){setPage(result);setMessage("");}}).catch(error=>{if(!controller.signal.aborted&&!withdrawn(error)){setPage({items:[]});setSelected(undefined);onChoose(undefined);setMessage("暂时无法读取经营评估，请重新读取。");}});
   return()=>controller.abort();
   // onChoose belongs to the parent command owner; changing its closure is not a read trigger.
   // eslint-disable-next-line react-hooks/exhaustive-deps
  },[scope,projectId,candidate.id,candidate.revision,before,refresh]);
  useEffect(()=>{
   if(!candidate.supplierReview||!opened)return;
-  const controller=new AbortController();
-  void researchRequest(scope,projectId,supplierReviewPage,controller.signal,{supplier:{candidate:candidate.id,before:supplierBefore}}).then(value=>{if(!controller.signal.aborted)setSuppliers(value)}).catch(()=>{if(!controller.signal.aborted){setSuppliers({items:[]});setMessage("货源核对记录暂不可读，不能使用其确认状态。");}});
+  const controller=evidenceRead(reads.current.signal);
+  void researchRequest(scope,projectId,supplierReviewPage,controller.signal,{supplier:{candidate:candidate.id,before:supplierBefore}}).then(value=>{if(!controller.signal.aborted)setSuppliers(value)}).catch(error=>{if(!controller.signal.aborted&&!withdrawn(error)){setSuppliers({items:[]});setMessage("货源核对记录暂不可读，不能使用其确认状态。");}});
   return()=>controller.abort();
  },[scope,projectId,candidate.id,candidate.revision,candidate.supplierReview,opened,supplierBefore]);
  const source=edits??selected?.detail;
@@ -69,6 +85,8 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
  function edited(next:AssessmentDraft){setEdits(next);setSelected(undefined);onChoose(undefined);setDiscard(undefined)}
  function editCost(input:CostDraft){edited({input,supplierReview:supplier,supplierQuantity:quantity})}
  function clearEvidence(notice:string){
+  // A late reply from a different list must not restore a withdrawn source.
+  reads.current.abort();reads.current=new AbortController();flight.current?.abort();
   setSuppliers({items:[]});setPage({items:[]});setSelected(undefined);setEdits(undefined);
   onChoose(undefined);setDiscard(undefined);setMessage(notice);
  }
@@ -92,7 +110,12 @@ export function ResearchAssessments({scope,projectId,candidate,canWrite,disabled
    if(!exact.detail){setMessage("原依据暂不可读，已遮蔽条件和结果。");return}
    checkedRevision.current=candidate.revision;setSelected(exact);setDiscard(undefined);setOpened(false);
    if(exact.applicability==="CURRENT"&&canWrite&&!disabled)onChoose(exact.detail.ref);
-  }catch{if(!controller.signal.aborted)setMessage("暂时无法核对这份评估，未将它用于决定。")}
+  }catch(error){
+   if(!controller.signal.aborted){
+    if(lostEvidence(error))clearEvidence(evidenceNotice);
+    else setMessage("暂时无法核对这份评估，未将它用于决定。");
+   }
+  }
   finally{if(flight.current===controller){flight.current=null;setBusy(false)}}
  }
  const writable=canWrite&&!!candidate.observation&&!!candidate.selectedLinkId&&!!candidate.evidenceDigest;

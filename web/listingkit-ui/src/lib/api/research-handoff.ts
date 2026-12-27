@@ -17,9 +17,10 @@ export function handoffMessage(error:unknown) {
   const status=error instanceof Error && "status" in error ? error.status : undefined;
   const code=error instanceof Error && "code" in error ? error.code : undefined;
   if (error instanceof HandoffAccessChanged || status===401 || status===403 ||
-      code==="FORBIDDEN" || code==="IDENTITY_CONTEXT_CHANGED" || code==="UNAUTHORIZED")
+      code==="FORBIDDEN" || code==="IDENTITY_CONTEXT_CHANGED" || code==="UNAUTHORIZED" ||
+      code==="AUTHENTICATION_REQUIRED" || code==="ORGANIZATION_CONTEXT_CHANGED")
     return "当前身份或权限已变化。请先核对企业、项目和资料的访问权限，再重新确认。";
-  if (error instanceof HandoffChanged || code==="REVISION_CONFLICT" || code==="PROJECT_ARCHIVED")
+  if (error instanceof HandoffChanged || code==="AGENT_CONFLICT" || code==="REVISION_CONFLICT" || code==="PROJECT_ARCHIVED")
     return "项目、样本或依据已变化。请回原项目核对当前批次，重新选择同批商品和依据。";
   return "暂时无法核对原资料。请稍后回原项目重新核对所选原件并确认。";
 }

@@ -5,10 +5,13 @@ import {useSyncExternalStore,type ReactElement} from "react";
 import {ResearchCollectionTransfer} from "./research-collection-transfer";
 import {CollectionPage} from "./collection-page";
 import {ResearchPanel} from "../project-center/research-panel";
+import {ProjectPage} from "../project-center/project-page";
 import {ResearchSelectionGate} from "../project-center/research-selection-gate";
 import {ResearchOpportunity} from "../project-center/research-opportunity";
 import {createResearchHandoff,handoffToken,researchScopeKey,specificationFacts} from "@/lib/workbench/research-handoff";
 import {loadSupplyIntent,saveSupplyIntent} from "@/lib/api/supply-intent";
+import {ProjectError} from "@/lib/api/project-center";
+import {MarketAPIError} from "@/lib/api/supply-market";
 import {SupplyAPIError,type SupplyIntent} from "@/lib/api/supply-chain";
 import type {DataJob} from "@/lib/contracts/data-services";
 import type {ResearchCandidate,ResearchCommand} from "@/lib/contracts/market-research";
@@ -26,7 +29,9 @@ function render(element:ReactElement) {
 }
 vi.mock("@/lib/api/product-collection",()=>({readCollectionBatch:f.batch,readCollectionItem:f.item}));
 vi.mock("@/lib/api/data-services",()=>({dataRequest:f.job}));
-vi.mock("@/lib/api/project-center",()=>({projectRequest:f.project}));
+vi.mock("@/lib/api/project-center",async importOriginal=>({
+  ...await importOriginal<typeof import("@/lib/api/project-center")>(),projectRequest:f.project,
+}));
 vi.mock("@/lib/api/market-research",()=>({researchRequest:f.research}));
 vi.mock("@/lib/api/research-analysis",()=>({inspectResearch:f.inspect}));
 vi.mock("@/lib/api/workbench-context",()=>({fetchWorkbenchContext:f.authority}));
@@ -75,6 +80,7 @@ const currentBatch={id:batchId,name:"Q1",revision:4,count:2,supplyTransferSuppor
 const originalItem={id:A,batchId,title:"Adjustable organizer",revision:2,source:{productKey:A,publicationId:A,version:"3"}};
 let store:ReturnType<typeof createResearchHandoff>;
 const context={
+  marketResearchAvailable:true,projectCenterAvailable:true,
   user:{id:scope.userId},effectiveOrganization:{id:scope.organizationId},effectiveMemberId:"member",permissions, collectionIntentReady:true,pendingCollectionIntent:null,supplyIntentReady:true,
   pendingSupplyIntent:null as SupplyIntent|null,registerOrganizationSwitchGuard:f.subscribe,
   setPendingSupplyIntent(intent:SupplyIntent|null) {
@@ -389,6 +395,10 @@ it("keeps W1 and saved Amazon queries usable while the pagination fixture fails"
 });
 
 it.each([
+  ["AGENT_CONFLICT","样本或依据已变化"],
+  ["OUTCOME_UNKNOWN","暂时无法核对原资料"],
+  ["AUTHENTICATION_REQUIRED","当前身份或权限已变化"],
+  ["ORGANIZATION_CONTEXT_CHANGED","当前身份或权限已变化"],
   ["timeout","暂时无法核对原资料"],
   ["role","当前身份或权限已变化"],
   ["context","当前身份或权限已变化"],
@@ -396,6 +406,8 @@ it.each([
   ["job","样本或依据已变化"],
 ] as const)("stops the exact handoff and explains a %s failure without keeping the requirements",async(reason,message)=>{
   const token=approved();
+  if(reason==="AGENT_CONFLICT"||reason==="OUTCOME_UNKNOWN")f.inspect.mockRejectedValue(new MarketAPIError(reason,409));
+  if(reason==="AUTHENTICATION_REQUIRED"||reason==="ORGANIZATION_CONTEXT_CHANGED")f.project.mockRejectedValue(new ProjectError(reason));
   if(reason==="timeout")f.project.mockRejectedValue(new DOMException("timed out","TimeoutError"));
   if(reason==="role")f.inspect.mockRejectedValue(Object.assign(new Error("internal debug"),{status:403}));
   if(reason==="context")f.authority.mockResolvedValue({user:context.user,organizations:[],selectionRequired:true});
@@ -411,6 +423,38 @@ it.each([
   expect(store.getSnapshot()?.transfer).toBeUndefined();
   expect(renderTarget).not.toHaveBeenCalled();
   expect(f.send).not.toHaveBeenCalled();
+});
+it.each(["failed","archived"] as const)("expires the handoff on the first %s selection project read, even after reopening",async reason=>{
+  const token=approved();
+  const screenForToken=<ProjectPage center="selection" projectId={projectId} researchToken={token}/>;
+  if(reason==="failed")f.project.mockRejectedValueOnce(new ProjectError("AUTHENTICATION_REQUIRED"));
+  else f.project.mockResolvedValueOnce({id:projectId,kind:"PRODUCT_RESEARCH",archived:true});
+  const view=render(screenForToken);
+  await waitFor(()=>expect(f.project).toHaveBeenCalled());
+  await waitFor(()=>expect(store.getSnapshot()?.confirmed).toBeUndefined());
+  expect(store.getSnapshot()?.transfer).toBeUndefined();
+  expect(screen.getByRole("link",{name:"回市场调研重新确认"})).toHaveAttribute("href","/workbench/data/research/"+projectId);
+  if(reason==="failed"){
+    expect(screen.getByText(/当前身份或权限已变化/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button",{name:"刷新"}));
+  }else{
+    view.unmount();render(screenForToken);
+  }
+  await waitFor(()=>expect(f.project).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(f.inspect).not.toHaveBeenCalled();
+  expect(f.send).not.toHaveBeenCalled();
+});
+it("ignores a late project read failure after a replacement handoff",async()=>{
+  const token=approved();
+  let reject!:(error:unknown)=>void;
+  f.project.mockImplementationOnce(()=>new Promise((_,fail)=>{reject=fail}));
+  render(<ProjectPage center="selection" projectId={projectId} researchToken={token}/>);
+  await waitFor(()=>expect(f.project).toHaveBeenCalled());
+  let replacement="";
+  await act(async()=>{replacement=approved();reject(new ProjectError("FORBIDDEN"))});
+  expect(handoffToken(store.getSnapshot()!)).toBe(replacement);
+  expect(store.getSnapshot()?.confirmed?.representative).toBe(A);
 });
 it("does not reset the new handoff on a late failure under an old token",async()=>{
   const token=approved();
