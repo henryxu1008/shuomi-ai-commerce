@@ -127,7 +127,7 @@ it("uses the existing enterprise test for strict commerce actions, not the ordin
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={refresh} register={vi.fn()}/></QueryClientProvider>);
- const test=await screen.findByRole("button",{name:/测试经营动作协议/});
+ const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/固定合成测试.*不执行任何业务工具/);
  expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
  expect(t.calls).toHaveLength(0);
@@ -151,7 +151,7 @@ it("uses the existing enterprise test for strict commerce actions, not the ordin
  expect(textTestReply.safeParse({...scopeReply,result:{...target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after}}).success).toBe(true);
 });
 
-it("keeps the original reply test and shows a separate strict proof for the same authorized account",async()=>{
+it("joins the reply and strict checks in one test only for the authorized account",async()=>{
  const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
  const connection={...t.row.connection,organizationId:scope.organizationId,
   registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
@@ -161,16 +161,47 @@ it("keeps the original reply test and shows a separate strict proof for the same
    models:[{...row,...(strict?{commerceActionVerified:true as const}:{})}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>;
  const {rerender}=render(view(true));
- expect(await screen.findByRole("button",{name:"测试经营动作协议"})).toBeVisible();
- expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/固定合成测试/);
+ expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
  expect(screen.getByText(/经营动作协议已核实；容量与执行资格仍待核实/)).toBeVisible();
  expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
  expect(t.calls).toHaveLength(0);
  rerender(view(false));
  expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
  expect(screen.queryByText(/经营动作协议已核实/)).toBeNull();
- expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"测试模型"})).not.toHaveAccessibleDescription(/固定合成测试/);
  expect(t.calls).toHaveLength(0);
+});
+
+it.each([[false,false],[true,false],[false,true],[true,true]] as const)("checks only missing enterprise proofs with reply %s and commerce %s",async(ready,current)=>{
+ const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
+ const connection={...t.row.connection,organizationId:scope.organizationId,
+  registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ const refresh=vi.fn(async()=>true);
+ const actions=[...ready?[]:[undefined],...current?[]:["commerce-action-v2"]];
+ for(const ability of actions){
+  t.quote.mockImplementationOnce(async()=>t.reply({...t.target,ability,status:"ready",offer:t.offer}));
+  t.post.mockImplementationOnce(async key=>t.reply({...t.result,ability},key));
+ }
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestEnabled:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready,abilities:["text"],
+    ...(current?{commerceCapacityVerified:true,commerceActionVerified:true,commerceActionCurrent:true}:{})}]}}
+  disabled={false} canSelect refresh={refresh} register={vi.fn()}/></QueryClientProvider>);
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
+ if(!actions.length){
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription(/适用能力已全部通过/);
+  expect(t.calls).toEqual([]);
+  return;
+ }
+ if(ready)expect(button).not.toHaveAccessibleDescription(/回复 OK/);
+ if(current)expect(button).not.toHaveAccessibleDescription(/固定合成测试/);
+ await t.user.click(button);
+ await waitFor(()=>expect(refresh).toHaveBeenCalledOnce());
+ expect(t.calls.filter(c=>c.method==="POST").map(c=>(c.body as {ability?:string}).ability)).toEqual(actions);
+ expect(t.calls).toHaveLength(actions.length*2);
 });
 
 it("recovers every pending v1 commerce receipt read-only before offering v2 on the same model",async()=>{
@@ -206,7 +237,7 @@ it("recovers every pending v1 commerce receipt read-only before offering v2 on t
  expect(oldButton()).toBeVisible();
  await t.user.click(oldButton());
  await waitFor(()=>expect(localStorage.getItem(otherSlot)).toBeNull());
- expect(await screen.findByRole("button",{name:"测试经营动作协议"})).toBeVisible();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeVisible();
  expect(screen.getByText(/^原经营动作测试：/)).toBeVisible();
  expect(t.calls.map(c=>[c.method,c.key])).toEqual([["GET",oldKey],["GET",oldKey],["GET",otherKey]]);
  expect(t.fetch.mock.calls.slice(0,3).every(([url])=>url.includes("ability=commerce-action-v1")&&url.includes("requestKey="))).toBe(true);
@@ -248,12 +279,13 @@ it.each([
  t.post.mockImplementation(async key=>t.reply({...target,status:"verified",costMicros:100,currency:"CNY",
   ...(ability==="editing"||ability==="generation"?{images:1}:{usage:t.result.usage})},key));
  const component=(unavailable?:string)=><PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision}
-  model={t.target.model} modelVersion={t.target.modelVersion} ability={ability} disabled={false} terms="测试合成内容" unavailable={unavailable} onVerified={async()=>true}/>;
+  model={t.target.model} modelVersion={t.target.modelVersion} steps={[{ability,terms:"测试合成内容",unavailable}]} disabled={false} onVerified={async()=>true}/>;
  const {rerender}=render(component(ability?"该账号已暂停测试。":undefined));
- const read=screen.getByRole("button",{name:"查看"+label+"测试结果"});
+ const read=screen.getByRole("button",{name:"查看测试结果"});
  await t.user.click(read);
- const retry=await screen.findByRole("button",{name:"重新测试"+label});
+ const retry=await screen.findByRole("button",{name:"测试模型"});
  expect(retry).toHaveAccessibleDescription(cause);
+ if(label)expect(retry).toHaveAccessibleDescription(new RegExp(label));
  expect(retry).toHaveAccessibleDescription(/测试合成内容/);
  if(status==="failed"){
   expect(retry).toHaveAccessibleDescription(/测试失败.*预留/);
@@ -268,7 +300,7 @@ it.each([
  expect(localStorage.getItem(original)).toBe(old);
  expect(t.calls.map(c=>c.key)).toEqual([old]);
  await t.user.click(read);
- await t.user.click(screen.getByRole("button",{name:"重新测试"+label}));
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
  await screen.findByText(/测试成功/);
  expect(t.calls.map(c=>c.method)).toEqual(["GET","GET","GET","POST"]);
  expect(t.calls[0].key).toBe(old);
@@ -286,17 +318,17 @@ it.each(["platform","enterprise"] as const)("only starts a fresh %s test on a se
  localStorage.setItem(slot,old);
  t.read.mockImplementation(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified",newTestAfter:after},key));
  render(<PlatformTextTest scope={scope} member={member} owner={owner} connectionId={connectionId} revision={credentialRevision} model={sol}
-  modelVersion={t.target.modelVersion} disabled={false} terms="测试会请模型回复 OK。" onVerified={async()=>true}/>);
+  modelVersion={t.target.modelVersion} disabled={false} steps={[{terms:"测试会请模型回复 OK。"}]} onVerified={async()=>true}/>);
  const review=screen.getByRole("button",{name:"查看测试结果"});
- expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  await t.user.click(review);
- const retry=await screen.findByRole("button",{name:"重新测试"});
+ const retry=await screen.findByRole("button",{name:"测试模型"});
  expect(retry).toHaveAccessibleDescription(/用量未核实.*回复 OK/);
  await t.user.click(review);
  expect(t.calls.map(c=>c.key)).toEqual([old,old]);
  expect(t.post).not.toHaveBeenCalled();
  t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"price-missing"}));
- await t.user.click(screen.getByRole("button",{name:"重新测试"}));
+ await t.user.click(screen.getByRole("button",{name:"测试模型"}));
  expect(await screen.findByText(/价格.*未发送/)).toBeVisible();
  expect(localStorage.getItem(slot)).toBe(old);
  expect(t.post).not.toHaveBeenCalled();
@@ -304,13 +336,13 @@ it.each(["platform","enterprise"] as const)("only starts a fresh %s test on a se
   expect(localStorage.getItem(slot)).toBe(key);
   return t.reply(t.result,key);
  });
- await t.user.dblClick(screen.getByRole("button",{name:"重新测试"}));
+ await t.user.dblClick(screen.getByRole("button",{name:"测试模型"}));
  await screen.findByText(/测试成功/);
  expect(t.post).toHaveBeenCalledTimes(1);
  expect(t.post.mock.calls[0][0]).not.toBe(old);
  expect(t.calls.at(-2)?.key).toEqual(t.post.mock.calls[0][0]);
  expect(localStorage.getItem(slot)).toBeNull();
- expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"查看测试结果"})).toBeNull();
 });
 
 it("reads an older revision but quotes the current one and recovers only the new key if its reply is lost",async()=>{
@@ -323,7 +355,7 @@ it("reads an older revision but quotes the current one and recovers only the new
  t.mount();
  await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
  await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
- await t.user.click(await screen.findByRole("button",{name:"重新测试"}));
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
  await screen.findByText(/暂未查到原请求/);
  const next=t.post.mock.calls[0][0];
  expect(next).not.toBe(old);
@@ -340,14 +372,14 @@ it("waits for the protected window and never posts when it elapses or on an ordi
  t.mount();
  await t.user.click(await screen.findByRole("button",{name:new RegExp(sol)}));
  await t.user.click(screen.getByRole("button",{name:"测试模型"}));
- const retry=await screen.findByRole("button",{name:"重新测试"});
+ const retry=await screen.findByRole("button",{name:"测试模型"});
  expect(retry).toBeDisabled();
  expect(retry).toHaveAccessibleDescription(/\d+:\d+:\d+/);
  await waitFor(()=>expect(retry).toBeEnabled(),{timeout:2200});
  expect(t.post).toHaveBeenCalledTimes(1);
  t.read.mockImplementationOnce(async key=>t.reply({...t.target,status:"unknown",reason:"probe_usage_unverified"},key));
  await t.user.click(screen.getByRole("button",{name:"查看测试结果"}));
- await waitFor(()=>expect(screen.queryByRole("button",{name:"重新测试"})).toBeNull());
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull());
  expect(t.post).toHaveBeenCalledTimes(1);
 });
 
@@ -361,7 +393,7 @@ it("revalidates the receipt key after quoting before a new charge",async()=>{
   localStorage.setItem(localStorage.key(0)!,other);
   return t.reply({...t.target,status:"ready",offer:t.offer});
  });
- await t.user.click(await screen.findByRole("button",{name:"重新测试"}));
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
  await screen.findByText(/另一页面已更新测试/);
  expect(t.post).toHaveBeenCalledTimes(1);
  expect(localStorage.getItem(localStorage.key(0)!)).toBe(other);
@@ -396,6 +428,26 @@ it("rejects incomplete or conflicting image rates and inconsistent overspend rec
  }
 });
 
+it("skips current text across categories and checks only pending vision with the single platform button",async()=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ t.fetch.mockImplementation(async(url,init={})=>{
+  if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
+  return Response.json({...imageScope,...t.target,revision:"NONE",text:true,textVerified:true,
+   abilities:[{ability:"vision",verified:false,organizations:[],currency:"USD",inputText:1000000,outputText:4500000}]});
+ });
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"vision"}));
+ t.post.mockImplementation(async key=>t.reply({...t.result,ability:"vision"},key));
+ t.mount();await t.select();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toHaveAccessibleDescription(/识别 1 张测试图/);
+ expect(screen.queryByRole("button",{name:/测试看图/})).toBeNull();
+ await t.user.click(button);
+ await waitFor(()=>expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]));
+ expect(t.calls[1].body).toMatchObject({ability:"vision"});
+});
+
 it("allows an explicit image test with missing platform FX, but stops both abilities after a billed overrun",async()=>{
  const t=enterpriseOpenAI("account");
  Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
@@ -404,7 +456,7 @@ it("allows an explicit image test with missing platform FX, but stops both abili
  t.fetch.mockImplementation(async(url,init={})=>{
   if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
   return Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:"NONE",text:false,
-   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped,proof:stopped?undefined:"proof-"+ability,
+   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped&&ability==="generation",proof:stopped||ability!=="generation"?undefined:"proof-"+ability,
     publicationBlocked:true,reason:stopped?"image-spend-stopped":"image-fx-unavailable"}))});
  });
  t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"editing"}));
@@ -413,7 +465,7 @@ it("allows an explicit image test with missing platform FX, but stops both abili
   return t.reply({...t.target,ability:"editing",costMicros:100001,currency:"USD",status:"failed",reason:"probe_image_budget_exceeded"},key);
  });
  t.mount();await t.select();
- const edit=await screen.findByRole("button",{name:"测试图片编辑"});
+ const edit=await screen.findByRole("button",{name:"测试模型"});
  expect(edit).toBeEnabled();
  expect(edit).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(screen.getAllByText(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/)).toHaveLength(2);
@@ -424,7 +476,7 @@ it("allows an explicit image test with missing platform FX, but stops both abili
  expect(await screen.findByText(/测试失败.*超.*US\$0\.100001/)).toBeVisible();
  await waitFor(()=>expect(screen.getAllByText(/该账号.*暂停/).length).toBeGreaterThanOrEqual(2));
  expect(edit).toBeDisabled();
- expect(screen.getByRole("button",{name:"测试图片生成"})).toBeDisabled();
+ expect(edit).toHaveAccessibleDescription(/图片生成.*暂停.*图片编辑.*暂停/);
  expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]);
  expect(t.publish).not.toHaveBeenCalled();
 });
@@ -437,7 +489,7 @@ it("preserves a reference cost on a failed media result without a budget overrun
  t.fetch.mockImplementation(async(url,init={})=>{
   if(!url.includes("/abilities?")||!url.includes(t.model))return old(url,init);
   return Response.json({...imageScope,...t.target,availableOrganizations:[tenant],revision:"NONE",text:false,
-   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped,proof:stopped?undefined:"proof-"+ability,
+   abilities:["generation","editing"].map(ability=>({ability,...imageRate,organizations:[],verified:!stopped&&ability==="generation",proof:stopped||ability!=="generation"?undefined:"proof-"+ability,
     publicationBlocked:true,reason:stopped?"image-spend-stopped":"image-fx-unavailable"}))});
  });
  t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability:"editing"}));
@@ -446,7 +498,7 @@ it("preserves a reference cost on a failed media result without a budget overrun
   return t.reply({...t.target,ability:"editing",costMicros:12000,currency:"USD",status:"failed",reason:"probe_reply_unverified"},key);
  });
  t.mount();await t.select();
- const edit=await screen.findByRole("button",{name:"测试图片编辑"});
+ const edit=await screen.findByRole("button",{name:"测试模型"});
  expect(edit).toBeEnabled();
  expect(edit).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(screen.getAllByText(/每百万 token.*文字输入 US\$1\.25.*图片输入 US\$5.*图片输出 US\$20/)).toHaveLength(2);
@@ -477,7 +529,7 @@ it("tests an enterprise image ability with its own key and exposes only the corr
   provider={{currency:"USD",maxCostMicros:10000,revision:"v1",canRegister:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
- const test=await screen.findByRole("button",{name:"测试图片生成"});
+ const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/1024×1024.*low/);
  expect(t.calls).toHaveLength(0);
  await t.user.click(test);
@@ -498,7 +550,7 @@ it("keeps generation and editing tests and grants separate for a non-text model"
  const context={organizationId:scope.organizationId,actorId:scope.userId,memberId:member};
  let verified=false,published=false;
  const view=()=>Response.json({...context,...t.target,availableOrganizations:[tenant],revision:published?"rev1":"NONE",text:false,
-  abilities:[{ability:"generation",verified:false,organizations:[],imageMicros:120000,currency:"CNY"},
+  abilities:[{ability:"generation",verified:true,organizations:[],imageMicros:120000,currency:"CNY"},
    {ability:"editing",verified,organizations:published?[tenant]:[],imageMicros:120000,currency:"CNY",proof:verified?"proof-edit":undefined}]});
  t.fetch.mockImplementation(async(url,init={})=>{
   if(url.includes("/abilities?"))return view();
@@ -517,9 +569,9 @@ it("keeps generation and editing tests and grants separate for a non-text model"
   return t.reply({...t.target,ability:"editing",images:1,costMicros:120000,currency:"CNY",status:"verified"},key);
  });
  t.mount();
- const button=await screen.findByRole("button",{name:"测试图片编辑"});
+ const button=await screen.findByRole("button",{name:"测试模型"});
  expect(button).toHaveAccessibleDescription(/编辑 1 张测试图/);
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(button).not.toHaveAccessibleDescription(/回复 OK/);
  expect(screen.queryByRole("button",{name:/开放企业/})).toBeNull();
  expect(t.calls).toHaveLength(0);
  await t.user.click(button);
@@ -557,7 +609,7 @@ it.each(["blocked","withdraw","renew"])("prevents an out-of-date image grant fro
   return old(url,init);
  });
  t.mount();
- expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeEnabled();
+ expect(await screen.findByRole("button",{name:"测试模型"})).toBeDisabled();
  if(blocked)expect(screen.getByText(/尚未设置.*业务.*上限/)).toBeVisible();
  expect(screen.queryByText(/已设置开放 1 家/)).toBeNull();
  if(action==="blocked"){
@@ -597,15 +649,15 @@ it("checks only the original image receipt when the result is unknown and live p
  });
  t.read.mockImplementation(async key=>t.reply({...t.target,ability:"generation",status:"verified",images:1,currency:"CNY",costMicros:120000},key));
  t.mount();
- await t.user.click(await screen.findByRole("button",{name:"测试图片生成"}));
+ await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
  expect(await screen.findByText("暂不可测试")).toBeVisible();
- const check=await screen.findByRole("button",{name:"查看图片生成测试结果"});
+ const check=await screen.findByRole("button",{name:"查看测试结果"});
  await waitFor(()=>expect(check).toBeEnabled());
  await t.user.click(check);
  expect(await screen.findByText(/测试成功.*图片生成/)).toBeVisible();
  expect(t.calls.map(call=>call.method)).toEqual(["GET","POST","GET"]);
  expect(t.calls[2].key).toBe(t.calls[1].key);
- expect(screen.getByRole("button",{name:"测试图片生成"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"测试模型"})).toBeDisabled();
 });
 function setupEnterpriseBailian(entry:"overview"|"account",canWrite=true){
  const model="qwen-future-47",t=setup(entry,model,true,canWrite);
@@ -639,7 +691,7 @@ it.each(["overview","account"] as const)("links a tested Beijing model and grant
  t.mount();
  const test=await screen.findByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/回复 OK/);
- expect(test).not.toHaveAccessibleDescription(/费用|支付|¥|US\$/);
+ expect(test).toHaveAccessibleDescription(/平台承担测试费用.*单次预算 ¥0\.07/);
  expect(screen.queryByText(/完成型号登记后再设置价格/)).toBeNull();
  expect(screen.queryByRole("button",{name:"设置开放企业"})).toBeNull();
  await t.user.click(test);
@@ -657,9 +709,12 @@ it.each(["overview","account"] as const)("links a tested Beijing model and grant
  expect(t.publish.mock.calls[0][1]).toEqual({expectedMemberId:member,expectedRevision:"pub-v3",expectedConnectionRevision:credentialRevision,
   channel:{connectionId,priceId:"",organizations:[]},textModel:{model:t.model,priceId:t.price.id,organizations:[tenant]}});
  await screen.findByRole("button",{name:"调整开放企业"});
+ // This account has no capability metadata. The quote must still prevent a duplicate charge.
+ t.quote.mockImplementationOnce(async()=>t.reply({...t.target,status:"unavailable",reason:"already-verified"}));
  await t.user.click(screen.getByRole("button",{name:"测试模型"}));
- await waitFor(()=>expect(t.post).toHaveBeenCalledTimes(2));
- expect(t.calls[3].body).toMatchObject({modelVersion:"saved-v1"});
+ expect(await screen.findByText(/仍有效.*已跳过/)).toBeVisible();
+ expect(t.post).toHaveBeenCalledOnce();
+ expect(t.calls.map(c=>c.method)).toEqual(["GET","POST","GET"]);
 });
 
 it("can withdraw access to a Beijing model after expiry without re-testing or changing its price",async()=>{
@@ -799,7 +854,7 @@ it.each(["overview","account"] as const)("tests a registered OpenAI model once a
  t.mount();await t.select();
  const test=screen.getByRole("button",{name:"测试模型"});
  expect(test).toHaveAccessibleDescription(/回复 OK/);
- expect(test).not.toHaveAccessibleDescription(/费用|支付|¥|US\$/);
+ expect(test).toHaveAccessibleDescription(/平台承担测试费用.*单次预算 US\$0\.01/);
  expect(screen.queryByRole("button",{name:/补参考价|核对用量|价格与企业开放/})).toBeNull();
  await t.user.click(test);
  const grant=await screen.findByRole("button",{name:"设置开放企业"});
@@ -868,7 +923,7 @@ it("keeps the text receipt visible when a vision-capable model gets a new price 
  t.mount();await t.select();
  await t.user.click(await screen.findByRole("button",{name:"测试模型"}));
  await screen.findByRole("button",{name:"设置开放企业"});
- await waitFor(()=>expect(screen.getByRole("button",{name:"测试看图理解"})).toBeEnabled());
+ await waitFor(()=>expect(screen.getByRole("button",{name:"测试模型"})).toBeEnabled());
  expect(screen.getByText(/测试成功/)).toBeVisible();
  expect(t.post).toHaveBeenCalledOnce();
 });
@@ -1129,12 +1184,12 @@ it.each([["siliconflow-cn-chat-v1",true],["grsai-product-image-v1",true],["grsai
   expect(t.calls).toHaveLength(0);
   return;
  }
- const button=await screen.findByRole("button",{name:"测试图片编辑"});
+ const button=await screen.findByRole("button",{name:"测试模型"});
  expect(screen.getByText(/业务使用.*超过 ¥0\.70/)).toBeVisible();
  expect(button).toHaveAccessibleDescription(/编辑 1 张测试图/);
  expect(screen.getByText(/¥0\.18.*张/)).toBeVisible();
  if(template==="grsai-product-image-v1")expect(screen.getByText(/2 万积分.*1 元/)).toBeVisible();
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(button).not.toHaveAccessibleDescription(/回复 OK/);
  expect(t.calls).toHaveLength(0);
 });
 
@@ -1155,10 +1210,11 @@ it("keeps an unclassified model off the text test path and refreshes categories 
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  available=true;
  await t.user.click(screen.getByRole("button",{name:"重新读取参考价"}));
- expect(await screen.findByRole("button",{name:"测试图片生成"})).toBeEnabled();
- expect(screen.getByRole("button",{name:"测试图片编辑"})).toBeEnabled();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).toBeEnabled();
+ expect(button).toHaveAccessibleDescription(/生成 1 张测试图.*编辑 1 张测试图/);
  await waitFor(()=>expect(screen.getByRole("button",{name:"图片生成"})).toHaveTextContent("图片生成1"));
- expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(button).not.toHaveAccessibleDescription(/回复 OK/);
  expect(details).toEqual(2);
  expect(t.calls).toHaveLength(0);
 });

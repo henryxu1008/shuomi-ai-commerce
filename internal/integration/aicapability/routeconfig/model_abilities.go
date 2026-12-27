@@ -19,6 +19,7 @@ import (
 type DirectoryHint = testrates.DirectoryHint
 
 type AccountAbilities struct {
+	TextVerified       bool             `json:"textVerified,omitempty"`
 	PriceUnavailable   bool             `json:"priceUnavailable,omitempty"`
 	ConnectionID       string           `json:"connectionId"`
 	Model              string           `json:"model"`
@@ -302,6 +303,16 @@ func (s *PlatformChannels) AccountAbilities(ctx context.Context, op PlatformOpen
 	categories := s.modelCategories(ctx, []categoryModel{{target: t, text: s.hasPublishedTextPrice(ctx, t)}})[model]
 	hint = DirectoryHint{Text: slices.Contains(categories, "text"), Vision: slices.Contains(categories, "vision"),
 		Generation: slices.Contains(categories, "generation"), Editing: slices.Contains(categories, "editing")}
+	if !owned && hint.Text && p.eligible(t, s.Catalog.now()) == "" && ai.TestAbilityLimit(m.Provider, model, "") > 0 {
+		var rate *testrates.Observation
+		if r, ok := p.rates.CurrentAbility(m.Provider, model, "", s.Catalog.now()); ok {
+			rate = &r
+		}
+		v.TextVerified, err = s.testVerified(ctx, t, rate)
+		if err != nil {
+			return zero, err
+		}
+	}
 	if !live(ctx) {
 		return zero, d.ErrConflict
 	}

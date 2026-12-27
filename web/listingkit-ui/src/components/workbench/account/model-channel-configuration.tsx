@@ -13,7 +13,7 @@ import {preferenceOrigin} from "./platform-model-preference-origin";
 import {PlatformModelPreferencesEditor} from "./platform-model-preferences-editor";
 import {PreferencesForm} from "./platform-model-preferences-form";
 import {PlatformFixedMiniTest} from "./platform-fixed-mini-test";
-import {ModelAbilities,useDeferredModelCategories} from "./model-abilities";
+import {ModelAbilities,testBudget,useDeferredModelCategories} from "./model-abilities";
 import {formatImageTokenRates,formatPresetImagePrice} from "@/lib/contracts/model-abilities";
 import {documentedProviderServices} from "@/lib/contracts/provider-services";
 import {PlatformTextTest} from "./platform-text-test";
@@ -1783,12 +1783,12 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const origin=selectedModelOrigin(channel,name);
   if(!origin)return "账号或型号已变化，请核对登记。";
   const saved=textRegistrationRows(channel).find(m=>m.model===name);
-  if(!saved?.priceId)return "文本测试通过并自动关联参考价后，可在这里设置开放企业。已通过测试的型号请稍后刷新，确认参考价是否生效。";
+  if(!saved?.priceId)return "文本测试通过并自动关联参考价后，可在这里设置开放企业。已通过测试但仍未关联时，请在「参考价格与汇率」核对或联系平台管理员。";
   if(price.isPending||price.isError)return "暂时无法确认参考价，请刷新页面。";
   const current=pricesFor(textPriceTarget(channel,name),readTime).find(p=>p.id===saved.priceId);
   if(!current||!priceSnapshot?.automatic?.some(a=>matchesAutomaticProtocol(channel,a)&&a.connectionId===c.connectionId&&a.model===name&&
    a.credentialRevision===c.revision&&a.modelVersion===origin.testVersion&&a.priceId===current.id&&a.priceVersion===current.version))
-   return "自动参考价未生效，请重新测试型号。";
+   return "自动参考价未生效，请核对「参考价格与汇率」和测试结果，仍未生效请联系平台管理员。";
   if(!available.length)return "当前没有可开放的企业。请联系平台管理员核对企业使用范围。";
   if(!hasExchangeRate(current.currency,readTime))return <>缺少有效汇率，请在「用量与费用」核对后再开放。 <Link className={panel.link}
     href={withPlatformServiceType(platformModelPricesPath,category)} prefetch={false}>查看结算汇率</Link></>;
@@ -1989,7 +1989,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   onReselect={command.clearFeedback} onCancel={backToProviderList}/>;
  const priceWorkspace=workspace&&!imagePurpose&&textView==="models";
  const inlinePriceEditor=priceWorkspace&&!providerRoute&&addingPrice&&!!target;
- const directTextTest=(name:string,hasPrice:boolean)=>{
+ const modelTest=(name:string,hasPrice=false)=>{
   if(!id||!row||!connection?.registration)return null;
   const template=connection.registration.template;
   const fixed=template==="openai-mini-v1"&&name===openAIQueryModel;
@@ -2001,19 +2001,29 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
   const props={scope,member,connectionId:id,revision:connection.revision,disabled:!!(blocked||disabled||list.isFetching||inlinePriceEditor),unavailable};
   const legacy=fixed&&<PlatformFixedMiniTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,row.revision,unavailable])}
    {...props} historyOnly={textTests}/>;
-  if(!textTests)return legacy;
+  if(!textTests)return {direct:legacy};
   const origin=selectedModelOrigin(row,name);
+  const budget=row.textProvider??(connection.provider==="bailian"?{currency:"CNY" as const,maxCostMicros:70000}:{currency:"USD" as const,maxCostMicros:10000});
   const terms=textPreset||enterpriseBailian||["bailian-responses-v1","platform-bailian-text-setup-v1","openai-mini-v1","openai-responses-v1"].includes(template)
-   ?"测试会请模型回复 OK。":"此账号的接口尚未支持文字测试，检查条件不会发送测试消息。";
-  // The first price association can advance the channel revision. Keep this
-  // receipt visible while the request lock remains scoped to the exact version.
-  return <><PlatformTextTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,name,unavailable])} {...props}
-   onVerified={async()=>{
-    const [channels,prices]=await Promise.all([list.refetch(),price.refetch()]);
-    return !channels.error&&!prices.error;
-   }}
-   model={name} modelVersion={origin?.testVersion??"NONE"} terms={terms} automaticPriceOnly={!!enterpriseScope(row,name)}
-   unavailable={unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)}/>{legacy}</>;
+   ?"测试会请模型回复 OK。"+testBudget(budget,connection.provider)
+   :"此账号的接口尚未支持文字测试，检查条件不会发送测试消息。";
+  const step={terms,unavailable:unavailable??(!origin?"账号或型号已变化，请刷新后核对登记。":undefined)};
+  const automaticPriceOnly=!!enterpriseScope(row,name);
+  const refreshModel=async()=>{
+   const [channels,prices]=await Promise.all([list.refetch(),price.refetch()]);
+   if(channels.error||prices.error)return false;
+   const current=channels.data?.channels.find(c=>c.connection.connectionId===id);
+   return current&&selectedModelOrigin(current,name)?.testVersion!==origin?.testVersion?"advanced" as const:true;
+  };
+  if(row.textProvider&&member&&connection.enabled&&connection.keyPresent&&list.data?.canWrite&&origin){
+   // Suppress the account's standalone diagnostic button while the model
+   // capabilities supply the single action for all checks.
+   return {direct:false,combined:{origin,step,automaticPriceOnly,refreshModel,legacy}};
+  }
+  const direct=<><PlatformTextTest key={JSON.stringify([scope,member,id,connection.revision,connection.registration.revision,name,unavailable])} {...props}
+   onVerified={async()=>!!await refreshModel()} model={name} modelVersion={origin?.testVersion??"NONE"}
+   steps={[step]} automaticPriceOnly={automaticPriceOnly}/>{legacy}</>;
+  return {direct};
  };
  function renderAbilities(model:string,body:ReactNode,heading?:ReactNode){
   const capabilities=row&&platformAbilities(row,model);
@@ -2021,17 +2031,17 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
    !!capabilities?.length&&!capabilities.includes("text");
   const textDetail=<>{body}{row&&<ModelPurposeEvidence channel={row} model={model}/>}</>;
   const unavailable=mediaOnly?<>{heading}<p className={styles.modelCard}>当前无法查看此型号的能力详情，请核对账号状态和权限。</p></>:<Fragment key="body">{textDetail}</Fragment>;
-  if(!row?.textProvider||!textTests||!member||!connection?.enabled||!connection.keyPresent||
-   !list.data?.canWrite||!id)return unavailable;
-  const origin=selectedModelOrigin(row,model);
-  if(!origin)return unavailable;
+  const info=modelTest(model)?.combined;
+  if(!info||!row?.textProvider||!connection||!id)return unavailable;
   return <ModelAbilities key={JSON.stringify([scope,member,id,connection.revision,connection.registration?.revision,model])}
    scope={scope} member={member} connectionId={id} owner="platform" revision={connection.revision} category={category}
-   currency={row.textProvider.currency} provider={connection.provider} model={model} modelVersion={origin.testVersion} heading={heading}
+   currency={row.textProvider.currency} maxCostMicros={row.textProvider.maxCostMicros} provider={connection.provider} model={model} modelVersion={info.origin.testVersion} heading={heading}
+   textStep={info.step} automaticPriceOnly={info.automaticPriceOnly} refreshModel={info.refreshModel}
    disabled={!!(blocked||disabled||list.isFetching||inlinePriceEditor)}
-   renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{textDetail}</ModelAbilities>;
+   renderAccess={selection=><EnterpriseAccessFields {...selection} organizations={organizations}/>}>{textDetail}{info.legacy}</ModelAbilities>;
  }
- const overviewTest=workspace&&detailModel&&directTextTest(detailModel.model,!!detailModel.priceId);
+ const overviewTest=workspace&&detailModel?modelTest(detailModel.model,!!detailModel.priceId):null;
+ const draftTest=textTests&&draftDetail&&modelTest(draftDetail.model)?.direct;
  const usageProbeAvailable=!!detailModel&&!!(openAIProbeModel(detailModel.model)||detailModel.model===bailianVerifiedTarget?.model&&list.data.bailianVerificationAvailable);
  const usageKey=detailModel&&id+":"+connection?.revision+":"+detailModel.model;
  const usageOpen=!!usageKey&&shownUsage===usageKey;
@@ -2193,7 +2203,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
     {!!detailModel.organizations.length&&!linkedPrice&&!price.isPending&&!price.isError&&<p>请到「参考价格与汇率」检查已关联价目。</p>}
     {workspace&&!inlinePriceEditor&&<p><Link className={panel.link} href={platformModelPricesPath} prefetch={false}>参考价格与汇率</Link></p>}
    </section>
-   {overviewTest&&<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{overviewTest}</section>}
+   {overviewTest?.direct&&<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{overviewTest.direct}</section>}
    {!enterpriseOrgs&&(detailResponses||workspace&&!overviewTest)&&<section className={styles.modelCard} aria-label="型号调用与用量">
     <h3 className={styles.detailTitle}><Activity size={18} aria-hidden="true"/>用量核对
      {workspace&&<StatePill ready={detailResponses&&(!evidenceMissing||!!row?.verifiedOpenAITextProbes?.includes(detailModel.model))}>{!detailResponses?"无独立核验":!evidenceMissing?"已核对":row?.verifiedOpenAITextProbes?.includes(detailModel.model)?"文字已核验":"待核对"}</StatePill>}</h3>
@@ -2249,7 +2259,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
      {renderAbilities(draftDetail.model,<>
      {detailPriceInfo&&<p>{detailPriceInfo}</p>}
      {enterpriseBailian&&enterpriseAccess(draftDetail.model)}
-     {textTests?<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{directTextTest(draftDetail.model,false)}</section>:
+     {textTests?draftTest&&<section key="reply-test" className={styles.modelCard} aria-label="模型回复测试">{draftTest}</section>:
       <p>当前账号的调用能力尚未核验。这个型号不参与企业选用，也不会调用模型。</p>}
      </>)}
     </div>:pinned?<p role="alert">该型号已不在当前渠道中，请重新选择。</p>
@@ -2273,7 +2283,7 @@ export function PlatformChannelConfiguration({category="all",scope,member,organi
     })}/>
   </>:providerRoute&&row&&connection&&id?<>
    <PlatformAccountWorkspace category={category} onCategoryChange={changePlatformCategory} key={id+":"+connection.revision} onAccountList={backToProviderList}
-    renderDirectTest={model=>directTextTest(model.name,model.hasPrice)} textTests={textTests}
+    renderDirectTest={model=>modelTest(model.name,model.hasPrice)?.direct} textTests={textTests}
     renderEnterpriseAccess={enterpriseAccess} renderAbilities={renderAbilities}
     renderLocalModelCheck={(model,actions)=>{
      const origin=selectedModelOrigin(row,model.name);

@@ -128,6 +128,16 @@ it.each(["platform-channels","managed-channels"])("bounds %s text-test quotes, s
  expect(new Headers(fetch.mock.calls[1][1].headers).get("Idempotency-Key")).toBe(key);
  fetch.mockResolvedValueOnce(Response.json(receipt));
  expect(await (await get(original)).json()).toEqual(receipt);
+ const linked={...receipt,result:{...receipt.result,enterprisePrice:"automatic",nextModelVersion:"registered-v2"}};
+ fetch.mockResolvedValueOnce(Response.json(linked));
+ expect((await get(original)).status).toBe(502);
+ fetch.mockResolvedValueOnce(Response.json(linked));
+ expect(await (await post()).json()).toEqual(family==="platform-channels"?linked:{code:"OUTCOME_UNKNOWN"});
+ const skipped={...context,result:{...target,status:"unavailable",reason:"already-verified"}};
+ fetch.mockResolvedValueOnce(Response.json(skipped));
+ expect(await (await get(quote)).json()).toEqual(skipped);
+ fetch.mockResolvedValueOnce(Response.json({...skipped,requestKey:key}));
+ expect((await get(original)).status).toBe(502);
  for(const extra of [{model:"other"},{modelVersion:"changed"},{credentialRevision:"3"},{response:"private"},{usage:undefined},{usage:{input:17,output:2,total:20}}]){
   fetch.mockResolvedValueOnce(Response.json({...receipt,result:{...receipt.result,...extra}}));
   expect(await (await post()).json()).toEqual({code:"OUTCOME_UNKNOWN"});

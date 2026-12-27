@@ -159,6 +159,7 @@ type TextTestOffer struct {
 	QuoteExpires time.Time `json:"quoteExpires"`
 }
 type TextTestView struct {
+	NextModelVersion   string                        `json:"nextModelVersion,omitempty"`
 	NewTestAfter       *time.Time                    `json:"newTestAfter,omitempty"`
 	Ability            string                        `json:"ability,omitempty"`
 	Images             int64                         `json:"images,omitempty"`
@@ -178,6 +179,7 @@ type TextTestView struct {
 }
 
 type textTestTarget struct {
+	registeredScope        bool
 	ability                string
 	preset                 bool
 	enterpriseOpenAI       bool
@@ -222,6 +224,7 @@ func (s *PlatformChannels) textTestTarget(ctx context.Context, conn, model strin
 				return t, d.ErrConflict
 			}
 			t.version = target.model.Version
+			t.registeredScope = reg.Template == credential.OfficialMiniTemplate
 			t.source = "registered-text"
 			t.enterpriseOpenAI = reg.Template == credential.OfficialMiniTemplate && s.openAIEnterpriseAccount(conn, meta.Revision)
 			return t, nil
@@ -285,6 +288,7 @@ func (s *PlatformChannels) textTestTarget(ctx context.Context, conn, model strin
 					t.version = row.Version
 					t.source = "registered-text"
 					t.preset = true
+					t.registeredScope = true
 					return t, nil
 				}
 			}
@@ -376,17 +380,7 @@ func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observ
 	if q.worst == 0 {
 		return q, "over-limit"
 	}
-	var wire governed.PlatformTestWire
-	var ok bool
-	if t.preset {
-		wire, ok = governed.NewPresetTextTestWire(m.Channel, base, t.model, int(requestOutput))
-	} else if t.enterpriseOpenAI {
-		wire, ok = governed.NewPlatformOpenAITextTestWire(base, t.model, q.price.Snapshot, int(requestOutput))
-	} else if owned && t.source == credential.EnterpriseBailianCatalog || !owned && cfg.BailianEnterpriseText && t.source == providerpreset.PlatformBailianTextSetup {
-		wire, ok = governed.NewPlatformBailianTextTestWire(base, t.model, int(requestOutput))
-	} else if !owned {
-		wire, ok = governed.NewPlatformTestWire(m.Provider, m.BaseURL, t.model, q.price.Snapshot, int(requestOutput))
-	}
+	wire, ok := p.textTestWire(t, base, q.price.Snapshot, int(requestOutput), owned)
 	if !ok {
 		return q, "unsupported-protocol"
 	}
@@ -397,6 +391,21 @@ func (p *TextTests) quoteFor(t textTestTarget, key string, rate testrates.Observ
 	raw, _ := json.Marshal([]any{op, cfg.Version, cfg.From, cfg.Until, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, cfg.Source, rate, q.currency, q.input, q.output, q.worst, wire.Digest()})
 	q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 	return q, ""
+}
+
+func (p *TextTests) textTestWire(t textTestTarget, base, snapshot string, output int, owned bool) (governed.PlatformTestWire, bool) {
+	switch {
+	case t.preset:
+		return governed.NewPresetTextTestWire(t.meta.Channel, base, t.model, output)
+	case t.enterpriseOpenAI:
+		return governed.NewPlatformOpenAITextTestWire(base, t.model, snapshot, output)
+	case owned && t.source == credential.EnterpriseBailianCatalog || !owned && p.cfg.BailianEnterpriseText && t.source == providerpreset.PlatformBailianTextSetup:
+		return governed.NewPlatformBailianTextTestWire(base, t.model, output)
+	case !owned:
+		return governed.NewPlatformTestWire(t.meta.Provider, base, t.model, snapshot, output)
+	default:
+		return governed.PlatformTestWire{}, false
+	}
 }
 
 func (p *TextTests) receipt(ctx context.Context, op PlatformOpenAITextProbeOperator, conn, model, key, ability string, in *FixedMiniInput, owned bool) (TextTestView, bool, error) {
@@ -581,6 +590,18 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	}
 	now := time.Now().UTC()
 	if in == nil {
+		verified, err := s.testVerified(ctx, t, &rate)
+		if err != nil {
+			return v, err
+		}
+		if !liveTarget(ctx) {
+			v.Reason = "account-changed"
+			return v, nil
+		}
+		if verified {
+			v.Reason = "already-verified"
+			return v, nil
+		}
 		upper := p.cfg.Until
 		if strictAction {
 			upper = rate.Until
@@ -645,12 +666,27 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 			fact.PolicyVersion = protocol.TestPolicy
 		}
 	}
-	claimed, err := p.ledger.ClaimTextTest(ctx, fact, current)
+	// A second tab may already hold its own valid signed offer. Recheck
+	// current proof under the existing payer and channel locks, after the
+	// original request lookup and before any new reservation or dispatch.
+	var verified bool
+	var proofErr error
+	claimed, err := p.ledger.ClaimTextTest(ctx, fact, func(c context.Context) bool {
+		if !current(c) {
+			return false
+		}
+		verified, proofErr = s.testVerified(c, t, &rate)
+		return proofErr == nil && !verified
+	})
 	if !claimed || err != nil {
 		if old, found, e := read(ctx); e != nil || found {
 			return old, e
 		}
 		switch {
+		case proofErr != nil:
+			return v, proofErr
+		case verified:
+			v.Reason = "already-verified"
 		case errors.Is(err, ai.ErrPlatformVerificationPayerBusy):
 			v.Reason = "prior-test-awaits-verification"
 		case errors.Is(err, store.ErrOpenAITextProbeBudget):
@@ -680,6 +716,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 				status, err := s.applyEnterprisePrice(finish, t, rate, key, op.Actor, false, current)
 				if err == nil {
 					old.EnterprisePrice = status
+					if status == "automatic" && allowed(finish) && s.TextTests == p {
+						old.NextModelVersion = s.nextTestVersion(finish, t, key)
+					}
 				}
 			}
 		}

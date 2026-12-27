@@ -15,7 +15,8 @@ const result=z.strictObject({
  ability:testAbility.optional(),images:z.literal(1).optional(),
  connectionId,credentialRevision,model:platformTextModelId,modelVersion:routeFact,
  status:z.enum(["ready","verified","failed","unknown","unavailable"]),
- reason:reason.unwrap().or(z.enum(["probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded","probe_image_budget_exceeded","image-spend-stopped"])).optional(),
+ nextModelVersion:routeFact.optional(),
+ reason:reason.unwrap().or(z.enum(["already-verified","probe_truncated","unsupported-protocol","account-changed","not-configured","price-missing","price-unavailable","price-expired","over-limit","not-recorded","probe_image_budget_exceeded","image-spend-stopped"])).optional(),
  newTestAfter:z.iso.datetime({offset:true}).optional(),
  offer:offer.optional(),response,usage,latencyMs:z.number().int().nonnegative().optional(),
  currency:z.enum(["USD","CNY"]).optional(),costMicros:z.number().int().nonnegative().optional(),
@@ -24,6 +25,8 @@ const result=z.strictObject({
  (!v.newTestAfter||!v.images&&!v.usage&&!v.currency&&v.costMicros===undefined&&(
   v.status==="unknown"&&(v.reason==="probe_usage_unverified"||v.reason==="probe_provider_error")||
   v.status==="failed"&&!!v.reason&&refused.has(v.reason)))&&
+ (v.reason!=="already-verified"||v.status==="unavailable"&&!v.usage&&!v.images&&!v.currency&&v.costMicros===undefined&&v.latencyMs===undefined)&&
+ (!v.nextModelVersion||v.status==="verified"&&!v.ability&&v.enterprisePrice==="automatic"&&v.nextModelVersion!==v.modelVersion)&&
  (!(v.response||v.enterprisePrice)||v.status==="verified")&&
  (!v.ability||!v.enterprisePrice&&!v.response)&&
  (v.ability==="generation"||v.ability==="editing"?
@@ -35,7 +38,7 @@ const result=z.strictObject({
   !v.images&&v.reason!=="probe_image_budget_exceeded"&&v.reason!=="image-spend-stopped")&&
  (v.status!=="verified"||!v.reason&&!!v.currency&&v.costMicros!==undefined&&
   (v.images===1||!!v.usage&&v.usage.input>0&&v.usage.output>0)));
-export const textTestReply=z.strictObject({...miniReply.shape,result}).refine(v=>!v.result.newTestAfter||!!v.requestKey);
+export const textTestReply=z.strictObject({...miniReply.shape,result}).refine(v=>!(v.result.newTestAfter||v.result.nextModelVersion)||!!v.requestKey);
 export type TextTestResult=z.infer<typeof result>;
 
 export function textTestSearch(params:URLSearchParams){

@@ -9,7 +9,7 @@ import {ModelRouteError,modelRouteRequest,type ModelRouteScope} from "@/lib/api/
 import {abilitiesReply,abilityLabels,formatImageTokenRates,formatPresetImagePrice,imageSpendStopped,isOwnedAbilityReply,matchesPublication,type AbilitiesReply,type AbilityItem,type PublishAbility} from "@/lib/contracts/model-abilities";
 import {formatCurrencyMicros} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
-import {PlatformTextTest} from "./platform-text-test";
+import {PlatformTextTest,type TestStep} from "./platform-text-test";
 import {matchesCategory,type ModelCategory} from "./model-category";
 import styles from "./model-route-pricing.module.css";
 import css from "./model-abilities.module.css";
@@ -19,10 +19,14 @@ type AccessSelection={
 };
 type Target={
  owner:"enterprise"|"platform";scope:ModelRouteScope;member:string;connectionId:string;revision:string;
- model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";provider?:string;
+ model:string;modelVersion:string;disabled:boolean;currency:"USD"|"CNY";maxCostMicros:number;provider?:string;
  renderAccess?:(state:AccessSelection)=>ReactNode;
 };
-type Props=Target&{children:ReactNode;heading?:ReactNode;category?:ModelCategory;canChoose?:boolean};
+type Props=Target&{
+ children:ReactNode;heading?:ReactNode;category?:ModelCategory;canChoose?:boolean;
+ textStep?:TestStep;commerceStep?:TestStep;automaticPriceOnly?:boolean;
+ refreshModel:()=>Promise<boolean|"advanced">;
+};
 const reasons={
  "price-missing":"缺少适用的官方参考价，暂时无法测试。",
  "over-limit":"预计费用超过单次测试上限。",
@@ -37,13 +41,23 @@ function price(row:AbilityItem){
  if(row.currency&&row.inputText&&row.outputText)
   return "每百万 token · 输入 "+unit+formatCurrencyMicros(row.inputText)+" · 输出 "+unit+formatCurrencyMicros(row.outputText);
 }
+function testBlock(row:AbilityItem){
+ return row.reason&&row.reason!=="image-fx-unavailable"?reasons[row.reason]:!price(row)?reasons["price-missing"]:undefined;
+}
 const usage={generation:"原创图案",editing:"手动商品图",vision:"Chat 图片提问"};
 function mayPublish(row:AbilityItem,data:AbilitiesReply){
  return row.verified&&!!row.proof&&!!price(row)&&!row.reason&&!row.publicationBlocked&&!!data.availableOrganizations?.length;
 }
-function terms(row:AbilityItem){
+// Display the existing per-check limits. The quote and final eligibility
+// remain server-owned, including the reduced OpenAI Mini text allowance.
+export function testBudget({currency,maxCostMicros}:Pick<Target,"currency"|"maxCostMicros">,textProvider?:string){
+ return "单次预算 "+(currency==="CNY"?"¥":"US$")+formatCurrencyMicros(maxCostMicros)+
+  (textProvider==="openai"?"，gpt-5.4-mini 系列为 US$0.000240。":"。");
+}
+function terms(row:AbilityItem,account:Target){
  const operation=row.ability==="vision"?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
- return operation+(row.imageTokens?"1024×1024，low 画质。":"");
+ const budget=testBudget({currency:account.currency,maxCostMicros:account.maxCostMicros*(row.ability==="vision"?1:10)});
+ return operation+(row.imageTokens?"1024×1024，low 画质。":"")+budget;
 }
 
 // The owner is determined by the endpoint. Only read the selected model,
@@ -66,7 +80,7 @@ export function useDeferredModelCategories(scope:ModelRouteScope,owner:Target["o
  },[client,scope,owner,category]);
 }
 
-export function ModelAbilities({children,heading,category="all",...target}:Props){
+export function ModelAbilities({children,heading,category="all",textStep,commerceStep,automaticPriceOnly,refreshModel,...target}:Props){
  const {scope,member,owner,model,modelVersion,connectionId,revision,disabled,renderAccess}=target;
  const owned=owner==="enterprise";
  const client=useQueryClient();
@@ -115,12 +129,29 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
  const selected=category==="unknown"?"all":category;
  const showText=data.text&&matchesCategory(["text"],selected);
  const rows=data.abilities.filter(row=>matchesCategory([row.ability],selected));
- if(showText&&!data.abilities.length&&!data.priceUnavailable)return children;
+ // Filtering changes the detail cards, never the checks bound to this model.
+ const steps:TestStep[]=[];
+ if(data.text&&textStep)steps.push({...textStep,verified:owned?textStep.verified:data.textVerified===true});
+ if(data.text&&commerceStep)steps.push(commerceStep);
+ for(const row of data.abilities)steps.push({ability:row.ability,terms:terms(row,target),verified:row.verified,unavailable:testBlock(row)});
+ async function refreshAfterTest(){
+  const updated=await refreshModel();
+  // The first automatic price link may change the query key. The new
+  // registration will read its own abilities; never refetch an obsolete one.
+  if(updated==="advanced")return true;
+  return await refresh()&&updated;
+ }
  return <>
-  {showText?<section aria-label="文本生成">
+  {!showText&&heading}
+  {!!steps.length&&<div className={css.block}>
+   <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
+    model={model} modelVersion={modelVersion} steps={steps} automaticPriceOnly={automaticPriceOnly}
+    disabled={busy} onVerified={refreshAfterTest}/>
+  </div>}
+  {showText&&(!data.abilities.length&&!data.priceUnavailable?children:<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>
    {children}
-  </section>:heading}
+  </section>)}
   {target.provider==="grsai"&&rows.some(row=>row.presetPrice)&&<p className={css.block}>GRSai 每 2 万积分折合 1 元，实际套餐差额由{owned?"企业":"平台"}承担。</p>}
   {data.priceUnavailable&&<p role="status" className={css.block}>暂时无法读取服务商的公开价格资料。请稍后重试，持续失败请联系管理员核对网络和服务地址。</p>}
   {!query.isPlaceholderData&&!data.priceUnavailable&&!showText&&!rows.length&&<p className={css.block}>{data.text||data.abilities.length?"暂未确认此分类的能力，请切换到「全部模型」核对。":"暂未确认可测试的能力。请重新读取参考价，或在提供方账号中更新型号目录。"}</p>}
@@ -130,17 +161,12 @@ export function ModelAbilities({children,heading,category="all",...target}:Props
    const count=row.organizations.length;
    const inactive=count>0&&(row.stale||!canGrant);
    const fxUnavailable=row.reason==="image-fx-unavailable";
-   const unavailable=row.reason&&row.reason!=="image-fx-unavailable"?reasons[row.reason]:!fee?reasons["price-missing"]:undefined;
+   const unavailable=testBlock(row);
    return <section key={row.ability} className={css.block} aria-label={label}>
     <div className={css.row}>
      <h3>{label}</h3>
      <span className={css.state} data-ready={row.verified&&!unavailable}>{unavailable?"暂不可测试":row.verified?"测试通过":"待测试"}</span>
      {fee&&<span className={css.fee}>{fee}</span>}
-    </div>
-    <div className={css.row}>
-     <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
-      model={model} modelVersion={modelVersion} ability={row.ability} terms={terms(row)}
-      disabled={busy} unavailable={unavailable} onVerified={refresh}/>
     </div>
     {fxUnavailable?<p>{row.currency==="CNY"?"当前图片业务额度不足或预计费用超过每张 70 点，暂不能向企业开放。":"缺少有效美元汇率或预计费用超出每张 70 点的业务上限，暂不能向企业开放。"}</p>:
      row.publicationBlocked&&row.reason!=="image-spend-stopped"&&<p>尚未设置平台图片业务费用上限，或单价超过上限，暂不能向企业开放。</p>}

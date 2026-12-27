@@ -149,7 +149,11 @@ func (s *PlatformChannels) commerceActionConfiguration(ctx context.Context, a ow
 func (s *PlatformChannels) commerceActionConfigurationForAbility(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft, ability string) (d.ModelQualification, error) {
 	t := a.target(model)
 	t.ability = ability
-	q := d.ModelQualification{OrganizationID: a.meta.OrganizationID, Category: d.ModelCategoryText, Source: "enterprise", Channel: a.meta.Channel, ChannelName: a.registration.Name, Model: model.Model, Reason: "MODEL_EVIDENCE_MISSING"}
+	return s.commerceTestQualification(ctx, t, a.registration.Name)
+}
+
+func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t textTestTarget, name string) (d.ModelQualification, error) {
+	q := d.ModelQualification{OrganizationID: t.meta.OrganizationID, Category: d.ModelCategoryText, Source: "enterprise", Channel: t.meta.Channel, ChannelName: name, Model: t.model, Reason: "MODEL_EVIDENCE_MISSING"}
 	f, proof, err := s.currentCommerceReceipt(ctx, t)
 	if err != nil {
 		return q, err
@@ -158,7 +162,7 @@ func (s *PlatformChannels) commerceActionConfigurationForAbility(ctx context.Con
 	if proof != "" {
 		snapshot = f.PlatformVerification.TextTest.Owned.Snapshot
 	}
-	q.Reference = d.CommerceActionReference(q.OrganizationID, a.meta.ConnectionID, model.Model, model.Version, a.meta.Reference, snapshot)
+	q.Reference = d.CommerceActionReference(q.OrganizationID, t.meta.ConnectionID, t.model, t.version, t.meta.Reference, snapshot)
 	if q.Reference.ID == "" {
 		return q, d.ErrUnavailable
 	}
@@ -183,15 +187,15 @@ func (s *PlatformChannels) commerceActionConfigurationForAbility(ctx context.Con
 		q.Reason = "MODEL_EVIDENCE_MISSING"
 		return q, nil
 	}
-	e := d.CommerceActionConfiguration{Capacity: cap, ReceiptProof: proof, CredentialReference: a.meta.Reference, ConnectionID: a.meta.ConnectionID, CredentialRevision: a.meta.Revision, RegistrationRevision: a.registration.Revision, Model: model.Model, ModelVersion: model.Version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
-	if ability == ai.CommerceActionTestAbilityV2 {
+	e := d.CommerceActionConfiguration{Capacity: cap, ReceiptProof: proof, CredentialReference: t.meta.Reference, ConnectionID: t.meta.ConnectionID, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Model: t.model, ModelVersion: t.version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
+	if t.ability == ai.CommerceActionTestAbilityV2 {
 		e.SchemaVersion = ai.CommerceDecisionSchemaV2
 	}
 	if !e.Valid(s.Catalog.now()) {
 		return q, nil
 	}
 	q.CommerceConfiguration = &e
-	q.Ready, q.Reason, q.ProfileVersion, q.BoundEvidenceVersion = true, "", model.Version, proof
+	q.Ready, q.Reason, q.ProfileVersion, q.BoundEvidenceVersion = true, "", t.version, proof
 	return q, nil
 }
 

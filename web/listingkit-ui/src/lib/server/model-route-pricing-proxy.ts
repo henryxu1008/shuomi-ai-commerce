@@ -190,6 +190,8 @@ export async function proxyModelRoutePricing(request:Request,token:string,userId
    const key=(sent?headers.get("Idempotency-Key"):url.searchParams.get("requestKey"))??undefined;
    if(reply.organizationId!==org||reply.actorId!==userId||reply.memberId!==testMember||r.connectionId!==op||reply.requestKey!==key||
     family==="managed-channels"&&"enterprisePrice" in r||
+    "nextModelVersion" in r&&(!sent||family!=="platform-channels"||!textTest)||
+    !sent&&!!key&&r.reason==="already-verified"||
     ("ability" in r?r.ability:undefined)!==(sent&&"ability" in sent?sent.ability:url.searchParams.get("ability")??undefined)||
     r.model!==(sent?.model??url.searchParams.get("model"))||
     (key?r.status==="ready":r.status!=="ready"&&r.status!=="unavailable")||
