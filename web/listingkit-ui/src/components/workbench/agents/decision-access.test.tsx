@@ -58,7 +58,7 @@ it.each([
     .mockResolvedValueOnce(Response.json({...receipt,goalSummary:"重新核实的原目标"}));
   const requests=vi.fn(async(url:RequestInfo|URL)=>{
     if(String(url).endsWith("/contexts/"+contextId+"/runs/"+key))return reads();
-    if(String(url).endsWith("/operations-cockpit/capabilities"))return Response.json({
+    if(String(url).endsWith("/operations-cockpit/capabilities?storePage=1"))return Response.json({
       access:{goalsRead:false,goalsCreate:false,goalsManage:false,storesRead:true,factsWrite:false,alertsRead:false,adviceRead:true},
       today:"2026-10-14",stores:[],
     });
@@ -100,7 +100,8 @@ it.each([
   }
 });
 
-it.each(["prepare","saved"])("rechecks the exact store before revealing a diagnosis %s",async state=>{
+it.each([["prepare",false],["saved",false],["prepare",true],["saved",true]] as const)(
+  "rechecks the exact store before revealing a diagnosis %s (off page %s)",async (state,offPage)=>{
   authority.effectiveMemberId="member-a";
   authority.roles=["operator"];
   authority.permissions=["workbench.agent.use","local_agent.write","workbench.cockpit.stores.read","workbench.cockpit.advice.read"];
@@ -123,7 +124,14 @@ it.each(["prepare","saved"])("rechecks the exact store before revealing a diagno
     today:"2026-10-14",stores:[{id:key,name:"原店铺名称",platform:"temu",region:"US",status:"active"}],
   })).mockReturnValueOnce(delayed.promise);
   vi.stubGlobal("fetch",vi.fn(async(url:RequestInfo|URL)=>{
-    if(String(url).endsWith("/operations-cockpit/capabilities"))return capabilities();
+    if(String(url).endsWith("/operations-cockpit/capabilities?storePage=1")){
+      if(!offPage)return capabilities();
+      return Response.json({
+        access:{goalsRead:false,goalsCreate:false,goalsManage:false,storesRead:true,factsWrite:false,alertsRead:false,adviceRead:true},
+        today:"2026-10-14",stores:[],
+      });
+    }
+    if(offPage&&String(url).endsWith("/operations-cockpit/capabilities?storeId="+key))return capabilities();
     if(String(url).endsWith("/contexts/"+contextId+"/runs/"+key))return Response.json({code:"NOT_FOUND"},{status:404});
     throw new Error("Unexpected request "+url);
   }));
