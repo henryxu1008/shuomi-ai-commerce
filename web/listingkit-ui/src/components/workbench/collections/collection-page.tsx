@@ -26,7 +26,7 @@ import { ListingCommandFeedback } from "../listing/command-feedback";
 import { transferReceiptSchema } from "@/lib/contracts/supply-chain";
 import { ExcelImportForm } from "./excel-import-form";
 import { collectionAccessDenied, useCollectionCommand } from "./use-collection-command";
-import { CollectionCommandFeedback } from "./collection-command-feedback";
+import { CollectionCommandError, CollectionCommandFeedback } from "./collection-command-feedback";
 import { cn } from "@/lib/utils/cn";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 
@@ -132,6 +132,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   const busy=readBusy||commands.busy;
   const transferBlocked=busy||!!pending||!context.collectionIntentReady||supply.busy||!!supply.pending||!supply.ready||!context.permissions.includes("workbench.supply.manage");
   const writeBlocked = commands.locked;
+  const commandDialog = !!dialog && dialog !== "transfer" && dialog !== "detail";
   const readGeneration=useRef(0);
   const withdrawRead=useCallback((failure:unknown)=>{
     const code=codeOf(failure);
@@ -233,7 +234,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     </Card>
     {supplyAvailable ? <ListingCommandFeedback state={supply} /> : null}
     {transferred ? <Button asChild variant="outline" className="mb-4"><Link href={`/workbench/listing/waiting?preparation=${transferred}`}>查看待上传</Link></Button> : null}
-    <CollectionCommandFeedback state={commands} checkingBlocked={readBusy}/>
+    <CollectionCommandFeedback state={commands} checkingBlocked={readBusy} showError={!commandDialog}/>
     {readError ? <p role="alert" className="mb-4 text-sm text-destructive">{pending?"当前列表读取失败。":null}<span>{failureText[readError] ?? "暂时无法完成请求，请刷新后重试。"}</span></p> : null}
     {notice ? <p role="status" className="mb-4 break-all text-sm text-success-foreground">{notice}</p> : null}
     <Card className="overflow-hidden rounded-xl border-border">
@@ -254,7 +255,8 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
         <Table><TableHeader className="bg-muted"><TableRow><TableHead>批次名称</TableHead><TableHead>来源方式</TableHead><TableHead>商品总量</TableHead><TableHead>创建时间</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{batches.map(batch => <TableRow key={batch.id}><TableCell><button className="font-medium text-foreground hover:text-primary" onClick={() => changeView("batches", batch.id)}>{batch.name}</button></TableCell><TableCell><span className="rounded-full bg-success px-3 py-1 text-xs text-success-foreground">{kindLabels[batch.kind]}</span></TableCell><TableCell>{batch.count}</TableCell><TableCell>{date(batch.createdAt)}</TableCell><TableCell><div className="flex gap-2">{supplyAvailable && (batch.supplyTransferSupported || batch.kind==="sds_template") ? <Button size="sm" variant="outline" title={!batch.supplyTransferSupported && batch.kind==="sds_template"?"SDS 模板须先定制成品，再转入待上传":undefined} disabled={transferBlocked || batch.count===0 || !batch.supplyTransferSupported} onClick={()=>{setSelectedBatch(batch);setDialog("transfer")}}>转入待上传</Button> : null}<Button size="sm" variant="outline" onClick={() => changeView("batches", batch.id)}>查看商品</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setName(batch.name); setDialog("rename"); }}>重命名</Button><Button size="sm" variant="ghost" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setDialog("archive-batch"); }}>归档</Button></div></TableCell></TableRow>)}</TableBody></Table>}
       <div className="flex justify-end gap-2 border-t border-border p-4"><Button size="sm" variant="outline" disabled={!after || loading} onClick={() => { setAfter(undefined); setLoading(true); }}>首页</Button><Button size="sm" variant="outline" disabled={!next || loading} onClick={() => { setAfter(next); setLoading(true); }}>下一页</Button></div>
     </Card>
-    {dialog ? <CollectionDialog title={dialog === "import" ? "Excel 导入自有商品" : dialog === "transfer" ? "转入待上传" : dialog === "manage" ? "批次管理" : dialog === "rename" ? "重命名批次" : dialog === "move" ? "移动批次" : dialog === "detail" ? "原始商品资料" : "归档确认"} onClose={() => { if (!busy) setDialog(null); }}>
+    {dialog ? <CollectionDialog title={dialog === "import" ? "Excel 导入自有商品" : dialog === "transfer" ? "转入待上传" : dialog === "manage" ? "批次管理" : dialog === "rename" ? "重命名批次" : dialog === "move" ? "移动批次" : dialog === "detail" ? "原始商品资料" : "归档确认"} onClose={() => { if (!busy) { if (commandDialog) commands.dismissLockNotice(); setDialog(null); } }}>
+      {commandDialog && <CollectionCommandError error={commands.error}/>}
       {dialog === "manage" ? <><p className="text-sm text-muted-foreground">批次可重命名或归档，原始商品资料保留。</p><form className="flex gap-3" onSubmit={event => { event.preventDefault(); void command({ action: "create_batch", name }); }}><Input aria-label="新批次名称" placeholder="输入新批次名称" value={name} onChange={event => setName(event.target.value)} /><Button type="submit" disabled={writeBlocked || !name.trim()}>新建批次</Button></form><div className="flex flex-wrap gap-2">{batches.map(batch => <Button key={batch.id} variant="outline" disabled={writeBlocked} onClick={() => { setSelectedBatch(batch); setName(batch.name); setDialog("rename"); }}>{batch.name} · 重命名</Button>)}</div></> : null}
       {dialog === "rename" && selectedBatch ? <form className="space-y-4" onSubmit={event => { event.preventDefault(); void command({ action: "rename_batch", batchId: selectedBatch.id, expectedRevision: selectedBatch.revision, name }); }}><Input aria-label="批次名称" value={name} onChange={event => setName(event.target.value)} /><Button type="submit" disabled={writeBlocked || !name.trim()}>保存名称</Button></form> : null}
       {dialog === "archive-batch" && selectedBatch ? <><p>归档“{selectedBatch.name}”后将从列表隐藏，原始资料和发布记录保留。</p>{selectedBatch.kind === "amazon_data" ? <p>若此批次来自服务端抓取，归档不会取消原任务，后续结果仍会保存；需要停止时请取消原任务。</p> : null}<Button disabled={writeBlocked} onClick={() => void command({ action: "archive_batch", batchId: selectedBatch.id, expectedRevision: selectedBatch.revision })}>确认归档</Button></> : null}

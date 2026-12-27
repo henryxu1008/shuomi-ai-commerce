@@ -1,4 +1,5 @@
-import { act, cleanup, render as renderWithProviders, screen, waitFor } from "@testing-library/react";
+import { installCreationLocks } from "../resources/creation-lock.fixture";
+import { act, cleanup, render as renderWithProviders, screen, within, waitFor } from "@testing-library/react";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
@@ -20,6 +21,7 @@ function render(element: ReactElement) {
 vi.mock("@/components/providers/workbench-context-provider", () => ({ useWorkbenchContext: () => state.context }));
 vi.mock("@/lib/api/product-collection", async original => ({ ...await original<object>(), listCollectionBatches: state.list, listCollectionItems:state.items, listOwnProducts:state.items, mutateCollection: state.mutate, readCollectionOperation: state.read,readCollectionItem:state.readItem }));
 vi.mock("@/lib/api/supply-chain",async original=>({...await original<object>(),supplyCommand:state.supplyWrite,readSupplyCommand:state.supplyRead}));
+beforeEach(installCreationLocks);
 beforeEach(() => {
   state.context = { user: { id: "actor-a" }, effectiveOrganization: { id: "org-a" }, permissions: ["workbench.collection.manage"],
     pendingCollectionIntent: null, collectionIntentReady: true, setPendingCollectionIntent: (intent: CollectionIntent | null) => { state.context.pendingCollectionIntent = intent; return true; }, registerOrganizationSwitchGuard: () => () => {} };
@@ -466,6 +468,56 @@ it.each([true,false])("loads paged move targets for a deep link or own-product v
  expect(state.mutate.mock.calls[0][0]).toMatchObject({userId:"actor-a",organizationId:"org-a",command:{action:"move_item",itemId:item,targetBatchId:target,expectedRevision:2}});
  expect(state.context.pendingCollectionIntent).toBeNull();
  expect(state.list.mock.calls.some(([scope,query,signal])=>scope.organizationId==="org-a"&&query.after===source&&signal instanceof AbortSignal)).toBe(true);
+});
+
+it("keeps a lock failure visible inside the open batch dialog without losing the draft",async()=>{
+  render(<CollectionPage />);
+  await userEvent.click(screen.getByRole("button",{name:"管理批次"}));
+  const dialog=screen.getByRole("dialog",{name:"批次管理"});
+  const input=within(dialog).getByLabelText("新批次名称");
+  await userEvent.type(input,"保留原草稿");
+  const submit=within(dialog).getByRole("button",{name:"新建批次"});
+  await navigator.locks.request("listingkit.collection.intent",{ifAvailable:true},async lock=>{
+    expect(lock).not.toBeNull();
+    await userEvent.click(submit);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("另一页面");
+  });
+  expect(input).toHaveValue("保留原草稿");
+  expect(state.mutate).not.toHaveBeenCalled();
+  state.mutate.mockResolvedValue({operationId:currentBatch,batchId:currentBatch,revision:1,replayed:false});
+  await userEvent.click(submit);
+  await waitFor(()=>expect(dialog).not.toBeInTheDocument());
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({command:{action:"create_batch",name:"保留原草稿"}}),expect.any(AbortSignal));
+});
+
+it("does not carry the last lock refusal into a newly opened batch form",async()=>{
+  render(<CollectionPage />);
+  const open=()=>userEvent.click(screen.getByRole("button",{name:"管理批次"}));
+  await open();
+  await userEvent.type(screen.getByLabelText("新批次名称"),"上一次");
+  await navigator.locks.request("listingkit.collection.intent",{ifAvailable:true},async()=>{
+    await userEvent.click(screen.getByRole("button",{name:"新建批次"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("另一页面");
+    await userEvent.click(screen.getByRole("button",{name:"关闭弹窗"}));
+  });
+  await open();
+  await userEvent.type(screen.getByLabelText("新批次名称"),"下一次");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(state.mutate).not.toHaveBeenCalled();
+  expect(state.context.pendingCollectionIntent).toBeNull();
+});
+
+it("retains a real access denial after closing the batch form",async()=>{
+  state.mutate.mockRejectedValue(new CollectionAPIError("PERMISSION_DENIED",403));
+  render(<CollectionPage />);
+  await userEvent.click(screen.getByRole("button",{name:"管理批次"}));
+  await userEvent.type(screen.getByLabelText("新批次名称"),"一次申请");
+  await userEvent.click(screen.getByRole("button",{name:"新建批次"}));
+  const dialog=screen.getByRole("dialog",{name:"批次管理"});
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("权限不足");
+  await userEvent.click(within(dialog).getByRole("button",{name:"关闭弹窗"}));
+  expect(screen.getByRole("alert")).toHaveTextContent("权限不足");
+  expect(state.mutate).toHaveBeenCalledOnce();
 });
 
 it("does not dispatch a command when its original recovery intent cannot be retained", async () => {
