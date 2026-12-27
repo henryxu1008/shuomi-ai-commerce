@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -20,12 +21,12 @@ import (
 func (a *productAgentApplication) managedChatProductOrganization(org string) bool {
 	return a != nil && org != "" && a.config.Enabled && a.config.ContentOnly && a.config.ContentImageConfigurationOnly &&
 		!a.config.ContentTitleOnly && a.config.OwnedTitleOptimization && a.config.CurrentTextPolicies != nil &&
-		len(a.config.AllowedOrganizationIDs) == 1 && a.config.AllowedOrganizationIDs[0] == org
+		slices.Contains(a.config.AllowedOrganizationIDs, org)
 }
 
 func (a *productAgentApplication) managedAcquisitionTitle(org string) bool {
 	return a.managedChatProductOrganization(org) && a.workbenchScopes.plainReplyEnabled(org) &&
-		a.workbenchScopes.agent == a && len(a.workbenchScopes.allowedOrganizationIDs) == 1
+		a.workbenchScopes.agent == a && agentconfig.SameOrganizations(a.config.AllowedOrganizationIDs, a.workbenchScopes.allowedOrganizationIDs)
 }
 
 func (a *productAgentApplication) currentManagedAcquisitionTitle(ctx context.Context, org string) (ai.ModelProfile, error) {

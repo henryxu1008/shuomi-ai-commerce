@@ -8,6 +8,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	confighttp "github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/imageagent"
 	agentstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	configstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/modulecontract"
@@ -192,6 +193,12 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 		var images *fullImageApplication
 		if withImages {
 			images = &fullImageApplication{restrictedOrganization: "B"}
+			if len(additional) > 0 {
+				images.artworkOrganization = "B"
+				images.service = &imageagent.Service{}
+				images.artwork = artworkReadinessPublisher{}
+				images.quotes = ownedImageReadinessQuote{}
+			}
 		}
 		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil, images)
 		require.NoError(t, err)
@@ -240,6 +247,7 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 		both := start(false, true, "A")
 		call(both, "A", "GET", content, "", http.StatusOK)
 		call(both, "B", "GET", image, "", http.StatusOK)
+		call(both, "B", "GET", "/"+agentconfig.ArtworkAgentID, "", http.StatusOK)
 		require.NotContains(t, call(both, "A", "GET", "/market", "", http.StatusOK), agentconfig.ImageAgentID)
 		for _, id := range []string{image, "/" + agentconfig.ArtworkAgentID} {
 			call(both, "A", "GET", id, "", http.StatusNotFound)

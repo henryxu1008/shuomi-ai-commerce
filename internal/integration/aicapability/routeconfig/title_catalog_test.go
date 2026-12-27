@@ -125,7 +125,7 @@ func setupTitleCatalog(t *testing.T, additional ...d.PlatformTextModel) (*Shared
 	require.NoError(t, prices.Validate(now))
 	store.put(d.PlatformPricesScope(), d.Payload{PlatformPrices: &prices})
 	store.put(d.Scope{OrganizationID: org, Capability: d.SharedModelCapability}, d.Payload{SharedModels: &d.SharedModelSelection{SchemaVersion: 2, UnitVersion: ai.AIPointMicrounitV1, Text: owned.Reference()}})
-	c := &SharedCatalog{ExplicitTitleOrganization: org, TitleCurrency: "USD", TitleMaximumTokens: 40960, TitleMaximumCostMicros: 61440,
+	c := &SharedCatalog{ExplicitTitleOrganizations: []string{org}, TitleCurrency: "USD", TitleMaximumTokens: 40960, TitleMaximumCostMicros: 61440,
 		Catalog: anchors, Credentials: store, Managed: &ManagedDefinitions{Catalog: anchors, Bindings: store, Metadata: accounts, Registrations: store},
 		PurposeEnabled: func(o string, _ ai.Operation) bool { return o == org }, Prices: &d.PlatformPricesService{Repository: store}, Now: func() time.Time { return now }}
 	c.Platform = &PlatformChannels{Catalog: c, Reader: store, FixedMiniPurposes: &FixedMiniPurposes{org, conn, 1, "mini"}, TextTests: &TextTests{cfg: TextTestConfig{OpenAIEnterpriseText: true, EnterpriseRates: true, Accounts: []TextTestAccount{{conn, "openai", 1}}, From: now.Add(-time.Hour), Until: now.Add(24 * time.Hour)}}}

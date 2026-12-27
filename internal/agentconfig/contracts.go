@@ -34,6 +34,61 @@ const SnapshotKind = "agent-configuration-v1"
 const ParameterSchema = "title-config-v1"
 const ImageParameterSchema = ImageConfigurationSchema
 
+// OrganizationSet validates one deployment list. A missing, unbounded
+// or ambiguous scope admits no organization.
+func OrganizationSet(orgs []string) map[string]bool {
+	if len(orgs) == 0 || len(orgs) > 64 {
+		return nil
+	}
+	ids := make(map[string]bool, len(orgs))
+	for _, org := range orgs {
+		if !agent.ValidID(org) || ids[org] {
+			return nil
+		}
+		ids[org] = true
+	}
+	return ids
+}
+
+// SameOrganizations compares two explicit admissions without giving any
+// organization precedence by position.
+func SameOrganizations(product, workbench []string) bool {
+	ids := OrganizationSet(product)
+	if ids == nil || len(ids) != len(workbench) {
+		return false
+	}
+	for _, org := range workbench {
+		if !ids[org] {
+			return false
+		}
+		delete(ids, org)
+	}
+	return true
+}
+
+// SharedContentScope is used at both deployment and HTTP composition.
+// A shared deployment must supply both original policy anchors per tenant.
+func SharedContentScope[T any](product, workbench []string, content, planning map[string]T) bool {
+	if !SameOrganizations(product, workbench) {
+		return false
+	}
+	if len(product) == 1 {
+		return true
+	}
+	if len(product) != len(content) || len(product) != len(planning) {
+		return false
+	}
+	for _, org := range product {
+		if _, ok := content[org]; !ok {
+			return false
+		}
+		if _, ok := planning[org]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func UUID(s string) bool {
 	id, err := uuid.Parse(s)
 	return err == nil && id != uuid.Nil && id.String() == s

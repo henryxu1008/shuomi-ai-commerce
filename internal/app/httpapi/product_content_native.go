@@ -31,7 +31,7 @@ func (a *productAgentApplication) formalTitleSelected(org string) bool {
 }
 
 func (a *productAgentApplication) hasFormalTitleAssembly() bool {
-	return len(a.config.AllowedOrganizationIDs) == 1 && a.managedChatProductOrganization(a.config.AllowedOrganizationIDs[0]) ||
+	return slices.ContainsFunc(a.config.AllowedOrganizationIDs, a.managedChatProductOrganization) ||
 		a.config.BailianAcquisitionTitle != nil ||
 		a.config.PlatformChannels != nil && a.config.PlatformChannels.IsolatedPlatformTextTitle != nil
 }

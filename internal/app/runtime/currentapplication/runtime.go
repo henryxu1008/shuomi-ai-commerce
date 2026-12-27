@@ -1265,7 +1265,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				sharedCatalog.ManualImageOrganization = cfg.ImageAgent.Generation.OwnedOpenAIOrganization
 			}
 			if cfg.ProductAgent.OwnedTitleOptimization {
-				sharedCatalog.ExplicitTitleOrganization = cfg.ProductAgent.AllowedOrganizationIDs[0]
+				sharedCatalog.ExplicitTitleOrganizations = slices.Clone(cfg.ProductAgent.AllowedOrganizationIDs)
 				sharedCatalog.TitleMaximumTokens = cfg.ProductAgent.Tokens
 				sharedCatalog.TitleMaximumCostMicros = cfg.ProductAgent.CostMicros
 				sharedCatalog.TitleCurrency = cfg.ProductAgent.Currency
@@ -1282,7 +1282,7 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 				case aicapability.OperationAIWorkbenchChatIntent:
 					return cfg.AIWorkbench != nil && cfg.AIWorkbench.ChatTurnsEnabled
 				case aicapability.OperationProductAgentDecision:
-					return !cfg.ProductAgent.ContentOnly || cfg.ProductAgent.OwnedTitleOptimization && org == cfg.ProductAgent.AllowedOrganizationIDs[0]
+					return !cfg.ProductAgent.ContentOnly || cfg.ProductAgent.OwnedTitleOptimization && slices.Contains(cfg.ProductAgent.AllowedOrganizationIDs, org)
 				}
 				return true
 			}

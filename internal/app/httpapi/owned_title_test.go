@@ -16,7 +16,7 @@ import (
 )
 
 func TestOwnedTitleScope(t *testing.T) {
-	c := productAgentCatalog{contentImageOnly: true, ownedResearchSelection: true}
+	c := productAgentCatalog{contentOnly: true, imageOrganization: "org", ownedResearchSelection: true}
 	old, err := c.ReadCatalog(t.Context())
 	require.NoError(t, err)
 	c.ownedTitleOptimization = true

@@ -20,20 +20,20 @@ import (
 // SharedCatalog resolves admission metadata and published official price facts.
 // It neither reads keys nor owns a second current selection or resource balance.
 type SharedCatalog struct {
-	CommerceDecisionEvidence  []CommerceDecisionEvidence
-	ManualImageOrganization   string
-	ContentTitleOnly          bool
-	ExplicitTitleOrganization string
-	TitleMaximumTokens        int64
-	TitleMaximumCostMicros    int64
-	TitleCurrency             string
-	PurposeEnabled            func(string, aicapability.Operation) bool
-	Platform                  *PlatformChannels
-	Managed                   *ManagedDefinitions
-	Catalog                   *Catalog
-	Credentials               d.CredentialReader
-	Prices                    *d.PlatformPricesService
-	Now                       func() time.Time
+	CommerceDecisionEvidence   []CommerceDecisionEvidence
+	ManualImageOrganization    string
+	ContentTitleOnly           bool
+	ExplicitTitleOrganizations []string
+	TitleMaximumTokens         int64
+	TitleMaximumCostMicros     int64
+	TitleCurrency              string
+	PurposeEnabled             func(string, aicapability.Operation) bool
+	Platform                   *PlatformChannels
+	Managed                    *ManagedDefinitions
+	Catalog                    *Catalog
+	Credentials                d.CredentialReader
+	Prices                     *d.PlatformPricesService
+	Now                        func() time.Time
 	// ImagePurposeAccess must prove both current publications are open to this tenant.
 	// The common platform defaults alone do not grant an explicit model choice.
 	ImagePurposeAccess func(context.Context, string, d.ModelBindingReference, d.ModelBindingReference) error
@@ -74,7 +74,7 @@ func (c *SharedCatalog) ModelOperations(org string) []aicapability.Operation {
 
 // This optional consumer does not participate in the shared category's admission.
 func (c *SharedCatalog) UsesTitleScope(org string) bool {
-	return c != nil && org != "" && c.ExplicitTitleOrganization == org
+	return c != nil && org != "" && slices.Contains(c.ExplicitTitleOrganizations, org)
 }
 
 func (c *SharedCatalog) ExplicitTitleOptions(org string) []d.ModelOption {

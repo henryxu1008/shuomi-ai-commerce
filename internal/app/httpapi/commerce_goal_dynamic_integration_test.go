@@ -160,7 +160,12 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		}
 		body := officialPricingFixture(t, proxy)
 		rows := ""
+		priced := map[string]bool{}
 		for _, tenant := range tenants {
+			if priced[tenant.model] {
+				continue
+			}
+			priced[tenant.model] = true
 			rows += "| " + tenant.model + " | $1 | $2 | $0.1 |\n"
 		}
 		body = strings.Replace(body, "| future-openai | $1 | $2 | $0.1 |", strings.TrimSpace(rows), 1)

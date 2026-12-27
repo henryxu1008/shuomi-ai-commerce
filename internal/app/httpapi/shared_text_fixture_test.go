@@ -182,7 +182,7 @@ func configuredChatSharedReader(t *testing.T, settings *ProductAgentDependencies
 	shared := &qualified.SharedCatalog{Catalog: catalog, Credentials: repo, Prices: prices}
 	if settings.OwnedTitleOptimization {
 		shared.PurposeEnabled = func(org string, _ aicapability.Operation) bool { return org == "B" }
-		shared.ExplicitTitleOrganization = "B"
+		shared.ExplicitTitleOrganizations = []string{"B"}
 		shared.TitleMaximumTokens, shared.TitleMaximumCostMicros, shared.TitleCurrency = settings.Limits.Tokens, settings.Limits.CostMicros, settings.Limits.Currency
 	}
 	service := &d.SharedModelService{Repository: repo, Catalog: shared}
