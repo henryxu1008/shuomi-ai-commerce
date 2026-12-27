@@ -13,22 +13,20 @@ import { AgentCatalogSearch, matchesAgentKeyword } from "./agent-catalog-search"
 import { AgentMarket } from "./agent-market";
 import { AgentCapabilityDialog } from "./agent-capability-dialog";
 import { configurationError, useConfigurationRead } from "./agent-configuration-hooks";
-import { groupActivation, groupAgentEntries, selectionOperationLinks } from "./agent-responsibilities";
+import { groupActivation, groupAgentEntries, canInspectFacts, hasDetailFlow, selectionOperationLinks } from "./agent-responsibilities";
 import sharedStyles from "./agents.module.css";
 import styles from "./agent-mine.module.css";
 
 const configurationHref = (entry: CatalogEntry) => `/workbench/agents/mine/${entry.agent.agentId}`;
 
 function usageHref(entry: CatalogEntry) {
+  if (hasDetailFlow(entry.agent.agentId)) return configurationHref(entry)+"?view=use";
   switch (entry.agent.agentId) {
     case "product.own.intake.agent":return "/workbench/data/mine/own/new";
     case "product.research.agent":return "/workbench/supply/selection?step=analysis";
     case "product.title.agent": return "/workbench/supply/acquisition?agent_kind=title";
     case "product.image.agent":
     case "product.content.agent": return "/workbench/data/mine?view=own";
-    case "pod.design.agent":
-    case "product.selection.agent":
-    case "shop.operations-diagnosis.agent": return configurationHref(entry);
     default: return "/workbench/supply/acquisition";
   }
 }
@@ -91,7 +89,7 @@ export function AgentMine({ entries, scope, catalog, pageScoped, pagination }: {
             ?? group.entries.find(entry=>entry.agent.activation==="ENABLED" && entry.canUse)
             ?? group.entries.find(entry=>entry.agent.activation==="ENABLED") ?? group.entries[0];
           const usable = configuration.agent.activation==="ENABLED" && configuration.canUse ? configuration : undefined;
-          const inspect = configuration.capabilities.some(cap=>["product.research.inspect","product.selection.inspect","shop.operations-diagnosis.inspect"].includes(cap.id) && cap.readiness==="AVAILABLE") ? configuration : undefined;
+          const inspect = canInspectFacts(configuration) ? configuration : undefined;
           const titleId = `mine-${group.id}`;
           return <Card key={group.id} role="article" aria-labelledby={titleId} className={styles.card} data-category={group.category}>
             <div className={styles.copy}>
@@ -109,7 +107,7 @@ export function AgentMine({ entries, scope, catalog, pageScoped, pagination }: {
               <span className={styles.status} data-active={activation.active}>{activation.label}</span>
               <div className={styles.actions}>
                 <Button variant="outline" size="sm" className={styles.configuration} aria-haspopup="dialog" onClick={event=>{capabilityTrigger.current=event.currentTarget;setCapability(configuration.agent.agentId);}}>能力配置</Button>
-                {usable ? <Button asChild size="sm" className={styles.use}><Link href={usageHref(usable)} prefetch={false}>进入使用</Link></Button> : inspect ? <Button asChild size="sm" className={styles.use}><Link href={inspect.agent.agentId==="product.research.agent"?usageHref(inspect):configurationHref(inspect)} prefetch={false}>{inspect.agent.agentId==="product.research.agent"?"查看研究事实 →":inspect.agent.agentId==="product.selection.agent"?"查看商品事实 →":"查看经营事实 →"}</Link></Button> : <Button size="sm" className={styles.use} disabled>暂不可用</Button>}
+                {usable ? <Button asChild size="sm" className={styles.use}><Link href={usageHref(usable)} prefetch={false}>进入使用</Link></Button> : inspect ? <Button asChild size="sm" className={styles.use}><Link href={usageHref(inspect)} prefetch={false}>{inspect.agent.agentId==="product.research.agent"?"查看研究事实 →":inspect.agent.agentId==="product.selection.agent"?"查看商品事实 →":"查看经营事实 →"}</Link></Button> : <Button size="sm" className={styles.use} disabled>暂不可用</Button>}
               </div>
             </div>
           </Card>;

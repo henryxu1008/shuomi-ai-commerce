@@ -11,6 +11,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/httproute"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	assetstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/asset"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/goods"
@@ -106,9 +107,15 @@ func TestControlledLocalDraftRetainedCopy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, savedStore.ID(), second.ID())
 	policy := record.LocalTrialPolicy{Scope: scope, Binding: record.LocalTrial{ContractVersion: 1, TrialID: "issue1158-local-draft-v1", SourceID: "41cb802a-fa17-523e-9444-12044f47e5dc", CompletionDraft: record.CompletionDraftSelection{RecordID: "f7853e11-353a-5214-a7c7-75a8ded6e278", Revision: 1}, StoreID: cfg.StoreID, FixtureVersion: "issue1158-local-draft-v1", FixtureHash: collection.Digest(listingapp.ControlledLocalRules())}, ProductKey: "own-27ef901c-30e0-57f9-81d9-56032b0efa61", ProductVersion: 1, Enabled: true}
-	module, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: policy, AssetDB: assets}, deps, permissions, cfg.Runtime.SupplyMarket != nil, cfg.Runtime.POD != nil, cfg.Runtime.ImageAgent != nil && cfg.Runtime.ImageAgent.WorkerConfigFile != "", cfg.Runtime.AcquisitionPlans, cfg.Runtime.SupplyCompletionDrafts, false)
+	productCapabilities := acquisitionstore.RuntimeCapabilities{
+		Collections: true, SupplyChain: true,
+		SupplyMarket: cfg.Runtime.SupplyMarket != nil, POD: cfg.Runtime.POD != nil,
+		ImageSets:        cfg.Runtime.ImageAgent != nil && cfg.Runtime.ImageAgent.WorkerConfigFile != "",
+		AcquisitionPlans: cfg.Runtime.AcquisitionPlans, CompletionDrafts: cfg.Runtime.SupplyCompletionDrafts,
+	}
+	module, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: policy, AssetDB: assets}, deps, permissions, productCapabilities)
 	require.NoError(t, err)
-	core, err := buildNativeDraftReadCore(actor, product, deps, permissions, nil, cfg.Runtime.SupplyMarket != nil, cfg.Runtime.POD != nil, cfg.Runtime.ImageAgent != nil && cfg.Runtime.ImageAgent.WorkerConfigFile != "", cfg.Runtime.AcquisitionPlans, cfg.Runtime.SupplyCompletionDrafts, false)
+	core, err := buildNativeDraftReadCore(actor, product, deps, permissions, nil, productCapabilities)
 	require.NoError(t, err)
 	sourceBefore, err := core.app.Source(actor, policy.Binding.SourceID)
 	require.NoError(t, err)
@@ -254,7 +261,7 @@ func TestControlledLocalDraftRetainedCopy(t *testing.T) {
 	require.Equal(t, sourceBefore, after)
 	disabledPolicy := policy
 	disabledPolicy.Enabled = false
-	disabled, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: disabledPolicy, AssetDB: assets}, deps, permissions, cfg.Runtime.SupplyMarket != nil, cfg.Runtime.POD != nil, cfg.Runtime.ImageAgent != nil && cfg.Runtime.ImageAgent.WorkerConfigFile != "", cfg.Runtime.AcquisitionPlans, cfg.Runtime.SupplyCompletionDrafts, false)
+	disabled, err := buildControlledLocalDraftModule(actor, product, stores, ControlledLocalDraftDependencies{Policy: disabledPolicy, AssetDB: assets}, deps, permissions, productCapabilities)
 	require.NoError(t, err)
 	require.Nil(t, disabled.app.Targets)
 	same, err := disabled.app.ReadRecord(actor, final.ID)

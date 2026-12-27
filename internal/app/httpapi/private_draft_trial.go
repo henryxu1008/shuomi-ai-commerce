@@ -6,6 +6,7 @@ import (
 	listinghttp "github.com/henryxu1008/shuomi-ai-commerce/internal/app/listing/httpapi"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/config"
+	acquisitionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/product/acquisition"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
 	model "github.com/henryxu1008/shuomi-ai-commerce/internal/marketplace/shein/model"
@@ -114,7 +115,7 @@ func buildPrivateDraftTrialModule(ctx context.Context, productDB, storeDB *gorm.
 	}
 	core, err := buildNativeDraftReadCore(ctx, productDB, deps, permissions, func(base preparation.Authorizer) preparation.Authorizer {
 		return privateDraftTrialAuthorizer{base, d.Scope}
-	})
+	}, acquisitionstore.RuntimeCapabilities{Collections: true, SupplyChain: true})
 	if err != nil {
 		return empty, err
 	}

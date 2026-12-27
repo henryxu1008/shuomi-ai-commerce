@@ -30,10 +30,17 @@ func CountFixedMiniInput(ctx context.Context, w OpenAITextProbeWire, key string,
 func countResponseInput(ctx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper) (int64, string) {
 	return countBoundedInput(ctx, count, key, gate, transport, aicapability.OpenAITextProbeMaximumInput)
 }
-func countBoundedInput(ctx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper, maximum int64, attempted ...func()) (int64, string) {
-	const failed = "input-count-failed"
+
+// Connectivity probes have a short budget of their own. A real conversation
+// shares its original deadline across counting and generation instead.
+func countBoundedInput(ctx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper, maximum int64) (int64, string) {
 	requestCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	return sendInputCount(requestCtx, count, key, gate, transport, maximum, nil)
+}
+
+func sendInputCount(requestCtx context.Context, count OpenAISolCountWire, key string, gate func(context.Context) bool, transport http.RoundTripper, maximum int64, attempted func()) (int64, string) {
+	const failed = "input-count-failed"
 	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, count.Endpoint, bytes.NewReader(count.Body))
 	if err != nil {
 		return 0, failed
@@ -45,8 +52,8 @@ func countBoundedInput(ctx context.Context, count OpenAISolCountWire, key string
 	if requestCtx.Err() != nil || !gate(requestCtx) || requestCtx.Err() != nil {
 		return 0, failed
 	}
-	if len(attempted) == 1 && attempted[0] != nil {
-		attempted[0]()
+	if attempted != nil {
+		attempted()
 	}
 	res, err := transport.RoundTrip(req)
 	if err != nil || res == nil || res.Body == nil {

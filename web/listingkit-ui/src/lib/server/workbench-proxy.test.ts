@@ -18,6 +18,33 @@ const contextPayload = {
 
 const storeId = "11111111-1111-4111-8111-11111111111a";
 const operationKey = "22222222-2222-4222-8222-22222222222b";
+it("keeps a create receipt check read-only and rejects ambiguous missing receipts", async () => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
+  try {
+    const path=["chat","conversations"];
+    const headers={cookie:WORKBENCH_COOKIE_NAME+"=org-b",Origin:"http://localhost","X-Expected-User-ID":"user-1",
+      "X-Expected-Organization-ID":"org-b","Content-Type":"application/json","Idempotency-Key":operationKey,"X-Expected-Member-ID":"member-a"};
+    const post=(body:object)=>buildWorkbenchUpstreamRequest(new Request("http://localhost/api/workbench/"+path.join("/"),{
+      method:"POST",headers,body:JSON.stringify(body)}),path,"server-token","user-1");
+    for(const body of [{receiptOnly:true},{receiptOnly:true,scopeSelection:{kind:"general"},scopeConfirmation:"b".repeat(64)}]){
+      const result=await post(body);
+      expect(result).not.toBeInstanceOf(Response);
+      if(!(result instanceof Response)){
+        expect(JSON.parse(String(result.init.body))).toEqual(body);
+        expect(new Headers(result.init.headers).get("Idempotency-Key")).toBe(operationKey);
+        expect(new Headers(result.init.headers).get("X-Expected-Member-ID")).toBe("member-a");
+      }
+    }
+    for(const receiptOnly of [false,null,"true",0])expect(await post({receiptOnly})).toBeInstanceOf(Response);
+    const check=(body:object,status=200)=>buildWorkbenchBrowserResponse(Response.json(body,{status}),"ai-conversation-create");
+    const missing={receiptOnly:true,replay:false,conversation:null};
+    expect(await (await check(missing)).json()).toEqual(missing);
+    expect((await buildWorkbenchBrowserResponse(Response.json(missing),"ai-conversation-read")).status).toBe(502);
+    expect((await check(missing,404)).ok).toBe(false);
+    expect((await check({conversation:null,replay:false})).ok).toBe(false);
+    expect((await check({...missing,replay:true})).ok).toBe(false);
+  } finally {vi.unstubAllEnvs()}
+});
 it("checks ordered chat image identities without accepting uploads or treating missing receipts as rejection",async()=>{
   vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost");
   try{

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -44,21 +44,27 @@ import type { CatalogEntry } from "@/lib/contracts/agent-configuration";
 import { executionModeViewSchema } from "@/lib/contracts/execution-mode";
 
 import { canLeaveResumeVerification, canRetryResume, matchesDecisionRequest } from "@/lib/contracts/product-selection";
-import { preparedRunActions } from "./prepared-run";
+import { decisionAccess, decisionAccessDenied, preparedRunActions } from "./prepared-run";
 import { useResourcePending } from "../resources/resource-pending";
 import { configurationError } from "./agent-configuration-hooks";
 import { executionModeLabels } from "./execution-mode-settings";
 import styles from "./agents.module.css";
 
-export function ShopDiagnosisFlow({
-  scope,
-  entry,
-  nonce,
-}: {
+type ShopDiagnosisProps = {
   scope: ConfigurationScope;
   entry: CatalogEntry;
   nonce: number;
-}) {
+};
+
+export function ShopDiagnosisFlow(props: ShopDiagnosisProps) {
+  const access = decisionAccess(props.scope, useWorkbenchContext(), "shops");
+  if (!access.canInspect) return <p role="status">请确认当前身份、智能体使用和经营明细与经营建议读取权限。</p>;
+  return <ScopedShopDiagnosisFlow key={access.authority} {...props} {...access}/>;
+}
+
+function ScopedShopDiagnosisFlow({
+  scope, entry, nonce, authority, canRead,
+}: ShopDiagnosisProps & {authority: string; canRead: boolean}) {
   const context = useWorkbenchContext();
   const queries = useQueryClient();
   const pending = useResourcePending(
@@ -119,7 +125,7 @@ export function ShopDiagnosisFlow({
       cacheFailed = true;
     }
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -131,7 +137,7 @@ export function ShopDiagnosisFlow({
     () => register(() => !flight.current && !pending.command && !pending.error),
     [register, pending.command, pending.error],
   );
-  const keys = ["shop-diagnosis", scope.userId, scope.organizationId, context.effectiveMemberId];
+  const keys = ["shop-diagnosis", authority];
   const mode = useQuery({
     queryKey: [...keys, "mode", nonce],
     queryFn: ({ signal }) =>
@@ -141,7 +147,7 @@ export function ShopDiagnosisFlow({
         executionModeViewSchema,
         { signal },
       ),
-    enabled: entry.agent.activation !== "NOT_ENABLED",
+    enabled: canRead && entry.agent.activation !== "NOT_ENABLED",
   });
   const recent = useQuery({
     queryKey: [...keys, "recent", after, nonce],
@@ -153,17 +159,19 @@ export function ShopDiagnosisFlow({
         diagnosisRecentSchema,
         { signal },
       ),
-    enabled: entry.canReadRuns,
+    enabled: canRead && entry.canReadRuns,
+    staleTime: 0, gcTime: 0,
   });
   const shops = useQuery({
     queryKey: [...keys, "shops", nonce],
+    staleTime: 0, gcTime: 0, retry: false,
     queryFn: ({ signal }) =>
       cockpitRequest(scope, "capabilities", cockpitCapabilities, { signal }),
   });
+  const authorizedShops = shops.isSuccess && !shops.isFetching && shops.data.access.storesRead && shops.data.access.adviceRead
+    ? shops.data.stores : undefined;
   const accessibleShop = (storeId?: string) =>
-    !shops.error && !shops.isFetching && shops.data?.access.storesRead && shops.data.access.adviceRead
-      ? shops.data.stores.find(s => s.status === "active" && s.id === storeId)
-      : undefined;
+    authorizedShops?.find(s => s.status === "active" && s.id === storeId);
   const validInput =
     diagnosisInputSchema.safeParse({
       contextId: "11111111-1111-4111-8111-111111111111",
@@ -186,9 +194,10 @@ export function ShopDiagnosisFlow({
       return result;
     },
     retry: false,
-    enabled: !!currentPointer,
+    enabled: canRead && !!currentPointer,
     staleTime: 0,
-    refetchInterval: (q) => (q.state.data?.phase === "running" ? 3000 : false),
+    // A denial stops polling, but reopening the original request can recheck access.
+    refetchInterval: (q) => q.state.data?.phase === "running" && !decisionAccessDenied(q.state.error) ? 3000 : false,
     refetchIntervalInBackground: false,
   });
   const actions = preparedRunActions(saved?.prepared, currentPointer, run);
@@ -215,14 +224,15 @@ export function ShopDiagnosisFlow({
   const preparedModeMatch = !!saved && !!currentMode &&
     saved.input.expectedModeRevision === saved.prepared.modeRevision &&
     saved.prepared.modeRevision === currentMode.revision;
-  const canAnalyze = entry.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
+  const canAnalyze = canRead && entry.canUse && entry.agent.activation === "ENABLED" && textReady && factsReady && !!currentMode;
   const pendingShop = accessibleShop(waiting?.body.storeId);
   const preparedShop = accessibleShop(saved?.input.storeId);
   const showPreparation = saved && preparedShop && !waiting &&
     (!decision || (decision.kind === "start" && matchesDecisionRequest(decision, saved.prepared)));
   const canStart = !!showPreparation && canAnalyze && actions.canStart && preparedFactsMatch && preparedModeMatch;
-  const originalRun = run.data && !run.error && (!decision || matchesDecisionRequest(decision, run.data))
+  const originalRun = run.isSuccess && run.isFetchedAfterMount && !run.isFetching && (!decision || matchesDecisionRequest(decision, run.data))
     ? run.data : undefined;
+  const showDetails = !actions.current || actions.canStart || !!originalRun;
   const resumeRef = originalRun?.inspection?.ref;
   const resumeShop = accessibleShop(resumeRef?.StoreID);
   const canResume = canAnalyze && !run.isFetching && originalRun?.phase === "interrupted" &&
@@ -315,7 +325,7 @@ export function ShopDiagnosisFlow({
             result,
           );
           pending.clear(intent);
-          await recent.refetch();
+          if (entry.canReadRuns) await recent.refetch();
         }
       }
     } catch (e) {
@@ -389,6 +399,7 @@ export function ShopDiagnosisFlow({
     facts?.ref.StoreID === selected &&
     facts?.ref.StartDate === startDate &&
     facts?.ref.EndDate === endDate;
+  if (!canRead && (pending.command || saved)) return <p role="status">当前身份无法读取经营诊断运行，请重新确认权限。</p>;
   return (
     <Card className={styles.panel}>
       <h2>店铺经营诊断</h2>
@@ -430,8 +441,8 @@ export function ShopDiagnosisFlow({
                 }}
               >
                 <option value="">请选择可访问店铺</option>
-                {shops.data?.stores
-                  .filter((s) => s.status === "active")
+                {authorizedShops
+                  ?.filter((s) => s.status === "active")
                   .map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} · {s.platform}
@@ -523,7 +534,8 @@ export function ShopDiagnosisFlow({
       ) : null}
       {showPreparation && saved && preparedShop ? (
         <section className="space-y-3 rounded-xl border p-4">
-          <h3>确认本次分析</h3>
+          <h3>{showDetails ? "确认本次分析" : "本次分析待核实"}</h3>
+          {showDetails && <>
           <p className="break-all">店铺 {preparedShop.name} · {preparedShop.platform} · {preparedShop.id}</p>
           <p className="break-all">{saved.input.goalSummary}</p>
           <p>
@@ -537,6 +549,7 @@ export function ShopDiagnosisFlow({
             {(saved.prepared.maximumCostMicros / 1000000).toFixed(6)}{" "}
             {saved.prepared.currency}
           </p>}
+          </>}
           <p>
             建议保存在原运行历史，所有模式均只提供建议，不修改店铺、财务或商品。
           </p>
@@ -703,7 +716,7 @@ export function ShopDiagnosisFlow({
         !(run.error instanceof MarketAPIError && run.error.status === 404) ? (
         <p role="alert">{configurationError(run.error)}</p>
       ) : null}
-      {entry.canReadRuns ? (
+      {canRead && entry.canReadRuns ? (
         <section className="space-y-2">
           <h3>本人诊断历史</h3>
           {recent.error ? (

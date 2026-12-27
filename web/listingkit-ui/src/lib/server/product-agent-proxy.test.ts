@@ -19,6 +19,53 @@ it("preserves a definite manual-only rejection without converting it to UNKNOWN"
  expect(uncertain.status).toBe(503);expect((await uncertain.json()).code).toBe("OUTCOME_UNKNOWN");
 });
 afterEach(() => vi.unstubAllEnvs());
+const model = { modelId: "text-B", billingMode: "usage_only", digest: "b".repeat(64) };
+const target = { expectedModeRevision: "0", targetPlatform: "shein" };
+const content = { expectedModeRevision: "2", targetPlatform: "product", contentSelection: { targetLanguage: "zh-CN", title: true } };
+it.each([
+  [path, target],
+  [contentPath, content],
+  [["collections","items",op,"content-agent","runs"], {...content,ownSource:{catalogVersion:"2",publicationId:key}}],
+] as const)("previews only the selected operation under %j without a command or billing", async (runs, input) => {
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost:3000");
+  const route = [...runs,"model-preview"];
+  const preview = (body: unknown, extra = {}) => {
+    const headers = new Headers(req().headers);
+    headers.delete("Idempotency-Key");
+    const request = new Request("http://localhost:3000/api/workbench/"+route.join("/"), {
+      method:"POST",headers:{...Object.fromEntries(headers),...extra},body:JSON.stringify(body)
+    });
+    return buildWorkbenchUpstreamRequest(request,route,"token","actor");
+  };
+  const result = await preview(input);
+  expect(result).not.toBeInstanceOf(Response);
+  if (result instanceof Response) return;
+  expect(JSON.parse(result.init.body as string)).toEqual(input);
+  expect(new Headers(result.init.headers).has("Idempotency-Key")).toBe(false);
+  expect(result.sourceMutation).toBe(false);
+  expect(result.expectedStoreId).toBeUndefined();
+  expect(result.responseContract).toBe("product-agent-model-preview");
+  const ok = await buildWorkbenchBrowserResponse(Response.json(model),result.responseContract);
+  expect(await ok.json()).toEqual(model);
+  expect(ok.headers.get("cache-control")).toContain("no-store");
+  for (const unsafe of [{...model,billingMode:""}, {...model,digest:"bad"}, {...model,credentialVersion:"secret"}]) {
+    const blocked = await buildWorkbenchBrowserResponse(Response.json(unsafe),result.responseContract);
+    expect(blocked.status).toBe(502);
+    expect((await blocked.json()).code).toBe("DEPENDENCY_UNAVAILABLE");
+  }
+  for (const extra of [{"Idempotency-Key":key},{"X-Expected-User-ID":"new"},{"X-Expected-Organization-ID":"A"},{Origin:"https://wrong.test"}])
+    expect(await preview(input,extra)).toBeInstanceOf(Response);
+  for (const extra of [{modelId:"forged"}, {expectedModelDigest:model.digest}, {knowledgeSelection:{knowledgeBaseId:op}}, {ownSource: runs===path || runs===contentPath ? {catalogVersion:"2",publicationId:key} : undefined}])
+    expect(await preview({...input,...extra})).toBeInstanceOf(Response);
+});
+it("passes the confirmed profile to start and refuses a malformed precondition",async()=>{
+  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost:3000");
+  const start = (digest:string)=>buildWorkbenchUpstreamRequest(req(JSON.stringify({...target,expectedModelDigest:digest})),path,"token","actor");
+  const result = await start(model.digest);
+  expect(result).not.toBeInstanceOf(Response);
+  if(!(result instanceof Response)) expect(JSON.parse(result.init.body as string).expectedModelDigest).toBe(model.digest);
+  expect(await start("broken")).toBeInstanceOf(Response);
+});
 it("seals an own-product source in its own namespace and keeps mutation checks",async()=>{
  vi.stubEnv("LISTINGKIT_PUBLIC_BASE_URL","http://localhost:3000");
  const ownPath=["collections","items",op,"content-agent","runs"];

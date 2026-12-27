@@ -69,3 +69,18 @@ export function providerModelsHref(connectionId?:string) {
  const selected=selectedProviderChannel(connectionId);
  return modelServicesPath+"?view=provider-models"+(selected?"&providerChannel="+selected:"");
 }
+
+// Navigation hints only. The destination still reads the current options, permissions and quote.
+export type ProviderModelHint={connectionId:string;model:string;version:string;commerce:boolean};
+
+export function providerPurposeHref(org:string,connectionId:string,item:{model:string;version:string},commerce=false){
+ const query=new URLSearchParams({view:"purposes",org,providerChannel:connectionId,model:item.model,version:item.version,ability:commerce?"commerce":"text"});
+ return modelServicesPath+"?"+query+"#business-models";
+}
+
+export function providerModelHint(query:Pick<URLSearchParams,"getAll">|null,org:string):ProviderModelHint|undefined{
+ if(!query||one(query,"view")!=="purposes"||one(query,"org")!==org)return;
+ const connectionId=selectedProviderChannel(one(query,"providerChannel")),model=one(query,"model"),version=one(query,"version"),ability=one(query,"ability");
+ if(!connectionId||!model||!version||model.length>128||version.length>79||(ability!=="text"&&ability!=="commerce"))return;
+ return {connectionId,model,version,commerce:ability==="commerce"};
+}
