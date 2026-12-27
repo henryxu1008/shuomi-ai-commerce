@@ -182,8 +182,9 @@ func TestModelPurposeHTTP(t *testing.T) {
 	q, _, err := shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentCombined)
 	require.NoError(t, err)
 	require.Equal(t, opt.Reference, q.Reference)
-	_, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentTitle)
-	require.ErrorIs(t, err, d.ErrNotFound)
+	q, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentTitle)
+	require.NoError(t, err)
+	require.Equal(t, opt.Reference, q.Reference)
 	var receipt struct{ Revision string }
 	require.NoError(t, json.Unmarshal(saved.Body.Bytes(), &receipt))
 	clear := body(d.ModelPurposeInput{Purpose: "product.content.default", Clear: true, ExpectedRevision: receipt.Revision})
@@ -192,6 +193,8 @@ func TestModelPurposeHTTP(t *testing.T) {
 	require.Equal(t, 200, restored.Code, restored.Body.String())
 	require.Contains(t, restored.Body.String(), `"reference":null`)
 	require.JSONEq(t, saved.Body.String(), get(base+"/receipts/pin").Body.String())
+	_, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentTitle)
+	require.ErrorIs(t, err, d.ErrNotFound, "no enterprise default remains after clearing the agent")
 	_, _, err = shared.ReadModelPurpose(t.Context(), "org-a", aicapability.OperationProductContentDecision, aicapability.ContentCombined)
 	require.ErrorIs(t, err, d.ErrNotFound)
 }

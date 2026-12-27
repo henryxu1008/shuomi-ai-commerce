@@ -27,9 +27,9 @@ export function ContentSelectionFields({ value, onChange, disabled = false }: { 
     {selected.length > 0 && (
       <p aria-live="polite" className="text-sm text-muted-foreground">
         {single
-          ? `仅生成${contentFieldLabels[single]}${single === "sellingPoints" ? "（多条卖点仍算一类）" : ""}时，使用单项指定的模型。`
-          : `同时生成 ${selected.length} 类文案时，使用商品内容智能体指定的模型。`}
-        未指定时跟随企业文本模型。
+          ? `仅生成${contentFieldLabels[single]}${single === "sellingPoints" ? "（多条卖点仍算一类）" : ""}时，单项指定优先，否则使用商品内容智能体默认模型。`
+          : `同时生成 ${selected.length} 类文案时，使用商品内容智能体默认模型，不使用单项指定。`}
+        智能体未指定时跟随企业文本模型。
       </p>
     )}
   </fieldset>;

@@ -352,10 +352,12 @@ const sellingPointsVerificationInput=bailianVerificationInput.extend({verificati
 const selectablePurpose=modelPurpose.exclude(["product.content.combined","pod.artwork.generate"]);
 const purposeRow=z.strictObject({
  purpose:selectablePurpose,category:z.enum(["text","multimodal","image-generation"]),specified:z.boolean(),current:purposeModelOption.optional(),default:purposeModelOption.optional(),
+ defaultFromAgent:z.literal(true).optional(),
  separateTitleSettings:z.literal(true).optional(),combinedNeedsConfirmation:z.literal(true).optional(),artworkNeedsConfirmation:z.literal(true).optional(),
 }).refine(row=>(row.category==="image-generation")===(row.purpose==="product.image.manual"||generationPurposes.some(p=>p===row.purpose))&&
  (!row.artworkNeedsConfirmation||row.purpose==="image.generation.default")&&
  (!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
+ (!row.defaultFromAgent||row.category==="text"&&!!row.default&&["product.title","product_agent_decision","product.content.title","product.content.description","product.content.selling_points","product.content.seo_keywords"].includes(row.purpose))&&
  (!["commerce.goal.decision","product.title","product.content.default"].includes(row.purpose)||row.category==="text")&&
  (row.separateTitleSettings?row.purpose==="product.title"&&row.specified&&!row.current:!row.specified||!!row.current)&&
  (!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category)&&
