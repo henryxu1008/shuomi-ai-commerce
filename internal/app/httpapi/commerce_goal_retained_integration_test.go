@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
@@ -332,6 +334,24 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.NoError(t, e)
 						require.Equal(t, expected, valid)
 						if expected {
+							// The agent is complete. If the original message was not
+							// delivered or its owner cannot be read, do not buy a retry.
+							missing, err := workstore.New(chat.DB.Where("1=0"))
+							require.NoError(t, err)
+							unavailable := &aiWorkbenchApplication{store: missing}
+							require.ErrorIs(t, unavailable.verifyDeliveredReply(ctx, record, fact), aiworkbench.ErrUnavailable)
+							hint, ok := goalresult.FromRecord(record)
+							require.True(t, ok)
+							hint.RevisionHint = "point-11"
+							payload, err := json.Marshal(hint)
+							require.NoError(t, err)
+							record.State.DomainProposal = &agent.DomainProposal{Kind: goalresult.Kind, Payload: payload}
+							proposal, err := json.Marshal(record.State.DomainProposal)
+							require.NoError(t, err)
+							record.State.Validation.CandidateHash = fmt.Sprintf("%x", sha256.Sum256(proposal))
+							_, ok = goalresult.FromRecord(record)
+							require.True(t, ok, "the agent alone accepts a hint unknown to Chat")
+							require.ErrorIs(t, app.verifyDeliveredReply(ctx, record, fact), aiworkbench.ErrUnavailable)
 							for _, change := range []func(*ai.InvocationRecord){
 								func(f *ai.InvocationRecord) { f.AgentRunID = uuid.NewString() },
 								func(f *ai.InvocationRecord) { f.MemberID = "other-member" },

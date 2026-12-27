@@ -28,6 +28,24 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 		Where("c.state=? AND c.mode=? AND c.proposal_id IS NULL AND c.work_scope->>'plain_reply' IN ?", aiworkbench.PlanningComplete, aiworkbench.PlanClarify, []string{aiworkbench.OriginalPlainReplyVersion, aiworkbench.PlainReplyVersion})
 }
 
+// VerifiedPlainReply reads one committed turn for the original Chat owner.
+// A completed agent run alone does not prove that CompletePlan succeeded.
+func (s *Store) VerifiedPlainReply(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (aiworkbench.PlanningCommand, string, string, PlainHint, error) {
+	var pair plainPair
+	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.user_message_id=?", user).Take(&pair).Error; err == nil {
+		cmd, hint, err := pair.verified()
+		if err == nil && cmd.UserMessageID == user && cmd.AssistantMessageID != "" && cmd.CommittedAt != nil && !cmd.CommittedAt.IsZero() {
+			if pair.ReplyText == aiworkbench.CommerceLongReplyContent {
+				if _, _, ok := pair.commerceReference(cmd.AssistantMessageID, aiworkbench.CommerceLongReplyContent); !ok {
+					return aiworkbench.PlanningCommand{}, "", "", PlainHint{}, aiworkbench.ErrUnavailable
+				}
+			}
+			return cmd, pair.UserText, pair.ReplyText, hint, nil
+		}
+	}
+	return aiworkbench.PlanningCommand{}, "", "", PlainHint{}, aiworkbench.ErrUnavailable
+}
+
 // CommerceGoalOrigin verifies that this exact assistant placeholder was committed
 // for this member and a matching original USER command, not merely that the
 // text looks like a reference. This lookup does not open or run an agent.
