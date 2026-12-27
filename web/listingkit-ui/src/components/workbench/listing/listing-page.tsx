@@ -153,8 +153,8 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   }
  },()=>setSaved(n=>n+1));
  const canManage=context.permissions.includes("workbench.supply.manage"),canSubmit=context.permissions.includes("workbench.listing.submit"),canReadStores=context.permissions.includes("workbench.store.read");
- const selectionBlocked=!!pageError||supply.busy||!!supply.pending||!supply.ready||!!context.pendingCollectionIntent||controlBusy;
- const blocked=!canManage||selectionBlocked;
+ const selectionBlocked=supply.busy||!!supply.pending||!supply.ready||!!context.pendingCollectionIntent||controlBusy;
+ const blocked=!!pageError||!canManage||selectionBlocked;
  const showRepairFeedback=canManage&&(editor?.repairOnly||isWalmartRepairSave(supply.pending,storeId));
  useEffect(()=>context.registerOrganizationSwitchGuard(()=>!controlBusy),[context,controlBusy]);
  useEffect(()=>{const c=new AbortController();let live=true;
@@ -192,7 +192,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
   void Promise.all([readSupplyOperation(scope,operationId,c.signal),listSupplyOperationItems(scope,operationId,{after:itemAfter,limit:100},c.signal)]).then(([op,page])=>{if(live){if(op.input.preparationId!==preparationId||op.input.storeId!==storeId){setError("REVISION_CONFLICT");return}setOperation(op);setOperationItems(page.items);setItemNext(page.nextCursor)}}).catch(e=>{if(live)setError(codeOf(e))});return()=>{live=false;c.abort()};
  },[scope,operationId,preparationId,storeId,itemAfter,reload,saved]);
  function saveSelection(batch:string,store:string){const url=new URL(window.location.href);for(const [key,value] of [["preparation",batch],["store",store]]){if(value)url.searchParams.set(key,value);else url.searchParams.delete(key)}url.searchParams.delete("operation");window.history.replaceState(null,"",url);}
- function choosePreparation(id:string){newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();setOperations([]);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
+ function choosePreparation(id:string){if(!id)setPageError(undefined);newPlan();saveSelection(id,storeId);setPreparationId(id);setPreparation(undefined);setAfter(undefined);clearChoices();setOperations([]);setOperationId("");setOperation(undefined);setHistoryAfter(undefined);setKeyword("");setSearch("");setSourceKind("");setStagePage(undefined);setEditor(undefined);setUploaded(undefined);setReview(undefined);setResolveItem(undefined)}
  function chooseStore(id:string){
   const platform=stores.find(store=>store.id===id)?.platform;
   if(storeId || platform==="amazon" || (platform==="shopify" && choices.size>1)){

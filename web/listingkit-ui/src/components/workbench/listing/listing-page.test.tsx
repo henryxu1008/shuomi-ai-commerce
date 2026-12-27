@@ -87,6 +87,24 @@ it.each([["missing","待补全"],["uploaded","已上传"]] as const)("keeps plat
   ...(stage==="missing"?{mode:"platform"}:{}),
  });
 });
+it("lets the user switch to a readable batch after leaving a denied batch",async()=>{
+ const other=crypto.randomUUID();
+ state.preparations.mockResolvedValue({items:[{id:other,name:"可用批次",count:1,createdAt:"2026-10-08T00:00:00Z"}],total:1});
+ state.stages.mockRejectedValueOnce(new SupplyAPIError("PERMISSION_DENIED",403));
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await screen.findByText("当前权限不足。");
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeDisabled();
+ await userEvent.click(screen.getByRole("button",{name:"商品列表"}));
+ await userEvent.click(screen.getByRole("button",{name:"更换批次"}));
+ const pick=await screen.findByRole("button",{name:"选择商品"});
+ expect(pick).toBeEnabled();
+ state.preparation.mockResolvedValue({id:other,name:"可用批次",count:1,revision:1});
+ await userEvent.click(pick);
+ await userEvent.click(await screen.findByRole("button",{name:"选择批次"}));
+ await waitFor(()=>expect(state.stages.mock.calls.at(-1)?.[1]).toBe(other));
+ expect(screen.queryByText("当前权限不足。")).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
 it.each(["source","stage"])("drops a revoked %s choice even when the batch finishes loading later",async route=>{
  const row={id:source,preparationId:prep,collectionRevision:1,source:{kind:"own",publicationId:prep,productKey:"product",version:"1"}};
  state.sources.mockResolvedValue({items:[{id:source}],total:1});
