@@ -331,3 +331,42 @@ it.each(["alerts","advice"] as const)("opens a single-store %s link without requ
  expect(reads.every(path=>path.includes("storeId="+id))).toBe(true);
  expect(screen.getByRole("link",{name:"查看全部店铺"})).toHaveAttribute("href",expect.stringContaining("/overview/"+mode+"?startDate="));
 });
+
+it("does not resurrect the previous store and totals when clearing a denied search within the cache lifetime",async()=>{
+ context.permissions=["workbench.cockpit.stores.read"];
+ route.search="storeId="+id;
+ const paths:string[]=[];
+ let denied=false;
+ let release!:()=>void;
+ const hold=new Promise<void>(resolve=>{release=resolve;});
+ vi.stubGlobal("fetch",vi.fn(async (url:string)=>{
+   if(url.includes("capabilities?"))return Response.json(caps);
+   if(url.includes("/facts?"))return Response.json([]);
+   if(url.includes("/stores/"+id+"?"))return Response.json({
+    store:caps.stores[0],growth:null,capturedAt:rules.capturedAt,
+    aggregate:{storeId:id,period:{startDate:"2026-10-03",endDate:"2026-10-09"},complete:false,totals,gaps:[],records:[],excluded:[]},
+   });
+   if(url.includes("/stores?"))paths.push(url);
+   if(!denied)return Response.json(matrix);
+   if(!url.includes("search=x"))await hold;
+   return Response.json({code:"FORBIDDEN"},{status:403});
+ }));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false,staleTime:30000}}});
+ render(<QueryClientProvider client={cache}><CockpitPage mode="stores"/></QueryClientProvider>);
+ const dialog=await screen.findByRole("dialog");
+ fireEvent(dialog,new Event("cancel",{cancelable:true}));
+ await screen.findByText("当前授权店铺");
+ denied=true;
+ const search=screen.getByLabelText("搜索店铺");
+ fireEvent.change(search,{target:{value:"x"}});
+ await screen.findByText(/当前成员、模块或店铺权限已不可用/);
+ expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+ fireEvent.change(search,{target:{value:""}});
+ try{
+   expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+   expect(screen.queryByRole("button",{name:"查看分析"})).not.toBeInTheDocument();
+   await waitFor(()=>expect(paths.filter(p=>p===paths[0])).toHaveLength(2));
+ }finally{release();}
+ await screen.findByText(/当前成员、模块或店铺权限已不可用/);
+ expect(screen.queryByText("当前授权店铺")).not.toBeInTheDocument();
+});

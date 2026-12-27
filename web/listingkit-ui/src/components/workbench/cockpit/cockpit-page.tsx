@@ -473,13 +473,13 @@ function Matrix({ scope, capabilities, commands, linked, authority }: { authorit
  const [storeId,setStoreId]=useState(()=>linkedStores.length===1?linkedStores[0]:"");
  const query = new URLSearchParams({ ...period, page: String(page), search, state, platform, region, sort: "profit" });
  (compare ? selected : linkedStores).forEach(id => query.append("storeId", id));
- const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString(), authority], queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
+ const matrix = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, "matrix", query.toString(), authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, "stores?" + query, cockpitMatrix, { signal }), retry: false });
  function changePeriod(p: Period) { setPeriod(p); setPage(1); setCompare(false); setSelected([]); }
  const singleStore = linkedStores.length === 1;
  function restartList() { setPage(1); setCompare(false); if (!singleStore) setLinkedStores([]); setStoreId(""); }
  function filter(action:()=>void) { action(); restartList(); setSelected([]); }
  function removeSelection(id:string) { setCompare(false); setSelected(current => current.filter(value => value !== id)); }
- const data = matrix.isSuccess ? matrix.data : undefined;
+ const data = matrix.isSuccess && !matrix.isFetching ? matrix.data : undefined;
  const states = data?.states;
  const completeStores = states ? states.loss + states.break_even + states.recorded_complete : 0;
  const detailTrigger = useRef<HTMLButtonElement | null>(null);
@@ -510,7 +510,7 @@ function Matrix({ scope, capabilities, commands, linked, authority }: { authorit
     </select></label>
     <Button variant="outline" onClick={() => filter(() => { setPlatform(""); setRegion(""); setState(""); setSearch(""); })}>重置</Button>
    </PeriodToolbar>
-   {matrix.isPending ? <ConsoleState kind="loading" title="正在读取同周期经营数据" /> : matrix.error ? <ConsoleState kind="error" title={cockpitErrorText(matrix.error)} /> : data ? <>
+   {matrix.isPending || matrix.isFetching ? <ConsoleState kind="loading" title="正在读取同周期经营数据" /> : matrix.error ? <ConsoleState kind="error" title={cockpitErrorText(matrix.error)} /> : data ? <>
     <header className={styles.listHeader}>
      <div><h2>{compare ? "已选店铺同周期比较" : "店铺经营表现"}</h2><p>{period.startDate} 至 {period.endDate}</p></div>
      <div className={styles.matrixTotal}>
@@ -756,8 +756,9 @@ function Rules({ mode, scope, authority, capabilities, linked }: { authority: st
  const [period, setPeriod] = useState(()=>linkedPeriod(capabilities.today, linked)), [page, setPage] = useState(1), [level, setLevel] = useState(()=>["critical","attention","data"].includes(linked.get("level")??"")?linked.get("level")!:""), [kind, setKind] = useState(()=>["period_loss","goal_assessment","data_missing"].includes(linked.get("kind")??"")?linked.get("kind")!:""), [storeId, setStoreId] = useState(()=>linked.get("storeId")??""), [search,setSearch]=useState(""), [selected, setSelected] = useState(()=>linked.get("ruleId")?.slice(0,250)??"");
  const query = new URLSearchParams({ ...period, page: String(page), level, kind, search }); if (storeId) query.append("storeId", storeId);
  const rules = useQuery({ queryKey: ["operations-cockpit", scope.userId, scope.organizationId, mode, query.toString(), authority], staleTime: 0, gcTime: 0, queryFn: ({ signal }) => cockpitRequest(scope, mode + "?" + query, cockpitRules, { signal }), retry: false });
- const matchedRule = rules.data?.rules.find(rule => rule.id === selected);
- const current = matchedRule ?? rules.data?.rules[0];
+ const data = rules.isSuccess && !rules.isFetching ? rules.data : undefined;
+ const matchedRule = data?.rules.find(rule => rule.id === selected);
+ const current = matchedRule ?? data?.rules[0];
  function update(action: () => void) { action(); setPage(1); setSelected(""); }
  function linkedRulePath(target: "alerts" | "advice", rule: CockpitRule) {
   const params = new URLSearchParams({ ...period, kind: rule.kind, level: rule.level, ruleId: rule.id });
@@ -773,7 +774,6 @@ function Rules({ mode, scope, authority, capabilities, linked }: { authority: st
   <label>类型<select value={kind} onChange={event => update(() => setKind(event.target.value))}><option value="">全部类型</option><option value="period_loss">经营亏损</option><option value="goal_assessment">目标评判</option><option value="data_missing">录入缺失</option></select></label>
   <Button variant="outline" onClick={() => update(() => {if(!scopedLink)setStoreId("");setKind("");setLevel("");setSearch("");})}>重置</Button>
  </PeriodToolbar>;
- const data = rules.data;
  const pagination = data && <div className={styles.pagination}><span>共 {data.total} 条 · 第 {page} 页</span>
   <Button variant="outline" size="sm" disabled={page === 1} onClick={() => {setPage(page - 1);setSelected("");}}>上一页</Button>
   <Button variant="outline" size="sm" disabled={page * 50 >= data.total} onClick={() => {setPage(page + 1);setSelected("");}}>下一页</Button>
@@ -837,7 +837,7 @@ function Rules({ mode, scope, authority, capabilities, linked }: { authority: st
     {pagination}
    </>}
   </div>}
-  {rules.isPending ? <ConsoleState kind="loading" title="正在读取当前规则依据" /> : rules.error ? <ConsoleState kind="error" title={cockpitErrorText(rules.error)} /> : data ? <>
+  {rules.isPending || rules.isFetching ? <ConsoleState kind="loading" title="正在读取当前规则依据" /> : rules.error ? <ConsoleState kind="error" title={cockpitErrorText(rules.error)} /> : data ? <>
    {data.goalUnavailable && <p role="status">企业当前目标或关联店铺不可访问，目标评判暂不可用。</p>}
    {mode === "advice" && <>
     <div className={styles.advice}>
@@ -866,7 +866,7 @@ function Rules({ mode, scope, authority, capabilities, linked }: { authority: st
     </div>
     {pagination}
    </>}
-   <p className={styles.note}>人工经营事实读取时间：{rules.data.capturedAt} · AI方案与确认后自动创建任务尚未开放。</p>
+   <p className={styles.note}>人工经营事实读取时间：{data.capturedAt} · AI方案与确认后自动创建任务尚未开放。</p>
   </> : null}
  </>;
 }
