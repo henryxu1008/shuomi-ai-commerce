@@ -1243,6 +1243,37 @@ it.each(["exact","already","other","unquoted"])("offers the original default edi
  client.clear();
 });
 
+it("separates clearing a stale shared Chat selection from picking a disabled model",async()=>{
+ const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
+ const unavailable={...a,source:"enterprise",model:"stale-model",ready:false,quote:undefined,reason:"OPEN_CONSUMER_MISSING"};
+ const ready={...b,source:"enterprise",billingMode:"usage_only",model:"new-model",configurationOnly:true};
+ const rows=[{purpose,category:"text",specified:true,current:unavailable,default:unavailable}];
+ const fetch=vi.fn(async(url:string,_init?:RequestInit)=>Response.json({organizationId:scope.organizationId,
+  view:{revision:"r1",rows,options:url.endsWith("/options/"+purpose)?[unavailable,ready]:[]}}));
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false}
+  presentation="workspace" conversationRoute="SELECTED" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:/设置Chat/}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/当前指定/})).toBeDisabled();
+ const clear=dialog.getByRole("radio",{name:/取消共用模型/});
+ expect(clear).not.toHaveAccessibleName(/暂不可选|渠道甲/);
+ await user.click(clear);
+ expect(clear).toBeChecked();
+ expect(dialog.getByText(/普通聊天恢复原设置，经营任务暂停/)).toBeVisible();
+ expect(dialog.queryByText(/指定后，普通聊天和经营任务都使用/)).toBeNull();
+ expect(dialog.getByRole("button",{name:"取消共用模型"})).toBeEnabled();
+ await user.click(dialog.getByRole("radio",{name:/渠道乙/}));
+ expect(dialog.queryByText(/经营任务暂停/)).toBeNull();
+ expect(dialog.getByText(/普通聊天和经营任务都使用/)).toBeVisible();
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ await user.click(screen.getByRole("button",{name:/取消共用模型 · Chat/}));
+ expect(await screen.findByRole("radio",{name:/取消共用模型/})).toBeChecked();
+ expect(screen.getByText(/普通聊天恢复原设置，经营任务暂停/)).toBeVisible();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ client.clear();
+});
+
 it("explains a missing shared Chat route without presenting it as a missing price",async()=>{
  const client=prepare(),user=userEvent.setup();
  const purpose="commerce.goal.decision";
