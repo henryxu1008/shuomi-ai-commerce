@@ -184,12 +184,16 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 	deps.organizationResolver = workbenchcontext.NewResolver(agentFixtureGrants{base: f.grants}, "project", "v1", nil)
 	deps.authorizer = auth
 
-	start := func(restricted, withImages bool) *httptest.Server {
+	start := func(restricted, withImages bool, additional ...string) *httptest.Server {
 		t.Helper()
 		runtime := &productAgentApplication{store: run, config: ProductAgentDependencies{
-			RunDB: f.owner, ContentOnly: true, ContentConfigurationOnly: restricted, ContentImageConfigurationOnly: withImages, AllowedOrganizationIDs: []string{"B"},
+			RunDB: f.owner, ContentOnly: true, ContentConfigurationOnly: restricted, ContentImageConfigurationOnly: withImages, AllowedOrganizationIDs: append(additional, "B"),
 		}}
-		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil)
+		var images *fullImageApplication
+		if withImages {
+			images = &fullImageApplication{restrictedOrganization: "B"}
+		}
+		module, err := buildAgentConfigurationModule(ctx, f.owner, deps.organizationResolver, auth, nil, runtime, nil, nil, nil, nil, images)
 		require.NoError(t, err)
 		registry := modulecontract.NewRegistry()
 		require.NoError(t, module.Register(registry))
@@ -232,6 +236,21 @@ func TestContentConfigurationOnlyLimitsAgentSettings(t *testing.T) {
 	call(combined, "A", "POST", image+"/templates", "{}", http.StatusForbidden)
 	call(combined, "A", "PUT", "/execution-modes/registered_agent"+image, "{}", http.StatusForbidden)
 
+	t.Run("content does not grant a second enterprise the pinned image consumer", func(t *testing.T) {
+		both := start(false, true, "A")
+		call(both, "A", "GET", content, "", http.StatusOK)
+		call(both, "B", "GET", image, "", http.StatusOK)
+		require.NotContains(t, call(both, "A", "GET", "/market", "", http.StatusOK), agentconfig.ImageAgentID)
+		for _, id := range []string{image, "/" + agentconfig.ArtworkAgentID} {
+			call(both, "A", "GET", id, "", http.StatusNotFound)
+			call(both, "A", "GET", id+"/recent-runs", "", http.StatusNotFound)
+			call(both, "A", "GET", id+"/templates", "", http.StatusNotFound)
+			call(both, "A", "POST", id+"/enable", "{}", http.StatusNotFound)
+			call(both, "A", "POST", id+"/templates", "{}", http.StatusNotFound)
+			call(both, "A", "POST", id+"/templates/receipt", "{}", http.StatusNotFound)
+			call(both, "A", "PUT", "/execution-modes/registered_agent"+id, "{}", http.StatusNotFound)
+		}
+	})
 	server := start(true, false)
 	require.NotContains(t, call(server, "B", "GET", "/market", "", http.StatusOK), agentconfig.ImageAgentID)
 	require.NotContains(t, call(server, "B", "GET", "/mine", "", http.StatusOK), agentconfig.ImageAgentID)

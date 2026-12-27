@@ -70,6 +70,27 @@ func TestManagedStoreIntentWiring(t *testing.T) {
 	for _, key := range live.keys {
 		require.Equal(t, chat, key)
 	}
+	t.Run("unrelated dedicated route keeps its own sender and replay policy", func(t *testing.T) {
+		a.config.AllowedOrganizationIDs = []string{"other", org}
+		defer func() { a.config.AllowedOrganizationIDs = []string{org} }()
+		multi := cfg
+		multi.AllowedOrganizationIDs = []string{org, "other"}
+		multi.StoreRouteTextPolicies = map[string]governed.RoutePolicy{"other": {}}
+		mixed := build(multi)
+		require.True(t, mixed.allowed[org])
+		require.True(t, mixed.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{Scope: aiworkbench.Scope{OrganizationID: org}}))
+		require.False(t, mixed.ReadOnlyStoreRouteReplay(aiworkbench.StoreRouteCommand{Scope: aiworkbench.Scope{OrganizationID: "other"}}))
+		own, err := mixed.executor.Resolve(t.Context(), question)
+		require.NoError(t, err)
+		require.Equal(t, p.ConnectionID, own.Profile.ConnectionID)
+		other := question
+		other.OrganizationID = "other"
+		_, err = mixed.executor.Resolve(t.Context(), other)
+		require.Error(t, err)
+		require.Equal(t, governed.RouteKey{OrganizationID: "other", Operation: ai.OperationAIWorkbenchStoreRoute}, live.keys[len(live.keys)-1])
+		multi.StoreRouteTextPolicies[org] = governed.RoutePolicy{}
+		require.False(t, build(multi).allowed[org])
+	})
 	live.err = governed.ErrNotDispatched
 	_, err = router.executor.Resolve(t.Context(), question)
 	require.Error(t, err)

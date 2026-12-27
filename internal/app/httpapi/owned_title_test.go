@@ -64,6 +64,11 @@ func TestSharedTitleUsesScopedEnterpriseWithoutStaticPolicy(t *testing.T) {
 		return err
 	}
 	require.NoError(t, read(policy))
+	cfg.AllowedOrganizationIDs = []string{"org-b", "org"}
+	require.NoError(t, read(policy))
+	key.OrganizationID = "org-c"
+	require.ErrorIs(t, read(policy), d.ErrNeedsConfiguration)
+	key.OrganizationID = "org"
 	for name, alter := range map[string]func(*g.RoutePolicy){
 		"wrong payer":        func(p *g.RoutePolicy) { p.CredentialOwner = credential.PlatformOwner },
 		"wrong operation":    func(p *g.RoutePolicy) { p.Profile.PromptVersion = agentconfig.ContentPromptVersion },

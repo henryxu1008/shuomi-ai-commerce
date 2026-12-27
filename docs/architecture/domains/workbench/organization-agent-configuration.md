@@ -21,7 +21,7 @@ Original title-only V1 scope, template fields and non-goals: [原冻结合同与
 
 ### 1.2 多企业共用工作台时的准入
 
-[#2494](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2494) 仅调整原受限商品内容组合以及 [#2351](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2351) 完整 Chat 动态经营组合的企业数量。专项设计待独立复核。范围由本次用户授权的多企业运行专项限定。现有单企业配置继续按原功能运行，不改试用实例。
+[#2494](https://github.com/henryxu1008/shuomi-ai-commerce/issues/2494) 仅调整原受限商品内容组合以及 [#2351](https://github.com/henryxu1008/shuomi-ai-commerce/pull/2351) 完整 Chat 动态经营组合的企业数量。专项设计已由独立 scope 与 chat 子代理复核（`17dd37528ec2e2b7a32f47cc015616828ce11c25`），结论为 IMPLEMENTATION_READY。范围由本次用户授权的多企业运行专项限定。现有单企业配置继续按原功能运行，不改试用实例。
 
 **必须满足的范围**
 

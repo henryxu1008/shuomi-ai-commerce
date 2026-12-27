@@ -2,6 +2,7 @@ package currentapplication
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agentconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -58,6 +59,55 @@ func TestContentTasksCoexistWithFullProductAgent(t *testing.T) {
 	require.Error(t, c.validate(), "content Chat requires its own content consumer")
 }
 
+func addContentOrganization(c *Config, id string) {
+	p, w := c.ProductAgent, c.AIWorkbench
+	p.AllowedOrganizationIDs = append([]string{id}, p.AllowedOrganizationIDs...)
+	w.AllowedOrganizationIDs = append(w.AllowedOrganizationIDs, id)
+	p.ContentTextPolicies[id] = p.ContentTextPolicies["org"]
+	w.PlanningTextPolicies[id] = w.PlanningTextPolicies["org"]
+}
+
+func TestContentOrganizationScopeIsAnExactSet(t *testing.T) {
+	for _, n := range []int{2, 64, 65} {
+		c := contentTasksConfig(t)
+		c.ProductAgent.ContentConfigurationOnly = true
+		for i := 1; i < n; i++ {
+			addContentOrganization(c, fmt.Sprintf("org-%d", i))
+		}
+		if n == 65 {
+			require.Error(t, c.validate())
+			continue
+		}
+		require.NoError(t, c.validate())
+	}
+	for name, change := range map[string]func(*Config){
+		"empty": func(c *Config) {
+			c.ProductAgent.AllowedOrganizationIDs = nil
+			c.AIWorkbench.AllowedOrganizationIDs = nil
+		},
+		"wrong set":           func(c *Config) { c.ProductAgent.AllowedOrganizationIDs[0] = "org-c" },
+		"duplicate product":   func(c *Config) { c.ProductAgent.AllowedOrganizationIDs[0] = "org" },
+		"duplicate workbench": func(c *Config) { c.AIWorkbench.AllowedOrganizationIDs[1] = "org" },
+		"invalid":             func(c *Config) { addContentOrganization(c, "   ") },
+		"missing content":     func(c *Config) { delete(c.ProductAgent.ContentTextPolicies, "org-b") },
+		"missing plan":        func(c *Config) { delete(c.AIWorkbench.PlanningTextPolicies, "org-b") },
+		"extra plan": func(c *Config) {
+			c.AIWorkbench.PlanningTextPolicies["org-c"] = c.AIWorkbench.PlanningTextPolicies["org"]
+		},
+		"extra content": func(c *Config) {
+			c.ProductAgent.ContentTextPolicies["org-c"] = c.ProductAgent.ContentTextPolicies["org"]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := contentTasksConfig(t)
+			c.ProductAgent.ContentConfigurationOnly = true
+			addContentOrganization(c, "org-b")
+			change(c)
+			require.Error(t, c.validate())
+		})
+	}
+}
+
 func TestContentConfigurationOnlyRequiresScopedContentProfile(t *testing.T) {
 	valid := contentTasksConfig(t)
 	valid.ProductAgent.ContentConfigurationOnly = true
@@ -107,6 +157,17 @@ func TestContentImageScope(t *testing.T) {
 		c.AccountAuditUsage = &AccountAuditUsageConfig{Image: reader}
 		return c
 	}
+	t.Run("dedicated image enterprise need not be first", func(t *testing.T) {
+		c := makeProfile()
+		addContentOrganization(c, "org-b")
+		require.NoError(t, c.validate())
+		require.Equal(t, "org", c.CoreConfig().ImageAgent.RestrictedOrganization)
+		require.Equal(t, []string{"org"}, c.CoreConfig().ImageAgent.Admission.AllowedTenantIDs)
+		c.ImageAgent.AllowedOrganizationIDs = []string{"org-c"}
+		require.Error(t, c.validate())
+		c.ImageAgent.AllowedOrganizationIDs = []string{"org-b", "org"}
+		require.Error(t, c.validate())
+	})
 	t.Run("distinct title purpose", func(t *testing.T) {
 		c := makeProfile()
 		p := c.ProductAgent
@@ -125,6 +186,12 @@ func TestContentImageScope(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, defs, 3)
 		require.True(t, defs[0].OptionalTitle)
+		addContentOrganization(c, "org-b")
+		require.NoError(t, p.validate(c))
+		defs, err = c.modelRouteDefinitions()
+		require.NoError(t, err)
+		require.Len(t, defs, 5)
+
 		p.OwnedTitleOptimization = false
 		require.Error(t, p.validate(c))
 		p.OwnedTitleOptimization = true
@@ -170,6 +237,12 @@ func TestContentImageScope(t *testing.T) {
 		p.Tokens--
 		require.Error(t, p.validate(c))
 		p.Tokens++
+		addContentOrganization(c, "org-b")
+		require.Error(t, p.validate(c))
+		p.ResearchTextPolicies["org-b"] = p.ResearchTextPolicies["org"]
+		require.Error(t, p.validate(c))
+		p.SelectionTextPolicies["org-b"] = p.SelectionTextPolicies["org"]
+		require.NoError(t, p.validate(c))
 		p.SelectionTextPolicies = map[string]governed.RoutePolicy{"other": policy}
 		require.Error(t, p.validate(c))
 		p.SelectionTextPolicies = nil
