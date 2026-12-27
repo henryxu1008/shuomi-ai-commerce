@@ -7,7 +7,7 @@ import type {ResearchSelection} from "@/lib/contracts/market-research";
 import {OfflineDiagnosticPanel} from "../shein-diagnostic/offline-panel";
 import {DescriptionView} from "../description-view";
 import {SourceQuotes,VariantSourcePrice} from "./source-quotes";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {useRouter} from "next/navigation";
@@ -17,7 +17,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "@/components/ui/table";
-import { CollectionAPIError, readCollectionBatch, listCollectionBatches, listCollectionItems, listOwnProducts, readCollectionItem, type CollectionScope, type CollectionIntent } from "@/lib/api/product-collection";
+import { CollectionAPIError, readCollectionBatch, listCollectionBatches, listCollectionItems, listOwnProducts, readCollectionItem, type CollectionScope } from "@/lib/api/product-collection";
 import { collectionID, type CollectionBatch, type CollectionItem, type CollectionDetail, type CollectionCommand } from "@/lib/contracts/product-collection";
 import { availableDataServiceEntries, findConsoleRoute } from "@/lib/workbench/console-navigation";
 import type { ConsolePrimaryCapabilities } from "@/lib/workbench/console-primary-entry";
@@ -25,7 +25,8 @@ import { useListingCommand } from "../listing/use-listing-command";
 import { ListingCommandFeedback } from "../listing/command-feedback";
 import { transferReceiptSchema } from "@/lib/contracts/supply-chain";
 import { ExcelImportForm } from "./excel-import-form";
-import { useCollectionCommand } from "./use-collection-command";
+import { collectionAccessDenied, useCollectionCommand } from "./use-collection-command";
+import { CollectionCommandFeedback } from "./collection-command-feedback";
 import { cn } from "@/lib/utils/cn";
 import { ConsolePage, ConsoleState } from "../console/console-page";
 
@@ -106,6 +107,7 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   const [loading, setLoading] = useState(true);
   const [readBusy, setBusy] = useState(!!initialItemId);
   const [readError, setError] = useState<string | null>(null);
+  const [readDenied,setReadDenied]=useState(false);
   const [notice, setNotice] = useState("");
   const [transferred,setTransferred]=useState<string|null>(null);
   const [dialog, setDialog] = useState<"manage" | "import" | "rename" | "archive-batch" | "move" | "archive-item" | "detail" | "transfer" | null>(null);
@@ -122,16 +124,25 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
   const inFlight = useRef(false);
   const commandAbort = useRef<AbortController | null>(null);
   const canManage = context.permissions.includes("workbench.collection.manage");
-  const foreignPending = !!pending && (pending.userId !== scope.userId || pending.organizationId !== scope.organizationId);
   const supply=useListingCommand(scope,(result,intent)=>{
     if(intent.route!=="transfer"){setNotice("已核实原供应链操作");return;}
     const receipt=transferReceiptSchema.parse(result);setTransferred(receipt.preparation.id);setDialog(null);setNotice(`已转入待上传，共 ${receipt.preparation.count} 件商品。`);
   });
-  const commands=useCollectionCommand(scope,()=>{setDialog(null);setNotice("已保存");refresh()},readBusy||supply.busy||!!supply.pending);
+  const commands=useCollectionCommand(scope,()=>{setDialog(null);setNotice("已保存");refresh()},readBusy||supply.busy||!!supply.pending,readDenied);
   const busy=readBusy||commands.busy;
-  const error=commands.error??readError;
   const transferBlocked=busy||!!pending||!context.collectionIntentReady||supply.busy||!!supply.pending||!supply.ready||!context.permissions.includes("workbench.supply.manage");
-  const writeBlocked = busy || !!pending || !context.collectionIntentReady || supply.busy || !!supply.pending || !canManage;
+  const writeBlocked = commands.locked;
+  const readGeneration=useRef(0);
+  const withdrawRead=useCallback((failure:unknown)=>{
+    const code=codeOf(failure);
+    if(!collectionAccessDenied(code)&&!(failure instanceof CollectionAPIError&&(failure.status===401||failure.status===403)))return false;
+    // A list started before this refusal cannot grant access to the old request.
+    readGeneration.current++;
+    setReadDenied(true);setError(code);setDialog(null);setLoading(false);
+    setTotal(undefined);setNext(undefined);setBatches([]);setItems([]);
+    setDetail(null);setSelectedBatch(null);setSelectedItem(null);
+    return true;
+  },[]);
 
   useEffect(() => { alive.current = true; return () => { alive.current = false; commandAbort.current?.abort(); }; }, []);
   useEffect(() => context.registerOrganizationSwitchGuard(() => !inFlight.current), [context]);
@@ -139,33 +150,35 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     const controller = new AbortController();
     let current = true;
     const query = { keyword, after, limit: 50 };
+    const generation=readGeneration.current;
     const request = tab === "own" ? listOwnProducts(scope, query, controller.signal) : batchId ? listCollectionItems(scope, batchId, query, controller.signal) : listCollectionBatches(scope, query, controller.signal);
     void request.then(page => {
-      if (!current) return;
+      if (!current||generation!==readGeneration.current) return;
       if (tab === "batches" && !batchId) setBatches(page.items as CollectionBatch[]);
       else setItems(page.items as CollectionItem[]);
-      setTotal(page.total); setNext(page.nextCursor); setError(null);
+      setTotal(page.total); setNext(page.nextCursor); setError(null);setReadDenied(false);
     }).catch((failure: unknown) => {
-      if (!current) return;
+      if (!current||generation!==readGeneration.current||withdrawRead(failure)) return;
       setTotal(undefined);
       setNext(undefined);
       setError(codeOf(failure));
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; controller.abort(); };
-  }, [scope, tab, batchId, keyword, after, reload]);
+  }, [scope, tab, batchId, keyword, after, reload,withdrawRead]);
   useEffect(()=>{
     if(!initialItemId)return;
+    const generation=readGeneration.current;
     const controller=new AbortController();let current=true;
     void readCollectionItem(scope,initialItemId,controller.signal).then(value=>{
-      if(!current)return;
+      if(!current||generation!==readGeneration.current)return;
       if(value.item.source.kind==="own"){replace(`/workbench/data/mine/own/${value.item.id}`);return;}
       setDialog("detail");
       setDetail(value);setSelectedItem(value.item);setBatchId(value.item.batchId);
-    }).catch(failure=>{if(current){setDetailFailure(codeOf(failure));setDialog("detail")}}).finally(()=>{if(current)setBusy(false);});
+    }).catch(failure=>{if(current&&generation===readGeneration.current&&!withdrawRead(failure)){setDetailFailure(codeOf(failure));setDialog("detail")}}).finally(()=>{if(current)setBusy(false);});
     return ()=>{current=false;controller.abort();};
-  },[scope,initialItemId,replace]);
+  },[scope,initialItemId,replace,withdrawRead]);
 
-  useEffect(()=>{if(!initialTransferSelection||!initialBatchId||!supplyAvailable)return;const controller=new AbortController();void readCollectionBatch(scope,initialBatchId,controller.signal).then(batch=>{if(!controller.signal.aborted){if(!batch.supplyTransferSupported||batch.archivedAt){setError("INVALID_REQUEST");return;}setSelectedBatch(batch);setDialog("transfer");}}).catch(()=>{if(!controller.signal.aborted)setError("NOT_FOUND");});return()=>controller.abort();},[scope,initialBatchId,initialTransferSelection,supplyAvailable]);
+  useEffect(()=>{if(!initialTransferSelection||!initialBatchId||!supplyAvailable)return;const controller=new AbortController(),generation=readGeneration.current;void readCollectionBatch(scope,initialBatchId,controller.signal).then(batch=>{if(!controller.signal.aborted&&generation===readGeneration.current){if(!batch.supplyTransferSupported||batch.archivedAt){setError("INVALID_REQUEST");return;}setSelectedBatch(batch);setDialog("transfer");}}).catch(failure=>{if(!controller.signal.aborted&&generation===readGeneration.current&&!withdrawRead(failure))setError("NOT_FOUND");});return()=>controller.abort();},[scope,initialBatchId,initialTransferSelection,supplyAvailable,withdrawRead]);
   function refresh() { setLoading(true); setReload(value => value + 1); }
   function applySearch(value: string) {
     setAfter(undefined);
@@ -173,24 +186,26 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     refresh();
   }
   function changeView(nextTab: "batches" | "own", selected: string | null = null) { setTab(nextTab); setBatchId(selected); setAfter(undefined); setKeyword(""); setSearch(""); refresh(); setItems([]); setError(null); }
-  async function command(input:CollectionCommand,original?:CollectionIntent,verify=false){
+  async function command(input:CollectionCommand){
     if(inFlight.current)return;
-    return commands.run(input,original,verify);
+    return commands.run(input);
   }
   async function showDetail(item: CollectionItem) {
     if (inFlight.current || commands.busy) return;
     const controller = new AbortController(); commandAbort.current = controller;
     setSelectedItem(item); setDetail(null); setDetailFailure(null); setDialog("detail"); setBusy(true); inFlight.current = true; setError(null);
-    try { const value = await readCollectionItem(scope, item.id, controller.signal); if (alive.current) setDetail(value); }
-    catch (failure) { if (alive.current) setDetailFailure(codeOf(failure)); }
+    const generation=readGeneration.current;
+    try { const value = await readCollectionItem(scope, item.id, controller.signal); if (alive.current&&generation===readGeneration.current) setDetail(value); }
+    catch (failure) { if (alive.current&&generation===readGeneration.current&&!withdrawRead(failure)) setDetailFailure(codeOf(failure)); }
     finally { inFlight.current = false; if (alive.current) setBusy(false); }
   }
   async function showMove(item:CollectionItem,after?:string){
     if(inFlight.current||commands.busy)return;
     const controller=new AbortController();commandAbort.current=controller;
     setSelectedItem(item);setTargetBatch("");setBatches([]);setMoveAfter(after);setMoveNext(undefined);setDialog("move");setBusy(true);inFlight.current=true;setError(null);
-    try{const page=await listCollectionBatches(scope,{after,limit:100},controller.signal);if(alive.current){setBatches(page.items);setMoveNext(page.nextCursor);}}
-    catch(failure){if(alive.current)setError(codeOf(failure));}
+    const generation=readGeneration.current;
+    try{const page=await listCollectionBatches(scope,{after,limit:100},controller.signal);if(alive.current&&generation===readGeneration.current){setBatches(page.items);setMoveNext(page.nextCursor);}}
+    catch(failure){if(alive.current&&generation===readGeneration.current&&!withdrawRead(failure))setError(codeOf(failure));}
     finally{inFlight.current=false;if(commandAbort.current===controller)commandAbort.current=null;if(alive.current)setBusy(false);}
   }
   const displayingItems = tab === "own" || !!batchId;
@@ -218,8 +233,8 @@ function ScopedCollectionPage({ scope,offlineAvailable,agentAvailable,supplyAvai
     </Card>
     {supplyAvailable ? <ListingCommandFeedback state={supply} /> : null}
     {transferred ? <Button asChild variant="outline" className="mb-4"><Link href={`/workbench/listing/waiting?preparation=${transferred}`}>查看待上传</Link></Button> : null}
-    {foreignPending ? <ConsoleState kind="unavailable" title="原身份下有待核实的操作">请回到原身份与企业后核实，操作键：{pending?.key}</ConsoleState> : pending ? <Card className="mb-4 space-y-3 border-border bg-muted p-4"><h2 className="font-semibold">结果待核实</h2><p className="break-all text-sm">操作键：{pending.key}</p><div className="flex gap-2"><Button disabled={busy} onClick={() => void command(pending.command, pending, true)}>核实原操作</Button>{error === "NOT_FOUND" ? <Button disabled={busy} variant="outline" onClick={() => void command(pending.command, pending)}>重试原请求</Button> : null}</div></Card> : null}
-    {error && error !== "OUTCOME_UNKNOWN" ? <p role="alert" className="mb-4 text-sm text-destructive">{failureText[error] ?? "暂时无法完成请求，请刷新或核实原操作。"}</p> : null}
+    <CollectionCommandFeedback state={commands} checkingBlocked={readBusy}/>
+    {readError ? <p role="alert" className="mb-4 text-sm text-destructive">{pending?"当前列表读取失败。":null}<span>{failureText[readError] ?? "暂时无法完成请求，请刷新后重试。"}</span></p> : null}
     {notice ? <p role="status" className="mb-4 break-all text-sm text-success-foreground">{notice}</p> : null}
     <Card className="overflow-hidden rounded-xl border-border">
       <div className="flex items-center justify-between border-b border-border px-5 py-4">
