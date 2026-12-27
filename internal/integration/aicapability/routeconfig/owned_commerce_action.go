@@ -3,11 +3,11 @@ package routeconfiguration
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
@@ -118,7 +118,10 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 	}
 	q := f.PlatformVerification.TextTest
 	now := s.Catalog.now()
-	if q.Owned == nil || q.Owned.Template != t.source || q.Owned.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || q.Owned.Snapshot == "" || now.Before(f.FinishedAt) || !now.Before(f.FinishedAt.Add(ai.CommerceModelCapacityLifetime)) {
+	if q.Owned == nil || q.Owned.Template != t.source || q.Owned.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || q.Owned.Snapshot == "" || now.Before(f.FinishedAt) {
+		return zero, "", nil
+	}
+	if s.TextTests.rates.CommerceSnapshotChanged(t.model, q.Owned.CommerceCapacity.PublicModel, q.Owned.Snapshot) {
 		return zero, "", nil
 	}
 	wire, ok := governed.NewOwnedCommerceProtocolTestWire(t.meta.BaseURL, t.model, q.Owned.Snapshot, t.ability)
@@ -130,20 +133,25 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 }
 
 func (s *PlatformChannels) commerceActionConfiguration(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft) (d.ModelQualification, error) {
+	q, _, err := s.commerceActionSelection(ctx, a, model)
+	return q, err
+}
+
+func (s *PlatformChannels) commerceActionSelection(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft) (d.ModelQualification, bool, error) {
 	// A v2 failure or absence must not invalidate the independent v1 receipt.
 	// Prefer the latest contract only after the *whole* qualification is ready.
 	latest, err := s.commerceActionConfigurationForAbility(ctx, a, model, ai.CommerceActionTestAbilityV2)
 	if err != nil || latest.Ready {
-		return latest, err
+		return latest, latest.BoundEvidenceVersion != "", err
 	}
 	previous, err := s.commerceActionConfigurationForAbility(ctx, a, model, ai.CommerceActionTestAbility)
 	if err != nil || previous.Ready || previous.BoundEvidenceVersion != "" {
-		return previous, err
+		return previous, latest.BoundEvidenceVersion != "", err
 	}
 	if latest.BoundEvidenceVersion != "" {
-		return latest, nil
+		return latest, true, nil
 	}
-	return previous, nil
+	return previous, false, nil
 }
 
 func (s *PlatformChannels) commerceActionConfigurationForAbility(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft, ability string) (d.ModelQualification, error) {
@@ -173,21 +181,26 @@ func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t text
 	q.Reason = "MODEL_CAPACITY_MISSING"
 	receipt := f.PlatformVerification.TextTest
 	cap := receipt.Owned.CommerceCapacity
-	if !cap.CurrentAt(s.Catalog.now()) || cap.SourceSHA != receipt.Owned.SourceSHA || cap.Snapshot != snapshot || cap.InputTokens < receipt.InputCount || cap.OutputTokens < int64(f.CompletionTokens) || cap.ContextTokens < receipt.InputCount+int64(f.CompletionTokens) {
+	// The immutable receipt identifies the tested route. A protocol-only
+	// receipt can later gain the missing official facts, without another call.
+	missing := cap == (ai.CommerceModelCapacity{})
+	now := s.Catalog.now()
+	if missing {
+		observed, ok := s.TextTests.rates.CommerceObservation(t.model, now)
+		if !ok || !sameCommerceSnapshot(observed, t.model, snapshot) {
+			return q, nil
+		}
+		cap = commerceCapacity(observed, snapshot)
+		if !cap.CurrentAt(now) {
+			return q, nil
+		}
+	} else if cap.SourceSHA != receipt.Owned.SourceSHA {
 		return q, nil
 	}
-	var price, card [sha256.Size]byte
-	if _, err := hex.Decode(price[:], []byte(cap.PriceDocumentSHA)); err != nil {
+	if !cap.Valid() || cap.ObservedAt > now.Unix() || cap.Snapshot != snapshot || cap.InputTokens < receipt.InputCount || cap.OutputTokens < int64(f.CompletionTokens) || cap.ContextTokens < receipt.InputCount+int64(f.CompletionTokens) {
 		return q, nil
 	}
-	if _, err := hex.Decode(card[:], []byte(cap.ModelCardSHA)); err != nil {
-		return q, nil
-	}
-	if !s.TextTests.rates.CommerceDocumentsCurrent(cap.PublicModel, price, card) {
-		q.Reason = "MODEL_EVIDENCE_MISSING"
-		return q, nil
-	}
-	e := d.CommerceActionConfiguration{Capacity: cap, ReceiptProof: proof, CredentialReference: t.meta.Reference, ConnectionID: t.meta.ConnectionID, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Model: t.model, ModelVersion: t.version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
+	e := d.CommerceActionConfiguration{OriginWithoutCapacity: missing, Capacity: cap, ReceiptProof: proof, CredentialReference: t.meta.Reference, ConnectionID: t.meta.ConnectionID, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Model: t.model, ModelVersion: t.version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
 	if t.ability == ai.CommerceActionTestAbilityV2 {
 		e.SchemaVersion = ai.CommerceDecisionSchemaV2
 	}
@@ -263,13 +276,47 @@ func (c *SharedCatalog) QualifyOwnedCommerceAction(ctx context.Context, org stri
 	return missing, nil
 }
 
-// The existing anonymous official documentation authority must have a current
-// successful observation before P1b's durable configuration may be dispatched.
-func (c *SharedCatalog) CommerceExecutionDocumentsCurrent(e d.CommerceActionConfiguration) (string, bool) {
-	if c == nil || c.Platform == nil || c.Platform.TextTests == nil || c.Platform.TextTests.rates == nil {
-		return "", false
+func sameCommerceSnapshot(r testrates.Observation, model, snapshot string) bool {
+	return r.Provider == "openai" && !r.ImageCandidate && r.Model == model && r.ConfirmedSnapshot == snapshot &&
+		(r.Snapshot == snapshot || r.Snapshot == "" && model == snapshot) && (r.PublicModel == model || model == snapshot)
+}
+
+// Refresh only the public fields, never the selected identity or ledger.
+func projectCommerceFacts(e d.CommerceActionConfiguration, r testrates.Observation, at time.Time) (d.CommerceActionConfiguration, bool) {
+	if !e.Valid(at) || !sameCommerceSnapshot(r, e.Model, e.Capacity.Snapshot) || r.PublicModel != e.Capacity.PublicModel || r.Input > 1e12 || r.Output > 1e12 {
+		return d.CommerceActionConfiguration{}, false
 	}
-	return c.Platform.TextTests.rates.CommerceExecutionDocumentsCurrent(e.Model, e.Capacity, e.PriceMaxInput, e.InputMicros, e.OutputMicros, e.CachedMicros, c.now())
+	original := e
+	e.Capacity = commerceCapacity(r, e.Capacity.Snapshot)
+	e.PriceMaxInput, e.InputMicros, e.OutputMicros, e.CachedMicros = r.EnterpriseMaxInput, r.Input, r.Output, r.Cached
+	// A cold restart with identical public terms must not invalidate a
+	// prepared send. Never lengthen an observation to recover an old quote.
+	if original.Capacity.CurrentAt(at) && e.Capacity.CurrentAt(at) && original.Capacity.ValidUntil <= e.Capacity.ValidUntil {
+		match := e
+		match.Capacity.ObservedAt, match.Capacity.ValidUntil = original.Capacity.ObservedAt, original.Capacity.ValidUntil
+		if match == original {
+			return original, true
+		}
+	}
+	return e, e.Valid(at) && e.Capacity.CurrentAt(at)
+}
+
+// A durable protocol test is never permission to send using stale terms.
+func (c *SharedCatalog) CommerceExecutionDocumentsCurrent(e d.CommerceActionConfiguration) (d.CommerceActionConfiguration, string, bool) {
+	if c == nil || c.Platform == nil || c.Platform.TextTests == nil || c.Platform.TextTests.rates == nil {
+		return d.CommerceActionConfiguration{}, "", false
+	}
+	rates, now := c.Platform.TextTests.rates, c.now()
+	r, ok := rates.CommerceObservation(e.Model, now)
+	if !ok {
+		return d.CommerceActionConfiguration{}, "", false
+	}
+	current, ok := projectCommerceFacts(e, r, now)
+	if !ok {
+		return d.CommerceActionConfiguration{}, "", false
+	}
+	guide, ok := rates.CommerceExecutionDocumentsCurrent(current.Model, current.Capacity, current.PriceMaxInput, current.InputMicros, current.OutputMicros, current.CachedMicros, now)
+	return current, guide, ok
 }
 
 func (c *SharedCatalog) RefreshCommerceDocuments(ctx context.Context, model string, allow func(context.Context) bool) {

@@ -20,7 +20,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 	switch {
 	case ai.IsCommerceActionAbility(t.ability):
 		q, err := s.commerceTestQualification(ctx, t, "")
-		return q.Ready, err
+		return q.BoundEvidenceVersion != "", err
 	case t.ability != "":
 		proof, err := p.abilityProof(ctx, t, rate)
 		return proof != "", err

@@ -163,17 +163,17 @@ it("joins the reply and strict checks in one test only for the authorized accoun
  const {rerender}=render(view(true));
  expect(await screen.findByRole("button",{name:"测试模型"})).toHaveAccessibleDescription(/固定合成测试/);
  expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
- expect(screen.getByText(/经营动作协议已核实；容量与执行资格仍待核实/)).toBeVisible();
+ expect(screen.getByText(/已通过原经营动作测试，商品录入仍需测试/)).toBeVisible();
  expect(screen.queryByRole("link",{name:/业务选用/})).toBeNull();
  expect(t.calls).toHaveLength(0);
  rerender(view(false));
  expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
- expect(screen.queryByText(/经营动作协议已核实/)).toBeNull();
+ expect(screen.queryByText(/已通过原经营动作测试/)).toBeNull();
  expect(await screen.findByRole("button",{name:"测试模型"})).not.toHaveAccessibleDescription(/固定合成测试/);
  expect(t.calls).toHaveLength(0);
 });
 
-it.each([[false,false],[true,false],[false,true],[true,true]] as const)("checks only missing enterprise proofs with reply %s and commerce %s",async(ready,current)=>{
+it.each([[false,false,false],[true,false,false],[false,true,false],[true,true,false],[false,true,true],[true,true,true]] as const)("checks only missing enterprise proofs with reply %s, commerce %s and public refresh %s",async(ready,current,pending)=>{
  const t=setup("account","future-business-model"),client=new QueryClient();clients.push(client);
  const connection={...t.row.connection,organizationId:scope.organizationId,
   registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
@@ -186,10 +186,14 @@ it.each([[false,false],[true,false],[false,true],[true,true]] as const)("checks 
  render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection} category="text"
   provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestEnabled:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready,abilities:["text"],
-    ...(current?{commerceCapacityVerified:true,commerceActionVerified:true,commerceActionCurrent:true}:{})}]}}
+    ...(current?{commerceActionVerified:true,commerceActionCurrent:true,...pending?{commerceDocumentsPending:true}:{commerceCapacityVerified:true}}:{})}]}}
   disabled={false} canSelect refresh={refresh} register={vi.fn()}/></QueryClientProvider>);
  const button=await screen.findByRole("button",{name:"测试模型"});
  expect(screen.queryByRole("button",{name:"测试经营动作协议"})).toBeNull();
+ if(pending){
+  expect(screen.getByText(/经营动作已验证.*自动核对规格和费率.*暂停使用.*无需重复测试/)).toBeVisible();
+  expect(screen.queryByText(/不影响已通过的共用 Chat/)).toBeNull();
+ }
  if(!actions.length){
   expect(button).toBeDisabled();
   expect(button).toHaveAccessibleDescription(/适用能力已全部通过/);
@@ -246,15 +250,26 @@ it("recovers every pending v1 commerce receipt read-only before offering v2 on t
  mounted.unmount();
 });
 
-it.each([false,true])("shows a commerce configuration link after the documented capacity proof (current protocol %s), not a generic chat-ready action",async(current)=>{
+it.each([[false,false,true],[false,true,true],[true,false,true],[true,true,true],[true,true,false]] as const)("separates configuration and document status for a test-only provider (current %s, pending %s, selectable %s)",async(current,pending,selectable)=>{
  const t=setup("account","future-capacity-model"),client=new QueryClient();clients.push(client);
  const connection={...t.row.connection,organizationId:scope.organizationId,registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
  render(<QueryClientProvider client={client}><ProviderSelectionAvailability value={{text:true,purposes:true}}>
   <EnterpriseTextModels scope={scope} member={member} connection={connection}
-  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,commerceCapacityVerified:true,...(current?{commerceActionCurrent:true as const}:{})}]}}
+  provider={{currency:"USD",maxCostMicros:10000,revision:t.target.modelVersion,canRegister:true,commerceActionTestOnly:true,commerceActionTestEnabled:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:false,commerceActionVerified:true,
+    ...(selectable?{commerceCapacityVerified:true as const}:{}),...(pending?{commerceDocumentsPending:true as const}:{}),...(current?{commerceActionCurrent:true as const}:{})}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></ProviderSelectionAvailability></QueryClientProvider>);
  expect(screen.queryByText(/经营任务尚未启用/)).toBeNull();
- expect(screen.getByText(current?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。")).toBeVisible();
+ if(pending)expect(screen.getByText(current?/自动核对规格和费率.*无需重复测试/:/自动核对规格和费率.*商品录入仍需测试/)).toBeVisible();
+ else expect(screen.getByText(current?"已通过经营动作测试（含商品录入）。":"已通过原经营动作测试，商品录入仍需测试。")).toBeVisible();
+ const button=screen.getByRole("button",{name:"测试模型"});
+ if(current)expect(button).toBeDisabled();
+ else expect(button).toHaveAccessibleDescription(/固定合成测试/);
+ if(!selectable){
+  expect(screen.queryByRole("link",{name:"配置经营用途"})).toBeNull();
+  expect(t.calls).toHaveLength(0);
+  return;
+ }
  expect(screen.getByRole("link",{name:"配置经营用途"})).toHaveAttribute("href",expect.stringContaining("view=purposes"));
  const params=new URL(screen.getByRole("link",{name:"配置经营用途"}).getAttribute("href")!,location.href).searchParams;
  expect(Object.fromEntries(params)).toMatchObject({org:scope.organizationId,providerChannel:connectionId,model:t.target.model,version:t.target.modelVersion,ability:"commerce"});
@@ -1235,7 +1250,7 @@ it("recovers a pending generation despite a missing price sheet and keeps the re
  expect(localStorage.length).toBe(0);
 });
 
-it("uses a confirmed reply for text and asks only for missing vision on the same enterprise model",async()=>{
+it.each([false,true])("uses a confirmed reply for text and asks only for missing vision on the same enterprise model (pending %s)",async pending=>{
  const t=setup("account","future-chat-model"),client=new QueryClient();clients.push(client);
  const old=t.fetch.getMockImplementation()!;
  t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")?
@@ -1246,10 +1261,11 @@ it("uses a confirmed reply for text and asks only for missing vision on the same
  render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
   provider={{currency:"USD",maxCostMicros:10000,revision:"v1",canRegister:true,commerceActionTestEnabled:true,
    models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:true,textReplyReused:true,
-    commerceCapacityVerified:true,commerceActionVerified:true,commerceActionCurrent:true,abilities:["text","vision"]}]}}
+    ...pending?{commerceDocumentsPending:true}:{commerceCapacityVerified:true},commerceActionVerified:true,commerceActionCurrent:true,abilities:["text","vision"]}]}}
   disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
  const button=await screen.findByRole("button",{name:"测试模型"});
  expect(screen.getByText(/已通过实际聊天验证文字回复/)).toBeVisible();
+ if(pending)expect(screen.getByText(/自动核对规格和费率/)).toBeVisible();
  expect(button).toHaveAccessibleDescription(/看图理解/);
  expect(button).not.toHaveAccessibleDescription(/回复 OK|经营动作/);
  expect(t.calls).toEqual([]);

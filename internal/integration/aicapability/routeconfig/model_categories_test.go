@@ -97,6 +97,20 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 	require.Equal(t, []string{"generation"}, owned[conn].Models[0].Abilities)
 	require.False(t, owned[conn].Models[0].Ready)
 	require.Empty(t, s.OwnedModelInventory(t.Context(), org, rows, owned))
+	t.Run("standalone public hint cannot survive credential rotation", func(t *testing.T) {
+		worker := *s
+		worker.TextTests = &TextTests{ownedCommerceProject: worker.ProjectID, rates: rates}
+		account := f.scopedDirectoryStore[org]
+		previous := account.meta
+		defer func() { account.meta = previous }()
+		require.True(t, worker.OwnedCommerceActionEnabled(org))
+		hint := commerceHint{org, conn, "shared-model", "original-proof"}
+		account.meta.Revision++
+		account.meta = account.meta.WithIdentity()
+		// The fixture transport fails on any request. A stale draft must be
+		// rejected before accessing either the ledger or a public document.
+		worker.refreshCommerceHint(t.Context(), hint)
+	})
 	t.Run("durable public facts without scoped hints or quotes", func(t *testing.T) {
 		s.DirectoryHint = nil
 		idx, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")
@@ -110,9 +124,9 @@ func TestRegisteredModelCategoriesAreScopedAndNeverFetch(t *testing.T) {
 		head := reader.heads[d.PublicCapabilityScope("openai")]
 		defer delete(reader.heads, head.Scope)
 		calls := 0
-		removeVision := false
+		removeVision, removedResponses := false, false
 		warm := *s
-		warm.TextTests = &TextTests{cfg: cfg, secrets: f, rates: testrates.New(unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
+		transport := unifiedDirectoryRoundTrip(func(r *http.Request) (*http.Response, error) {
 			calls++
 			require.Empty(t, r.Header.Get("Authorization"))
 			require.Equal(t, "GET", r.Method)
@@ -136,21 +150,38 @@ Standard
 | shared-model | $0.75 | $4.50 | $0.075 |
 `
 			case "/api/docs/models/shared-model.md":
-				body = "Model ID: `shared-model`\n\n## Model details\n\n- Default snapshot: `shared-model-2026-01-01`\n- Input modalities: text, image\n- Output modalities: text\n\n" +
+				body = "Model ID: `shared-model`\n\n## Model details\n\n- Default snapshot: `shared-model-2026-01-01`\n- Input modalities: text, image\n- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n\n" +
 					"## Pricing\n\n### Text tokens\n\n| Metric | Price | Unit |\n| --- | ---: | --- |\n| Input | $0.75 | 1M tokens |\n| Cached input | $0.075 | 1M tokens |\n| Output | $4.5 | 1M tokens |\n\n" +
-					"## Endpoints\n\n| Endpoint | Route | Support |\n| --- | --- | --- |\n| Responses | `v1/responses` | Supported |\n"
+					"## Endpoints\n\n| Endpoint | Route | Support |\n| --- | --- | --- |\n| Responses | `v1/responses` | Supported |\n\n## Supported features\n\n- structured_outputs\n"
 			default:
 				t.Fatalf("unconfirmed model name in request")
+			}
+			if removedResponses {
+				body = strings.Replace(body, "| Supported |", "| Unsupported |", 1)
 			}
 			if removeVision {
 				body = strings.Replace(body, "text, image", "text", 1)
 			}
 			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
-		}))}
+		})
+		warm.TextTests = &TextTests{cfg: cfg, secrets: f, rates: testrates.New(transport)}
+		warm.TextTests.ownedCommerceProject = warm.ProjectID
 		next := capabilityChecks{}
 		require.NoError(t, warm.refreshCapabilities(t.Context(), next))
 		require.NoError(t, warm.refreshCapabilities(t.Context(), next))
-		require.Equal(t, 2, calls)
+		observed, ok := warm.TextTests.rates.CommerceObservation("shared-model", time.Now())
+		require.True(t, ok, "startup refreshes registered model terms even before a settings visit")
+		require.EqualValues(t, 400000, observed.CommerceLimits.Context)
+		require.EqualValues(t, 750000, observed.Input)
+		require.Equal(t, 4, calls)
+		// A withdrawn endpoint can disappear from the category result. A
+		// cold verifier must still learn that explicit change in the background.
+		removedResponses = true
+		warm.TextTests.rates = testrates.New(transport)
+		require.NoError(t, warm.refreshCapabilities(t.Context(), capabilityChecks{}))
+		require.True(t, warm.TextTests.rates.CommerceSnapshotChanged("shared-model", "shared-model", "shared-model-2026-01-01"))
+		removedResponses = false
+		warm.TextTests.ownedCommerceProject = ""
 		saved, err := d.ReadPublicCapabilities(t.Context(), reader, "openai")
 		require.NoError(t, err)
 		require.Equal(t, d.PublicAbilities{Text: true, Vision: true}, saved.Models["shared-model"])

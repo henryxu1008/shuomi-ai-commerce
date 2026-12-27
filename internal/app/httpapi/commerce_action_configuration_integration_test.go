@@ -268,10 +268,13 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		return v.Result
 	}
 	// A good protocol response on an incomplete official card remains
-	// protocol-only. Obtain the fresh complete document through an explicit
-	// test, not from a saved choice or a caller-supplied capacity number.
-	test(first, "verified")
+	// protocol-only. Recover missing capacity anonymously from the
+	// supplier without making the member purchase a second test.
+	firstResult := test(first, "verified")
 	pending(first, "MODEL_CAPACITY_MISSING")
+	protocolOnly := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
+	require.Contains(t, protocolOnly, "already-verified")
+	require.NotContains(t, protocolOnly, "quoteToken", "missing supplier limits cannot justify another paid action test")
 	capacityMode = "complete"
 	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 	require.NoError(t, err)
@@ -357,8 +360,80 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		t.Fatal("missing qualified purpose model")
 		return d.ModelOption{}
 	}
+	// In the standalone strict-action mode no legacy pilot or selected
+	// purpose can discover the target. The scoped list reader must share
+	// its pending work with the original background service.
+	recoverFromList := func(model string) {
+		t.Helper()
+		selected, err := service.CommerceDecisionSelection(ctx, actor.Organization)
+		require.NoError(t, err)
+		require.False(t, selected)
+		read := func() q.OwnedTextModel {
+			t.Helper()
+			var view struct {
+				TextProviders map[string]q.OwnedTextProvider
+			}
+			require.NoError(t, json.Unmarshal([]byte(request(200, actor.Organization, "GET", "", "", nil)), &view))
+			provider := view.TextProviders[conn]
+			require.True(t, provider.CommerceActionTestOnly)
+			for _, row := range provider.Models {
+				if row.Model == model {
+					return row
+				}
+			}
+			t.Fatal("missing registered model")
+			return q.OwnedTextModel{}
+		}
+		beforeDocs, beforeCounts, beforeDirectory := documentReads, count, directory
+		cold := read()
+		require.True(t, cold.CommerceActionVerified)
+		require.True(t, cold.CommerceDocumentsPending)
+		require.False(t, cold.CommerceCapacityVerified)
+		require.Equal(t, beforeDocs, documentReads, "a list read cannot fetch public documents")
+		var warned bool
+		func() {
+			worker, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				platform.MaintainPublicCapabilities(worker, func() { warned = true })
+			}()
+			// Join before reading fixture counters or changing the transport.
+			defer func() { cancel(); <-done }()
+			require.Eventually(t, func() bool {
+				view, err := service.ModelPurposes(worker, actor.Organization, purpose)
+				if err != nil {
+					return false
+				}
+				for _, o := range view.Options {
+					if o.Model == model {
+						return o.Ready
+					}
+				}
+				return false
+			}, 10*time.Second, 50*time.Millisecond, "the background verifier must recover the unselected model")
+		}()
+		require.False(t, warned)
+		require.Greater(t, documentReads, beforeDocs)
+		warm := read()
+		require.True(t, warm.CommerceActionVerified)
+		require.True(t, warm.CommerceCapacityVerified)
+		require.False(t, warm.CommerceDocumentsPending)
+		require.Equal(t, beforeCounts, count)
+		require.Equal(t, beforeDirectory, directory)
+	}
 	for _, model := range models {
-		v := test(model, "verified")
+		v := firstResult
+		if model == first {
+			beforeKeys, beforeSends := secrets.reads.Load(), sends
+			recoverFromList(model)
+			skipped := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+model, "", nil)
+			require.Contains(t, skipped, "already-verified")
+			require.Equal(t, beforeKeys, secrets.reads.Load())
+			require.Equal(t, beforeSends, sends)
+		} else {
+			v = test(model, "verified")
+		}
 		require.NotNil(t, v.Usage)
 		require.EqualValues(t, 30, v.Usage.Total)
 		require.Positive(t, v.CostMicros)
@@ -371,6 +446,23 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 			limit = 128000
 		}
 		chooseReady(model, limit)
+		if model == first {
+			beforeKeys, beforeSends := secrets.reads.Load(), sends
+			recorded, rev, err := service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
+			require.NoError(t, err)
+			require.True(t, recorded.CommerceConfiguration.OriginWithoutCapacity)
+			platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
+			require.NoError(t, err)
+			_, _, err = service.CommerceDecisionRoute(ctx, actor.Organization)
+			require.ErrorIs(t, err, d.ErrCommerceDocumentsRefresh)
+			require.Equal(t, rev, service.RefreshCommerceDecisionDocuments(ctx, actor.Organization, func(context.Context) bool { return true }))
+			restored, stable, err := service.CommerceDecisionRoute(ctx, actor.Organization)
+			require.NoError(t, err)
+			require.Equal(t, rev, stable)
+			require.Equal(t, proof, restored.Text.OwnedCommerceAction.ReceiptProof)
+			require.Equal(t, beforeKeys, secrets.reads.Load())
+			require.Equal(t, beforeSends, sends)
+		}
 	}
 	view := request(200, actor.Organization, "GET", "", "", nil)
 	require.Contains(t, view, `"commerceActionVerified":true`)
@@ -399,27 +491,35 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 		require.Equal(t, beforeSends, sends)
 	}
 	assertExecutionAbsent("other-enterprise")
+	original, digest, err := service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
+	require.NoError(t, err)
 	now := time.Now()
 	shared.Now = func() time.Time { return now.Add(ai.CommerceModelCapacityLifetime + time.Second) }
-	_, _, err = service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
-	require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+	durable, stable, err := service.ReadModelPurpose(ctx, actor.Organization, ai.OperationCommerceGoalDecision, "")
+	require.NoError(t, err)
+	require.Equal(t, digest, stable)
+	require.Equal(t, original.CommerceConfiguration, durable.CommerceConfiguration)
+	_, _, err = service.CommerceDecisionRoute(ctx, actor.Organization)
+	require.ErrorIs(t, err, d.ErrCommerceDocumentsRefresh)
 	assertExecutionAbsent(actor.Organization)
 	shared.Now = nil
 	priceMode = "changed"
 	keyReadsBefore := secrets.reads.Load()
 	sendBefore := sends
-	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
-	pending(first, "MODEL_EVIDENCE_MISSING")
-	pending(second, "MODEL_EVIDENCE_MISSING")
-	assertExecutionAbsent(actor.Organization)
-	// Even if restarting drops the known-changed document cache, an old
-	// still-unexpired receipt cannot regain execution authority.
 	platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, secrets, wire, docs)
 	require.NoError(t, err)
-	chooseReady(second, 128000, true)
 	assertExecutionAbsent(actor.Organization)
-	request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+second, "", nil)
+	require.Empty(t, service.RefreshCommerceDecisionDocuments(ctx, actor.Organization, func(context.Context) bool { return false }))
 	assertExecutionAbsent(actor.Organization)
+	require.Equal(t, digest, service.RefreshCommerceDecisionDocuments(ctx, actor.Organization, func(context.Context) bool { return true }))
+	runtime, current, err := service.CommerceDecisionRoute(ctx, actor.Organization)
+	require.NoError(t, err)
+	require.Equal(t, digest, current)
+	require.Equal(t, int64(1250000), runtime.Text.OwnedCommerceAction.InputMicros)
+	require.Equal(t, int64(1000000), original.CommerceConfiguration.InputMicros)
+	require.NotEqual(t, original.CommerceConfiguration.Capacity.PriceDocumentSHA, runtime.Text.OwnedCommerceAction.Capacity.PriceDocumentSHA)
+	skipChanged := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+second, "", nil)
+	require.Contains(t, skipChanged, "already-verified")
 	require.Equal(t, keyReadsBefore, secrets.reads.Load())
 	require.Equal(t, sendBefore, sends)
 	priceMode = "original"
@@ -491,21 +591,24 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	test(second, "verified")
 	chooseReady(second, 128000)
 	mode = "missing-usage"
-	// Changed public documentation invalidates the previous capacity.
-	priceMode = "changed"
+	// A different credential still needs its own proof. An unresolved
+	// attempt must not inherit an earlier credential's qualification.
+	_, err = management.Publish(ctx, actor.Organization, actor.Actor, conn, uuid.NewString(), cred.ManagementInput{Action: "set-key", ExpectedRevision: 2, APIKey: "synthetic-replaced"})
+	require.NoError(t, err)
+	keyValue, credentialRevision = "synthetic-replaced", "3"
 	setupOverlap(false)
 	unknown := test(second, "unknown")
 	require.Nil(t, unknown.Usage)
 	pending(second, "MODEL_EVIDENCE_MISSING")
 	assertExecutionAbsent(actor.Organization)
-	require.Equal(t, 7, sends)
-	require.Equal(t, 7, count)
+	require.Equal(t, 6, sends)
+	require.Equal(t, 6, count)
 	// Another authenticated enterprise may manage its own accounts, not
 	// this account or its receipt. No credential or model dispatch is read.
 	other := actor
 	other.Organization, other.Member = "other-enterprise", "other-member"
 	otherRequest := newOwnedTextHTTPClient(t, f, other, true)
 	otherRequest(404, other.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
-	require.Equal(t, 7, sends)
-	require.EqualValues(t, 10, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
+	require.Equal(t, 6, sends)
+	require.EqualValues(t, 9, secrets.reads.Load(), "no read on proof projection, original receipt, malformed/cross-tenant choice")
 }

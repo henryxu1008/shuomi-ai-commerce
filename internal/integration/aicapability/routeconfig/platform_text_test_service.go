@@ -46,6 +46,7 @@ type TextTestAccount struct {
 }
 type TextTests struct {
 	ownedCommerceProject string // current application IAM project; not a tenant/model allowlist
+	commerceHints        chan commerceHint
 	directories          sync.Map
 	presetTransport      http.RoundTripper
 	ownedPresetTransport http.RoundTripper
@@ -124,6 +125,7 @@ func (p *TextTests) EnableOwnedCommerceActionTests(project string) error {
 	}); !ok {
 		return d.ErrInvalid
 	}
+	p.commerceHints = make(chan commerceHint, d.EnterpriseBailianModelDraftLimit)
 	p.ownedCommerceProject = project
 	return nil
 }

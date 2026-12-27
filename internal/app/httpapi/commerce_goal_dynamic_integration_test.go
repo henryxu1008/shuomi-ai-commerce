@@ -91,8 +91,9 @@ func (d duplicateDynamicGoalClaim) ClaimCommerceGoalInvocation(ctx context.Conte
 // governed strict action test and immutable PostgreSQL receipt, and existing
 // purpose selection; no old planning/content anchor is used.
 type dynamicDocumentWitness struct {
-	reads                atomic.Int32
-	unavailable, changed atomic.Bool
+	reads                               atomic.Int32
+	unavailable, changed, movedSnapshot atomic.Bool
+	protocolOnly                        atomic.Bool
 }
 
 func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenants []dynamicGoalTenant, witness ...*dynamicDocumentWitness) (*d.SharedModelService, *witnessGoalSecrets, func(), func()) {
@@ -145,8 +146,15 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 				if len(witness) == 1 && witness[0].changed.Load() {
 					body += "\nVendor card changed.\n"
 				}
-				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+tenant.model+"-2026-01-01`")
-				body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1) + "\n## Supported features\n\n- structured_outputs\n"
+				snapshot := tenant.model + "-2026-01-01"
+				if len(witness) == 1 && witness[0].movedSnapshot.Load() {
+					snapshot = tenant.model + "-2026-03-01"
+				}
+				body = strings.ReplaceAll(body, "- Default snapshot: `"+tenant.model+"`", "- Default snapshot: `"+snapshot+"`")
+				if len(witness) != 1 || !witness[0].protocolOnly.Load() {
+					body = strings.Replace(body, "- Output modalities: text\n", "- Output modalities: text\n- 400,000 context window\n- Maximum input tokens: 272,000\n- 128,000 max output tokens\n", 1)
+				}
+				body += "\n## Supported features\n\n- structured_outputs\n"
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/markdown"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
 		}
@@ -220,7 +228,17 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 			require.NoError(t, json.Unmarshal([]byte(request(200, x.org, "POST", path+"/text-test", key, map[string]any{"expectedMemberId": x.member, "ability": ability, "model": x.model, "credentialRevision": "1", "modelVersion": offer.ModelVersion, "offerId": offer.Offer.ID, "quoteToken": offer.Offer.QuoteToken})), &v))
 			require.Equal(t, expected, v.Result.Status)
 		}
-		qualify(ai.CommerceActionTestAbility, "verified")
+		protocolOnly := len(witness) == 1 && witness[0].protocolOnly.Load()
+		if protocolOnly {
+			require.Equal(t, ai.CommerceActionTestAbilityV2, x.protocolAbility)
+			qualify(x.protocolAbility, "verified")
+			witness[0].protocolOnly.Store(false)
+			platform.TextTests, err = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
+			require.NoError(t, err)
+			shared.RefreshCommerceDocuments(t.Context(), x.model, func(context.Context) bool { return true })
+		} else {
+			qualify(ai.CommerceActionTestAbility, "verified")
+		}
 		view := pr("GET", purposePath+"/options/"+purpose, x.org, "", "")
 		require.Equal(t, 200, view.Code, view.Body.String())
 		var options struct{ View d.ModelPurposeView }
@@ -244,7 +262,7 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 		}{d.ModelPurposeInput{ExpectedRevision: options.View.Revision, Purpose: purpose, Reference: &o.Reference, Quote: o.Quote}, "member-a"})
 		saved := pr("POST", purposePath+"/select", x.org, uuid.NewString(), string(body))
 		require.Equal(t, 200, saved.Code, saved.Body.String())
-		if x.protocolAbility == ai.CommerceActionTestAbilityV2 {
+		if x.protocolAbility == ai.CommerceActionTestAbilityV2 && !protocolOnly {
 			old, revision, e := service.ReadModelPurpose(t.Context(), x.org, ai.OperationCommerceGoalDecision, "")
 			require.NoError(t, e)
 			require.True(t, old.Ready)

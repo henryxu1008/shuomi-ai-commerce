@@ -306,6 +306,20 @@ func (s *SharedModelService) forPurpose(ctx context.Context, org string, op ai.O
 	return q, nil
 }
 
+// CommerceProtocolReceiptRevision identifies a route whose original test
+// recorded the protocol alone. A reply lookup may reproduce this identity
+// without a warm model card. It grants neither selection nor execution.
+func CommerceProtocolReceiptRevision(org string, ref ModelBindingReference, proof string) (string, error) {
+	if !credential.ValidID(org) || org == credential.PlatformOwner || CommerceActionConnection(ref) == "" || !ai.IsScopedCommandID("ability-", proof) {
+		return "", ErrNeedsConfiguration
+	}
+	return sharedDigest(struct {
+		Org, Purpose string
+		Ref          ModelBindingReference
+		ReceiptProof string
+	}{org, string(ai.OperationCommerceGoalDecision), ref, proof})
+}
+
 func purposeQuote(q ModelQualification, p string) (string, error) {
 	if !q.Ready {
 		return "", ErrNeedsConfiguration
@@ -314,11 +328,15 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 		if p != string(ai.OperationCommerceGoalDecision) || !q.CommerceConfiguration.Valid(time.Now()) {
 			return "", ErrNeedsConfiguration
 		}
+		evidence := *q.CommerceConfiguration
+		if evidence.OriginWithoutCapacity {
+			return CommerceProtocolReceiptRevision(q.OrganizationID, q.Reference, evidence.ReceiptProof)
+		}
 		return sharedDigest(struct {
 			Org, Purpose string
 			Ref          ModelBindingReference
 			Evidence     CommerceActionConfiguration
-		}{q.OrganizationID, p, q.Reference, *q.CommerceConfiguration})
+		}{q.OrganizationID, p, q.Reference, evidence})
 	}
 	op := string(choiceOperation(p))
 	return sharedDigest(struct {

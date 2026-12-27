@@ -59,8 +59,13 @@ func (g retainedRouteAdmissionGap) Admit(ctx context.Context, scope aiworkbench.
 // statements in this disposable PostgreSQL fixture are synthetic.
 func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 	startIsolatedChatPostgres(t)
-	for _, version := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2} {
-		t.Run(version, func(t *testing.T) {
+	for _, scenario := range []string{ai.CommerceDecisionSchema, ai.CommerceDecisionSchemaV2, "v2-no-original-capacity"} {
+		t.Run(scenario, func(t *testing.T) {
+			version := scenario
+			protocolOnly := scenario == "v2-no-original-capacity"
+			if protocolOnly {
+				version = ai.CommerceDecisionSchemaV2
+			}
 			var oldCalls, counts, creates atomic.Int32
 			var multi, localTool, unknown atomic.Bool
 			var frozen map[string]json.RawMessage
@@ -137,6 +142,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						tenant.withTextTests = true
 					}
 					docs := new(dynamicDocumentWitness)
+					docs.protocolOnly.Store(protocolOnly)
 					tenants := []dynamicGoalTenant{tenant}
 					qualified, keys, resetDocuments, _ := dynamicGoalConfiguredModels(t, f, tenants, docs)
 					tenant = tenants[0]
@@ -365,7 +371,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 							}
 						}
 					}
-					checkReuse := func(expected bool) {
+					checkReuse := func(expected, documentsPending bool) {
 						t.Helper()
 						if !tenant.withTextTests {
 							return
@@ -380,20 +386,60 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						models := view.TextProviders[tenant.connection].Models
 						require.Len(t, models, 1)
 						require.Equal(t, tenant.model, models[0].Model)
-						require.True(t, models[0].CommerceActionCurrent)
+						require.True(t, models[0].CommerceActionCurrent, "the strict v2 test survives a cold or expired document cache")
+						require.Equal(t, documentsPending, models[0].CommerceDocumentsPending)
 						require.Equal(t, expected, models[0].TextReplyReused, "only a real Chat answer is reusable")
 						require.Equal(t, expected, models[0].Ready)
-						if expected {
+						if expected && !documentsPending {
 							quote := client(200, tenant.org, "GET", "/"+tenant.connection+"/text-test?model="+tenant.model+"&offerKey="+uuid.NewString(), "", nil)
 							require.Contains(t, quote, "already-verified", quote)
 							require.NotContains(t, quote, "quoteToken")
 						}
 						require.Equal(t, before, keys.reads.Load())
 					}
-					checkReuse(false)
+					checkReuse(false, false)
 					answer, _, _ := send("Retained business question")
 					checkAnswer(answer.UserMessageID, true)
-					checkReuse(true)
+					checkReuse(true, false)
+					if tenant.withTextTests {
+						// Simulate the next day for the saved proof and public document gate.
+						// Never touch the original message, test receipt, or invocation ledger.
+						qualified, original, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						require.NoError(t, err)
+						require.Equal(t, protocolOnly, qualified.CommerceConfiguration.OriginWithoutCapacity)
+						tomorrow := time.Now().Add(ai.CommerceModelCapacityLifetime + time.Minute)
+						clock := func() time.Time { return tomorrow }
+						oldCatalog.Now, oldCatalog.Platform.Catalog.Now = clock, clock
+						checkReuse(true, true)
+						saved, current, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						if protocolOnly {
+							require.ErrorIs(t, err, d.ErrNeedsConfiguration)
+							require.Nil(t, saved.CommerceConfiguration)
+							require.Equal(t, "MODEL_CAPACITY_MISSING", saved.Reason)
+							require.Empty(t, current)
+						} else {
+							require.NoError(t, err)
+							require.Equal(t, original, current)
+							require.False(t, saved.CommerceConfiguration.Capacity.CurrentAt(tomorrow))
+						}
+						_, _, err = service.CommerceDecisionRoute(ctx, tenant.org)
+						require.ErrorIs(t, err, d.ErrCommerceDocumentsRefresh)
+						oldCatalog.Now, oldCatalog.Platform.Catalog.Now = nil, nil
+						resetDocuments()
+						beforeKeys, beforeDocs := keys.reads.Load(), docs.reads.Load()
+						checkReuse(true, true)
+						require.True(t, read("").NeedsModelRefresh)
+						require.Equal(t, beforeDocs, docs.reads.Load(), "opening configuration or Chat never refreshes public data")
+						require.NotNil(t, read("?prepare=send").Offer)
+						_, restored, err := service.ReadModelPurpose(ctx, tenant.org, ai.OperationCommerceGoalDecision, "")
+						require.NoError(t, err)
+						require.Equal(t, original, restored)
+						_, route, err := service.CommerceDecisionRoute(ctx, tenant.org)
+						require.NoError(t, err)
+						require.Equal(t, original, route)
+						require.Equal(t, beforeKeys, keys.reads.Load())
+						checkReuse(true, false)
+					}
 					require.EqualValues(t, 1, counts.Load())
 					require.EqualValues(t, 1, creates.Load())
 					require.EqualValues(t, 1, oldCalls.Load())
@@ -404,6 +450,9 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 					require.EqualValues(t, 1, view.Messages[2].Usage.ModelCalls)
 					require.Equal(t, ai.ModelUsageOnly, view.Messages[2].Usage.BillingMode)
 					require.Equal(t, "0", view.Messages[2].Usage.SettledMicropoints)
+					if protocolOnly {
+						return
+					}
 					if version == ai.CommerceDecisionSchemaV2 {
 						multi.Store(true)
 						var before, after int64
@@ -411,7 +460,7 @@ func TestRetainedFullCommerceGoalOnOriginalChat(t *testing.T) {
 						require.NoError(t, ownItems.Count(&before).Error)
 						ack, _, _ := send("Fixture own desk tray; Black M SKU BM USD 10 stock 0; White M SKU WM EUR 12 stock 3")
 						checkAnswer(ack.UserMessageID, false)
-						checkReuse(true) // A newer business draft cannot erase the completed Chat answer.
+						checkReuse(true, false) // A newer business draft cannot erase the completed Chat answer.
 						path := base + "/own-product-intakes/" + ack.AssistantMessageID
 						var card ownIntakeView
 						require.NoError(t, json.Unmarshal(must("GET", path, "", ""), &card))

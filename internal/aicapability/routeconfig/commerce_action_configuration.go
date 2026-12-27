@@ -13,6 +13,7 @@ import (
 // ModelProfile or old operator-attested TextCapacityEvidence. An actual task
 // must still authorize data and bind/calculate the full counted request.
 type CommerceActionConfiguration struct {
+	OriginWithoutCapacity                                  bool   `json:",omitempty"`
 	SchemaVersion                                          string `json:",omitempty"`
 	Capacity                                               ai.CommerceModelCapacity
 	ReceiptProof                                           string
@@ -23,9 +24,11 @@ type CommerceActionConfiguration struct {
 	PriceMaxInput, InputMicros, OutputMicros, CachedMicros int64
 }
 
+// Valid checks the recorded test, not the freshness of execution documents.
+// Keep its original observation intact so purpose and historical digests agree.
 func (e CommerceActionConfiguration) Valid(at time.Time) bool {
 	_, protocolOK := ai.CommerceProtocolForSchema(ai.CommerceEvidenceSchema(e.SchemaVersion))
-	return protocolOK && e.Capacity.CurrentAt(at) && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
+	return protocolOK && e.Capacity.Valid() && e.Capacity.ObservedAt <= at.Unix() && ValidFact(e.ReceiptProof, 128) && ValidFact(e.CredentialReference, 128) && credential.IsRegisteredConnection(e.ConnectionID) &&
 		e.CredentialRevision > 0 && e.RegistrationRevision > 0 && ai.ValidRegisteredPlatformTextModel(e.Model) && ValidFact(e.ModelVersion, 79) &&
 		(e.Model == e.Capacity.PublicModel || e.Model == e.Capacity.Snapshot) && e.PriceMaxInput >= ai.CommerceActionTestInput && e.PriceMaxInput <= 1_000_000_000 && e.InputMicros > 0 && e.OutputMicros > 0 && e.CachedMicros >= 0 && e.CachedMicros <= e.InputMicros
 }
