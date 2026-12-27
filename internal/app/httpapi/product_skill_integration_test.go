@@ -131,6 +131,9 @@ func testSkillContentFlow(t *testing.T, f *acquisitionHTTPFixture, server *httpt
 	skillHTTP(t, server, "GET", fmt.Sprintf("/api/v1/workbench/skills/personal/%s/versions/1", personal.ID), "reviewer", "", "", "", nil, 404)
 	request := map[string]any{"expectedModeRevision": modeRevision, "targetPlatform": "product", "contentSelection": map[string]any{"targetLanguage": "en-US", "title": true, "description": false, "sellingPoints": false, "seoKeywords": false}, "skillSelection": map[string]any{"skillId": ref.ID, "version": ref.Version, "digest": ref.Digest}}
 	path := productAcquisitionBase + "/" + operationID + "/content-agent/runs"
+	business, err := json.Marshal(request)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal([]byte(previewAgentStart(t, server, path, string(business))), &request))
 	skillHTTP(t, server, "POST", path, "admin", "B", uuid.NewString(), "", request, 403)
 	require.Zero(t, calls.Load(), "default personal denial must occur before any model dispatch")
 	_, e := cfg.SetSkillAdmission(context.Background(), agentconfig.SkillAdmissionCommand{Scope: agent.Scope{OrganizationID: "B", ActorID: "admin"}, Key: uuid.NewString(), AllowPersonal: true}, func(context.Context) error { return nil })

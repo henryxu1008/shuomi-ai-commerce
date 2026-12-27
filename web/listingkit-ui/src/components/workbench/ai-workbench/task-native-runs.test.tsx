@@ -50,6 +50,36 @@ it.each([
  expect(f.request).toHaveBeenCalledTimes(2);
  expect(f.request.mock.calls.every(c=>!c[3]?.method||c[3].method==="GET")).toBe(true);
 });
+it("hides unrelated run and catalog cursors for stopped projects without losing them",async()=>{
+ const cursor="550e8400-e29b-41d4-a716-446655440088";
+ f.context={...f.context,aiWorkbenchAvailable:true,projectExecutionAvailable:true,permissions:[...f.context.permissions as string[],"workbench.project.read"]};
+ f.tasks.mockResolvedValue({tasks:[],next:""});
+ f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?
+  {items:[imageSource],nextCursor:cursor}:{items:[],nextCursor:cursor}));
+ render(tree());await screen.findByRole("button",{name:"加载更多商品图片"});
+ fireEvent.click(screen.getByRole("button",{name:"已停止"}));
+ expect(screen.queryAllByRole("button",{name:/加载更多(商品图片|任务来源)/})).toHaveLength(0);
+ expect(screen.queryByText(/还可继续查找/)).toBeNull();
+ expect(await screen.findByText("当前筛选无任务")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"已停止"}));
+ expect(await screen.findByRole("button",{name:"加载更多商品图片"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"加载更多任务来源"})).toBeEnabled();
+ expect(f.request).toHaveBeenCalledTimes(2);
+});
+it("names unloaded run pages and agent sources when local search has no result",async()=>{
+ const cursor="550e8400-e29b-41d4-a716-446655440088";
+ f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?
+  {items:[imageSource],nextCursor:cursor}:path.includes("cursor=")?{items:[image],nextCursor:""}:{items:[],nextCursor:cursor}));
+ render(tree());
+ const button=await screen.findByRole("button",{name:"加载更多商品图片"});
+ fireEvent.change(screen.getByRole("searchbox",{name:"搜索已加载记录"}),{target:{value:"商品图片"}});
+ expect(await screen.findByText(/还可继续查找.*商品图片.*更多任务来源/)).toBeVisible();
+ expect(f.request).toHaveBeenCalledTimes(2);
+ fireEvent.click(button);
+ expect(await screen.findByRole("button",{name:/商品图片.*查看运行记录/})).toBeVisible();
+ expect(f.request).toHaveBeenCalledTimes(3);
+ expect(f.summary).not.toHaveBeenCalled();
+});
 it("counts unreadable image and POD runs per source across pages without claiming the result is empty",async()=>{
  const cursor="550e8400-e29b-41d4-a716-446655440099";
  f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?{items:[imageSource,podSource],nextCursor:""}:
@@ -117,6 +147,7 @@ it("keeps successful sources visible when another source fails",async()=>{
  render(tree());
  expect(await screen.findByRole("button",{name:/商品内容与本地化.*我的水杯/})).toBeVisible();
  expect(await screen.findByText(/商品图片：/)).toBeVisible();
+ fireEvent.click(screen.getByText("任务统计和说明"));
  expect(await screen.findAllByText("暂不可用")).toHaveLength(5);
 });
 it("never requests runs denied by the authoritative catalog",async()=>{
@@ -157,6 +188,7 @@ it("does not label generated text as an unresolved review or an applied product"
  f.request.mockImplementation((scope,path:string,schema,init)=>path.startsWith("product.content")?Promise.resolve(schema.parse({items:[{...content,phase:"human_review_required"}],nextCursor:""})):original(scope,path,schema,init));
  render(tree());expect(await screen.findByRole("button",{name:/商品内容与本地化.*建议已生成/})).toBeVisible();
  expect(screen.queryByRole("button",{name:/商品内容与本地化.*待确认/})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByText("任务统计和说明"));
  expect(await screen.findAllByText("暂不可用")).toHaveLength(5);
 });
 it("does not attempt discovery without the existing use permission",async()=>{

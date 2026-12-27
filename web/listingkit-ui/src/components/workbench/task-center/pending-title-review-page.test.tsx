@@ -34,6 +34,25 @@ it.each(["read_only",undefined] as const)("keeps title execution suggestions rea
  expect(screen.queryByRole("button",{name:"编辑标题"})).not.toBeInTheDocument();expect(calls.decide).not.toHaveBeenCalled();
  expect(()=>parseProductTitleProposal(frozen)).not.toThrow();
 });
+it.each(["owner","foreign","no-manage","unavailable","pending","unknown"])("offers the precise title report link only on a stable personal review (%s)",async scenario=>{
+ const data={...proposal(),owner:scenario==="foreign"?"someone-else":"owner"};
+ calls.get.mockResolvedValue(data);
+ calls.context.permissions=["listingkit.admin.read","listingkit.admin.write","workbench.report.read",...(scenario==="no-manage"?[]:["workbench.report.manage"])];
+ const waiting=deferred<ProductTitleProposal>();
+ if(scenario==="pending")calls.decide.mockReturnValue(waiting.promise);
+ if(scenario==="unknown")calls.decide.mockRejectedValue(failure("OUTCOME_UNKNOWN","unknown",503));
+ render(<QueryClientProvider client={client}><PendingTitleReviewPageContent available titleReportAvailable={scenario!=="unavailable"} initialProposalId={data.proposal_id}/></QueryClientProvider>);
+ await screen.findByText("Original title");
+ if(scenario==="pending"||scenario==="unknown"){
+  await userEvent.click(screen.getByRole("button",{name:"接受提案"}));
+  if(scenario==="pending")await screen.findByText(/正在提交/);
+  else await screen.findByRole("button",{name:"核实本次操作"});
+ }
+ const link=screen.queryByRole("link",{name:"保存为报告"});
+ if(scenario==="owner")expect(link).toHaveAttribute("href","/workbench/ai/reports?sourceKind=TITLE_REVIEW&sourceId="+data.proposal_id+"&version=1%3Apending");
+ else expect(link).toBeNull();
+ expect(calls.apply).not.toHaveBeenCalled();
+});
 it("rereads access after an action denial while preserving an authorized suggestion",async()=>{
  calls.decide.mockRejectedValue(failure("permission_denied","rejected",403));await open();await userEvent.click(screen.getByRole("button",{name:"接受提案"}));
  expect(await screen.findByText("当前身份没有标题审核权限")).toBeVisible();expect(screen.getByText("Original title")).toBeVisible();
@@ -281,12 +300,12 @@ it("a rejected proposal leaves the actionable list but keeps its authorized term
 
 it("pagination forwards the opaque cursor and clears details; refresh resets to the first page", async () => {
   calls.list.mockResolvedValue({ ...collection(), next_cursor: "opaque-cursor" }); await open();
-  await userEvent.click(screen.getByRole("button", { name: "下一页" }));
-  await screen.findByText("第 2 页");
+  await userEvent.click(screen.getByRole("button", { name: "下一页提案" }));
+  await screen.findByText("提案第 2 页");
   expect(calls.list.mock.calls.at(-1)![0].cursor).toBe("opaque-cursor");
   expect(screen.queryByText("Original title")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /刷新/ }));
-  await screen.findByText("第 1 页");
+  await screen.findByText("提案第 1 页");
   expect(calls.list.mock.calls.at(-1)![0].cursor).toBeUndefined();
 });
 

@@ -2646,18 +2646,22 @@ it("sends the authorized short description trial only after explicitly choosing 
 
 it.each([true,false])("retains optional execution details without interrupting content confirmation (owned=%s)",async usageOnly=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";fixture.context.aiWorkbenchTitleReadiness="UNAVAILABLE";
- const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,usageOnly,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60,...(!usageOnly&&{estimatedMicropoints:"1200000",maximumMicropoints:"2000000"})};
+ const proposal={id:operationId,digest:"a".repeat(64),sourceSequence:1,kind:"product.content.localize",goalSummary:"整理描述与卖点",taskSelection:{subject:{kind:"own_product",id:operationId,catalogVersion:"3",publicationId:"effective-publication"},capability:"product.content.localize",parameters:{targetLanguage:"en-US",description:true,sellingPoints:true}},detailsAvailable:true,titleProfileReady:false,executionProfileReady:true,executionAuthorized:true,humanReviewRequired:true,providerId:"provider",modelId:"execution-B",usageOnly,maximumTokens:6000,maximumCostMicros:1000,currency:"CNY",maximumSteps:8,maximumModelCalls:3,maximumRuntimeSeconds:60,...(!usageOnly&&{estimatedMicropoints:"1200000",maximumMicropoints:"2000000"})};
  fixture.request.mockImplementation(async({route})=>{if(route==="conversation-read")return {conversation,messages:[{ID:operationId,Sequence:1,Author:"USER",Content:"需求",CreatedAt:conversation.CreatedAt}],proposals:[proposal],before:""};throw new AIWorkbenchError("OUTCOME_UNKNOWN")});
  render(tree());expect(await screen.findByRole("button",{name:"确认并创建任务"})).toBeEnabled();
  expect(screen.queryByRole("link",{name:"设为定时任务"})).toBeNull();expect(fixture.request.mock.calls.some(([input])=>input.route==="schedule-availability")).toBe(false);
  expect(screen.getByText("en-US · 描述、卖点")).toBeVisible();
  expect(screen.queryByText("卖点条数")).not.toBeInTheDocument();
  expect(screen.getByText("模型规划不会直接修改商品。")).toBeVisible();
- const historicalDetail=usageOnly?screen.getByText(/企业自有，不消耗硕米 AI 点数/):screen.getByText("2 AI 点");
- expect(historicalDetail).not.toBeVisible();
- fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).toBeVisible();
- expect(screen.getByRole("button",{name:"确认并创建任务"})).toBeEnabled();
- fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).not.toBeVisible();
+ expect(screen.getByText(/execution-B/)).toBeVisible();
+ expect(screen.getByText(usageOnly?/企业自有账号.*直接向服务商付费/:/平台模型.*当前企业.*AI 点数/)).toBeVisible();
+ if(!usageOnly){
+   const historicalDetail=screen.getByText("2 AI 点");
+   expect(historicalDetail).not.toBeVisible();
+   fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).toBeVisible();
+   expect(screen.getByRole("button",{name:"确认并创建任务"})).toBeEnabled();
+   fireEvent.click(screen.getByText("查看执行详情"));expect(historicalDetail).not.toBeVisible();
+ }
  expect(fixture.request.mock.calls.filter(([r])=>r.method==="POST")).toHaveLength(0);
  expect(screen.queryByText(/6000 tokens|1000 μCNY|3 次模型调用/)).not.toBeInTheDocument();
  fixture.context.aiWorkbenchExecutionReadiness="NEEDS_CONFIGURATION";
