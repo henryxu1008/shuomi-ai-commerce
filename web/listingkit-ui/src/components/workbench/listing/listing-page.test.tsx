@@ -241,6 +241,24 @@ it.each(["selected","linked"])("keeps a %s store outside the current directory p
  await waitFor(()=>expect(state.write).toHaveBeenCalledOnce());
  expect(state.write.mock.calls[0][0].command.storeId).toBe(store);
 });
+it.each(["directory","target"])("retries the failed %s read on refresh without changing the linked target",async failure=>{
+ const target={id:store,name:"恢复目标",platform:"shein",recordStatus:"active"};
+ const page={items:failure==="directory"?[target]:[],pagination:{page:1,pageSize:100,total:101}};
+ state.stores.mockResolvedValue(page);
+ if(failure==="directory")state.stores.mockRejectedValueOnce(new Error("unavailable"));
+ else state.storeById.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValue(target);
+ render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
+ await screen.findByText(/无法核对目标店铺/);
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeDisabled();
+ await userEvent.click(screen.getByRole("button",{name:"刷新"}));
+ await screen.findByRole("option",{name:/恢复目标/});
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(store);
+ expect(screen.getByRole("button",{name:"预览整批上传"})).toBeEnabled();
+ expect(screen.queryByText(/无法核对目标店铺/)).toBeNull();
+ expect(state.stores).toHaveBeenCalledTimes(2);
+ expect(state.storeById).toHaveBeenCalledTimes(failure==="directory"?0:2);
+ expect(state.write).not.toHaveBeenCalled();
+});
 it("ignores an off-page target read that completes after switching stores",async()=>{
  const next=crypto.randomUUID();
  state.stores.mockResolvedValue({items:[{id:next,name:"新目标",platform:"temu",recordStatus:"active"}],pagination:{page:1,pageSize:100,total:1}});
