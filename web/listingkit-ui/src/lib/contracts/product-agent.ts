@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { executionModelSchema } from "./model-route-pricing";
 import {imageAdviceSchema,adviceHasRecordedStep} from "./image-advice";
 import {executionModeSchema,modeRevisionSchema,modeSnapshotRefSchema,titlePolicyAdoptionSchema,contentPolicyAdoptionSchema} from "./execution-mode";
 import { contentSelectionSchema, sameContentSelection } from "./content-selection";
@@ -16,11 +17,27 @@ const diagnostic = z.strictObject({ Code: text, Field: text, Message: text, Meta
 const change = z.strictObject({ Field: text, Value: text, EvidenceIDs: z.array(text).nullable() });
 export const agentEmptyRequestSchema = z.strictObject({});
 const agentTargetPlatformSchema = z.enum(["shein", "temu", "amazon"]);
-export const agentStartRequestSchema = z.strictObject({ expectedModeRevision:modeRevisionSchema,targetPlatform: agentTargetPlatformSchema, knowledgeSelection:knowledgeSelectionSchema.optional(),templateSelection:templateRefSchema.optional() });
+const modelDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const agentModelPreviewSchema = executionModelSchema.extend({ digest: modelDigest });
+export type AgentModelPreview = z.infer<typeof agentModelPreviewSchema>;
+// Persist the confirmed profile with the command. Previously claimed keys
+// can still be read and replayed against their own frozen configuration.
+export const agentStartRequestSchema = z.strictObject({ expectedModelDigest:modelDigest.optional(),expectedModeRevision:modeRevisionSchema,targetPlatform: agentTargetPlatformSchema, knowledgeSelection:knowledgeSelectionSchema.optional(),templateSelection:templateRefSchema.optional() });
 export const contentAgentStartRequestSchema = agentStartRequestSchema.extend({targetPlatform:z.enum(["product","shein","temu","amazon"]),manualReviewOnly:z.literal(true).optional(),contentSelection:contentSelectionSchema,skillSelection:skillSelectionSchema.optional()}).refine(v=>!v.skillSelection||v.contentSelection.title&&!v.contentSelection.description&&!v.contentSelection.sellingPoints&&!v.contentSelection.seoKeywords);
 const ownSourceSelectionSchema=z.strictObject({catalogVersion:version,publicationId:z.string().min(1).max(128)});
 export type OwnSourceSelection=z.infer<typeof ownSourceSelectionSchema>;
 export const ownContentStartRequestSchema=contentAgentStartRequestSchema.safeExtend({targetPlatform:z.literal("product"),ownSource:ownSourceSelectionSchema});
+export type ProductAgentStart = (z.infer<typeof agentStartRequestSchema> | z.infer<typeof contentAgentStartRequestSchema>) & {ownSource?:OwnSourceSelection};
+
+const titleModelInput = agentStartRequestSchema.pick({targetPlatform:true, expectedModeRevision:true});
+const contentModelInput = titleModelInput.extend({
+  targetPlatform: contentAgentStartRequestSchema.shape.targetPlatform, contentSelection: contentSelectionSchema,
+});
+const ownModelInput = contentModelInput.extend({targetPlatform:z.literal("product"), ownSource: ownSourceSelectionSchema});
+export function agentModelInputSchema(own: boolean, content: boolean) {
+  return own ? ownModelInput : content ? contentModelInput : titleModelInput;
+}
+
 export const ownContentSourceSchema=z.strictObject({itemId:id,productKey:z.string().min(1).max(128),catalogVersion:version,publicationId:z.string().min(1).max(128),originalVersion:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),originalPublicationId:z.string().min(1).max(128),title:z.string().max(20000)});
 export const agentResumeRequestSchema = z.strictObject({ revision: version, feedback: z.string().refine(v => new TextEncoder().encode(v).length <= 8192) });
 export const agentReviewLinkSchema = z.strictObject({ proposalId: id, requestKey: id, operationId: id });
@@ -75,6 +92,12 @@ export function agentPath(path: string[], namespace?: "product-agent" | "content
     if (path.length === 6 || path.length === 7 && isAcquisitionUUID(path[6] ?? "") || path.length === 8 && isAcquisitionUUID(path[6] ?? "") && ["resume", "review"].includes(path[7] ?? ""))
         return path.join("/");
     return null;
+}
+
+export function agentModelPreviewPath(path: string[]) {
+  if (path.at(-1) !== "model-preview" || path.at(-2) !== "runs") return null;
+  const runs = path.slice(0,-1);
+  return agentPath(runs) || ownAgentPath(runs) ? path.join("/") : null;
 }
 
 // Navigation selects an existing operation; it never supplies execution intent

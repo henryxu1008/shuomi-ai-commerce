@@ -4,7 +4,7 @@ import { imageSetTemplateSchema } from "./image-set-configuration";
 import { deliverySourceSchema } from "./image-delivery";
 import { z } from "zod";
 import { galleryResponses, galleryRole, galleryRoles, type GalleryRoute } from "./chat-gallery";
-import {productContentPurpose} from "./model-route-pricing";
+import {executionModelSchema,productContentPurpose} from "./model-route-pricing";
 import { micropoints, positiveMicropoints } from "./ai-points";
 import { projectPlanDraft } from "./project-center";
 import { taskMetrics } from "./cockpit-metrics";
@@ -382,7 +382,7 @@ const schedulePlan=z.object({deleted:z.boolean(),storeName:z.string().optional()
 const validScheduleBudget=(v:{kind?:string;unit:string;perRunUpperBoundMicros:string;totalUpperBoundMicros:string;maxOccurrences:string})=>v.kind==="store.operating-daily-report"?v.unit==="none"&&v.perRunUpperBoundMicros==="0"&&v.totalUpperBoundMicros==="0":v.unit==="ai-micropoint-v1"&&BigInt(v.perRunUpperBoundMicros)>0&&BigInt(v.totalUpperBoundMicros)===BigInt(v.maxOccurrences)*BigInt(v.perRunUpperBoundMicros);
 export type AIScheduledPlan=z.infer<typeof schedulePlan>;
 export type AIScheduleInput=z.infer<typeof aiScheduleInput>;
-const scheduleQuote=z.object({consumedOccurrences:decimal.optional(),storeName:z.string().optional(),confirmation:z.string().regex(/^[a-f0-9]{64}$/),kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string(),rule:aiScheduleRule,...scheduleBudget,nextAt:timestamp,executionMode:z.enum(["default","read_only"]).optional()});
+const scheduleQuote=z.object({modelId:executionModelSchema.shape.modelId.optional(),billingMode:z.literal("platform_points").optional(),consumedOccurrences:decimal.optional(),storeName:z.string().optional(),confirmation:z.string().regex(/^[a-f0-9]{64}$/),kind:z.enum(["product.content.localize","store.operating-daily-report"]).optional(),report:dailyReportSpec.optional(),selection:aiTaskSelection.optional(),goalSummary:z.string(),rule:aiScheduleRule,...scheduleBudget,nextAt:timestamp,executionMode:z.enum(["default","read_only"]).optional()});
 export type AIScheduleQuote=z.infer<typeof scheduleQuote>;
 const scheduledSave=z.object({plan:schedulePlan.refine(validScheduleBudget),planSaved:z.literal(true)});
 
@@ -639,7 +639,7 @@ export const aiResponseSchemas = {
  "schedule-read":z.object({plan:schedulePlan.refine(validScheduleBudget)}),
  "schedule-history":z.object({occurrences:z.array(z.object({id,scheduledAt:timestamp,planRevision:positiveDecimal,state:z.enum(["CLAIMED","DISPATCHED","SKIPPED","BLOCKED","UNKNOWN","RECONCILED"]),reason:z.string().optional(),businessTaskId:id.optional(),reportId:id.optional()})),next:z.string()}),
  "schedule-receipt":scheduleReceipt,
- "schedule-quote":scheduleQuote.refine(v=>validScheduleBudget(v)&&(v.kind==="store.operating-daily-report"?!!v.report&&!v.selection&&!v.executionMode:!!v.selection&&!!v.executionMode)),"schedule-create":scheduledSave,"schedule-edit":scheduledSave,"schedule-pause":scheduledSave,"schedule-resume":scheduledSave,"schedule-close":scheduledSave,"schedule-delete":scheduledSave,
+ "schedule-quote":scheduleQuote.refine(v=>validScheduleBudget(v)&&(v.kind==="store.operating-daily-report"?!!v.report&&!v.selection&&!v.executionMode&&!v.modelId&&!v.billingMode:!!v.selection&&!!v.executionMode&&!!v.modelId&&!!v.billingMode)),"schedule-create":scheduledSave,"schedule-edit":scheduledSave,"schedule-pause":scheduledSave,"schedule-resume":scheduledSave,"schedule-close":scheduledSave,"schedule-delete":scheduledSave,
  "task-cockpit-metrics": taskMetrics,
  "scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),
  "task-scope-options":z.strictObject({options:z.array(scopeOption).max(20),next:z.string(),incomplete:z.boolean()}),

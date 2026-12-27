@@ -115,15 +115,17 @@ func TestCurrentApplicationKnowledgePreclaimCrashRecovery(t *testing.T) {
 	}
 	client := &http.Client{Timeout: 40 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)
-	start := func() reply {
-		r, e := http.NewRequest("POST", origin+path, strings.NewReader(body))
+	send := func(target, input, requestKey string) reply {
+		r, e := http.NewRequest("POST", origin+target, strings.NewReader(input))
 		if e != nil {
 			return reply{err: e}
 		}
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Authorization", "Bearer admin")
 		r.Header.Set("X-Requested-Organization-ID", "B")
-		r.Header.Set("Idempotency-Key", key)
+		if requestKey != "" {
+			r.Header.Set("Idempotency-Key", requestKey)
+		}
 		response, e := client.Do(r)
 		if e != nil {
 			return reply{err: e}
@@ -133,6 +135,14 @@ func TestCurrentApplicationKnowledgePreclaimCrashRecovery(t *testing.T) {
 		return reply{response.StatusCode, raw, e}
 	}
 	crashed := startKnowledgeApplicationBinary(t, binary, manifest, origin)
+	preview := send(path+"/model-preview", `{"expectedModeRevision":"0","targetPlatform":"shein"}`, "")
+	require.NoError(t, preview.err)
+	require.Equal(t, 200, preview.code, string(preview.raw))
+	var confirmedModel productModelPreview
+	require.NoError(t, json.Unmarshal(preview.raw, &confirmedModel))
+	require.Len(t, confirmedModel.Digest, 64)
+	body = strings.TrimSuffix(body, "}") + `,"expectedModelDigest":"` + confirmedModel.Digest + `"}`
+	start := func() reply { return send(path, body, key) }
 	first := make(chan reply, 1)
 	go func() { first <- start() }()
 	var ref knowledge.ContextSnapshotRef

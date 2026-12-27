@@ -2,6 +2,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
+import type {AgentModelPreview} from "@/lib/contracts/product-agent";
+import {ExecutionModelSummary} from "../agents/execution-model-summary";
 import type {AgentTemplate} from "@/lib/contracts/agent-configuration";
 import { baseSchema, basesSchema, sourcesSchema, knowledgeRequest, KnowledgeError, type KnowledgeSource, type KnowledgeScope } from "@/lib/api/knowledge";
 import styles from "../task-center/title-review.module.css";
@@ -11,7 +13,7 @@ import { contentSelectionLabel, type ContentSelection } from "@/lib/contracts/co
 import {SkillPicker} from "../skills/skill-picker";
 import type {SkillSelection} from "@/lib/contracts/skill";
 
-export function TitleAgentConfirmation({scope,organization,platform,template,knowledgeAvailable,knowledgeReadable=true,executionMode,contentSelection,initialSkill,lockSkill,onConfirm,onCancel}:{scope:KnowledgeScope;organization:string;platform:string;template?:AgentTemplate;knowledgeAvailable:boolean;knowledgeReadable?:boolean;executionMode?:ExecutionModeView;contentSelection?:ContentSelection;initialSkill?:SkillSelection;lockSkill?:boolean;onConfirm:(baseId?:string,method?:SkillSelection)=>void;onCancel:()=>void}) {
+export function TitleAgentConfirmation({modelPreview,onRetryModel,scope,organization,platform,template,knowledgeAvailable,knowledgeReadable=true,executionMode,contentSelection,initialSkill,lockSkill,onConfirm,onCancel}:{modelPreview:AgentModelPreview|null|undefined;onRetryModel:()=>void;scope:KnowledgeScope;organization:string;platform:string;template?:AgentTemplate;knowledgeAvailable:boolean;knowledgeReadable?:boolean;executionMode?:ExecutionModeView;contentSelection?:ContentSelection;initialSkill?:SkillSelection;lockSkill?:boolean;onConfirm:(baseId?:string,method?:SkillSelection)=>void;onCancel:()=>void}) {
  const dialog=useRef<HTMLDialogElement>(null),cancelButton=useRef<HTMLButtonElement>(null),request=useRef<AbortController|null>(null);
  const id=useId();
  const [method,setMethod]=useState<SkillSelection|undefined>(initialSkill),[methodReady,setMethodReady]=useState(!initialSkill);
@@ -55,7 +57,12 @@ export function TitleAgentConfirmation({scope,organization,platform,template,kno
   <h2 id={`${id}-title`}>{contentSelection ? "确认内容完善与本地化" : "确认标题优化"}</h2><p>当前企业 · {organization}</p>
   {contentSelection && <p>{contentSelectionLabel(contentSelection)}</p>}
   <p id={`${id}-description`}>{!executionMode?"尚未读取当前权限模式，暂不能执行。":`${executionModeLabels[executionMode.mode]} · 配置版本 ${executionMode.revision}。${executionMode.mode==="full_access"?(contentSelection?"完整合法的原内容建议可按策略直接采用，未经逐项人工审阅。":"合格标题可按策略直接采用，未经逐项人工审阅。"):executionMode.mode==="auto_approve"?(contentSelection?"仅标题建议可按程序校验自动采用；含描述、卖点或SEO字段时整组保留人工审核。":"通过确定性规则的标题可自动采用，无法判断的内容需要人工确认。"):executionMode.mode==="read_only"?"仅保存建议和诊断，不修改商品。":"建议由本人审核后采用。"}`}商品事实以当前已保存版本为准。</p>
-  <p>素材查询平台：{platform}。开始前会核对企业权限与模型配置。</p>
+  <p>素材查询平台 · {platform}</p>
+  {executionMode && (modelPreview ? <ExecutionModelSummary model={modelPreview}/> : modelPreview === null
+    ? <div role="alert">无法读取生成模型和费用归属，本次未发送。请核对配置或稍后再试。
+        <Button variant="outline" onClick={onRetryModel}>重新读取模型</Button>
+      </div>
+    : <p role="status">正在读取生成模型和费用归属…</p>)}
   <p>{template?`采用模板：${template.name} · v${template.version}。最终平台和知识以本页确认为准。`:"本次不使用模板。"}</p>
   {readable||defaultKnowledge||useKnowledge?<label className="mt-4 flex items-center gap-2"><input type="checkbox" checked={useKnowledge} onChange={event=>{setUseKnowledge(event.target.checked);setBaseId("");setSources([]);setFailure("");if(event.target.checked){if(readable)void load();else setFailure("当前企业知识不可用，请明确取消使用知识。")}else{request.current?.abort();setLoading(false)}}}/>使用企业知识（可选）</label>:<p>{knowledgeAvailable?"当前身份无权读取企业知识；本次可不使用知识。":"当前环境未开放企业知识；本次仅使用商品证据。"}</p>}
   {useKnowledge&&!readable&&<p role="alert">当前无法读取企业知识，请恢复权限后重试或明确取消使用知识。</p>}
@@ -69,7 +76,7 @@ export function TitleAgentConfirmation({scope,organization,platform,template,kno
    <p>确认后服务端冻结实际采用的版本；若完整内容超限，将明确拒绝，不会截断或切换知识。</p>
   </div>}
   {titleOnly?<SkillPicker locked={lockSkill} scope={scope} initialSelection={initialSkill} onChange={(v,ready)=>{setMethod(v);setMethodReady(ready)}}/>:contentSelection?<p>技能首版用于仅标题操作；包含其他字段时本次不使用技能。</p>:null}
-  <div className={styles.actions}><Button ref={cancelButton} variant="outline" onClick={onCancel}>取消</Button><Button disabled={!executionMode||useKnowledge&&!ready||!methodReady} onClick={()=>method?onConfirm(useKnowledge?baseId:undefined,method):onConfirm(useKnowledge?baseId:undefined)}>确认生成</Button></div>
+  <div className={styles.actions}><Button ref={cancelButton} variant="outline" onClick={onCancel}>取消</Button><Button disabled={!modelPreview||!executionMode||useKnowledge&&!ready||!methodReady} onClick={()=>method?onConfirm(useKnowledge?baseId:undefined,method):onConfirm(useKnowledge?baseId:undefined)}>确认生成</Button></div>
  </dialog>;
 }
 

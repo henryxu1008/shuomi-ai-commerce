@@ -74,7 +74,7 @@ func selectProductTitleHTTP(t *testing.T, service *d.SharedModelService, org str
 		require.Len(t, out.View.Rows, 1)
 		require.Equal(t, purpose, out.View.Rows[0].Purpose)
 		if purpose == d.ProductTitlePurpose {
-			require.True(t, out.View.Rows[0].SeparateTitleSettings)
+			require.NotNil(t, out.View.Rows[0].SeparateTitleSettings)
 			require.Nil(t, out.View.Rows[0].Current)
 		}
 		for _, opt := range out.View.Options {
@@ -302,7 +302,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 		require.Len(t, view.Rows, 1)
 		row := view.Rows[0]
 		require.Equal(t, specified, row.Specified)
-		require.False(t, row.SeparateTitleSettings)
+		require.Nil(t, row.SeparateTitleSettings)
 		require.NotNil(t, row.Default)
 		require.Equal(t, owned.Reference(), row.Default.Reference)
 		require.NotNil(t, row.Current)

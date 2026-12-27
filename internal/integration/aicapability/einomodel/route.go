@@ -125,6 +125,18 @@ func (r *OrganizationRouteResolver) ProductTitleProfile(ctx context.Context, org
 	return route.Profile, err
 }
 
+// ProductContentProfile checks the actual field's policy with metadata only.
+// A configuration key or a missing selection cannot choose a model.
+func (r *OrganizationRouteResolver) ProductContentProfile(ctx context.Context, org, purpose string) (aicapability.ModelProfile, error) {
+	if aicapability.PurposeOperation(purpose) != aicapability.OperationProductContentDecision {
+		return aicapability.ModelProfile{}, ErrNotDispatched
+	}
+	route, _, err := r.resolve(ctx, aicapability.TextInputIdentity{
+		OrganizationID: org, Operation: aicapability.OperationProductContentDecision, ModelPurpose: purpose,
+	}, true)
+	return route.Profile, err
+}
+
 func EndpointIdentityDigest(endpoint string) string { return endpointDigest(endpoint) }
 
 func NewOrganizationRouteResolver(credentials credential.SecretReader, policies map[RouteKey]RoutePolicy) (*OrganizationRouteResolver, error) {
