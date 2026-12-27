@@ -185,6 +185,7 @@ func (a ownedTextAccount) modelTarget(model string) (textTestTarget, error) {
 type OwnedTextModel struct {
 	d.EnterpriseBailianModelDraft
 	Ready                    bool     `json:"ready"`
+	TextReplyReused          bool     `json:"textReplyReused,omitempty"`
 	Abilities                []string `json:"abilities,omitempty"`
 	CommerceActionVerified   bool     `json:"commerceActionVerified,omitempty"`
 	CommerceActionCurrent    bool     `json:"commerceActionCurrent,omitempty"`
@@ -226,6 +227,7 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 		models := make([]categoryModel, 0, len(a.drafts.Models))
 		for _, m := range a.drafts.Models {
 			model := OwnedTextModel{EnterpriseBailianModelDraft: m}
+			var known *d.ModelQualification
 			if commerce {
 				q, err := s.commerceActionConfiguration(ctx, a, m)
 				if err != nil {
@@ -233,6 +235,7 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 				}
 				// An eligible strict test is not normal-chat readiness or a
 				// certified capacity. No existing media/ordinary test is opened.
+				known = &q
 				model.CommerceActionVerified = q.BoundEvidenceVersion != ""
 				model.CommerceCapacityVerified = q.Ready && q.CommerceConfiguration != nil
 				model.CommerceActionCurrent = model.CommerceCapacityVerified && q.CommerceConfiguration.SchemaVersion == ai.CommerceDecisionSchemaV2
@@ -242,12 +245,13 @@ func (s *PlatformChannels) OwnedTextProviders(ctx context.Context, org string, r
 			}
 			if legacy {
 				target := a.target(m)
-				_, err := s.TextTests.ownedProof(ctx, target)
+				proof, err := s.ownedTextEvidence(ctx, target, known)
 				if err != nil && !errors.Is(err, d.ErrNotFound) {
 					return nil, err
 				}
 				models = append(models, categoryModel{target: target, text: err == nil})
 				model.Ready = err == nil
+				model.TextReplyReused = proof.reused
 			}
 			v.Models = append(v.Models, model)
 		}

@@ -27,6 +27,7 @@ func (s *PlatformChannels) ownedTestActor(ctx context.Context, op PlatformOpenAI
 }
 
 type ownedTextProof struct {
+	reused            bool
 	Version, Snapshot string
 	MaxInput          int64
 }
@@ -79,9 +80,14 @@ func (p *TextTests) ownedProof(ctx context.Context, t textTestTarget) (ownedText
 	if !found {
 		return empty, d.ErrNotFound
 	}
+	return p.ordinaryEvidence(t, proof.Snapshot, proof.MaxInput), nil
+}
+
+func (p *TextTests) ordinaryEvidence(t textTestTarget, snapshot string, maxInput int64) ownedTextProof {
+	m := t.meta
 	// Repeating the same verified protocol must not invalidate an active choice.
 	// Changed credentials, model registrations or response snapshots always do.
-	data, _ := json.Marshal([]any{m.Reference, t.source, t.registration, t.model, t.version, p.cfg.Operator.Project, p.cfg.Version, proof.InferenceSHA, proof.Snapshot, proof.MaxInput})
+	data, _ := json.Marshal([]any{m.Reference, t.source, t.registration, t.model, t.version, p.cfg.Operator.Project, p.cfg.Version, ownedInferenceSHA(m), snapshot, maxInput})
 	id := ai.ScopedCommandID("owned-proof-", ai.OwnedTextTestVersion, m.OrganizationID, m.ConnectionID, string(data))
-	return ownedTextProof{Version: id, Snapshot: proof.Snapshot, MaxInput: proof.MaxInput}, nil
+	return ownedTextProof{Version: id, Snapshot: snapshot, MaxInput: maxInput}
 }

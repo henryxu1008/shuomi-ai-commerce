@@ -88,6 +88,34 @@ func TestUsagePurposeRequiresOriginalAnswerOrRecordedRead(t *testing.T) {
 		setUsageResult(t, &r, goalresult.Result{Text: "No matches", Sources: []agent.ObservationInput{{CallID: s.History[1].CallID}}})
 		require.Equal(t, "commerce_goal", UsagePurpose(r, f))
 		require.Equal(t, "commerce_goal", UsagePurpose(r, next))
+		require.False(t, FinalChatReply(r, next))
+	}
+}
+
+func TestFinalChatReplyRequiresSettledLastAnswer(t *testing.T) {
+	r, f := usageExample(t, ai.ModelUsageOnly)
+	require.True(t, FinalChatReply(r, f))
+	first := r.State.History[0]
+	second := first
+	second.Step = 2
+	second.InvocationID = agent.StepCallID(f.AgentRunID, 2)
+	second.CallID = second.InvocationID
+	r.State.History = append(r.State.History, second)
+	r.State.Usage.ModelCalls++
+	r.State.Usage.Steps++
+	r.State.Usage.Tokens *= 2
+	require.Equal(t, "chat_reply", UsagePurpose(r, f), "usage labels alone can describe an earlier step")
+	require.False(t, FinalChatReply(r, f))
+	for _, change := range []func(*agent.State, *ai.InvocationRecord){
+		func(s *agent.State, f *ai.InvocationRecord) { f.Outcome = ai.InvocationFailed },
+		func(s *agent.State, f *ai.InvocationRecord) { f.Outcome = ai.InvocationDispatched },
+		func(s *agent.State, f *ai.InvocationRecord) { s.History[0].ObservedUsage.CostMicros = 1 },
+		func(s *agent.State, f *ai.InvocationRecord) { s.Phase = agent.Stopped },
+		func(s *agent.State, f *ai.InvocationRecord) { s.PendingInvocationID = f.InvocationID },
+	} {
+		r, f := usageExample(t, ai.ModelUsageOnly)
+		change(&r.State, &f)
+		require.False(t, FinalChatReply(r, f))
 	}
 }
 
@@ -111,6 +139,7 @@ func TestUsagePurposeDoesNotInferFromIncompleteEvidence(t *testing.T) {
 		r, f := usageExample(t, ai.ModelUsageOnly)
 		change(&r.State, &f)
 		require.Empty(t, UsagePurpose(r, f))
+		require.False(t, FinalChatReply(r, f))
 	}
 	r, f := usageExample(t, ai.ModelUsageOnly)
 	setUsageResult(t, &r, goalresult.Result{Text: "Unverified", Sources: []agent.ObservationInput{{CallID: "unbound"}}})
@@ -126,6 +155,7 @@ func TestUsagePurposeRecognizesValidatedBusinessPreparation(t *testing.T) {
 	p := &goalresult.Preparation{Operation: commercetool.ToolRef{ID: intake.ChatCreateOperation, Version: intake.ChatCreateVersion}, Args: args}
 	setUsageResult(t, &r, goalresult.Result{Preparation: p})
 	require.Equal(t, "commerce_goal", UsagePurpose(r, f))
+	require.False(t, FinalChatReply(r, f))
 	p.Args = json.RawMessage(`{}`)
 	setUsageResult(t, &r, goalresult.Result{Preparation: p})
 	require.Empty(t, UsagePurpose(r, f))

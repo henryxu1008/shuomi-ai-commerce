@@ -19,6 +19,7 @@ import (
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
 	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	d "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/routeconfig"
+	aistore "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/store"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
 	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	routestore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/routeconfig"
@@ -579,7 +580,7 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			profiles = append(profiles, route.Profile)
 		}
 		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
-		t.Run("plain ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		t.Run("plain ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model, nil) })
 		for _, op := range []ai.Operation{research, selection} {
 			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
 			require.NoError(t, e)
@@ -782,7 +783,40 @@ func TestFixedMiniEnterprisePurposes(t *testing.T) {
 			profiles = append(profiles, route.Profile)
 		}
 		require.True(t, sameMiniTextAllocationRoute(profiles[0], profiles[1]))
-		t.Run("cached ledger", func(t *testing.T) { exercisePlainProvider(t, resolver, model) })
+		t.Run("cached ledger", func(t *testing.T) {
+			// Isolate the existing ordinary probes without changing the model,
+			// the automatic price, or the underlying purpose authorization.
+			current := *f.platform
+			next := cfg
+			next.Version = "new-probe-policy"
+			check := func(records *aistore.GormInvocationRecorder, verified bool) {
+				t.Helper()
+				tests, err := qualified.NewTextTests(next, records, f.channels, send, docs)
+				require.NoError(t, err)
+				current.TextTests = tests
+				detail, err := current.AccountAbilities(ctx, op, conn, model, false, auth)
+				require.NoError(t, err)
+				require.True(t, detail.Text)
+				require.Equal(t, verified, detail.TextVerified)
+				quote, err := current.PlatformTextTest(ctx, op, conn, model, uuid.NewString(), false, nil, auth)
+				require.NoError(t, err)
+				if verified {
+					require.Nil(t, quote.Offer)
+					require.Equal(t, "already-verified", quote.Reason)
+				} else {
+					require.NotNil(t, quote.Offer)
+				}
+			}
+			check(ledger, false)
+			exercisePlainProvider(t, resolver, model, func(db *gorm.DB, usage ai.InvocationRecord) {
+				// The HTTP fixture uses a separate disposable ledger. Query that
+				// exact row, without copying a reply or manufacturing a test.
+				require.NoError(t, db.Exec("ALTER TABLE ai_invocations ADD COLUMN settlement_due_at timestamptz, ADD COLUMN shared_dispatch_account text, ADD COLUMN shared_usage_observed_at timestamptz").Error)
+				require.Contains(t, []ai.CacheStatus{ai.CacheStatusNotApplicable, ai.CacheStatusMiss}, usage.CacheStatus)
+				check(aistore.NewGormInvocationRecorder(db), true)
+			})
+			require.Equal(t, 2, sends)
+		})
 		for _, op := range []ai.Operation{research, selection} {
 			q, _, e := f.service.ReadModelPurpose(ctx, org, op, "")
 			require.NoError(t, e)

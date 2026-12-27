@@ -89,7 +89,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      </div>
     </div>;
    const controls=<div className={styles.sectionHeader}>
-     <p>{item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
+     <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
       {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
        providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}

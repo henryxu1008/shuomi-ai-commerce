@@ -16,6 +16,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
+	qualified "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/routeconfig"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/integration/commercetoolauth"
 	runstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/research"
@@ -101,7 +102,38 @@ func (a *aiWorkbenchApplication) attachCommerceGoals(models *CommerceGoalModels,
 		return err
 	}
 	a.commerceGoals = &commerceGoalApplication{models: *models, gateway: gateway, store: store}
+	if models.governed && models.dynamic {
+		routes := a.fullCommerceRouteOwner()
+		if a.commerceGoalRuntime != nil {
+			routes = a.commerceGoalRuntime.routes
+		}
+		if routes != nil {
+			if catalog, ok := routes.Catalog.(*qualified.SharedCatalog); ok && catalog != nil && catalog.Platform != nil {
+				catalog.Platform.ConfirmChatReply = a.confirmChatReply
+			}
+		}
+	}
 	return nil
+}
+
+// Only the existing message run owner can distinguish the final text from
+// a tool decision on this shared route. Never return any message contents.
+func (a *aiWorkbenchApplication) confirmChatReply(ctx context.Context, f aicapability.InvocationRecord) (bool, error) {
+	if !a.configuredCommerceChat(f.TenantID) || !f.ValidCommerceGoalBinding() || f.BillingMode != aicapability.ModelUsageOnly || f.PromptKey != aicapability.CommerceDecisionSchemaV2 || f.Outcome != aicapability.InvocationSucceeded || !f.UsageKnown {
+		return false, nil
+	}
+	scope := agent.Scope{OrganizationID: f.TenantID, ActorID: f.UserID}
+	var found, matched bool
+	err := a.commerceGoals.store.VisitMessageGoalRuns(ctx, scope, f.MemberID, []string{f.AgentRunID}, func(run agent.Record) {
+		found = true
+		matched = commercegoal.FinalChatReply(run, f)
+	})
+	// This bounded reader skips missing, mismatched or unreadable records.
+	// An unknown result must not be treated as permission for a paid retry.
+	if err != nil || !found {
+		return false, aiworkbench.ErrUnavailable
+	}
+	return matched, nil
 }
 
 // Only change error classification in the goal view. All authority, stores,

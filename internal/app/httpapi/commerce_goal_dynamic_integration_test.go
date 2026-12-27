@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
@@ -41,6 +42,7 @@ import (
 type dynamicGoalTenant struct {
 	org, actor, member, model, project, connection string
 	protocolAbility                                string
+	withTextTests                                  bool
 }
 
 // Only the deliberately synthetic project publication in this test permits
@@ -274,6 +276,21 @@ func dynamicGoalConfiguredModels(t *testing.T, f *acquisitionHTTPFixture, tenant
 	}
 	resetDocuments := func() {
 		var e error
+		if len(tenants) == 1 && tenants[0].withTextTests {
+			// Mirror the retained overlap of enterprise text and strict actions. The
+			// fixed platform grant only supplies the admitted enterprise, never usage.
+			now := time.Now().UTC()
+			conn := ai.ScopedCommandID("uc-", "create-channel-v1", cred.PlatformOwner, "maintainer", uuid.NewString())
+			platform.FixedMiniPurposes = &q.FixedMiniPurposes{OrganizationID: tenants[0].org, ConnectionID: conn, CredentialRevision: 1, PriceID: "fixture-price"}
+			cfg := q.TextTestConfig{Operator: q.PlatformOpenAITextProbeOperator{Organization: platform.MaintainerOrganization, Project: platform.ProjectID, Actor: "maintainer", Member: "maintainer-member"},
+				Version: "retained-text", Source: "official-public-v1", From: now.Add(-time.Minute), Until: now.Add(time.Hour),
+				EnterpriseRates: true, OwnedText: true, UnifiedText: true, OpenAIEnterpriseText: true, BailianEnterpriseText: true,
+				Accounts: []q.TextTestAccount{{ConnectionID: conn, Provider: "openai", CredentialRevision: 1}}}
+			platform.TextTests, e = q.NewTextTests(cfg, ledger, keys, probe, docs)
+			require.NoError(t, e)
+			require.NoError(t, platform.TextTests.EnableOwnedCommerceActionTests(platform.ProjectID))
+			return
+		}
 		platform.TextTests, e = q.NewOwnedCommerceActionTests(platform.ProjectID, ledger, keys, probe, docs)
 		require.NoError(t, e)
 	}

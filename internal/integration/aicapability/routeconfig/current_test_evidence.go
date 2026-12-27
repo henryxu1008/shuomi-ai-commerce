@@ -25,7 +25,7 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 		proof, err := p.abilityProof(ctx, t, rate)
 		return proof != "", err
 	case t.meta.OrganizationID != cred.PlatformOwner:
-		proof, err := p.ownedProof(ctx, t)
+		proof, err := s.ownedTextEvidence(ctx, t, nil)
 		if errors.Is(err, d.ErrNotFound) {
 			return false, nil
 		}
@@ -40,7 +40,10 @@ func (s *PlatformChannels) testVerified(ctx context.Context, t textTestTarget, r
 	if err != nil {
 		return false, d.ErrUnavailable
 	}
-	if !ok || f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member {
+	if !ok {
+		return s.platformReply(ctx, t, rate)
+	}
+	if f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member {
 		return false, nil
 	}
 

@@ -34,7 +34,7 @@ func (s *PlatformChannels) addOwnedReferences(ctx context.Context, org string, r
 			return e
 		}
 		for _, m := range a.drafts.Models {
-			proof, e := s.TextTests.ownedProof(ctx, a.target(m))
+			proof, e := s.ownedTextEvidence(ctx, a.target(m), nil)
 			if errors.Is(e, d.ErrNotFound) {
 				continue
 			}
@@ -74,7 +74,7 @@ func (s *PlatformChannels) ownedDefinitions(ctx context.Context, org, conn strin
 			continue
 		}
 		t := a.target(m)
-		proof, e := s.TextTests.ownedProof(ctx, t)
+		proof, e := s.ownedTextEvidence(ctx, t, nil)
 		if errors.Is(e, d.ErrNotFound) {
 			return r, nil
 		}
