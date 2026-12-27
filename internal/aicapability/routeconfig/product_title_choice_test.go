@@ -227,7 +227,27 @@ func TestContentInheritanceResolvesOnceForSettingsExecutionAndSpecialGrants(t *t
 	require.Zero(t, repo.commits)
 	// A split pin overrides only its own operation until both are unified.
 	initial.ModelPurposes[ai.ContentTitle] = initial.ModelPurposes[ContentAgentDefault]
-	require.True(t, row(ProductTitlePurpose).SeparateTitleSettings)
+	require.NotNil(t, row(ProductTitlePurpose).SeparateTitleSettings)
+	delete(initial.ModelPurposes, ContentAgentDefault)
+	affected, err = s.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Contains(t, affected.Purposes, titleOptimization)
+	require.NotContains(t, affected.Purposes, ai.ContentTitle)
+	require.NotContains(t, affected.Purposes, ProductTitlePurpose)
+	split := row(ProductTitlePurpose).SeparateTitleSettings
+	require.NotNil(t, split)
+	require.True(t, split.Generation.Specified)
+	require.Equal(t, group.Reference, split.Generation.Current.Reference)
+	require.False(t, split.Optimization.Specified)
+	require.Equal(t, initial.Text, split.Optimization.Current.Reference)
+	initial.ModelPurposes[titleOptimization] = group
+	delete(initial.ModelPurposes, ai.ContentTitle)
+	affected, err = s.TextChoices(ctx, org)
+	require.NoError(t, err)
+	require.Contains(t, affected.Purposes, ai.ContentTitle)
+	require.NotContains(t, affected.Purposes, titleOptimization)
+	delete(initial.ModelPurposes, titleOptimization)
+	initial.ModelPurposes[ai.ContentTitle] = group
 	initial.ModelPurposes[ContentAgentDefault] = PurposeSelection{Reference: initial.Text, Model: initial.Text.ID}
 	read(ai.ContentTitle, group.Reference)
 	read(titleOptimization, initial.Text)
@@ -279,7 +299,9 @@ func TestExistingTitleSelectionsStayIndependentUntilExplicitChange(t *testing.T)
 	require.NoError(t, e)
 	require.True(t, v.Rows[0].Specified)
 	require.Nil(t, v.Rows[0].Current)
-	require.True(t, v.Rows[0].SeparateTitleSettings)
+	require.NotNil(t, v.Rows[0].SeparateTitleSettings)
+	require.True(t, v.Rows[0].SeparateTitleSettings.Generation.Specified)
+	require.True(t, v.Rows[0].SeparateTitleSettings.Optimization.Specified)
 	require.Equal(t, old.Text, v.Rows[0].Default.Reference)
 	conflict := sharedChoiceFixture()
 	conflict.ModelPurposes = map[string]PurposeSelection{ProductTitlePurpose: old.ModelPurposes[opt], ai.ContentTitle: old.ModelPurposes[ai.ContentTitle]}

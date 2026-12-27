@@ -44,22 +44,23 @@ func (s SharedModelSelection) choicePurposes(enabled []string) ([]string, bool) 
 	return append(choices, ProductTitlePurpose), both
 }
 
-func (s *SharedModelService) titleCandidate(ctx context.Context, org string, ref ModelBindingReference, explicit bool) (ModelQualification, string, error) {
-	read := func(p string) (ModelQualification, error) {
-		base, err := s.purposeBase(ctx, org, ModelCategoryText, ref, explicit, s.usesTitleScope(org, p))
-		if errors.Is(err, ErrNeedsConfiguration) {
-			return ModelQualification{OrganizationID: org, Category: ModelCategoryText, Reference: ref, Reason: "OPEN_CONSUMER_MISSING"}, nil
-		}
-		if err != nil {
-			return ModelQualification{}, err
-		}
-		return s.forPurpose(ctx, org, ai.PurposeOperation(p), base)
+func (s *SharedModelService) titleQualification(ctx context.Context, org, p string, ref ModelBindingReference, explicit bool) (ModelQualification, error) {
+	base, err := s.purposeBase(ctx, org, ModelCategoryText, ref, explicit, s.usesTitleScope(org, p))
+	if errors.Is(err, ErrNeedsConfiguration) {
+		return ModelQualification{OrganizationID: org, Category: ModelCategoryText, Reference: ref, Reason: "OPEN_CONSUMER_MISSING"}, nil
 	}
-	content, err := read(ai.ContentTitle)
+	if err != nil {
+		return ModelQualification{}, err
+	}
+	return s.forPurpose(ctx, org, ai.PurposeOperation(p), base)
+}
+
+func (s *SharedModelService) titleCandidate(ctx context.Context, org string, ref ModelBindingReference, explicit bool) (ModelQualification, string, error) {
+	content, err := s.titleQualification(ctx, org, ai.ContentTitle, ref, explicit)
 	if err != nil || !content.Ready {
 		return content, "", err
 	}
-	title, err := read(titleOptimization)
+	title, err := s.titleQualification(ctx, org, titleOptimization, ref, explicit)
 	if err != nil || !title.Ready {
 		return title, "", err
 	}
@@ -91,14 +92,18 @@ func (s *SharedModelService) titleCandidate(ctx context.Context, org string, ref
 
 func (s *SharedModelService) titleRow(ctx context.Context, org string, selection SharedModelSelection, both, fullContent bool) (ModelPurposeRow, error) {
 	row := ModelPurposeRow{Purpose: ProductTitlePurpose, Category: ModelCategoryText}
-	project := func(item PurposeSelection, explicit bool) (*ModelOption, error) {
+	project := func(p string, item PurposeSelection, explicit bool) (*ModelOption, error) {
 		if item.Reference.ID == "" {
 			return nil, nil
 		}
 		q := ModelQualification{Reference: item.Reference, Category: ModelCategoryText, Reason: "OPEN_CONSUMER_MISSING"}
 		if both {
 			var err error
-			q, _, err = s.titleCandidate(ctx, org, item.Reference, explicit)
+			if p == ProductTitlePurpose {
+				q, _, err = s.titleCandidate(ctx, org, item.Reference, explicit)
+			} else {
+				q, err = s.titleQualification(ctx, org, p, item.Reference, explicit)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -121,7 +126,7 @@ func (s *SharedModelService) titleRow(ctx context.Context, org string, selection
 	var err error
 	parent, fromAgent := selection.inheritedText(ProductTitlePurpose)
 	row.DefaultFromAgent = fromAgent
-	row.Default, err = project(parent, fromAgent)
+	row.Default, err = project(ProductTitlePurpose, parent, fromAgent)
 	if fromAgent && row.Default != nil && !fullContent {
 		row.Default.Ready, row.Default.Reason = false, "OPEN_CONSUMER_MISSING"
 	}
@@ -129,13 +134,28 @@ func (s *SharedModelService) titleRow(ctx context.Context, org string, selection
 		return row, err
 	}
 	if selection.hasTitleOverrides() {
-		row.Specified, row.SeparateTitleSettings = true, true
-		return row, nil
+		read := func(p string) (TitleSetting, error) {
+			item, specified := selection.specifiedModel(p)
+			if !specified {
+				item = parent
+			}
+			current, err := project(p, item, specified || fromAgent)
+			if !specified && fromAgent && !fullContent && current != nil {
+				current.Ready, current.Reason = false, "OPEN_CONSUMER_MISSING"
+			}
+			return TitleSetting{Specified: specified, Current: current}, err
+		}
+		row.Specified, row.SeparateTitleSettings = true, &SeparateTitleSettings{}
+		row.SeparateTitleSettings.Optimization, err = read(titleOptimization)
+		if err == nil {
+			row.SeparateTitleSettings.Generation, err = read(ai.ContentTitle)
+		}
+		return row, err
 	}
 	row.Current = row.Default
 	if item, ok := selection.ModelPurposes[ProductTitlePurpose]; ok {
 		row.Specified = true
-		row.Current, err = project(item, true)
+		row.Current, err = project(ProductTitlePurpose, item, true)
 	}
 	return row, err
 }

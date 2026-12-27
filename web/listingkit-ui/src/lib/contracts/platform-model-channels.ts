@@ -350,10 +350,14 @@ const sellingPointsVerificationInput=bailianVerificationInput.extend({verificati
 
 // Combined copy remains a business purpose and may occur in historical receipts.
 const selectablePurpose=modelPurpose.exclude(["product.content.combined","pod.artwork.generate"]);
+const titleSetting = z.strictObject({specified:z.boolean(),current:purposeModelOption.optional()})
+ .refine(setting=>(!setting.specified||!!setting.current)&&(!setting.current||setting.current.category==="text"&&!setting.current.configurationOnly));
+const separateTitles = z.strictObject({optimization:titleSetting,generation:titleSetting})
+ .refine(settings=>settings.optimization.specified||settings.generation.specified);
 const purposeRow=z.strictObject({
  purpose:selectablePurpose,category:z.enum(["text","multimodal","image-generation"]),specified:z.boolean(),current:purposeModelOption.optional(),default:purposeModelOption.optional(),
  defaultFromAgent:z.literal(true).optional(),
- separateTitleSettings:z.literal(true).optional(),combinedNeedsConfirmation:z.literal(true).optional(),artworkNeedsConfirmation:z.literal(true).optional(),
+ separateTitleSettings:separateTitles.optional(),combinedNeedsConfirmation:z.literal(true).optional(),artworkNeedsConfirmation:z.literal(true).optional(),
 }).refine(row=>(row.category==="image-generation")===(row.purpose==="product.image.manual"||generationPurposes.some(p=>p===row.purpose))&&
  (!row.artworkNeedsConfirmation||row.purpose==="image.generation.default")&&
  (!row.combinedNeedsConfirmation||row.purpose==="product.content.default")&&
@@ -363,6 +367,7 @@ const purposeRow=z.strictObject({
  (!row.current||row.current.category===row.category)&&(!row.default||row.default.category===row.category)&&
  (row.purpose==="commerce.goal.decision"||[row.current,row.default].every(item=>!item?.configurationOnly))&&
  (row.purpose!=="commerce.goal.decision"||[row.current,row.default].every(item=>!item||(item.ready?!!item.billingMode:!!item.reason&&!item.billingMode&&!item.price&&!item.quote))));
+export type ModelPurposeRow = z.infer<typeof purposeRow>;
 export const currentModelPurposes=z.strictObject({...context,view:z.strictObject({
  revision:routeFact,rows:z.array(purposeRow).max(modelPurpose.options.length),options:z.array(purposeModelOption),
 })}).refine(({view})=>new Set(view.rows.map(row=>row.purpose)).size===view.rows.length&&

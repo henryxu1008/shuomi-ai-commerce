@@ -6,7 +6,7 @@ import {useQuery} from "@tanstack/react-query";
 import {ChevronRight, CircleHelp, Globe2, ImagePlus, MessagesSquare, ScanEye, SlidersHorizontal} from "lucide-react";
 import {readWorkspace} from "./model-workspace-data";
 import {type ModelRouteScope} from "@/lib/api/model-route-pricing";
-import {currentModelPurposes, currentImagePurposeChoices, currentRegisteredChat} from "@/lib/contracts/platform-model-channels";
+import {currentModelPurposes, currentImagePurposeChoices, currentRegisteredChat, type ModelPurposeRow} from "@/lib/contracts/platform-model-channels";
 import {modelServicesPath, type ModelServiceCategory} from "@/lib/contracts/model-services-navigation";
 import {modelChannelLabel, type ModelOption} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
@@ -64,11 +64,12 @@ export function countableImageChoice(choice:{selected?:unknown;option?:unknown})
  return !!(choice.selected||choice.option);
 }
 
-type PurposeStatus={purpose:string;specified:boolean;combinedNeedsConfirmation?:boolean;artworkNeedsConfirmation?:boolean;current?:Pick<ModelOption,"ready"|"plainChatReady">};
-export function purposeUnconfigured(row:PurposeStatus) {
+export function purposeUnconfigured(row:ModelPurposeRow) {
+ if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>!item.current);
  return !row.specified&&!row.current&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation;
 }
-export function purposeNeedsAttention(row:PurposeStatus,sharedChat:boolean) {
+export function purposeNeedsAttention(row:ModelPurposeRow,sharedChat:boolean) {
+ if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>item.current&&!item.current.ready);
  return !!row.artworkNeedsConfirmation||!!row.combinedNeedsConfirmation||
   !!row.current&&(!row.current.ready||sharedChat&&row.purpose==="aiworkbench_chat_plan"&&!row.current.plainChatReady);
 }

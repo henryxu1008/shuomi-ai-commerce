@@ -89,16 +89,26 @@ type ModelPurposeInput struct {
 	Quote            string                 `json:"quote,omitempty"`
 	Clear            bool                   `json:"clear,omitempty"`
 }
+type TitleSetting struct {
+	Specified bool         `json:"specified"`
+	Current   *ModelOption `json:"current,omitempty"`
+}
+
+type SeparateTitleSettings struct {
+	Optimization TitleSetting `json:"optimization"`
+	Generation   TitleSetting `json:"generation"`
+}
+
 type ModelPurposeRow struct {
-	DefaultFromAgent          bool          `json:"defaultFromAgent,omitempty"`
-	ArtworkNeedsConfirmation  bool          `json:"artworkNeedsConfirmation,omitempty"`
-	CombinedNeedsConfirmation bool          `json:"combinedNeedsConfirmation,omitempty"`
-	SeparateTitleSettings     bool          `json:"separateTitleSettings,omitempty"`
-	Purpose                   string        `json:"purpose"`
-	Category                  ModelCategory `json:"category"`
-	Specified                 bool          `json:"specified"`
-	Current                   *ModelOption  `json:"current,omitempty"`
-	Default                   *ModelOption  `json:"default,omitempty"`
+	DefaultFromAgent          bool                   `json:"defaultFromAgent,omitempty"`
+	ArtworkNeedsConfirmation  bool                   `json:"artworkNeedsConfirmation,omitempty"`
+	CombinedNeedsConfirmation bool                   `json:"combinedNeedsConfirmation,omitempty"`
+	SeparateTitleSettings     *SeparateTitleSettings `json:"separateTitleSettings,omitempty"`
+	Purpose                   string                 `json:"purpose"`
+	Category                  ModelCategory          `json:"category"`
+	Specified                 bool                   `json:"specified"`
+	Current                   *ModelOption           `json:"current,omitempty"`
+	Default                   *ModelOption           `json:"default,omitempty"`
 }
 type ModelPurposeView struct {
 	Revision string            `json:"revision"`
