@@ -512,3 +512,16 @@ it.each([
   fireEvent.click(screen.getByRole("button",{name:"查看最新状态"}));
   expect(refresh).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  [true, "not_sent", "已发布到在线商店", "原商品启用请求未发送。"],
+  [true, "failed_definitive", "已发布到在线商店", "原商品启用请求失败。"],
+  [false, "not_sent", "店铺当前状态待核实", "原商品启用请求未发送。"],
+] as const)("retains the original activation receipt when publication never started (%s, %s)",(observed,activation,status,receipt)=>{
+  const channel=shopifyChannelResult.parse({sourceId,storeId,receiptId,productId:"gid://shopify/Product/55",
+    publicationId:"gid://shopify/Publication/77",activation,observed,active:observed,published:observed,canContinue:false});
+  render(<ChatShopifyResult channel={channel} awaitingPublish={false} busy={false} refresh={vi.fn()}/>);
+  expect(screen.getByRole("status")).toHaveTextContent(status);
+  expect(screen.getByText(receipt)).toBeVisible();
+  expect(screen.queryByText(/原渠道发布请求/)).toBeNull();
+});

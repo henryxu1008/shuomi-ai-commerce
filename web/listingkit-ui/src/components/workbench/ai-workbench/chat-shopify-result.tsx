@@ -17,19 +17,29 @@ type Props = {
   busy: boolean;
 };
 
-const publicationReceipts = {
-  claimed: "原渠道发布请求正在处理。",
-  outcome_unknown: "原渠道发布请求的结果待确认。",
-  succeeded: "原渠道发布请求已成功。",
-  failed_definitive: "原渠道发布请求失败。",
-  cancelled: "原渠道发布请求已取消。",
-  not_sent: "原渠道发布请求未发送。",
+const phaseLabels = {
+  claimed: "正在处理",
+  outcome_unknown: "的结果待确认",
+  succeeded: "已成功",
+  failed_definitive: "失败",
+  cancelled: "已取消",
+  not_sent: "未发送",
 } satisfies Record<NonNullable<Channel["publication"]>, string>;
+
+function originalReceipt(channel?: Channel) {
+  if (!channel) return;
+  if (channel.publication) {
+    if (channel.published && channel.publication==="succeeded") return;
+    return `原渠道发布请求${phaseLabels[channel.publication]}。`;
+  }
+  if (channel.activation && (channel.published || !channel.observed || channel.active !== (channel.activation==="succeeded")))
+    return `原商品启用请求${phaseLabels[channel.activation]}。`;
+}
 
 function headline({channel,awaitingPublish,loading,draft}:Props) {
   if (loading) return "正在查询发布状态…";
   if (channel?.published) return "已发布到在线商店";
-  if (channel?.publication && !channel.observed) return "店铺当前状态待核实";
+  if (channel && !channel.observed && (channel.publication || channel.activation==="not_sent" || channel.activation==="failed_definitive" || channel.activation==="cancelled")) return "店铺当前状态待核实";
   if (channel?.publication && channel.observed && (channel.publication==="succeeded" || !channel.active))
     return "当前未发布到在线商店";
   if (channel) {
@@ -62,14 +72,14 @@ export function ChatShopifyResult(props:Props) {
   const previousFailure = !draft?.shopifyStatus && draft?.shopify?.media?.includes("FAILED");
   const processing = gallery?.status==="processing" || (!gallery && media.some(state=>state==="PROCESSING"||state==="UPLOADED"));
   const complete = channel?.published && !loading;
+  const receipt = !loading && originalReceipt(channel);
   const Icon = complete ? CircleCheck : channel?.activation==="failed_definitive" || channel?.publication==="failed_definitive" ? TriangleAlert : Clock3;
   return <section id={props.resultId} tabIndex={props.resultId?-1:undefined} aria-label="刊登结果" className="scroll-mt-24 min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm [overflow-wrap:anywhere]">
     <div className="flex items-center gap-2 font-semibold" role="status">
       <Icon className={complete?"size-5 shrink-0 text-emerald-600":"size-5 shrink-0 text-muted-foreground"} aria-hidden/>
       {headline(props)}
     </div>
-    {!loading && channel?.publication && !(channel.published && channel.publication==="succeeded") &&
-      <p>{publicationReceipts[channel.publication]}</p>}
+    {receipt && <p>{receipt}</p>}
     {!loading && !channel && !awaitingPublish && draft?.shopifyStatus?.status==="DRAFT" &&
       <p role="status">已向 Shopify 核对，商品仍为草稿。</p>}
     {saved && <div className="space-y-2">
