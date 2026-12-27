@@ -21,6 +21,7 @@ const item=z.strictObject({
 export const abilitiesReply=z.strictObject({
  organizationId:routeFact,actorId:routeFact,memberId:routeFact,connectionId:directoryConnectionID,
  model:platformTextModelId,revision:routeFact,credentialRevision,modelVersion:routeFact,text:z.boolean(),textVerified:z.literal(true).optional(),
+ commerceActionTestEnabled:z.literal(true).optional(),commerceActionCurrent:z.literal(true).optional(),commerceDocumentsPending:z.literal(true).optional(),
  availableOrganizations:organizations.optional(),priceUnavailable:z.literal(true).optional(),
  abilities:z.array(item).max(3).refine(rows=>new Set(rows.map(r=>r.ability)).size===rows.length),
 });
@@ -47,7 +48,8 @@ export function formatPresetImagePrice(r:z.infer<typeof presetImagePrice>){
 export const imageSpendStopped="该账号已暂停生成和编辑。请核对图片预算、服务商账单及用量记录。";
 
 export function isOwnedAbilityReply(reply:AbilitiesReply){
- return !reply.availableOrganizations?.length&&reply.abilities.every(row=>!row.organizations.length&&!row.publicationBlocked&&!row.stale);
+ return !reply.commerceActionTestEnabled&&!reply.commerceActionCurrent&&!reply.commerceDocumentsPending&&
+  !reply.availableOrganizations?.length&&reply.abilities.every(row=>!row.organizations.length&&!row.publicationBlocked&&!row.stale);
 }
 
 // Check the returned scope even on an idempotent replay. A withdrawal also

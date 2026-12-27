@@ -499,10 +499,10 @@ it("hides old store counts when the same user rejoins with a new membership",asy
  await act(async()=>resolveNext({conversation,messages:[{...ref,currentStoreOverview:undefined,storeOverviewUnavailable:true}],proposals:[],before:""}));expect(await screen.findByText(/当前无权查看或店铺数据暂不可用/)).toBeInTheDocument();
 });
 
-it("sends through the configured Harness once without a mode or expense prompt",async()=>{
+it.each([["usage_only","0"],["platform_points","2000000"]])("sends through the configured %s model once without a mode or expense prompt",async(billingMode,maxMicropoints)=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode,maxMicropoints,maxModelCalls:4,textOnly:true};
  fixture.request.mockImplementation(async({route})=>{
    if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer};
    if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};

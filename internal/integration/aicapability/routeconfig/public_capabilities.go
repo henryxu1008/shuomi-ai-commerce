@@ -129,7 +129,7 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 			continue
 		}
 		// Classification is deliberately isolated from executable terms.
-		// Only a current owned registration can warm the latter, via the same
+		// Only a current registration can warm the latter, via the same
 		// anonymous verifier as send preparation. No keys or test receipts.
 		docs, stop := context.WithTimeout(ctx, 90*time.Second)
 		for _, id := range ids {
@@ -137,9 +137,17 @@ func (s *PlatformChannels) refreshCapabilities(ctx context.Context, next capabil
 			t := models[id]
 			// An explicitly withdrawn endpoint may no longer appear among
 			// classified results. Let the official document parser see it.
-			if (!changed || h.Text) && t.enterpriseOpenAI && s.OwnedCommerceActionEnabled(t.meta.OrganizationID) {
+			eligible := func() bool {
+				if t.meta.OrganizationID == cred.PlatformOwner {
+					// The platform registration also holds image-only models.
+					// Warm current or formerly classified text targets only.
+					return (h.Text || index.Models[id].Text) && s.TextTests.platformCommerceEnabled(t, time.Now()) && s.TextTests.ownedCommerceProject == s.ProjectID
+				}
+				return s.OwnedCommerceActionEnabled(t.meta.OrganizationID)
+			}
+			if (!changed || h.Text) && t.enterpriseOpenAI && eligible() {
 				current := func(ctx context.Context) bool {
-					return s.OwnedCommerceActionEnabled(t.meta.OrganizationID) && allow(ctx, id)
+					return eligible() && allow(ctx, id)
 				}
 				s.TextTests.rates.RefreshCommerceDocuments(docs, id, current)
 				if _, ok := s.TextTests.rates.CommerceObservation(id, time.Now()); !ok {

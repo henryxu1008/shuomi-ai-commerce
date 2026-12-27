@@ -443,6 +443,31 @@ it("rejects incomplete or conflicting image rates and inconsistent overspend rec
  }
 });
 
+it.each([false,true])("tests only missing platform commerce with existing text and no tool call (current %s)",async current=>{
+ const t=enterpriseOpenAI("account");
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ const old=t.fetch.getMockImplementation()!;
+ const ability="commerce-action-v2";
+ t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")&&url.includes(t.model)?
+   Response.json({...imageScope,...t.target,revision:"NONE",text:true,textVerified:true,commerceActionTestEnabled:true,
+     ...current?{commerceActionCurrent:true}:{},abilities:[]}):old(url,init));
+ t.quote.mockImplementation(async()=>t.reply({...t.target,status:"ready",offer:t.offer,ability}));
+ t.post.mockImplementation(async key=>t.reply({...t.result,ability},key));
+ t.mount();await t.select();
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(button).not.toHaveAccessibleDescription(/回复 OK/);
+ if(current){
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription(/无需重复测试/);
+  expect(t.calls).toEqual([]);
+  return;
+ }
+ expect(button).toHaveAccessibleDescription(/平台承担测试费用.*经营动作.*不执行任何业务工具/);
+ await t.user.click(button);
+ await waitFor(()=>expect(t.calls.map(c=>c.method)).toEqual(["GET","POST"]));
+ expect(t.calls[1].body).toMatchObject({ability});
+});
+
 it("skips current text across categories and checks only pending vision with the single platform button",async()=>{
  const t=enterpriseOpenAI("account");
  Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});

@@ -61,6 +61,19 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	got, ok := LongPlainText(r)
 	require.True(t, ok)
 	require.Equal(t, text, got)
+	paid := r
+	paid.State.History = []agent.Observation{o}
+	paid.State.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, Tokens: 5000, CostMicros: 220, Currency: "USD"}
+	paid.State.Request.PromptVersion = "commerce-chat-v2"
+	paid.State.Request.Limits = agent.Limits{Currency: "USD", CostMicros: 300}
+	require.True(t, validate(paid.State.Request, paid.State.History))
+	_, ok = LongPlainText(paid)
+	require.False(t, ok, "record cost must match the observation")
+	paid.State.Usage.CostMicros = 220
+	_, ok = LongPlainText(paid)
+	require.True(t, ok)
+	paid.State.History[0].ObservedUsage.Currency = "CNY"
+	require.False(t, validate(paid.State.Request, paid.State.History))
 	// The new policy never promotes a second model call as an ordinary long reply.
 	second := o
 	second.Step = 3

@@ -133,7 +133,7 @@ func (m modelRoutePricingModule) serveAccountTextTest(c *gin.Context, id authide
 		q, e := url.ParseQuery(c.Request.URL.RawQuery)
 		if q.Has("ability") {
 			ability = q.Get("ability")
-			if len(q["ability"]) != 1 || !qualified.ValidMediaAbility(ability) && !(owned && aicapability.IsCommerceActionAbility(ability)) {
+			if len(q["ability"]) != 1 || !qualified.ValidMediaAbility(ability) && ability != aicapability.CommerceActionTestAbilityV2 && !(owned && ability == aicapability.CommerceActionTestAbility) {
 				modelRouteFailure(c, d.ErrInvalid)
 				return
 			}

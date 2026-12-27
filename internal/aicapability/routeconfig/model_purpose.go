@@ -329,6 +329,13 @@ func purposeQuote(q ModelQualification, p string) (string, error) {
 			return "", ErrNeedsConfiguration
 		}
 		evidence := *q.CommerceConfiguration
+		if platformCommerceBase(q) {
+			return sharedDigest(struct {
+				Org, Purpose, Profile, Bound, Proof string
+				Ref                                 ModelBindingReference
+				Plan                                ai.ModelProfile
+			}{q.OrganizationID, p, q.ProfileVersion, q.BoundEvidenceVersion, evidence.ReceiptProof, q.Reference, q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]})
+		}
 		if evidence.OriginWithoutCapacity {
 			return CommerceProtocolReceiptRevision(q.OrganizationID, q.Reference, evidence.ReceiptProof)
 		}
@@ -445,7 +452,7 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			base, ok := qualified[k]
 			if !ok {
 				var err error
-				base, err = s.purposeBase(ctx, org, cat, ref, explicit, k.dedicatedTitle)
+				base, err = s.purposeBase(ctx, org, cat, ref, k.explicit, k.dedicatedTitle)
 				if err != nil {
 					return nil, err
 				}
@@ -454,6 +461,11 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			q, e := s.forPurpose(ctx, org, choiceOperation(key), base)
 			if e != nil {
 				return nil, e
+			}
+			// A general text default is never consent to start using the
+			// counted Chat route. Keep it in the selectable options only.
+			if !explicit && q.CommerceConfiguration != nil {
+				return nil, nil
 			}
 			if !q.Ready && model != "" {
 				q.ChannelName = name

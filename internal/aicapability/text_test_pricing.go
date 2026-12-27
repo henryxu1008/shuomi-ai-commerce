@@ -18,13 +18,15 @@ const (
 	OperationOwnedTextVerification  Operation  = "enterprise_text_verification"
 	CapabilityOwnedTextVerification Capability = "enterprise.text_verification"
 	// This is a model protocol test, not a business task or a capacity grant.
-	CommerceActionTestAbility     = "commerce-action-v1"
-	OwnedCommerceActionTestPolicy = "enterprise-commerce-action-test-v1"
-	CommerceActionTestInput       = 2048
-	CommerceActionTestOutput      = 256
+	CommerceActionTestAbility        = "commerce-action-v1"
+	OwnedCommerceActionTestPolicy    = "enterprise-commerce-action-test-v1"
+	PlatformCommerceActionTestPolicy = "platform-commerce-action-test-v2"
+	CommerceActionTestInput          = 2048
+	CommerceActionTestOutput         = 256
 )
 
-// OwnedTextTestEvidence is never a platform offer or an enterprise tariff.
+// OwnedTextTestEvidence holds the model and origin facts, never an offer
+// or an enterprise tariff. The enclosing field identifies the payer.
 // The original registered origin remains on the enclosing evidence. Beijing
 // generation uses a separately derived path on that same workspace host.
 type OwnedTextTestEvidence struct {
@@ -106,6 +108,7 @@ type TextTestEvidence struct {
 	ResponseStatus       int                    `json:"responseStatus,omitempty"`
 	ReturnedAt           time.Time              `json:"returnedAt,omitzero"`
 	Owned                *OwnedTextTestEvidence `json:"owned,omitempty"`
+	PlatformCommerce     *OwnedTextTestEvidence `json:"platformCommerce,omitempty"`
 	VisionSnapshot       string                 `json:"visionSnapshot,omitempty"`
 	Ability              string                 `json:"ability,omitempty"`
 	ImageMicros          int64                  `json:"imageMicros,omitempty"`

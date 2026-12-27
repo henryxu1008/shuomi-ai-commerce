@@ -25,11 +25,13 @@ func OwnPreparation(profile aiworkbench.CommerceGoalProfile, run agent.Record) (
 	if profile.Model.LongCommerceReplies() {
 		policy = goalresult.LongReplyPolicy
 	}
-	if !profile.TextOnly || !profile.Model.CountedCommerceAction() || profile.Model.OutputSchemaVersion != ai.CommerceDecisionSchemaV2 || s.Request.PromptVersion != "commerce-chat-v2" || s.Request.PolicyVersion != policy || s.Repairs != 0 || s.Usage.ModelCalls != 1 || s.Usage.Steps != 2 /* model and local validation */ || len(s.History) != 1 || s.Usage.CostMicros != 0 || len(s.Unresolved) != 0 || s.RejectedPayload != nil {
+	if !profile.TextOnly || !profile.Model.CountedCommerceAction() || profile.Model.OutputSchemaVersion != ai.CommerceDecisionSchemaV2 || s.Request.PromptVersion != "commerce-chat-v2" || s.Request.PolicyVersion != policy || s.Repairs != 0 || s.Usage.ModelCalls != 1 || s.Usage.Steps != 2 /* model and local validation */ || len(s.History) != 1 || len(s.Unresolved) != 0 || s.RejectedPayload != nil {
 		return intake.Candidate{}, false
 	}
 	o := s.History[0]
-	if o.Step != 1 || o.Tool != (commercetool.ToolRef{}) || o.CallID != agent.StepCallID(s.RunID, 1) || o.InvocationID != o.CallID || o.NotDispatched || o.AuditStatus != "" || o.ObservationInput != nil || o.ProviderToolCallID != "" || len(o.Output) != 0 || o.ObservedUsage == nil || !o.ObservedUsage.Known || !o.ObservedUsage.UsageOnly || o.ObservedUsage.Tokens <= 0 || o.ObservedUsage.Tokens != s.Usage.Tokens || o.ObservedUsage.CostMicros != 0 {
+	if o.Step != 1 || o.Tool != (commercetool.ToolRef{}) || o.CallID != agent.StepCallID(s.RunID, 1) || o.InvocationID != o.CallID || o.NotDispatched || o.AuditStatus != "" || o.ObservationInput != nil || o.ProviderToolCallID != "" || len(o.Output) != 0 || o.ObservedUsage == nil || !o.ObservedUsage.Known || o.ObservedUsage.UsageOnly != (profile.Model.BillingMode == ai.ModelUsageOnly) || o.ObservedUsage.Tokens <= 0 || o.ObservedUsage.Tokens != s.Usage.Tokens || o.ObservedUsage.CostMicros != s.Usage.CostMicros ||
+		o.ObservedUsage.UsageOnly && (s.Usage.CostMicros != 0 || o.ObservedUsage.Currency != "") ||
+		!o.ObservedUsage.UsageOnly && (s.Usage.CostMicros <= 0 || s.Usage.CostMicros > profile.Limits.CostMicros || o.ObservedUsage.Currency != profile.Model.Currency) {
 		return intake.Candidate{}, false
 	}
 	r, ok := goalresult.FromRecord(run)

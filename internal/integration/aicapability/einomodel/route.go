@@ -169,7 +169,7 @@ func (r *OrganizationRouteResolver) Resolve(ctx context.Context, input aicapabil
 
 // Readiness reads the same scoped policy and credential as Resolve. It is a
 // current configuration hint, never execution authorization or provider health.
-// ResolveCommerceMetadata verifies the same current enterprise route without
+// ResolveCommerceMetadata verifies the current tenant's selected route without
 // opening its credential. Only the unique durable execution claimant may
 // subsequently call Resolve for this counted commerce operation.
 func (r *OrganizationRouteResolver) ResolveCommerceMetadata(ctx context.Context, input aicapability.TextInputIdentity) (QualifiedRoute, error) {
@@ -177,7 +177,7 @@ func (r *OrganizationRouteResolver) ResolveCommerceMetadata(ctx context.Context,
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	route, status, err := r.resolve(ctx, input, true)
-	if err != nil || status != RouteAvailable || !route.Profile.CountedCommerceAction() || route.APIKey != "" || route.CredentialOwner != "" {
+	if err != nil || status != RouteAvailable || !route.countedCommerceOwner() || route.APIKey != "" {
 		return QualifiedRoute{}, ErrNotDispatched
 	}
 	return route, nil

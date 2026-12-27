@@ -20,13 +20,11 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 	if f.Operation != ai.OperationOwnedTextVerification || f.Capability != ai.CapabilityOwnedTextVerification ||
 		f.PromptVersion != ai.OwnedTextTestVersion || f.BillingMode != ai.ModelUsageOnly ||
 		f.InvocationID != ai.OwnedTextTestInvocationID(f.TenantID, q.RequestKey) ||
-		p.Account != ai.OwnedTextTestAccount(f.TenantID, f.ProviderID) ||
-		!safeVerificationDigest(e.InferenceSHA) || !safeVerificationDigest(e.SourceSHA) ||
-		e.MaxInput < f.MaximumPromptTokens || e.MaxInput > 1_000_000_000 {
+		p.Account != ai.OwnedTextTestAccount(f.TenantID, f.ProviderID) {
 		return false
 	}
 	protocol, _ := ai.CommerceProtocolForAbility(q.Ability)
-	if c := e.CommerceCapacity; c != (ai.CommerceModelCapacity{}) && (!ai.IsCommerceActionAbility(q.Ability) || f.PolicyVersion != protocol.TestPolicy || f.ProviderID != "openai" || !c.Valid() || c.SourceSHA != e.SourceSHA || c.Snapshot != e.Snapshot || c.ObservedAt > f.StartedAt.Unix() || c.ValidUntil <= f.StartedAt.Unix() || c.PublicModel != f.ModelID && c.Snapshot != f.ModelID) {
+	if !validTestModelEvidence(f, e, protocol.TestPolicy) {
 		return false
 	}
 	if f.ProviderID == "openai" {
@@ -44,6 +42,17 @@ func validOwnedTestIdentity(f ai.InvocationRecord, p *ai.PlatformVerificationEvi
 	}
 	profile, ok := providerpreset.Lookup(e.Template)
 	return ok && profile.BillingService == f.ProviderID && e.InferenceSHA == p.EndpointSHA && (f.ProviderID != "siliconflow" || q.ImageTest())
+}
+
+func validTestModelEvidence(f ai.InvocationRecord, e *ai.OwnedTextTestEvidence, policy string) bool {
+	if e == nil || !safeVerificationDigest(e.InferenceSHA) || !safeVerificationDigest(e.SourceSHA) ||
+		e.MaxInput < f.MaximumPromptTokens || e.MaxInput > 1_000_000_000 {
+		return false
+	}
+	c := e.CommerceCapacity
+	return c == (ai.CommerceModelCapacity{}) || policy != "" && f.PolicyVersion == policy && f.ProviderID == "openai" &&
+		c.Valid() && c.SourceSHA == e.SourceSHA && c.Snapshot == e.Snapshot && c.ObservedAt <= f.StartedAt.Unix() &&
+		c.ValidUntil > f.StartedAt.Unix() && (c.PublicModel == f.ModelID || c.Snapshot == f.ModelID)
 }
 
 // Receipts are personal. Other members can only use a current binding proof,
