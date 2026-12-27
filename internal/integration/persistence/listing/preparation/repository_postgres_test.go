@@ -34,6 +34,15 @@ type fixedAuth struct{ scope collection.Scope }
 
 func (a fixedAuth) Authorize(context.Context, string) (collection.Scope, error) { return a.scope, nil }
 
+type stageQueryCount struct {
+	logger.Interface
+	reads int
+}
+
+func (c *stageQueryCount) Trace(_ context.Context, _ time.Time, _ func() (string, int64), _ error) {
+	c.reads++
+}
+
 type stageMerchantFixture struct {
 	binding storecenter.ProductMerchantBinding
 }
@@ -251,13 +260,77 @@ func TestPostgresTransferCapturesAllPagesAndReplaysOriginalMembership(t *testing
 			StoreVersion: 1, ConnectionRevision: 2, ApplicationID: "gid://shopify/App/32", ApplicationRevision: "shopify-admin-2026-10",
 			SupplierIdentityHash: supplierHash, Shopify: storecenter.ShopifyMerchantBinding{ShopKey: shopKey, Currency: "USD"},
 		}
+		snapshots, err := catalogstore.NewBoundedSnapshotReader(db, sourcing.MaxEncodedSnapshotBytes)
+		require.NoError(t, err)
+		selector, err := preparation.NewSourceSelector(service, collections, repository, snapshots)
+		require.NoError(t, err)
 		app := listingapp.Application{
+			Sources:      selector,
 			Preparations: service, Authorization: authority, StageProjection: listingapp.ReviewProjection{Facts: repository},
 			TargetMerchants: stageMerchantFixture{binding: binding},
 		}
 		page, err := app.Stages(actor, receipt.Preparation.ID, replacement, "uploaded", collection.Query{Limit: 20}, "")
 		require.NoError(t, err)
-		require.Equal(t, []listingapp.StageItem{{SourceID: source.SourceID, Stage: "uploaded"}}, page.Items)
+		require.Len(t, page.Items, 1)
+		require.Equal(t, source.SourceID, page.Items[0].SourceID)
+		require.Equal(t, "uploaded", page.Items[0].Stage)
+		t.Run("one bounded summary page with the same access and snapshot checks as opening an item", func(t *testing.T) {
+			counter := &stageQueryCount{Interface: db.Logger}
+			original := db.Logger
+			db.Logger = counter
+			defer func() { db.Logger = original }()
+			read := func(limit int, after string) (listingapp.StagePage, int) {
+				t.Helper()
+				counter.reads = 0
+				page, err := app.Stages(actor, receipt.Preparation.ID, replacement, "all", collection.Query{Limit: limit, After: after}, "")
+				require.NoError(t, err)
+				require.Len(t, page.Items, limit)
+				require.EqualValues(t, 205, page.Total)
+				return page, counter.reads
+			}
+			one, single := read(1, "")
+			first, many := read(20, "")
+			require.Equal(t, single, many, "reading 20 rows must not issue per-item queries")
+			require.Positive(t, single)
+			t.Logf("SQL statements per stage page, 1 item %d, 20 items %d", single, many)
+			require.Equal(t, one.Items[0], first.Items[0])
+			next, _ := read(20, first.NextCursor)
+			require.Equal(t, projected[20].SourceID, next.Items[0].SourceID)
+			summary := func(item listingapp.StageItem) map[string]any {
+				t.Helper()
+				data, err := json.Marshal(item)
+				require.NoError(t, err)
+				var view struct {
+					Summary map[string]any `json:"summary"`
+				}
+				require.NoError(t, json.Unmarshal(data, &view))
+				return view.Summary
+			}
+			for _, item := range append(first.Items, next.Items...) {
+				s := summary(item)
+				require.Equal(t, "商品", s["title"])
+				require.Equal(t, "SKU-SECOND-PAGE", s["sku"])
+				require.Equal(t, item.SourceID, s["source"].(map[string]any)["id"])
+				require.NotContains(t, s, "product")
+			}
+
+			// A failed integrity check can only withhold this item, never replace it with the raw JSON title.
+			stmt := "UPDATE product_snapshot_versions SET payload_hash=? WHERE tenant_id=? AND product_key=? AND version=1"
+			var originalHash string
+			require.NoError(t, db.Raw("SELECT payload_hash FROM product_snapshot_versions WHERE tenant_id=? AND product_key=? AND version=1", scope.OrganizationID, source.ProductKey).Scan(&originalHash).Error)
+			require.NoError(t, db.Exec(stmt, collection.Digest("changed"), scope.OrganizationID, source.ProductKey).Error)
+			broken, _ := read(20, "")
+			require.Nil(t, summary(broken.Items[0]))
+			require.Equal(t, "商品", summary(broken.Items[1])["title"])
+			require.NoError(t, db.Exec(stmt, originalHash, scope.OrganizationID, source.ProductKey).Error)
+
+			otherOwner, err := collection.NewService(collectionRepo, fixedAuth{collection.Scope{scope.OrganizationID, scope.ActorID, "different-member"}}, unusedSources{})
+			require.NoError(t, err)
+			app.Sources, err = preparation.NewSourceSelector(service, otherOwner, repository, snapshots)
+			require.NoError(t, err)
+			_, err = app.Stages(actor, receipt.Preparation.ID, replacement, "all", collection.Query{Limit: 20}, "")
+			require.Error(t, err, "Supply read cannot substitute for this member's Data read")
+		})
 
 		// Rebinding this Workbench store cannot surface the former shop's draft.
 		otherShop := uuid.NewString()

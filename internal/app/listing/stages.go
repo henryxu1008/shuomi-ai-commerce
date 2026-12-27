@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/preparation"
 	record "github.com/henryxu1008/shuomi-ai-commerce/internal/listing/record/target"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/catalog"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/collection"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/review"
 	"strings"
@@ -67,7 +68,14 @@ func (p ReviewProjection) RequireUploadReady(ctx context.Context, scope collecti
 	return nil
 }
 
+type SourceSummary struct {
+	Source    preparation.SourceItem `json:"source"`
+	Title     string                 `json:"title"`
+	SKU       string                 `json:"sku,omitempty"`
+	Thumbnail string                 `json:"thumbnail,omitempty"`
+}
 type StageItem struct {
+	Summary     *SourceSummary             `json:"summary"`
 	SourceID    string                     `json:"sourceId"`
 	Stage       string                     `json:"stage"`
 	OperationID string                     `json:"operationId,omitempty"`
@@ -205,17 +213,40 @@ func (a *Application) Stages(ctx context.Context, id, storeID, stage string, q c
 	if out.Counts["all"] != out.BatchTotal {
 		return out, record.ErrConflict
 	}
+	ids := make([]string, 0, len(out.Items))
+	page := make(map[string]*StageItem, len(out.Items))
+	for i := range out.Items {
+		item := &out.Items[i]
+		page[item.SourceID] = item
+		ids = append(ids, item.SourceID)
+	}
+	err = a.Sources.VisitPage(ctx, scope, id, ids, func(source preparation.SourceItem, snapshot catalog.PublishedSnapshot) {
+		summary := &SourceSummary{Source: source, Title: snapshot.Snapshot.Title}
+		if variants := snapshot.Snapshot.Variants; len(variants) > 0 {
+			summary.SKU = variants[0].SKU
+		}
+		if images := SourceImages(snapshot); len(images) > 0 {
+			summary.Thumbnail = images[0].URL
+		}
+		page[source.ID].Summary = summary
+	})
+	if err != nil {
+		return StagePage{}, err
+	}
 	if shopifyShopKey != "" {
 		current, e := a.TargetMerchants.ReadTargetMerchant(ctx, scope, storeID)
 		if e != nil || current != binding {
-			return out, record.ErrForbidden
+			return StagePage{}, record.ErrForbidden
 		}
 	}
 	fresh, err := a.Authorization.Authorize(ctx, preparation.PermissionRead)
 	if err == nil && fresh != scope {
 		err = record.ErrForbidden
 	}
-	return out, err
+	if err != nil {
+		return StagePage{}, err
+	}
+	return out, nil
 }
 
 func matchesStageFilter(f preparation.SourceStageFacts, currentStage, stage string, q collection.Query, sourceKind, batch string) bool {
