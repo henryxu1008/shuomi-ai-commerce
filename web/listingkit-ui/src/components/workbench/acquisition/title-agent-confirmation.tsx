@@ -11,12 +11,6 @@ import { contentSelectionLabel, type ContentSelection } from "@/lib/contracts/co
 import {SkillPicker} from "../skills/skill-picker";
 import type {SkillSelection} from "@/lib/contracts/skill";
 
-async function readSources(scope:KnowledgeScope,baseId:string,signal:AbortSignal) {
- const {items}=await knowledgeRequest(scope,`knowledge-bases/${baseId}/sources`,sourcesSchema,{signal});
- if(items.some(source=>source.knowledgeBaseId!==baseId))throw Error("knowledge base mismatch");
- return items;
-}
-
 export function TitleAgentConfirmation({scope,organization,platform,template,knowledgeAvailable,knowledgeReadable=true,executionMode,contentSelection,initialSkill,lockSkill,onConfirm,onCancel}:{scope:KnowledgeScope;organization:string;platform:string;template?:AgentTemplate;knowledgeAvailable:boolean;knowledgeReadable?:boolean;executionMode?:ExecutionModeView;contentSelection?:ContentSelection;initialSkill?:SkillSelection;lockSkill?:boolean;onConfirm:(baseId?:string,method?:SkillSelection)=>void;onCancel:()=>void}) {
  const dialog=useRef<HTMLDialogElement>(null),cancelButton=useRef<HTMLButtonElement>(null),request=useRef<AbortController|null>(null);
  const id=useId();
@@ -77,4 +71,10 @@ export function TitleAgentConfirmation({scope,organization,platform,template,kno
   {titleOnly?<SkillPicker locked={lockSkill} scope={scope} initialSelection={initialSkill} onChange={(v,ready)=>{setMethod(v);setMethodReady(ready)}}/>:contentSelection?<p>技能首版用于仅标题操作；包含其他字段时本次不使用技能。</p>:null}
   <div className={styles.actions}><Button ref={cancelButton} variant="outline" onClick={onCancel}>取消</Button><Button disabled={!executionMode||useKnowledge&&!ready||!methodReady} onClick={()=>method?onConfirm(useKnowledge?baseId:undefined,method):onConfirm(useKnowledge?baseId:undefined)}>确认生成</Button></div>
  </dialog>;
+}
+
+async function readSources(scope:KnowledgeScope,baseId:string,signal:AbortSignal) {
+ const {items}=await knowledgeRequest(scope,`knowledge-bases/${baseId}/sources`,sourcesSchema,{signal});
+ if(items.some(source=>source.knowledgeBaseId!==baseId))throw Error("knowledge base mismatch");
+ return items;
 }
