@@ -1,6 +1,6 @@
 import { metaContracts, metaUpstreamPath, type MetaAction, type MetaRouteContract } from "@/lib/contracts/meta-catalog";
 import { googleContracts, googleUpstreamPath, type GoogleAction, type GoogleRouteContract } from "@/lib/contracts/google-merchant";
-import { isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
+import { cockpitMetricsFilter, isCockpitMetricsQuery } from "@/lib/contracts/cockpit-metrics";
 import { isShopifyReuseAvailable, isWalmartReuseDraftAvailable } from "./shopify-reuse-availability";
 import { catalogVersionSchema, COMPLETION_MAX_BYTES, SUPPLY_MAX_BYTES, supplyRouteMethods, supplyPath, supplyRequestSchema, supplyUsesKey, supplyMutates, supplyWalmartReview, parseSupplyResponse, type SupplyRoute } from "@/lib/contracts/supply-chain";
 import {completionRevision} from "@/lib/contracts/completion-draft-navigation";
@@ -372,7 +372,7 @@ const workbenchRouteAllowlist = [
     ["POST", "skill-authoring-validate"], ["POST", "skill-authoring-save"], ["POST", "skill-authoring-save-recover"],
     ["POST","chat-turn-submit"],["GET","chat-turn-read"],["POST","chat-turn-recover"],["GET","plain-reply-read"],["POST", "message"],["POST","message-receipt"], ["POST", "store-route"], ["POST", "store-overview"], ["POST", "confirm"],
     ["GET", "shop-title-receipts"], ["GET", "shop-title-receipt"],
-    ["GET", "task-list"], ["GET", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
+    ["GET", "task-list"], ["POST", "task-cockpit-metrics"], ["GET", "task-read"], ["GET", "task-scope-options"],
     ["POST", "task-start"], ["POST", "task-resume"], ["POST", "task-review"], ["POST", "task-review-receipt"], ["POST", "task-restore-copy"], ["POST","task-restore-copy-receipt"],
     ["GET","schedule-availability"],["GET","schedule-list"],["GET","schedule-read"],["GET","schedule-history"],
     ["POST","schedule-quote"],["POST","schedule-receipt"],["POST","schedule-create"],["PATCH","schedule-edit"],["POST","schedule-pause"],["POST","schedule-resume"],["POST","schedule-close"],["POST","schedule-delete"],
@@ -496,6 +496,8 @@ export async function buildWorkbenchUpstreamRequest(
   const catalogContract = googleContract || metaContract;
   const collectionContract = route.requestContract.startsWith("collection-");
   const supplyContract = route.requestContract.startsWith("supply-");
+  const multiStoreMetrics = route.requestContract === "ai-task-cockpit-metrics" ||
+    route.requestContract === "supply-cockpit-metrics" || route.requestContract === "supply-submission-overview-metrics";
   const reviewHandshake = supplyContract && supplyWalmartReview(route.requestContract.slice(7) as SupplyRoute);
   const imageSetContract = route.requestContract.startsWith("image-set-");
   const analysisContract = route.requestContract.startsWith("product-agent-image-analysis-");
@@ -631,15 +633,30 @@ export async function buildWorkbenchUpstreamRequest(
         }else if(request.headers.has("Idempotency-Key"))return protocolError(400,"INVALID_REQUEST","Unexpected image key");
         headers.set("Content-Type","application/json");body=JSON.stringify(validated.data);
       }
-    } else if (route.requestContract === "supply-submission-overview-metrics" || route.requestContract === "supply-cockpit-metrics" || route.requestContract === "supply-walmart-feed-metrics" || route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" || route.requestContract === "supply-temu-create-metrics" || route.requestContract === "ai-task-cockpit-metrics") {
+    } else if (multiStoreMetrics || route.requestContract === "supply-walmart-feed-metrics" ||
+        route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" ||
+        route.requestContract === "supply-temu-create-metrics") {
       if (!authenticatedActorSubject || request.headers.get(EXPECTED_USER_ID_HEADER) !== authenticatedActorSubject)
         return protocolError(409, "IDENTITY_CONTEXT_CHANGED", "Identity context changed");
-      const url = new URL(request.url);
-      const maxStores = route.requestContract === "supply-walmart-feed-metrics" || route.requestContract === "supply-tiktok-publish-metrics" || route.requestContract === "supply-shein-publish-metrics" || route.requestContract === "supply-temu-create-metrics" ? 1 : undefined;
-      if (!isCockpitMetricsQuery(url, maxStores) || request.headers.has("Idempotency-Key") ||
-        request.headers.has("content-encoding") || !(await requestHasNoBody(request)))
-        return protocolError(400, "INVALID_REQUEST", "Metrics query is invalid");
-      query = url.search;
+      if (request.headers.has("Idempotency-Key") || request.headers.has("content-encoding"))
+        return protocolError(400, "INVALID_REQUEST", "Metrics headers are invalid");
+      if (multiStoreMetrics) {
+        if (!hasTrustedSameOriginWrite(request)) return protocolError(403, "FORBIDDEN", "Origin mismatch");
+        if (request.url.includes("?") || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("Content-Type") ?? ""))
+          return protocolError(400, "INVALID_REQUEST", "Metrics request is invalid");
+        const raw = await readRequestBody(request, 24 * 1024);
+        if (raw instanceof Response) return raw;
+        const input = cockpitMetricsFilter.safeParse(parseJSONBody(raw)?.payload);
+        if (!input.success || input.data.endDate >= new Date(Date.now() + 8 * 3600000).toISOString().slice(0,10))
+          return protocolError(400, "INVALID_REQUEST", "Metrics filter is invalid");
+        headers.set("Content-Type", "application/json");
+        body = JSON.stringify(input.data);
+      } else {
+        const url = new URL(request.url);
+        if (!isCockpitMetricsQuery(url, 1) || !(await requestHasNoBody(request)))
+          return protocolError(400, "INVALID_REQUEST", "Metrics query is invalid");
+        query = url.search;
+      }
     } else if (supplyContract) {
       const action=route.requestContract.slice(7) as SupplyRoute;
       const listingReuse = action==="shopify-history" || action==="walmart-text-preview";
@@ -1309,7 +1326,7 @@ export async function buildWorkbenchUpstreamRequest(
         : undefined),
     requestId,
     shopifyDraftConfirmation: route.requestContract==="ai-message-listing-action" && path[6]==="draft",
-    sourceMutation: route.requestContract === "ai-message-receipt" || route.requestContract === "ai-image-question-receipt" ? false :
+    sourceMutation: multiStoreMetrics || route.requestContract === "ai-message-receipt" || route.requestContract === "ai-image-question-receipt" ? false :
       (catalogContract && request.method==="POST") ||
       (route.requestContract.startsWith("product-acquisition-plan-")&&request.method==="POST") ||
       (imageSetContract && request.method==="POST" && route.requestContract!=="image-set-preview" && route.requestContract!=="image-set-delivery-preview" && route.requestContract!=="image-set-delivery-plan" && route.requestContract!=="image-set-requirements") ||

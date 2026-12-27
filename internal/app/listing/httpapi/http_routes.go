@@ -110,12 +110,12 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 		{"GET", "", "list", preparation.PermissionRead}, {"POST", "/transfer", "transfer", preparation.PermissionManage}, {"GET", "/transfers/by-key/:key", "transfer-read", preparation.PermissionRead},
 		{"GET", "/:preparation_id/sources", "sources", preparation.PermissionRead}, {"GET", "/sources/:source_id", "source", preparation.PermissionRead},
 		{"GET", "/:preparation_id/stages", "stages", preparation.PermissionRead},
-		{"GET", "/cockpit-metrics", "cockpit-metrics", preparation.PermissionRead},
+		{"POST", "/cockpit-metrics", "cockpit-metrics", preparation.PermissionRead},
 		{"GET", "/walmart-feed-metrics", "walmart-feed-metrics", preparation.PermissionRead},
 		{"GET", "/tiktok-publish-metrics", "tiktok-publish-metrics", preparation.PermissionRead},
 		{"GET", "/shein-publish-metrics", "shein-publish-metrics", preparation.PermissionRead},
 		{"GET", "/temu-create-metrics", "temu-create-metrics", preparation.PermissionRead},
-		{"GET", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
+		{"POST", "/submission-overview-metrics", "submission-overview-metrics", preparation.PermissionRead},
 		{"POST", "/shein-sales-mapping-preview", "shein-sales-mapping-preview", preparation.PermissionManage},
 		{"POST", "/shopify-channel/delivery", "shopify-channel-delivery", preparation.PermissionSubmit},
 		{"POST", "/shopify-channel/preview", "shopify-channel-preview", preparation.PermissionSubmit},
@@ -163,6 +163,10 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 			continue
 		}
 		budget := 20 * time.Second
+		multiStoreRead := spec.action == "cockpit-metrics" || spec.action == "submission-overview-metrics"
+		if multiStoreRead {
+			budget = 12 * time.Second
+		}
 		if spec.action == "walmart-rule-capture-save" {
 			budget = 40 * time.Second
 		}
@@ -199,7 +203,7 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 					return
 				}
 			}
-			if spec.action != "shopify-history" && spec.action != "submission-overview-metrics" && spec.action != "cockpit-metrics" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
+			if spec.action != "shopify-history" && spec.action != "walmart-feed-metrics" && spec.action != "tiktok-publish-metrics" && spec.action != "shein-publish-metrics" && spec.action != "temu-create-metrics" && spec.action != "upload-plans" && spec.action != "optimization-options" && spec.action != "list" && spec.action != "sources" && spec.action != "stages" && spec.action != "operation-items" && spec.action != "operations" && c.Request.URL.RawQuery != "" {
 				listingError(c, preparation.ErrInvalid)
 				return
 			}
@@ -236,7 +240,13 @@ func listingRoutes(app *listingapp.Application, bind func(context.Context, strin
 				output, err = handleAmazonListing(ctx, app, spec.action, c.Request)
 			case "submission-overview-metrics", "cockpit-metrics", "walmart-feed-metrics", "tiktok-publish-metrics", "shein-publish-metrics", "temu-create-metrics":
 				now := time.Now()
-				filter, e := workbenchmetrics.Parse(c.Request.URL.RawQuery, now)
+				var filter workbenchmetrics.Filter
+				var e error
+				if multiStoreRead {
+					filter, e = workbenchmetrics.ParseRead(c.Request, now)
+				} else {
+					filter, e = workbenchmetrics.Parse(c.Request.URL.RawQuery, now)
+				}
 				if e != nil {
 					listingError(c, preparation.ErrInvalid)
 					return
