@@ -1215,11 +1215,54 @@ it("shows the visible mismatch between intent and skill authoring without claimi
  expect(screen.getByText("skill-model")).toBeVisible();
 });
 
-it.each(["regular","expired","commerce"])("locates the requested enterprise account without preselecting it, %s",async action=>{
+it.each(["exact","already","other","unquoted"])("offers the original default editor in provider detail only for the matching tested account and version (%s)",async state=>{
+ const client=prepare(),user=userEvent.setup(),connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1";
+ const origin={connectionId,model:a.model,version:"draft-1",commerce:false};
+ const exact={...a,source:"enterprise",billingMode:"usage_only",reference:{id:"um-first",version:"owned-v1-"+connectionId+".draft-1"}};
+ const other={...exact,channelName:"渠道乙",reference:{id:"um-other",version:exact.reference.version.replace("92ff","22ff")}};
+ const fetch=vi.fn(async(_url:string,init?:RequestInit)=>{
+  if(init?.method==="POST")throw Error("no automatic selection");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",current:state==="already"?exact:undefined,
+   options:state==="other"?[other]:[other,state==="unquoted"?{...exact,quote:undefined}:exact]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseTextChoice scope={scope} member="member" disabled={false}
+  inline workspace providerEntry={origin} onSaved={async()=>{}}/></QueryClientProvider>);
+ if(state==="exact"){
+  await user.click(await screen.findByRole("button",{name:"设为默认文本模型"}));
+  const dialog=within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("radio",{name:/渠道甲.*与入口账号和型号相符/})).not.toBeChecked();
+  expect(dialog.getByRole("radio",{name:/渠道乙/})).not.toBeChecked();
+  expect(dialog.queryByRole("button",{name:"确认切换"})).toBeNull();
+ }else{
+  expect(await screen.findByText(state==="already"?"已是企业默认文本模型":/暂不能设为企业默认/)).toBeVisible();
+  expect(screen.queryByRole("button",{name:"设为默认文本模型"})).toBeNull();
+ }
+ expect(screen.queryByRole("button",{name:"切换文本模型"})).toBeNull();
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ client.clear();
+});
+
+it("explains a missing shared Chat route without presenting it as a missing price",async()=>{
  const client=prepare(),user=userEvent.setup();
- const commerce=action==="commerce",purpose=commerce?"commerce.goal.decision":"product.content.description";
+ const purpose="commerce.goal.decision";
+ const unavailable={...a,ready:false,reason:"OPEN_CONSUMER_MISSING",quote:undefined};
+ vi.stubGlobal("fetch",vi.fn(async(url:string)=>Response.json({organizationId:scope.organizationId,view:{
+  revision:"r1",rows:[{purpose,category:"text",specified:false}],options:url.endsWith("/options/"+purpose)?[unavailable]:[]}})));
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false}
+  presentation="workspace" conversationRoute="SELECTED" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:/设置Chat/}));
+ const dialog=within(screen.getByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/平台.*共用 Chat/})).toBeDisabled();
+ expect(dialog.queryByText("费用待确认")).toBeNull();
+ client.clear();
+});
+
+it.each(["regular","expired","commerce","content"])("locates the requested enterprise account without preselecting it, %s",async action=>{
+ const client=prepare(),user=userEvent.setup();
+ const commerce=action==="commerce",purpose=commerce?"commerce.goal.decision":action==="content"?"product.content.default":"product.content.description";
  const connectionId="uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",version="version-1";
- const origin={connectionId,model:a.model,version,commerce};
+ const origin={connectionId,model:a.model,version,commerce,content:action==="content"};
  const exact={...a,source:"enterprise",billingMode:"usage_only",reference:{id:"um-account-a",version:(commerce?"commerce-v1-":"owned-v1-")+connectionId+"."+version}};
  const other={...exact,channelName:"渠道乙",reference:{id:"um-account-b",version:exact.reference.version.replace("92ff","22ff")}};
  const row={purpose,category:"text",specified:false};
@@ -1230,7 +1273,7 @@ it.each(["regular","expired","commerce"])("locates the requested enterprise acco
  });
  vi.stubGlobal("fetch",fetch);
  render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" originModel={origin} onSaved={async()=>{}}/></QueryClientProvider>);
- await user.click(await screen.findByRole("button",{name:/^设置/}));
+ if(!commerce&&!origin.content)await user.click(await screen.findByRole("button",{name:/^设置/}));
  const dialog=within(await screen.findByRole("dialog"));
  const wrong=await dialog.findByRole("radio",{name:/渠道乙/});
  expect(wrong).not.toBeChecked();
@@ -1242,6 +1285,29 @@ it.each(["regular","expired","commerce"])("locates the requested enterprise acco
   expect(firstOwned).toBe(dialog.getByRole("radio",{name:/渠道甲.*与入口账号和型号相符/}));
   expect(firstOwned).not.toBeChecked();
  }
+ expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ client.clear();
+});
+
+it.each([["generation","image.generation.default"],["editing","product.image.manual"],["vision","aiworkbench_chat_image_question"]] as const)(
+ "opens only the requested %s chooser without inferring an account or making a selection",async(media,purpose)=>{
+ const client=prepare(),user=userEvent.setup();
+ const origin={connectionId:"uc-92ff6319-fdb7-8c55-9fa6-c7c16c0048d1",model:a.model,version:"draft-1",commerce:false,media};
+ const category=media==="vision"?"multimodal":"image-generation";
+ const row={purpose,category,specified:false};
+ const option={...a,category,source:"enterprise",billingMode:"usage_only"};
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  if(init?.method==="POST")throw Error("no automatic selection");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[option]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false}
+  imageDefaults presentation="workspace" originModel={origin} onSaved={async()=>{}}/></QueryClientProvider>);
+ const dialog=within(await screen.findByRole("dialog"));
+ expect(await dialog.findByRole("radio",{name:/渠道甲/})).not.toBeChecked();
+ expect(dialog.queryByText("与入口账号和型号相符")).toBeNull();
+ await user.click(dialog.getByRole("button",{name:"取消"}));
+ expect(screen.queryByRole("dialog")).toBeNull();
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
  client.clear();
 });
@@ -1914,7 +1980,7 @@ it("keeps the second model in its own editor without a shortcut to the first pri
  const dialog=within(screen.getByRole("dialog",{name:"设置文本型号"}));
  expect(dialog.getByText("型号 模型二")).toBeVisible();
  expect(dialog.queryByRole("link",{name:"补充参考价"})).not.toBeInTheDocument();
- expect(dialog.getByText(/请在文本型号中选择该型号/)).toBeVisible();
+ expect(dialog.getByText(/请在型号列表中选择该型号/)).toBeVisible();
  initial.unmount();client.clear();
  const inline=render(<QueryClientProvider client={client}><PlatformChannelConfiguration scope={scope} member="member" onSaved={async()=>{}}
   workspace initialTextView="channels" providerRoute={{location:{step:"detail",connectionId},go}}
