@@ -28,6 +28,27 @@ func plainPairs(tx *gorm.DB, owner aiworkbench.Scope, conversation, member strin
 		Where("c.state=? AND c.mode=? AND c.proposal_id IS NULL AND c.work_scope->>'plain_reply' IN ?", aiworkbench.PlanningComplete, aiworkbench.PlanClarify, []string{aiworkbench.OriginalPlainReplyVersion, aiworkbench.PlainReplyVersion})
 }
 
+// VerifiedPlainReply reads one committed turn for the original Chat owner.
+// A completed agent run alone does not prove that CompletePlan succeeded.
+func (s *Store) VerifiedPlainReply(ctx context.Context, owner aiworkbench.Scope, conversation, user, member string) (aiworkbench.PlanningCommand, string, aiworkbench.PlanTerminal, error) {
+	var pair plainPair
+	if err := plainPairs(s.db.WithContext(ctx), owner, conversation, member).Where("c.user_message_id=?", user).Take(&pair).Error; err == nil {
+		cmd, hint, err := pair.verified()
+		if err == nil && cmd.UserMessageID == user && cmd.AssistantMessageID != "" && cmd.CommittedAt != nil && !cmd.CommittedAt.IsZero() {
+			// A literal short reply may have the same text as a reference.
+			// Recover the reference bit from the original verified digest.
+			terminal := aiworkbench.PlanTerminal{Mode: aiworkbench.PlanClarify, AssistantText: pair.ReplyText, ListingSuggested: hint.Listing, RevisionHint: hint.Revision}
+			if cmd.TerminalDigest != digest(terminal) {
+				terminal.CommerceGoalRef = true
+			}
+			if cmd.TerminalDigest == digest(terminal) {
+				return cmd, pair.UserText, terminal, nil
+			}
+		}
+	}
+	return aiworkbench.PlanningCommand{}, "", aiworkbench.PlanTerminal{}, aiworkbench.ErrUnavailable
+}
+
 // CommerceGoalOrigin verifies that this exact assistant placeholder was committed
 // for this member and a matching original USER command, not merely that the
 // text looks like a reference. This lookup does not open or run an agent.

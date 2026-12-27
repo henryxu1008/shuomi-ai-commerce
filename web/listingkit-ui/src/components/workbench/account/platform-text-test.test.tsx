@@ -1234,3 +1234,23 @@ it("recovers a pending generation despite a missing price sheet and keeps the re
  expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
  expect(localStorage.length).toBe(0);
 });
+
+it("uses a confirmed reply for text and asks only for missing vision on the same enterprise model",async()=>{
+ const t=setup("account","future-chat-model"),client=new QueryClient();clients.push(client);
+ const old=t.fetch.getMockImplementation()!;
+ t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")?
+  Response.json({...imageScope,...t.target,revision:"NONE",text:true,
+   abilities:[{ability:"vision",verified:false,organizations:[],currency:"USD",inputText:1000000,outputText:4500000}]}):old(url,init));
+ const connection={...t.row.connection,organizationId:scope.organizationId,
+  registration:{...t.row.connection.registration,template:"openai-mini-v1" as const,organizationId:scope.organizationId}};
+ render(<QueryClientProvider client={client}><EnterpriseTextModels scope={scope} member={member} connection={connection}
+  provider={{currency:"USD",maxCostMicros:10000,revision:"v1",canRegister:true,commerceActionTestEnabled:true,
+   models:[{model:t.target.model,version:t.target.modelVersion,credentialRevision,ready:true,textReplyReused:true,
+    commerceCapacityVerified:true,commerceActionVerified:true,commerceActionCurrent:true,abilities:["text","vision"]}]}}
+  disabled={false} canSelect refresh={vi.fn()} register={vi.fn()}/></QueryClientProvider>);
+ const button=await screen.findByRole("button",{name:"测试模型"});
+ expect(screen.getByText(/已通过实际聊天验证文字回复/)).toBeVisible();
+ expect(button).toHaveAccessibleDescription(/看图理解/);
+ expect(button).not.toHaveAccessibleDescription(/回复 OK|经营动作/);
+ expect(t.calls).toEqual([]);
+});

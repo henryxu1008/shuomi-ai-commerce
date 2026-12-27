@@ -258,6 +258,19 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 				ex := Executor{Ledger: ledger, Admission: NewBoundedAdmission(), Resolve: scopedContentResolver(resolver),
 					Authorize:           func(context.Context, ai.TextInputIdentity) error { return nil },
 					AuthorizeInvocation: func(context.Context, ai.InvocationRecord) error { return nil }, BaseTransport: tr, PresetTransport: refuse}
+				resolve := ex.Resolve
+				rechecked := false
+				ex.Resolve = func(ctx context.Context, input ai.TextInputIdentity) (QualifiedRoute, error) {
+					claim, ok := ai.OwnedTextClaim(ctx)
+					if len(ledger.records) == 0 || in.Operation != ai.OperationAIWorkbenchChatPlan && in.Operation != ai.OperationProductContentDecision {
+						require.False(t, ok)
+					} else {
+						require.True(t, ok)
+						require.Equal(t, ledger.records[0], claim)
+						rechecked = true
+					}
+					return resolve(ctx, input)
+				}
 				if in.Profile.AdapterPolicyVersion == ai.PlatformPresetTextPolicy {
 					ex.BaseTransport, ex.OwnedPresetTransport = refuse, tr
 				}
@@ -284,6 +297,9 @@ func TestOwnedEnterpriseTextExecution(t *testing.T) {
 				require.NoError(t, err)
 				require.Equal(t, 1, sends)
 				require.Len(t, ledger.records, 2)
+				if mode == "plain" || mode == "content" {
+					require.True(t, rechecked)
+				}
 				fact := ledger.records[1]
 				require.Equal(t, ai.ModelUsageOnly, fact.BillingMode)
 				require.Equal(t, ai.InvocationSucceeded, fact.Outcome)

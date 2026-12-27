@@ -931,6 +931,11 @@ func (e *Executor) GenerateWithGates(ctx context.Context, input aicapability.Tex
 			// terminal no-send outcome or permits another provider attempt.
 			return TextOutput{}, ErrOutcomeUnknown
 		}
+		// Rechecks after a successful claim must see all other outstanding
+		// work but must not invalidate the reply proof with this claim itself.
+		if usageOnly && !commerce && p.OwnedEnterpriseText() {
+			ctx = aicapability.WithOwnedTextClaim(ctx, record)
+		}
 	}
 	if beforeReserve != nil && sharedClaimer == nil {
 		if gateErr := beforeReserve(ctx); gateErr != nil {
