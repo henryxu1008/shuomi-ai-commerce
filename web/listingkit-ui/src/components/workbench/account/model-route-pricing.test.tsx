@@ -1402,3 +1402,32 @@ it.each([true,false])("keeps platform usage scoped to writable channels (%s) wit
  else expect(screen.queryByRole("region",{name:"平台测试用量"})).toBeNull();
  expect(request.mock.calls.some(([url,init])=>url.includes("/text-test")||init?.method==="POST")).toBe(false);
 });
+
+it("rejects the wrong workspace before exposing platform test usage",async()=>{
+ state.context.permissions=["listingkit.platform_admin","listingkit.admin.write"];
+ const request=fixture(),original=request.getMockImplementation()!;
+ request.mockImplementation((url,init)=>url.endsWith("/platform-channels")
+  ?Promise.resolve(Response.json({organizationId:"org-b",canWrite:true,channels:[],organizations:[]}))
+  :original(url,init));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" surface="platform" platformSection="prices" workspaceNavigation/></QueryClientProvider>);
+ expect(await screen.findByRole("button",{name:"重新读取账号"})).toBeEnabled();
+ expect(screen.queryByRole("region",{name:"平台测试用量"})).toBeNull();
+});
+
+it.each([true,false])("explains unavailable defaults inside provider management (configure %s)",async configure=>{
+ state.context.permissions=["workbench.ai.channels.manage",...(configure?["workbench.agent.configure"]:[])];
+ const request=fixture(),original=request.getMockImplementation()!;
+ request.mockImplementation((url,init)=>url===enterpriseModelsURL?Promise.resolve(Response.json({},{status:503})):original(url,init));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection="provider-models"/></QueryClientProvider>);
+ if(configure){
+  const retry=await screen.findByRole("button",{name:"重新读取默认设置"});
+  await userEvent.setup().click(retry);
+  await waitFor(()=>expect(request.mock.calls.filter(([url])=>url===enterpriseModelsURL).length).toBeGreaterThan(1));
+ }else{
+  expect(await screen.findByText(/请有模型设置权限的管理员选择默认型号/)).toBeVisible();
+  expect(request.mock.calls.some(([url])=>url===enterpriseModelsURL)).toBe(false);
+ }
+ expect(request.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});

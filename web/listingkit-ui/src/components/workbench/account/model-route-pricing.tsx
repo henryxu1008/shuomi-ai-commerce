@@ -23,6 +23,7 @@ import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformMode
 import styles from "./model-route-pricing.module.css";
 import providerStyles from "./common-model-providers.module.css";
 import {compactReferenceRates,currentExchangeRate,pricePeriod,rateLabels} from "./model-price-period";
+import {readWorkspace} from "./model-workspace-data";
 import {reasonLabels} from "./model-unavailable-reasons";
 import {PlatformTestUsage} from "./platform-test-usage";
 import {ProviderSelectionAvailability} from "./enterprise-text-models";
@@ -340,6 +341,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {area==="enterprise"&&enterpriseSection==="images"&&imageSettings}
    {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
      : area === "credentials" ? <ProviderSelectionAvailability value={configure&&published.data&&!published.isError&&!published.isFetching&&!blocked?{text:textChoiceEnabled,purposes:!!published.data.modelPurposesEnabled}:undefined}>
+       {workspace&&channels&&!blocked&&(!configure?
+        <p>当前账号只能管理提供方，请有模型设置权限的管理员选择默认型号。</p>:
+        published.isError?<p role="alert">未能读取企业默认设置，暂时无法选用型号。<Button variant="link" onClick={()=>void published.refetch()}>重新读取默认设置</Button></p>:null)}
        <ChannelCredentialsManager scope={scope} testMemberId={context.permissions.includes("workbench.ai.connection.test")?context.effectiveMemberId??undefined:undefined} focusModel={model} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)}
        directoryOrganization={enterpriseSection==="providers"&&channels?name:undefined} providerRoute={providerRoute}
        searchHref={channels&&credentials&&searchAvailable.data&&!searchAvailable.isError?providerWorkspaceHref("enterprise",{step:"brave-search"}):undefined}
@@ -803,8 +807,8 @@ export function OfficialPriceEditor({scope,usageMember,canPublish:canMaintainPri
  const hasChannelPrices=input.prices.some(price=>price.platformConnectionId);
  const registered=useQuery({
   queryKey:["model-services",scope,"platform-channels"],
-  queryFn:({signal})=>modelRouteRequest(scope,"/platform-channels",platformChannelList,{signal}),
-  enabled:fullEditor&&!unconfirmed&&(canPublish||hasChannelPrices||!!usageMember),
+  queryFn:({signal})=>readWorkspace(scope,"/platform-channels",platformChannelList,{signal}),
+  enabled:fullEditor&&!unconfirmed&&(canPublish||hasChannelPrices),
   retry:false,gcTime:0,refetchOnWindowFocus:false,
  });
  const edit=(next:PriceInput)=>{setPreview(null);setDraft(next);setFieldError("")};
@@ -900,7 +904,7 @@ export function OfficialPriceEditor({scope,usageMember,canPublish:canMaintainPri
  const exchangeRates=new Map(currentRates.map(rate=>[rate.currency,rate.current]));
  // A price ID can be reused in a separate effective period.
  const publishedPrices=new Map(snapshot?.prices.map(price=>[JSON.stringify(withoutPublicationVersion(price)),price]));
- const channelData=registered.isSuccess?registered.data:undefined;
+ const channelData=registered.isSuccess&&registered.data.organizationId===scope.organizationId?registered.data:undefined;
  const connections=channelData?.channels.map(row=>row.connection)??[];
  const priceRows=input.prices.map(price=>{
   const period=pricePeriod(price,query.dataUpdatedAt);
