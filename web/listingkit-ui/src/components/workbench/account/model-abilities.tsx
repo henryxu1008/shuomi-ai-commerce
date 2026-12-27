@@ -143,11 +143,11 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  }
  return <>
   {!showText&&heading}
-  {!!steps.length&&<div className={css.block}>
+  <div className={css.block}>
    <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
     model={model} modelVersion={modelVersion} steps={steps} automaticPriceOnly={automaticPriceOnly}
     disabled={busy} onVerified={refreshAfterTest}/>
-  </div>}
+  </div>
   {showText&&(!data.abilities.length&&!data.priceUnavailable?children:<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>
    {children}

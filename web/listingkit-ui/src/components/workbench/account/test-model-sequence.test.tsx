@@ -139,3 +139,12 @@ it("stops and releases only the unsubmitted item on a changed version at dispatc
  expect(t.calls.map(a=>a.kind+" "+a.method)).toEqual(["text GET","text POST"]);
  expect(localStorage.length).toBe(0);
 });
+it("shows the previous uncertainty without allowing payment for a withdrawn capability",async()=>{
+ const original=crypto.randomUUID();
+ localStorage.setItem(slot("editing"),original);
+ const t=setup([],()=>({status:"unknown",reason:"probe_usage_unverified",newTestAfter:new Date(Date.now()-10000).toISOString()}));
+ await t.click("查看测试结果");
+ expect(await screen.findByText(/用量未核实/)).toBeVisible();
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(t.calls).toEqual([expect.objectContaining({key:original,kind:"editing",method:"GET",request:true})]);
+});

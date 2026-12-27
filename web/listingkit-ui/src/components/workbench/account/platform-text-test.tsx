@@ -289,14 +289,14 @@ function ModelTest(props:Props&Target){
    setBusy(false);
   }
  }
- if(!steps.length&&!stored)return null;
+ if(!steps.length&&!stored&&!feedback.length)return null;
  const readLabel=historyOnly?"查看原经营动作测试结果":"查看测试结果";
  const bill=owner==="enterprise"?"企业直接向服务商付费，不扣企业点数。":"平台承担测试费用，不扣企业点数。";
  return <>
-  <Button size="sm" variant="outline" type="button" disabled={blocked} aria-describedby={description}
+  {(!!steps.length||!!stored)&&<Button size="sm" variant="outline" type="button" disabled={blocked} aria-describedby={description}
    onClick={event=>{if(event.detail<2)void test()}}>
    <TestTube2 size={15} aria-hidden/>{busy?"处理中…":stored?readLabel:"测试模型"}
-  </Button>
+  </Button>}
   <div className={css.modelTestStatus} id={description}>
    {raw===""?<span>请允许浏览器保存测试编号。</span>:stored?<span>只查询原测试，不会重复发送。</span>:<>
     {allPassed?<span>适用能力已全部通过，无需重复测试。</span>:<>
@@ -307,6 +307,7 @@ function ModelTest(props:Props&Target){
    </>}
    {feedback.map(({message,price},i)=><span key={i} role="status">{message}{price&&<span>{price}</span>}</span>)}
    {busy&&!feedback.length&&<span role="status">请稍候…</span>}
+   {retry&&!historyOnly&&(!currentStep||currentStep.verified)&&<span role="status">{retry.notice}</span>}
    {retry&&!historyOnly&&currentStep&&!currentStep.verified&&<>
     {currentStep.unavailable&&<span>{currentStep.unavailable}</span>}
     <NewTest key={retry.after} after={retry.after} notice={retry.notice}

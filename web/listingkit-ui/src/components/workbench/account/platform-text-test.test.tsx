@@ -1218,3 +1218,19 @@ it("keeps an unclassified model off the text test path and refreshes categories 
  expect(details).toEqual(2);
  expect(t.calls).toHaveLength(0);
 });
+
+it("recovers a pending generation despite a missing price sheet and keeps the result visible",async()=>{
+ const t=enterpriseOpenAI("account"),key=crypto.randomUUID();
+ Object.assign(t.row,{textProvider:{currency:"USD",maxCostMicros:10000}});
+ localStorage.setItem(JSON.stringify(["platform-generation-test",scope.organizationId,scope.userId,member,connectionId,credentialRevision,t.model,t.target.modelVersion]),key);
+ const old=t.fetch.getMockImplementation()!;
+ t.fetch.mockImplementation(async(url,init={})=>url.includes("/abilities?")&&url.includes(t.model)?
+  Response.json({...imageScope,...t.target,revision:"NONE",text:false,priceUnavailable:true,abilities:[]}):old(url,init));
+ t.read.mockImplementation(async id=>t.reply({...t.target,ability:"generation",images:1,costMicros:10250,currency:"USD",status:"verified"},id));
+ t.mount();await t.select();
+ await t.user.click(await screen.findByRole("button",{name:"查看测试结果"}));
+ expect(await screen.findByText(/测试成功.*图片生成已通过/)).toBeVisible();
+ expect(t.calls.map(c=>[c.method,c.key])).toEqual([["GET",key]]);
+ expect(screen.queryByRole("button",{name:"测试模型"})).toBeNull();
+ expect(localStorage.length).toBe(0);
+});
