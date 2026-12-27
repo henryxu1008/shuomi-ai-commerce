@@ -2,6 +2,9 @@
 import Link from "next/link";
 import {ProjectFields} from "./project-fields";
 import {ResearchPanel} from "./research-panel";
+import {handoffMessage,HandoffChanged,stopHandoff} from "@/lib/api/research-handoff";
+import {handoffToken} from "@/lib/workbench/research-handoff";
+import {researchHandoffScope,useResearchHandoff} from "./research-handoff-provider";
 import {ResearchSelectionGate} from "./research-selection-gate";
 import { ProjectExecution } from "./project-execution";
 import { ProjectRecovery, projectOperation } from "./project-recovery";
@@ -123,6 +126,9 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  const step=center?researchStep(center,workflowStep):undefined;
  const centerQuery=(queryMode=mode)=>new URLSearchParams({mode:queryMode,search,...(step?{step:step.id}:{})});
  const context=useWorkbenchContext();
+ const {store:handoffStore}=useResearchHandoff();
+ const selectionToken=center==="selection"?researchToken:undefined;
+ const handoffScope=selectionToken!==undefined?researchHandoffScope(context):"";
  const router=useRouter();const [items,setItems]=useState<Project[]>([]),[saved,setSaved]=useState<Template[]>([]),[detail,setDetail]=useState<Project|null>(null),[next,setNext]=useState(""),[after,setAfter]=useState(""),[search,setSearch]=useState(initialSearch),[kind,setKind]=useState(initialFilters?.kind??""),[workScope,setWorkScope]=useState(initialFilters?.workScope??""),[storeId,setStoreId]=useState(initialFilters?.storeId??""),[loading,setLoading]=useState(true),[error,setError]=useState(""),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[pending,setPending]=useState<Intent|null>(null),[hydrated,setHydrated]=useState(false),[storageError,setStorageError]=useState(""),[form,setForm]=useState<{body:ProjectBody;edit?:Project}|null>(null),[tab,setTab]=useState("项目概览"),[link,setLink]=useState(""),[templateName,setTemplateName]=useState(""),[sources,setSources]=useState<KnowledgeSource[]>([]);
  const manage=canManage && !detail?.execution?.historical;
  const [overviewData,setOverviewData]=useState<Overview|null>(null),[overviewError,setOverviewError]=useState(false),[overviewLoading,setOverviewLoading]=useState(true),[overviewRefresh,setOverviewRefresh]=useState(0);
@@ -140,12 +146,20 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  },[storageKey]);
  useEffect(()=>{const controller=new AbortController();
   if(mode==="guide")return;
+  // The project loads before the selection gate. Only expire the exact confirmation this read started with.
+  const entry=selectionToken!==undefined?handoffStore?.getSnapshot():null;
+  const expireEntry=(cause:unknown)=>{
+   if(handoffStore && entry?.confirmed && entry.scope===handoffScope && entry.projectId===projectId && handoffToken(entry)===selectionToken)
+    stopHandoff(handoffStore,entry,cause);
+  };
   const load=async()=>{await Promise.resolve();if(controller.signal.aborted)return;setLoading(true);setError("");try{
-   if(projectId){const p=await projectRequest(scope,"/"+projectId+(roundID?"?roundId="+roundID:""),project,controller.signal);if(controller.signal.aborted)return;if(p.id!==projectId)throw new ProjectError("NOT_FOUND");if(center&&p.kind!=="PRODUCT_RESEARCH"){setError("该项目不是产品研究项目。");setDetail(null);setLoading(false);return;}setDetail(p);setLoading(false);}
+   if(projectId){const p=await projectRequest(scope,"/"+projectId+(roundID?"?roundId="+roundID:""),project,controller.signal);if(controller.signal.aborted)return;if(p.id!==projectId)throw new ProjectError("NOT_FOUND");
+    if(p.archived||p.kind!=="PRODUCT_RESEARCH")expireEntry(new HandoffChanged());
+    if(center&&p.kind!=="PRODUCT_RESEARCH"){setError("该项目不是产品研究项目。");setDetail(null);setLoading(false);return;}setDetail(p);setLoading(false);}
    else if(mode==="templates"){const p=await projectRequest(scope,"/templates"+(after?"?after="+encodeURIComponent(after):""),templates,controller.signal);if(controller.signal.aborted)return;setSaved(old=>after?[...old,...p.templates]:p.templates);setNext(p.next);setLoading(false);}
    else{const query=new URLSearchParams({mode,search,kind:center?"PRODUCT_RESEARCH":kind,workScope,storeId,after});if(status)query.set("status",status);const p=await projectRequest(scope,"?"+query,page,controller.signal);if(controller.signal.aborted)return;setItems(old=>after?[...old,...p.projects]:p.projects);setNext(p.next);setLoading(false);}
-  }catch(e){if(!controller.signal.aborted){setDetail(null);setError(errorText(e));setLoading(false);}}};void load();return ()=>controller.abort();
- },[scope,mode,projectId,roundID,center,after,search,kind,workScope,storeId,status,refresh]);
+  }catch(e){if(!controller.signal.aborted){expireEntry(e);setDetail(null);setError(selectionToken!==undefined?handoffMessage(e):errorText(e));setLoading(false);}}};void load();return ()=>controller.abort();
+ },[scope,mode,projectId,roundID,center,after,search,kind,workScope,storeId,status,refresh,handoffStore,handoffScope,selectionToken]);
  const reload=()=>{setDetail(null);setAfter("");setRefresh(v=>v+1);};
  const mutate=async(intent:Intent)=>{
   const controller=lifetime.current;if(!controller || controller.signal.aborted || busy || !hydrated)return;
@@ -218,7 +232,7 @@ function ProjectContent({scope,mode,projectId,roundID,manage:canManage,center,in
  return <ProjectFrame center={center} workflowStep={workflowStep} initialSearch={search} returnListHref={returnListHref} mode={mode} projectId={projectId} sample={sample} candidateAfter={candidateAfter} researchToken={researchToken} actions={!projectId?<>{center&&mode!=="templates"?<Button variant="outline" className={styles.searchButton} onClick={()=>searchInput.current?.focus()}>搜索项目</Button>:null}{manage?<Button className={styles.newButton} disabled={disabled} onClick={()=>newProject()}>{center?"＋ 新建调研项目":"＋ 新建项目"}</Button>:null}</>:undefined}>
  {pending && <ProjectRecovery intent={pending} projectId={projectId} detail={loading?null:detail} manage={manage} busy={busy} reload={reload} retry={()=>void mutate(pending)}/>}
  {storageError?<ConsoleState kind="error" title={storageError}/>:null}
- {error&&!form?<ConsoleState kind="error" title={error}><Button variant="outline" disabled={busy} onClick={reload}>刷新</Button></ConsoleState>:null}
+ {error&&!form?<ConsoleState kind="error" title={error}>{!detail&&projectId&&selectionToken!==undefined&&<Link href={"/workbench/data/research/"+projectId} prefetch={false}>回市场调研重新确认</Link>}<Button variant="outline" disabled={busy} onClick={reload}>刷新</Button></ConsoleState>:null}
  {mode==="guide" && <ProjectGuide executionAvailable={context.projectExecutionAvailable === true} />}
  {showProjectList && <Card className={records.panel+" "+styles.listPanel}>
  <header className={records.panelHeader}>
