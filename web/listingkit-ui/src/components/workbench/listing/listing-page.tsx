@@ -38,6 +38,7 @@ import {TemuTargetEditor} from "./temu-target-editor"; import {TikTokTargetEdito
 import {UploadResolutionPanel} from "./upload-resolution-panel";
 import {ListingReviewPanel} from "./review-panel";
 import type {ProductTitleProposal} from "@/lib/api/product-title-review";
+import { supplyAccessChanged } from "@/lib/api/supply-error";
 import { readAmazonListing,readSupplyRecord,SupplyAPIError,listSupplyPreparations,readSupplyPreparation,listSupplySources,listSupplyStages,readSupplySource,readSupplyTarget,readSupplySavedTarget,readSupplyPublication,listSupplyOperations,readSupplyOperation,listSupplyOperationItems,controlSupplyOperation,readSupplyOptimizationOptions,type SupplyScope,type SupplyIntent } from "@/lib/api/supply-chain";
 import { uploadResolutionSchema,operationReceiptSchema,operationSchema,walmartTargetInputSchema,sourceVersion,type SupplySourceSummary,type SupplyPreparation,type SupplySourceDetail,type SupplySavedTarget,type TemuSupplyTarget,type TikTokSupplyTarget,type WalmartSupplyTarget,type ShopifySupplyTarget,type SupplyOperation,type SupplyOperationItem,type SupplyPublication,type SupplyOptimizationOptions,type SupplyOptimizationChoice,type SupplyStagePage,type Stage } from "@/lib/contracts/supply-chain";
 import { listWorkbenchStores,type WorkbenchStore } from "@/lib/api/workbench-stores";
@@ -115,7 +116,7 @@ async function readListingDetail(scope:SupplyScope,id:string,storeId:string,prep
  return {detail,target:target.value,publication:result.value};
 }
 function scopeChanged(e:unknown){
- return e instanceof SupplyAPIError&&([401,403,409].includes(e.status)||e.code==="PERMISSION_DENIED"||e.code==="REVISION_CONFLICT");
+ return supplyAccessChanged(e)||codeOf(e)==="REVISION_CONFLICT";
 }
 function ScopedListingPage({scope,initialPreparation,initialStore,initialOperation,initialPlan,initialStage,completionAvailable=false,materialsAvailable=false,sourceMaterialsAvailable=false,amazonAvailable=false,shopifyImagesAvailable=false}:{scope:SupplyScope;initialPreparation?:string;initialStore?:string;initialOperation?:string;initialPlan?:string;initialStage?:Stage;completionAvailable?:boolean;materialsAvailable?:boolean;sourceMaterialsAvailable?:boolean;amazonAvailable?:boolean;shopifyImagesAvailable?:boolean}){
  const [planId,setPlanId]=useState(initialPlan??""),[newPlanId,setNewPlanId]=useState("");
@@ -258,7 +259,7 @@ function ScopedListingPage({scope,initialPreparation,initialStore,initialOperati
  const selected = new Set(loading ? [] : Array.from(choices.keys()).filter(id =>
   visible.some(({summary,failed})=>!failed&&summary.source.id===id && choices.get(id)?.version===sourceVersion(summary))
  ));
- const excluded = !loading && !error ? Array.from(choices, ([id,item])=>selected.has(id)?null:item.title).filter(Boolean) : [];
+ const excluded = !loading && !pageError && !error ? Array.from(choices, ([id,item])=>selected.has(id)?null:item.title).filter(Boolean) : [];
  const platformCompletion=!completionAvailable||initialStage==="missing"||!!(storeId||operationId||planId);
  const batchSelection=<>{prepLoadedKey!==JSON.stringify([preparationId,prepAfter,reload,batchPicker])?<p>正在读取批次</p>:preparations.length?preparations.map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border p-4"><div><h3 className="font-medium">{p.name}</h3><p className="text-xs text-muted-foreground">{p.count} 件 · {new Date(p.createdAt).toLocaleString("zh-CN")}</p></div><Button onClick={()=>{choosePreparation(p.id);setBatchPicker(false)}}>选择批次</Button></div>):<p className="text-sm text-muted-foreground">还没有商品批次，请先从“我的数据”加入。</p>}<Pager next={prepNext} after={prepAfter} onNext={()=>{setPrepAfter(prepNext)}} onFirst={()=>{setPrepAfter(undefined)}}/><Button asChild variant="outline"><Link href="/workbench/data/mine">从我的数据添加商品</Link></Button></>;
  return <ListingStagePage

@@ -132,11 +132,11 @@ it.each([1,20])("reads %i stage summaries in one page without starting any detai
  for(const fn of [state.detail,state.target,state.publication,state.write]) expect(fn).not.toHaveBeenCalled();
 });
 
-it("keeps good rows when a summary or detail is unavailable and reads only a requested item",async()=>{
+it.each([["DEPENDENCY_UNAVAILABLE",503],["OUTCOME_UNKNOWN",409],["NOT_READY",409]] as const)("keeps good rows when a summary or detail is unavailable (%s) and reads only a requested item",async(code,status)=>{
  const other=crypto.randomUUID(),summary=sourceSummary("可读商品");
  state.stages.mockResolvedValue({items:[{sourceId:other,stage:"waiting",summary:null},{sourceId:source,stage:"waiting",summary}],total:2,batchTotal:2,counts:{all:2,waiting:2,missing:0,ready:0,review:0,uploaded:0}});
  state.detail.mockResolvedValue({source:summary.source,product:{title:summary.title},images:[]});
- state.target.mockRejectedValue(new SupplyAPIError("DEPENDENCY_UNAVAILABLE",503));
+ state.target.mockRejectedValue(new SupplyAPIError(code,status));
  state.publication.mockResolvedValue({sourceId:source,storeId:store});
  render(<ListingPage initialPreparation={prep} initialStore={store} initialStage="waiting"/>);
  expect(await screen.findByText(/此商品资料暂不可读/)).toBeVisible();

@@ -10,7 +10,7 @@ import { useResourcePending } from "../resources/resource-pending";
 import { CustomizationError, type CustomScope } from "@/lib/api/agent-customization";
 import { privateAgentRequest, qualityPending, qualityRun, type QualityRun } from "@/lib/api/private-agent";
 import { listSupplyPreparations, listSupplyStages, readSupplyTarget, readSupplyRecord } from "@/lib/api/supply-chain";
-import { SupplyAPIError } from "@/lib/api/supply-error";
+import { supplyAccessChanged } from "@/lib/api/supply-error";
 import { sourceVersion, type SupplyPreparation, type SupplyStagePage, type SupplyTarget } from "@/lib/contracts/supply-chain";
 import { listWorkbenchStores, type WorkbenchStore } from "@/lib/api/workbench-stores";
 import styles from "./agents.module.css";
@@ -94,7 +94,7 @@ export function PrivateDraftForm({scope,id,canUse,saved,offlineTrial=false}:{sco
       setSelected({...current,record});
     }).catch(error=>{
       if(c.signal.aborted)return;
-      if(error instanceof SupplyAPIError&&(error.status===401||error.status===403)){
+      if(supplyAccessChanged(error)){
         setSelected(undefined);
         setChoices({key,items:[],error:"无法读取所选草稿，请重新确认店铺、企业和来源访问权限。"});
         return;
