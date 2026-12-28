@@ -5,6 +5,7 @@ package aiworkbenchpersistence
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -283,6 +284,99 @@ func TestChatTurnSchemaUpgradeValidatesAllExistingRows(t *testing.T) {
 	require.NoError(t, db.Exec("UPDATE ai_workbench.commands SET turn_input=NULL WHERE idempotency_key=?", key).Error)
 	require.NoError(t, InstallChatTurnSchema(ctx, db, role, target))
 	require.True(t, store.CanChatTurns(ctx))
+}
+
+func TestChatTurnReplayDuringInitialLookup(t *testing.T) {
+	store, err := New(workbenchDB(t))
+	require.NoError(t, err)
+	scope := aiworkbench.Scope{OrganizationID: "org", ActorID: "actor"}
+	ref := &aiworkbench.ChatSkillReference{Version: 2, Digest: strings.Repeat("a", 64)}
+	snapshot, err := json.Marshal(aiworkbench.TitleSkillDraft{Name: "title", DisplayName: "Title", Description: "Title rules", Instructions: "保留型号"})
+	require.NoError(t, err)
+	input := aiworkbench.ChatTurnInput{Content: "更新标题技能", Skill: ref,
+		Revision: &aiworkbench.ChatTurnRevision{Root: uuid.NewString(), BaseRevision: uuid.NewString(), Snapshot: snapshot}}
+	envelope := aiworkbench.ChatTurnEnvelope{Version: 1, Input: input, Creator: ref, GeneralScope: true}
+
+	// Pause only this reader after PostgreSQL has returned an empty command
+	// lookup. The writer must finish committing before replay can classify it.
+	type afterMiss struct{}
+	require.NoError(t, store.db.Callback().Query().After("gorm:query").Register("test:chat-turn-key-miss", func(tx *gorm.DB) {
+		wait, ok := tx.Statement.Context.Value(afterMiss{}).(func())
+		if _, command := tx.Statement.Dest.(*commandRow); ok && command && errors.Is(tx.Error, gorm.ErrRecordNotFound) {
+			wait()
+		}
+	}))
+	for _, name := range []string{"identical", "changed_content", "changed_skill", "changed_snapshot"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			conversation, _, err := store.CreateScoped(ctx, scope, uuid.NewString(), aiworkbench.CreateInput{MemberID: "member"}, &aiworkbench.BusinessScope{Version: aiworkbench.BusinessScopeVersion, Kind: "general"}, nil)
+			require.NoError(t, err)
+			key := uuid.NewString()
+			request := input
+			switch name {
+			case "changed_content":
+				request.Content = "修改标题技能"
+			case "changed_skill":
+				request.Skill = &aiworkbench.ChatSkillReference{Version: 2, Digest: strings.Repeat("b", 64)}
+			case "changed_snapshot":
+				revision := *request.Revision
+				revision.Snapshot = json.RawMessage(strings.ReplaceAll(string(snapshot), "Title rules", "Other rules"))
+				request.Revision = &revision
+			}
+			missed, committed := make(chan struct{}), make(chan struct{})
+			reader := context.WithValue(ctx, afterMiss{}, sync.OnceFunc(func() {
+				close(missed)
+				select {
+				case <-committed:
+				case <-ctx.Done():
+				}
+			}))
+			type result struct {
+				command aiworkbench.ChatTurnCommand
+				replay  bool
+				err     error
+			}
+			done := make(chan result, 1)
+			go func() {
+				command, replay, err := store.ReplayChatTurn(reader, scope, conversation.ID, key, "member", request)
+				done <- result{command, replay, err}
+			}()
+			select {
+			case <-missed:
+			case got := <-done:
+				t.Fatalf("replay finished before the initial miss: %v", got.err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			winner, replay, err := store.BeginChatTurn(ctx, scope, conversation.ID, key, envelope, aiworkbench.StoreRouteRequest{MemberID: "member", Content: input.Content})
+			close(committed)
+			require.NoError(t, err)
+			require.False(t, replay)
+			got := <-done
+			if name == "identical" {
+				require.NoError(t, got.err)
+				require.True(t, got.replay)
+				require.Equal(t, winner, got.command)
+			} else {
+				require.ErrorIs(t, got.err, aiworkbench.ErrIdempotencyConflict)
+				require.False(t, got.replay)
+				require.Zero(t, got.command)
+			}
+			current, err := store.ReadChatTurn(ctx, scope, conversation.ID, key, "member")
+			require.NoError(t, err)
+			require.Equal(t, winner, current)
+			require.Empty(t, current.Route.InvocationID)
+			require.Equal(t, "PENDING", current.ToolState)
+			require.Empty(t, current.ToolKey)
+			messages, err := store.ListMessages(ctx, scope, conversation.ID, 50)
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			require.Equal(t, aiworkbench.AuthorUser, messages[0].Author)
+			require.Equal(t, winner.Route.UserMessageID, messages[0].ID)
+			require.Equal(t, aiworkbench.AuthorAssistant, messages[1].Author)
+		})
+	}
 }
 
 func TestChatTurnManualBindingIsAtomicScopedAndExpiresOnlyBeforeBinding(t *testing.T) {
