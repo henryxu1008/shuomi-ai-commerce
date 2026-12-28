@@ -243,6 +243,9 @@ jobs:
 
       - *test-fixture-docker-mirror
 
+      - name: Verify product policy adoption replay after a concurrent publication
+        run: go test -race -tags integration ./internal/integration/persistence/product/review -run '^TestPolicyAdoptionConcurrentReplayPostgres$' -count=1 -v
+
       - name: Verify commercial reads stay bound to public PostgreSQL facts
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCommercialReadVerifiedPublicSchemaPostgres$' -count=1 -v
 

@@ -432,6 +432,9 @@ func buildProductAgentApplication(ctx context.Context, productDB *gorm.DB, recei
 		a.executionReviews.WithExecutionGate(a.acquireSkillReview)
 	}
 	if a.policyAdoption != nil {
+		if a.content != nil {
+			a.policyAdoption.WithWorkbenchAccess(a.content.authorizeWorkbenchReview)
+		}
 		a.policyAdoption.WithExecutionGate(a.acquireSkillReview)
 	}
 	if a.executionPolicyAdoption != nil {
