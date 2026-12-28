@@ -9,6 +9,7 @@ import (
 	"time"
 
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	credential "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 )
 
 // The catalog receives only the already-selected, currently admitted base. It
@@ -31,6 +32,22 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 		q.Source != base.Source || q.Model != base.Model || q.Channel != base.Channel || q.Price != base.Price {
 		return ModelQualification{}, ErrInvalid
 	}
+	if q.Ready && q.CommerceConfiguration != nil {
+		e := *q.CommerceConfiguration
+		plan := base.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
+		// The proof contributes only the action contract. Everything identifying
+		// the payer and its spend limits comes from the opened Chat base.
+		q = base
+		if !platformCommerceBase(base) || !e.Valid(time.Now()) || e.SchemaVersion != ai.CommerceDecisionSchemaV2 ||
+			!ai.IsScopedCommandID("ability-", e.ReceiptProof) || e.Model != base.Model || e.ModelVersion != base.Reference.Version ||
+			e.ConnectionID != plan.ConnectionID || e.CredentialReference != plan.CredentialVersion || e.Capacity.Snapshot != base.Price.Model {
+			q.Ready, q.Reason = false, "MODEL_EVIDENCE_MISSING"
+			return q, nil
+		}
+		q.CommerceConfiguration = &e
+		q.PlainChatReady = false
+		return q, nil
+	}
 	if q.Ready {
 		p := q.TextProfiles[string(ai.OperationCommerceGoalDecision)]
 		if base.Text == nil || p.ModelID != q.Model || p.ClientName != q.Reference.ID || p.ConnectionID != base.Text.ConnectionID ||
@@ -40,6 +57,16 @@ func (s *SharedModelService) qualifyCommerceDecision(ctx context.Context, org st
 		}
 	}
 	return q, nil
+}
+
+func platformCommerceBase(q ModelQualification) bool {
+	p := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
+	return q.Source == "platform" && q.CredentialOwner == credential.PlatformOwner && q.OrganizationID != credential.PlatformOwner &&
+		p.PlatformOpenAIText() && p.ClientName == q.Reference.ID && p.ModelID == q.Model && p.OfficialTariff == q.Price
+}
+
+func actionSource(q ModelQualification) bool {
+	return q.Source == "enterprise" && q.CredentialOwner == "" || platformCommerceBase(q)
 }
 
 type commerceExecutionDocuments interface {
@@ -65,8 +92,8 @@ func currentCommerceDocuments(docs commerceExecutionDocuments, original Commerce
 // its original model card lacked limits and the public cache is now cold.
 func missingCommerceCapacity(q ModelQualification, err error) bool {
 	return errors.Is(err, ErrNeedsConfiguration) && !q.Ready && q.Reason == "MODEL_CAPACITY_MISSING" &&
-		q.Source == "enterprise" && q.CredentialOwner == "" && q.CommerceConfiguration == nil &&
-		CommerceActionConnection(q.Reference) != "" && ai.IsScopedCommandID("ability-", q.BoundEvidenceVersion) &&
+		actionSource(q) && q.CommerceConfiguration == nil &&
+		(CommerceActionConnection(q.Reference) != "" || platformCommerceBase(q)) && ai.IsScopedCommandID("ability-", q.BoundEvidenceVersion) &&
 		ai.ValidRegisteredPlatformTextModel(q.Model)
 }
 
@@ -94,7 +121,7 @@ func (s *SharedModelService) RefreshCommerceDecisionDocuments(ctx context.Contex
 	}
 	q, rev, err := current(ctx)
 	pending := missingCommerceCapacity(q, err)
-	if !pending && (err != nil || rev == "" || !q.Ready || q.Source != "enterprise" || q.CredentialOwner != "" || q.CommerceConfiguration == nil || !q.CommerceConfiguration.Valid(time.Now())) {
+	if !pending && (err != nil || rev == "" || !q.Ready || !actionSource(q) || q.CommerceConfiguration == nil || !q.CommerceConfiguration.Valid(time.Now())) {
 		return ""
 	}
 	// Missing capacity may become available, but neither the member's
@@ -169,7 +196,7 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 	// documented fixed snapshot and known price tier, never an old Chat proof.
 	e := *q.CommerceConfiguration
 	documents, ok := s.Catalog.(commerceExecutionDocuments)
-	if rev == "" || !e.Valid(time.Now()) || q.Source != "enterprise" || q.CredentialOwner != "" {
+	if rev == "" || !e.Valid(time.Now()) || !actionSource(q) {
 		return q, "", ErrNeedsConfiguration
 	}
 	if !ok {
@@ -211,6 +238,23 @@ func (s *SharedModelService) CommerceDecisionRoute(ctx context.Context, org stri
 		// The original Run/caller context always wins if shorter; this is the
 		// existing generic transport ceiling, not a new per-round time grant.
 		DeadlineBound: 2 * time.Minute,
+	}
+	if q.Source == "platform" {
+		base := q.TextProfiles[string(ai.OperationAIWorkbenchChatPlan)]
+		if e.Capacity.Snapshot != q.Price.Model || e.InputMicros != q.Price.Rates.InputText || e.OutputMicros != q.Price.Rates.OutputText || e.CachedMicros != q.Price.Rates.CachedInputText {
+			return q, "", errors.Join(ErrNeedsConfiguration, ErrCommerceDocumentsRefresh)
+		}
+		p.ModelID, p.BillingMode, p.OfficialTariff = base.ModelID, base.BillingMode, q.Price
+		p.Currency, p.CostPricingVersion = base.Currency, base.CostPricingVersion
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = base.InputMicrosPerMillion, base.OutputMicrosPerMillion
+		p.PlatformTextLimits = base.PlatformTextLimits
+		p.MaximumPromptTokens = min(input, base.MaximumPromptTokens)
+		p.MaximumCompletionTokens = min(output, base.MaximumCompletionTokens)
+		p.MaximumInputBytes = min(p.MaximumInputBytes, base.MaximumInputBytes)
+		p.MaximumOutputBytes = min(p.MaximumOutputBytes, base.MaximumOutputBytes)
+		p.DeadlineBound = min(p.DeadlineBound, base.DeadlineBound)
+		q.TextPurposeSpendLimits = map[string]ai.TextPurposeSpendLimits{string(ai.OperationCommerceGoalDecision): p.PlatformTextLimits}
+		q.TextCapacities = nil
 	}
 	if guide != "" {
 		p.CommerceExecutionVersion = ai.CommerceExecutionExplicitCacheV3

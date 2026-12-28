@@ -62,6 +62,19 @@ func TestLongOrdinaryReplyIsFrozenAndBounded(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, text, got)
 	require.False(t, SettledInlineReply(r))
+	paid := r
+	paid.State.History = []agent.Observation{o}
+	paid.State.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, Tokens: 5000, CostMicros: 220, Currency: "USD"}
+	paid.State.Request.PromptVersion = "commerce-chat-v2"
+	paid.State.Request.Limits = agent.Limits{Currency: "USD", CostMicros: 300}
+	require.True(t, validate(paid.State.Request, paid.State.History))
+	_, ok = LongPlainText(paid)
+	require.False(t, ok, "record cost must match the observation")
+	paid.State.Usage.CostMicros = 220
+	_, ok = LongPlainText(paid)
+	require.True(t, ok)
+	paid.State.History[0].ObservedUsage.Currency = "CNY"
+	require.False(t, validate(paid.State.Request, paid.State.History))
 	// The new policy never promotes a second model call as an ordinary long reply.
 	second := o
 	second.Step = 3
@@ -103,6 +116,12 @@ func TestSettledInlineReplyRequiresOriginalSingleModelObservation(t *testing.T) 
 	r := agent.Record{State: agent.State{RunID: "run", Request: req, Phase: agent.HumanReviewRequired, Usage: agent.Usage{Steps: 2, ModelCalls: 1, Tokens: 5000}, History: []agent.Observation{o}, DomainProposal: &proposal, Validation: &agent.Validation{Valid: true, PolicyVersion: LongReplyPolicy, CandidateHash: hex.EncodeToString(hash[:])}}}
 	require.True(t, SettledInlineReply(r))
 	for name, change := range map[string]func(*agent.State){
+		"paid reply is not eligible history": func(s *agent.State) {
+			s.Request.PromptVersion = "commerce-chat-v2"
+			s.Request.Limits = agent.Limits{Currency: "USD", CostMicros: 300}
+			s.Usage.CostMicros = 220
+			s.History[0].ObservedUsage = &agent.ObservedUsage{Known: true, Tokens: 5000, CostMicros: 220, Currency: "USD"}
+		},
 		"missing usage":   func(s *agent.State) { s.History[0].ObservedUsage = nil },
 		"other run":       func(s *agent.State) { s.History[0].CallID = agent.StepCallID("other", 1) },
 		"repaired":        func(s *agent.State) { s.Repairs = 1 },

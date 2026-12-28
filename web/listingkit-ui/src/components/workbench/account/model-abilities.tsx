@@ -54,6 +54,9 @@ export function testBudget({currency,maxCostMicros}:Pick<Target,"currency"|"maxC
  return "单次预算 "+(currency==="CNY"?"¥":"US$")+formatCurrencyMicros(maxCostMicros)+
   (textProvider==="openai"?"，gpt-5.4-mini 系列为 US$0.000240。":"。");
 }
+export function commerceTestStep(account:Pick<Target,"currency"|"maxCostMicros">,current?:boolean):TestStep{
+ return {ability:"commerce-action-v2",terms:"仅发送固定合成测试，不执行任何业务工具。"+testBudget(account),verified:!!current};
+}
 function terms(row:AbilityItem,account:Target){
  const operation=row.ability==="vision"?"识别 1 张测试图。":row.ability==="editing"?"编辑 1 张测试图。":"生成 1 张测试图。";
  const budget=testBudget({currency:account.currency,maxCostMicros:account.maxCostMicros*(row.ability==="vision"?1:10)});
@@ -132,7 +135,8 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
  // Filtering changes the detail cards, never the checks bound to this model.
  const steps:TestStep[]=[];
  if(data.text&&textStep)steps.push({...textStep,verified:owned?textStep.verified:data.textVerified===true});
- if(data.text&&commerceStep)steps.push(commerceStep);
+ const action=owned?commerceStep:data.commerceActionTestEnabled?commerceTestStep(target,data.commerceActionCurrent):undefined;
+ if(data.text&&action)steps.push(action);
  for(const row of data.abilities)steps.push({ability:row.ability,terms:terms(row,target),verified:row.verified,unavailable:testBlock(row)});
  async function refreshAfterTest(){
   const updated=await refreshModel();
@@ -147,6 +151,8 @@ export function ModelAbilities({children,heading,category="all",textStep,commerc
    <PlatformTextTest owner={owner} scope={scope} member={member} connectionId={connectionId} revision={revision}
     model={model} modelVersion={modelVersion} steps={steps} automaticPriceOnly={automaticPriceOnly}
     disabled={busy} onVerified={refreshAfterTest}/>
+   {showText&&!owned&&action?.verified&&<span role="status">{data.commerceDocumentsPending?
+    "经营动作已验证，正在自动核对规格和费率。确认前暂停使用，无需重复测试。":"经营动作已验证（含商品录入）。"}</span>}
   </div>
   {showText&&(!data.abilities.length&&!data.priceUnavailable?children:<section aria-label="文本生成">
    <div className={css.title}>文本生成</div>

@@ -222,7 +222,7 @@ function ModelTest(props:Props&Target){
  const steps:TestStep[]=distinctSteps(props);
  // Price sheets can drop a capability while its receipt is unresolved.
  // Recover against the account, never just this render's paid checks.
- const abilities:(TestAbility|undefined)[]=owner==="enterprise"?["commerce-action-v1","commerce-action-v2"]:[];
+ const abilities:(TestAbility|undefined)[]=owner==="enterprise"?["commerce-action-v1","commerce-action-v2"]:["commerce-action-v2"];
  abilities.push(undefined,"vision","generation","editing");
  const snapshot=()=>{
   const found=receipt(props,abilities);

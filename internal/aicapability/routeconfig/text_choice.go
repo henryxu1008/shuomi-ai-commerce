@@ -37,7 +37,7 @@ func (q ModelQualification) TextChoiceToken() (string, error) {
 func textOption(q ModelQualification) ModelOption {
 	option := ModelOption{Category: q.Category, Reference: q.Reference, Channel: q.Channel, ChannelName: q.ChannelName, Model: q.Model, Source: q.Source, Ready: q.Ready, Reason: q.Reason}
 	if q.Ready {
-		if q.CommerceConfiguration != nil {
+		if q.CommerceConfiguration != nil && q.Source == "enterprise" {
 			option.ConfigurationOnly, option.BillingMode = true, aicapability.ModelUsageOnly
 			return option
 		}

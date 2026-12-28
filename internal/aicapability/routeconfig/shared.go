@@ -492,6 +492,13 @@ func (s *SharedModelService) readCategory(ctx context.Context, org string, categ
 	if !q.Ready {
 		return q, "", ErrNeedsConfiguration
 	}
+	if q.CommerceConfiguration != nil {
+		if !explicit {
+			return q, "", ErrNeedsConfiguration
+		}
+		digest, e := purposeQuote(q, purpose)
+		return q, digest, e
+	}
 	digest, err := q.routeRevision(choice, category)
 	return q, digest, err
 }

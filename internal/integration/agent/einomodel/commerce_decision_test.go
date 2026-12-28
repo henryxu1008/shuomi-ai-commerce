@@ -13,6 +13,7 @@ import (
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent/goalresult"
 	ai "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability"
+	cred "github.com/henryxu1008/shuomi-ai-commerce/internal/aicapability/channelcredential"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/commercetool"
 	governed "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/aicapability/einomodel"
@@ -253,6 +254,39 @@ func TestCountedCommerceDecisionAdaptsToRemainingRun(t *testing.T) {
 	in.UsageBeforeDecision = agent.Usage{ModelCalls: profile.Limits.ModelCalls}
 	_, err = m.Quote(t.Context(), in)
 	require.ErrorIs(t, err, ai.ErrTextBudgetInsufficient)
+
+	t.Run("platform-shared-run", func(t *testing.T) {
+		p.ClientName, p.BillingMode, p.Currency = ai.PlatformTextBindingID(conn, model), ai.ModelPlatformPoints, "USD"
+		p.CostPricingVersion = "synthetic-v1"
+		p.InputMicrosPerMillion, p.OutputMicrosPerMillion = 2000000, 10000000
+		p.OwnedCommerceAction.InputMicros, p.OwnedCommerceAction.OutputMicros, p.OwnedCommerceAction.CachedMicros = 2000000, 10000000, 100000
+		p.OfficialTariff = ai.OfficialModelTariff{UnitVersion: ai.AIPointMicrounitV1, PriceVersion: p.CostPricingVersion, FXVersion: "fixture", Currency: "USD", CNYMicrosPerCurrencyUnit: 7000000, Model: model, Channel: "openai-direct", UsageVersion: "openai-text-v1", Rates: ai.OfficialModelRates{InputText: 2000000, OutputText: 10000000, CachedInputText: 100000}}
+		p.PlatformTextLimits = ai.TextPurposeSpendLimits{MaximumCostMicros: 100000, MaximumMicropoints: 70000000}
+		profile.Model, profile.RouteID, profile.CredentialOwner, profile.MaxMicropoints = p, p.ClientName, cred.PlatformOwner, 70000000
+		billed := &ai.BillableModelUsage{Complete: true, MappingVersion: "openai-text-v1", InputText: 1000, CachedInputText: 900, OutputText: 10}
+		round := completedCommerceTestRound{usage: governed.ObservedUsage{Known: true, PromptTokens: 1000, CompletionTokens: 10, TotalTokens: 1010, BillableUsage: billed}, err: governed.ErrObservedInvalidSettled}
+		gate := func(context.Context, ai.TextInputIdentity) (func(), error) { return nil, nil }
+		_, err := NewCommerceDecisionModel(round, id, profile, []ai.PlainReplyTurn{{User: "prior", Assistant: "previous answer"}}, gate)
+		require.ErrorIs(t, err, agent.ErrUnavailable)
+		paid, err := NewCommerceDecisionModel(round, id, profile, nil, gate)
+		require.NoError(t, err)
+		in.UsageBeforeDecision = agent.Usage{Steps: 1, ModelCalls: 1, Tokens: 1000, CostMicros: 70000}
+		next, quote, upper, err := paid.(*commerceDecisionModel).prepare(in)
+		require.NoError(t, err)
+		require.Equal(t, int64(100000), next.CommerceTaskBudget.MaxCostMicros)
+		require.Equal(t, int64(30000), next.Budget.CostMicrosRemaining)
+		require.Equal(t, int64(21000000), next.Budget.PointsRemaining)
+		require.LessOrEqual(t, quote.MaximumCostMicros, next.Budget.CostMicrosRemaining)
+		require.LessOrEqual(t, upper.BudgetMicropoints, next.Budget.PointsRemaining)
+		in.UpperBound, in.InvocationID = upper, agent.StepCallID(in.AgentRunID, 2)
+		result, err := paid.Decide(agent.WithMessageGoalDisclosure(t.Context(), func(context.Context) error { return nil }), in)
+		require.ErrorIs(t, err, agent.ErrModelInvalidOutput)
+		require.Equal(t, int64(390), result.Usage.CostMicros)
+		require.False(t, result.Usage.UsageOnly)
+		in.UsageBeforeDecision.CostMicros = 100000
+		_, err = paid.Quote(t.Context(), in)
+		require.ErrorIs(t, err, ai.ErrTextBudgetInsufficient)
+	})
 }
 
 func TestCommerceDecisionUsesOneActionAndOnlyLocalDisclosedRefs(t *testing.T) {

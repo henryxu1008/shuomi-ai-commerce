@@ -70,7 +70,7 @@ func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agen
 		return out, nil
 	}
 	if answer.Preparation != nil {
-		out.Valid = v.Prepare != nil && len(history) == 1 && settledPreparationObservation(history[0]) && v.Prepare(ctx, *answer.Preparation, req.GoalSummary)
+		out.Valid = v.Prepare != nil && len(history) == 1 && settledPreparationObservation(req, history[0]) && v.Prepare(ctx, *answer.Preparation, req.GoalSummary)
 		return out, nil
 	}
 	tools := map[string]agent.Observation{}
@@ -117,7 +117,7 @@ func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agen
 		if _, err := displayResult(answer, history, v.DescribeSource, ""); err != nil {
 			return out, nil
 		}
-		if len(answer.Text) > InlineReplyBytes && len(answer.Sources) == 0 && !settledLongPlain(answer, history) {
+		if len(answer.Text) > InlineReplyBytes && len(answer.Sources) == 0 && !settledLongPlain(req, answer, history) {
 			return out, nil
 		}
 	}
@@ -125,8 +125,19 @@ func (v Validator) ValidateDomain(ctx context.Context, req agent.Request, p agen
 	return out, nil
 }
 
-func settledPreparationObservation(o agent.Observation) bool {
-	return o.Tool == (commercetool.ToolRef{}) && o.Step == 1 && o.InvocationID != "" && o.CallID == o.InvocationID && !o.NotDispatched && o.ObservedUsage != nil && o.ObservedUsage.Known && o.ObservedUsage.UsageOnly && o.ObservedUsage.CostMicros == 0 && o.ObservedUsage.Tokens > 0 && o.AuditStatus == "" && o.ObservationInput == nil && o.ProviderToolCallID == "" && len(o.Output) == 0
+func settledPreparationObservation(req agent.Request, o agent.Observation) bool {
+	u := o.ObservedUsage
+	if u == nil || !u.Known || u.Tokens <= 0 {
+		return false
+	}
+	if u.UsageOnly {
+		if u.Currency != "" || u.CostMicros != 0 {
+			return false
+		}
+	} else if req.PromptVersion != "commerce-chat-v2" || u.Currency != "USD" || req.Limits.Currency != u.Currency || u.CostMicros <= 0 || u.CostMicros > req.Limits.CostMicros {
+		return false
+	}
+	return o.Tool == (commercetool.ToolRef{}) && o.Step == 1 && o.InvocationID != "" && o.CallID == o.InvocationID && !o.NotDispatched && o.AuditStatus == "" && o.ObservationInput == nil && o.ProviderToolCallID == "" && len(o.Output) == 0
 }
 
 // FromRecord only decodes a terminal validated result. It grants no
@@ -151,7 +162,7 @@ func FromRecord(r agent.Record) (Result, bool) {
 // It is not the source-bearing result or a preparation/listing authority.
 func LongPlainText(r agent.Record) (string, bool) {
 	result, ok := FromRecord(r)
-	if !ok || r.State.Request.PolicyVersion != LongReplyPolicy || !settledLongPlain(result, r.State.History) {
+	if !ok || r.State.Request.PolicyVersion != LongReplyPolicy || !settledLongPlain(r.State.Request, result, r.State.History) {
 		return "", false
 	}
 	if !singleSettledReply(r.State) {
@@ -160,24 +171,25 @@ func LongPlainText(r agent.Record) (string, bool) {
 	return result.Text, true
 }
 
-// SettledInlineReply excludes interruptions, tool runs, proposals, reference
-// messages, hidden retries and unobserved calls from future plain context.
+// SettledInlineReply only admits a single usage-only observation for future
+// ordinary history. Paid replies can be read but never grant that disclosure.
 func SettledInlineReply(r agent.Record) bool {
 	result, ok := FromRecord(r)
 	return ok && len(result.Text) > 0 && len(result.Text) <= InlineReplyBytes &&
-		result.Preparation == nil && len(result.Sources) == 0 && singleSettledReply(r.State)
+		result.Preparation == nil && len(result.Sources) == 0 &&
+		singleSettledReply(r.State) && r.State.History[0].ObservedUsage.UsageOnly
 }
 
 func singleSettledReply(s agent.State) bool {
-	if len(s.History) != 1 || !settledPreparationObservation(s.History[0]) {
+	if len(s.History) != 1 || !settledPreparationObservation(s.Request, s.History[0]) {
 		return false
 	}
 	o := s.History[0]
 	return s.Usage.ModelCalls == 1 && s.Usage.Steps == 2 && s.Repairs == 0 && s.RejectedPayload == nil &&
 		len(s.Unresolved) == 0 && o.CallID == agent.StepCallID(s.RunID, 1) &&
-		s.Usage.Tokens == o.ObservedUsage.Tokens && s.Usage.CostMicros == 0 && o.ObservedUsage.Currency == ""
+		s.Usage.Tokens == o.ObservedUsage.Tokens && s.Usage.CostMicros == o.ObservedUsage.CostMicros
 }
 
-func settledLongPlain(r Result, history []agent.Observation) bool {
-	return len(r.Text) > InlineReplyBytes && r.Preparation == nil && len(r.Sources) == 0 && !r.ListingSuggested && r.RevisionHint == "" && len(history) == 1 && settledPreparationObservation(history[0]) && history[0].ObservedUsage.Currency == ""
+func settledLongPlain(req agent.Request, r Result, history []agent.Observation) bool {
+	return len(r.Text) > InlineReplyBytes && r.Preparation == nil && len(r.Sources) == 0 && !r.ListingSuggested && r.RevisionHint == "" && len(history) == 1 && settledPreparationObservation(req, history[0])
 }

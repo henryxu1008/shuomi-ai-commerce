@@ -499,17 +499,22 @@ it("hides old store counts when the same user rejoins with a new membership",asy
  await act(async()=>resolveNext({conversation,messages:[{...ref,currentStoreOverview:undefined,storeOverviewUnavailable:true}],proposals:[],before:""}));expect(await screen.findByText(/当前无权查看或店铺数据暂不可用/)).toBeInTheDocument();
 });
 
-it("sends through the configured Harness once without a mode or expense prompt",async()=>{
+it.each([["usage_only","0"],["platform_points","2000000"]])("sends through the configured %s model once without a mode or expense prompt",async(billingMode,maxMicropoints)=>{
  fixture.context.aiWorkbenchExecutionKind="product.content.localize";
  const general={...conversation,businessScope:{version:"workbench-scope-v1",kind:"general"}};
- const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode:"usage_only",maxMicropoints:"0",maxModelCalls:4,textOnly:true};
+ const offer={revision:"a".repeat(64),routeRevision:"b".repeat(64),model:"Configured model",billingMode,maxMicropoints,maxModelCalls:4,textOnly:true};
  fixture.request.mockImplementation(async({route})=>{
    if(route==="conversation-read")return {conversation:general,messages:[],proposals:[],before:"",plainReplyAvailable:false,commerceGoalOffer:offer};
    if(route==="message")return {state:"COMPLETE",plainReply:"chat-plain-reply-v2",sourceSequence:1,userMessageId:operationId,assistantMessageId:conversationId};
    throw Error("unexpected");
  });
  render(tree());const input=await screen.findByLabelText("需求");await waitFor(()=>expect(input).toBeEnabled());
- expect(await screen.findByText(/最近六轮.*普通文字问答/)).toBeVisible();
+ if(billingMode==="usage_only"){
+   expect(screen.getByText(/最近六轮.*普通文字问答/)).toBeVisible();
+ }else{
+   expect(screen.queryByText(/最近六轮.*普通文字问答/)).toBeNull();
+   expect(screen.getByText(/不会引用之前的问答/)).toBeVisible();
+ }
  expect(screen.queryByRole("checkbox",{name:"作为经营任务"})).toBeNull();
  expect(screen.queryByLabelText("本次任务费用")).toBeNull();
  fireEvent.change(input,{target:{value:"你好"}});
@@ -5597,7 +5602,10 @@ it.each([true,false])("prepares cold configured follow-up only on send; availabl
    throw Error("unexpected");
  });
  render(tree());
- expect(await screen.findByText(/发送时会自动核对当前模型的官方资料/)).toBeVisible();
+ const notice=await screen.findByText(/发送时会自动核对当前模型的官方资料/);
+ expect(notice).toBeVisible();
+ expect(notice).toHaveTextContent(/企业自有模型.*最近六轮/);
+ expect(notice).toHaveTextContent(/平台模型不会引用之前的问答/);
  expect(prepared).toBe(false);
  const input=screen.getByLabelText("需求");
  fireEvent.change(input,{target:{value:"下一步做什么"}});

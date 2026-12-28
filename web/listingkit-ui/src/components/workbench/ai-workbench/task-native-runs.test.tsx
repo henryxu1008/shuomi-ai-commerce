@@ -52,7 +52,7 @@ it.each([
 });
 it("hides unrelated run and catalog cursors for stopped projects without losing them",async()=>{
  const cursor="550e8400-e29b-41d4-a716-446655440088";
- f.context={...f.context,aiWorkbenchAvailable:true,projectExecutionAvailable:true,permissions:[...f.context.permissions as string[],"workbench.project.read"]};
+ f.context={...f.context,aiWorkbenchAvailable:true,projectExecutionAvailable:true,permissions:[...f.context.permissions as string[],"workbench.project.read","workbench.task.read"]};
  f.tasks.mockResolvedValue({tasks:[],next:""});
  f.request.mockImplementation(async(_s,path:string,schema)=>schema.parse(path.startsWith("market")?
   {items:[imageSource],nextCursor:cursor}:{items:[],nextCursor:cursor}));

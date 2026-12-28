@@ -11,7 +11,7 @@ import type {EnterpriseTextProvider} from "@/lib/contracts/managed-model-channel
 import {providerPurposeHref} from "@/lib/contracts/provider-workspace-navigation";
 import {DraftRegistration,textRegistrationOnlyNotice,type RegistrationOutcome} from "./provider-models";
 import {PlatformTextDirectoryPicker} from "./provider-directory";
-import {ModelAbilities,testBudget} from "./model-abilities";
+import {commerceTestStep,ModelAbilities,testBudget} from "./model-abilities";
 import {EnterpriseTextChoice,ProviderContentDefault} from "./model-channel-configuration";
 import {ModelCategoryFilter,abilityLabel,matchesCategory,type ModelCategory} from "./model-category";
 import {PlatformTextTest,type TestStep} from "./platform-text-test";
@@ -88,8 +88,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
    const terms="测试会请模型回复 OK，核对文字回复和用量。"+testBudget(provider,connection.provider);
    const origin={connectionId,model:item.model,version:item.version,commerce:false};
    const canTestCommerce=commerceActionTestEnabled&&(!item.abilities?.length||matchesCategory(item.abilities,"text"));
-   const commerceStep:TestStep|undefined=canTestCommerce?{ability:"commerce-action-v2",
-    terms:"仅发送固定合成测试，不执行任何业务工具。"+testBudget(provider),verified:!!item.commerceActionCurrent}:undefined;
+   const commerceStep:TestStep|undefined=canTestCommerce?commerceTestStep(provider,item.commerceActionCurrent):undefined;
    const strictControls=<div className={styles.sectionHeader}>
      <div><strong>共用 Chat · 普通聊天和经营任务</strong>
       <p>{commerceStatus(item)}</p></div>

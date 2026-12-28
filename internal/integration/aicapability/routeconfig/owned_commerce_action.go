@@ -49,6 +49,41 @@ func (s *PlatformChannels) ownedCommerceActionTarget(ctx context.Context, org, c
 	return t, nil
 }
 
+// A standalone enterprise-only deployment has no platform operator or
+// enterprise text publication. Only the current registered Responses route
+// can share the strict test. The separate fixed Mini route keeps its contract.
+func (p *TextTests) platformCommerceEnabled(t textTestTarget, at time.Time) bool {
+	m := t.meta
+	return p != nil && p.ownedCommerceProject != "" && p.ownedCommerceProject == p.cfg.Operator.Project &&
+		p.cfg.OpenAIEnterpriseText && p.cfg.EnterpriseRates && t.registeredScope && t.enterpriseOpenAI &&
+		t.source == "registered-text" && m.OrganizationID == credential.PlatformOwner && m.Provider == "openai" &&
+		m.Channel == credential.OfficialOpenAIChannel && m.BaseURL == credential.OfficialOpenAIBaseURL &&
+		m.Region == "global" && m.Enabled && m.KeyPresent && m == m.WithIdentity() &&
+		t.version != "" && t.version != d.NoRevision && t.registration > 0 && p.eligible(t, at) == ""
+}
+
+func (s *PlatformChannels) platformCommerceTarget(ctx context.Context, conn, model string) (textTestTarget, error) {
+	t, err := s.textTestTarget(ctx, conn, model)
+	if err != nil {
+		return t, err
+	}
+	if !s.TextTests.platformCommerceEnabled(t, s.Catalog.now()) || s.TextTests.ownedCommerceProject != s.ProjectID {
+		return textTestTarget{}, d.ErrNeedsConfiguration
+	}
+	t.ability = ai.CommerceActionTestAbilityV2
+	return t, nil
+}
+
+// This is only the tested model fact. Qualification must independently
+// match an active enterprise grant, tariff and the original Chat limits.
+func (s *PlatformChannels) platformCommerceConfiguration(ctx context.Context, conn, model string) (d.ModelQualification, error) {
+	t, err := s.platformCommerceTarget(ctx, conn, model)
+	if err != nil {
+		return d.ModelQualification{}, err
+	}
+	return s.commerceTestQualification(ctx, t, "")
+}
+
 func (p *TextTests) resolveOwnedCommerceAction(ctx context.Context, m credential.Metadata) (credential.Secret, error) {
 	reader, ok := p.secrets.(interface {
 		ResolveOwnedText(context.Context, credential.Metadata) (credential.Secret, error)
@@ -66,8 +101,18 @@ func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrate
 	}
 	m := t.meta
 	q := textTestQuote{price: r.Price, currency: "USD", input: ai.CommerceActionTestInput, output: ai.CommerceActionTestOutput}
-	if !owned || p.ownedCommerceProject != op.Project || p.ownedCommerceProject == "" || m.OrganizationID != op.Organization || t.source != credential.OfficialMiniTemplate || !m.OwnedTextAccount() || r.Provider != "openai" || r.Model != t.model || r.EnterpriseMaxInput < q.input || r.ImageCandidate {
+	if p.ownedCommerceProject != op.Project || p.ownedCommerceProject == "" || r.Provider != "openai" || r.Model != t.model || r.EnterpriseMaxInput < q.input || r.ImageCandidate {
 		return q, "unsupported-protocol"
+	}
+	version, policy := ai.OwnedTextTestVersion, protocol.TestPolicy
+	if owned {
+		if m.OrganizationID != op.Organization || t.source != credential.OfficialMiniTemplate || !m.OwnedTextAccount() {
+			return q, "unsupported-protocol"
+		}
+	} else if t.ability != ai.CommerceActionTestAbilityV2 || op != p.cfg.Operator || !p.platformCommerceEnabled(t, time.Now()) {
+		return q, "unsupported-protocol"
+	} else {
+		version, policy = ai.TextTestVersion, ai.PlatformCommerceActionTestPolicy
 	}
 	if r.Input <= 0 || r.Output <= 0 || r.Cached < 0 || r.Cached > r.Input {
 		return q, "price-missing"
@@ -76,7 +121,7 @@ func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrate
 	if snapshot == "" {
 		snapshot = t.model
 	}
-	if r.ConfirmedSnapshot == "" || r.ConfirmedSnapshot != snapshot {
+	if r.ConfirmedSnapshot == "" || r.ConfirmedSnapshot != snapshot || ai.TextTestLimit(m.Provider, snapshot) != ai.TextTestLimit(m.Provider, t.model) {
 		return q, "unsupported-protocol"
 	}
 	cost, ok := ai.TextTestCost(q.input, q.output, 0, r.Input, r.Output, r.Cached)
@@ -88,8 +133,12 @@ func (p *TextTests) commerceActionQuote(t textTestTarget, key string, r testrate
 		return q, "unsupported-protocol"
 	}
 	q.worst = cost
-	raw, _ := json.Marshal([]any{op, protocol.TestPolicy, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, r, q.currency, q.input, q.output, q.worst, q.wire.Digest()})
-	q.id = ai.ScopedCommandID("oaip-offer-", ai.OwnedTextTestVersion, op.Organization, op.Actor, string(raw))
+	terms := []any{op, policy, key, t.source, m.ConnectionID, m.Revision, t.registration, m.Reference, m.EndpointDigest, t.version, r, q.currency, q.input, q.output, q.worst, q.wire.Digest()}
+	if !owned {
+		terms = append(terms, p.cfg.Version, p.cfg.From, p.cfg.Until, p.cfg.Source)
+	}
+	raw, _ := json.Marshal(terms)
+	q.id = ai.ScopedCommandID("oaip-offer-", version, op.Organization, op.Actor, string(raw))
 	return q, ""
 }
 
@@ -112,24 +161,40 @@ func (s *PlatformChannels) currentCommerceReceipt(ctx context.Context, t textTes
 	if !protocolOK {
 		return zero, "", d.ErrInvalid
 	}
-	f, ok, err := s.TextTests.ledger.AbilityProof(ctx, t.meta, t.model, t.version, protocol.TestPolicy, s.ProjectID, t.ability, t.registration)
+	policy := protocol.TestPolicy
+	platform := t.meta.OrganizationID == credential.PlatformOwner
+	if platform {
+		if t.ability != ai.CommerceActionTestAbilityV2 || !s.TextTests.platformCommerceEnabled(t, s.Catalog.now()) {
+			return zero, "", nil
+		}
+		policy = ai.PlatformCommerceActionTestPolicy
+	}
+	f, ok, err := s.TextTests.ledger.AbilityProof(ctx, t.meta, t.model, t.version, policy, s.ProjectID, t.ability, t.registration)
 	if err != nil || !ok {
 		return zero, "", err
 	}
 	q := f.PlatformVerification.TextTest
+	model := q.Owned
+	if platform {
+		op := s.TextTests.cfg.Operator
+		if f.TenantID != op.Organization || f.UserID != op.Actor || f.MemberID != op.Member {
+			return zero, "", nil
+		}
+		model = q.PlatformCommerce
+	}
 	now := s.Catalog.now()
-	if q.Owned == nil || q.Owned.Template != t.source || q.Owned.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || q.Owned.Snapshot == "" || now.Before(f.FinishedAt) {
+	if model == nil || model.Template != t.source || model.InferenceSHA != t.meta.EndpointDigest || !q.ReplyOK || model.Snapshot == "" || now.Before(f.FinishedAt) {
 		return zero, "", nil
 	}
-	if s.TextTests.rates.CommerceSnapshotChanged(t.model, q.Owned.CommerceCapacity.PublicModel, q.Owned.Snapshot) {
+	if s.TextTests.rates.CommerceSnapshotChanged(t.model, model.CommerceCapacity.PublicModel, model.Snapshot) {
 		return zero, "", nil
 	}
-	wire, ok := governed.NewOwnedCommerceProtocolTestWire(t.meta.BaseURL, t.model, q.Owned.Snapshot, t.ability)
+	wire, ok := governed.NewOwnedCommerceProtocolTestWire(t.meta.BaseURL, t.model, model.Snapshot, t.ability)
 	if !ok || f.InputHash != wire.Digest() {
 		return zero, "", nil
 	}
-	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, q.Owned.Snapshot, q.Owned.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), "openai-text-v1", f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
-	return f, ai.ScopedCommandID("ability-", protocol.TestPolicy, t.meta.OrganizationID, t.meta.ConnectionID, string(raw)), nil
+	raw, _ := json.Marshal([]any{t.meta.Reference, t.meta.EndpointDigest, t.registration, t.model, t.version, model.Snapshot, model.SourceSHA, protocol.Schema, fmt.Sprintf("%x", sha256.Sum256([]byte(protocol.Format))), "openai-text-v1", f.InputHash, f.FinishedAt.Unix(), f.InvocationID})
+	return f, ai.ScopedCommandID("ability-", policy, t.meta.OrganizationID, t.meta.ConnectionID, string(raw)), nil
 }
 
 func (s *PlatformChannels) commerceActionConfiguration(ctx context.Context, a ownedTextAccount, model d.EnterpriseBailianModelDraft) (d.ModelQualification, error) {
@@ -166,11 +231,22 @@ func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t text
 	if err != nil {
 		return q, err
 	}
+	platform := t.meta.OrganizationID == credential.PlatformOwner
+	var metadata *ai.OwnedTextTestEvidence
 	snapshot := t.model
 	if proof != "" {
-		snapshot = f.PlatformVerification.TextTest.Owned.Snapshot
+		metadata = f.PlatformVerification.TextTest.Owned
+		if platform {
+			metadata = f.PlatformVerification.TextTest.PlatformCommerce
+		}
+		snapshot = metadata.Snapshot
 	}
-	q.Reference = d.CommerceActionReference(q.OrganizationID, t.meta.ConnectionID, t.model, t.version, t.meta.Reference, snapshot)
+	if platform {
+		q.Source, q.CredentialOwner = "platform", credential.PlatformOwner
+		q.Reference = d.ModelBindingReference{ID: ai.PlatformTextBindingID(t.meta.ConnectionID, t.model), Version: t.version}
+	} else {
+		q.Reference = d.CommerceActionReference(q.OrganizationID, t.meta.ConnectionID, t.model, t.version, t.meta.Reference, snapshot)
+	}
 	if q.Reference.ID == "" {
 		return q, d.ErrUnavailable
 	}
@@ -180,7 +256,7 @@ func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t text
 	q.BoundEvidenceVersion = proof
 	q.Reason = "MODEL_CAPACITY_MISSING"
 	receipt := f.PlatformVerification.TextTest
-	cap := receipt.Owned.CommerceCapacity
+	cap := metadata.CommerceCapacity
 	// The immutable receipt identifies the tested route. A protocol-only
 	// receipt can later gain the missing official facts, without another call.
 	missing := cap == (ai.CommerceModelCapacity{})
@@ -194,13 +270,13 @@ func (s *PlatformChannels) commerceTestQualification(ctx context.Context, t text
 		if !cap.CurrentAt(now) {
 			return q, nil
 		}
-	} else if cap.SourceSHA != receipt.Owned.SourceSHA {
+	} else if cap.SourceSHA != metadata.SourceSHA {
 		return q, nil
 	}
 	if !cap.Valid() || cap.ObservedAt > now.Unix() || cap.Snapshot != snapshot || cap.InputTokens < receipt.InputCount || cap.OutputTokens < int64(f.CompletionTokens) || cap.ContextTokens < receipt.InputCount+int64(f.CompletionTokens) {
 		return q, nil
 	}
-	e := d.CommerceActionConfiguration{OriginWithoutCapacity: missing, Capacity: cap, ReceiptProof: proof, CredentialReference: t.meta.Reference, ConnectionID: t.meta.ConnectionID, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Model: t.model, ModelVersion: t.version, PriceMaxInput: receipt.Owned.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
+	e := d.CommerceActionConfiguration{OriginWithoutCapacity: missing, Capacity: cap, ReceiptProof: proof, CredentialReference: t.meta.Reference, ConnectionID: t.meta.ConnectionID, CredentialRevision: t.meta.Revision, RegistrationRevision: t.registration, Model: t.model, ModelVersion: t.version, PriceMaxInput: metadata.MaxInput, InputMicros: receipt.InputMicros, OutputMicros: receipt.OutputMicros, CachedMicros: receipt.CachedMicros}
 	if t.ability == ai.CommerceActionTestAbilityV2 {
 		e.SchemaVersion = ai.CommerceDecisionSchemaV2
 	}

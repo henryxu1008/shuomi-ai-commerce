@@ -5,13 +5,13 @@ import {useSearchParams} from "next/navigation";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {fetchTaskCenterSummary} from "@/lib/api/task-center-summary";
-import {reviewInScope,taskRunKey} from "@/lib/contracts/task-center-summary";
+import {reviewInScope,taskRunKey,taskFilter,taskFilterQuery,type TaskScopeKind} from "@/lib/contracts/task-center-summary";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
 import { WorkScopePicker, scopeLabel } from "./work-scope-picker";
 import type { WorkScopeOption } from "@/lib/contracts/ai-workbench";
-import { requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
+import { AIWorkbenchError, requestAIWorkbench, type AIScope } from "@/lib/api/ai-workbench";
 import { fetchProductTitleProposals } from "@/lib/api/product-title-review-client";
 import { contentSelectionLabel } from "@/lib/contracts/content-selection";
 import { findConsoleRoute } from "@/lib/workbench/console-navigation";
@@ -58,16 +58,15 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const [schedulesView,setSchedulesView]=useState(false);
   const scheduleSearch=useSearchParams()?.toString()??(typeof window==="undefined"?"":window.location.search);
   useEffect(()=>{let active=true;queueMicrotask(()=>{if(active)setSchedulesView(new URLSearchParams(scheduleSearch).get("view")==="schedules")});return()=>{active=false}},[scheduleSearch]);
-  const schedules=useQuery({queryKey:["ai-schedule-availability",scope.userId,scope.organizationId,authorizationKey],enabled:context.aiWorkbenchAvailable,queryFn:({signal})=>requestAIWorkbench({route:"schedule-availability",method:"GET",path:"schedules/availability",scope,signal}),retry:false,refetchOnWindowFocus:false});
+  const schedules=useQuery({queryKey:["ai-schedule-availability",scope.userId,scope.organizationId,authorizationKey],enabled:tasksAvailable && context.aiWorkbenchAvailable,queryFn:({signal})=>requestAIWorkbench({route:"schedule-availability",method:"GET",path:"schedules/availability",scope,signal}),retry:false,refetchOnWindowFocus:false});
   function showSchedules(value:boolean){setSchedulesView(value);const url=new URL(window.location.href);if(value)url.searchParams.set("view","schedules");else{url.searchParams.delete("view");url.searchParams.delete("schedule_id");url.searchParams.delete("schedule_proposal");}window.history.replaceState(null,"",url);}
-  const [selection, setSelection] = useState<Selection | undefined>(initialProposalId ? {kind:"review", id:initialProposalId} : undefined);
+  const filter = taskFilter(new URLSearchParams(scheduleSearch));
+  const {kind:filterKind,id:filterId} = filter;
+  const filterQuery = taskFilterQuery(filter);
+  const canFilter = tasksAvailable && context.aiWorkbenchAvailable;
+  const needsOption = filterKind==="project" || filterKind==="store";
+  const [selection, setSelection] = useState<Selection | undefined>(initialProposalId && !needsOption && filterKind!=="invalid" ? {kind:"review", id:initialProposalId} : undefined);
   const [search, setSearch] = useState("");
-  const [filterKind,setFilterKind] = useState<"all"|"general"|"project"|"store"|"unrecorded">("all");
-  const [filterScope,setFilterScope] = useState<WorkScopeOption>();
-  const filterReady = (filterKind !== "project" && filterKind !== "store") || !!filterScope;
-  const filterQuery = new URLSearchParams({scopeKind:filterKind});
-  if(filterKind==="project" && filterScope?.scope.projectId) filterQuery.set("projectId",filterScope.scope.projectId);
-  if(filterKind==="store" && filterScope?.scope.storeId) filterQuery.set("storeId",filterScope.scope.storeId);
   const [reviewRef, setReviewRef] = useState<string>();
   const [pausedOnly, setPausedOnly] = useState(false);
   const [projectView, setProjectView] = useState<"waiting"|"stopped">();
@@ -76,7 +75,24 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const [taskLocked, setTaskLocked] = useState(false);
   const locked = reviewLocked || taskLocked;
   const [generation, setGeneration] = useState(0);
-  const native=useNativeRuns(scope,authorizationKey,nativeRunsAvailable && (filterKind==="all"||filterKind==="unrecorded"),generation);
+  const restored=useQuery({
+    queryKey:["ai-task-scope",scope.userId,scope.organizationId,authorizationKey,mode,filterKind,filterId,generation],
+    enabled:canFilter && needsOption && !!filterId,
+    queryFn:async({signal})=>{
+      const query = new URLSearchParams({kind:filterKind,[filterKind+"Id"]:filterId!});
+      const page=await requestAIWorkbench({route:"task-scope-options",method:"GET",scope,signal,path:"tasks/scopes?"+query});
+      const [row]=page.options;
+      if(page.incomplete || page.next || page.options.length!==1 || row.scope.kind!==filterKind ||
+        (filterKind==="project"?row.scope.projectId:row.scope.storeId)!==filterId) return null;
+      return row;
+    },
+    retry:false,gcTime:0,staleTime:0,refetchOnMount:"always",refetchOnWindowFocus:false,refetchOnReconnect:false,
+  });
+  const filterScope=canFilter && restored.isFetchedAfterMount && restored.isSuccess && !restored.isFetching ? restored.data ?? undefined : undefined;
+  const filterReady=filterKind==="all" || canFilter && filterKind!=="invalid" && (!needsOption || !!filterScope);
+  const checking=canFilter && needsOption && !!filterId && restored.isFetching;
+  const unavailable=!filterReady && !checking && (!canFilter || filterKind==="invalid" || !!filterId);
+  const native=useNativeRuns(scope,authorizationKey,nativeRunsAvailable && filterReady && (filterKind==="all"||filterKind==="unrecorded"),generation);
   const [reviewPosition, setReviewPosition] = useState({ cursors:[undefined] as (string | undefined)[], page:1 });
   const [accessError, setAccessError] = useState<unknown>();
   const detailDialog = useRef<HTMLDialogElement>(null);
@@ -100,7 +116,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     }
   }, [selection]);
   const showNative = native.enabled && !projectView;
-  const showReviews = !pausedOnly && !projectView && (filterKind==="all"||filterKind==="unrecorded"||filterKind==="general") && productReviewAvailable && (mode === "all" || mode === "pending");
+  const showReviews = filterReady && !pausedOnly && !projectView && (filterKind==="all"||filterKind==="unrecorded"||filterKind==="general") && productReviewAvailable && (mode === "all" || mode === "pending");
   const canWriteReview = context.permissions.includes("listingkit.admin.write");
   const tasks = useInfiniteQuery({
     queryKey: ["ai-tasks", scope.userId, scope.organizationId, authorizationKey, mode, generation,filterQuery.toString()], enabled: tasksAvailable && filterReady,
@@ -109,6 +125,11 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     retry:false, staleTime:0, gcTime:0, refetchOnWindowFocus:false, refetchOnReconnect:false,
     refetchInterval: query => !selection && !locked && query.state.status === "success" && query.state.data?.pages.length === 1 && query.state.data.pages[0].tasks?.some(item => item.projectionAvailable && item.state === "RUNNING") ? 15_000 : false,
   });
+  // The list can lose access after the picker succeeds (including on a
+  // background poll or the next page). Discard its selection and totals.
+  const denied=tasks.error instanceof AIWorkbenchError &&
+    ["FORBIDDEN","PERMISSION_DENIED","AUTHENTICATION_REQUIRED","UNAUTHORIZED","NOT_FOUND","IDENTITY_CONTEXT_CHANGED","ORGANIZATION_CONTEXT_CHANGED"].includes(tasks.error.code);
+  const scopeLost=needsOption && denied;
   const reviews = useQuery({ ...reviewQueryPolicy,
     queryKey:["workbench", scope.userId, scope.organizationId, authorizationKey, "task-center-reviews", generation, reviewPosition],
     enabled:showReviews && !accessError,
@@ -118,7 +139,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
     setAccessError(reviews.error); setReviewLocked(false);
     if (!taskLocked) setSelection(undefined);
   }
-  const page = tasks.isError ? [] : Array.from(new Map(tasks.data?.pages.flatMap(part => part.tasks ?? []).map(item => [item.id, item]) ?? []).values());
+  const page = !filterReady || tasks.isError ? [] : Array.from(new Map(tasks.data?.pages.flatMap(part => part.tasks ?? []).map(item => [item.id, item]) ?? []).values());
   const incomplete = tasks.data?.pages.some(page=>page.incomplete) ?? false;
   const matchesMode = (state?: string) => pausedOnly ? state === "PAUSED" : mode === "all" ||
     mode === "pending" && state === "WAITING_CONFIRMATION" || mode === "running" && state === "RUNNING" ||
@@ -147,7 +168,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const fetchNextPage = tasks.fetchNextPage, loadedPages = tasks.data?.pages.length ?? 0;
   useEffect(() => { if (searching && !locked) void fetchNextPage(); }, [searching, locked, fetchNextPage, loadedPages]);
   const moreSources = [
-    tasksAvailable && tasks.hasNextPage && "更早任务",
+    tasksAvailable && filterReady && !denied && tasks.hasNextPage && "更早任务",
     showReviews && !accessError && reviews.data?.next_cursor && "下一页提案",
     showReviews && !accessError && reviewPosition.cursors.length>1 && "上一页提案",
     ...(showNative ? native.sources : []).filter(source=>source.next && !source.loading && !source.error).map(source=>source.entry.name+"的运行记录"),
@@ -155,19 +176,29 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   ].filter(Boolean);
   const refetchReviews = reviews.refetch;
   const reviewChanged = useCallback(() => {
-    void refetchReviews();
+    if(showReviews && !accessError) void refetchReviews();
     void client.invalidateQueries({queryKey:["ai-task",scope.userId,scope.organizationId,authorizationKey]});
     void client.invalidateQueries({queryKey:["ai-tasks",scope.userId,scope.organizationId,authorizationKey]});
     void client.invalidateQueries({queryKey:["task-center-summary",scope.userId,scope.organizationId,authorizationKey]});
-  }, [refetchReviews, client, scope.userId, scope.organizationId, authorizationKey]);
+  }, [showReviews, accessError, refetchReviews, client, scope.userId, scope.organizationId, authorizationKey]);
   // A partial Task projection cannot discard the Review owner's unknown intent.
   const observeReview = useCallback((id?: string) => { if (id && !locked) setReviewRef(id); }, [locked, setReviewRef]);
-  function select(next?: Selection) {
+  function select(next?: Selection, nextFilter?: URLSearchParams) {
     if (locked) return;
     setSelection(next); setReviewRef(next?.kind === "task" ? page.find(item=>item.id===next.id)?.reviewId : undefined);
     const url = new URL(window.location.href);
     if (next?.kind === "review") url.searchParams.set("proposal_id", next.id); else url.searchParams.delete("proposal_id");
+    if (nextFilter) {
+      for(const name of ["scopeKind","projectId","storeId"]) url.searchParams.delete(name);
+      if(nextFilter.get("scopeKind")!=="all") nextFilter.forEach((value,name)=>url.searchParams.set(name,value));
+    }
     window.history.replaceState(null,"",url);
+  }
+  function changeFilter(kind:TaskScopeKind, option?:WorkScopeOption) {
+    if (locked) return;
+    const id=kind==="project"?option?.scope.projectId:option?.scope.storeId;
+    select(undefined,taskFilterQuery({kind,id}));
+    setReviewPosition({cursors:[undefined],page:1});
   }
   function refresh() {
     if (locked) return;
@@ -183,7 +214,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   const renderReview = (id: string) => <ProposalSession key={id} titleReportAvailable={titleReportAvailable && !reviews.data?.items.some(p=>p.proposal_id===id && p.workbench_scoped)} proposalId={id} organizationId={scope.organizationId} scope={JSON.stringify([scope,authorizationKey])}
     userId={scope.userId} roles={context.roles} permissions={context.permissions} onLocked={setReviewLocked} interactionLocked={taskLocked}
     onDenied={error=>{setReviewLocked(false);setAccessError(error);if(!taskLocked)setSelection(undefined);}} onChanged={reviewChanged} />;
-  const canChat = tasksAvailable && context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true && context.aiWorkbenchPlanningReadiness === "AVAILABLE";
+  const canChat = tasksAvailable && context.aiWorkbenchAvailable && context.effectiveOrganization?.capabilities?.["workbench.chat.use"] === true && context.aiWorkbenchPlanningReadiness === "AVAILABLE";
   const available = tasksAvailable || nativeRunsAvailable || productReviewAvailable || sheinRecordsAvailable && (mode === "all" || mode === "completed");
   const [summaryOpen,setSummaryOpen]=useState(false);
   let detail: ReactNode = <ConsoleState kind="empty" title="选择一条任务或待确认事项">查看当前状态、建议与依据，再决定下一步操作。</ConsoleState>;
@@ -191,7 +222,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
   if (selection?.kind === "review" && productReviewAvailable) detail = renderReview(selection.id);
   const selectedNative=selection?.kind==="native"?native.items.find(item=>item.key===selection.id):undefined;
   if(selectedNative)detail=<NativeRunDetail record={selectedNative} locked={locked} scope={scope} destinations={nativeRunDestinations}/>;
-  const statusLink = (filter: (typeof filters)[number]) => <Link key={filter.mode} href={filter.href}
+  const statusLink = (filter: (typeof filters)[number]) => <Link key={filter.mode} href={filterKind==="all"?filter.href:filter.href+"?"+filterQuery}
     aria-current={!projectView && !pausedOnly && mode===filter.mode ? "page" : undefined}
     aria-disabled={locked || undefined} tabIndex={locked ? -1 : undefined} prefetch={false}
     onClick={event=>{
@@ -199,7 +230,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       else if(pausedOnly||projectView){select();setPausedOnly(false);setProjectView(undefined);}
     }}>{filter.mode==="running"?"进行中":filter.mode==="errors"?"异常任务":filter.label}</Link>;
   if(schedulesView&&context.aiWorkbenchAvailable)return <ScheduleManager key={JSON.stringify([scope,authorizationKey])} scope={scope} authorizationKey={authorizationKey} canUse={context.permissions.includes("workbench.agent.use")} onBack={()=>showSchedules(false)}/>;
-  return <ConsolePage layout="overview" title="任务中心" description="通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
+  return <ConsolePage layout="overview" title="任务中心" description={canChat ? "通过硕米 Chat 发起任务，在这里跟踪进展、处理确认事项并查看成果。" : "在这里跟踪任务进展、处理确认事项并查看成果。"} breadcrumbs={findConsoleRoute(filters.find(item=>item.mode===mode)!.href)?.trail}
     actions={canChat ? <Button asChild><Link href="/workbench/ai/chat/new" prefetch={false} aria-disabled={locked || undefined}
       tabIndex={locked ? -1 : undefined} onClick={event=>{if(locked)event.preventDefault();}}>＋ 新建任务</Link></Button> : undefined}>
     <WorkbenchViewNav className={records.segments} label="任务状态">
@@ -215,15 +246,17 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         value={search} disabled={locked} onChange={event=>setSearch(event.target.value)} />
       <Button variant="outline" size="sm" disabled={locked || !search} onClick={()=>setSearch("")}>清除搜索</Button>
       <Button variant="outline" size="sm" disabled={locked} onClick={refresh}>刷新状态</Button>
-      {context.aiWorkbenchAvailable ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>{select();setReviewPosition({cursors:[undefined],page:1});setFilterScope(undefined);setFilterKind(event.target.value as typeof filterKind);}}><option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
-      {tasksAvailable&&(filterKind==="project"||filterKind==="store") ? <WorkScopePicker key={filterKind} initialKind={filterKind} fixedKind scope={scope} authorizationKey={authorizationKey} disabled={locked} selected={filterScope} onSelect={value=>{select();setFilterScope(value);}}/> : null}
+      {canFilter ? <label className={styles.scopeFilter}>工作范围<select aria-label="工作范围筛选" value={filterKind} disabled={locked} onChange={event=>changeFilter(event.target.value as TaskScopeKind)}>{filterKind==="invalid" && <option value="invalid" disabled>范围无效</option>}<option value="all">全部范围</option><option value="general">通用业务</option><option value="project">项目</option><option value="store">店铺</option><option value="unrecorded">未记录工作范围</option></select></label> : null}
+      {canFilter && needsOption ? <WorkScopePicker key={filterKind+generation} initialKind={filterKind} fixedKind scope={scope} authorizationKey={JSON.stringify([authorizationKey,mode,generation,scopeLost])} disabled={locked} selected={scopeLost?undefined:filterScope} onSelect={value=>changeFilter(filterKind,value)}/> : null}
+      {checking && <p role="status">正在核对原工作范围…</p>}
+      {(unavailable || scopeLost) && <p role="status">原工作范围不可用，请重新选择。{!canFilter && <Button variant="outline" disabled={locked} onClick={()=>changeFilter("all")}>查看全部可见任务</Button>}</p>}
     </Card>
     <details className={styles.filterHelp} open={summaryOpen} onToggle={event=>setSummaryOpen(event.currentTarget.open)}>
       <summary>任务统计和说明</summary>
       {summaryOpen && <TaskStatistics scope={scope} authorizationKey={authorizationKey} generation={generation}
-        filter={filterQuery.toString()} available={available} filterReady={filterReady}/>}
+        filter={filterQuery.toString()} available={available} filterReady={filterReady && !denied}/>}
     </details>
-    {projectView==="waiting" ? filterReady && ["all","project","store"].includes(filterKind)
+    {projectView==="waiting" ? filterReady && !denied && ["all","project","store"].includes(filterKind)
       ? <PlannedProjectSteps scope={scope} authorizationKey={authorizationKey} generation={generation} search={search} locked={locked} projectId={filterScope?.scope.projectId} storeId={filterScope?.scope.storeId}/>
       : <ConsoleState kind="empty" title="请选择包含项目的工作范围" />
     : !available ? <ConsoleState kind="unavailable" title="暂未启用">当前应用未启用硕米 Chat 与业务任务。</ConsoleState> :
@@ -245,7 +278,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
       </dialog>}
       <Card className={records.panel}><header className={records.panelHeader}><h2 tabIndex={-1} ref={listHeading}>任务列表</h2><span className={records.muted}>已显示 {rows.length} 项</span></header>
         {tasksAvailable && filterReady && tasks.isPending ? <ConsoleState kind="loading" title={mode==="all" ? "正在读取任务" : "正在查找符合筛选的任务"} /> : null}
-        {tasksAvailable && tasks.isError ? <ConsoleState kind="error" title={tasks.data ? "部分任务读取失败" : "任务读取失败"}>{errorText(tasks.error)} <Button variant="outline" disabled={locked} onClick={()=>void(tasks.isFetchNextPageError ? tasks.fetchNextPage() : tasks.refetch())}>重试</Button></ConsoleState> : null}
+        {tasksAvailable && filterReady && !scopeLost && tasks.isError ? <ConsoleState kind="error" title={tasks.data ? "部分任务读取失败" : "任务读取失败"}>{errorText(tasks.error)} <Button variant="outline" disabled={locked} onClick={()=>void(tasks.isFetchNextPageError ? tasks.fetchNextPage() : tasks.refetch())}>重试</Button></ConsoleState> : null}
         {showReviews && (reviews.isPending || reviews.isFetching) && !accessError ? <ConsoleState kind="loading" title="正在读取内容提案">正在校验当前授权范围。</ConsoleState> : null}
         {accessError || showReviews && reviews.isError ? <ReviewError error={accessError ?? reviews.error} recover={refresh} /> : null}
         {rows.length>0 && <div className={records.scroll} tabIndex={0} role="region" aria-label="任务列表">
@@ -272,7 +305,7 @@ export function TaskBrowser({ scope, authorizationKey, mode, tasksAvailable, pro
         {filterReady && !incomplete && !rows.length && !searching && !moreSources.length && (!showNative || native.ready) && (!tasksAvailable || !tasks.isPending && !tasks.isError) && (!showReviews || reviews.isSuccess && !reviews.isFetching) ? <ConsoleState kind="empty" title={search ? "已加载记录中没有匹配项" : "当前筛选无任务"}>任务沿原业务入口发起；已生成建议的运行保留在全部记录，待确认提案按原审核权限读取。</ConsoleState> : null}
         <section aria-label="继续查找记录">
           {showNative && <NativeRunReadStatus runs={native} locked={locked}/>}
-          {tasksAvailable && tasks.hasNextPage && !searching ? <Button variant="outline" disabled={locked || tasks.isFetching} onClick={()=>void tasks.fetchNextPage()}>加载更早任务</Button> : null}
+          {tasksAvailable && filterReady && !denied && tasks.hasNextPage && !searching ? <Button variant="outline" disabled={locked || tasks.isFetching} onClick={()=>void tasks.fetchNextPage()}>加载更早任务</Button> : null}
           {showReviews && !accessError ? <div className={styles.pagination}><span>提案第 {reviewPosition.page} 页</span>
             <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || reviewPosition.cursors.length<=1} onClick={()=>{select();setReviewPosition(old=>({cursors:old.cursors.slice(0,-1),page:old.page-1}));}}>上一页提案</Button>
             <Button variant="outline" size="sm" disabled={locked || reviews.isFetching || !reviews.data?.next_cursor} onClick={()=>{const cursor=reviews.data?.next_cursor;if(cursor){select();setReviewPosition(old=>({cursors:[...old.cursors,cursor].slice(-50),page:old.page+1}));}}}>下一页提案</Button>

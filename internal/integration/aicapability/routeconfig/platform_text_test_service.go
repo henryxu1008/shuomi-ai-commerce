@@ -479,8 +479,11 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 	var v TextTestView
 	protocol, strictAction := ai.CommerceProtocolForAbility(ability)
 	allowed := func(c context.Context) bool {
-		if strictAction {
-			return owned && s.ownedCommerceTestActor(c, op, authorize)
+		if strictAction && owned {
+			return s.ownedCommerceTestActor(c, op, authorize)
+		}
+		if strictAction && ability != ai.CommerceActionTestAbilityV2 {
+			return false
 		}
 		if owned {
 			return s.ownedTestActor(c, op, authorize)
@@ -510,6 +513,9 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		return old, err
 	}
 	target := func(c context.Context) (textTestTarget, error) {
+		if strictAction && !owned {
+			return s.platformCommerceTarget(c, conn, model)
+		}
 		if strictAction {
 			t, err := s.ownedCommerceActionTarget(c, op.Organization, conn, model)
 			t.ability = ability
@@ -605,7 +611,7 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 			return v, nil
 		}
 		upper := p.cfg.Until
-		if strictAction {
+		if strictAction && owned {
 			upper = rate.Until
 		}
 		if !rate.ValidBefore.IsZero() && rate.ValidBefore.Before(upper) {
@@ -667,6 +673,10 @@ func (s *PlatformChannels) TestAccountAbility(ctx context.Context, op PlatformOp
 		if strictAction {
 			fact.PolicyVersion = protocol.TestPolicy
 		}
+	} else if strictAction {
+		fact.PolicyVersion = ai.PlatformCommerceActionTestPolicy
+		e.PlatformCommerce = ownedTestEvidence(t, rate)
+		e.PlatformCommerce.InferenceSHA = t.meta.EndpointDigest
 	}
 	// A second tab may already hold its own valid signed offer. Recheck
 	// current proof under the existing payer and channel locks, after the
@@ -764,7 +774,7 @@ func (p *TextTests) send(ctx context.Context, t textTestTarget, q textTestQuote,
 		var err error
 		if e.Owned != nil && t.presetImage() && t.meta.Provider == "grsai" {
 			secret, err = p.resolveOwnedGRSaiImage(ctx, t.meta)
-		} else if ai.IsCommerceActionAbility(t.ability) {
+		} else if e.Owned != nil && ai.IsCommerceActionAbility(t.ability) {
 			secret, err = p.resolveOwnedCommerceAction(ctx, t.meta)
 		} else if e.Owned != nil {
 			secret, err = p.resolveOwned(ctx, t.meta)

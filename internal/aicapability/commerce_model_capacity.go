@@ -53,7 +53,7 @@ func (c CommerceModelCapacity) CurrentAt(at time.Time) bool {
 	return c.Valid() && at.Unix() >= c.ObservedAt && at.Unix() < c.ValidUntil
 }
 
-// OwnedCommerceActionEvidence is the current purpose-only strict action receipt
+// OwnedCommerceActionEvidence retains its persisted name for both payers. It binds the strict action receipt
 // and official model/price facts, not the old ordinary-text qualification or
 // a platform tariff. ModelProfile freezes the exact documented wire snapshot.
 type OwnedCommerceActionEvidence struct {
@@ -81,31 +81,46 @@ func (e OwnedCommerceActionEvidence) Valid() bool {
 		e.CachedMicros >= 0 && e.CachedMicros <= e.InputMicros
 }
 
-// No model-specific branch, no inherited plain-Chat proof, and no platform
-// balance is implied by these enterprise-owned pricing and capability facts.
-func (p ModelProfile) ownedCommerceActionShape() bool {
+// This checks the protocol, not the caller’s authority to use the credential.
+func (p ModelProfile) countedCommerceShape() bool {
 	e := p.OwnedCommerceAction
 	endpoint := sha256.Sum256([]byte(OfficialOpenAITextEndpoint))
 	cacheProofOK := e.CacheGuideSHA == ""
 	if p.CommerceExecutionVersion == CommerceExecutionExplicitCacheV3 {
 		cacheProofOK = validTextDigest(e.CacheGuideSHA)
 	}
+	switch p.BillingMode {
+	case ModelUsageOnly:
+		if !IsScopedCommandID("um-commerce-", p.ClientName) || p.ModelID != e.Capacity.Snapshot || p.PlatformTextLimits != (TextPurposeSpendLimits{}) {
+			return false
+		}
+	case ModelPlatformPoints:
+		// Validate calls this method. Only check the nonrecursive tariff binding here.
+		t := p.OfficialTariff
+		if e.SchemaVersion != CommerceDecisionSchemaV2 || !p.AdaptiveCommerceExecution() || !p.PlatformOpenAIShape() ||
+			!t.Valid() || t.Channel != "openai-direct" || t.Currency != "USD" || t.Model != e.Capacity.Snapshot || !t.MatchesWireModel(e.RegisteredModel) ||
+			t.UsageVersion != p.UsageMappingVersion || t.PriceVersion != p.CostPricingVersion || e.RegisteredModel != p.ModelID ||
+			t.Rates != (OfficialModelRates{InputText: e.InputMicros, OutputText: e.OutputMicros, CachedInputText: e.CachedMicros}) ||
+			p.InputMicrosPerMillion != e.InputMicros || p.OutputMicrosPerMillion != e.OutputMicros {
+			return false
+		}
+	default:
+		return false
+	}
 	return e.Valid() && cacheProofOK && p.CommerceDecisionEvidence == "" && !p.hasOwnedTextBinding() &&
 		p.AdapterPolicyVersion == PlatformOpenAITextPolicy && p.ProviderID == "openai" &&
 		p.AdapterKind == "openai-responses" && p.UsageMappingVersion == "openai-text-v1" &&
-		p.BillingMode == ModelUsageOnly && IsScopedCommandID("uc-", p.ConnectionID) &&
-		IsScopedCommandID("um-commerce-", p.ClientName) && p.ModelID == e.Capacity.Snapshot &&
+		IsScopedCommandID("uc-", p.ConnectionID) &&
 		p.EndpointIdentityDigest == hex.EncodeToString(endpoint[:]) &&
 		p.MaximumPromptTokens > 0 && p.MaximumPromptTokens <= e.Capacity.InputTokens &&
 		p.MaximumPromptTokens <= e.PriceMaxInput && p.MaximumCompletionTokens >= 16 &&
 		p.MaximumCompletionTokens <= e.Capacity.OutputTokens &&
 		(p.AdaptiveCommerceExecution() && p.MaximumPromptTokens <= e.Capacity.ContextTokens-16 && p.MaximumCompletionTokens < e.Capacity.ContextTokens ||
-			p.CommerceExecutionVersion == "" && p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens) &&
-		p.PlatformTextLimits == (TextPurposeSpendLimits{})
+			p.CommerceExecutionVersion == "" && p.MaximumPromptTokens <= e.Capacity.ContextTokens-p.MaximumCompletionTokens)
 }
 
-// CountedCommerceAction describes the structural owned route. The current
+// CountedCommerceAction describes the structural route for either payer. The current
 // authority additionally checks freshness of its receipt and supplier facts.
 func (p ModelProfile) CountedCommerceAction() bool {
-	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) && p.OutputSchemaVersion == CommerceEvidenceSchema(p.OwnedCommerceAction.SchemaVersion) && p.ownedCommerceActionShape()
+	return CommerceProtocolMatches(p.OutputSchemaVersion, p.PromptVersion) && p.OutputSchemaVersion == CommerceEvidenceSchema(p.OwnedCommerceAction.SchemaVersion) && p.countedCommerceShape()
 }

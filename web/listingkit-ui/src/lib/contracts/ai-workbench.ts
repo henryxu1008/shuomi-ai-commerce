@@ -98,7 +98,7 @@ export type AITaskSubject=z.infer<typeof aiTaskSubject>;
 const timestamp = z.string().datetime({ offset: true });
 const scope = z.object({ OrganizationID: z.string(), ActorID: z.string() });
 const scopeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
-const workScopeSelection = z.discriminatedUnion("kind", [
+export const workScopeSelection = z.discriminatedUnion("kind", [
   z.strictObject({kind:z.literal("general")}),
   z.strictObject({kind:z.literal("project"),projectId:scopeId}),
   z.strictObject({kind:z.literal("store"),storeId:scopeId}),
@@ -123,10 +123,12 @@ const goalRevision=z.string().regex(/^[0-9a-f]{64}$/);
 const goalMode=z.enum(["platform_points","usage_only"]);
 const goalOffer=z.strictObject({revision:goalRevision,routeRevision:goalRevision.optional(),model:z.string().min(1).max(512).refine(v=>v.trim()===v&&!/[\u0000-\u001f]/.test(v)),
   billingMode:goalMode,maxMicropoints:micropoints,maxModelCalls:z.number().int().min(1).max(8),textOnly:z.literal(true).optional()})
-  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.textOnly||v.billingMode==="usage_only")&&(!v.routeRevision||v.routeRevision!==v.revision&&v.textOnly===true&&v.billingMode==="usage_only"));
+  .refine(v=>(v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&
+    (!v.routeRevision||v.routeRevision!==v.revision&&v.textOnly===true)&&
+    (v.billingMode==="usage_only"||!v.textOnly||!!v.routeRevision&&v.maxModelCalls<=4));
 const goalUsage=z.strictObject({billingMode:goalMode,maxMicropoints:micropoints,settledMicropoints:micropoints,
   modelCalls:z.number().int().min(0).max(8),state:z.enum(["settled","pending","unknown","not_sent"]),inputCountState:z.enum(["sent","unknown"]).optional()})
-  .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.inputCountState||v.billingMode==="usage_only")&&(v.inputCountState!=="unknown"||v.state==="pending"||v.state==="unknown")&&
+  .refine(v=>{try{return (v.billingMode==="usage_only")===(v.maxMicropoints==="0")&&(!v.inputCountState||v.billingMode==="usage_only"||v.modelCalls+(v.inputCountState==="sent"?1:0)<=4)&&(v.inputCountState!=="unknown"||v.state==="pending"||v.state==="unknown")&&
     BigInt(v.settledMicropoints)<=BigInt(v.maxMicropoints)&&
     (v.state!=="not_sent"||v.settledMicropoints==="0"&&v.modelCalls===0);}catch{return false}});
 export type CommerceGoalOffer=z.infer<typeof goalOffer>;
