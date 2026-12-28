@@ -29,6 +29,7 @@ func TestOfficialStartupPreservesPrivateSchemaCause(t *testing.T) {
 	_, err = submissionstore.NewOfficialEffectsRepository(expired, db)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorIs(t, err, submission.ErrExecutionUnavailable)
+	require.ErrorIs(t, verifyWalmartSchema(expired, db), context.DeadlineExceeded)
 	cause := &pgconn.PgError{Code: "42501", Message: "private role and relation"}
 	mock.ExpectBegin().WillReturnError(cause)
 	_, err = NewOfficialRepository(t.Context(), db)

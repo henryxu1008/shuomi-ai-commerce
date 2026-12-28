@@ -21,7 +21,11 @@ func LogStartupStage(ctx context.Context, logger *logrus.Logger, stage string, s
 		return
 	}
 	fields["reason"] = startupReason(ctx, stage, err)
-	fields["context_done"] = ctx.Err() != nil
+	// A dependency may report only its domain error. Keep the observed
+	// context state separate from the cause of that error.
+	if state := ctx.Err(); state != nil {
+		fields["context_state"] = state.Error()
+	}
 	logger.WithFields(fields).Warn("application startup failed")
 }
 

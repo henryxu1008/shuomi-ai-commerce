@@ -1545,11 +1545,11 @@ func run(ctx context.Context, cfg *Config, logger *logrus.Logger, dependencies r
 		LogStartupStage(assemblyContext, logger, "assembly", started, err)
 		return fmt.Errorf("current application startup canceled: %w", err)
 	}
-	LogStartupStage(assemblyContext, logger, "assembly", started, nil)
 	listener, err := dependencies.Listen("tcp", cfg.ListenAddress())
 	if err != nil {
 		return fmt.Errorf("listen for current application: %w", err)
 	}
+	LogStartupStage(assemblyContext, logger, "assembly", started, nil)
 	server.Addr = cfg.ListenAddress()
 	var local net.Listener
 	if operator != nil {

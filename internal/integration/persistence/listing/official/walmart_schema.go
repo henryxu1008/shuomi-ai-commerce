@@ -2,7 +2,7 @@ package officialpersistence
 
 import (
 	"context"
-	"github.com/henryxu1008/shuomi-ai-commerce/internal/listing/submission"
+	submissionstore "github.com/henryxu1008/shuomi-ai-commerce/internal/integration/persistence/listing/submission"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/pkg/pgschema"
 	"gorm.io/gorm"
 	"strings"
@@ -54,18 +54,18 @@ func verifyWalmartSchema(ctx context.Context, db *gorm.DB) error {
 	for _, c := range walmartSchemaConstraints {
 		var definition string
 		if e := db.WithContext(ctx).Raw(`SELECT pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint WHERE conrelid=to_regclass(?) AND conname=? AND convalidated`, c.table, c.name).Row().Scan(&definition); e != nil || !pgschema.SchemaConstraintEqual(strings.Join(strings.Fields(definition), " "), c.definition) {
-			return submission.ErrExecutionUnavailable
+			return submissionstore.SchemaFailure(e)
 		}
 	}
 
 	for _, q := range []string{"SELECT environment,market,merchant_identity_hash,seller_sku,organization_id,store_id,product_key,source_sku_key,subject_id,first_intent_key,last_attempt_id,read_generation,latest_observation_id FROM listing_walmart_sku_bindings LIMIT 0", "SELECT organization_id,id,receipt_id,generation,body_json,body_hash,observed_at FROM listing_walmart_feed_observations LIMIT 0"} {
-		if db.WithContext(ctx).Exec(q).Error != nil {
-			return submission.ErrExecutionUnavailable
+		if e := db.WithContext(ctx).Exec(q).Error; e != nil {
+			return submissionstore.SchemaFailure(e)
 		}
 	}
 	var valid bool
-	if db.WithContext(ctx).Raw(`SELECT count(*)=3 FROM pg_constraint WHERE convalidated AND conname IN ('walmart_sku_intent','walmart_sku_attempt','walmart_observation_receipt') AND contype='f' AND conrelid IN ('listing_walmart_sku_bindings'::regclass,'listing_walmart_feed_observations'::regclass)`).Scan(&valid).Error != nil || !valid {
-		return submission.ErrExecutionUnavailable
+	if e := db.WithContext(ctx).Raw(`SELECT count(*)=3 FROM pg_constraint WHERE convalidated AND conname IN ('walmart_sku_intent','walmart_sku_attempt','walmart_observation_receipt') AND contype='f' AND conrelid IN ('listing_walmart_sku_bindings'::regclass,'listing_walmart_feed_observations'::regclass)`).Scan(&valid).Error; e != nil || !valid {
+		return submissionstore.SchemaFailure(e)
 	}
 	return nil
 }
