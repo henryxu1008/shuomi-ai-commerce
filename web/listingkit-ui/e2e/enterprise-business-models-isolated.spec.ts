@@ -34,7 +34,7 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  const writes:{name:string;body:unknown}[]=[];
  let imagePreviews=0;
  let current: typeof platform|typeof own=platform;
- let textRevision="r1",purposeRevision="p1",failDefault=false,limited=false,wrongSearch=false,searchChoice="platform",searchRevision=2;
+ let enterpriseRevision="r1",failDefault=false,limited=false,wrongSearch=false,searchChoice="platform",searchRevision=2;
  let purposeChoice:typeof platform|undefined;
  const shared={...own,model:"gpt-6-luna",configurationOnly:true};
  const chatPurpose={purpose:"commerce.goal.decision",category:"text",specified:true,current:shared,default:shared};
@@ -64,7 +64,7 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
    const body=req.postDataJSON();
    if(scope.endsWith("/enterprise/validate")){
     imagePreviews++;
-    expect(body).toEqual({selection:{...selection,text:ownedRef,image:secondImage.reference},expectedRevision:textRevision});
+    expect(body).toEqual({selection:{...selection,text:ownedRef,image:secondImage.reference},expectedRevision:enterpriseRevision});
     return json({...body,preview:{ready:false,models:[current,gaze,secondImage]}});
    }
    writes.push({name:scope.slice(api.length),body});
@@ -72,15 +72,15 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
    expect(body.expectedMemberId).toBe("member");
    if(scope.endsWith("/enterprise/text-choice/select")){
     if(failDefault)return json({code:"CONFLICT"},409);
-    expect(body.expectedRevision).toBe(textRevision);
+    expect(body.expectedRevision).toBe(enterpriseRevision);
     expect(body).toMatchObject({reference:ownedRef,quote:"quote-owned"});
-    current=own;textRevision="r2";
-    return json({...readContext,requestKey:key,revision:textRevision,reference:ownedRef,memberId:undefined});
+    current=own;enterpriseRevision="r2";
+    return json({...readContext,requestKey:key,revision:enterpriseRevision,reference:ownedRef,memberId:undefined});
    }
    if(scope.endsWith("/enterprise/model-purposes/select")){
-    expect(body).toEqual({purpose:"product.title",expectedMemberId:"member",expectedRevision:purposeRevision,reference:platformRef,quote:"quote-platform"});
-    purposeChoice=platform;purposeRevision="p2";
-    return json({organizationId:"org",actorId:"user",requestKey:key,revision:purposeRevision,reference:platformRef,purpose:"product.title"});
+    expect(body).toEqual({purpose:"product.title",expectedMemberId:"member",expectedRevision:enterpriseRevision,reference:platformRef,quote:"quote-platform"});
+    purposeChoice=platform;enterpriseRevision="p2";
+    return json({organizationId:"org",actorId:"user",requestKey:key,revision:enterpriseRevision,reference:platformRef,purpose:"product.title"});
    }
    if(scope.endsWith("/search/enterprise")){
     expect(body).toEqual({revision:searchRevision,source:"owned",expectedMemberId:"member"});
@@ -89,15 +89,15 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
    }
    return json({code:"READ_ONLY"},403);
   }
-  if(scope===api+"/enterprise")return json({status:"NEEDS_CONFIGURATION",revision:{id:textRevision,scope:{organizationId:"org",capability:"ai.models.enterprise"},
+  if(scope===api+"/enterprise")return json({status:"NEEDS_CONFIGURATION",revision:{id:enterpriseRevision,scope:{organizationId:"org",capability:"ai.models.enterprise"},
    parent:"NONE",schemaVersion:1,payload:{bindingId:"",credentialVersion:"",rates:{},sharedModels:{...selection,text:current.reference}},digest:"test-digest",
    actorId:"user",publishedAt:"2026-12-17T00:00:00Z",key:"test-fixture"},
    preview:{ready:false,models:[current,gaze,draft]},textChoiceEnabled:true,registeredChatEnabled:true,modelPurposesEnabled:true});
-  if(scope.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:textRevision,current,options:[platform,own],purposes:purposeChoice?["aiworkbench_chat_plan"]:["product.title","aiworkbench_chat_plan"]}});
+  if(scope.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:enterpriseRevision,current,options:[platform,own],purposes:purposeChoice?["aiworkbench_chat_plan"]:["product.title","aiworkbench_chat_plan"]}});
   if(scope.endsWith("/enterprise/registered-chat"))return json({organizationId:"org",view:{revision:"registered-1",current:chatProfile,models:[chatProfile],channels:[channelInfo]}});
-  if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:purposeRevision,rows:purposes(),options:[]}});
-  if(scope.endsWith("/enterprise/model-purposes/options/commerce.goal.decision"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[chatPurpose],options:chatOptions}});
-  if(scope.endsWith("/enterprise/model-purposes/options/product.title"))return json({organizationId:"org",view:{revision:purposeRevision,rows:[purposes()[1]],options:[platform,own]}});
+  if(scope.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:purposes(),options:[]}});
+  if(scope.endsWith("/enterprise/model-purposes/options/commerce.goal.decision"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:[chatPurpose],options:chatOptions}});
+  if(scope.endsWith("/enterprise/model-purposes/options/product.title"))return json({organizationId:"org",view:{revision:enterpriseRevision,rows:[purposes()[1]],options:[platform,own]}});
   if(scope.endsWith("/enterprise/options"))return json({organizationId:"org",channels:[channel],models:[platform,own,gaze,draft,secondImage]});
   if(scope.endsWith("/search/enterprise"))return json({...readContext,organizationId:wrongSearch?"other":"org",result:{selection:{source:searchChoice,revision:searchRevision},options:[
    {source:"platform",name:"平台 Brave",available:true,limit:10},{source:"owned",name:"企业 Brave",available:true,limit:30},

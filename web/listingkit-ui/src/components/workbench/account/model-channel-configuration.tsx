@@ -1017,8 +1017,8 @@ function unavailableOption(option:ModelOption,purpose:string){
  return explanation[option.reason??""]??"暂不可选，请核对该用途的使用条件。";
 }
 
-export function EnterpriseModelPurposes({scope,member,disabled,retryRead,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures,originModel}:{
- scope:ModelRouteScope;member:string;disabled:boolean;retryRead?:()=>void;onSaved:()=>Promise<unknown>;presentation?:"section"|"workspace"|"overview"|"images";imageDefaults?:boolean;
+export function EnterpriseModelPurposes({scope,member,disabled,retryRead,publishedRevision,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures,originModel}:{
+ scope:ModelRouteScope;member:string;disabled:boolean;retryRead?:()=>void;publishedRevision?:string;onSaved:()=>Promise<unknown>;presentation?:"section"|"workspace"|"overview"|"images";imageDefaults?:boolean;
  choicesAvailable?:boolean;plainChat?:boolean;conversationRoute?:WorkbenchContext["aiWorkbenchCommerceRouteState"];pictures?:boolean;originModel?:ProviderModelHint;
 }) {
  const [editing,setEditing]=useState<{purpose:PurposeRow["purpose"];revision:string}>();
@@ -1045,7 +1045,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,retryRead,onSaved
   temporaryReadFailure(options.error)?()=>void options.refetch():undefined);
  const offline=useModelOffline();
  const blocked=disabled||offline||command.blocked||query.fetchStatus!=="idle"||query.isError||!member;
- const stale=!!editing&&(editing.revision!==view?.revision||!!offer&&(offer.revision!==editing.revision||
+ const stale=!!editing&&(editing.revision!==view?.revision||
+  publishedRevision!==undefined&&publishedRevision!==editing.revision||!!offer&&(offer.revision!==editing.revision||
   offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.ready&&!!o.quote&&o.quote===choice.quote&&
    o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version&&o.source===choice.source&&o.billingMode===choice.billingMode&&
    o.plainChatReady===choice.plainChatReady&&o.configurationOnly===choice.configurationOnly));

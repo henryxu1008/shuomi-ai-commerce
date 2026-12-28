@@ -282,7 +282,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const registeredChatEnabled=configure&&published.data?.registeredChatEnabled===true;
  const allowChatSelection=registeredChatEnabled&&!sharedConversation;
  const imageDefaults=configure&&published.data?.imageDefaultsEnabled===true;
- const imageSettings=imageDefaults&&hasDefaults&&<EnterpriseModelPurposes retryRead={retryDefaults} scope={scope} member={member} presentation="images" imageDefaults
+ const imageSettings=imageDefaults&&hasDefaults&&<EnterpriseModelPurposes publishedRevision={publishedRevision} retryRead={retryDefaults} scope={scope} member={member} presentation="images" imageDefaults
    choicesAvailable={!!published.data?.modelPurposesEnabled} disabled={blocked||published.isError||checkingDefaults} onSaved={()=>refresh(true)}/>;
  const registeredChat=allowChatSelection&&<EnterpriseRegisteredChat scope={scope} sharedEnabled={published.data?.modelPurposesEnabled}
    member={member} disabled={blocked||published.isError} onSaved={()=>refresh(true)}/>;
@@ -300,7 +300,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
      disabled={blocked||published.fetchStatus!=="idle"} onSaved={()=>refresh(true)}/>:undefined,
    }}
    current={!context.error&&!published.isError&&!checkingDefaults?published.data:undefined}
-   checking={checking||checkingDefaults}
+   checking={checking||published.fetchStatus!=="idle"}
    chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
    credentials={channels} disabled={blocked}
    onSelectModel={()=>{}} onCredentials={()=>{}} onRefresh={()=>void refresh()}/>}
@@ -329,7 +329,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
         <EnterpriseImageDefaultAction scope={scope} card={card} category={category}
          disabled={blocked||published.fetchStatus!=="idle"} onSaved={()=>refresh(true)}/>}:undefined}
        current={!context.error&&!published.isError&&!checkingDefaults?published.data:undefined}
-       checking={checking||checkingDefaults}
+       checking={checking||published.fetchStatus!=="idle"}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
        credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelPricesPath:undefined} disabled={blocked}
        onSelectModel={selected=>openSettings({area:"enterprise",category:selected},selected)}
@@ -381,11 +381,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {area==="enterprise"&&(!enterpriseSection||enterpriseSection==="text")&&registeredChat}
    {dedicatedPurposes&&(published.isError&&!hasDefaults?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
-    <EnterpriseModelPurposes retryRead={retryDefaults} key={JSON.stringify(originModel)} originModel={originModel} scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||checkingDefaults} presentation="workspace"
+    <EnterpriseModelPurposes publishedRevision={publishedRevision} retryRead={retryDefaults} key={JSON.stringify(originModel)} originModel={originModel} scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||checkingDefaults} presentation="workspace"
      choicesAvailable={!!published.data.modelPurposesEnabled} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}
      pictures={published.data.imagePurposeChoiceEnabled}/>)}
-   {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} imageDefaults={imageDefaults}
-     member={member} disabled={blocked} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}/>}
+   {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&hasDefaults&&<EnterpriseModelPurposes publishedRevision={publishedRevision} scope={scope} imageDefaults={imageDefaults}
+     member={member} disabled={blocked||checkingDefaults} retryRead={retryDefaults} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}/>}
    {area==="enterprise"&&!enterpriseSection&&published.data?.imagePurposeChoiceEnabled&&<EnterpriseImagePurposeChoices scope={scope}
      member={member} disabled={blocked} onSaved={()=>refresh(true)}/>}
    {!workspace && !dedicatedPurposes && !providerRoute && area !== "credentials" && area !== "search" && <details className={styles.help}>

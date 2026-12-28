@@ -51,11 +51,11 @@ for (const mode of ["desktop","mobile"]) test("model settings workspace navigati
   if(path==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,organizations:[{id:"org",name:"Synthetic",roles:["listingkit_admin"],permissions:inspectorOnly?["workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test"]:limited?["workbench.agent.configure"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
   if(path==="/api/model-route-pricing/enterprise")return json({status:"UNCONFIGURED",revision:null,preview:null,modelPurposesEnabled:true,textChoiceEnabled:true,imageDefaultsEnabled:true});
   if(path.endsWith("/enterprise/options"))return json({organizationId:"org",channels:["openai-direct"],models:[model,editor,{...model,category:"multimodal"}]});
-  if(path.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:"r1",options:[active]}});
-  if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"r1",rows:[base,{...base,purpose:"product.content.title",specified:true},
+  if(path.endsWith("/enterprise/text-choice"))return json({organizationId:"org",view:{revision:"NONE",options:[active]}});
+  if(path.endsWith("/enterprise/model-purposes"))return json({organizationId:"org",view:{revision:"NONE",rows:[base,{...base,purpose:"product.content.title",specified:true},
    {purpose:"image.generation.default",category:"image-generation",specified:false},
    editing],options:[]}});
-  if(path.endsWith("/enterprise/model-purposes/options/product.image.manual"))return json({organizationId:"org",view:{revision:"r1",rows:[editing],options:[]}});
+  if(path.endsWith("/enterprise/model-purposes/options/product.image.manual"))return json({organizationId:"org",view:{revision:"NONE",rows:[editing],options:[]}});
   if(path.startsWith("/api/model-route-pricing/search/"))return json({code:"SEARCH_NOT_ENABLED"},503);
   if(path.endsWith("/enterprise/history"))return json({revisions:[],nextCursor:""});
   // Directory-only deployments have no credential writer.

@@ -184,6 +184,7 @@ it.each(["multimodal","image-generation","retry-image"])("retains the unsaved ov
   hold.resolve();
   if(scenario==="retry-image"){
    const retry=await within(dialog).findByRole("button",{name:"重新读取当前配置"});
+   expect(screen.getByRole("button",{name:"重新读取状态"})).toBeEnabled();
    expect(retry).toBeEnabled();reconnecting=false;
    await user.click(retry);
   }else await waitFor(()=>expect(select).toBeEnabled());
@@ -1498,6 +1499,22 @@ it.each(["","/model-purposes","/model-purposes/options/product.image.manual"])("
  await user.click(retry);
  await waitFor(()=>expect(save).toBeEnabled());
  expect(dialog.getByRole("radio",{name:/new-editor/})).toBeChecked();
+ expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it("blocks an image default if only the published enterprise revision changes",async()=>{
+ const requests=imageDefaultsFixture("purposes"),user=userEvent.setup(),base=requests.getMockImplementation()!;
+ const edit=await screen.findByRole("region",{name:"图片编辑"});
+ await user.click(within(edit).getByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/new-editor/}));
+ const save=dialog.getByRole("button",{name:"保存图片编辑默认模型"});
+ expect(save).toBeEnabled();
+ requests.mockImplementation(async(url,init)=>url===enterpriseModelsURL?
+  Response.json({status:"READY",revision:revision("new"),modelPurposesEnabled:true,textChoiceEnabled:true,imageDefaultsEnabled:true,preview:{ready:true,models:models(true)}}):base(url,init));
+ await act(async()=>clients.at(-1)!.invalidateQueries({queryKey:["model-services",scope,"current"]}));
+ expect(await dialog.findByRole("alert")).toHaveTextContent("配置或报价可能已变化");
+ expect(save).toBeDisabled();
  expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 

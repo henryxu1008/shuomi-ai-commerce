@@ -68,7 +68,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
   const text=useTextChoice(workspace?.scope??defaultEditor?.scope, !!current?.textChoiceEnabled&&!checking&&!disabled);
   const choice=text.isSuccess&&!text.isFetching&&text.data.view.revision===current?.revision?.id?text.data.view.current:undefined;
   // A background read hides stale summaries, but must not remove an open editor.
- const hasDefaults=!!current||checking&&!!(defaultEditor||workspace?.imageChoice);
+ const hasDefaults=!!current||!!defaultEditor||!!workspace?.imageChoice;
  const rows = categoryOrder.filter(category=>category!=="image-generation"||!imageDefaults&&hasDefaults).map(category => {
     const published = current?.preview?.models.find(option => option.category === category);
     // The preview can omit the payer. Use only the same published choice and never infer fees from a name.
