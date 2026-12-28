@@ -1,4 +1,4 @@
-import {reasonLabels} from "./model-unavailable-reasons";
+import {isVisionPreset,missingVisionModel,reasonLabels} from "./model-unavailable-reasons";
 import {Fragment} from "react";
 import type { z } from "zod";
 import Link from "next/link";
@@ -46,6 +46,7 @@ function modelStatus(model: ModelOption | undefined, status: Props["current"], c
   if (checking) return "正在检查";
   if (status?.status === "UNCONFIGURED") return "尚未发布模型";
   if (!model) return status?.revision?.payload.sharedModels?.schemaVersion===2 && status.preview ? "尚未选择" : "模型配置暂时无法确认";
+  if (isVisionPreset(model)) return missingVisionModel;
   if (model.ready) return "模型配置符合条件";
   if (model.reason === "OFFICIAL_PRICE_MISSING") return "缺少适用参考价";
   if (model.reason && priceReasons.has(model.reason)) return "参考价或汇率暂不适用";
@@ -74,9 +75,10 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
       published.channel===choice.channel&&published.model===choice.model&&
       (!published.source||published.source===choice.source)&&(!published.billingMode||published.billingMode===choice.billingMode);
     const model=same?{...published,source:choice.source,billingMode:choice.billingMode}:published;
+    const preset=isVisionPreset(model);
     const qualification = modelStatus(model, current, checking);
     const ready = qualification === "模型配置符合条件";
-    return { category, model, qualification, ready };
+    return { category, model:preset?undefined:model, qualification, ready, preset };
   });
   if(workspace)return <WorkspaceOverview {...{workspace, current, checking, chat, credentials, platformPricesHref, disabled, onRefresh, rows}}/>;
   if(compact)return <section className={styles.prototypeDefaults} data-paired={imageDefaults||undefined} aria-label="企业默认模型" role="region">{rows.map(({category,model,qualification})=>{
@@ -126,7 +128,7 @@ export function ModelServicesOverview({ current, checking, chat, credentials, pl
 
 type WorkspaceProps = Pick<Props,"current"|"checking"|"chat"|"credentials"|"platformPricesHref"|"disabled"|"onRefresh">&{
  workspace:NonNullable<Props["workspace"]>;
- rows:{category:typeof categoryOrder[number];model?:ModelOption;qualification:string;ready:boolean}[];
+ rows:{category:typeof categoryOrder[number];model?:ModelOption;qualification:string;ready:boolean;preset:boolean}[];
 };
 const businessNames={
  text:{title:"任务与文案",description:"企业默认文本模型"},
@@ -159,7 +161,7 @@ function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,im
     {plainChat??<BusinessServiceRow title="普通聊天" description="不执行任务的文字问答" category="text"
      status={checking?"读取中":unavailable?"待确认":"沿用原设置"} identity={checking?"正在读取…":"未单独设置"}
      note={!checking&&!unavailable?"这不等同于任务与文案的默认模型。":undefined}/>}
-    {rows.map(({category,model,ready,qualification})=>{
+    {rows.map(({category,model,ready,qualification,preset})=>{
      const credentialProblem=model?.reason==="CREDENTIAL_NOT_ADMITTED";
      const priceProblem=model?.reason&&priceReasons.has(model.reason);
      const action=credentialProblem&&credentials?{href:providerWorkspaceHref("enterprise",{step:"list"}),label:"查看账号"}:
@@ -170,7 +172,8 @@ function WorkspaceOverview({workspace:{scope,member,textChoice,plainChat,more,im
       category==="text"&&chat!=="AVAILABLE"&&chat!=="checking"&&chat!=="unknown"?chatLabels[chat]:
       category==="image-generation"&&ready?"图片编辑以具体功能的支持情况为准。":undefined);
      return <BusinessServiceRow key={category} {...businessNames[category]} category={category}
-      identity={model?<>{!ready&&model.model!=="UNKNOWN"&&<small>原配置</small>}<ModelName model={model}/></>:checking?"正在读取…":unavailable?"未能读取":"尚未选择"}
+      showBilling={!preset}
+      identity={model?<>{!ready&&model.model!=="UNKNOWN"&&<small>原配置</small>}<ModelName model={model}/></>:checking?"正在读取…":unavailable?"未能读取":preset?qualification:"尚未选择"}
       source={model?.source} fee={ready?businessFeeLabel(model):undefined} note={note||undefined} status={label}
       ready={ready} attention={!ready&&!checking}
       action={category==="text"&&textChoice?textChoice:blocked?undefined:category!=="text"&&!credentialProblem&&!priceProblem&&imageChoice?imageChoice(category):<Link className={panel.link}

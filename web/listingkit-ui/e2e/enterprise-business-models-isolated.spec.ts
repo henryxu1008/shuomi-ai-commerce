@@ -18,7 +18,9 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   usageVersion:"test-units",rates:{inputText:1000000,cachedInputText:500000,inputImage:0,cachedInputImage:0,outputText:2000000,outputImage:0}};
  const platform={category:"text",reference:platformRef,channel,channelName:"平台 OpenAI",model,ready:true,source:"platform",billingMode:"platform_points",quote:"quote-platform",price};
  const own={category:"text",reference:ownedRef,channel,channelName:"团队 OpenAI",model,ready:true,source:"enterprise",billingMode:"usage_only",quote:"quote-owned"};
- const gaze={category:"multimodal",reference:{id:"original-vision",version:"v1"},channel,channelName:"原图片账号",model:"original-vision-id",source:"platform",ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN"};
+ const gaze=mode==="shared-chat"
+  ?{category:"multimodal",reference:{id:"openai-mini",version:"approved-default-v1"},channel,model:"gpt-5.4-mini-2026-03-17",ready:false,reason:"VISION_CONSUMER_NOT_IMPLEMENTED"}
+  :{category:"multimodal",reference:{id:"original-vision",version:"v1"},channel,channelName:"原图片账号",model:"original-vision-id",source:"platform",ready:false,reason:"PLATFORM_ACCESS_WITHDRAWN"};
  const draft={category:"image-generation",reference:{id:"image-test",version:"v1"},channel:"image-service",channelName:"插画服务",model:"image-test-id",source:"platform",ready:true,
   price:{...price,model:"image-test-id",channel:"image-service"}};
  const secondImage={...draft,reference:{id:"second-owned-image",version:"v2"},model:"enterprise-image-id",
@@ -111,6 +113,19 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  const fits=()=>expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  if(mode==="shared-chat"){
   await page.goto(path+"?view=purposes");
+  const vision=page.getByRole("button",{name:"修改图片分析模型"});
+  for(const width of [1440,390]){
+   await page.setViewportSize({width,height:844});
+   await expect(vision).toContainText("尚未配置可用模型",{timeout:45000});
+   await expect(vision).not.toContainText(/来源待确认|gpt-5|改选/);
+   await vision.click();
+   const editor=page.getByRole("dialog",{name:"更换默认看图模型"});
+   await expect(editor).toContainText("请联系管理员");
+   await expect(editor).not.toContainText(/来源待确认|费用待确认|原配置/);
+   await fits();
+   await page.keyboard.press("Escape");
+   await expect(vision).toBeFocused();
+  }
   const open=page.getByRole("button",{name:/设置Chat/});
   await expect(open).toBeVisible({timeout:45000});
   await open.click();

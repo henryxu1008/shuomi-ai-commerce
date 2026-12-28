@@ -1,3 +1,12 @@
+import type {ModelOption} from "@/lib/contracts/model-route-pricing";
+
+// The shared catalog keeps an unregistered vision preset visible. Its display
+// name and channel do not identify a configured model or a payer.
+export function isVisionPreset(model?:ModelOption) {
+ return model?.category==="multimodal"&&!model.ready&&model.reason==="VISION_CONSUMER_NOT_IMPLEMENTED";
+}
+export const missingVisionModel="尚未配置可用模型";
+
 export const reasonLabels: Record<string, string> = {
  PLATFORM_ACCESS_WITHDRAWN: "平台已收回授权，请切换。不会自动改用其他账号。",
  PLATFORM_BINDING_REPLACED: "平台已更新型号配置，请重新选择。",
@@ -10,7 +19,6 @@ export const reasonLabels: Record<string, string> = {
  METERING_MAPPING_NOT_ADMITTED: "暂时无法按该模型的用量计算点数，请改选支持计量的型号",
  BINDING_NOT_ADMITTED: "当前企业暂不能使用此选项，请改选已获准的型号",
  PROTOCOL_AND_COST_BOUND_MISSING: "图片生成服务尚未配置，请先设置图片服务",
- VISION_CONSUMER_NOT_IMPLEMENTED: "此选项暂不能用于图片分析，请改选已支持图片分析的型号",
  OFFICIAL_PRICE_MISSING: "缺少适用参考价，请联系平台管理员核对价格",
  PRICE_OR_FX_NOT_APPLICABLE: "参考价或汇率缺失、过期或不适用，请联系平台管理员更新",
  CREDENTIAL_NOT_ADMITTED: "渠道暂不可用，请核对渠道配置",

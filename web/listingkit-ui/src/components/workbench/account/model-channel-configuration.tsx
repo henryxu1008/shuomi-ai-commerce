@@ -27,6 +27,7 @@ import {CategoryIcon, ModelName, modelCost, PurposeShortcut, StatePill, countabl
 import purposeStyles from "./enterprise-model-purposes.module.css";
 import panel from "./model-workspace.module.css";
 import {BusinessServiceRow,SourceChoiceGroups,businessFeeLabel,serviceSourceLabel} from "./business-service-row";
+import {isVisionPreset} from "./model-unavailable-reasons";
 import {Activity,ArrowLeft,Building2,ChevronDown,ChevronRight,Coins,RotateCcw,Search,Settings2,ShieldCheck,Plus,X} from "lucide-react";
 import {useQuery} from "@tanstack/react-query";
 import {z} from "zod";
@@ -1045,7 +1046,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const imagesOnly=presentation==="images";
  const dedicated=presentation==="workspace"||imagesOnly;
  const dedicatedControls=plainChat&&dedicated;
- const availableRows=choicesAvailable&&!disabled&&!query.isError?view?.rows??[]:[];
+ const availableRows=choicesAvailable&&!disabled&&!query.isError?view?.rows.map(item=>
+  !item.specified&&isVisionPreset(item.current)?{...item,current:undefined}:item)??[]:[];
  const rows=imageDefaults?availableRows.filter(item=>item.category!=="image-generation"):availableRows;
  const defaults=imageDefaults?availableRows.filter(item=>item.category==="image-generation"):[];
  const editDefault=imageDefaults&&row?.purpose==="product.image.manual";
@@ -1235,7 +1237,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">新建计划时手动选择可用的编辑型号。</small>}
        </span>:row.purpose===generationDefault?<span>{row.specified?"清除指定":"自动选用"}
         {row.default?.ready?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<small className="block">当前没有可自动选用的企业自有文生图模型。</small>}
-       </span>:<span>{row.purpose==="commerce.goal.decision"&&!row.default?.ready?"不单独指定":followLabel(row)}{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<span className="block">尚无可用的默认模型</span>}
+       </span>:<span>{row.purpose==="commerce.goal.decision"&&!row.default?.ready?"不单独指定":followLabel(row)}{dedicated&&!row.specified&&<em className={purposeStyles.badge}>当前方式</em>}{row.default&&!isVisionPreset(row.default)?<ChoiceDetails option={row.default} purpose={row.purpose}/>:<span className="block">尚无可用的默认模型</span>}
         {plainChat&&row.purpose===chatPlan&&row.default?.ready&&<small>{row.default.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}
         {!row.default?.ready&&<small>{explanation[row.default?.reason??""]??(row.purpose==="product.image.manual"?"跟随后若没有适用的默认模型，仍可在新建计划时手动选择。":row.purpose==="commerce.goal.decision"?"请先添加并核验经营用途型号，再回来选择。":"跟随后，此用途需先配置可用的企业默认模型。")}</small>}</span>}
       </label>

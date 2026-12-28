@@ -1514,6 +1514,36 @@ it("filters and searches the dedicated purpose workspace without changing config
  client.clear();
 });
 
+it.each([false,true])("keeps an unregistered vision preset separate from the Chat choice (specified %s)",async specified=>{
+ const client=prepare(),user=userEvent.setup(),purpose="aiworkbench_chat_image_question";
+ const preset={category:"multimodal",channel:"openai-direct",model:a.model,reference:{id:"openai-mini",version:"approved-default-v1"},
+  ready:false,reason:"VISION_CONSUMER_NOT_IMPLEMENTED"};
+ const own={...b,category:"multimodal",source:"enterprise",billingMode:"usage_only"};
+ const row={purpose,category:"multimodal",specified,default:preset,current:specified?own:preset};
+ const fetch=vi.fn(async(url:string,init:RequestInit={})=>{
+  expect(init.method??"GET").toBe("GET");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows:[row],options:url.endsWith("/options/"+purpose)?[own]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}>
+  <PurposeShortcut scope={scope} text/>
+  <EnterpriseModelPurposes scope={scope} member="member" disabled={false} presentation="workspace" onSaved={async()=>{}}/>
+ </QueryClientProvider>);
+ const open=await screen.findByRole("button",{name:"设置Chat 图片提问"});
+ const summary=screen.getByRole("link",{name:"按业务选模型"});
+ expect(summary).toHaveTextContent(specified?"1 项单独指定":"1 项未配置");
+ expect(summary).not.toHaveTextContent(/待处理|跟随默认/);
+ expect(open).toHaveTextContent(specified?"单独指定":"未配置");
+ expect(screen.queryByText(/来源待确认|原配置/)).toBeNull();
+ if(specified)expect(screen.getByText(a.model)).toBeVisible();
+ else expect(screen.queryByText(a.model)).toBeNull();
+ await user.click(open);
+ const follow=await screen.findByRole("radio",{name:/跟随企业设置/});
+ expect(follow).toHaveAccessibleName(/尚无可用的默认模型/);
+ expect(follow).not.toHaveAccessibleName(/来源待确认|gpt-5/);
+ client.clear();
+});
+
 it("labels the vision rates and account billing when selecting a single-image Chat model",async()=>{
  const client=prepare(),user=userEvent.setup(),purpose="aiworkbench_chat_image_question";
  const row={purpose,category:"multimodal",specified:false};

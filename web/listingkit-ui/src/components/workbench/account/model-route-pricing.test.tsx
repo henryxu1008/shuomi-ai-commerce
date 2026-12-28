@@ -71,12 +71,13 @@ it.each(["SELECTED", "UNAVAILABLE"])("shows one Chat model across the overview a
  expect(fetch.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
-function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
+const visionPreset={...models()[2],reason:"VISION_CONSUMER_NOT_IMPLEMENTED"};
+function workspaceFixture(view:"purposes"|"overview",revisionId="current",preset=false){
  const fetch=fixture(true),original=fetch.getMockImplementation()!;
  const own={...models(true)[0],source:"enterprise",billingMode:"usage_only"};
  fetch.mockImplementation(async(url,init)=>{
-  if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("current"),modelPurposesEnabled:true,textChoiceEnabled:true,
-    preview:{ready:true,models:models(true)}});
+  if(url===enterpriseModelsURL)return Response.json({status:preset?"NEEDS_CONFIGURATION":"READY",revision:revision("current"),modelPurposesEnabled:true,textChoiceEnabled:true,
+    preview:{ready:!preset,models:models(true).map(model=>preset&&model.category==="multimodal"?visionPreset:model)}});
   if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId:"org-a",view:{revision:revisionId,current:own,options:[own]}});
   if(url.endsWith("/enterprise/model-purposes"))return Response.json({organizationId:"org-a",view:{revision:"current",rows:[
    {purpose:"product.content.title",category:"text",specified:true,current:own},
@@ -88,6 +89,68 @@ function workspaceFixture(view:"purposes"|"overview",revisionId="current"){
  render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection={view==="overview"?undefined:view}/></QueryClientProvider>);
  return fetch;
 }
+
+it("shows an unregistered vision preset without claiming a model, source or payer on the overview",async()=>{
+ const fetch=workspaceFixture("overview","current",true);
+ const row=await screen.findByRole("row",{name:/看图分析/});
+ await waitFor(()=>expect(row).toHaveTextContent("尚未配置可用模型"));
+ expect(row).not.toHaveTextContent(/gpt-5|原配置|来源待确认|费用待确认|改选/);
+ expect(fetch.mock.calls.some(([url])=>url.endsWith("/enterprise/options"))).toBe(false);
+});
+
+it.each([true,false])("avoids empty controls when only a vision preset is listed without a saved choice (compact %s)",async compact=>{
+ const requests=fixture();
+ requests.mockImplementation(async url=>url===enterpriseModelsURL
+  ?Response.json({status:"UNCONFIGURED",revision:null,preview:null})
+  :Response.json({organizationId:"org-a",channels:["openai-direct"],models:[visionPreset]}));
+ const client=new QueryClient();clients.push(client);
+ render(<QueryClientProvider client={client}><EnterpriseModelEditor scope={scope} workspace imageOnly compactImage={compact?"multimodal":undefined}/></QueryClientProvider>);
+ const vision=await screen.findByRole("region",{name:"图片理解"});
+ expect(vision).toHaveTextContent("尚未选择模型");
+ expect(vision).toHaveTextContent("请联系管理员");
+ expect(within(vision).queryByRole("combobox")).toBeNull();
+ expect(within(vision).queryByRole("button",{name:"调整图片理解"})).toBeNull();
+});
+
+it.each(["none","ready","error"])("distinguishes a vision preset from its alternatives (%s)",async state=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ const user=userEvent.setup(),requests=workspaceFixture("purposes","current",true),base=requests.getMockImplementation()!;
+ const other={...models(true)[2],reference:{id:"registered-vision",version:"v2"},source:"enterprise",billingMode:"usage_only"};
+ requests.mockImplementation(async(url,init)=>url.endsWith("/enterprise/options")
+  ?state==="error"?Response.json({},{status:503}):Response.json({organizationId:"org-a",channels:["openai-direct"],models:state==="ready"?[visionPreset,other]:[visionPreset]})
+  :base(url,init));
+ const card=await waitFor(()=>{
+  const trigger=screen.getByRole("button",{name:"修改图片分析模型"});
+  expect(trigger).toBeEnabled();
+  return trigger;
+ });
+ expect(card).toHaveTextContent("尚未配置可用模型");
+ expect(card).not.toHaveTextContent(/gpt-5|来源待确认|改选/);
+ expect(requests.mock.calls.some(([url])=>url.endsWith("/enterprise/options"))).toBe(false);
+ await user.click(card);
+ const dialog=await screen.findByRole("dialog",{name:"更换默认看图模型"});
+ if(state==="error"){
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("可选模型暂时无法读取");
+  expect(dialog).not.toHaveTextContent("请联系");
+ }else{
+  await waitFor(()=>expect(dialog).toHaveTextContent("尚未配置可用模型"));
+  expect(dialog).not.toHaveTextContent(/原配置|来源待确认|费用待确认|暂不能用于图片分析/);
+  expect(within(dialog).queryByText("检查并预览")).toBeNull();
+  if(state==="ready"){
+   const select=within(dialog).getByRole("combobox");
+   expect(select).not.toHaveValue("registered-vision/v2");
+   await user.selectOptions(select,"registered-vision/v2");
+   expect(dialog).toHaveTextContent("企业向服务商付费");
+   expect(dialog).not.toHaveTextContent("尚未配置可用模型");
+   expect(within(dialog).getByText("检查并预览")).toBeEnabled();
+  }else{
+   expect(dialog).toHaveTextContent("请联系管理员");
+   expect(dialog).not.toHaveTextContent(/改选|openai-mini/);
+  }
+ }
+ expect(requests.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
+});
 
 it("shows a scoped purpose summary without exposing owned accounts to a model-only editor",async()=>{
  const requests=workspaceFixture("overview");
@@ -211,7 +274,7 @@ it("limits a model's unavailability to its own option",async()=>{
  const text=within(await screen.findByRole("combobox",{name:"文本模型"}));
  const vision=within(screen.getByRole("combobox",{name:"多模态理解模型"}));
  expect(text.getByRole("option",{name:/当前企业暂不能使用此选项/})).toHaveTextContent("请改选已获准的型号");
- expect(vision.getByRole("option",{name:/此选项暂不能用于图片分析/})).toHaveTextContent("请改选已支持图片分析的型号");
+ expect(vision.getByRole("option",{name:/系统预设.*未生效/})).toBeDisabled();
  expect(text.getByRole("option",{name:/模型配置符合条件/})).toBeInTheDocument();
  expect(vision.getByRole("option",{name:/模型配置符合条件/})).toBeInTheDocument();
 });

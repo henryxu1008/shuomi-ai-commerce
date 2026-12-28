@@ -11,6 +11,7 @@ import {modelServicesPath, type ModelServiceCategory} from "@/lib/contracts/mode
 import {modelChannelLabel, type ModelOption} from "@/lib/contracts/model-route-pricing";
 import {AccountDialog} from "./account-dialog";
 import {ProviderMark} from "./common-model-providers";
+import {isVisionPreset} from "./model-unavailable-reasons";
 import panel from "./model-workspace.module.css";
 
 export const defaultsInfo = {
@@ -68,7 +69,7 @@ export function purposeUnconfigured(row:ModelPurposeRow) {
  if(row.separateTitleSettings)return Object.values(row.separateTitleSettings).some(item=>!item.current);
  // A general text default can be returned for reference even when it cannot serve commerce.
  return !row.specified&&!row.artworkNeedsConfirmation&&!row.combinedNeedsConfirmation&&
-  (!row.current||row.purpose==="commerce.goal.decision"&&!row.current.ready);
+  (!row.current||isVisionPreset(row.current)||row.purpose==="commerce.goal.decision"&&!row.current.ready);
 }
 export function purposeFollowsDefault(row:ModelPurposeRow) {
  return row.purpose!=="image.generation.default"&&!row.specified&&!!row.current&&!purposeUnconfigured(row);
