@@ -45,11 +45,16 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   {purpose:"product.content.default",category:"text",specified:true,current:own,default:current},
  ];
  const readContext={organizationId:"org",actorId:"user",memberId:"member",requestKey:""};
+ const searchReads:string[]=[];
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),scope=url.pathname;
   if(url.origin!==origin)return route.abort();
   if(!scope.startsWith("/api/"))return route.continue();
   const json=(data:unknown,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
+  if(mode==="shared-chat"&&req.method()==="GET"&&scope.startsWith(api+"/search/")){
+   searchReads.push(scope);
+   return json({code:"SEARCH_NOT_ENABLED"},503);
+  }
   const key=req.headers()["idempotency-key"];
   if(scope==="/api/workbench/context")return json({user:{id:"user"},homeOrganizationId:"org",effectiveOrganizationId:"org",effectiveMemberId:"member",selectionRequired:false,
    aiWorkbenchAvailable:true,aiWorkbenchCommerceRouteState:mode==="shared-chat"?"SELECTED":undefined,aiWorkbenchPlanningReadiness:"AVAILABLE",organizations:[{id:"org",name:"企业模型验收样例",roles:["listingkit_admin"],permissions:limited?["workbench.ai.channels.manage","workbench.ai.credentials.manage"]:["workbench.agent.configure","workbench.ai.credentials.manage","workbench.ai.channels.manage","workbench.ai.connection.test","listingkit.platform_admin","listingkit.admin.write"]}]});
@@ -133,6 +138,12 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   await checkActions();
   await modal.getByRole("button",{name:"取消",exact:true}).click();
   await expect(open).toBeFocused();
+  await page.reload();
+  await expect(open).toBeVisible();
+  expect(searchReads).toEqual([]);
+  await page.getByRole("navigation",{name:"默认模型设置"}).getByRole("link",{name:"联网搜索"}).click();
+  await expect(page.getByText(/当前环境还没开通联网搜索。聊天/)).toBeVisible();
+  await expect(page.getByRole("textbox",{name:/搜索密钥/})).toHaveCount(0);
   expect(writes).toEqual([]);
   return;
  }
