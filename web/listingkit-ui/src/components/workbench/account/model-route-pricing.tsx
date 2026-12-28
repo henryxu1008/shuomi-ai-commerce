@@ -184,8 +184,6 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const context=useWorkbenchContext();
  const client=useQueryClient();
  const searchPending=useSearchSettingsPending(scope,context.effectiveMemberId??"");
- // On the provider page only the enterprise-owned Brave account can be configured.
- const searchAvailable=useSearchSettingsAvailable(scope,!overviewWorkspace&&configure&&enterpriseSection!=="providers",!overviewWorkspace&&credentials&&channels,platform&&!workspace&&!platformSection);
  const [destination,setDestination]=useState<ModelDestination>(()=>({
   area:platform?(platformSection==="images"?"platform-images":platformSection==="multimodal"?"platform-multimodal":platformSection==="search"?"search":platformSection==="prices"?"platform-prices":"platform-text"):enterpriseSection==="search"||navigation?.category==="search"?"search":(enterpriseSection==="providers"&&(credentials||channels)||enterpriseSection==="provider-models"&&channels)?"credentials":configure?"enterprise":"credentials",
   category:configure?(navigation?.category??(enterpriseSection==="text"?"text":enterpriseSection==="images"?"image-generation":undefined)):undefined,
@@ -204,6 +202,11 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const overviewCategory=useRef<ModelServiceCategory>(null);
  const published=usePublishedModels(scope,configure && !context.error);
  const {area,model}=destination;
+ // Only the area tabs and the provider's Brave link depend on a separate availability check.
+ const areaTabs=!workspace&&!platformSection&&!enterpriseSection;
+ const providerSearchLink=area==="credentials"&&!overviewWorkspace&&providerRoute?.location.step!=="brave-search";
+ const searchAvailable=useSearchSettingsAvailable(scope,areaTabs&&configure,
+  (areaTabs||providerSearchLink)&&credentials&&channels,areaTabs&&platform);
  const [focusReference,setFocusReference]=useState<string>();
  const [focusChannel,setFocusChannel]=useState<string>();
  const textChoiceEnabled=published.data?.textChoiceEnabled===true;

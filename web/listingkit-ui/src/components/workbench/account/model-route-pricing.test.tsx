@@ -1390,11 +1390,26 @@ it("recovers an unconfirmed workspace without navigating or writing a selection"
  expect(request.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 it("keeps business exceptions and history inside defaults, without credential management rights",async()=>{
- workspaceFixture("purposes");
+ const requests=workspaceFixture("purposes");
  const nav=within(await screen.findByRole("navigation",{name:"默认模型设置"}));
  expect(nav.getByRole("link",{name:"变更记录"})).toHaveAttribute("href",expect.stringContaining("?view=history"));
- expect(nav.getByRole("link",{name:"联网搜索"})).toBeVisible();
+ expect(nav.getByRole("link",{name:"联网搜索"})).toHaveAttribute("href",expect.stringContaining("?view=search"));
  expect(nav.queryByRole("link",{name:"管理账号"})).toBeNull();
+ await screen.findByRole("region",{name:"企业默认模型"});
+ expect(requests.mock.calls.filter(([url])=>url.includes("/search/"))).toHaveLength(0);
+});
+
+it.each([false,true])("reads each permitted setting once on the dedicated search page (owned account access %s)",async owned=>{
+ if(owned)state.context.permissions.push("workbench.ai.credentials.manage","workbench.ai.channels.manage");
+ const requests=fixture(),original=requests.getMockImplementation()!;
+ const search="/api/model-route-pricing/search/";
+ requests.mockImplementation((url,init)=>url.startsWith(search)
+  ?Promise.resolve(Response.json({code:"SEARCH_NOT_ENABLED"},{status:503})):original(url,init));
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});clients.push(client);
+ render(<QueryClientProvider client={client}><ModelRoutePricingPage expectedUserId="maintainer" workspaceNavigation enterpriseSection="search"/></QueryClientProvider>);
+ expect(await screen.findByText(/当前环境还没开通联网搜索。聊天/)).toBeVisible();
+ const reads=requests.mock.calls.map(([url])=>url).filter(url=>url.startsWith(search));
+ expect(reads.sort()).toEqual(owned?[search+"enterprise",search+"owned-key"]:[search+"enterprise"]);
 });
 
 it.each([true,false])("keeps platform usage scoped to writable channels (%s) without automatic test calls",async canWrite=>{
