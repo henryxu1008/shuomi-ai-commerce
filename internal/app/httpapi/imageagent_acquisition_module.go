@@ -198,15 +198,21 @@ func acquisitionImageRoutes(service acquisitionImageService, catalog acquisition
 						writeAcquisitionImageError(c, imageagent.ErrValidation)
 						return
 					}
-					projection, err := service.Get(ctx, runID)
+					loadRun := func() (imageagent.RunProjection, error) {
+						p, err := service.Get(ctx, runID)
+						if err != nil {
+							return imageagent.RunProjection{}, err
+						}
+						if p.Run.ScopeProtocol != imageagent.OrganizationScopeProtocol || p.Run.ID != runID ||
+							p.Run.TenantID != identity.TenantID || p.Run.UserID != identity.UserID || p.Run.MemberID != identity.EffectiveMemberID ||
+							p.Run.BusinessTaskID != operationID || p.Run.TargetPlatform != "product" || p.Run.ImagePolicyContext != (imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}) {
+							return imageagent.RunProjection{}, imageagent.ErrRunNotFound
+						}
+						return p, nil
+					}
+					projection, err := loadRun()
 					if err != nil {
 						writeAcquisitionImageError(c, err)
-						return
-					}
-					if projection.Run.ScopeProtocol != imageagent.OrganizationScopeProtocol || projection.Run.ID != runID ||
-						projection.Run.TenantID != identity.TenantID || projection.Run.UserID != identity.UserID || projection.Run.MemberID != identity.EffectiveMemberID ||
-						projection.Run.BusinessTaskID != operationID || projection.Run.TargetPlatform != "product" || projection.Run.ImagePolicyContext != (imageagent.ImagePolicyContext{Country: "zz", Family: "default", SceneCategory: "general"}) {
-						writeAcquisitionImageError(c, imageagent.ErrRunNotFound)
 						return
 					}
 					if spec.action == "read" {
@@ -234,15 +240,27 @@ func acquisitionImageRoutes(service acquisitionImageService, catalog acquisition
 						writeAcquisitionImageError(c, imageagent.ErrCommandBlocked)
 						return
 					}
+					if projection.Run.Status == imageagent.RunStatusAwaitingFinalApproval {
+						err = service.ApproveResults(ctx, runID, body.PlanRevision, body.ResultDigest, body.ActionID)
+						if approvalMayHaveCompleted(err) {
+							// The original approval can close Temporal after our read.
+							// Only its exact completed projection and receipt can replace the rejection.
+							current, readErr := loadRun()
+							if readErr != nil {
+								writeAcquisitionImageError(c, readErr)
+								return
+							}
+							if current.Run.Status == imageagent.RunStatusCompleted && current.Plan.Revision == body.PlanRevision && current.ResultDigest == body.ResultDigest {
+								projection = current
+							}
+						}
+					}
 					if projection.Run.Status == imageagent.RunStatusCompleted {
 						if err := verifyCompletedAcquisitionImageApproval(ctx, approvalReader, projection, body.ActionID, publicURLs, trial...); err != nil {
 							writeAcquisitionImageError(c, err)
 							return
 						}
-						c.JSON(http.StatusAccepted, gin.H{"runId": runID, "status": "accepted"})
-						return
-					}
-					if err := service.ApproveResults(ctx, runID, body.PlanRevision, body.ResultDigest, body.ActionID); err != nil {
+					} else if err != nil {
 						writeAcquisitionImageMutationError(c, err)
 						return
 					}
@@ -254,8 +272,17 @@ func acquisitionImageRoutes(service acquisitionImageService, catalog acquisition
 	return routes
 }
 
+func approvalMayHaveCompleted(err error) bool {
+	return errors.Is(err, imageagent.ErrRunNotFound) || errors.Is(err, imageagent.ErrCommandBlocked) || errors.Is(err, imageagent.ErrRevisionConflict)
+}
+
+func completedApprovalProjection(p imageagent.RunProjection) bool {
+	return p.Run.Status == imageagent.RunStatusCompleted && p.Run.CurrentNode == "complete" && p.Run.Block == nil &&
+		p.PendingCommand == nil && p.Plan.Revision > 0 && p.Run.ActivePlanRevision == p.Plan.Revision
+}
+
 func verifyCompletedAcquisitionImageApproval(ctx context.Context, reader productasset.ApprovalCommitReader, projection imageagent.RunProjection, actionID string, publicURLs imageagent.DurableAssetPublicURLResolver, trial ...*imageagent.IsolatedTrialGeneratedURLPolicy) error {
-	if reader == nil || projection.Run.Status != imageagent.RunStatusCompleted || projection.Plan.Revision <= 0 || len(projection.Plan.Slots) != 1 || len(projection.Slots) != 1 ||
+	if reader == nil || !completedApprovalProjection(projection) || len(projection.Plan.Slots) != 1 || len(projection.Slots) != 1 ||
 		projection.Plan.Slots[0].Role != imageagent.SlotRoleMain || len(projection.Slots[0].Candidates) != 1 || projection.AssetCatalog.ProductContext.ProductID == "" || projection.AssetCatalog.ProductContext.SourceSnapshotVersion == 0 {
 		return imageagent.ErrCommandBlocked
 	}
