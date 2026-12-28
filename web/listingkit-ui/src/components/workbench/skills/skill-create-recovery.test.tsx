@@ -2,7 +2,7 @@ import { installCreationLocks } from "../resources/creation-lock.fixture";
 import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { SkillManager } from "./skill-manager";
+import { SkillManager, SkillManagerTrigger } from "./skill-manager";
 
 const scope = { userId: "member", organizationId: "org-a" };
 const id = "11111111-1111-4111-8111-111111111111";
@@ -25,7 +25,7 @@ afterEach(() => {
 });
 function service(...errors: [number, string][]) {
   const writes: { path: string; key: string | null; body: BodyInit | null | undefined }[] = [];
-  const source = { version: 1, digest: "a".repeat(64) };
+  const source = { version: 1, digest: "a".repeat(64), teamCanCreate: true };
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (init.method === "POST") {
       const headers = new Headers(init.headers);
@@ -41,7 +41,8 @@ function service(...errors: [number, string][]) {
       package: { name: "product-title-organize", description: "标题整理", target: "product-title", digest: source.digest, files: null },
     };
     const projection = { version, canUse: true, canCopy: true, canExport: true, canEdit: false, canPublish: false };
-    return Response.json(path.endsWith("/info") ? { available: true, canCreate: true, canInstallOfficial: false, reason: "" } :
+    return Response.json(path.endsWith("/info") ? { available: true, canCreate: !path.includes("organization") || source.teamCanCreate, canInstallOfficial: false, reason: "" } :
+      path.endsWith("/admission") ? {policy:{allowPersonal:false,revision:"0"},canConfigure:true}:
       path.endsWith("/versions") ? { items: [version] } : path.includes("/versions/") ? projection :
       { items: path.includes("official") ? [projection] : [], nextCursor: "" });
   }));
@@ -156,4 +157,31 @@ it("does not write when the browser cannot retain a creation key", async () => {
   await screen.findByText(/无法.*保存.*请求编号/);
   await waitFor(() => expect(button("保存技能版本")).toBeEnabled());
   expect(writes).toHaveLength(0);
+});
+
+it("rechecks the original team copy after positive read access but loss of team creation permission", async ()=>{
+  const {writes,source}=service([503,"OUTCOME_UNKNOWN"]);
+  render(<SkillManagerTrigger scope={scope} space="organization" canConfigure/>);
+  fireEvent.click(button("团队技能"));
+  // The official source remains readable and the organization remains readable.
+  await waitFor(()=>expect(button("官方模板")).toBeEnabled());
+  fireEvent.click(button("官方模板"));
+  fireEvent.click(await screen.findByRole("button",{name:/标题整理/}));
+  fireEvent.click(await screen.findByRole("button",{name:"复制到当前企业"}));
+  await screen.findByRole("button",{name:"核实原操作"});
+  // Close the detail dialog before closing the manager.
+  fireEvent(screen.getByRole("dialog",{name:"product-title-organize"}),new Event("cancel",{cancelable:true}));
+  fireEvent.click(button("关闭"));
+  source.teamCanCreate=false;
+  fireEvent.click(button("团队技能"));
+  const retry=await screen.findByRole("button",{name:"核实原操作"});
+  expect(screen.queryByRole("button",{name:"复制到当前企业"})).toBeNull();
+  fireEvent.click(retry);
+  await screen.findByText(/操作已保存/);
+  expect(writes).toEqual([writes[0],writes[0]]);
+  expect(localStorage.length).toBe(0);
+  fireEvent.click(await screen.findByRole("button",{name:/标题整理/}));
+  await screen.findByRole("dialog",{name:"product-title-organize"});
+  expect(screen.queryByRole("button",{name:"复制到当前企业"})).toBeNull();
+  expect(writes).toHaveLength(2);
 });

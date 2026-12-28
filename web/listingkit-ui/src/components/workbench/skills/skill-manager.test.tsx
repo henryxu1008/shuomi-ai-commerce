@@ -10,7 +10,7 @@ beforeAll(()=>{HTMLDialogElement.prototype.showModal=function(){this.setAttribut
 beforeEach(()=>{installCreationLocks();vi.stubGlobal("crypto",webcrypto)});
 afterEach(()=>{cleanup();vi.clearAllMocks();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();Reflect.deleteProperty(navigator,"locks")});
 const originalId="11111111-1111-4111-8111-111111111111";
-function lostSkillWrites(state="ENABLED",access?:{allowed:boolean;deniedOn?:number;sourceReads?:string[]}){
+function lostSkillWrites(state="ENABLED",access?:{allowed:boolean;deniedOn?:number;sourceReads?:string[];editAllowed?:boolean}){
  const version={skill:{id:originalId,owner:access?{kind:"ORGANIZATION",id:"team-a"}:{kind:"USER",id:"member"},creator:access?"other-author":"member",headVersion:9,revision:12},version:7,state,
   package:{name:"original",displayName:"甲技能",description:"原说明",target:"product-title",digest:"a".repeat(64),files:[{path:"SKILL.md",text:"原正文"}]}};
  const item={version,canUse:true,canCopy:true,canExport:true,canEdit:true,canPublish:true};
@@ -23,9 +23,10 @@ function lostSkillWrites(state="ENABLED",access?:{allowed:boolean;deniedOn?:numb
    throw new SkillError("OUTCOME_UNKNOWN",true);
   }
   if(access&&path.includes("/versions/")){access.sourceReads?.push(path);if(!access.allowed)throw new SkillError("SKILL_FORBIDDEN")}
+  const projection={...item,canEdit:access?.editAllowed??true,canPublish:access?.editAllowed??true};
   return path.endsWith("/info")?{available:true,canCreate:true,reason:""}:
    path.endsWith("/admission")?{policy:{allowPersonal:false,revision:"17"},canConfigure:access?.allowed??true}:
-   path.endsWith("/versions")?{items:[version]}:path.includes("/versions/")?item:{items:access?.allowed===false?[]:[item],nextCursor:""};
+   path.endsWith("/versions")?{items:[version]}:path.includes("/versions/")?projection:{items:access?.allowed===false?[]:[projection],nextCursor:""};
  });
  return writes;
 }
@@ -114,6 +115,28 @@ it("does not show a pending private team version on reopen just because this use
  fireEvent.click(skillButton("重新读取技能权限"));
  const retry=await screen.findByRole("button",{name:"核实原操作"});
  expect(retry.parentElement).toHaveTextContent("PRIVATE_TEAM_NEW_VERSION");
+ await expectOriginalRetry(writes);
+});
+
+it.each(["save","lifecycle"] as const)("rechecks a readable team source after losing write rights, without showing unsaved version text: %s",async action=>{
+ const access={allowed:true,editAllowed:true},writes=lostSkillWrites("ENABLED",access);
+ render(<SkillManagerTrigger scope={actor} space="organization" canConfigure/>);
+ fireEvent.click(skillButton("团队技能"));
+ fireEvent.click(await screen.findByRole("button",{name:/甲技能/}));
+ if(action==="save"){
+  fireEvent.click(await screen.findByRole("button",{name:"保存为新版本"}));
+  fireEvent.change(screen.getByLabelText("文件内容"),{target:{value:"UNSAVED_TEAM_VERSION"}});
+  fireEvent.click(skillButton("保存技能版本"));
+ }else fireEvent.click(await screen.findByRole("button",{name:"停用该版本"}));
+ await screen.findByRole("button",{name:"核实原操作"});
+ if(action==="lifecycle")fireEvent.click(within(screen.getByRole("dialog",{name:"甲技能"})).getByRole("button",{name:"关闭"}));
+ fireEvent.click(skillButton("关闭"));
+ access.editAllowed=false;
+ fireEvent.click(skillButton("团队技能"));
+ const verify=await screen.findByRole("button",{name:"核实原操作"});
+ expect(verify.parentElement).toHaveTextContent("甲技能");
+ expect(document.body.textContent).not.toContain("UNSAVED_TEAM_VERSION");
+ expect(screen.queryByText("查看原提交内容和权限")).toBeNull();
  await expectOriginalRetry(writes);
 });
 
