@@ -38,6 +38,24 @@ function copyOf(receipt?:GalleryReceipt):Copies {
   for(const slot of receipt?.slots??[])out[slot.role]=slot.copy;
   return out;
 }
+function sameReviewedCopy(a:GalleryCopy,b:GalleryCopy) {
+  // The server omits empty lines and zero coordinates from its JSON.
+  const lines=a.lines??[],expected=b.lines??[];
+  return a.title===b.title&&lines.length===expected.length&&lines.every((line,i)=>{
+    const other=expected[i]!;
+    return line.text===other.text&&(line.x??0)===(other.x??0)&&(line.y??0)===(other.y??0);
+  });
+}
+function matchesReview(value:GalleryReceipt,submitted:GallerySave){
+  const intended="storyboardApproval" in submitted?submitted.storyboardApproval:undefined;
+  return value.actionId===submitted.actionId&&value.basisDigest===submitted.basisDigest&&
+    value.parentActionId===submitted.parentActionId&&value.slots.length===submitted.slots.length&&
+    JSON.stringify(galleryReceiptStoryboard(value))===JSON.stringify(intended)&&
+    value.slots.every((slot,i)=>{
+      const reviewed=submitted.slots[i];
+      return reviewed&&slot.role===reviewed.role&&slot.digest===reviewed.digest&&sameReviewedCopy(slot.copy,reviewed.copy);
+    });
+}
 function restore(key:string) {
   try {
     const raw=sessionStorage.getItem(key);
@@ -81,7 +99,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   const urls=useRef(new Set<string>());
   const storageKey="shuomi-chat-gallery:v1:"+JSON.stringify([organizationId,userId,member,conversation,message]);
   const receipt=overview?.receipt;
-  const canRecover=receipt?.state==="pending"&&receipt.recoveryAllowed===true&&(!pending||pending.actionId===receipt.actionId);
+  const canRecover=receipt?.state==="pending"&&receipt.recoveryAllowed===true&&(!pending||matchesReview(receipt,pending));
   const [previousReady,setPreviousReady]=useState<GalleryReceipt>();
   const previousAction=receipt?.state==="source_changed"||receipt?.state==="quota_rejected"||receipt?.state==="closed"?receipt.parentActionId:undefined;
   const ready=receipt?.state==="ready"?receipt:previousAction&&previousReady?.actionId===previousAction?previousReady:undefined;
@@ -142,8 +160,11 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
           catch(error){ if(!(error instanceof AIWorkbenchError)||error.code!=="NOT_FOUND")throw error; }
         }
         if(controller.signal.aborted)return;
-        if(saved && chosen.receipt?.actionId===saved.actionId && chosen.receipt.state!=="pending"){
-          save(storageKey);setPending(undefined);
+        if(saved && chosen.receipt){
+          if(!matchesReview(chosen.receipt,saved))throw new AIWorkbenchError("GALLERY_CHANGED");
+          if(chosen.receipt.state!=="pending"){
+            save(storageKey);setPending(undefined);
+          }
         }
         setOverview(chosen);setCopies(copyOf(chosen.receipt));
       }catch{
@@ -330,13 +351,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
     });
   }
   function applyReceipt(value:GalleryReceipt,submitted:GallerySave){
-    const approved=galleryReceiptStoryboard(value);
-    const intended="storyboardApproval" in submitted?submitted.storyboardApproval:undefined;
-    if(value.actionId!==submitted.actionId || value.basisDigest!==submitted.basisDigest ||
-      value.parentActionId!==submitted.parentActionId || value.slots.length!==submitted.slots.length ||
-      JSON.stringify(approved)!==JSON.stringify(intended) ||
-      !value.slots.every((slot,i)=>slot.role===submitted.slots[i]?.role&&slot.digest===submitted.slots[i]?.digest))
-        throw new AIWorkbenchError("GALLERY_CHANGED");
+    if(!matchesReview(value,submitted))throw new AIWorkbenchError("GALLERY_CHANGED");
     setMayResume(false);
     if(value.state!=="pending"){save(storageKey);setPending(undefined)}
     clearShots();setSelected([]);setEditing(false);setSingleEdit(undefined);setCopies(copyOf(value));
@@ -376,7 +391,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   }
   function applyKnownAction(value:GalleryReceipt, actionId:string) {
     if(value.actionId!==actionId)throw new AIWorkbenchError("GALLERY_CHANGED");
-    if(pending?.actionId===actionId){
+    if(pending){
       applyReceipt(value,pending);
     }else{
       setMayResume(false);
@@ -398,7 +413,11 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
         const current=await readGallery(binding,signal);
         const last=current.receipt;
         const parent=last?.state==="ready"?last.actionId:last?.parentActionId;
-        if(!signal.aborted&&canEdit&&current.basis&&last?.state!=="pending"&&last?.actionId!==action&&parent===pending.parentActionId){
+        if(last?.actionId===action){
+          // The save committed between the two authorized reads. Apply the
+          // same original-request checks as for an action lookup hit.
+          value=last;
+        }else if(!signal.aborted&&canEdit&&current.basis&&last?.state!=="pending"&&parent===pending.parentActionId){
           if(withDetail(current.basis,pending.basisDigest)?.digest===pending.basisDigest){
             setMayResume(true);setProblem("未找到这一次的保存记录。可以用原内容继续，不会新建另一条操作。");
             return;
@@ -422,8 +441,7 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
           if(!signal.aborted){setOverview(fresh);setCopies(copyOf(fresh.receipt));
             setProblem("旧预览已安全结束。重新预览后再保存。");}
           return;
-        }
-        throw error;
+        }else throw error;
       }
       if(signal.aborted)return;
       applyKnownAction(value,action);
@@ -433,7 +451,6 @@ export function ChatGalleryDelivery({binding,canEdit,family}:{binding:GalleryBin
   async function verifyWrittenCopy(){
     if(receipt?.state!=="pending"||!canRecover)return;
     const action=receipt.actionId;
-    if(pending&&pending.actionId!==action)return;
     await run(async signal=>{
       let value:GalleryReceipt;
       try { value=await recoverGalleryAction(binding,action,signal); }
