@@ -304,6 +304,12 @@ class TestFulfillment(FrappeTestCase):
             execute(request)
 
     def test_unknown_goods_effect_survives_new_package_and_operation_ids(self):
+        self.assert_tracking_reservation("UNKNOWN", "lost_response")
+
+    def test_stopped_preflight_preserves_original_receipt_and_package_and_line_reservations(self):
+        self.assert_tracking_reservation("DEFINITIVE_NO_EFFECT", "preflight_stopped_before_send")
+
+    def assert_tracking_reservation(self, stage, reason):
         demand = self.command("bind_demand", self.demand(quantity=1))
         line = frappe.get_doc("Sales Order", demand["target"]).items[0].name
         frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": self.company.name,
@@ -316,7 +322,17 @@ class TestFulfillment(FrappeTestCase):
         self.command("prepare", {"purpose": "consumer_tracking", "demand": demand["target"], "delivery": first, "version": "v1", "data": {}}, operation)
         for command in ["confirm", "claim", "mark_dispatching"]:
             self.command(command, {"operation": operation, "version": "v1"})
-        self.command("record_result", {"operation": operation, "stage": "UNKNOWN", "result": {"reason": "lost_response"}})
+        result = self.command("record_result", {"operation": operation, "stage": stage, "result": {"reason": reason}})
+        self.assertEqual(result["stage"], stage)
+        self.assertEqual(result["result"], {"reason": reason})
+        self.assertEqual(self.command("read", {"operation": operation}), result)
+        original = frappe.get_doc("Commerce Fulfillment Operation", operation)
+        self.assertTrue(original.effect_key)
+        self.assertTrue(original.effects)
+        self.assertTrue(all(row.effect_key for row in original.effects))
+        again = self.command("prepare", {"purpose": "consumer_tracking", "demand": demand["target"],
+                                       "delivery": first, "version": "v1", "data": {}})
+        self.assertEqual(again["stage"], "DEFINITIVE_NO_EFFECT")
         second = packing("different-package")
         self.assertEqual(self.command("prepare", {"purpose": "consumer_tracking", "demand": demand["target"], "delivery": second, "version": "v2", "data": {}})["stage"], "DEFINITIVE_NO_EFFECT")
 
