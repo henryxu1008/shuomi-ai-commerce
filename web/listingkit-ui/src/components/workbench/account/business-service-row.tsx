@@ -40,14 +40,14 @@ export function SourceChoiceGroups({options,render,preferred,filtering,forDefaul
  })}</div>;
 }
 
-export function BusinessServiceRow({title,description,category,identity,source,fee,status,attention,ready,note,action}:{
+export function BusinessServiceRow({title,description,category,identity,source,fee,showBilling=true,status,attention,ready,note,action}:{
  title:string;description?:string;category:ModelServiceCategory;identity:ReactNode;
- source?:ChoiceSource;fee?:string;status:string;note?:string;attention?:boolean;ready?:boolean;action?:ReactNode;
+ source?:ChoiceSource;fee?:string;showBilling?:boolean;status:string;note?:string;attention?:boolean;ready?:boolean;action?:ReactNode;
 }) {
  return <tr>
   <th scope="row"><div className={styles.identity}><CategoryIcon category={category}/><div><strong>{title}</strong>{description&&<small>{description}</small>}</div></div></th>
   <td>{identity}</td>
-  <td><strong className={styles.source} data-source={source}>{serviceSourceLabel(source)}</strong><small>{fee??"费用待确认"}</small></td>
+  <td>{showBilling?<><strong className={styles.source} data-source={source}>{serviceSourceLabel(source)}</strong><small>{fee??"费用待确认"}</small></>:"—"}</td>
   <td><StatePill ready={ready} attention={attention}>{status}</StatePill>{note&&<small>{note}</small>}</td>
   <td>{action??<span aria-label="暂不可操作">—</span>}</td>
  </tr>;

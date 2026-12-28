@@ -24,7 +24,7 @@ import styles from "./model-route-pricing.module.css";
 import providerStyles from "./common-model-providers.module.css";
 import {compactReferenceRates,currentExchangeRate,pricePeriod,rateLabels} from "./model-price-period";
 import {readWorkspace} from "./model-workspace-data";
-import {reasonLabels} from "./model-unavailable-reasons";
+import {isVisionPreset,missingVisionModel,reasonLabels} from "./model-unavailable-reasons";
 import {PlatformTestUsage} from "./platform-test-usage";
 import {ProviderSelectionAvailability} from "./enterprise-text-models";
 import {ChannelCredentialsManager} from "./channel-credentials";
@@ -518,12 +518,18 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   const ref = choice[key];
   const selected = candidates.find(model => !!ref&&sameReference(model.reference,ref));
   const publishedRef = current?.payload.sharedModels?.[key];
+  const publishedModel=published.data?.preview?.models.find(item=>item.category===category);
+  const matchesPublished=!!ref&&!!publishedRef&&sameReference(ref,publishedRef);
+  const preset=isVisionPreset(selected??(matchesPublished?publishedModel:undefined));
+  const hasReady=candidates.some(model=>model.ready);
+  const presetNotice=<p>{missingVisionModel}。{hasReady?"请选择可用的图片理解模型。":"暂无可选的图片理解模型，请联系管理员。"}</p>;
   const control=<label className={styles.field}>
     <strong>{modelLabels[category]}</strong>
     <select disabled={imageWorkspace&&editingBlocked} ref={element=>{fields.current[category]=element}} value={ref?ref.id+"/"+ref.version:""} onChange={event => select(category, event.target.value)}>
-      {!selected && <option value={ref?ref.id+"/"+ref.version:""}>{ref?ref.id+"（原版本当前不可用）":"尚未选择"}</option>}
+      {preset&&ref?<option disabled value={ref.id+"/"+ref.version}>系统预设（未生效）</option>:
+       !selected&&<option value={ref?ref.id+"/"+ref.version:""}>{ref?ref.id+"（原版本当前不可用）":"尚未选择"}</option>}
       {(["platform","enterprise",undefined] as const).flatMap(source=>{
-       const group=candidates.filter(model=>model.source===source);
+       const group=candidates.filter(model=>model.source===source&&!isVisionPreset(model));
        if(!group.length)return [];
        return [<optgroup key={source??"unknown"} label={source==="platform"?"平台已开放":serviceSourceLabel(source)}>{group.map(model => {
         const value = model.reference.id + "/" + model.reference.version;
@@ -540,26 +546,28 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
     </select>
   </label>;
   if(imageWorkspace&&category!=="text") {
-   const changed=!!draft&&!!ref&&(!publishedRef||!sameReference(publishedRef,ref));
+   const changed=!!draft&&!!ref&&!matchesPublished;
    const editing=editingImage===category;
-   const active=changed?selected:published.data?.preview?.models.find(item=>item.category===category)??selected;
+   const active=changed?selected:publishedModel??selected;
+   const unconfigured=isVisionPreset(active);
+   const showChoices=!unconfigured||hasReady;
    return <Card key={category} className={panel.card}>
     <section className={panel.setting} id={defaultModelEditorId(category)} aria-label={defaultsInfo[category].title}>
      <header>
       <div className={panel.identity}><CategoryIcon category={category}/><h2>企业默认 · {defaultsInfo[category].title}</h2></div>
-      <StatePill ready={!changed&&active?.ready} attention={!active?.ready}>{changed?"待确认":active?.ready?"已配置":active?"待处理":"未配置"}</StatePill>
+      <StatePill ready={!changed&&active?.ready} attention={!active?.ready}>{changed?"待确认":active?.ready?"已配置":active&&!unconfigured?"待处理":"未配置"}</StatePill>
      </header>
-     {active?<div className={panel.selected}>
+     {unconfigured?presetNotice:active?<div className={panel.selected}>
        {!active.ready&&!changed&&<p>原配置</p>}
        <ModelName model={active}> · {serviceSourceLabel(active.source)} · {active.ready?businessFeeLabel(active):"暂不可用"}</ModelName>
        {!active.ready&&<p>{reasonLabels[active.reason??""]??"当前型号不可用，请重新选择。"}</p>}
       </div>:<p>{ref?"原型号暂时不可用。":"尚未选择模型。"}</p>}
      {!compactImage&&<PurposeShortcut scope={scope} category={category} text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled}/>}
-     {editing&&<div className={panel.subpanel}>{control}
-      {selected&&<p>{serviceSourceLabel(selected.source)} · {businessFeeLabel(selected)}</p>}
+     {editing&&showChoices&&<div className={panel.subpanel}>{control}
+      {selected&&!preset&&<p>{serviceSourceLabel(selected.source)} · {businessFeeLabel(selected)}</p>}
       {selected?.price&&<ModelReadiness model={selected} showModel={false}/>}
      </div>}
-     {!compactImage&&<div className={styles.actions}>
+     {!compactImage&&showChoices&&<div className={styles.actions}>
       {candidates.length>0?<Button aria-expanded={editing} aria-label={(editing?"收起":"调整")+defaultsInfo[category].title}
        variant={editing?"outline":"default"} disabled={editingBlocked} onClick={()=>setEditingImage(editing?undefined:category)}>{editing?"收起选择":"调整选择"}</Button>:
        <p>暂无可选模型，请联系平台管理员。</p>}
@@ -570,8 +578,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   }
   return <div className={styles.modelCard} id={category==="text"?undefined:defaultModelEditorId(category)} key={category}>
    {control}
-   {candidates.length===0&&<p>暂无可选模型，请联系系统维护人员。</p>}
-   {selected&&<ModelReadiness model={selected} showModel={false}/>}
+    {preset?presetNotice:candidates.length===0?<p>暂无可选模型，请联系系统维护人员。</p>:selected&&<ModelReadiness model={selected} showModel={false}/>}
    {selected?.reason==="CREDENTIAL_NOT_ADMITTED"&&(onCredentials?
     <Button variant="outline" size="sm" onClick={()=>onCredentials(selected)}>核对候选模型的渠道</Button>:
     <p>如需管理渠道，请联系本企业渠道管理员。</p>)}
@@ -628,7 +635,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
      <div className={styles.modelGrid}>
        {currentPreview.value.preview.models.filter(model=>editableCategories.includes(model.category)&&(!compactImage||model.category===compactImage)).map(model =>
         <div className={styles.modelCard} key={model.category}><ModelReadiness model={model} />
-         {compactImage&&<p>{serviceSourceLabel(model.source)} · {businessFeeLabel(model)}</p>}
+         {compactImage&&!isVisionPreset(model)&&<p>{serviceSourceLabel(model.source)} · {businessFeeLabel(model)}</p>}
         </div>)}
      </div>
      <p>{imageOnly?"确认保存本次图片模型配置。":"三类模型选择一并保存，使用时分别检查所选模型。"}发布配置不会发起模型调用或启用尚未就绪的功能。已有回执和待确认费用会保留。</p>
@@ -644,6 +651,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
 }
 
 function ModelReadiness({ model, showModel = true }: { model: ModelOption; showModel?: boolean }) {
+ if(isVisionPreset(model))return <p>图片理解 · {missingVisionModel}</p>;
  return <div className={styles.summary}>
    {showModel && <h3>{modelLabels[model.category]}：{model.model}</h3>}
    <p data-ready={model.ready} className={styles.readiness}>{model.ready ? "模型配置符合条件" : reasonLabels[model.reason ?? ""] ?? "当前型号不可用，请重新读取状态或改选其他型号"}</p>
