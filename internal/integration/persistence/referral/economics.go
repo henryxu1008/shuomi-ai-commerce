@@ -584,12 +584,25 @@ func committedWithdrawalReplay(input economics.WithdrawalReplayRequest, op withd
 	return withdrawalFromRow(row), nil
 }
 
+// Requests and transitions share the same operation key. Serialize before the
+// receipt lookup so a waiter sees the committed result before checking the
+// version of either the balance or the withdrawal. The lock statement needs
+// its own READ COMMITTED snapshot, separate from the following lookup.
+func (r *Repository) withdrawalTransaction(ctx context.Context, key string, apply func(*gorm.DB) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", "referral:withdrawal:"+key).Error; err != nil {
+			return economics.ErrUnavailable
+		}
+		return apply(tx)
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
 func (r *Repository) RequestWithdrawal(ctx context.Context, input economics.RequestWithdrawal) (economics.Withdrawal, error) {
 	if r == nil || r.db == nil || input.Referrer == "" || input.PayoutMethodID == "" || input.Currency != economics.CurrencyCNY || input.AmountMinor < economics.MinimumWithdrawalMinor || input.IdempotencyKey == "" || (input.Method != economics.MethodAlipay && input.Method != economics.MethodBankTransfer) || input.ExpectedVersion < 0 {
 		return economics.Withdrawal{}, economics.ErrInvalid
 	}
 	var out economics.Withdrawal
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.withdrawalTransaction(ctx, input.IdempotencyKey, func(tx *gorm.DB) error {
 		var op withdrawalOperationRow
 		if err := tx.Where("idempotency_key=?", input.IdempotencyKey).Take(&op).Error; err == nil {
 			if op.Fingerprint != withdrawalFingerprint(input) {
@@ -656,7 +669,7 @@ func (r *Repository) transitionWithdrawal(ctx context.Context, input economics.R
 		return economics.Withdrawal{}, economics.ErrInvalid
 	}
 	var out economics.Withdrawal
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := r.withdrawalTransaction(ctx, input.IdempotencyKey, func(tx *gorm.DB) error {
 		fingerprint := transitionFingerprint(input)
 		var op withdrawalOperationRow
 		if err := tx.Where("idempotency_key=?", input.IdempotencyKey).Take(&op).Error; err == nil {
