@@ -115,7 +115,13 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   await expect(modal.getByRole("radio",{name:/同名选项 1 · 仅有文本资格/})).toBeDisabled();
   await expect(modal.getByRole("radio",{disabled:true})).toHaveCount(4);
   const checkActions=async()=>{
-   await expect(modal.getByRole("button",{name:"取消",exact:true})).toBeInViewport({ratio:1});
+   const cancel=modal.getByRole("button",{name:"取消",exact:true});
+   await expect(cancel).toBeInViewport({ratio:1});
+   // The controls can be in view while scrolling candidates still paint behind them.
+   await expect.poll(()=>cancel.evaluate(button=>{
+    const rect=button.getBoundingClientRect();
+    return document.elementsFromPoint(rect.left+rect.width/2,rect.top+rect.height/2).some(el=>el.closest("fieldset"));
+   })).toBe(false);
    await expect(modal.getByRole("button",{name:/^(取消共用模型|确认选择)$/})).toBeInViewport({ratio:1});
   };
   await modal.getByRole("radio",{name:/取消共用模型/}).check();
@@ -188,7 +194,7 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
  await expect(shortcut).toContainText("2 项跟随默认 · 2 项单独指定");
  await expect(page.getByRole("heading",{name:/企业自有渠道/})).toBeVisible();
  await shortcut.click();
- await expect(page.getByRole("heading",{name:"按业务选模型",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"默认模型",exact:true})).toBeVisible();
  const changeDefault=page.getByRole("button",{name:"修改企业默认文本模型"});
  await changeDefault.click();
  await dialog.getByRole("button",{name:"取消"}).click();

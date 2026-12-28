@@ -258,13 +258,14 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.chatForm > fieldset {
+.chatForm > :not(.chatChoices) { flex: none; }
+.chatChoices {
   min-height: 8rem;
   overflow: auto;
   padding: 4px;
-  gap: 10px;
 }
-.chatForm .optionList { max-height: none; overflow: visible; }
+.chatChoices > fieldset { gap: 10px; }
+.chatChoices .optionList { max-height: none; overflow: visible; }
 .option input { flex-shrink: 0; accent-color: var(--primary); width: 16px; height: 16px; }
 .option:has(input:disabled) { color: var(--muted-foreground); cursor: default; }
 .changes { padding: 12px; overflow-wrap: anywhere; }

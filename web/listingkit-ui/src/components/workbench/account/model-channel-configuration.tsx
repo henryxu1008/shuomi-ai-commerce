@@ -1215,6 +1215,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
      {row.combinedNeedsConfirmation&&<p>多项文案原来单独指定了模型。请选择并保存，解除原指定并改用这里的模型。请核对付费账号。</p>}
      {row.separateTitleSettings&&<><SeparateTitles row={row}/><p>原有设置仍分别生效，取消将保留原设置。</p></>}
      {!editDefault&&!configuringChat&&(dedicated||row.purpose===generationDefault)&&(!row.separateTitleSettings||choice!==undefined)&&<p className={purposeStyles.preview} aria-live="polite">{purposePreview(row,choice)}</p>}
+     <div className={configuringChat?styles.chatChoices:"contents"}>
      <fieldset className={styles.form}>
       <legend>使用方式</legend>
       <label className={styles.option}>
@@ -1251,6 +1252,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
        </div>
       </>}
      </fieldset>
+     </div>
      {choice!==undefined&&<p aria-live={editDefault?"polite":undefined}>保存后将{choice?"使用"+serviceSourceLabel(choice.source)+" · "+purposeFee(choice,row.purpose):
       configuringChat?"取消共用模型，普通聊天恢复原设置，经营任务暂停。任务规划的设置保持不变":
       editDefault?(row.default?.ready?"沿用 "+row.default.model+" · "+modelChannelLabel(row.default.channel,row.default.channelName)+" · "+purposeFee(row.default,row.purpose):"不再为新计划预选图片编辑模型"):
