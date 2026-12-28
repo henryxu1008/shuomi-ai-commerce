@@ -898,6 +898,137 @@ it("keeps the current receipt visible when it moves past the page boundary",asyn
  expect(screen.getByText("操作单号 "+latestId)).toBeVisible();
  unmount();
 });
+function pausedUpload() {
+ const file=new File(["hello"],"brand.txt",{type:"text/plain"});
+ const hashing=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>();
+ const bytes=file.arrayBuffer.bind(file);
+ vi.spyOn(file,"arrayBuffer").mockImplementation(async()=>{hashing.resolve();await resume.promise;return bytes();});
+ return {file,hashing:hashing.promise,resume:()=>resume.resolve()};
+}
+
+function parallelUploads(){
+ const writes:{url:string;key:string|null;version:string|null}[]=[];
+ const server={
+  context:()=>context,
+  sources:()=>[pickerSource],
+  submit:():Response|Promise<Response>=>Response.json({source:pickerSource,revision:old},{status:202}),
+ };
+ vi.stubGlobal("fetch",vi.fn(async(url:string,init?:RequestInit)=>{
+  if(url==="/api/workbench/context")return Response.json(server.context());
+  if(url.includes("/original-files?"))return Response.json(originalPage([]));
+  if(init?.method==="POST"){
+   const headers=new Headers(init.headers);
+   writes.push({url,key:headers.get("Idempotency-Key"),version:headers.get("If-Match")});
+   return server.submit();
+  }
+  return Response.json(url.endsWith("/sources")?{items:server.sources()}:base);
+ }));
+ return {server,writes};
+}
+
+it.each(["new","replacement"])("excludes a second page before reading the %s upload file through settlement",async mode=>{
+ const {writes}=parallelUploads();
+ const slow=pausedUpload();
+ mount(baseId);mount(baseId);
+ await waitFor(()=>expect(screen.getAllByText("产品资料")).toHaveLength(2));
+ const replace=mode==="replacement";
+ if(replace)for(const button of screen.getAllByRole("button",{name:"重新上传"}))fireEvent.click(button);
+ // These are separate pages in the browser. Both jsdom roots use the same input id.
+ const [a,b]=document.querySelectorAll<HTMLInputElement>('input[type="file"]');
+ const peer=new File(["hello"],"brand.txt",{type:"text/plain"});
+ await userEvent.upload(a,slow.file);
+ await userEvent.upload(b,peer);
+ const [first,second]=screen.getAllByRole("button",{name:replace?"提交新版本":"上传并处理"});
+ fireEvent.click(first);
+ await slow.hashing;
+ expect(second).toBeEnabled();
+ fireEvent.click(second);
+ await screen.findByText(/另一页面正在上传|操作已保存/);
+ const before=writes.length;
+ await act(async()=>slow.resume());
+ await waitFor(()=>expect(screen.getAllByText("操作已保存。")).toHaveLength(before+1));
+ expect(writes[0].url).toBe(replace?"/api/workbench/knowledge-sources/"+sourceId+"/revisions":"/api/workbench/knowledge-bases/"+baseId+"/sources");
+ expect(writes[0].version).toBe(replace?'"1"':null);
+ expect(writes).toHaveLength(1);
+ expect(before).toBe(0);
+ if(!replace){
+  await waitFor(()=>expect(second).toBeEnabled());
+  fireEvent.click(second);
+  await waitFor(()=>expect(screen.getAllByText("操作已保存。")).toHaveLength(2));
+  expect(writes).toHaveLength(2);
+  expect(writes[1].key).not.toBe(writes[0].key);
+ }
+});
+
+it("holds the upload lock until the response has settled and retains only its digest on uncertainty",async()=>{
+ const {writes,server}=parallelUploads();
+ const reply=Promise.withResolvers<Response>();
+ server.submit=()=>reply.promise;
+ mount(baseId);
+ await screen.findByText("产品资料");
+ await userEvent.upload(screen.getByLabelText("上传新资料"),new File(["hello"],"brand.txt",{type:"text/plain"}));
+ fireEvent.click(screen.getByRole("button",{name:"上传并处理"}));
+ await waitFor(()=>expect(writes).toHaveLength(1));
+ const slot=Object.keys(localStorage).find(key=>key.includes("knowledge-upload"))!;
+ const held=await navigator.locks.request(slot,{ifAvailable:true},lock=>lock===null);
+ reply.resolve(Response.json({code:"OUTCOME_UNKNOWN"},{status:503}));
+ await screen.findByRole("button",{name:"重试同一次操作"});
+ expect(held).toBe(true);
+ expect(localStorage.getItem(slot)).toContain(writes[0].key);
+ expect(localStorage.getItem(slot)).not.toMatch(/hello|brand/);
+});
+
+it("does not reuse a settled upload or release another account's pending file on a stale retry",async()=>{
+ const {server,writes}=parallelUploads();
+ server.submit=()=>Response.json({code:"OUTCOME_UNKNOWN"},{status:503});
+ mount(baseId);
+ await screen.findByText("产品资料");
+ const picker=screen.getByLabelText("上传新资料") as HTMLInputElement;
+ await userEvent.upload(picker,new File(["hello"],"brand.txt",{type:"text/plain"}));
+ fireEvent.click(screen.getByRole("button",{name:"上传并处理"}));
+ const retry=await screen.findByRole("button",{name:"重试同一次操作"});
+ const slot=Object.keys(localStorage).find(key=>key.includes("knowledge-upload"))!;
+ const other=slot.replace('"reader"','"other"');
+ const saved=localStorage.getItem(slot)!;
+ localStorage.setItem(other,saved);
+ localStorage.removeItem(slot);
+ fireEvent(window,new StorageEvent("storage",{key:slot}));
+ fireEvent.click(retry);
+ await screen.findByText(/原上传记录已变化/);
+ expect(writes).toHaveLength(1);
+ expect(localStorage.getItem(other)).toBe(saved);
+ expect(localStorage.getItem(slot)).toBeNull();
+ expect(picker.files).toHaveLength(0);
+ expect(screen.getByRole("button",{name:"上传并处理"})).toBeDisabled();
+});
+
+it.each(["permission","target","locks"])("stops an unsent upload when %s becomes unavailable",async cause=>{
+ const {server,writes}=parallelUploads();
+ const slow=pausedUpload();
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ mount(baseId,true,client);
+ fireEvent.click(await screen.findByRole("button",{name:"重新上传"}));
+ await userEvent.upload(screen.getByLabelText("替换：产品资料"),slow.file);
+ if(cause==="locks")Reflect.deleteProperty(navigator,"locks");
+ fireEvent.click(screen.getByRole("button",{name:"提交新版本"}));
+ if(cause!=="locks"){
+  await slow.hashing;
+  if(cause==="permission"){
+   server.context=()=>({...context,organizations:[{...context.organizations[0],permissions:["workbench.knowledge.read"]}]});
+   fireEvent.click(screen.getByRole("button",{name:"更新企业授权"}));
+   await waitFor(()=>expect(screen.queryByText("提交新版本")).toBeNull());
+  }else{
+   server.sources=()=>[{...pickerSource,version:2}];
+   await act(async()=>{await client.invalidateQueries({queryKey:["knowledge"]})});
+   await waitFor(()=>expect(screen.queryByLabelText("替换：产品资料")).toBeNull());
+  }
+ }
+ await act(async()=>slow.resume());
+ await screen.findByText(/本次没有提交|操作已保存/);
+ expect(writes).toHaveLength(0);
+ expect(Object.keys(localStorage).some(k=>k.includes("knowledge-upload"))).toBe(false);
+});
+
 const lostUploadKey="db87a727-42db-4e3e-8cd5-15dbed821ada";
 
 it.each(["source_create","revision_create"])("recovers an incomplete %s on a fresh visit with the original upload key and version",async kind=>{
