@@ -20,6 +20,10 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
   account:"运营团队",enabled:true,keyPresent:true,revision:"1",models:[],baseUrl:"https://api.openai.com/v1"};
  const managed=api+"/managed-channels",base=managed+"/"+connectionId;
  const directories:string[]=[],offers:string[]=[],tests:string[]=[],unexpected:string[]=[];
+ const lookups:string[]=[],plans:string[]=[],allowRecovery=Promise.withResolvers<void>();
+ const recover=images?"generation":"text";
+ const pending=()=>tests.length===1&&connection.revision==="1"&&!lookups.length;
+ const rate={currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000};
  let created=false,added=false,ready=false;
  await page.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),target=url.pathname;
@@ -34,6 +38,7 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
   if(target===api+"/connections")return json({organizationId:"org",canManage:true,connections:created?[connection]:[]});
   if(target===managed)return json({organizationId:"org",channels:created?[connection]:[],bindings:[],bindingTemplates:[],
    canSave:true,canRename:true,canAttach:true,modelQueryTargets:null,textProviders:created?{[connectionId]:{
+    pendingAbilityPrices:pending()?[{model,modelVersion:version,abilities:[recover]}]:undefined,
     currency:"USD",maxCostMicros:10000,revision:added?version:"NONE",canRegister:true,models:added?[{model,version,credentialRevision:"1",ready}]:[]}}:undefined});
   if(target===managed+"/create"){
    expect(req.postDataJSON()).toEqual({expectedMemberId:"member",input:{template:registration.template,name:registration.name,account:connection.account,apiKey:"synthetic-key"}});
@@ -43,13 +48,24 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
    directories.push(connection.revision);
    expect(req.postDataJSON()).toEqual({expectedRevision:connection.revision,expectedMemberId:"member"});
    return json({...scope,connectionId,expectedRevision:connection.revision,result:{status:"listed",checkedAt:new Date().toISOString(),
-    models:[images?{model,abilities:["generation","editing"],imageTokens}:{model,rate:{currency:"USD",inputText:2000000,outputText:8000000,cachedInputText:500000}}]}});
+    models:[images?{model,abilities:["generation","editing"],imageTokens}:{model,rate}]}});
   }
   if(target===base+"/abilities"){
    expect(req.method()).toBe("GET");
    expect(url.searchParams.get("model")).toBe(model);
+   expect(req.headers()["x-expected-member-id"]).toBe(scope.memberId);
+   if(url.searchParams.has("recover")){
+    expect(pending()).toBe(true);
+    expect(Object.fromEntries(url.searchParams)).toEqual({model,modelVersion:version,credentialRevision:"1",recover});
+    await allowRecovery.promise;
+    lookups.push(recover);
+    return json({...scope,connectionId,model,modelVersion:version,credentialRevision:"1",ability:recover,status:"current"});
+   }
    return json({...scope,connectionId,credentialRevision:connection.revision,model,modelVersion:version,text:!images,revision:"NONE",
-    abilities:images?["generation","editing"].map(ability=>({ability,verified:tests.length===1&&ability==="generation",
+    ...ready?pending()?{textPricePending:true}:{textRate:rate}:{},
+    abilities:images?["generation","editing"].map(ability=>pending()&&ability==="generation"?
+     {ability,verified:false,reason:"price-missing",pricePending:true,organizations:[]}:
+     ({ability,verified:tests.length===1&&ability==="generation",
      organizations:[],currency:"USD",imageTokens,reason:tests.length===2?"image-spend-stopped":undefined})):[]});
   }
   if(target===base+"/text-drafts"){
@@ -63,6 +79,10 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
    if(req.method()==="GET"){
     expect(url.searchParams.get("model")).toBe(model);
     expect(url.searchParams.get("ability")).toBe(ability??null);
+    plans.push(ability??"text");
+    // The first edit quote loses pricing. It must not dispatch, and a
+    // subsequent click must skip the already successful generation.
+    if(ability==="editing"&&plans.length===2)return json({...scope,result:{...result,status:"unavailable",reason:"price-missing"}});
     offers.push(url.searchParams.get("offerKey")!);
     return json({...scope,result:{...result,status:"ready",offer:{modelVersion:version,id:"oaip-offer-a2ff6319-fdb7-8c55-9fa6-c7c16c0048d1",
      quoteToken:"1".repeat(19)+"."+"2".repeat(19)+"."+"a".repeat(64),quoteExpires:new Date(Date.now()+30000).toISOString()}}});
@@ -101,28 +121,41 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
  await screenshot("directory");
  await button("选择型号 "+model).click();
  await button("添加型号").click();
+ const testButton=button("测试模型");
+ await expect(testButton).toHaveCount(1);
+ await expect(page.getByRole("button",{name:/^测试(图片生成|图片编辑|看图理解)$/})).toHaveCount(0);
  if(images){
-  const generate=button("测试图片生成"),edit=button("测试图片编辑");
-  await expect(generate).toBeEnabled();
-  await expect(edit).toBeEnabled();
-  await expect(button("测试模型")).toHaveCount(0);
+  await expect(testButton).toBeEnabled();
+  await expect(testButton).toHaveAccessibleDescription(/企业直接.*不扣企业点数.*图片生成.*low.*单次预算 US\$0\.1。.*图片编辑.*low.*单次预算 US\$0\.1。/);
   await expect(page.getByRole("button",{name:/开放企业/})).toHaveCount(0);
   expect(offers).toEqual([]);
-  await generate.click();
+  await testButton.click();
+  await expect(page.getByText(/测试成功.*图片生成/)).toBeVisible();
+  await expect(page.getByText(/图片编辑.*未发送/)).toBeVisible();
+  await expect(page.getByText(/测试通过.*待恢复参考价/)).toBeVisible();
+  await expect(page.getByText(/本企业.*原创图案.*选用/)).toHaveCount(0);
+  expect(plans).toEqual(["generation","editing"]);
+  expect(tests).toHaveLength(1);
+  allowRecovery.resolve();
   await expect(page.getByText(/本企业.*原创图案.*选用/)).toBeVisible();
   await expect(page.getByText(/本企业.*商品图.*选用/)).toHaveCount(0);
+  await expect(testButton).toHaveAccessibleDescription(/编辑 1 张测试图/);
+  await expect(testButton).not.toHaveAccessibleDescription(/生成 1 张测试图/);
+  expect(lookups).toEqual(["generation"]);
   await screenshot("owned-generation");
-  await edit.click();
+  await testButton.click();
   await expect(page.getByText(/测试失败.*超.*US\$0\.100001/)).toBeVisible();
-  await expect(generate).toBeDisabled();
-  await expect(edit).toBeDisabled();
+  await expect(testButton).toBeDisabled();
+  await expect(testButton).toHaveAccessibleDescription(/图片生成.*暂停.*图片编辑.*暂停/);
   await screenshot("owned-stopped");
   await page.reload();
-  await expect(generate).toBeDisabled();
-  await expect(edit).toBeDisabled();
+  await expect(testButton).toBeDisabled();
+  await expect(testButton).toHaveAccessibleDescription(/图片生成.*暂停.*图片编辑.*暂停/);
   await expect(page.getByText(/本企业.*原创图案.*选用/)).toHaveCount(0);
   expect(directories).toEqual(["1"]);
   expect(tests).toHaveLength(2);
+  expect(plans).toEqual(["generation","editing","editing"]);
+  expect(lookups).toEqual(["generation"]);
   expect(tests).toEqual(offers);
   expect(unexpected).toEqual([]);
   return;
@@ -133,6 +166,11 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
  expect(offers).toEqual([]);
  await button("测试模型").click();
  await expect(page.getByText(/测试成功/)).toBeVisible();
+ await expect(page.getByText(/文字回复已通过.*参考价待恢复/)).toBeVisible();
+ await expect(testButton).toBeDisabled();
+ allowRecovery.resolve();
+ await expect(page.getByText(/文字参考价.*USD.*输入 2.*输出 8.*缓存输入 0\.5/)).toBeVisible();
+ expect(lookups).toEqual(["text"]);
  await expect(useModel).toHaveAttribute("href",/view=purposes/);
  await screenshot("verified");
  await page.reload();
@@ -154,5 +192,6 @@ for(const images of [true,false])for(const width of [1440,390])test((images?"ent
  expect(tests).toHaveLength(2);
  expect(tests).toEqual(offers);
  expect(tests[0]).not.toBe(tests[1]);
+ expect(lookups).toEqual(["text"]);
  expect(unexpected).toEqual([]);
 });
