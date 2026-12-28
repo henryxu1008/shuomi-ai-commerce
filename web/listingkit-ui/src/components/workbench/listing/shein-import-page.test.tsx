@@ -2,7 +2,7 @@ import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/reac
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {SheinImportPage} from "./shein-import-page";
 import Route from "@/app/workbench/listing/[stage]/[sourceId]/shein/page";
-import {sheinImportFixture,importIds as id} from "@/test/shein-import-fixture";
+import {colorSplitPlanFixture,sheinImportFixture,importIds as id} from "@/test/shein-import-fixture";
 import {SupplyAPIError,type SupplyIntent} from "@/lib/api/supply-chain";
 const f=vi.hoisted(()=>({context:{user:{id:"actor"},effectiveOrganization:{id:"org"},permissions:["workbench.supply.read","workbench.supply.manage","workbench.store.read"],supplyIntentReady:true,pendingSupplyIntent:null as SupplyIntent|null,setPendingSupplyIntent:vi.fn<(v:SupplyIntent|null)=>boolean>(),registerOrganizationSwitchGuard:()=>()=>{}},local:vi.fn(),source:vi.fn(),head:vi.fn(),revision:vi.fn(),stores:vi.fn(),target:vi.fn(),record:vi.fn(),replace:vi.fn(),rules:vi.fn(),preview:vi.fn(),save:vi.fn(),verify:vi.fn()}));
 vi.mock("@/components/providers/workbench-context-provider",()=>({useWorkbenchContext:()=>f.context}));
@@ -115,7 +115,7 @@ it("keeps another store's original recovery receipt out of the current store nav
 });
 
 it("keeps a restored split command verifiable and retryable before a store or family is reopened",async()=>{
- const original={userId:"actor",organizationId:"org",key:id.saved,route:"create-color-split",command:{request:{sourceId:id.source,baseRecordId:id.base}}} as unknown as SupplyIntent;
+ const original={userId:"actor",organizationId:"org",key:id.saved,route:"create-color-split",command:colorSplitPlanFixture()} satisfies SupplyIntent;
  f.context.pendingSupplyIntent=original;
  f.verify.mockRejectedValueOnce(new SupplyAPIError("NOT_FOUND",404));
  f.save.mockRejectedValueOnce(new SupplyAPIError("OUTCOME_UNKNOWN",503));
@@ -131,7 +131,7 @@ it("keeps a restored split command verifiable and retryable before a store or fa
 
 it("reopens the exact recovered split family without creating another command",async()=>{
  const data=sheinImportFixture();
- const original={userId:"actor",organizationId:"org",key:id.saved,route:"create-color-split",command:{request:{sourceId:id.source,baseRecordId:id.base}}} as unknown as SupplyIntent;
+ const original={userId:"actor",organizationId:"org",key:id.saved,route:"create-color-split",command:colorSplitPlanFixture()} satisfies SupplyIntent;
  f.context.pendingSupplyIntent=original;
  const familyId=id.saved;
  const records=[id.saved,id.candidate].map((recordId,n)=>({...data.base,id:recordId,targetId:recordId,input:{...data.base.input,targetId:recordId,colorPartition:{familyId,partitionId:recordId,colorAttributeId:12,colorValueId:34+n,baseRecordId:id.base,completionDraft:{recordId:id.candidate,revision:3},members:[{sourceIndex:n,supplierSku:"target-sku",saleAttributes:[]}],localOnly:true}}}));

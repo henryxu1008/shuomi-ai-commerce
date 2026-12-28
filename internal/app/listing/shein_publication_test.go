@@ -475,3 +475,38 @@ func TestSheinShelfConfirmationReadsBackWithoutResolvingUnknown(t *testing.T) {
 		})
 	}
 }
+
+type recoveryTargetRecords struct {
+	record.TargetRepository
+	receipt record.TargetReceipt
+	err     error
+}
+
+func (r recoveryTargetRecords) ReadTargetCommand(context.Context, collection.Scope, string) (record.TargetReceipt, error) {
+	return r.receipt, r.err
+}
+func TestReadCommandAbsenceRequiresOriginalLookup(t *testing.T) {
+	s, ctx, in, m, _, _, records, auth := shelfFixture(t)
+	key := uuid.NewString()
+	prepared, err := s.Prepare(ctx, key, in)
+	require.NoError(t, err)
+	in.Token = prepared.Token
+	_, err = s.Read(ctx, key, in)
+	require.ErrorIs(t, err, submission.ErrExecutionNotFound)
+	in.SourceID = uuid.NewString()
+	_, err = s.Read(ctx, key, in)
+	require.ErrorIs(t, err, record.ErrForbidden)
+	require.Zero(t, m.calls)
+	app := Application{Authorization: auth, Sources: s.d.Sources, Records: recoveryTargetRecords{err: record.ErrNotFound}}
+	_, err = app.ReadTargetCommand(ctx, key)
+	require.ErrorIs(t, err, record.ErrNotFound)
+	missing := records.saved
+	missing.Source.ID = uuid.NewString()
+	app.Records = recoveryTargetRecords{receipt: record.TargetReceipt{Record: missing}}
+	_, err = app.ReadTargetCommand(ctx, key)
+	require.ErrorIs(t, err, record.ErrForbidden)
+	app.Records = recoveryTargetRecords{receipt: record.TargetReceipt{Record: records.saved}}
+	app.ValidateDraftRead = func(context.Context, collection.Scope, record.TargetRecord) error { return record.ErrNotFound }
+	_, err = app.ReadTargetCommand(ctx, key)
+	require.ErrorIs(t, err, record.ErrForbidden)
+}

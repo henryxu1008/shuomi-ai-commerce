@@ -41,7 +41,7 @@ func readSplit(db *gorm.DB, scope collection.Scope, field, id string, current bo
 		target, id string
 		revision   int64
 	}{{row.FirstTargetID, row.FirstRecordID, row.FirstRevision}, {row.SecondTargetID, row.SecondRecordID, row.SecondRevision}} {
-		_, v, e := readRecord(db, scope, ref.id)
+		_, v, e := readCommandRecord(db, scope, ref.id)
 		if e != nil {
 			return receipt, "", e
 		}
@@ -53,7 +53,7 @@ func readSplit(db *gorm.DB, scope collection.Scope, field, id string, current bo
 			if db.Where("organization_id=? AND actor_id=? AND member_id=? AND id=?", scope.OrganizationID, scope.ActorID, scope.MemberID, ref.target).Take(&h).Error != nil {
 				return receipt, "", record.ErrUnavailable
 			}
-			_, head, e := readRecord(db, scope, h.CurrentRecordID)
+			_, head, e := readCommandRecord(db, scope, h.CurrentRecordID)
 			if e != nil {
 				return receipt, "", e
 			}

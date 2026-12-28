@@ -120,10 +120,10 @@ func (s *SheinPublicationService) Read(ctx context.Context, key string, in Shein
 	defer cancel()
 	p, e := s.load(ctx, in.SourceID, in.StoreID, in.ReceiptID, false)
 	if e != nil {
-		return SheinShelfActionResult{}, e
+		return SheinShelfActionResult{}, commandAccessError(e)
 	}
 	intent, e := s.d.Intents.ReadOfficialIntent(ctx, p.scope, key)
-	if e != nil || !s.matchesIntent(p, intent, in) {
+	if e != nil || intent.Key != key || !s.matchesIntent(p, intent, in) {
 		return SheinShelfActionResult{}, record.ErrForbidden
 	}
 	attempt, e := s.d.Kernel.ReadIntent(ctx, submission.ExecutionScope{OrganizationID: p.scope.OrganizationID}, key)

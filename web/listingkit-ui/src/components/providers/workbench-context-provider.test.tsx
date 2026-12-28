@@ -206,6 +206,31 @@ describe("WorkbenchContextProvider", () => {
       expect(screen.getByText(`pending:${prior.key}`)).toBeInTheDocument();
     }finally{sessionStorage.clear()}
   });
+  it("keeps a shared denial while checking the original request slot; clearing it requires the original request",async()=>{
+    const prior=unresolvedLocalTargetFixture().intent;
+    sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(prior));
+    vi.stubGlobal("fetch",vi.fn<typeof fetch>().mockResolvedValue(Response.json(ORG_A_CONTEXT)));
+    function Probe(){
+      const ctx=useWorkbenchContext(), intent=ctx.pendingSupplyIntent;
+      if(!intent)return <p>empty:{String(ctx.deniedSupplyIntent===null)}</p>;
+      return <>
+        <p>denied:{String(ctx.deniedSupplyIntent===intent)}</p>
+        <button onClick={()=>ctx.setDeniedSupplyIntent(intent)}>record refusal</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent({...intent},intent)).toBe(true)}>check original</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent(null,{...intent,key:importIds.base})).toBe(false)}>release different</button>
+        <button onClick={()=>expect(ctx.setPendingSupplyIntent(null,intent)).toBe(true)}>release original</button>
+      </>;
+    }
+    try{
+      render(<QueryClientProvider client={createQueryClient()}><WorkbenchContextProvider><Probe/></WorkbenchContextProvider></QueryClientProvider>);
+      await userEvent.click(await screen.findByRole("button",{name:"record refusal"}));await screen.findByText("denied:true");
+      await userEvent.click(screen.getByRole("button",{name:"check original"}));
+      await userEvent.click(screen.getByRole("button",{name:"release different"}));
+      expect(screen.getByText("denied:true")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button",{name:"release original"}));await screen.findByText("empty:true");
+      expect(sessionStorage.getItem("listingkit.supply.intent")).toBeNull();
+    }finally{sessionStorage.clear()}
+  });
   it("selects the funding projection from the effective grant and replaces it after switching", async () => {
     const payload = { ...ORG_A_CONTEXT, organizations: ORG_A_CONTEXT.organizations.map((org, i) => ({ ...org, capabilities: { "workbench.source_account.manage": false, "workbench.chat.use": false, storeServiceEnterpriseFunding: i === 0 } })) };
     vi.stubGlobal("fetch", vi.fn<typeof fetch>()

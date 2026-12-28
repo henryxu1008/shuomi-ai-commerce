@@ -5,6 +5,7 @@ package completiondraft
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/henryxu1008/shuomi-ai-commerce/internal/product/description"
 	"math"
 	"strings"
@@ -267,12 +268,20 @@ func (s *Service) Read(ctx context.Context, sourceID string) (Record, error) {
 	}
 	return r, nil
 }
+
+// Only repository lookup by the original key can prove command absence.
+func commandAccessError(err error) error {
+	if errors.Is(err, preparation.ErrNotFound) || errors.Is(err, collection.ErrNotFound) {
+		return preparation.ErrForbidden
+	}
+	return err
+}
 func (s *Service) ReadCommand(ctx context.Context, key string) (Receipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, preparation.Timeout)
 	defer cancel()
 	scope, err := s.authorize(ctx, preparation.PermissionRead)
 	if err != nil {
-		return Receipt{}, err
+		return Receipt{}, commandAccessError(err)
 	}
 	if !collection.ValidID(key) {
 		return Receipt{}, preparation.ErrInvalid
@@ -282,7 +291,7 @@ func (s *Service) ReadCommand(ctx context.Context, key string) (Receipt, error) 
 		return Receipt{}, err
 	}
 	if err = s.validateRead(ctx, scope, r.Record); err != nil {
-		return Receipt{}, err
+		return Receipt{}, commandAccessError(err)
 	}
 	return r, nil
 }

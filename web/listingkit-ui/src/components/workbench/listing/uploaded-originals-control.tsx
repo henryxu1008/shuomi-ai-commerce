@@ -6,6 +6,7 @@ import {Button} from "@/components/ui/button";
 import type {SupplyIntent, SupplyScope} from "@/lib/api/supply-chain";
 import {listingInventorySelectionSchema, type SupplySourceDetail} from "@/lib/contracts/supply-chain";
 import {SourceImageSelection, type SourceImageRole} from "./source-image-selection";
+import {RecheckListingAccess} from "./command-feedback";
 import {useListingCommand} from "./use-listing-command";
 
 const uploadedImageRoles = ["main", "gallery"] as const;
@@ -73,6 +74,7 @@ export function UploadedOriginalsControl({scope, source, version, applyReceiptId
     queueMicrotask(()=>{if(live)continueApproved()});
     return ()=>{live=false};
   },[auto]);
+  if (ownPending && command.denied) return <RecheckListingAccess state={command}/>;
   if (!canManage) return null;
   if (!ownPending && command.error === "UPLOADED_ORIGINALS_CHANGED") {
     return <p role="alert" className="text-sm text-destructive">

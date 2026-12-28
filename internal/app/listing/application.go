@@ -350,13 +350,21 @@ func (a *Application) readPlatformRules(ctx context.Context, scope collection.Sc
 	return result, err
 }
 
+// A missing prerequisite is not a negative lookup of the original command.
+func commandAccessError(err error) error {
+	if errors.Is(err, preparation.ErrNotFound) || errors.Is(err, collection.ErrNotFound) || errors.Is(err, record.ErrNotFound) || errors.Is(err, submission.ErrExecutionNotFound) {
+		return record.ErrForbidden
+	}
+	return err
+}
+
 func (a *Application) ReadTargetCommand(ctx context.Context, key string) (record.TargetReceipt, error) {
 	if a == nil || a.Records == nil || a.Authorization == nil || a.Sources == nil || !collection.ValidID(key) {
 		return record.TargetReceipt{}, record.ErrInvalid
 	}
 	scope, err := a.Authorization.Authorize(ctx, preparation.PermissionRead)
 	if err != nil {
-		return record.TargetReceipt{}, err
+		return record.TargetReceipt{}, commandAccessError(err)
 	}
 	value, err := a.Records.ReadTargetCommand(ctx, scope, key)
 	if err != nil {
@@ -364,7 +372,7 @@ func (a *Application) ReadTargetCommand(ctx context.Context, key string) (record
 	}
 	selected, err := a.Sources.Select(ctx, value.Record.Source.ID)
 	if err != nil {
-		return record.TargetReceipt{}, err
+		return record.TargetReceipt{}, commandAccessError(err)
 	}
 	owner, source, _, err := selected.Read(ctx)
 	if err != nil || owner != scope || source != value.Record.Source {
@@ -372,7 +380,7 @@ func (a *Application) ReadTargetCommand(ctx context.Context, key string) (record
 	}
 	if a.ValidateDraftRead != nil {
 		if err = a.ValidateDraftRead(ctx, scope, value.Record); err != nil {
-			return record.TargetReceipt{}, err
+			return record.TargetReceipt{}, commandAccessError(err)
 		}
 	}
 	return value, nil

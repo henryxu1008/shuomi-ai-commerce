@@ -102,6 +102,9 @@ func readCommand(db *gorm.DB, scope collection.Scope, key string) (completiondra
 		return completiondraft.Receipt{}, "", preparation.ErrUnavailable
 	}
 	r, err := readRecord(db, scope, cmd.RecordID)
+	if errors.Is(err, preparation.ErrNotFound) {
+		return completiondraft.Receipt{}, "", preparation.ErrUnavailable
+	}
 	if err != nil {
 		return completiondraft.Receipt{}, "", err
 	}

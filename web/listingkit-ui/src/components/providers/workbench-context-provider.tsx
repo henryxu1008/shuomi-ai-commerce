@@ -72,6 +72,8 @@ type WorkbenchContextValue = {
   collectionIntentReady: boolean;
   setPendingCollectionIntent: (intent: CollectionIntent | null, expected?: CollectionIntent | null) => boolean;
   pendingSupplyIntent: SupplyIntent | null;
+  deniedSupplyIntent: SupplyIntent | null;
+  setDeniedSupplyIntent: (intent: SupplyIntent | null) => void;
   supplyIntentReady: boolean;
   setPendingSupplyIntent: (intent: SupplyIntent | null, expected: SupplyIntent | null) => boolean;
   registerOrganizationSwitchGuard: (
@@ -132,6 +134,8 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
     setCollectionIntent(intent);
     return true;
   }, []);
+  // A command refusal applies across all mounted listing panels, until a fresh read.
+  const [deniedSupplyIntent,setDeniedSupplyIntent]=useState<SupplyIntent|null>(null);
   const [pendingSupplyIntent,setSupplyIntent]=useState<SupplyIntent|null>(null);
   const [supplyIntentReady,setSupplyIntentReady]=useState(false);
   useEffect(() => {
@@ -162,7 +166,9 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
   }, []);
   const setPendingSupplyIntent=useCallback((intent:SupplyIntent|null,expected:SupplyIntent|null)=>{
     if(!saveSupplyIntent(intent,expected))return false;
+    if(intent!==null && expected!==null)return true; // Same-request CAS check, not a permission refresh.
     setSupplyIntent(intent);
+    setDeniedSupplyIntent(null);
     return true;
   },[]);
   const guardsRef = useRef(new Set<(target: WorkbenchOrganization) => boolean | Promise<boolean>>());
@@ -345,6 +351,8 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       collectionIntentReady,
       setPendingCollectionIntent,
       pendingSupplyIntent,
+      deniedSupplyIntent,
+      setDeniedSupplyIntent,
       supplyIntentReady,
       setPendingSupplyIntent,
       registerOrganizationSwitchGuard,
@@ -367,6 +375,8 @@ export function WorkbenchContextProvider({ children }: PropsWithChildren) {
       collectionIntentReady,
       setPendingCollectionIntent,
       pendingSupplyIntent,
+      deniedSupplyIntent,
+      setDeniedSupplyIntent,
       supplyIntentReady,
       setPendingSupplyIntent,
       registerOrganizationSwitchGuard,
