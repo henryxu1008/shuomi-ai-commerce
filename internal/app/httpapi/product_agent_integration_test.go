@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -241,6 +242,50 @@ func TestProductAgentKeepsUnpriceableCacheUsageReserved(t *testing.T) {
 	}
 }
 
+func productAgentFixtureHandler(reply http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Single-send requests close the connection after the reply. Read the
+		// entire upload first so an unread tail cannot reset the connection.
+		body, err := io.ReadAll(r.Body)
+		if err != nil || (r.ContentLength >= 0 && int64(len(body)) != r.ContentLength) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		reply(w, r)
+	}
+}
+
+func TestProductAgentFixtureReadsUploadBeforeReply(t *testing.T) {
+	// The second supply-content POST includes the first tool's evidence. Split
+	// it beyond the initial HTTP buffer and use the single-send connection mode.
+	const prefix = `{"messages":[{"content":"`
+	tail := strings.Repeat("x", 10<<10) + `"}]}`
+	remaining := strings.NewReader(tail)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", io.MultiReader(strings.NewReader(prefix), remaining))
+	req.Close = true
+	req.ContentLength = int64(len(prefix) + len(tail))
+	rec := httptest.NewRecorder()
+	productAgentFixtureHandler(func(w http.ResponseWriter, r *http.Request) {
+		assert.Zero(t, remaining.Len(), "provider replied before the upload finished")
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.Equal(t, prefix+tail, string(raw), "request-inspecting fixtures still need the original body")
+		w.WriteHeader(http.StatusOK)
+	}).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	// A truncated upload must not advance the fixture's scripted response.
+	req = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(prefix))
+	req.Close = true
+	req.ContentLength += int64(len(tail))
+	rec = httptest.NewRecorder()
+	productAgentFixtureHandler(func(http.ResponseWriter, *http.Request) {
+		t.Error("incomplete request reached the provider")
+	}).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
 func testProductAgentOwners(t *testing.T, mode string, imageProvider ...string) {
 	testProductAgentOwnersWithTitleRehearsal(t, mode, nil, imageProvider...)
 }
@@ -470,7 +515,7 @@ func testProductAgentOwnersWithFixtures(t *testing.T, mode string, rehearsal *ti
 		require.NoError(t, f.owner.Exec("UPDATE saas_member_ai_point_limits SET monthly_limit = 1 WHERE organization_id = 'B'").Error)
 	}
 	var calls, plannerCalls atomic.Int32
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	provider := httptest.NewServer(productAgentFixtureHandler(func(w http.ResponseWriter, r *http.Request) {
 		if withScript {
 			raw, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
