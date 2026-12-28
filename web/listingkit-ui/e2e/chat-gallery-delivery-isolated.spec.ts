@@ -252,6 +252,16 @@ for(const width of [1440,390]){
     }
     const differentCopy={...saved,slots:saved.slots.map(slot=>slot.role==="benefits"?
       {...slot,copy:{...slot.copy,title:"Other title"}}:slot)};
+    // A reload with the same ID but different reviewed text must neither
+    // settle our save nor offer recovery of someone else's pending input.
+    const mismatch=width===1440?{...differentCopy,state:"pending",recoveryAllowed:true}:differentCopy;
+    await page.route(origin+delivery,r=>r.fulfill({json:{receipt:mismatch}}),{times:1});
+    await page.reload();
+    await expect(card.getByRole("alert")).toBeVisible();
+    await expect(check).toBeEnabled();
+    await expect(card.getByRole("button",{name:"处理待确认"})).toHaveCount(0);
+    await expect(card.getByText("已保存 · 第 1 版")).toHaveCount(0);
+    expect(await retained()).toBe(original);
     for(const invalid of [undefined,{...saved,actionId:id("9")},{...saved,basisDigest:"f".repeat(64)},differentCopy]){
       await checkAfterMiss(invalid);
       await expect(check).toBeEnabled();
@@ -264,10 +274,12 @@ for(const width of [1440,390]){
     await expect(card.getByRole("button",{name:"处理待确认"})).toBeVisible();
     await expect(card.getByRole("alert")).toHaveCount(0);
     expect(await retained()).toBe(original);
-    await checkAfterMiss(saved);
-    await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
-    await expect(check).toHaveCount(0);
-    expect(await retained()).toBeNull();
+    if(width===1440){
+      await checkAfterMiss(saved);
+      await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
+      await expect(check).toHaveCount(0);
+      expect(await retained()).toBeNull();
+    }
     expect(mutations).toEqual([]);
     expect(confirmRequests).toBe(1);
   }
@@ -282,7 +294,7 @@ for(const width of [1440,390]){
   await page.reload();
   // A successful manual check released the local marker, so reopening
   // this card is explicit. An unresolved save still expands automatically.
-  if(!live)await card.getByRole("button",{name:"查看套图"}).click();
+  if(!live&&width===1440)await card.getByRole("button",{name:"查看套图"}).click();
   if(live&&width===390){
     await card.getByRole("button",{name:"查看套图"}).click();
     await expect(card.getByRole("status").getByText("这套图的保存结果待确认。")).toBeVisible();
@@ -305,6 +317,12 @@ for(const width of [1440,390]){
     await expect(card.getByRole("button",{name:"调整整套"})).toBeVisible();
   }
   await expect(card.getByText("已保存 · 第 1 版")).toBeVisible();
+  if(!live&&width===390){
+    await expect(card.getByRole("button",{name:"核对保存结果"})).toHaveCount(0);
+    const key="shuomi-chat-gallery:v1:"+JSON.stringify(["org","user","member",conversation,message]);
+    expect(await page.evaluate(k=>sessionStorage.getItem(k),key)).toBeNull();
+    expect(confirmRequests).toBe(1);
+  }
   const old=recent!;
   expect(writes).toEqual([old.receipt.actionId]);
   // Reload reads the original action and must not resubmit or generate.
