@@ -98,6 +98,20 @@ it("shows an unregistered vision preset without claiming a model, source or paye
  expect(fetch.mock.calls.some(([url])=>url.endsWith("/enterprise/options"))).toBe(false);
 });
 
+it.each([true,false])("avoids empty controls when only a vision preset is listed without a saved choice (compact %s)",async compact=>{
+ const requests=fixture();
+ requests.mockImplementation(async url=>url===enterpriseModelsURL
+  ?Response.json({status:"UNCONFIGURED",revision:null,preview:null})
+  :Response.json({organizationId:"org-a",channels:["openai-direct"],models:[visionPreset]}));
+ const client=new QueryClient();clients.push(client);
+ render(<QueryClientProvider client={client}><EnterpriseModelEditor scope={scope} workspace imageOnly compactImage={compact?"multimodal":undefined}/></QueryClientProvider>);
+ const vision=await screen.findByRole("region",{name:"图片理解"});
+ expect(vision).toHaveTextContent("尚未选择模型");
+ expect(vision).toHaveTextContent("请联系管理员");
+ expect(within(vision).queryByRole("combobox")).toBeNull();
+ expect(within(vision).queryByRole("button",{name:"调整图片理解"})).toBeNull();
+});
+
 it.each(["none","ready","error"])("distinguishes a vision preset from its alternatives (%s)",async state=>{
  Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
  Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
