@@ -649,6 +649,24 @@ it("keeps new uploads accessible and only loads original plans on demand, with t
  expect(state.write).not.toHaveBeenCalled();
 });
 
+it("only explains a fixed target while an existing plan locks the store",async()=>{
+ const locked=/已保存计划固定目标店铺/;
+ const fresh=render(<ListingPage initialStage="waiting"/>);
+ expect(screen.getByLabelText("目标店铺")).toBeEnabled();
+ expect(screen.queryByText(locked)).toBeNull();
+ fresh.unmount();
+ const plan={id:source,input:{preparationId:prep,storeId:store,publicationMode:"platform"},count:1,revision:77,createdAt:"2026-10-08T00:00:00Z"};
+ state.plan.mockResolvedValue(plan);
+ render(<ListingPage initialStage="waiting" initialPlan={source}/>);
+ expect(screen.getByLabelText("目标店铺")).toBeDisabled();
+ expect(screen.getByText(locked)).toBeVisible();
+ await screen.findByText(/修订 77/);
+ await userEvent.click(await screen.findByRole("button",{name:"新建计划"}));
+ expect(screen.getByLabelText("目标店铺")).toBeEnabled();
+ expect(screen.getByLabelText("目标店铺")).toHaveValue(store);
+ expect(screen.queryByText(locked)).toBeNull();
+ expect(state.write).not.toHaveBeenCalled();
+});
 it("rechecks a reopened plan and withholds old details and actions when the read is denied",async()=>{
  const plan={id:source,input:{preparationId:prep,storeId:store,publicationMode:"platform"},count:1,revision:77,createdAt:"2026-10-08T00:00:00Z"};
  state.plans.mockResolvedValue({items:[plan]});
@@ -701,6 +719,24 @@ it("can start a new upload from history without selecting or continuing a saved 
  expect(state.write).not.toHaveBeenCalled();
 });
 
+it("distinguishes repeated product and SKU buttons by visible creation time even within the same second",async()=>{
+ const base={name:"自有商品库",count:1,createdAt:"2026-10-08T00:00:00Z",sourceBatchId:source,revision:1,sourceRevision:1,product:{title:"蓝色水杯",sku:"BLUE-1"}};
+ const later={...base,id:store,createdAt:"2026-10-08T00:01:00Z"};
+ state.preparations.mockResolvedValue({items:[{...base,id:prep},{...base,id:source},later],total:3});
+ render(<ListingPage initialStage="waiting"/>);
+ await userEvent.click(screen.getByRole("button",{name:"选择商品"}));
+ const buttons=await screen.findAllByRole("button",{name:/选择批次.*蓝色水杯.*BLUE-1/});
+ expect(buttons).toHaveLength(3);
+ for(const [i,item] of [base,base,later].entries()){
+  const time=new Date(item.createdAt).toLocaleString("zh-CN");
+  expect(buttons[i].getAttribute("aria-label")).toContain(time);
+  expect(buttons[i].parentElement).toHaveTextContent(time);
+ }
+ expect(new Set(buttons.map(button=>button.getAttribute("aria-label"))).size).toBe(3);
+ await userEvent.click(buttons[1]);
+ await waitFor(()=>expect(state.preparation.mock.calls.at(-1)?.[1]).toBe(source));
+ expect(state.detail).not.toHaveBeenCalled();
+});
 it("identifies same-name batches before selection and retains the chosen item's title without detail requests",async()=>{
  const base={name:"自有商品库",count:1,createdAt:"2026-10-08T00:00:00Z",sourceBatchId:source,revision:1,sourceRevision:1};
  const selected={...base,id:prep,product:{title:"蓝色水杯",sku:"BLUE-1"}};

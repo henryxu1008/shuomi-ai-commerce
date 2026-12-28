@@ -54,6 +54,9 @@ for(const width of [1440,390]){
    return table.scrollLeft===0&&bounds.left>=0&&bounds.right<=Math.min(innerWidth,table.getBoundingClientRect().right);
   })).toBe(true);
   await expect(page.getByRole("checkbox",{name:"选择 测试商品"})).toBeEnabled();
+  await expect(page.getByText("当前批次在这家店铺还没有操作记录。")).toBeVisible();
+  await action.click({trial:true});
+  await expect(action).toBeInViewport({ratio:1});
   expect(writes).toEqual([]);
  });
  test("retained store and browser catalog read only "+width,async({page,baseURL},info)=>{

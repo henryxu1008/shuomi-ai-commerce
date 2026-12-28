@@ -970,6 +970,26 @@ export function ProviderContentDefault({scope,origin}:{scope:ModelRouteScope;ori
 
 const mediaPurposes={generation:generationDefault,editing:"product.image.manual",vision:"aiworkbench_chat_image_question"} as const;
 
+function sharedChatLabels(options:ModelOption[]){
+ const groups=new Map<string,ModelOption[]>();
+ for(const option of options){
+  const key=JSON.stringify([option.source,modelChannelLabel(option.channel,option.channelName),option.model]);
+  const group=groups.get(key);
+  if(group)group.push(option);
+  else groups.set(key,[option]);
+ }
+ const labels=new Map<ModelOption,string>();
+ for(const group of groups.values()){
+  if(group.length<2)continue;
+  group.forEach((option,index)=>{
+   const status=option.ready&&option.quote?"可选":
+    option.source==="enterprise"&&option.reason==="OPEN_CONSUMER_MISSING"?"仅有文本资格":"暂不可选";
+   labels.set(option,"同名选项 "+(index+1)+" · "+status);
+  });
+ }
+ return labels;
+}
+
 function unavailableOption(option:ModelOption,purpose:string){
  if(purpose===conversation){
   if(option.reason==="OPEN_CONSUMER_MISSING")return option.source==="platform"?
@@ -1022,6 +1042,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
  const defaults=imageDefaults?availableRows.filter(item=>item.category==="image-generation"):[];
  const editDefault=imageDefaults&&row?.purpose==="product.image.manual";
  const configuringChat=!!conversationRoute&&row?.purpose===conversation;
+ const chatLabels=configuringChat&&offer?sharedChatLabels(offer.options):undefined;
  const selectingDefault=imageDefaults&&row?.category==="image-generation";
  const chatState=plainChat&&!disabled&&!chatQuery.isError?chatQuery.data?.view:undefined;
  const hasPlan=rows.some(item=>item.purpose===chatPlan);
@@ -1222,7 +1243,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
          return <label className={styles.option} key={option.reference.id+":"+option.reference.version}>
           <input type="radio" name="purpose-choice" checked={selected?.reference.id===option.reference.id&&selected.reference.version===option.reference.version}
            disabled={!option.ready||!option.quote} onChange={()=>setChoice(option)}/>
-          <span><ChoiceDetails option={option} purpose={row.purpose}/>{option===preferred&&<em className={purposeStyles.badge}>与入口账号和型号相符</em>}{!option.ready&&<small>{unavailableOption(option,row.purpose)}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
+          <span>{chatLabels?.has(option)&&<em className={purposeStyles.badge}>{chatLabels.get(option)}</em>}
+            <ChoiceDetails option={option} purpose={row.purpose}/>{option===preferred&&<em className={purposeStyles.badge}>与入口账号和型号相符</em>}{!option.ready&&<small>{unavailableOption(option,row.purpose)}</small>}{dedicated&&row.specified&&sameModel(option,row.current)&&<em className={purposeStyles.badge}>当前指定</em>}
            {plainChat&&row.purpose===chatPlan&&<small>{option.plainChatReady?"支持普通聊天和任务规划":"仅任务规划可用"}</small>}</span>
          </label>;
         }}/>

@@ -111,16 +111,18 @@ for(const mode of ["desktop","mobile","shared-chat"])test("separates enterprise 
   await open.click();
   const modal=page.getByRole("dialog"),current=modal.getByRole("radio",{name:/当前指定/});
   await expect(current).toBeChecked();
+  await expect(current).toHaveAccessibleName(/同名选项 2 · 可选/);
+  await expect(modal.getByRole("radio",{name:/同名选项 1 · 仅有文本资格/})).toBeDisabled();
   await expect(modal.getByRole("radio",{disabled:true})).toHaveCount(4);
   const checkActions=async()=>{
-   for(const button of await modal.getByRole("button",{name:/^(取消|取消共用模型|确认选择)$/}).all()){
-    await expect(button).toBeInViewport({ratio:1});
-   }
+   await expect(modal.getByRole("button",{name:"取消",exact:true})).toBeInViewport({ratio:1});
+   await expect(modal.getByRole("button",{name:/^(取消共用模型|确认选择)$/})).toBeInViewport({ratio:1});
   };
   await modal.getByRole("radio",{name:/取消共用模型/}).check();
   await expect(modal.getByRole("button",{name:"取消共用模型"})).toBeEnabled();
   await checkActions();
   await current.check();
+  await expect(modal.getByText(/保存后将使用企业自有/)).toBeInViewport({ratio:1});
   await expect(modal.getByRole("button",{name:"确认选择"})).toBeDisabled();
   await checkActions();
   await modal.getByRole("button",{name:"取消",exact:true}).click();

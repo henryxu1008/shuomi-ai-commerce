@@ -1243,6 +1243,34 @@ it.each(["exact","already","other","unquoted"])("offers the original default edi
  client.clear();
 });
 
+it("distinguishes identical shared Chat labels by eligibility without exposing references or quotes",async()=>{
+ const client=prepare(),user=userEvent.setup(),purpose="commerce.goal.decision";
+ const current={...a,source:"enterprise",model:"gpt-6-luna",billingMode:"usage_only",configurationOnly:true};
+ const textOnly={...current,reference:b.reference,ready:false,billingMode:undefined,configurationOnly:undefined,quote:undefined,reason:"OPEN_CONSUMER_MISSING"};
+ const rows=[{purpose,category:"text",specified:true,current,default:current}];
+ const fetch=vi.fn(async(url:string,init?:RequestInit)=>{
+  expect(init?.method??"GET").toBe("GET");
+  return Response.json({organizationId:scope.organizationId,view:{revision:"r1",rows,options:url.endsWith("/options/"+purpose)?[textOnly,current]:[]}});
+ });
+ vi.stubGlobal("fetch",fetch);
+ render(<QueryClientProvider client={client}><EnterpriseModelPurposes scope={scope} member="member" disabled={false}
+  presentation="workspace" conversationRoute="SELECTED" onSaved={async()=>{}}/></QueryClientProvider>);
+ await user.click(await screen.findByRole("button",{name:/设置Chat/}));
+ const modal=screen.getByRole("dialog"),dialog=within(modal);
+ await dialog.findByRole("radio",{name:/当前指定/});
+ for(const filter of ["","luna"]){
+  if(filter)await user.type(dialog.getByRole("searchbox",{name:"搜索型号或渠道"}),filter);
+  const [disabled,selected]=dialog.getAllByRole("radio",{name:/渠道甲.*gpt-6-luna/});
+  expect(disabled).toBeDisabled();
+  expect(disabled).toHaveAccessibleName(/同名选项 1 · 仅有文本资格/);
+  expect(selected).toBeChecked();
+  expect(selected).toHaveAccessibleName(/同名选项 2 · 可选.*当前指定/);
+  expect(selected).toHaveAccessibleName(/发起任务时会核验/);
+ }
+ for(const hidden of [a.reference.id,b.reference.id,a.quote])expect(modal).not.toHaveTextContent(hidden);
+ expect(fetch).toHaveBeenCalledTimes(2);
+ client.clear();
+});
 it("separates clearing a stale shared Chat selection from picking a disabled model",async()=>{
  const user=userEvent.setup(),client=prepare(),purpose="commerce.goal.decision";
  const unavailable={...a,source:"enterprise",model:"stale-model",ready:false,quote:undefined,reason:"OPEN_CONSUMER_MISSING"};
