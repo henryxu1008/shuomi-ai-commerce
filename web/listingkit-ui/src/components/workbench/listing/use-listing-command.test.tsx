@@ -265,6 +265,17 @@ it("retains the original intent when the real GET returns a different saved payl
  await waitFor(()=>expect(result.current.error).toBe("DEPENDENCY_UNAVAILABLE"));
  expect(loadSupplyIntent()).toEqual(fixture.intent);expect(f.saved).not.toHaveBeenCalled();expect(f.write).not.toHaveBeenCalled();
 });
+it("keeps a Shopify target and its details withheld when a hidden projection and a missing command share the same response",async()=>{
+ const command={sourceId:importIds.source,storeId,expectedRevision:0,effectiveVersion:"7",shopify:{currency:"USD",prices:["12.50"]}};
+ const prior={...actor,route:"save-target" as const,key:importIds.saved,command};
+ sessionStorage.setItem("listingkit.supply.intent",JSON.stringify(prior));f.context.pendingSupplyIntent=loadSupplyIntent();
+ f.read.mockRejectedValue(new SupplyAPIError("NOT_FOUND",404));
+ const {result}=renderHook(()=>useListingCommand(actor,f.saved));
+ await act(async()=>{result.current.verify()});
+ expect(result.current.canRetry).toBe(false);expect(result.current.visible).toBe(false);
+ await act(async()=>{result.current.retry()});
+ expect(f.write).not.toHaveBeenCalled();expect(loadSupplyIntent()).toEqual(prior);
+});
 it("keeps the existing explicitly scoped official retry on its original key",async()=>{
  const {localTrial:discarded,...command}=unresolvedLocalTargetFixture().intent.command;void discarded;
  const prior={...unresolvedLocalTargetFixture().intent,command,draftKind:"official" as const,draftSourceId:importIds.source};

@@ -285,3 +285,12 @@ func TestInternalNoteBoundsAndIdentity(t *testing.T) {
 	require.NoError(t, input.Validate())
 	require.Equal(t, baseline, InputHash(input))
 }
+
+func TestReadCommandMissingRetainedSourceIsNotMissingCommand(t *testing.T) {
+	s, _, r, ctx, source := fixture(t)
+	source.ID = uuid.NewString()
+	r.record = Record{Source: source}
+	_, err := s.ReadCommand(ctx, uuid.NewString())
+	require.ErrorIs(t, err, preparation.ErrForbidden)
+	require.Zero(t, r.writes)
+}

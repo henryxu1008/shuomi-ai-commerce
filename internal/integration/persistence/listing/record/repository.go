@@ -108,6 +108,16 @@ func readRecordUnchecked(db *gorm.DB, scope collection.Scope, id string) (record
 	value, err := decodeRecord(scope, row)
 	return row, value, err
 }
+
+// The command row exists. A broken reference is not a missing command.
+// Keep the original not-found response if a preserved row is hidden by the Shopify guard.
+func readCommandRecord(db *gorm.DB, scope collection.Scope, id string) (recordRow, record.TargetRecord, error) {
+	row, v, err := readRecord(db, scope, id)
+	if errors.Is(err, record.ErrNotFound) && row.ID == "" {
+		err = record.ErrUnavailable
+	}
+	return row, v, err
+}
 func readCommand(db *gorm.DB, scope collection.Scope, key string) (record.TargetReceipt, string, error) {
 	if scope.Validate() != nil || !collection.ValidID(key) {
 		return record.TargetReceipt{}, "", record.ErrInvalid
@@ -120,7 +130,7 @@ func readCommand(db *gorm.DB, scope collection.Scope, key string) (record.Target
 	if result.Error != nil {
 		return record.TargetReceipt{}, "", record.ErrUnavailable
 	}
-	row, value, err := readRecord(db, scope, command.RecordID)
+	row, value, err := readCommandRecord(db, scope, command.RecordID)
 	if err != nil {
 		return record.TargetReceipt{}, "", err
 	}

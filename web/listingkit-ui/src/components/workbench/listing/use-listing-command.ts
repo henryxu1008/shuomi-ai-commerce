@@ -115,6 +115,12 @@ export function useListingCommand(scope:SupplyScope,onSaved:(result:unknown,inte
    // A missing command receipt is different from a missing resource or a failed lookup.
    if(verify&&!repeatOnly&&!review&&failure instanceof SupplyAPIError&&failure.status===404&&code==="NOT_FOUND"
     &&intent.route!=="cancel-upload-plan"&&!intent.lookupOnly&&!requiresDraftPurpose(intent)){
+    // A frozen Shopify connection deliberately has the same 404 as a missing target.
+    // Keep the stored request for later readback; this response is not permission to write.
+    if(intent.route==="save-target" && typeof intent.command==="object" && intent.command!==null &&
+       ("shopify" in intent.command||"shopifyRules" in intent.command)){
+     context.setDeniedSupplyIntent(intent);setError("TARGET_UNVERIFIED");return;
+    }
     if(denied&&intent.route!=="continue-upload-plan")context.setDeniedSupplyIntent(null);
     if(intent.route==="continue-upload-plan"&&manage){
      const input=uploadPlanContinueIntentSchema.parse(intent.command);
