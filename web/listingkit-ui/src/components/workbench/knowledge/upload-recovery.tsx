@@ -23,6 +23,8 @@ type PendingUpload = z.infer<typeof pendingSchema>;
 export type Upload = {
   key: string;
   target?: PendingUpload["target"];
+  // An already admitted revision is recovered by its owner's receipt, not a browser marker.
+  admittedRevision?: string;
   file: File;
   name: string;
 };
@@ -33,33 +35,56 @@ async function digest(scope:KnowledgeScope,baseId:string,upload:Upload) {
     upload.name,upload.file.name,Array.from(bytes)]));
 }
 
+// A same-page retry reuses its frozen multipart body. A new selection (even
+// of the same filename) is a different object and must be checked from bytes.
+const checkedUploads=new WeakMap<Upload,string>();
+
 export function usePendingUpload(scope: KnowledgeScope, baseId?: string) {
   const pending = useResourcePending(
     {expectedUserId:scope.userId,expectedOrganizationId:scope.organizationId},
     ["knowledge-upload",baseId??""], pendingSchema, {storage:"local"},
   );
-  const guarded = <T,>(fn:()=>T) => navigator.locks
-    ? navigator.locks.request(pending.storageKey,fn) : Promise.resolve().then(fn);
-  async function remember(upload: Upload) {
+  // An old click must not queue until a successful upload has cleared its marker.
+  // Hold the same slot across the first file read, dispatch and receipt handling.
+  async function withUpload(upload:Upload,retry:boolean,current:()=>boolean,send:()=>Promise<void>) {
     try {
-      if(!baseId)throw new Error("Missing upload target");
-      const marker = {key:upload.key,target:upload.target,digest:await digest(scope,baseId,upload)};
-      await guarded(()=>pending.persist(marker));
-    } catch {
+      if(!baseId||!navigator.locks)throw new KnowledgeError("UPLOAD_NOT_RECORDED",400);
+      await navigator.locks.request(pending.storageKey,{ifAvailable:true},async lock=>{
+        if(!lock)throw new KnowledgeError("UPLOAD_BUSY",409);
+        const original=retry&&!upload.admittedRevision;
+        const check=()=>{
+          const saved=pending.read();
+          if(original ? saved?.key!==upload.key || saved.digest!==pending.command?.digest : !!saved)
+            throw new KnowledgeError("UPLOAD_CHANGED",409);
+          if(!current())throw new KnowledgeError("UPLOAD_NOT_RECORDED",400);
+        };
+        check();
+        if(!upload.admittedRevision){
+          const marker={key:upload.key,target:upload.target,digest:checkedUploads.get(upload)??await digest(scope,baseId,upload)};
+          check();
+          if(original&&marker.digest!==pending.command?.digest)throw new KnowledgeError("UPLOAD_MISMATCH",400);
+          if(!retry)pending.persist(marker);
+          checkedUploads.set(upload,marker.digest);
+        }
+        await send();
+      });
+    } catch(error) {
+      if(error instanceof KnowledgeError)throw error;
       throw new KnowledgeError("UPLOAD_NOT_RECORDED",400);
     }
   }
-  async function forget(key: string) {
+  function forget(key: string) {
     try {
-      await guarded(()=>{
-        const current=pending.read();
-        if(current?.key===key)pending.clear(current);
-      });
+      const current=pending.read();
+      if(current?.key===key)pending.clear(current);
     } catch {
       // A tab with unreadable recovery data must not replace it or infer failure.
     }
   }
-  return {pending, remember, forget};
+  async function verified(key:string){
+    await navigator.locks.request(pending.storageKey,()=>forget(key));
+  }
+  return {pending, withUpload, forget, verified};
 }
 
 type Props = {
@@ -110,24 +135,15 @@ export function UploadRecovery({scope,baseId,source,pending,busy,retry,onReadErr
     }
   }
   const badFile=!!file&&(file.size>10*1024*1024||!!latest&&(file.name!==latest.filename||file.size!==latest.sizeBytes));
-  async function submit(){
+  function submit(){
     if(locked||!file||badFile||!file.size)return;
     if(receipt?.canRestore&&receipt.name){
-      retry({key:receipt.key,name:receipt.name,file,target:receipt.expectedVersion?
+      retry({key:receipt.key,name:receipt.name,admittedRevision:receipt.revisionId,file,target:receipt.expectedVersion?
         {sourceId:receipt.sourceId,version:receipt.expectedVersion}:undefined});
       return;
     }
     if(!pending||!missing||!name.trim())return;
-    setChecking(true);
-    setError("");
-    const upload={key:pending.key,target:pending.target,name:name.trim(),file};
-    try {
-      if(await digest(scope,baseId,upload)!==pending.digest){
-        setError("文件或资料名称与原上传不一致，请重新选择。");
-      } else if(!controller.current?.signal.aborted)retry(upload);
-    } catch {
-      setError("暂时无法核实文件，请重新选择。");
-    } finally {setChecking(false);}
+    retry({key:pending.key,target:pending.target,name:name.trim(),file});
   }
   const label=pending?"核对原上传":"恢复原上传";
   return <section className="knowledge-upload" aria-label={label}>

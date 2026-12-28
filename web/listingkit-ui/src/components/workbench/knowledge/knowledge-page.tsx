@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect,useId,useMemo,useRef,useState } from "react";
+import { useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
 import { useMutation,useQuery,useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 import { useWorkbenchContext } from "@/components/providers/workbench-context-provider";
@@ -47,6 +47,9 @@ function errorMessage(error:unknown) {
   KNOWLEDGE_DISABLED:"知识库或资料已停用。",
   KNOWLEDGE_NOT_READY:"暂无可预览的正文，请等待处理完成。",
   UPLOAD_NOT_RECORDED:"无法保留上传恢复信息，请先核对待确认的上传和浏览器存储。本次没有提交。",
+  UPLOAD_BUSY:"另一页面正在上传，请稍后核对资料。本次没有提交。",
+  UPLOAD_CHANGED:"原上传记录已变化，请重新核对资料。本次没有提交。",
+  UPLOAD_MISMATCH:"文件或资料名称与原上传不一致，请重新选择。",
   KNOWLEDGE_INVALID_REQUEST:"请检查名称、文件类型及大小，文件与请求总大小须小于 10 MiB。",
   PERMISSION_DENIED:"当前身份没有知识库管理或读取权限。",
   ORGANIZATION_CONTEXT_CHANGED:"企业已变化，请重新确认当前企业。",
@@ -73,7 +76,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const [page,setPage]=useState(1),[name,setName]=useState(""),[file,setFile]=useState<File|null>(null),[sourceName,setSourceName]=useState(""),[preview,setPreview]=useState<KnowledgeSource|null>(null),[intent,setIntent]=useState<Intent|null>(null),[message,setMessage]=useState("");
  const [editing,setEditing]=useState<"new" | {id:string; version:number} | null>(null);
  const [replacement,setReplacement]=useState<ReplacementTarget|null>(null);
- const {pending,remember,forget}=usePendingUpload(scope,baseId);
+ const {pending,withUpload,forget,verified}=usePendingUpload(scope,baseId);
+ const [checkingUpload,setCheckingUpload]=useState(false);
  const createSlot="knowledge-create:"+JSON.stringify([scope.userId,scope.organizationId]);
  const [retained,setRetained]=useState(false);
  const creationAccess=useRef<AbortController|null>(null);
@@ -82,15 +86,16 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const key=["knowledge",scope.userId,scope.organizationId];
  const [authorityError,setAuthorityError]=useState<KnowledgeError|null>(null),[readAttempt,setReadAttempt]=useState(0);
  const readable=canRead && !authorityError && !context.error && !context.blockingError && !context.isLoading && !context.isSwitching;
- useEffect(()=>{
-  if(!readable||!canManage||baseId)return;
+ useLayoutEffect(()=>{
+  if(!readable||!canManage)return;
   const access=new AbortController();
   creationAccess.current=access;
+  if(baseId)return()=>access.abort();
   const refresh=()=>setRetained(hasCreation(createSlot));
   queueMicrotask(refresh);
   window.addEventListener("storage",refresh);
   return()=>{access.abort();window.removeEventListener("storage",refresh);};
- },[readable,canManage,baseId,createSlot]);
+ },[readable,canManage,baseId,createSlot,context.effectiveMemberId]);
  const rolesKey=JSON.stringify([...context.permissions].sort());
  const readKey=useMemo(()=>["knowledge",scope.userId,scope.organizationId,"read",rolesKey,readAttempt],[scope.userId,scope.organizationId,rolesKey,readAttempt]);
  // Authorization changes create fresh read observers and cancel old in-flight
@@ -113,6 +118,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const active=base.data?.state==="ACTIVE";
  const currentBase = base.data && base.data.id === baseId && active && !base.error ? base.data : undefined;
  const currentSources=readable && active && !base.error && !sources.error ? sources.data?.items : undefined;
+ const uploadSources=useRef(currentSources);
+ useLayoutEffect(()=>{uploadSources.current=currentSources;},[currentSources]);
  const currentPreview=preview ? currentSources?.find(s=>s.id===preview.id && s.state==="ACTIVE" && s.currentReadableRevision?.id===preview.currentReadableRevision?.id) : undefined;
  // Keep replacement mode even if the target disappears. A pending retry owns its original request.
  const currentReplacement=replacement && currentSources?.find(source=>
@@ -125,20 +132,19 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  if(result.revisionId!==revision)throw new KnowledgeError("INVALID_UPSTREAM_RESPONSE");return result;
  },enabled:readable && !!currentPreview && base.data?.state==="ACTIVE",retry:false,gcTime:0,staleTime:0,refetchInterval:5000});
  const mutation=useMutation({mutationKey:[...key,"mutation"],gcTime:0,retry:false,mutationFn:async(command:Intent)=>{
-  if(command.action.kind==="upload"&&!command.unconfirmed)await remember(command.action.input);
   const result=await knowledgeRequest(scope,command.path,resultSchema,command.init);
   if(!matchesKnowledgeResult(command.action,result))throw new KnowledgeError("OUTCOME_UNKNOWN");
   return result;
  },onSuccess:async(result,command)=>{
  if(command.action.kind==="disableBase" || command.action.kind==="disableSource")notifyKnowledgeDisabled();
- if(command.action.kind==="upload")await forget(command.key);
+ if(command.action.kind==="upload")forget(command.key);
  setIntent(null);setMessage(result.revision?.state==="ADMITTED"?"上传请求已受理，文件保存情况待核实。":"操作已保存。");setEditing(null);setName("");clearFile();setSourceName("");setReplacement(null);setPreview(null);
  if(result.knowledgeBase && baseId)client.setQueryData([...readKey,"base",baseId],result.knowledgeBase);
  await client.invalidateQueries({queryKey:key});
  },onError:async(error,command)=>{
   const deniedRetry=command.unconfirmed && (isAuthorityFailure(error)||error instanceof KnowledgeError&&error.status===429);
   const unknown=deniedRetry || error instanceof KnowledgeError && (error.code==="OUTCOME_UNKNOWN" || error.status>=500);
-  if(!unknown&&command.action.kind==="upload")await forget(command.key);
+  if(!unknown&&command.action.kind==="upload")forget(command.key);
   const mismatch=command.unconfirmed&&command.action.kind==="upload"&&error instanceof KnowledgeError&&error.code==="KNOWLEDGE_CONFLICT";
   setMessage(deniedRetry?errorMessage(error)+" 原请求结果仍未确认。":mismatch?"文件或资料版本与原上传不一致，请核对后选择原文件。":errorMessage(unknown?new KnowledgeError("OUTCOME_UNKNOWN"):error));
   setIntent(unknown?{...command,unconfirmed:true}:null);
@@ -148,9 +154,32 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
   else void client.invalidateQueries({queryKey:key});
  }});
  const registerSwitchGuard=context.registerOrganizationSwitchGuard;
- useEffect(()=>registerSwitchGuard(()=>!mutation.isPending && !intent),[registerSwitchGuard,mutation.isPending,intent]);
- const busy=mutation.isPending || !!intent;
+ useEffect(()=>registerSwitchGuard(()=>!checkingUpload && !mutation.isPending && !intent),[registerSwitchGuard,checkingUpload,mutation.isPending,intent]);
+ const busy=checkingUpload || mutation.isPending || !!intent;
  const submit=(command:Intent)=>{
+  if(command.action.kind==="upload"){
+   const access=creationAccess.current,input=command.action.input;
+   const current=()=>{
+    const items=uploadSources.current;
+    if(!access||access.signal.aborted||!items)return false;
+    if(input.admittedRevision)return items.some(s=>s.latestRevision?.id===input.admittedRevision && s.state==="ACTIVE" && s.updatedBy===scope.userId);
+    if(!input.target)return command.unconfirmed || items.filter(s=>s.state==="ACTIVE").length<4;
+    const target=items.find(s=>s.id===input.target?.sourceId);
+    return target?.state==="ACTIVE" && (command.unconfirmed ||
+      target.version===input.target.version && target.latestRevision?.id===replacement?.revisionId && !processingRevision(target));
+   };
+   setCheckingUpload(true);
+   void withUpload(input,command.unconfirmed,current,async()=>{
+    setIntent(command);
+    await mutation.mutateAsync(command).catch(()=>{}); // The mutation owns receipt handling.
+   }).catch(error=>{
+    setMessage(errorMessage(error));
+    if(error instanceof KnowledgeError&&error.code==="UPLOAD_CHANGED"){
+     setIntent(null);clearFile();setSourceName("");setReplacement(null);
+    }
+   }).finally(()=>setCheckingUpload(false));
+   return;
+  }
   if(command.action.kind!=="create"){mutation.mutate(command);return;}
   // The original POST checks the receipt under the owner's transaction lock
   // before creating. Never send it on page load or on a storage event.
@@ -176,7 +205,8 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  const run=(action:KnowledgeAction,retry=false)=>{
   if(busy || !readable || !canManage)return;
   const command=knowledgeIntent(action,retry);
-  setIntent(command);setMessage("");submit(command);
+  if(action.kind!=="upload")setIntent(command);
+  setMessage("");submit(command);
  };
  const disable=(source?:KnowledgeSource)=>{
   if(!currentBase)return;
@@ -197,7 +227,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
   scope,busy,retry:(input:Upload)=>sendUpload(input,true),
   onReadError:(e:unknown)=>{if(isAuthorityFailure(e))setAuthorityError(e);},
   onVerified:(receipt:UploadReceipt)=>{
-   void forget(receipt.key);
+   void verified(receipt.key).catch(()=>setMessage(errorMessage(new KnowledgeError("UPLOAD_NOT_RECORDED",400))));
    setMessage(receipt.canRestore?"已核对原请求。请在对应资料下恢复原上传。":"已核对原上传记录，无需再次提交。请查看当前资料状态。");
    void client.invalidateQueries({queryKey:key});
   },
@@ -219,7 +249,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
     {intent && !mutation.isPending && <p id={retryId}>{!authorized?"请恢复原企业的知识库读取和管理权限后再核对。":
       checking?"正在核对原操作。":summary??"暂时无法核对原知识库或资料，已暂停重试。请等待状态更新或联系管理员核对。"}</p>}
    </div>
-   {intent && !mutation.isPending && summary?<Button aria-describedby={retryId} onClick={()=>submit(intent)}>重试同一次操作</Button>:null}
+   {intent && !mutation.isPending && summary?<Button disabled={checkingUpload} aria-describedby={retryId} onClick={()=>submit(intent)}>重试同一次操作</Button>:null}
    {intent && readable && !canManage?<Button variant="outline" onClick={()=>void refreshAccess()}>重新确认权限</Button>:null}
  </Card>:null;
  if(!readable){
@@ -274,7 +304,7 @@ function KnowledgeContent({scope,baseId}:{scope:KnowledgeScope;baseId?:string}) 
  onAuthorityError={error=>{if(isAuthorityFailure(error))setAuthorityError(error);}} />:null}
  {active?<Card className="knowledge-sources"><div className="knowledge-panel-header"><div><h2>资料与处理状态</h2><p className="console-description">{selectedCount===undefined?"有效资料数量待确认":`有效资料 ${selectedCount}/4`} · 只预览当前可读版本</p></div>{canManage?<div className="knowledge-actions"><Button variant="outline" disabled={busy || !currentBase} onClick={()=>disable()}>停用知识库</Button><Button disabled={busy || unresolved || !canAdd} onClick={()=>{setReplacement(null);clearFile();setEditing(null);document.getElementById("knowledge-upload")?.focus();}}>上传资料</Button></div>:null}</div>
  {canManage&&pending.error&&<p role="alert">无法读取原上传记录，请恢复浏览器存储后核对。</p>}
- {canManage&&!busy&&currentSources&&pending.command&&<UploadRecovery key={pending.command.key} {...recovery} baseId={baseId} pending={pending.command}/>}
+ {canManage&&!intent&&!mutation.isPending&&currentSources&&pending.command&&<UploadRecovery key={pending.command.key} {...recovery} baseId={baseId} pending={pending.command}/>}
  {canManage?<div className="knowledge-upload"><label htmlFor="knowledge-upload">{currentReplacement?"替换："+currentReplacement.name:replacement?"替换资料":"上传新资料"}</label><input id="knowledge-upload" ref={fileInput} type="file" accept=".txt,.md,.markdown,.pdf,.docx" disabled={uploadDisabled} onChange={e=>{const selected=e.target.files?.[0]??null;setFile(selected);if(!replacement)setSourceName([...selected?.name??""].slice(0,120).join(""));}} />
  {replacement && !currentReplacement && !busy?<p className="knowledge-reason" role="status">原资料已更新或暂时无法替换。请核对列表后重新选择资料，或取消替换。</p>:null}
  {!replacement?<><label htmlFor="knowledge-source-name">资料名称</label><Input id="knowledge-source-name" disabled={busy} value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="最多 120 个字符" /></>:null}
