@@ -249,6 +249,9 @@ jobs:
       - name: Verify startup schema cancellation and request context isolation
         run: go test -race -tags integration ./internal/app/httpapi -run '^TestCurrentApplicationStartupSchemaContextPostgres$' -count=1 -v
 
+      - name: Verify concurrent referral settlements and withdrawal receipts
+        run: go test -race -tags integration ./internal/integration/persistence/referral -run '^(TestConcurrentSettlementNotifications|TestConcurrentWithdrawalReceiptPrecedesVersionCheck)$' -count=1 -v
+
       - name: Verify immutable browser kernel catalog and serving authority
         run: go test -race -tags integration ./internal/integration/persistence/browserkernel ./internal/app/httpapi -run '^(TestKernelCatalogPostgres|TestCurrentApplicationKernelCatalogPostgres)$' -count=1 -v
 
