@@ -1,8 +1,19 @@
-import {useQuery} from "@tanstack/react-query";
+import {useSyncExternalStore} from "react";
+import {onlineManager,useQuery} from "@tanstack/react-query";
 import type {z} from "zod";
 import {modelRouteRequest, ModelRouteError, type ModelRouteScope} from "@/lib/api/model-route-pricing";
 import {currentTextChoice} from "@/lib/contracts/platform-model-channels";
 import {managedChannels} from "@/lib/contracts/managed-model-channels";
+
+const subscribeOnline=onlineManager.subscribe.bind(onlineManager);
+export function useModelOffline(){
+ return !useSyncExternalStore(subscribeOnline,()=>onlineManager.isOnline(),()=>true);
+}
+
+// A failed background read may keep an open draft, never grant access or permit a write.
+export function temporaryReadFailure(error:unknown){
+ return error instanceof ModelRouteError&&error.status>=500&&error.code==="UNAVAILABLE";
+}
 
 // The server authorizes every operation. Never show a response for a former
 // workspace, even during a workspace switch or a refresh of a pending receipt.

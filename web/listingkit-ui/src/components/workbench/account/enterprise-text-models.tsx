@@ -17,7 +17,7 @@ import {ModelCategoryFilter,abilityLabel,matchesCategory,type ModelCategory} fro
 import {PlatformTextTest,type TestStep} from "./platform-text-test";
 import styles from "./model-route-pricing.module.css";
 
-export const ProviderSelectionAvailability=createContext<{text:boolean;purposes:boolean}|undefined>(undefined);
+export const ProviderSelectionAvailability=createContext<{text:boolean;purposes:boolean;revision?:string;checking?:boolean;retry?:()=>void}|undefined>(undefined);
 
 function commerceStatus(item:EnterpriseTextProvider["models"][number]){
  if(item.commerceDocumentsPending)return item.commerceActionCurrent
@@ -33,12 +33,12 @@ function commerceStatus(item:EnterpriseTextProvider["models"][number]){
 type Props={
  scope:ModelRouteScope;member:string;connection:ManagedConnection;provider:EnterpriseTextProvider;
  category?:ModelCategory;onCategoryChange?:(category:ModelCategory)=>void;
- disabled:boolean;canSelect:boolean;consumeFreshKey?:()=>void;
+ disabled:boolean;canSelect:boolean;retryRead?:()=>void;consumeFreshKey?:()=>void;
  register:(model:string,revision:string)=>Promise<RegistrationOutcome>;
  refresh:(model?:string)=>Promise<boolean>;onBusyChange?:(busy:boolean)=>void;onChoosingDefault?:(busy:boolean)=>void;
 };
 
-export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,consumeFreshKey,register,refresh,onBusyChange,onChoosingDefault}:Props){
+export function EnterpriseTextModels({scope,member,connection,provider,category="all",onCategoryChange,disabled,canSelect,retryRead,consumeFreshKey,register,refresh,onBusyChange,onChoosingDefault}:Props){
  const [picker,setPicker]=useState<"load"|"open">();
  const [selected,setSelected]=useState<string>();
  const [search,setSearch]=useState("");
@@ -51,8 +51,10 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
  const notice=textRegistrationOnlyNotice(template,"enterprise");
  const unavailable=!connection.enabled||!connection.keyPresent||connection.readOnly;
  const availability=useContext(ProviderSelectionAvailability);
- const canChoose=!!member&&canSelect&&!disabled&&!unavailable;
- const canUsePurpose=canChoose&&!!availability?.purposes;
+ // Keep an authorized chooser mounted while parent reads temporarily block writes.
+ const canChoose=!!member&&(canSelect||!!availability?.retry)&&!unavailable;
+ const choiceBlocked=disabled||availability?.checking===true;
+ const canUsePurpose=canChoose&&!choiceBlocked&&!!availability?.purposes;
  const textDirectory={scope,member,owner:"enterprise" as const,ability:commerceActionTestOnly?"commerce-action-v2" as const:undefined,registered:models.map(item=>({
   name:item.model,ready:item.ready,state:item.ready?"已通过测试":"已登记",
  }))};
@@ -98,10 +100,10 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
        revision={revision} model={item.model} modelVersion={item.version} disabled={disabled||!!unavailable} onBusyChange={onBusyChange} onVerified={refresh}/>}
      </div>
     </div>;
-   const controls=<div className={styles.sectionHeader}>
+   const controls=(checking:boolean,retryAbility?:()=>void)=><div key="controls" className={styles.sectionHeader}>
      <p>{item.textReplyReused?"已通过实际聊天验证文字回复，无需重复测试。":item.ready?"文字回复测试通过":item.credentialRevision!==revision?"密钥已变更，请重新测试。":notice??(item.commerceActionCurrent&&item.commerceCapacityVerified&&!item.commerceDocumentsPending?"其他文字用途待核验，不影响已通过的共用 Chat。":"文字回复待测试")}</p>
      <div className={styles.actions}>
-      {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice inline workspace scope={scope} member={member}
+      {item.ready&&canChoose&&(availability?.text?<EnterpriseTextChoice key={item.version} inline workspace scope={scope} member={member} disabled={choiceBlocked||checking} publishedRevision={availability.revision} retryRead={availability.retry??retryRead??retryAbility}
        providerEntry={origin} purposesEnabled={availability.purposes} onSaved={refresh} onBusyChange={onChoosingDefault}/>:canUsePurpose?<ProviderContentDefault scope={scope} origin={origin}/>:null)}
       {item.ready&&canUsePurpose&&<Button variant="outline" size="sm" asChild>
        <Link prefetch={false} href={providerPurposeHref(scope.organizationId,connectionId,item)}>按业务选用</Link>
@@ -113,7 +115,7 @@ export function EnterpriseTextModels({scope,member,connection,provider,category=
      aria-expanded={current===item} onClick={()=>setSelected(item.model)}>{item.model}</Button>:<strong>{item.model}</strong>}
     {onCategoryChange&&<small className="block text-muted-foreground">{abilityLabel(item.abilities)}</small>}
     {current===item&&canTestCommerce&&(category==="all"||category==="text"||category==="unknown")&&strictControls}
-    {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls:null):
+    {current===item&&!commerceActionTestOnly&&(unavailable?(category==="text"||category==="all"&&matchesCategory(item.abilities,"text")?controls(true):null):
      <ModelAbilities owner="enterprise" canChoose={canUsePurpose} category={category} provider={connection.provider} scope={scope} member={member} connectionId={connectionId} revision={revision}
       textStep={!notice&&template!=="grsai-product-image-v1"?{terms,verified:item.ready}:undefined} commerceStep={commerceStep} refreshModel={()=>refresh(item.model)} onBusyChange={onBusyChange}
       model={item.model} modelVersion={item.version} disabled={disabled} currency={currency} maxCostMicros={provider.maxCostMicros}>{template==="grsai-product-image-v1"?null:controls}</ModelAbilities>)}

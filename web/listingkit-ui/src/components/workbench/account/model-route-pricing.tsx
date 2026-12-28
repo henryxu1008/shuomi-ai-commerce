@@ -23,7 +23,7 @@ import {modelServicesHref,modelServicesPath,platformModelPricesPath,platformMode
 import styles from "./model-route-pricing.module.css";
 import providerStyles from "./common-model-providers.module.css";
 import {compactReferenceRates,currentExchangeRate,pricePeriod,rateLabels} from "./model-price-period";
-import {readWorkspace} from "./model-workspace-data";
+import {readWorkspace,temporaryReadFailure,useModelOffline} from "./model-workspace-data";
 import {isVisionPreset,missingVisionModel,reasonLabels} from "./model-unavailable-reasons";
 import {PlatformTestUsage} from "./platform-test-usage";
 import {ProviderSelectionAvailability} from "./enterprise-text-models";
@@ -209,7 +209,12 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
   (areaTabs||providerSearchLink)&&credentials&&channels,areaTabs&&platform);
  const [focusReference,setFocusReference]=useState<string>();
  const [focusChannel,setFocusChannel]=useState<string>();
- const textChoiceEnabled=published.data?.textChoiceEnabled===true;
+ const retryDefaults=context.error?()=>void context.retry():
+  published.data&&temporaryReadFailure(published.error)?()=>void published.refetch():undefined;
+ const publishedRevision=published.data?.revision?.id??"NONE";
+ const checkingDefaults=published.fetchStatus!=="idle"||!!retryDefaults;
+ const hasDefaults=configure&&published.data&&(!published.isError||temporaryReadFailure(published.error));
+ const textChoiceEnabled=!!hasDefaults&&published.data?.textChoiceEnabled===true;
  const checking=refreshState==="checking";
  const blocked=!!context.error||checking;
 
@@ -277,25 +282,25 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
  const registeredChatEnabled=configure&&published.data?.registeredChatEnabled===true;
  const allowChatSelection=registeredChatEnabled&&!sharedConversation;
  const imageDefaults=configure&&published.data?.imageDefaultsEnabled===true;
- const imageSettings=imageDefaults&&<EnterpriseModelPurposes scope={scope} member={member} presentation="images" imageDefaults
-   choicesAvailable={!!published.data?.modelPurposesEnabled} disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>;
+ const imageSettings=imageDefaults&&hasDefaults&&<EnterpriseModelPurposes retryRead={retryDefaults} scope={scope} member={member} presentation="images" imageDefaults
+   choicesAvailable={!!published.data?.modelPurposesEnabled} disabled={blocked||published.isError||checkingDefaults} onSaved={()=>refresh(true)}/>;
  const registeredChat=allowChatSelection&&<EnterpriseRegisteredChat scope={scope} sharedEnabled={published.data?.modelPurposesEnabled}
    member={member} disabled={blocked||published.isError} onSaved={()=>refresh(true)}/>;
  if(enterpriseSection==="history"&&configure)return <EnterpriseHistory scope={scope} current={published.data?.revision?.id} unconfirmed={!!context.error}/>;
  if(overviewWorkspace&&(configure||channels))return <div className={styles.stack}>
   {context.error&&!workspace&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
   {configure&&<ModelServicesOverview imageDefaults={imageDefaults} workspace={{scope,member,
-    textChoice:textChoiceEnabled&&<EnterpriseTextChoice inline workspace scope={scope} member={member}
-     disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>,
-    plainChat:sharedConversation?<EnterpriseConversation scope={scope} disabled={blocked||route==="UNAVAILABLE"||published.isError||published.isFetching}/>:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
-     disabled={blocked||published.isError||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
-    more:!blocked&&!published.isError&&!published.isFetching&&<PurposeShortcut scope={scope}
+    textChoice:textChoiceEnabled&&<EnterpriseTextChoice publishedRevision={publishedRevision} retryRead={retryDefaults} inline workspace scope={scope} member={member}
+     disabled={blocked||published.isError||checkingDefaults} onSaved={()=>refresh(true)}/>,
+    plainChat:sharedConversation?<EnterpriseConversation scope={scope} disabled={blocked||route==="UNAVAILABLE"||published.isError||checkingDefaults}/>:allowChatSelection?<EnterpriseRegisteredChat inline sharedEnabled={published.data?.modelPurposesEnabled} scope={scope} member={member}
+     disabled={blocked||published.isError||checkingDefaults} onSaved={()=>refresh(true)}/>:undefined,
+    more:!blocked&&!published.isError&&!checkingDefaults&&<PurposeShortcut scope={scope}
      text={published.data?.modelPurposesEnabled} imageDefaults={imageDefaults} image={published.data?.imagePurposeChoiceEnabled} plainChat={allowChatSelection}/>,
-    imageChoice:textChoiceEnabled&&!published.isError?category=><EnterpriseImageDefaultAction scope={scope} category={category}
-     disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:undefined,
+    imageChoice:textChoiceEnabled?category=><EnterpriseImageDefaultAction scope={scope} category={category}
+     disabled={blocked||published.fetchStatus!=="idle"} onSaved={()=>refresh(true)}/>:undefined,
    }}
-   current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
-   checking={checking||published.isFetching}
+   current={!context.error&&!published.isError&&!checkingDefaults?published.data:undefined}
+   checking={checking||checkingDefaults}
    chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
    credentials={channels} disabled={blocked}
    onSelectModel={()=>{}} onCredentials={()=>{}} onRefresh={()=>void refresh()}/>}
@@ -318,13 +323,13 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    {context.error&&!workspace&&<p role="alert">当前企业状态读取失败，请重新读取后继续。</p>}
    {configure&&(!enterpriseSection||dedicatedPurposes)&&<div ref={overview} tabIndex={-1} aria-label={dedicatedPurposes?undefined:"使用概览"}>
      <ModelServicesOverview imageDefaults={imageDefaults} compact={dedicatedPurposes} linkDefaults={workspace}
-       defaultEditor={dedicatedPurposes&&workspace&&textChoiceEnabled&&!published.isError?{scope,render:(category,card)=>
-        category==="text"?<EnterpriseTextChoice inline workspace card={card} scope={scope} member={member}
-         disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>:
+       defaultEditor={dedicatedPurposes&&workspace&&textChoiceEnabled?{scope,render:(category,card)=>
+        category==="text"?<EnterpriseTextChoice inline workspace publishedRevision={publishedRevision} retryRead={retryDefaults} card={card} scope={scope} member={member}
+         disabled={blocked||checkingDefaults} onSaved={()=>refresh(true)}/>:
         <EnterpriseImageDefaultAction scope={scope} card={card} category={category}
-         disabled={blocked||published.isFetching} onSaved={()=>refresh(true)}/>}:undefined}
-       current={!context.error&&!published.isError&&!published.isFetching?published.data:undefined}
-       checking={checking||published.isFetching}
+         disabled={blocked||published.fetchStatus!=="idle"} onSaved={()=>refresh(true)}/>}:undefined}
+       current={!context.error&&!published.isError&&!checkingDefaults?published.data:undefined}
+       checking={checking||checkingDefaults}
        chat={checking?"checking":context.error?"unknown":!context.aiWorkbenchAvailable?"closed":context.aiWorkbenchPlanningReadiness}
        credentials={credentials||channels} platformPricesHref={canLinkToPlatform?platformModelPricesPath:undefined} disabled={blocked}
        onSelectModel={selected=>openSettings({area:"enterprise",category:selected},selected)}
@@ -342,8 +347,8 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
    </div>}
    {(providerRoute||enterpriseSection==="provider-models")&&area==="enterprise"&&<div><Button type="button" variant="ghost" onClick={()=>openSettings({area:"credentials"})}>{providerRoute?"返回渠道详情":"返回提供方模型"}</Button></div>}
    {area==="enterprise"&&enterpriseSection==="images"&&imageSettings}
-   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
-     : area === "credentials" ? <ProviderSelectionAvailability value={configure&&published.data&&!published.isError&&!published.isFetching&&!blocked?{text:textChoiceEnabled,purposes:!!published.data.modelPurposesEnabled}:undefined}>
+   {!dedicatedPurposes&&(area === "search" ? <SearchServiceSettings workspace={workspace} disabled={blocked} scope={scope} member={context.effectiveMemberId??""} configure={configure} owned={credentials&&channels} platform={platform} canWrite={canMaintain&&!blocked} otherSearchHref={otherSearchHref}/> : area === "enterprise" ? (textChoiceEnabled&&destination.category!=="multimodal"&&destination.category!=="image-generation"?<EnterpriseTextChoice workspace={workspace} publishedRevision={publishedRevision} retryRead={retryDefaults} canAdd={credentials&&channels} purposesEnabled={published.data?.modelPurposesEnabled} disabled={blocked||published.isError||checkingDefaults} scope={scope} member={context.effectiveMemberId??""} focusId={focusReference} onSaved={()=>refresh(true)}/>:<EnterpriseModelEditor workspace={workspace} canAdd={credentials&&channels} scope={scope} draftState={[draft,setDraft]} focusTarget={destination} imageOnly={textChoiceEnabled} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} onCredentials={credentials||channels?selected=>openSettings({area:"credentials",model:selected},selected.category):undefined} />)
+     : area === "credentials" ? <ProviderSelectionAvailability value={hasDefaults?{text:textChoiceEnabled,revision:publishedRevision,purposes:!!published.data?.modelPurposesEnabled,checking:checkingDefaults||blocked,retry:retryDefaults}:undefined}>
        {workspace&&channels&&!blocked&&(!configure?
         <p>当前账号只能管理提供方，请有模型设置权限的管理员选择默认型号。</p>:
         published.isError?<p role="alert">未能读取企业默认设置，暂时无法选用型号。<Button variant="link" onClick={()=>void published.refetch()}>重新读取默认设置</Button></p>:null)}
@@ -351,7 +356,7 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
        directoryOrganization={enterpriseSection==="providers"&&channels?name:undefined} providerRoute={providerRoute}
        searchHref={channels&&credentials&&searchAvailable.data&&!searchAvailable.isError?providerWorkspaceHref("enterprise",{step:"brave-search"}):undefined}
        activeChannelId={focusChannel??activeChannelId} canManageKeys={credentials} providerWorkspace={enterpriseSection==="provider-models"} manageChannelsMemberId={channels?context.effectiveMemberId??undefined:undefined}
-       onSelectModel={configure&&published.data&&!published.isError&&!blocked?(connection,reference)=>{
+       onSelectModel={configure&&published.data&&!published.isError&&!context.error?(connection,reference)=>{
         setFocusChannel(connection.connectionId);
         if(textChoiceEnabled){
          setFocusReference(reference.id);
@@ -374,9 +379,9 @@ function ModelSettings({ scope, name, configure, platform, credentials, channels
 
        : <OfficialPriceEditor scope={scope} usageMember={workspace&&canMaintain?member:undefined} canPublish={canMaintain&&!blocked} disabled={blocked} unconfirmed={!!context.error} onSaved={()=>refresh(true)} />)}
    {area==="enterprise"&&(!enterpriseSection||enterpriseSection==="text")&&registeredChat}
-   {dedicatedPurposes&&(published.isError?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
+   {dedicatedPurposes&&(published.isError&&!hasDefaults?<ConsoleState kind="error" title="暂时无法确认业务用途"><Button variant="outline" onClick={()=>void published.refetch()}>重新读取</Button></ConsoleState>:
     !published.data?<ConsoleState kind="loading" title="正在读取业务用途"/>:
-    <EnterpriseModelPurposes key={JSON.stringify(originModel)} originModel={originModel} scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||published.isFetching} presentation="workspace"
+    <EnterpriseModelPurposes retryRead={retryDefaults} key={JSON.stringify(originModel)} originModel={originModel} scope={scope} member={member} imageDefaults={imageDefaults} disabled={blocked||checkingDefaults} presentation="workspace"
      choicesAvailable={!!published.data.modelPurposesEnabled} conversationRoute={route} plainChat={registeredChatEnabled} onSaved={()=>refresh(true)}
      pictures={published.data.imagePurposeChoiceEnabled}/>)}
    {area==="enterprise"&&!enterpriseSection&&published.data?.modelPurposesEnabled&&<EnterpriseModelPurposes scope={scope} imageDefaults={imageDefaults}
@@ -422,11 +427,13 @@ function EnterpriseImageDefaultAction({scope,category,disabled,onSaved,card}:{
 }) {
  const [open,setOpen]=useState(false);
  const trigger=useRef<HTMLButtonElement>(null);
+ const context=useWorkbenchContext();
  const title=category==="multimodal"?"更换默认看图模型":"更换默认商品图片模型";
  return <>{card?<button ref={trigger} type="button" disabled={disabled} className={styles.prototypeDefaultCard}
    aria-label={category==="multimodal"?"修改图片分析模型":"修改商品图片模型"} onClick={()=>setOpen(true)}>{card}</button>:
    <Button ref={trigger} variant="link" disabled={disabled} aria-label={title} onClick={()=>setOpen(true)}>更换</Button>}
   {open&&<AccountDialog title={title} returnFocusRef={trigger} onClose={()=>setOpen(false)}>
+   {context.error&&<p role="alert">暂时无法确认当前企业。<Button variant="link" onClick={()=>void context.retry()}>重新核对</Button></p>}
    <EnterpriseModelEditor scope={scope} imageOnly workspace compactImage={category} disabled={disabled} onSaved={onSaved}/>
   </AccountDialog>}
  </>;
@@ -468,7 +475,8 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
  const loading=published.isPending||options.isPending;
  const readFailed=published.isError||options.isError;
  const draftStale=!!draft&&draft.expectedRevision!==id;
- const editingBlocked=disabled||state.locked||draftStale||published.isFetching||options.isFetching;
+ const offline=useModelOffline();
+ const editingBlocked=disabled||offline||state.locked||draftStale||published.fetchStatus!=="idle"||options.fetchStatus!=="idle";
  const optionsData=options.data;
  const unavailableCategories=editableCategories.filter(category=>{
   const selected=choice[keyFor[category]];
@@ -478,7 +486,7 @@ export function EnterpriseModelEditor({scope,draftState,focusTarget,imageOnly=fa
   return !optionsData?.models.some(model=>model.category===category&&model.reference.id===selected.id&&model.reference.version===selected.version);
  });
  const validSelection=unavailableCategories.length===0&&(imageOnly?!!draft:!!choice.defaultChannel&&!!optionsData?.channels.includes(choice.defaultChannel));
- const currentPreview=preview&&preview.readAt===published.dataUpdatedAt&&preview.optionsAt===options.dataUpdatedAt&&preview.input.expectedRevision===id?preview:null;
+ const currentPreview=!readFailed&&preview&&preview.readAt===published.dataUpdatedAt&&preview.optionsAt===options.dataUpdatedAt&&preview.input.expectedRevision===id?preview:null;
  function choose(selection:RouteInput["selection"]|null) {
   setPreview(null);
   setDraft(selection?{expectedRevision:id,selection}:null);

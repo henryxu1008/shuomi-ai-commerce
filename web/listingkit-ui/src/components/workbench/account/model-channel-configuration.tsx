@@ -8,7 +8,7 @@ import Link from "next/link";
 import {abilityLabel,categoryLabel,changePlatformCategory,matchesCategory,type ModelCategory} from "./model-category";
 import {modelServicesPath,platformModelPricesPath,platformModelServicesPath,withPlatformServiceType} from "@/lib/contracts/model-services-navigation";
 import {providerWorkspaceHref,providerPurposeHref,type ProviderModelHint} from "@/lib/contracts/provider-workspace-navigation";
-import {readWorkspace,useTextChoice} from "./model-workspace-data";
+import {readWorkspace,temporaryReadFailure,useModelOffline,useTextChoice} from "./model-workspace-data";
 import {preferenceOrigin} from "./platform-model-preference-origin";
 import {PlatformModelPreferencesEditor} from "./platform-model-preferences-editor";
 import {PreferencesForm} from "./platform-model-preferences-form";
@@ -732,8 +732,8 @@ export function EnterpriseRegisteredChat({scope,member,disabled=false,onSaved,in
  </Card>;
 }
 
-export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved,onBusyChange,workspace=false,inline=false,card,canAdd=false,purposesEnabled=false,disabled=false}:{
- scope:ModelRouteScope;member:string;focusId?:string;providerEntry?:ProviderModelHint;onSaved:()=>Promise<unknown>;
+export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved,onBusyChange,retryRead,publishedRevision,workspace=false,inline=false,card,canAdd=false,purposesEnabled=false,disabled=false}:{
+ scope:ModelRouteScope;member:string;focusId?:string;providerEntry?:ProviderModelHint;publishedRevision?:string;retryRead?:()=>void;onSaved:()=>Promise<unknown>;
  onBusyChange?:(busy:boolean)=>void;
  workspace?:boolean;inline?:boolean;card?:React.ReactNode;canAdd?:boolean;purposesEnabled?:boolean;disabled?:boolean;
 }) {
@@ -744,7 +744,13 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
  const button=useRef<HTMLButtonElement>(null);
  const requestedChoice=useRef<string|undefined>(undefined);
  const query=useTextChoice(scope,true);
- const view=query.data?.view;
+ const offline=useModelOffline();
+ const retry=retryRead??(temporaryReadFailure(query.error)?()=>void query.refetch():undefined);
+ const rejected=query.isError&&!temporaryReadFailure(query.error);
+ const view=rejected?undefined:query.data?.view;
+ useLayoutEffect(()=>{
+  if(rejected){setChoosing(false);setSelected(undefined);setSearch("")}
+ },[rejected]);
  const command=useConfigurationCommand(scope,member,async()=>{
   setChoosing(false);setSelected(undefined);
   const refreshed=await query.refetch();
@@ -768,13 +774,13 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
   {card}<small>{query.isError?"重新读取文本模型":"正在读取可选型号…"}</small></button>;
  if(!view&&inline)return query.isError?<Button variant="link" onClick={()=>void query.refetch()}>重新读取文本模型</Button>:<span>读取中…</span>;
  if(!view)return <Card className={styles.panel}><h2>企业文本模型</h2><p>{query.isError?"暂时无法读取文本模型。":"正在读取文本模型…"}</p>{query.isError&&<Button onClick={()=>void query.refetch()}>重新读取</Button>}</Card>;
- const stale=choosing&&view.revision!==openedRevision;
+ const stale=choosing&&(view.revision!==openedRevision||publishedRevision!==undefined&&publishedRevision!==openedRevision);
  const options=view.options.filter(option=>matchesSearch(search,option.model,modelChannelLabel(option.channel,option.channelName)));
  const quoteChanged=!!selected&&!view.options.some(option=>option.ready&&option.reference.id===selected.reference.id&&
   option.reference.version===selected.reference.version&&option.quote===selected.quote&&
   option.source===selected.source&&option.billingMode===selected.billingMode);
  const purposes=[...new Set((view.purposes??[]).map(p=>operationLabels[p]??"其他已启用的文本用途"))];
- const cannotChoose=disabled||command.blocked||query.isError||query.isFetching||!member;
+ const cannotChoose=disabled||offline||!!retry||command.blocked||query.isError||query.fetchStatus!=="idle"||!member;
  const preferred=providerEntry?eligibleOption(view.options,providerEntry):undefined;
  const openChooser=()=>{
    command.clearFeedback();setSearch("");
@@ -845,13 +851,15 @@ export function EnterpriseTextChoice({scope,member,focusId,providerEntry,onSaved
    {purposesEnabled&&<p>普通聊天可用的型号和费用请在「按业务选模型」中查看。</p>}
 
    {stale&&<p role="alert">企业选择已更新，请重新打开后确认。</p>}
-   {!stale&&(query.isError||quoteChanged)&&<p role="alert">可选渠道或报价已变化，请重新读取并选择。</p>}
-   {(command.message||quoteChanged||query.isError)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setSelected(undefined);setChoosing(false);void query.refetch();}}>重新读取可选渠道</Button>}
+   {offline?<p role="status">网络已断开。请在重新联网后确认。</p>:retry?<p role="alert">暂时无法核对可选模型，已保留本次选择。
+     <Button type="button" variant="link" disabled={query.fetchStatus!=="idle"} onClick={retry}>重新核对</Button>
+    </p>:!stale&&(query.isError||quoteChanged)&&<p role="alert">可选渠道或报价已变化，请重新读取并选择。</p>}
+   {!retry&&(command.message||quoteChanged||query.isError)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setSelected(undefined);setChoosing(false);void query.refetch();}}>重新读取可选渠道</Button>}
    {command.message&&<p role="status">{command.message}</p>}
    {command.hasPending&&<Button disabled={command.busy} onClick={command.verify}>查询本次结果</Button>}
    <div className={styles.actions}>
     <Button variant="outline" onClick={()=>setChoosing(false)}>取消</Button>
-    {selected?.quote&&<Button disabled={disabled||command.blocked||stale||quoteChanged||query.isError||query.isFetching||!member} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
+    {selected?.quote&&<Button disabled={cannotChoose||stale||quoteChanged} onClick={()=>void command.send("/enterprise/text-choice/select","/enterprise/text-choice/receipts/",{reference:selected.reference,quote:selected.quote,expectedRevision:openedRevision})}>确认切换</Button>}
    </div>
    </div>
   </AccountDialog>}
@@ -1010,8 +1018,8 @@ function unavailableOption(option:ModelOption,purpose:string){
  return explanation[option.reason??""]??"暂不可选，请核对该用途的使用条件。";
 }
 
-export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures,originModel}:{
- scope:ModelRouteScope;member:string;disabled:boolean;onSaved:()=>Promise<unknown>;presentation?:"section"|"workspace"|"overview"|"images";imageDefaults?:boolean;
+export function EnterpriseModelPurposes({scope,member,disabled,retryRead,onSaved,presentation="section",imageDefaults=false,choicesAvailable=true,plainChat:registeredChatEnabled=false,conversationRoute,pictures,originModel}:{
+ scope:ModelRouteScope;member:string;disabled:boolean;retryRead?:()=>void;onSaved:()=>Promise<unknown>;presentation?:"section"|"workspace"|"overview"|"images";imageDefaults?:boolean;
  choicesAvailable?:boolean;plainChat?:boolean;conversationRoute?:WorkbenchContext["aiWorkbenchCommerceRouteState"];pictures?:boolean;originModel?:ProviderModelHint;
 }) {
  const [editing,setEditing]=useState<{purpose:PurposeRow["purpose"];revision:string}>();
@@ -1034,7 +1042,10 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   if(result.error)throw result.error;
  },"enterprise-model-purposes","型号、价格或使用条件已变化，请重新读取后再选。");
  const view=query.data?.view,offer=options.data?.view,row=offer?.rows[0];
- const blocked=disabled||command.blocked||query.isFetching||query.isError||!member;
+ const retryDraft=retryRead??(temporaryReadFailure(query.error)?()=>void query.refetch():
+  temporaryReadFailure(options.error)?()=>void options.refetch():undefined);
+ const offline=useModelOffline();
+ const blocked=disabled||offline||command.blocked||query.fetchStatus!=="idle"||query.isError||!member;
  const stale=!!editing&&(editing.revision!==view?.revision||!!offer&&(offer.revision!==editing.revision||
   offer.rows.length!==1||row?.purpose!==editing.purpose)||!!choice&&!offer?.options.some(o=>o.ready&&!!o.quote&&o.quote===choice.quote&&
    o.reference.id===choice.reference.id&&o.reference.version===choice.reference.version&&o.source===choice.source&&o.billingMode===choice.billingMode&&
@@ -1213,6 +1224,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
   </Card>}
   {editing&&<AccountDialog framed={configuringChat} title={dedicated?purposeLabel(editing.purpose)+" · 选择模型":"设置"+purposeLabel(editing.purpose)} returnFocusRef={trigger} onClose={()=>setEditing(undefined)}>
    <div className={configuringChat?styles.chatForm:styles.form}>
+    {retryDraft&&<p role="alert">暂时无法核对企业配置，已保留本次选择。<Button variant="link" disabled={offline||query.isFetching||options.isFetching} onClick={retryDraft}>重新核对</Button></p>}
     {editing.purpose==="product.content.default"&&<p>多类文案一起生成时使用这个模型。只生成一类时，单独指定的模型优先。智能体未指定时跟随企业文本模型。</p>}
     {editing.purpose==="product.title"&&<p>标题优化和单独生成标题共用此设置。标题和其他文案一起生成时，跟随商品内容智能体。智能体未指定时使用企业文本模型。</p>}
      {plainChat&&editing.purpose===chatPlan&&<p>{sharedChat?"普通聊天和任务规划共用所选型号。选择仅支持任务规划的型号后，普通聊天将不可用。":
@@ -1220,7 +1232,7 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
       "暂未确认普通聊天是否单独指定了账号。未单独指定时，普通聊天和任务规划共用所选型号。"}</p>}
     {dedicatedControls&&editing.purpose===chatPlan&&sharedChat&&<EnterpriseRegisteredChat inline inPurpose sharedEnabled scope={scope} member={member} disabled={disabled||command.blocked}
      onSaved={()=>{setEditing(undefined);return onSaved()}}/>}
-    {options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
+    {retryDraft&&(options.isError||query.isError)?null:options.isError||query.isError||stale?<p role="alert">配置或报价可能已变化，请重新读取并选择。</p>:!offer||!row?<p role="status">正在读取可选模型…</p>:<>
      {row.artworkNeedsConfirmation&&<p>保存后将解除原图案指定，POD 新任务将跟随图片生成设置。请核对模型和付费账号。</p>}
      {row.combinedNeedsConfirmation&&<p>多项文案原来单独指定了模型。请选择并保存，解除原指定并改用这里的模型。请核对付费账号。</p>}
      {row.separateTitleSettings&&<><SeparateTitles row={row}/><p>原有设置仍分别生效，取消将保留原设置。</p></>}
@@ -1277,8 +1289,8 @@ export function EnterpriseModelPurposes({scope,member,disabled,onSaved,presentat
     {feedback}
     <div className={styles.actions}>
      <Button variant="outline" onClick={()=>setEditing(undefined)}>取消</Button>
-     {(options.isError||query.isError||stale||command.message)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setEditing(undefined);void query.refetch()}}>重新读取</Button>}
-     <Button disabled={blocked||options.isFetching||options.isError||stale||!row||unchanged}
+     {!retryDraft&&(options.isError||query.isError||stale||command.message)&&!command.hasPending&&<Button variant="outline" onClick={()=>{setEditing(undefined);void query.refetch()}}>重新读取</Button>}
+     <Button disabled={blocked||options.fetchStatus!=="idle"||options.isError||stale||!row||unchanged}
       onClick={()=>choice!==undefined&&void command.send(purposePath+"/select",purposePath+"/receipts/",{
        purpose:editing.purpose,expectedRevision:editing.revision,...(row?.artworkNeedsConfirmation?{confirmArtwork:true}:{}),...(row?.combinedNeedsConfirmation?{confirmCombined:true}:{}),
        ...(choice?{reference:choice.reference,quote:choice.quote}:{reference:null,clear:true}),

@@ -152,6 +152,47 @@ it.each(["none","ready","error"])("distinguishes a vision preset from its altern
  expect(requests.mock.calls.every(([,init])=>!init?.method||init.method==="GET")).toBe(true);
 });
 
+it.each(["multimodal","image-generation","retry-image"])("retains the unsaved overview default across a reconnect (%s)",async scenario=>{
+ const category=scenario==="retry-image"?"image-generation":scenario;
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ const user=userEvent.setup(),requests=workspaceFixture("overview"),base=requests.getMockImplementation()!;
+ const next={...models(true).find(m=>m.category===category)!,reference:{id:"next",version:"v2"},source:"enterprise",billingMode:"usage_only"};
+ const hold=Promise.withResolvers<void>();
+ let reconnecting=false,waiting=false;
+ requests.mockImplementation(async(url,init)=>{
+  if(reconnecting&&url===enterpriseModelsURL){
+   waiting=true;await hold.promise;
+   if(scenario==="retry-image")return Response.json({code:"UNAVAILABLE"},{status:503});
+  }
+  if(url.endsWith("/enterprise/options"))return Response.json({organizationId:"org-a",channels:["openai-direct"],models:[...models(true),next]});
+  return base(url,init);
+ });
+ try{
+  const name=category==="multimodal"?"更换默认看图模型":"更换默认商品图片模型";
+  await user.click(await screen.findByRole("button",{name}));
+  const dialog=await screen.findByRole("dialog",{name});
+  const select=await within(dialog).findByRole("combobox");
+  await user.selectOptions(select,"next/v2");
+  expect(select).toHaveValue("next/v2");
+  await act(async()=>window.dispatchEvent(new Event("offline")));
+  reconnecting=true;
+  await act(async()=>window.dispatchEvent(new Event("online")));
+  await waitFor(()=>expect(waiting).toBe(true));
+  await waitFor(()=>expect(select).toBeDisabled());
+  expect(dialog).toBeVisible();
+  hold.resolve();
+  if(scenario==="retry-image"){
+   const retry=await within(dialog).findByRole("button",{name:"重新读取当前配置"});
+   expect(retry).toBeEnabled();reconnecting=false;
+   await user.click(retry);
+  }else await waitFor(()=>expect(select).toBeEnabled());
+  await within(dialog).findByRole("combobox");
+  expect(within(dialog).getByRole("combobox")).toHaveValue("next/v2");
+  expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+ }finally{hold.resolve();window.dispatchEvent(new Event("online"))}
+});
+
 it("shows a scoped purpose summary without exposing owned accounts to a model-only editor",async()=>{
  const requests=workspaceFixture("overview");
  expect(await screen.findByRole("link",{name:"选用平台模型"})).toHaveAttribute("href",expect.stringContaining("?view=purposes#business-models"));
@@ -188,6 +229,35 @@ it.each(["current","outdated"])("opens default editors in place and matches curr
  await waitFor(()=>expect(text).toHaveFocus());
  await user.click(cards.getByRole("button",{name:"修改商品图片模型"}));
  expect(await screen.findByRole("dialog",{name:"更换默认商品图片模型"})).toBeVisible();
+ expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
+});
+
+it("blocks the old text quote when a different published revision arrives before the options",async()=>{
+ Object.defineProperty(HTMLDialogElement.prototype,"showModal",{configurable:true,value:function(this:HTMLDialogElement){this.open=true}});
+ Object.defineProperty(HTMLDialogElement.prototype,"close",{configurable:true,value:function(this:HTMLDialogElement){this.open=false}});
+ const user=userEvent.setup(),requests=workspaceFixture("purposes"),base=requests.getMockImplementation()!;
+ const button=await waitFor(()=>{
+  const trigger=screen.getByRole("button",{name:"修改企业默认文本模型"});
+  expect(trigger).toBeEnabled();
+  return trigger;
+ });
+ const client=clients.at(-1)!;
+ const option={...models(true)[0],source:"enterprise",billingMode:"usage_only",quote:"old-quote"};
+ requests.mockImplementation(async(url,init)=>{
+  if(url.endsWith("/enterprise/text-choice"))return Response.json({organizationId:"org-a",view:{revision:"current",options:[option]}});
+  if(url===enterpriseModelsURL)return Response.json({status:"READY",revision:revision("new"),modelPurposesEnabled:true,textChoiceEnabled:true,preview:{ready:true,models:models(true)}});
+  return base(url,init);
+ });
+ await act(async()=>client.invalidateQueries({queryKey:["model-services",scope,"text-choice"]}));
+ await waitFor(()=>expect(button).toBeEnabled());
+ await user.click(button);
+ const dialog=within(await screen.findByRole("dialog"));
+ await user.click(await dialog.findByRole("radio"));
+ const confirm=dialog.getByRole("button",{name:"确认切换"});
+ expect(confirm).toBeEnabled();
+ await act(async()=>client.invalidateQueries({queryKey:["model-services",scope,"current"]}));
+ expect(await dialog.findByRole("alert")).toHaveTextContent("企业选择已更新");
+ expect(confirm).toBeDisabled();
  expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
@@ -1410,6 +1480,25 @@ it("does not fall back to editing the shared image when its defaults cannot load
  await screen.findByRole("alert");
  expect(screen.queryByRole("region",{name:"商品图片模型"})).toBeNull();
  expect(screen.queryByRole("button",{name:"设置图片编辑"})).toBeNull();
+});
+
+it.each(["","/model-purposes","/model-purposes/options/product.image.manual"])("holds an editing draft through temporary read failure of enterprise%s",async path=>{
+ const requests=imageDefaultsFixture("purposes"),user=userEvent.setup(),base=requests.getMockImplementation()!;
+ const edit=await screen.findByRole("region",{name:"图片编辑"});
+ await user.click(within(edit).getByRole("button",{name:"设置图片编辑"}));
+ const dialog=within(await screen.findByRole("dialog"));
+ await user.click(await dialog.findByRole("radio",{name:/new-editor/}));
+ const save=dialog.getByRole("button",{name:"保存图片编辑默认模型"});
+ expect(save).toBeEnabled();
+ requests.mockImplementation(async(url,init)=>url===enterpriseModelsURL+path?Response.json({code:"UNAVAILABLE"},{status:503}):base(url,init));
+ await act(async()=>clients.at(-1)!.invalidateQueries({queryKey:["model-services",scope]}));
+ const retry=await dialog.findByRole("button",{name:"重新核对"});
+ expect(save).toBeDisabled();
+ requests.mockImplementation(base);
+ await user.click(retry);
+ await waitFor(()=>expect(save).toBeEnabled());
+ expect(dialog.getByRole("radio",{name:/new-editor/})).toBeChecked();
+ expect(requests.mock.calls.some(([,init])=>init?.method==="POST")).toBe(false);
 });
 
 it("keeps an unavailable editing selection separate until explicitly restored, preserving the previous payer",async()=>{
