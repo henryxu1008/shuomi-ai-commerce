@@ -1,0 +1,66 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/google/uuid"
+	wb "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/stretchr/testify/require"
+)
+
+// Only the disposable test process can supply the in-process httptest host.
+// The dev UI has no ability to choose a backend URL or confirm execution.
+func exerciseMemoryBrowser(t *testing.T, app *aiWorkbenchApplication, server *httptest.Server, selected wb.TaskSelection, calls, plans *atomic.Int32, chat string) {
+	t.Helper()
+	dir := os.Getenv("SM4_UI")
+	if dir == "" {
+		return
+	}
+	before, planner := calls.Load(), plans.Load()
+	var mu sync.Mutex
+	var quotes [][]string
+	app.onTitleQuote = func(input wb.ProductTaskContext) {
+		mu.Lock()
+		defer mu.Unlock()
+		quotes = append(quotes, append([]string(nil), input.UserRequirements...))
+	}
+	defer func() { app.onTitleQuote = nil }()
+	raw, e := json.Marshal(selected)
+	require.NoError(t, e)
+	cmd := exec.CommandContext(t.Context(), "node", "browser.mjs")
+	cmd.Dir = dir
+	for _, k := range []string{"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATHEXT", "TEMP", "TMP", "COMSPEC", "SM4_EVIDENCE"} {
+		if val := os.Getenv(k); val != "" {
+			cmd.Env = append(cmd.Env, k+"="+val)
+		}
+	}
+	cmd.Env = append(cmd.Env, "NEXT_TELEMETRY_DISABLED=1", "NO_PROXY=127.0.0.1,localhost",
+		"HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1", "SM4_SYNTHETIC="+server.URL,
+		"SM4_CHAT="+chat, "SM4_TASK_SELECTION="+string(raw), "SM4_SCREEN_TOKEN="+uuid.NewString(),
+		"SM4_NORTH="+fixtureNorth, "SM4_SOUTH="+fixtureSouth)
+	out, e := cmd.CombinedOutput()
+	if len(out) > 3400 {
+		out = out[len(out)-3400:]
+	}
+	t.Log(string(out))
+	require.NoError(t, e)
+	require.Contains(t, string(out), "PRIVATE_BROWSER_PASS")
+	require.Equal(t, before, calls.Load())
+	require.Equal(t, planner, plans.Load())
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, quotes, 4)
+	for n := 0; n < 4; n += 2 {
+		require.Len(t, quotes[n], 2)
+		require.Contains(t, quotes[n][0], "Prefer concise titles.")
+		require.Equal(t, "标题保留品牌和尺寸。", quotes[n][1])
+		require.Equal(t, []string{"这次只用商品原名。"}, quotes[n+1])
+	}
+	t.Log("Browser to original HTTP quote: user instruction retained and per-turn skip applied; no planner, generation, purchase or publishing.")
+}

@@ -1,0 +1,223 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/agent"
+	wb "github.com/henryxu1008/shuomi-ai-commerce/internal/aiworkbench"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authidentity"
+	"github.com/henryxu1008/shuomi-ai-commerce/internal/authz"
+)
+
+type shopReceiptQuery struct {
+	Choice *wb.StoreChoiceInput `json:"storeChoice"`
+	TaskID string               `json:"taskId,omitempty"`
+}
+
+// Deliberately not workbenchTaskView: no start/review/resume grants, raw title,
+// candidate, selected content, model context or deep link with inherited rights.
+type shopReceipt struct {
+	TaskID         string    `json:"taskId"`
+	ConversationID string    `json:"conversationId"`
+	MessageID      string    `json:"messageId"`
+	RunID          string    `json:"runId,omitempty"`
+	ReviewID       string    `json:"reviewId,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	State          string    `json:"state"`
+}
+
+func readOnlyReceipt(task wb.BusinessTask, view wb.AuthorizedTaskProjection) shopReceipt {
+	result := shopReceipt{TaskID: task.ID, ConversationID: task.ConversationID, MessageID: task.SourceMessageID,
+		CreatedAt: task.CreatedAt, State: string(view.State)}
+	if view.Run != nil {
+		result.RunID = view.Run.State.RunID
+		result.ReviewID = view.Review.ID
+	}
+	if view.Run == nil || view.Reason == "EXECUTION_OUTCOME_UNKNOWN" {
+		result.State = "UNKNOWN"
+	}
+	return result
+}
+
+func sameReceiptStore(selected, original wb.FrozenScope) bool {
+	return selected.Validate() == nil && original.Validate() == nil && selected.HasTitleStore() &&
+		original.HasTitleStore() && selected.Owner == original.Owner && selected.MemberID == original.MemberID &&
+		*selected.StoreChoice.Store == *original.StoreChoice.Store
+}
+
+func taskMatchesOrigin(task wb.BusinessTask, p wb.ExecutionProposal, cmd wb.PlanningCommand, req agent.Request, member string) bool {
+	return task.Kind == wb.ContentTaskKind && task.ScheduledOccurrenceID == "" && taskChatOrigin(task, p) != nil &&
+		task.WorkbenchContextRef.Valid() && task.WorkbenchContextRef == p.WorkbenchContextRef &&
+		req.WorkbenchContextRef == p.WorkbenchContextRef && task.ConfigurationSnapshotRef == req.ConfigurationSnapshotRef &&
+		task.ContextSnapshotRef == req.ContextSnapshotRef && req.ContextSnapshotRef.Absent() &&
+		task.ExecutionRequestKey == req.Key && req.ManualReviewOnly && req.ScheduledSource.Absent() &&
+		p.Kind == wb.ContentTaskKind && p.ContextKind == "own_product" && p.ContentSelection.TitleOnly() &&
+		p.MatchesRequest(req) && cmd.DirectContentAccepted() && cmd.MatchesDirectContentProposal(p) &&
+		cmd.MemberID == member && cmd.FrozenScope != nil && cmd.FrozenScope.HasTitleStore() && cmd.WorkScope.RevisionTaskID == "" &&
+		cmd.WorkScope.PlainReply == "" && cmd.WorkScope.DirectContentVersion == wb.DirectContentVersion &&
+		cmd.FrozenScope.StoreChoice.Matches(cmd.WorkScope.StoreChoice)
+}
+
+func (a *aiWorkbenchApplication) receiptReaderIdentity(ctx context.Context, chosen wb.FrozenScope) (context.Context, authidentity.AuthenticatedIdentity, error) {
+	var zero authidentity.AuthenticatedIdentity
+	fresh, err := a.scopeIdentity(ctx, chosen.Owner, authz.PermissionWorkbenchTaskRead)
+	if err != nil {
+		return nil, zero, err
+	}
+	i, ok := authidentity.AuthenticatedIdentityFromContext(fresh)
+	if !ok || i.EffectiveMemberID != chosen.MemberID || a.shopAccess(fresh, chosen) != nil {
+		return nil, zero, wb.ErrNotFound
+	}
+	return fresh, i, nil
+}
+
+// GET-equivalent projection. ReadTaskByExecution is the historical decoder.
+// Never use TaskForExecution or a command that can reconcile or retry.
+// Reconstruct no task from memory; even forgotten preferences are irrelevant.
+func (a *aiWorkbenchApplication) originalShopReceipt(ctx context.Context, chosen wb.FrozenScope, task wb.BusinessTask) (shopReceipt, error) {
+	var none shopReceipt
+	owner := chosen.Owner
+	if a == nil || a.agent == nil || task.Scope != owner || task.Kind != wb.ContentTaskKind ||
+		task.ScheduledOccurrenceID != "" || !task.WorkbenchContextRef.Valid() || task.WorkbenchContextRef.ConversationID != task.ConversationID {
+		return none, wb.ErrNotFound
+	}
+	fresh, i, err := a.receiptReaderIdentity(ctx, chosen)
+	if err != nil {
+		return none, err
+	}
+	frozen, err := a.authorizedFrozenScope(fresh, owner, task.WorkbenchContextRef, true)
+	if err != nil || !sameReceiptStore(chosen, frozen) {
+		return none, wb.ErrNotFound
+	}
+	if _, _, member, e := a.checkGeneralConversation(fresh, owner, task.ConversationID, authz.PermissionWorkbenchChatRead, false); e != nil || member != chosen.MemberID {
+		return none, wb.ErrNotFound
+	}
+	orig, err := a.store.ReadTaskByExecution(fresh, owner, task.ExecutionRequestKey)
+	if err != nil || orig.ID != task.ID || orig.WorkbenchContextRef != task.WorkbenchContextRef ||
+		orig.ExecutionRequestDigest != task.ExecutionRequestDigest || orig.ConversationID != task.ConversationID ||
+		orig.ProposalID != task.ProposalID || orig.ProposalDigest != task.ProposalDigest || orig.SourceMessageID != task.SourceMessageID {
+		return none, wb.ErrNotFound
+	}
+	p, err := a.store.GetProposal(fresh, owner, orig.ProposalID)
+	if err != nil {
+		return none, wb.ErrNotFound
+	}
+	history, cmd, err := a.store.HistoryForCommand(fresh, owner, orig.WorkbenchContextRef.CommandKey)
+	var req agent.Request
+	if err != nil || json.Unmarshal(orig.ExecutionRequest, &req) != nil ||
+		!taskMatchesOrigin(orig, p, cmd, req, chosen.MemberID) ||
+		cmd.FrozenScope.Digest() != frozen.Digest() || a.taskHistoryUnavailable(fresh, owner, orig, i) {
+		return none, wb.ErrNotFound
+	}
+	if _, err = cmd.ProductTaskContext(history); err != nil {
+		return none, wb.ErrNotFound
+	}
+	seq, err := a.store.AssistantSequence(fresh, owner, p.ConversationID, p.AssistantMessageID)
+	if err != nil || seq != p.SourceSequence+1 {
+		return none, wb.ErrNotFound
+	}
+	field, err := a.store.ClaimedListingCopyProposal(fresh, owner, orig.WorkbenchContextRef, p.ID, p.Digest, req.Key)
+	if err != nil || field != nil {
+		return none, wb.ErrNotFound
+	}
+	if a.agent.workbenchAuthorizeBinding(fresh, i, req.Binding) != nil {
+		return none, wb.ErrNotFound
+	}
+	active, err := a.agent.workbenchCurrentBinding(fresh, i, req.Binding)
+	if err != nil || active != req.Binding {
+		return none, wb.ErrNotFound
+	}
+	scope := agent.Scope{OrganizationID: owner.OrganizationID, ActorID: owner.ActorID}
+	cfg, err := a.agent.configuration.LoadSnapshot(fresh, scope, req.ConfigurationSnapshotRef)
+	if err != nil || cfg.Scope != scope || cfg.ID != req.ConfigurationSnapshotRef.ID ||
+		cfg.Digest != req.ConfigurationSnapshotRef.Digest || cfg.MemberID != chosen.MemberID ||
+		cfg.AgentID != orig.AgentID || cfg.AgentVersion != orig.AgentVersion ||
+		cfg.ExecutionModelProfile.IsConfirmedChatVerification() || cfg.KnowledgeBaseID != "" ||
+		!req.ModeSnapshotRef.Valid() || cfg.Request.ModeSnapshotRef != req.ModeSnapshotRef ||
+		cfg.Request.Key != req.Key || cfg.Request.Binding != req.Binding ||
+		cfg.Request.PromptVersion != req.PromptVersion || cfg.Request.PolicyVersion != req.PolicyVersion ||
+		cfg.Request.WorkbenchContextRef != req.WorkbenchContextRef || cfg.Request.ContentSelection != req.ContentSelection ||
+		cfg.Request.SkillVersionRef != req.SkillVersionRef || cfg.Request.GoalSummary != req.GoalSummary {
+		return none, wb.ErrNotFound
+	}
+	mode, err := a.agent.configuration.LoadModeSnapshot(fresh, agent.ExecutionIdentity{
+		OrganizationID: scope.OrganizationID, ActorID: scope.ActorID, MemberID: chosen.MemberID,
+	}, req.ModeSnapshotRef)
+	if err != nil || mode.Ref() != req.ModeSnapshotRef {
+		return none, wb.ErrNotFound
+	}
+	view, err := a.taskProjectionReader().Read(fresh, owner, orig)
+	if err != nil {
+		return none, wb.ErrUnavailable
+	}
+	latest, current, err := a.receiptReaderIdentity(fresh, chosen)
+	if err != nil || a.shopAccess(latest, frozen) != nil || a.agent.workbenchAuthorizeBinding(latest, current, req.Binding) != nil {
+		return none, wb.ErrNotFound
+	}
+	if _, _, member, e := a.checkGeneralConversation(latest, owner, orig.ConversationID, authz.PermissionWorkbenchChatRead, false); e != nil || member != chosen.MemberID {
+		return none, wb.ErrNotFound
+	}
+	return readOnlyReceipt(orig, view), nil
+}
+
+// List only a bounded first page. No arbitrary cursor, hidden counts, fallback
+// from a missing selection to the most recent task, or side-effectful URL.
+func (a *aiWorkbenchApplication) shopTitleTasks(c *gin.Context, ctx context.Context, owner wb.Scope) {
+	var b shopReceiptQuery
+	if c.Request.URL.RawQuery != "" || len(c.Request.Header.Values("Idempotency-Key")) != 0 ||
+		workbenchJSON(c, &b) != nil || b.TaskID != "" && !acquisitionHTTPUUID(b.TaskID) {
+		writeAIWorkbenchError(c, wb.ErrInvalid)
+		return
+	}
+	chosen, err := a.selectedShop(ctx, owner, c.Param("conversation_id"), b.Choice)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	fresh, _, err := a.receiptReaderIdentity(ctx, chosen)
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	if b.TaskID != "" {
+		task, e := a.store.ReadTask(fresh, owner, b.TaskID)
+		if e != nil {
+			writeAIWorkbenchError(c, wb.ErrNotFound)
+			return
+		}
+		item, e := a.originalShopReceipt(fresh, chosen, task)
+		if e != nil {
+			writeAIWorkbenchError(c, e)
+			return
+		}
+		workbenchReply(c, http.StatusOK, item)
+		return
+	}
+	batch, err := a.store.ListScopedTasks(fresh, owner, wb.ScopeSelection{Kind: "general"}, "", 12,
+		func(s *wb.BusinessScope, t wb.BusinessTask) bool {
+			return s != nil && s.Kind == "general" && t.Kind == wb.ContentTaskKind && t.ScheduledOccurrenceID == ""
+		})
+	if err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	items := make([]shopReceipt, 0, len(batch.Tasks))
+	for _, task := range batch.Tasks {
+		item, e := a.originalShopReceipt(fresh, chosen, task)
+		if e == nil {
+			items = append(items, item)
+		} else if e != wb.ErrNotFound {
+			writeAIWorkbenchError(c, e)
+			return
+		}
+	}
+	if _, _, err = a.receiptReaderIdentity(fresh, chosen); err != nil {
+		writeAIWorkbenchError(c, err)
+		return
+	}
+	workbenchReply(c, http.StatusOK, gin.H{"items": items})
+}
