@@ -232,6 +232,19 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	}
 	pending(first, "MODEL_EVIDENCE_MISSING")
 	pending(second, "MODEL_EVIDENCE_MISSING")
+	t.Run("Chat omits known image-only drafts but retains mixed and unknown models", func(t *testing.T) {
+		old := platform.DirectoryHint
+		defer func() { platform.DirectoryHint = old }()
+		platform.DirectoryHint = func(_ string, _ int64, model string) q.DirectoryHint {
+			return q.DirectoryHint{Generation: true, Text: model == second}
+		}
+		v, err := service.ModelPurposes(ctx, actor.Organization, purpose)
+		require.NoError(t, err)
+		require.Len(t, v.Options, 1)
+		require.Equal(t, second, v.Options[0].Model)
+		require.Zero(t, sends)
+		require.EqualValues(t, 1, secrets.reads.Load())
+	})
 	var withoutSnapshot struct{ Result q.TextTestView }
 	require.NoError(t, json.Unmarshal([]byte(request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)), &withoutSnapshot))
 	require.Equal(t, "unsupported-protocol", withoutSnapshot.Result.Reason)
@@ -271,7 +284,11 @@ func TestOwnedCommerceActionConfiguration(t *testing.T) {
 	// protocol-only. Recover missing capacity anonymously from the
 	// supplier without making the member purchase a second test.
 	firstResult := test(first, "verified")
+	// A conflicting directory hint must not bury a real action receipt.
+	priorHint := platform.DirectoryHint
+	platform.DirectoryHint = func(string, int64, string) q.DirectoryHint { return q.DirectoryHint{Editing: true} }
 	pending(first, "MODEL_CAPACITY_MISSING")
+	platform.DirectoryHint = priorHint
 	protocolOnly := request(200, actor.Organization, "GET", path+"/text-test?ability="+ai.CommerceActionTestAbility+"&offerKey="+uuid.NewString()+"&model="+first, "", nil)
 	require.Contains(t, protocolOnly, "already-verified")
 	require.NotContains(t, protocolOnly, "quoteToken", "missing supplier limits cannot justify another paid action test")

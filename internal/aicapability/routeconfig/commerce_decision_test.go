@@ -48,6 +48,27 @@ func (c *commerceReceiptCatalog) CommerceExecutionDocumentsCurrent(CommerceActio
 	return c.observed, "", true
 }
 
+// An ordinary reply proof and an action proof have different opaque references
+// even when both refer to a single registered model in the Chat picker.
+type commercePickerCatalog struct {
+	*commerceReceiptCatalog
+	action   ModelBindingReference
+	ordinary []ModelOption
+}
+
+func (c *commercePickerCatalog) CommerceActionChoices(ctx context.Context, org string) ([]ModelQualification, error) {
+	q, err := c.QualifyOwnedCommerceAction(ctx, org, c.action)
+	return []ModelQualification{q}, err
+}
+
+func (c *commercePickerCatalog) TextOptions(context.Context, string) ([]ModelOption, error) {
+	return c.ordinary, nil
+}
+
+func (c *commercePickerCatalog) QualifyExplicitText(_ context.Context, org string, ref ModelBindingReference) (ModelQualification, error) {
+	return ModelQualification{OrganizationID: org, Source: "enterprise", Category: ModelCategoryText, Reference: ref, Channel: "openai-direct", Model: c.receipt.Model, Reason: "OPEN_CONSUMER_MISSING"}, nil
+}
+
 func TestCommerceDecisionKeepsReceiptButRequiresCurrentMatchingDocuments(t *testing.T) {
 	ctx, now := t.Context(), time.Now()
 	const org = "org-a"
@@ -69,6 +90,31 @@ func TestCommerceDecisionKeepsReceiptButRequiresCurrentMatchingDocuments(t *test
 	repo := &sharedRepositoryFixture{current: Revision{ID: "revision", Scope: Scope{OrganizationID: org, Capability: SharedModelCapability}, SchemaVersion: 1, Payload: Payload{SharedModels: &choice}}}
 	catalog := &commerceReceiptCatalog{receipt: e, observed: e}
 	service := &SharedModelService{Catalog: catalog, Repository: repo}
+	t.Run("one Chat choice per owned registration", func(t *testing.T) {
+		other := ai.ScopedCommandID("uc-", "fixture", org, "actor", "other")
+		ordinary := func(id, version string) ModelOption {
+			return ModelOption{Category: ModelCategoryText, Reference: OwnedTextReference(org, id, e.Model, version, "text-proof")}
+		}
+		c := &commercePickerCatalog{commerceReceiptCatalog: &commerceReceiptCatalog{receipt: e}, action: ref, ordinary: []ModelOption{ordinary(conn, e.ModelVersion), ordinary(other, e.ModelVersion), ordinary(conn, "v2")}}
+		picker := SharedModelService{Catalog: c, Repository: repo}
+		for _, pending := range []bool{false, true} {
+			c.pending = pending
+			v, err := picker.ModelPurposes(ctx, org, string(ai.OperationCommerceGoalDecision))
+			require.NoError(t, err)
+			require.Len(t, v.Options, 3)
+			require.Equal(t, ref, v.Rows[0].Current.Reference)
+			require.Equal(t, ref, v.Options[0].Reference)
+			require.Equal(t, !pending, v.Options[0].Ready)
+			if pending {
+				require.Empty(t, v.Options[0].Quote)
+				require.Equal(t, "MODEL_CAPACITY_MISSING", v.Options[0].Reason)
+			} else {
+				require.NotEmpty(t, v.Options[0].Quote)
+			}
+			require.Equal(t, c.ordinary[1].Reference, v.Options[1].Reference)
+			require.Equal(t, c.ordinary[2].Reference, v.Options[2].Reference)
+		}
+	})
 	q, rev, err := service.ReadModelPurpose(ctx, org, ai.OperationCommerceGoalDecision, "")
 	require.NoError(t, err)
 	require.Equal(t, e, *q.CommerceConfiguration)

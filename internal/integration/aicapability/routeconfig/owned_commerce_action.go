@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -374,10 +375,20 @@ func (c *SharedCatalog) CommerceActionChoices(ctx context.Context, org string) (
 		if err != nil {
 			return nil, err
 		}
+		models := make([]categoryModel, 0, len(a.drafts.Models))
+		for _, model := range a.drafts.Models {
+			models = append(models, categoryModel{target: a.target(model)})
+		}
+		categories := s.modelCategories(ctx, models)
 		for _, model := range a.drafts.Models {
 			q, err := s.commerceActionConfiguration(ctx, a, model)
 			if err != nil {
 				return nil, err
+			}
+			// An image-only draft cannot take the text action test. Never hide
+			// existing action evidence or mistake missing hints for a denial.
+			if kinds := categories[model.Model]; q.BoundEvidenceVersion == "" && len(kinds) > 0 && !slices.Contains(kinds, "text") {
+				continue
 			}
 			options = append(options, q)
 		}

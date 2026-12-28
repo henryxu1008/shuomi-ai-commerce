@@ -509,17 +509,24 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 		return result, nil
 	}
 	cat := result.Rows[0].Category
+	// A single owned draft can have both an action receipt and an ordinary
+	// text receipt. They are separate proofs, not separate models in Chat.
+	type draftKey struct{ connection, version, model string }
+	var actionDrafts map[draftKey]bool
 	if p == string(ai.OperationCommerceGoalDecision) {
 		if catalog, ok := s.Catalog.(commerceActionConfigurationCatalog); ok {
 			candidates, err := catalog.CommerceActionChoices(ctx, org)
 			if err != nil {
 				return result, err
 			}
+			actionDrafts = make(map[draftKey]bool, len(candidates))
 			for _, candidate := range candidates {
 				q, e := validateCommerceActionConfiguration(org, candidate.Reference, candidate)
 				if e != nil {
 					return result, e
 				}
+				conn, version := CommerceActionRegistration(q.Reference)
+				actionDrafts[draftKey{conn, version, q.Model}] = true
 				option := textOption(q)
 				if q.Ready {
 					option.Quote, e = purposeQuote(q, p)
@@ -584,6 +591,14 @@ func (s *SharedModelService) ModelPurposes(ctx context.Context, org, p string) (
 			return result, e
 		}
 		if !q.Ready {
+			// Only suppress a redundant unavailable text row. Independently
+			// qualified routes and saved selections keep their own references.
+			if actionDrafts != nil && q.Source == "enterprise" {
+				conn, version := OwnedTextRegistration(q.Reference)
+				if conn != "" && actionDrafts[draftKey{conn, version, q.Model}] {
+					continue
+				}
+			}
 			// Listed accounts are already tenant-visible. Show why this model cannot be selected,
 			// without an executable quote or identity of a withdrawn publication.
 			if p == string(ai.OperationCommerceGoalDecision) && !q.UnregisteredPlaceholder && q.Model != "" && q.Model != "UNKNOWN" && q.Reason != "PLATFORM_ACCESS_WITHDRAWN" && q.Reason != "PLATFORM_BINDING_REPLACED" {
